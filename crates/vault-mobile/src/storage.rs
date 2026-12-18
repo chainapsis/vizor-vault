@@ -1,0 +1,182 @@
+//! Process-wide native storage areas and the fixed-name settings policy.
+
+use std::{
+    ffi::{c_char, c_void},
+    io,
+    panic::{AssertUnwindSafe, catch_unwind},
+    slice,
+    sync::Mutex,
+};
+
+use crate::native_api::VaultNativeStatus;
+
+pub(crate) mod files;
+mod policy;
+
+use files::{Directory, Protection};
+use policy::policy_setting;
+
+pub const VAULT_STORAGE_AREA_VAULT: u32 = 1;
+pub const VAULT_STORAGE_AREA_SECURITY_LOG: u32 = 2;
+pub const VAULT_STORAGE_AREA_POLICY: u32 = 3;
+
+pub const VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION: u32 = 1;
+pub const VAULT_POLICY_SETTING_AUTO_LOCK: u32 = 2;
+
+pub const VAULT_POLICY_OP_BOOTSTRAP: u32 = 1;
+pub const VAULT_POLICY_OP_READ: u32 = 2;
+pub const VAULT_POLICY_OP_SET: u32 = 3;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VaultStorageProtection {
+    pub context: *mut c_void,
+    pub apply: Option<unsafe extern "C" fn(*mut c_void, *const c_char, u32) -> u32>,
+    pub verify: Option<unsafe extern "C" fn(*mut c_void, *const c_char, u32) -> u32>,
+}
+
+struct Areas {
+    vault: Option<Directory>,
+    security_log: Option<Directory>,
+    policy: Option<Directory>,
+}
+
+impl Areas {
+    const fn new() -> Self {
+        Self {
+            vault: None,
+            security_log: None,
+            policy: None,
+        }
+    }
+}
+
+static AREAS: Mutex<Areas> = Mutex::new(Areas::new());
+
+fn storage_error() -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, "storage area is not installed")
+}
+
+pub(crate) fn with_policy<R>(body: impl FnOnce(&Directory) -> io::Result<R>) -> io::Result<R> {
+    let areas = AREAS
+        .lock()
+        .map_err(|_| io::Error::other("storage lock poisoned"))?;
+    let directory = areas.policy.as_ref().ok_or_else(storage_error)?;
+    body(directory)
+}
+
+/// Installs one fixed storage area once per process. `area` is
+/// `VAULT_STORAGE_AREA_*`; `path` is an absolute directory path. iOS requires
+/// both protection callbacks, while Android passes a null callback pointer and
+/// Rust enforces owner, link count and permissions directly.
+///
+/// # Safety
+/// `path` must be valid for `len` readable bytes. When `protection` is non-null
+/// it must point to a valid `VaultStorageProtection` whose callbacks remain
+/// callable for the life of the process and never re-enter Rust.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_storage_install(
+    area: u32,
+    path: *const u8,
+    len: usize,
+    protection: *const VaultStorageProtection,
+) -> VaultNativeStatus {
+    catch_unwind(AssertUnwindSafe(|| {
+        if !matches!(
+            area,
+            VAULT_STORAGE_AREA_VAULT | VAULT_STORAGE_AREA_SECURITY_LOG | VAULT_STORAGE_AREA_POLICY
+        ) {
+            return VaultNativeStatus::InvalidInput;
+        }
+        let protection = if protection.is_null() {
+            None
+        } else {
+            // SAFETY: the caller supplies a live protection descriptor for this call.
+            let raw = unsafe { *protection };
+            let Some(protection) = Protection::new(raw.context, raw.apply, raw.verify) else {
+                return VaultNativeStatus::InvalidInput;
+            };
+            Some(protection)
+        };
+        if cfg!(target_os = "ios") && protection.is_none() {
+            return VaultNativeStatus::Unavailable;
+        }
+        if path.is_null() || len == 0 || len > 4096 {
+            return VaultNativeStatus::InvalidInput;
+        }
+        // SAFETY: the caller guarantees `len` readable bytes at `path`.
+        let path = unsafe { slice::from_raw_parts(path, len) };
+        {
+            let Ok(mut areas) = AREAS.lock() else {
+                return VaultNativeStatus::Internal;
+            };
+            let occupied = match area {
+                VAULT_STORAGE_AREA_VAULT => areas.vault.is_some(),
+                VAULT_STORAGE_AREA_SECURITY_LOG => areas.security_log.is_some(),
+                VAULT_STORAGE_AREA_POLICY => areas.policy.is_some(),
+                _ => return VaultNativeStatus::InvalidInput,
+            };
+            if occupied {
+                return VaultNativeStatus::Pending;
+            }
+            let directory = match Directory::open_or_create(path, protection) {
+                Ok(directory) => directory,
+                Err(_) => return VaultNativeStatus::Unavailable,
+            };
+            match area {
+                VAULT_STORAGE_AREA_VAULT => areas.vault = Some(directory),
+                VAULT_STORAGE_AREA_SECURITY_LOG => areas.security_log = Some(directory),
+                VAULT_STORAGE_AREA_POLICY => areas.policy = Some(directory),
+                _ => return VaultNativeStatus::InvalidInput,
+            }
+        }
+        if area == VAULT_STORAGE_AREA_POLICY {
+            policy::storage_installed();
+        }
+        VaultNativeStatus::Ok
+    }))
+    .unwrap_or(VaultNativeStatus::Internal)
+}
+
+/// Applies one settings policy operation in Rust's process owner.
+///
+/// # Safety
+/// When `out` is non-null it must be a valid writable `uint32_t` for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_policy_setting(
+    setting: u32,
+    op: u32,
+    value: u32,
+    out: *mut u32,
+) -> VaultNativeStatus {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (status, result) = policy_setting(setting, op, value);
+        if !out.is_null() {
+            // SAFETY: the caller provides a writable u32 output location.
+            unsafe {
+                *out = result;
+            }
+        }
+        status
+    }))
+    .unwrap_or(VaultNativeStatus::Internal)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_for_test() {
+    if let Ok(mut areas) = AREAS.lock() {
+        areas.vault = None;
+        areas.security_log = None;
+        areas.policy = None;
+    } else {
+        let mut areas = AREAS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        areas.vault = None;
+        areas.security_log = None;
+        areas.policy = None;
+        AREAS.clear_poison();
+    }
+    files::clear_fault();
+    policy::reset_for_test();
+}

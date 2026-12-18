@@ -1,0 +1,199 @@
+use super::*;
+use std::{
+    ffi::c_void,
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+};
+
+struct Fixture {
+    root: std::path::PathBuf,
+    directory: std::path::PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).unwrap();
+        let root = std::env::temp_dir().join(format!("vault-storage-{}", hex::encode(nonce)));
+        fs::create_dir_all(&root).unwrap();
+        let directory = root.join("policy");
+        Self { root, directory }
+    }
+
+    fn path(&self) -> Vec<u8> {
+        self.directory.as_os_str().as_bytes().to_vec()
+    }
+
+    fn open(&self) -> Directory {
+        Directory::open_or_create(&self.path(), None).unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn atomic_write_read_and_remove_are_exact_and_leave_no_temporary() {
+    let f = Fixture::new();
+    let directory = f.open();
+    assert_eq!(directory.read_exact(c"value", 2).unwrap(), None);
+    directory.write_atomic(c"value", &[1, 60]).unwrap();
+    assert_eq!(
+        directory.read_exact(c"value", 2).unwrap(),
+        Some(vec![1, 60])
+    );
+    let meta = fs::symlink_metadata(f.directory.join("value")).unwrap();
+    assert_eq!(meta.mode() & 0o777, 0o600);
+    assert_eq!(meta.nlink(), 1);
+    let names: Vec<_> = fs::read_dir(&f.directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("value")]);
+    assert!(directory.remove_and_sync(c"value").unwrap());
+    assert_eq!(directory.read_exact(c"value", 2).unwrap(), None);
+    assert!(directory.remove_and_sync(c"value").is_err());
+}
+
+#[test]
+fn relaxed_or_wrongly_sized_files_are_rejected() {
+    let f = Fixture::new();
+    let directory = f.open();
+    directory.write_atomic(c"value", &[1, 1]).unwrap();
+    let path = f.directory.join("value");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(directory.read_exact(c"value", 2).is_err());
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(directory.read_exact(c"value", 1).is_err());
+    assert!(directory.read_exact(c"value", 3).is_err());
+    assert_eq!(directory.read_exact(c"absent", 2).unwrap(), None);
+}
+
+#[test]
+fn symlink_hardlink_fifo_and_directory_entries_are_rejected() {
+    let f = Fixture::new();
+    let directory = f.open();
+    let outside = f.root.join("outside");
+    fs::write(&outside, [1, 1]).unwrap();
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o600)).unwrap();
+
+    symlink(&outside, f.directory.join("link")).unwrap();
+    assert!(directory.read_exact(c"link", 2).is_err());
+    assert!(directory.write_atomic(c"link", &[1, 1]).is_err());
+    assert!(directory.remove_and_sync(c"link").is_err());
+    assert_eq!(fs::read(&outside).unwrap(), vec![1, 1]);
+
+    fs::hard_link(&outside, f.directory.join("hard")).unwrap();
+    assert!(directory.read_exact(c"hard", 2).is_err());
+
+    let fifo = CString::new(f.directory.join("fifo").to_str().unwrap()).unwrap();
+    // SAFETY: fifo is a live NUL terminated path in the fixture directory.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    assert!(directory.read_exact(c"fifo", 2).is_err());
+
+    fs::create_dir(f.directory.join("dir")).unwrap();
+    fs::set_permissions(f.directory.join("dir"), fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(directory.read_exact(c"dir", 2).is_err());
+
+    let link = f.root.join("link-directory");
+    symlink(&f.directory, &link).unwrap();
+    assert!(Directory::open_or_create(link.to_str().unwrap().as_bytes(), None).is_err());
+
+    let not_directory = f.root.join("file");
+    fs::write(&not_directory, [1]).unwrap();
+    fs::set_permissions(&not_directory, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(Directory::open_or_create(not_directory.to_str().unwrap().as_bytes(), None).is_err());
+
+    fs::set_permissions(&f.directory, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(directory.read_exact(c"link", 2).is_err());
+}
+
+#[derive(Default)]
+struct Probe {
+    apply_fail: bool,
+    verify_fail: bool,
+    apply_calls: usize,
+    verify_calls: usize,
+    last_directory: Option<bool>,
+}
+
+unsafe extern "C" fn probe_apply(
+    context: *mut c_void,
+    _path: *const c_char,
+    directory: u32,
+) -> u32 {
+    // SAFETY: the test passes a live Probe pointer as context.
+    let probe = unsafe { &mut *context.cast::<Probe>() };
+    probe.apply_calls += 1;
+    probe.last_directory = Some(directory != 0);
+    u32::from(probe.apply_fail)
+}
+
+unsafe extern "C" fn probe_verify(
+    context: *mut c_void,
+    _path: *const c_char,
+    directory: u32,
+) -> u32 {
+    // SAFETY: the test passes a live Probe pointer as context.
+    let probe = unsafe { &mut *context.cast::<Probe>() };
+    probe.verify_calls += 1;
+    probe.last_directory = Some(directory != 0);
+    u32::from(probe.verify_fail)
+}
+
+fn protection(probe: &mut Probe) -> Option<Protection> {
+    let context = (probe as *mut Probe).cast::<c_void>();
+    Protection::new(context, Some(probe_apply), Some(probe_verify))
+}
+
+#[test]
+fn protection_applies_to_created_directory_and_temporaries_and_verifies_reads_and_renames() {
+    let f = Fixture::new();
+    let mut probe = Probe::default();
+    let directory = Directory::open_or_create(&f.path(), protection(&mut probe)).unwrap();
+    assert_eq!(probe.apply_calls, 1);
+    assert_eq!(probe.last_directory, Some(true));
+    directory.write_atomic(c"value", &[1, 30]).unwrap();
+    assert_eq!(probe.apply_calls, 2);
+    assert_eq!(probe.verify_calls, 1, "verify after rename");
+    assert_eq!(
+        directory.read_exact(c"value", 2).unwrap(),
+        Some(vec![1, 30])
+    );
+    assert_eq!(probe.verify_calls, 2, "verify every read");
+    assert!(directory.remove_and_sync(c"value").unwrap());
+}
+
+#[test]
+fn protection_failure_at_apply_or_verify_is_storage_failure_and_cleans_temporary() {
+    let f = Fixture::new();
+    let mut probe = Probe {
+        apply_fail: true,
+        ..Probe::default()
+    };
+    assert!(Directory::open_or_create(&f.path(), protection(&mut probe)).is_err());
+
+    let f = Fixture::new();
+    let mut probe = Probe::default();
+    let directory = Directory::open_or_create(&f.path(), protection(&mut probe)).unwrap();
+    probe.apply_fail = true;
+    assert!(directory.write_atomic(c"value", &[1, 30]).is_err());
+    assert_eq!(fs::read_dir(&f.directory).unwrap().count(), 0);
+    assert!(probe.apply_calls >= 2);
+    probe.apply_fail = false;
+    probe.verify_fail = true;
+    assert!(directory.write_atomic(c"value", &[1, 30]).is_err());
+    // The rename happened before target verification failed.
+    assert!(f.directory.join("value").exists());
+    assert!(probe.verify_calls >= 1);
+    probe.verify_fail = false;
+    probe.apply_fail = true;
+    assert!(directory.write_atomic(c"value", &[1, 60]).is_err());
+    assert!(directory.read_exact(c"value", 2).is_ok());
+    assert!(probe.verify_calls >= 2);
+    assert!(probe.apply_calls >= 4);
+}

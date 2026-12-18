@@ -883,12 +883,13 @@ physical QR exchange, actual OS protection, paired-app acceptance or safe funds.
 ## Auto-lock lifecycle
 
 One Rust owner in the viewing owner holds the background epoch, the deadline
-and the expiry decision for both platforms. Native reads the app-wide
-preference (0, 30 fresh-install default, or 60 seconds) at actual process
-background and reports each lifecycle event with its sleep-inclusive monotonic
-clock: iOS `CLOCK_MONOTONIC_RAW`, Android `SystemClock.elapsedRealtime`. Rust
-rechecks expiry on foreground return, native protected admission (including
-queued worker currentness on iOS) and each timer. Duplicate background callbacks
+and the expiry decision for both platforms. Rust persists and reads back the
+app-wide Auto-lock preference (0, 30 fresh-install default, or 60 seconds) and
+feeds the stored value to that owner after native persistence/readback; native
+reports `BACKGROUND` with no preference argument and each lifecycle event with
+its sleep-inclusive monotonic clock: iOS `CLOCK_MONOTONIC_RAW`, Android
+`SystemClock.elapsedRealtime`. Rust rechecks expiry on foreground return, native
+protected admission (including queued worker currentness on iOS) and each timer. Duplicate background callbacks
 share one epoch. Temporary inactivity does not start a grace period. Rust
 fences in the same step that decides to lock, and admits nothing until that Lock
 drains and a safe foreground check follows.

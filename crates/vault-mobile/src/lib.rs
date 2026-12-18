@@ -38,6 +38,7 @@ pub mod round_api;
 #[path = "../../test-support/secret_memory.rs"]
 mod secret_memory;
 mod spend_api;
+mod storage;
 mod unified_scan_api;
 #[cfg(target_os = "android")]
 mod vault_android;
@@ -57,7 +58,6 @@ pub use native_api::{
     VaultNativeDisplayResult, VaultNativeFinishResult, VaultNativeLeaseResult, VaultNativeStatus,
     VaultNativeToken, vault_native_cancel_handle,
 };
-pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
@@ -76,6 +76,7 @@ pub use round_abi::{
     vault_round_rollback, vault_round_scan_frame, vault_round_scan_status,
     vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
+pub use storage::{vault_policy_setting, vault_storage_install};
 pub use unified_scan_api::{vault_unified_scan_adopt_address, vault_unified_scan_begin};
 pub use vault_api::{
     vault_custody_abort, vault_custody_complete_creation, vault_custody_complete_restore,
@@ -286,6 +287,7 @@ pub(crate) struct ProcessOwnerTestGuard {
 fn reset_process_owner_for_test() {
     PROTECTED_ACTION_TIMEOUT_MS.store(120_000, std::sync::atomic::Ordering::SeqCst);
     one_time_policy::POLICY.reset_for_test();
+    storage::reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner
         .lock()

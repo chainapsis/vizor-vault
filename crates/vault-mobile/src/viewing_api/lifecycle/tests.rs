@@ -71,12 +71,14 @@ pub(crate) struct AutoLockReport {
 
 pub(crate) fn auto_lock_event(event: u32, now: u64, safe: u32, delay: u32) -> AutoLockReport {
     let facts = if safe == 1 { VAULT_FACT_DEVICE_SAFE } else { 0 };
-    let arg = if event == LIFECYCLE_BACKGROUND {
-        delay.into()
-    } else {
-        0
-    };
-    let result = vault_lifecycle_event(event, now, facts, arg);
+    if event == LIFECYCLE_BACKGROUND {
+        crate::viewing_api::set_auto_lock_delay_seconds(if matches!(delay, 0 | 30 | 60) {
+            delay
+        } else {
+            0
+        });
+    }
+    let result = vault_lifecycle_event(event, now, facts, 0);
     AutoLockReport {
         status: result.status,
         lock: (result.effects & LOCK_EFFECTS == LOCK_EFFECTS).into(),
@@ -614,7 +616,7 @@ fn one_wake_serves_the_grace_period_and_the_close_inside_it() {
     let payload = payload();
     crate::install_viewing_for_test(&payload);
     open_hidden(&payload);
-    let away = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, 30);
+    let away = background_event(0, FRONT, 30);
     assert_eq!(away.wake_ms, 50, "the close it began holds the process");
     // A user who asked just before joins that close.
     let close = vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, 0, FRONT, 0);
@@ -685,7 +687,35 @@ const IDLE_LEAVE: u32 =
     LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_STOP | LIFECYCLE_EFFECT_RELEASE_CAMERA;
 
 fn effects_at(event: u32, now: u64, facts: u32, arg: u64) -> u32 {
-    vault_lifecycle_event(event, now, facts, arg).effects
+    if event == LIFECYCLE_BACKGROUND {
+        crate::viewing_api::set_auto_lock_delay_seconds(
+            u32::try_from(arg)
+                .ok()
+                .filter(|delay| matches!(delay, 0 | 30 | 60))
+                .unwrap_or(0),
+        );
+    }
+    vault_lifecycle_event(
+        event,
+        now,
+        facts,
+        if event == LIFECYCLE_BACKGROUND {
+            0
+        } else {
+            arg
+        },
+    )
+    .effects
+}
+
+fn background_event(now: u64, facts: u32, delay: u64) -> VaultLifecycleResult {
+    crate::viewing_api::set_auto_lock_delay_seconds(
+        u32::try_from(delay)
+            .ok()
+            .filter(|delay| matches!(delay, 0 | 30 | 60))
+            .unwrap_or(0),
+    );
+    vault_lifecycle_event(LIFECYCLE_BACKGROUND, now, facts, 0)
 }
 
 #[test]
@@ -743,7 +773,7 @@ fn live_work_keeps_its_operation_and_camera_until_background() {
         effects_at(LIFECYCLE_INACTIVE, 0, facts, 0),
         LIFECYCLE_EFFECT_RETIRE
     );
-    let left = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 1, facts, 30);
+    let left = background_event(1, facts, 30);
     // The retired round still owes the exact stop of its camera.
     assert_eq!(
         left.effects,
@@ -794,7 +824,7 @@ fn a_lock_stops_native_owners_only_when_the_screen_is_gone() {
 #[test]
 fn a_foreground_return_resets_an_idle_session_once_it_is_admitted() {
     let _global = crate::global_c_abi_test_guard();
-    vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, 30);
+    background_event(0, FRONT, 30);
     // The host starts before it is on screen.
     assert_eq!(
         effects_at(LIFECYCLE_ACTIVE, 1, VAULT_FACT_DEVICE_SAFE, 0),
@@ -813,7 +843,7 @@ fn a_foreground_return_resets_an_idle_session_once_it_is_admitted() {
     assert_eq!(effects_at(LIFECYCLE_ACTIVE, 1, FRONT, 0), 0);
     assert_eq!(vault_work_end(round), VaultNativeStatus::Ok);
     // An expired grace locks instead.
-    vault_lifecycle_event(LIFECYCLE_BACKGROUND, 2, FRONT, 0);
+    background_event(2, FRONT, 0);
     assert_eq!(
         effects_at(LIFECYCLE_ACTIVE, 3, FRONT, 0) & LIFECYCLE_EFFECT_IDLE_RESET,
         0
@@ -825,12 +855,12 @@ fn background_holds_the_process_only_while_something_is_owed() {
     let _global = crate::global_c_abi_test_guard();
     let hold = LIFECYCLE_EFFECT_HOLD | LIFECYCLE_EFFECT_RELEASE;
     // An idle grace period owes nothing, so its one timer is the deadline.
-    let idle = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, 30);
+    let idle = background_event(0, FRONT, 30);
     assert_eq!((idle.effects & hold, idle.wake_ms), (0, 30_000));
     vault_lifecycle_event(LIFECYCLE_ACTIVE, 1, FRONT, 0);
 
     let reveal = vault_work_begin(VAULT_WORK_SECRET_REVEAL);
-    let busy = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 2, FRONT, 30);
+    let busy = background_event(2, FRONT, 30);
     assert_eq!(
         (busy.effects & hold, busy.wake_ms),
         (LIFECYCLE_EFFECT_HOLD, 50)
@@ -852,7 +882,7 @@ fn background_holds_the_process_only_while_something_is_owed() {
 fn a_process_hold_ends_at_its_budget_or_on_return() {
     let _global = crate::global_c_abi_test_guard();
     let reveal = vault_work_begin(VAULT_WORK_SECRET_REVEAL);
-    vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, 60);
+    background_event(0, FRONT, 60);
     assert_eq!(effects_at(LIFECYCLE_WAKE, 29_999, FRONT, 0), 0);
     let spent = vault_lifecycle_event(LIFECYCLE_WAKE, 30_000, FRONT, 0);
     assert_eq!(
@@ -860,7 +890,7 @@ fn a_process_hold_ends_at_its_budget_or_on_return() {
         (LIFECYCLE_EFFECT_RELEASE, 30_000)
     );
     vault_lifecycle_event(LIFECYCLE_ACTIVE, 30_001, FRONT, 0);
-    vault_lifecycle_event(LIFECYCLE_BACKGROUND, 30_002, FRONT, 60);
+    background_event(30_002, FRONT, 60);
     assert_eq!(
         effects_at(LIFECYCLE_ACTIVE, 30_003, FRONT, 0),
         LIFECYCLE_EFFECT_RELEASE
@@ -871,7 +901,7 @@ fn a_process_hold_ends_at_its_budget_or_on_return() {
 #[test]
 fn an_immediate_background_lock_holds_the_process_until_it_drains() {
     let _global = crate::global_c_abi_test_guard();
-    let left = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, u64::MAX);
+    let left = background_event(0, FRONT, u64::MAX);
     assert_eq!(
         left.effects,
         LOCK_EFFECTS | LEAVE_EFFECTS | LIFECYCLE_EFFECT_HOLD
@@ -886,7 +916,7 @@ fn background_closes_the_extra_word_vault_during_grace() {
     let payload = payload();
     crate::install_viewing_for_test(&payload);
     open_hidden(&payload);
-    let left = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 0, FRONT, 30);
+    let left = background_event(0, FRONT, 30);
     assert_eq!(left.effects, IDLE_LEAVE | LIFECYCLE_EFFECT_HOLD);
     assert!(drains(&left));
     assert!(!lock_fence(), "grace keeps the base wallet");

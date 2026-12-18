@@ -660,6 +660,22 @@ fn authorization_claim(generation: u64) -> Result<SelectedAuthorizationClaim, Va
     selected_authorization_claim(&owner, generation)
 }
 
+/// Replaces the process Auto-lock delay after policy storage readback or a
+/// fail-closed read or write failure.
+pub(super) fn set_auto_lock_delay_seconds(delay: u32) {
+    if let Ok(mut owner) = healthy_lock() {
+        owner.auto_lock.set_delay_seconds(u64::from(delay));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn auto_lock_delay_for_test() -> u64 {
+    owner()
+        .lock()
+        .map(|owner| owner.auto_lock.delay_seconds_for_test())
+        .unwrap_or(0)
+}
+
 /// Uses the established viewing-then-session lock order, without seed access.
 pub(super) fn with_experimental_policy_update(
     update: impl FnOnce() -> Result<(), VaultNativeStatus>,

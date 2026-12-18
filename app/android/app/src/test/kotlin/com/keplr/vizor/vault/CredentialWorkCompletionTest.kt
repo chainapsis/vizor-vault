@@ -191,7 +191,16 @@ class WorkLogObserver {
 @Implements(value = NativeBridge::class, isInAndroidSdk = false)
 class WorkNativeBridge {
     @Implementation fun call(payload: ByteArray): ByteArray = LifecycleResetTestBridge().call(payload)
-    @Implementation fun oneTimeAddressVerificationPolicySet(enabled: Int): Int = 0
+    @Implementation fun storageInstall(area: Int, path: ByteArray): Int = VaultStatusCode.OK
+    @Implementation fun policySetting(setting: Int, op: Int, value: Int): Long {
+        if (setting == PolicySetting.AUTO_LOCK) {
+            if (op == PolicyOp.SET) autoLockDelay = value
+            return (VaultStatusCode.OK.toLong() shl 32) or autoLockDelay.toLong()
+        }
+        if (setting == PolicySetting.ONE_TIME_ADDRESS_VERIFICATION && op == PolicyOp.SET) oneTimeEnabled = if (value != 0) 1 else 0
+        val out = if (setting == PolicySetting.ONE_TIME_ADDRESS_VERIFICATION) oneTimeEnabled else 0
+        return (VaultStatusCode.OK.toLong() shl 32) or out.toLong()
+    }
     @Implementation fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(0).putInt(context).putLong(1).array()
     @Implementation fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray {
         var outcome = 0
@@ -222,6 +231,8 @@ class WorkNativeBridge {
         internal var context = 1
         internal var session: Byte = 1
         internal var wallet: Byte = 11
+        internal var autoLockDelay = 30
+        internal var oneTimeEnabled = 0
         @JvmStatic @Implementation fun __staticInitializer__() {
             val constructor = NativeBridge::class.java.getDeclaredConstructor().apply { isAccessible = true }
             ReflectionHelpers.setStaticField(NativeBridge::class.java, "INSTANCE", constructor.newInstance())

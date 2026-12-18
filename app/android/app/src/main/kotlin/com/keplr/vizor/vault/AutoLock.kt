@@ -32,7 +32,6 @@ internal class LifecycleResult(val effects: Int = 0, val reply: Int = 0, val fla
  * Everything here belongs to the main thread except an admission check.
  */
 internal class AndroidLifecycleDriver(
-    private val readDelay: () -> Int,
     private val deviceSafe: () -> Boolean,
     private val scheduler: VaultScheduler,
     private val rust: (event: Int, nowMs: Long, facts: Int, arg: Long) -> LifecycleResult,
@@ -55,8 +54,7 @@ internal class AndroidLifecycleDriver(
     fun pause(host: Host) { send(LifecycleEvent.INACTIVE, host = host) }
     fun replaceScreen(host: Host) { send(LifecycleEvent.DETACHED, host = host) }
     fun stop(host: Host) {
-        if (started.remove(host) && started.isEmpty())
-            send(LifecycleEvent.BACKGROUND, runCatching(readDelay).getOrDefault(-1).toLong())
+        if (started.remove(host) && started.isEmpty()) send(LifecycleEvent.BACKGROUND)
     }
     /** Losing the last host is conservative: it always asks for a Lock. */
     fun detach(host: Host) {
@@ -122,20 +120,23 @@ internal object AndroidAutoLock {
 
     @Synchronized fun process(context: Context): AndroidLifecycleDriver = driver ?: run {
         val app = context.applicationContext
-        val store = AndroidVaultPresentationStore(VaultNamespace.directory(app.noBackupFilesDir.toPath(), "vault-presentation-v1"))
         val scheduler = object : VaultScheduler by SystemVaultScheduler() {
             override fun worker(body: () -> Unit) { worker.execute(body) }
         }
-        AndroidLifecycleDriver({ read(store) }, { deviceSafe(app) }, scheduler) { event, nowMs, facts, arg ->
+        val created = AndroidLifecycleDriver({ deviceSafe(app) }, scheduler) { event, nowMs, facts, arg ->
             LifecycleResult.decode(NativeBridge.lifecycleEvent(event, nowMs, facts, arg))
         }.also { driver = it }
+        val path = AndroidPolicySettings.directory(app)
+        worker.execute {
+            val (status, _) = AndroidPolicySettings.callHere(
+                PolicySetting.AUTO_LOCK, PolicyOp.BOOTSTRAP, 0, path,
+            )
+            if (status != VaultStatusCode.OK) scheduler.main { created.lockImmediately() }
+        }
+        created
     }
 
     fun checkBeforeAdmission(): Boolean = driver?.checkBeforeAdmission() ?: true
-
-    fun read(store: AndroidVaultPresentationStore): Int = store.readAutoLockDelay()
-
-    fun write(store: AndroidVaultPresentationStore, delay: Int): Int = store.writeAutoLockDelay(delay)
 
     fun deviceSafe(context: Context): Boolean = runCatching {
         (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true &&
@@ -145,10 +146,9 @@ internal object AndroidAutoLock {
 
 /** Closed settings wire; only a completed native write and exact readback can succeed. */
 internal class AndroidAutoLockSettings(
-    private val read: () -> Int,
-    private val write: (Int) -> Int,
     private val foreground: () -> Boolean,
     private val failed: () -> Unit,
+    private val dispatch: (op: Int, value: Int, completion: (Int, Int) -> Unit) -> Unit,
 ) {
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
         if (call.method !in setOf("autoLockRead", "autoLockSet")) return false
@@ -160,12 +160,16 @@ internal class AndroidAutoLockSettings(
         } else if (set && !foreground()) {
             failed()
             result.error("auto_lock_unavailable", "Auto-lock setting is unavailable.", null)
-        } else try {
-            val delay = if (set) write(fields["delaySeconds"] as Int) else read()
-            result.success(mapOf("version" to 1, "delaySeconds" to delay))
-        } catch (_: Exception) {
-            failed()
-            result.error("auto_lock_unavailable", "Auto-lock setting is unavailable.", null)
+        } else dispatch(
+            if (set) PolicyOp.SET else PolicyOp.READ,
+            if (set) fields["delaySeconds"] as Int else 0,
+        ) { status, delay ->
+            if (status == VaultStatusCode.OK) {
+                result.success(mapOf("version" to 1, "delaySeconds" to delay))
+            } else {
+                failed()
+                result.error("auto_lock_unavailable", "Auto-lock setting is unavailable.", null)
+            }
         }
         return true
     }

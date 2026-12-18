@@ -6195,9 +6195,9 @@ class RecoveryInstrumentation : Instrumentation() {
         val authenticationBeforeBackground = activity.testAuth.snapshot()
 
         stage = "Flutter hidden vault closes on actual Home background"
-        val autoLockDelay = AndroidAutoLock.read(AndroidVaultPresentationStore(
-            VaultNamespace.directory(targetContext.noBackupFilesDir.toPath(), "vault-presentation-v1"),
-        ))
+        val autoLockRead = AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK)
+        check(autoLockRead.first == VaultStatusCode.OK)
+        val autoLockDelay = autoLockRead.second
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
         await {
             !activity.hasWindowFocus() && !activity.nativeVault.isBusy &&

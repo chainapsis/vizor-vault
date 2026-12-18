@@ -47,26 +47,31 @@ class CredentialWorkSecurityLogTest {
         return checkNotNull(events).map { it.kind }
     }
 
-    private fun autoLockStore() = AndroidVaultPresentationStore(VaultNamespace.directory(
-        driver.activity.applicationContext.noBackupFilesDir.toPath(), "vault-presentation-v1"))
-
-    @Test fun autoLockChannelRecordsChangedPersistedValuesButNotReadsNoOpsOrInvalidWrites() {
-        AndroidAutoLock.write(autoLockStore(), 30)
+    @Test fun autoLockChannelRecordsChangedRelayedValuesButNotReadsNoOpsOrInvalidWrites() {
+        WorkNativeBridge.autoLockDelay = 30
         val codec = StandardMethodCodec.INSTANCE
         fun call(method: String, arguments: Any?): Any? {
             var response: Any? = null
+            var completed = false
             WorkDartExecutor.messenger.handlers.getValue("com.keplr.vizor.vault/native").onMessage(
                 codec.encodeMethodCall(MethodCall(method, arguments)).apply { flip() },
             ) { encoded ->
                 response = try { codec.decodeEnvelope(checkNotNull(encoded).duplicate().apply { flip() }) }
                     catch (error: io.flutter.plugin.common.FlutterException) { error.code }
+                completed = true
             }
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (!completed && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                if (!completed) Thread.sleep(2)
+            }
+            assertTrue("Native channel reply did not complete", completed)
             return response
         }
         for (delay in listOf(60, 60, 0, 30)) {
             val packet = mapOf("version" to 1, "delaySeconds" to delay)
             assertEquals(packet, call("autoLockSet", packet))
-            assertEquals(delay, autoLockStore().readAutoLockDelay())
+            assertEquals(delay, WorkNativeBridge.autoLockDelay)
         }
         assertEquals(mapOf("version" to 1, "delaySeconds" to 30), call("autoLockRead", mapOf("version" to 1)))
         assertEquals("invalid_argument", call("autoLockSet", mapOf("version" to 1, "delaySeconds" to true)))
@@ -77,7 +82,7 @@ class CredentialWorkSecurityLogTest {
         for (change in listOf("hiddenAtStart", "hiddenAtEnd", "wallet", "session", "closed", "background", "error")) {
             WorkNativeBridge.context = 1; WorkNativeBridge.session = 1; WorkNativeBridge.wallet = 11
             ReflectionHelpers.setField(driver.activity, "isForeground", true)
-            AndroidAutoLock.write(autoLockStore(), 30)
+            WorkNativeBridge.autoLockDelay = 30
             if (change == "hiddenAtStart") WorkNativeBridge.context = 2
             val packet = mapOf("version" to 1, "delaySeconds" to 60)
             var deliveries = 0
@@ -87,7 +92,7 @@ class CredentialWorkSecurityLogTest {
                 override fun notImplemented() = fail("Expected completion")
             }
             val wrapped = AndroidWalletSecurityLogObserver(driver.activity).wrap(MethodCall("autoLockSet", packet), reply)
-            AndroidAutoLock.write(autoLockStore(), 60)
+            WorkNativeBridge.autoLockDelay = 60
             when (change) {
                 "hiddenAtStart" -> WorkNativeBridge.context = 1
                 "hiddenAtEnd" -> WorkNativeBridge.context = 2
@@ -103,7 +108,7 @@ class CredentialWorkSecurityLogTest {
     }
 
     @Test fun autoLockObserverWritesOnlyOnceForDuplicateSuccess() {
-        AndroidAutoLock.write(autoLockStore(), 30)
+        WorkNativeBridge.autoLockDelay = 30
         val packet = mapOf("version" to 1, "delaySeconds" to 60)
         val reply = object : MethodChannel.Result {
             override fun success(result: Any?) {}
@@ -111,7 +116,7 @@ class CredentialWorkSecurityLogTest {
             override fun notImplemented() = fail("Expected completion")
         }
         val wrapped = AndroidWalletSecurityLogObserver(driver.activity).wrap(MethodCall("autoLockSet", packet), reply)
-        AndroidAutoLock.write(autoLockStore(), 60)
+        WorkNativeBridge.autoLockDelay = 60
         wrapped.success(packet); wrapped.success(packet)
         assertEquals(listOf(SecurityEventKind.SETTINGS), events())
     }

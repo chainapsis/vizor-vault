@@ -41,10 +41,7 @@ final class IOSLifecycleDriver {
   func admitsProtectedWork() -> Bool { send(VAULT_LIFECYCLE_ADMISSION).flags & VAULT_LIFECYCLE_FLAG_ADMITTED != 0 }
   /// `screenLost`: this process can no longer show private work.
   func lockImmediately(screenLost: Bool = false) { send(VAULT_LIFECYCLE_LOCK_NOW, screenLost ? 1 : 0) }
-  /// A nil delay is an unreadable preference.
-  func didEnterBackground(delaySeconds: Int?) {
-    send(VAULT_LIFECYCLE_BACKGROUND, delaySeconds.flatMap { UInt64(exactly: $0) } ?? .max)
-  }
+  func didEnterBackground() { send(VAULT_LIFECYCLE_BACKGROUND) }
 
   @discardableResult
   func send(_ event: UInt32, _ arg: UInt64 = 0, facts own: UInt32? = nil,
@@ -88,23 +85,6 @@ final class IOSLifecycleDriver {
   }
 }
 
-/// Identity of one experimental ON/OFF setting. Each owns its value and pending files.
-struct IOSExperimentalPreference {
-  let fileName: String
-  let pending: Data
-  let unavailableCode: String
-
-  static let oneTimeAddressVerification = IOSExperimentalPreference(
-    fileName: "one-time-address-verification", pending: Data("VZOTPND1".utf8),
-    unavailableCode: "one_time_address_verification_setting_unavailable")
-}
-
-enum IOSExperimentalCommitDurability: Equatable { case confirmed, uncertain }
-enum IOSExperimentalStoreFaultPoint: Equatable {
-  case beforePendingWrite, afterPendingRename, afterValueRename
-  case beforeCommitUnlink, beforeCommitDirectorySync
-}
-
 enum IOSVaultSetupMonth {
   static func local(date: Date = Date(), timeZone: TimeZone = .current) -> String {
     var calendar = Calendar(identifier: .gregorian)
@@ -130,45 +110,14 @@ enum IOSVaultAvatar {
 }
 
 /// App-wide presentation preferences that contain no wallet identity or name.
-final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
+final class IOSVaultPresentationStore {
   private let directory: URL
   private let themeAfterRename: () throws -> Void
-  private let experimentalFault: (IOSExperimentalStoreFaultPoint) throws -> Void
   private var appThemeURL: URL { directory.appendingPathComponent("app-theme.v1") }
-  private var autoLockURL: URL { directory.appendingPathComponent("auto-lock.v1") }
-  private func valueURL(_ preference: IOSExperimentalPreference) -> URL {
-    directory.appendingPathComponent("\(preference.fileName).v1")
-  }
-  private func pendingURL(_ preference: IOSExperimentalPreference) -> URL {
-    directory.appendingPathComponent("\(preference.fileName).pending")
-  }
 
-  init(directory: URL,
-       themeAfterRename: @escaping () throws -> Void = {},
-       experimentalFault: @escaping (IOSExperimentalStoreFaultPoint) throws -> Void = { _ in }) {
+  init(directory: URL, themeAfterRename: @escaping () throws -> Void = {}) {
     self.directory = directory
     self.themeAfterRename = themeAfterRename
-    self.experimentalFault = experimentalFault
-  }
-
-  func readAutoLockDelay() throws -> Int {
-    var info = stat()
-    if lstat(directory.path, &info) != 0 {
-      if errno == ENOENT { return 30 }
-      throw IOSPresentationFailure.storage
-    }
-    try validateDirectory()
-    guard let bytes = try read(autoLockURL, maximum: 2) else { return 30 }
-    guard bytes.count == 2, bytes[0] == 1, autoLockDelays.contains(Int(bytes[1])) else {
-      throw IOSPresentationFailure.storage
-    }
-    return Int(bytes[1])
-  }
-
-  func writeAutoLockDelay(_ seconds: Int) throws {
-    guard autoLockDelays.contains(seconds) else { throw IOSPresentationFailure.invalid }
-    try write(autoLockURL, bytes: Data([1, UInt8(seconds)]))
-    guard try readAutoLockDelay() == seconds else { throw IOSPresentationFailure.storage }
   }
 
   func pinShuffle(writing enabled: Bool? = nil, setupMarker: Bool = false) throws -> Bool {
@@ -234,57 +183,6 @@ final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
       throw IOSPresentationFailure.storage
     }
     return bytes[1] == 1
-  }
-
-  func readExperimental(_ preference: IOSExperimentalPreference) throws -> Bool {
-    var info = stat()
-    if lstat(directory.path, &info) != 0 {
-      if errno == ENOENT { return false }
-      throw IOSPresentationFailure.storage
-    }
-    try validateDirectory()
-    if try read(pendingURL(preference), maximum: preference.pending.count) != nil {
-      throw IOSPresentationFailure.unavailable
-    }
-    return try readExperimentalValue(preference)
-  }
-
-  private func readExperimentalValue(_ preference: IOSExperimentalPreference) throws -> Bool {
-    guard let bytes = try read(valueURL(preference), maximum: 2) else { return false }
-    guard bytes.count == 2, bytes[0] == 1, bytes[1] <= 1 else {
-      throw IOSPresentationFailure.storage
-    }
-    return bytes[1] == 1
-  }
-
-  func beginExperimentalMutation(_ preference: IOSExperimentalPreference) throws {
-    try experimentalFault(.beforePendingWrite)
-    try write(pendingURL(preference), bytes: preference.pending,
-              afterRename: { try self.experimentalFault(.afterPendingRename) })
-  }
-
-  func writeExperimental(_ preference: IOSExperimentalPreference, enabled: Bool) throws {
-    guard try read(pendingURL(preference), maximum: preference.pending.count) == preference.pending else {
-      throw IOSPresentationFailure.storage
-    }
-    try write(valueURL(preference), bytes: Data([1, enabled ? 1 : 0]),
-              afterRename: { try self.experimentalFault(.afterValueRename) })
-    guard try readExperimentalValue(preference) == enabled else { throw IOSPresentationFailure.storage }
-  }
-
-  func commitExperimentalMutation(_ preference: IOSExperimentalPreference) throws -> IOSExperimentalCommitDurability {
-    guard try read(pendingURL(preference), maximum: preference.pending.count) == preference.pending else {
-      throw IOSPresentationFailure.storage
-    }
-    try experimentalFault(.beforeCommitUnlink)
-    guard unlink(pendingURL(preference).path) == 0 else { throw IOSPresentationFailure.storage }
-    // Unlink is the commit point. A later fsync error may restore PENDING on
-    // reboot (safe OFF), but must not falsely acknowledge failed/current OFF.
-    do {
-      try experimentalFault(.beforeCommitDirectorySync)
-      try syncDirectory()
-      return .confirmed
-    } catch { return .uncertain }
   }
 
   static func forApp() -> IOSVaultPresentationStore {
@@ -377,6 +275,79 @@ final class IOSVaultPresentationStore: IOSExperimentalPreferenceStoring {
     }
   }
 
+}
+
+private func iosPolicyProtectionVerify(
+  _: UnsafeMutableRawPointer?, _ path: UnsafePointer<CChar>?, _ directory: UInt32
+) -> UInt32 {
+  guard let path else { return 1 }
+  let item = String(cString: path), permissions = directory != 0 ? 0o700 : 0o600
+  do {
+    let attributes = try FileManager.default.attributesOfItem(atPath: item)
+    guard let observed = attributes[.posixPermissions] as? NSNumber,
+          observed.intValue & 0o777 == permissions else { return 1 }
+    let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
+      ?? (attributes[.protectionKey] as? String)
+    guard protection == FileProtectionType.complete.rawValue else { return 1 }
+    let values = try URL(fileURLWithPath: item, isDirectory: directory != 0)
+      .resourceValues(forKeys: [.isExcludedFromBackupKey])
+    return values.isExcludedFromBackup == true ? 0 : 1
+  } catch { return 1 }
+}
+
+private func iosPolicyProtectionApply(
+  _ context: UnsafeMutableRawPointer?, _ path: UnsafePointer<CChar>?, _ directory: UInt32
+) -> UInt32 {
+  guard let path else { return 1 }
+  let item = String(cString: path), permissions = directory != 0 ? 0o700 : 0o600
+  do {
+    try FileManager.default.setAttributes([
+      .protectionKey: FileProtectionType.complete, .posixPermissions: permissions,
+    ], ofItemAtPath: item)
+    var target = URL(fileURLWithPath: item, isDirectory: directory != 0), values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try target.setResourceValues(values)
+    target.removeAllCachedResourceValues()
+  } catch { return 1 }
+  return iosPolicyProtectionVerify(context, path, directory)
+}
+
+/// Thin relay to Rust's settings policy; native stores no setting state.
+final class IOSPolicySettings {
+  static let shared = IOSPolicySettings()
+  private let lock = NSLock()
+  private var installed = false
+  private init() {}
+
+  func ensureInstalled() -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    if installed { return true }
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    var path = Array(IOSVaultNamespace.directory(support, name: "vault-policy-v1").path.utf8)
+    var protection = VaultStorageProtection(context: nil, apply: iosPolicyProtectionApply, verify: iosPolicyProtectionVerify)
+    let status = path.withUnsafeBufferPointer { buffer in
+      withUnsafePointer(to: &protection) {
+        vault_storage_install(VAULT_STORAGE_AREA_POLICY, buffer.baseAddress, buffer.count, $0)
+      }
+    }
+    installed = status == 0
+    return installed
+  }
+
+  func call(_ setting: UInt32, _ op: UInt32, _ value: UInt32) -> (UInt32, UInt32) {
+    assert(!Thread.isMainThread, "Policy storage must run on the Rust worker")
+    guard ensureInstalled() else { return (UInt32(VAULT_STATUS_UNAVAILABLE), 0) }
+    var out: UInt32 = 0
+    let status = vault_policy_setting(setting, op, value, &out)
+    return (status, out)
+  }
+
+  func readCached(_ setting: UInt32) -> (UInt32, UInt32) {
+    lock.lock(); let ready = installed; lock.unlock()
+    guard ready else { return (UInt32(VAULT_STATUS_UNAVAILABLE), 0) }
+    var out: UInt32 = 0
+    return (vault_policy_setting(setting, VAULT_POLICY_OP_READ, 0, &out), out)
+  }
 }
 
 protocol IOSQrPresentationEffects {
@@ -542,75 +513,6 @@ final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
     guard let lease else { return false }
     self.lease = nil; effects.end(lease.snapshot)
     return true
-  }
-}
-
-protocol IOSExperimentalPreferenceStoring {
-  func readExperimental(_ preference: IOSExperimentalPreference) throws -> Bool
-  func beginExperimentalMutation(_ preference: IOSExperimentalPreference) throws
-  func writeExperimental(_ preference: IOSExperimentalPreference, enabled: Bool) throws
-  func commitExperimentalMutation(_ preference: IOSExperimentalPreference) throws -> IOSExperimentalCommitDurability
-}
-
-/// The bridge holds its admission barrier across bootstrap, each read and each write.
-/// A setting fault is local to this optional feature, never custody admission.
-/// Same states as Android's `ExperimentalSettings`: a refused publication is not
-/// latched, and a refused OFF after a failed change is published again first.
-final class IOSExperimentalSettings {
-  private let store: IOSExperimentalPreferenceStoring
-  let preference: IOSExperimentalPreference
-  private let publish: (Bool) -> UInt32
-  private var initialized = false
-  private var acknowledged = false
-  private var unavailable = false
-  var isInitialized: Bool { initialized }
-
-  init(store: IOSExperimentalPreferenceStoring, preference: IOSExperimentalPreference,
-       publish: @escaping (Bool) -> UInt32) {
-    self.store = store; self.preference = preference; self.publish = publish
-  }
-
-  @discardableResult
-  func bootstrap() -> Bool {
-    if unavailable {
-      if !initialized { initialized = publish(false) == 0 }
-      return initialized
-    }
-    if initialized { return true }
-    var failed = false
-    let enabled: Bool
-    do { enabled = try store.readExperimental(preference) } catch { failed = true; enabled = false }
-    guard publish(enabled) == 0 else { return false }
-    acknowledged = enabled; unavailable = failed; initialized = true
-    return true
-  }
-
-  func read() -> Result<Bool, IOSPresentationFailure> {
-    guard bootstrap() else { return .failure(.busy) }
-    return unavailable ? .failure(.unavailable) : .success(acknowledged)
-  }
-
-  func set(_ enabled: Bool) -> Result<Bool, IOSPresentationFailure> {
-    guard bootstrap() else { return .failure(.busy) }
-    // Revoke first: an uncertain write or failed ON publication cannot retain ON.
-    let admission = publish(false)
-    guard admission == 0 else {
-      return .failure(admission == 4 ? .busy : .unavailable)
-    }
-    acknowledged = false; unavailable = true
-    do {
-      try store.beginExperimentalMutation(preference)
-      try store.writeExperimental(preference, enabled: enabled)
-      if enabled, publish(true) != 0 { throw IOSPresentationFailure.unavailable }
-      _ = try store.commitExperimentalMutation(preference)
-      acknowledged = enabled; unavailable = false
-      return .success(enabled)
-    } catch {
-      // PENDING remains durable across a failed value/publication/commit. It
-      // blocks ON bootstrap even if the canonical value was already renamed.
-      initialized = publish(false) == 0
-      return .failure(.unavailable)
-    }
   }
 }
 

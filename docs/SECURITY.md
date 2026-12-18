@@ -1300,9 +1300,9 @@ before admitting a fresh capability, so correction time does not consume the
 ### Experimental one-time address verification
 
 One-time address verification is an explicit Settings opt-in and defaults OFF.
-Its native non-secret preference grants no custody access. A busy refusal
-before a change starts leaves the policy, stored preference and tickets
-unchanged. Once admitted, the change first sets the live policy to OFF.
+Rust owns its non-secret policy file and publication; native only relays
+requests and runs OS protection callbacks. A busy refusal before a change
+starts leaves the policy, stored preference and tickets unchanged. Once admitted, the change first sets the live policy to OFF.
 Persist a pending marker before writing the new value. Remove the marker
 only after verifying the write and publishing the requested native policy.
 

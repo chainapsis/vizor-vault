@@ -915,10 +915,7 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
         PaymentControl::Linked | PaymentControl::Ordinary => install_base_selection(),
     };
     if matches!(control, PaymentControl::OneTime) {
-        assert_eq!(
-            crate::vault_one_time_address_verification_policy_set(1),
-            VaultNativeStatus::Ok
-        );
+        assert_eq!(crate::one_time_policy::POLICY.set(1), VaultNativeStatus::Ok);
     }
     let rounds = successor.then(independent_rounds);
     let request = rounds.as_ref().map_or_else(
