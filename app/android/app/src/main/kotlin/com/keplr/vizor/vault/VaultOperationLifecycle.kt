@@ -431,7 +431,7 @@ internal sealed class VaultOperationLifecycle(
         }
     }
 
-    private fun cancelKeyless() {
+    protected fun cancelKeyless() {
         keylessGeneration++
         pendingReviewScan?.let { handle ->
             if (runCatching { nativeAccess.cancelHandle(handle) }.getOrNull() !in releasedStatuses) {
