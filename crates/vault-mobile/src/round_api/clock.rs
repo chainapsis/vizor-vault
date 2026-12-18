@@ -7,6 +7,20 @@
 use super::*;
 
 const WINDOW_MS: u64 = SESSION_TIMEOUT.as_millis() as u64;
+const MAX_REPORTED_MS: u64 = u64::MAX - WINDOW_MS;
+
+/// Rejects native clock values whose deadline arithmetic would overflow.
+///
+/// The largest window is the approval timeout, so a report past this bound
+/// cannot open or expire a round. Rejected values must not reach `observe`,
+/// which would keep them as the process-wide maximum.
+pub(crate) fn validate_now_ms(now_ms: u64) -> Result<(), VaultNativeStatus> {
+    if now_ms > MAX_REPORTED_MS {
+        Err(VaultNativeStatus::InvalidInput)
+    } else {
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 pub(super) struct ActionClock(Option<(u64, Instant)>);
@@ -27,9 +41,13 @@ impl ActionClock {
     }
 
     pub(super) fn window(&mut self, now_ms: u64) -> Result<u64, VaultNativeStatus> {
-        self.observe(now_ms)
+        let deadline = self
+            .now()
+            .max(now_ms)
             .checked_add(WINDOW_MS)
-            .ok_or(VaultNativeStatus::Internal)
+            .ok_or(VaultNativeStatus::Internal)?;
+        self.observe(now_ms);
+        Ok(deadline)
     }
 
     pub(super) fn check(&self, deadline: u64) -> Result<(), VaultNativeStatus> {

@@ -790,8 +790,8 @@ pub fn approve(
         if value.generation != viewing.generation {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        let claim = arm_worker(&mut viewing, identity, None)?;
         let action_deadline = viewing.round.clock.window(now_ms)?;
+        let claim = arm_worker(&mut viewing, identity, None)?;
         let replacement = RoundApproving {
             reservation: reservation.clone(),
             handle: value.handle.clone(),

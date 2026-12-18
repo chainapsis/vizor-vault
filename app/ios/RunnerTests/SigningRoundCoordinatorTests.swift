@@ -341,6 +341,33 @@ extension SharedSpendTests {
     }
   }
 
+  func testReplacementAliasRefusalWaitsForTheCloseAndKeepsTheResponseRedisplayable() {
+    onMain {
+      let f = IOSSigningRoundFake(self); f.signedPredecessor()
+      f.operationId = String(repeating: "cd", count: 32)
+      let alias = f.begin(20); f.stop(alias, 20)
+      f.rejectedAlias = f.aliases + 1
+      f.held = true
+      var failure: IOSVaultFailure?, answer: [String: Any]?
+      f.rounds.acknowledgeHidden(id: f.id, handle: alias) { result in
+        failure = result.failure; answer = try? result.get()
+      }
+      XCTAssertNil(failure, "The caller waits for Rust's close answer")
+      XCTAssertNil(answer)
+      f.drain()
+      XCTAssertEqual(failure, .native); XCTAssertNil(answer)
+      XCTAssertTrue(f.rounds.hasOwner, "The signed predecessor stays owned")
+      var response: [String: Any]?
+      f.rounds.redisplayResponse(id: f.id) { response = try? $0.get() }
+      XCTAssertNotNil(response)
+      XCTAssertEqual(f.approvals, 1, "Redisplay needs no new approval")
+      XCTAssertTrue(f.rounds.canStart(id: f.id), "A following scan can start")
+      let next = f.begin(30)
+      XCTAssertFalse(next.isEmpty)
+      XCTAssertTrue(f.rounds.allowsCamera(next))
+    }
+  }
+
   func testSigningRoundCancelledFinalCandidateRestoresRetainedPredecessor() {
     onMain {
       let f = IOSSigningRoundFake(self); f.signedPredecessor()

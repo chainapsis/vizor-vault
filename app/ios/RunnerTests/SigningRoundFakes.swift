@@ -107,7 +107,7 @@ final class IOSSigningRoundFake {
     },
     redisplay: { [unowned self] _, storage, _, done in
       XCTAssertTrue(storage === owner)
-      done(metadata?() ?? .success(test.roundFrames(frameCount: fragmentCount)))
+      done(metadata?() ?? .success(test.roundFrames(frameCount: fragmentCount, operationId: operationId)))
     },
     frame: { [unowned self] _, index, storage, _, _, done in
       XCTAssertTrue(storage === owner); frameIndexes.append(index); frames.append(done)

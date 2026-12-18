@@ -45,6 +45,7 @@ pub use carrier::RoundReviewBinding;
 use carrier::{
     RoundOperation, RoundPrepared, RoundReassembler, RoundReceived, RoundRequest, RoundResponse,
 };
+pub(crate) use clock::validate_now_ms;
 pub(crate) use intake::scan_begin_supported;
 pub use intake::{
     acknowledge_hidden, camera_stopped, cancel_intake, scan_begin, scan_frame, scan_status,

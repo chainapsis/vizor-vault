@@ -241,6 +241,54 @@ fn closing_waits_behind_preparation_with_one_notice_that_is_never_a_result() {
 }
 
 #[test]
+fn an_unread_close_answer_does_not_block_a_later_close() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, begun) = begin_base();
+    feed(&begun.scan, &request);
+    let first = send(LIFECYCLE_ROUND_END);
+    at(LIFECYCLE_DRAIN, NOW_MS, 0);
+    // The worker step finished the close; native never collects this answer.
+    assert_eq!(phase(), ROUND_PHASE_NONE);
+    assert_gone();
+    let _next = begin();
+    let second = send(LIFECYCLE_ROUND_END);
+    assert_ne!(first.ticket, second.ticket);
+    assert_eq!(answer(second), LIFECYCLE_REPLY_ROUND_CLOSED);
+    assert_gone();
+    assert_eq!(
+        at(LIFECYCLE_WAKE, NOW_MS, first.ticket).reply,
+        LIFECYCLE_REPLY_ROUND_CLOSED
+    );
+}
+
+#[test]
+fn a_refused_replacement_keeps_the_response_redisplayable_and_starts_a_following_scan() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, response, _first, later) = with_predecessor();
+    let staged = begin();
+    prepare(&staged.scan, &later);
+    assert_eq!(
+        answer(send(LIFECYCLE_ROUND_CANCEL)),
+        LIFECYCLE_REPLY_ROUND_RETAINED
+    );
+    assert_eq!(phase(), ROUND_PHASE_RESPONSE);
+    drop(redisplay(&response, NOW_MS).unwrap());
+    let following = begin();
+    assert_eq!(
+        answer(send(LIFECYCLE_ROUND_CANCEL)),
+        LIFECYCLE_REPLY_ROUND_RETAINED
+    );
+    assert_eq!(phase(), ROUND_PHASE_RESPONSE);
+    drop(redisplay(&response, NOW_MS + 1).unwrap());
+    assert!(following.replacement_candidate);
+    assert_eq!(
+        answer(send(LIFECYCLE_ROUND_END)),
+        LIFECYCLE_REPLY_ROUND_CLOSED
+    );
+    assert_gone();
+}
+
+#[test]
 fn hiding_waits_for_a_running_frame_worker() {
     let _guard = crate::lock_process_owner_for_test();
     let (_selection, response, _first, _later) = with_predecessor();

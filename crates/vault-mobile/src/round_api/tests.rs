@@ -5312,6 +5312,36 @@ fn a_signature_that_outlived_its_window_asleep_is_never_shown() {
 }
 
 #[test]
+fn an_approve_whose_window_overflows_returns_without_deadlock() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let begun = prepare_request(
+        retained_round_fixture(RetainedRoundCase::Ordinary).request,
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let binding = review(begun.review()).unwrap().review_binding();
+    let handle = begun.review().clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(approve(&handle, binding, u64::MAX).err());
+    });
+    let error = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("an overflowing approval window must return without deadlocking");
+    assert_eq!(error, Some(VaultNativeStatus::Internal));
+    {
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert_eq!(viewing.round.worker_count(), 0);
+        assert!(viewing.round.closing.is_none());
+    }
+    let lease = approve(begun.review(), binding, NOW_MS).unwrap().lease;
+    rollback_authorization(lease).unwrap();
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+}
+
+#[test]
 fn a_shown_response_has_no_deadline() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
