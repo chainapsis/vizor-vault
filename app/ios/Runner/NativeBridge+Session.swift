@@ -318,7 +318,9 @@ extension NativeBridge {
     case VAULT_LIFECYCLE_EFFECT_LOCK_FAILED:
       session.privacyCover.require(republish: true)
       NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-    case VAULT_LIFECYCLE_EFFECT_EXPIRE_APPROVAL: expireSigningApproval(); return
+    case VAULT_LIFECYCLE_EFFECT_EXPIRE_APPROVAL: endSigningApproval(expired: true); return
+    case VAULT_LIFECYCLE_EFFECT_CANCEL_APPROVAL: endSigningApproval(expired: false); return
+    case VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED: signingRounds.reportDelayedCleanup(); return
     default: session.privacyCover.require(republish: true) // VAULT_LIFECYCLE_EFFECT_COVER
     }
     #if DEBUG

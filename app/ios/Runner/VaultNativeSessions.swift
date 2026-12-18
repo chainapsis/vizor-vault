@@ -56,7 +56,6 @@ protocol IOSVaultNativeSessions {
   func preparedReviewRound(_ candidate: VaultNativeToken) -> VaultRoundReviewResult
   func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult
   func finishRound(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultRoundResponseResult
-  func rollbackRound(_ lease: VaultNativeToken) -> UInt32
   func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult
   func responseFrameRound(_ response: VaultRoundResponseHandle, _ index: UInt32) -> VaultRoundFrameResult
   func pqAccountQr(_ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult
@@ -70,7 +69,6 @@ extension IOSVaultNativeSessions {
   func lifecycleEvent(_ event: UInt32, nowMs: UInt64, facts: UInt32, arg: UInt64) -> VaultLifecycleResult {
     vault_lifecycle_event(event, nowMs, facts, arg)
   }
-  func rollbackRound(_ lease: VaultNativeToken) -> UInt32 { vault_round_rollback(lease) }
   func viewingInstallBegin() -> VaultViewingInstallResult { vault_viewing_install_begin() }
   func viewingInstallPrepare(_ install: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> UInt32 {
     vault_custody_viewing_install_prepare(install, protected.baseAddress, protected.count)

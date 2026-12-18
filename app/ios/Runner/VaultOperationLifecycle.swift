@@ -487,32 +487,17 @@ extension IOSVaultCoordinator {
     result: Result<IOSVaultReadResult, IOSVaultFailure>
   ) {
     guard self.operationState.operation === operation else { return }
-    let released = resources.admission.transition { rollbackSelectedAuthorization(intent) }
-    if !released { resources.latchCleanupFault(operation.custody) }
-    let delivered = released ? result : .failure(IOSVaultFailure.storage)
-    operation.ready = delivered
-    deliver(operation, delivered)
+    operation.ready = result
+    deliver(operation, result)
   }
 
-  /// Closing the selected-wallet PIN keypad leaves the immutable review live.
-  /// This runs only after the exact operation, lifetime and storage owner were
-  /// revalidated on main; lifecycle retirement takes the normal abort path.
-  private func rollbackSelectedAuthorization(_ intent: IOSVaultReadIntent) -> Bool {
-    switch intent {
-    case .signingRoundFinish(let owner):
-      return owner.rollback(resources.sessions.rollbackRound)
-    default:
-      return true
-    }
-  }
-
-  /// Rust closed the approval window. Only its credential work ends here.
-  func expireSigningApproval() {
+  /// Rust closed the approval. Only its credential work ends here.
+  func endSigningApproval(_ failure: IOSVaultFailure) {
     precondition(Thread.isMainThread)
     guard let operation = operationState.operation,
       case .read(.signingRoundFinish) = operation.intent
     else { return }
-    retire(operation, failure: .expired)
+    retire(operation, failure: failure)
   }
 
   fileprivate func start(_ operation: Operation) {
@@ -745,14 +730,6 @@ extension IOSVaultCoordinator {
       ready.closePresentation(Self.operationStoreAccess)
     }
     operation.ready = nil
-    // Restore only a still-authorizing lease. A consumed signing operation
-    // cannot be retried, even if its result crossed the deadline in flight.
-    var terminalFailure = failure
-    if failure == .expired, case .read(.signingRoundFinish(let owner)) = operation.intent {
-      if !resources.admission.transition({ owner.rollback(resources.sessions.rollbackRound) }) {
-        terminalFailure = .signingFailed
-      }
-    }
     let released = resources.admission.transition { releaseNative(operation.intent) }
     // A fresh custody fault invalidates the process view only after the exact
     // request/install owner has been retired. Invalidating first can collide
@@ -768,7 +745,6 @@ extension IOSVaultCoordinator {
       resources.latchCleanupFault(operation.custody)
     }
     let callback = operation.completion
-    let settledFailure = terminalFailure
     operation.completion = nil
     // Never wait for the C-ABI confirmation lock on the lifecycle/main thread.
     // The serial worker erases borrowed answers after in-flight derivation.
@@ -805,7 +781,7 @@ extension IOSVaultCoordinator {
           self.operationState.retiringPassphraseId = nil
         }
         self.notifyCleanupWaiters()
-        if let failure = settledFailure {
+        if let failure {
           callback?(.failure(self.hasCleanupFault ? .storage : failure))
         }
       }

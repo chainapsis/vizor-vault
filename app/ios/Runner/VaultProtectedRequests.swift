@@ -272,12 +272,12 @@ extension IOSVaultCoordinator {
     }
   }
 
-  func redisplaySigningRound(response: VaultRoundResponseHandle, deadline: TimeInterval,
+  func redisplaySigningRound(response: VaultRoundResponseHandle,
                              diagnostics: IOSPhraseDiagnosticTrace,
                              completion: @escaping SigningRoundRedisplayCompletion) {
     precondition(Thread.isMainThread)
     diagnostics.mark("signing-round-redisplay")
-    guard deadline.isFinite, deadline > requests.now(), deadline - requests.now() <= IOSProtectedAction.setupSeconds else {
+    guard let deadline = IOSProtectedAction.deadline(now: requests.now()) else {
       diagnostics.fail("expired")
       completion(.failure(.expired)); return
     }
