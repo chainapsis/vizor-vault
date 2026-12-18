@@ -77,7 +77,7 @@ const CREDENTIAL: u32 = 1 << VAULT_WORK_CREDENTIAL;
 const ROUND: u32 = 1 << VAULT_WORK_SIGNING_ROUND | 1 << VAULT_WORK_UNIFIED_SCAN;
 const SCANS: u32 = ROUND | 1 << VAULT_WORK_ADDRESS_SCAN;
 
-fn decide(owner: &ViewingOwner, purpose: u32, facts: u32) -> u32 {
+pub(super) fn decide(owner: &ViewingOwner, purpose: u32, facts: u32) -> u32 {
     use {
         VAULT_FACT_CAMERA_OWNER as CAMERA, VAULT_FACT_OPERATION as OPERATION,
         VAULT_FACT_PRESENTATION as PRESENTATION, VAULT_FACT_ROOT as ROOT,

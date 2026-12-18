@@ -14,6 +14,7 @@ use super::{
     address_flow::{self, LIFECYCLE_EFFECTS_DONE, LIFECYCLE_SCAN_START},
     admission::*,
     auto_lock::{AutoLockDecision, AutoLockEvent},
+    camera,
     camera_permission::{self, LIFECYCLE_EFFECT_PERMISSION_CHANGED},
     *,
 };
@@ -202,9 +203,14 @@ pub extern "C" fn vault_lifecycle_event(
         {
             return camera_permission::event(event, now_ms, facts, arg);
         }
+        if (camera::LIFECYCLE_CAMERA_START..=camera::LIFECYCLE_CAMERA_EFFECTS_DONE).contains(&event)
+        {
+            return camera::event(event, now_ms, facts, arg);
+        }
         let mut result = lifecycle_event(event, now_ms, facts, arg);
         address_flow::follow(now_ms, &mut result);
         camera_permission::follow(event, &mut result);
+        camera::follow(&mut result);
         super::unified_flow::follow(now_ms, &mut result);
         result
     })
@@ -282,6 +288,7 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     owner
         .camera_permission
         .observe(event, now_ms, decision.lock);
+    owner.camera.observe(event, now_ms, decision.lock);
     let control = &mut owner.session_control;
     let mut flags = 0;
     if decision.admitted {
@@ -335,7 +342,7 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     if decision.entered || event == AutoLockEvent::Wake || event == AutoLockEvent::Active {
         hold(owner, now_ms, facts, &mut result);
     }
-    if waits {
+    if waits || owner.camera.has_wait() {
         wait(owner, now_ms, &mut result);
     }
     result
@@ -417,6 +424,7 @@ fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
         .chain(owner.address_flows.wake(now_ms))
         .chain(owner.session_control.hold_wake())
         .chain(owner.camera_permission.wake(now_ms))
+        .chain(owner.camera.wake(now_ms))
         .chain(crate::round_api::approval_wake(owner))
         .chain(crate::round_api::flow::next_wake(owner, now_ms))
         .min()
@@ -595,6 +603,7 @@ pub(crate) fn lifecycle_delivery_failed() {
         crate::round_api::flow::step_undelivered(&mut owner);
         address_flow::undelivered(&mut owner);
         super::unified_flow::undelivered(&mut owner);
+        camera::undelivered(&mut owner);
     }
 }
 

@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "events": {"start": 57, "opened": 58, "streaming": 59, "fenced": 60, "rebound": 61, "released": 62, "disposed": 63, "captureClosed": 64, "hidden": 65, "workFailed": 66, "effectsDone": 67},
+  "effects": {"cameraChanged": 536870912, "cameraClose": 131072},
+  "facts": {"cleanupFault": 2},
+  "phases": {"none": 0, "registered": 1, "reserved": 2, "starting": 3, "opened": 4, "streaming": 5, "paused": 6, "fencing": 7, "fenced": 8, "handoff": 9, "active": 10, "closing": 11, "closed": 12, "releasing": 13, "handoffFault": 14, "cleanupFault": 15},
+  "purposes": {"receiveAddress": 1, "unified": 2, "requestReview": 3},
+  "actions": {"run": 1, "pause": 2, "resume": 4, "fence": 8, "rebind": 16, "firstFrame": 32, "torch": 64, "releaseHost": 128},
+  "faults": {"none": 0, "handoff": 1, "cleanup": 2},
+  "limits": {"cameraStartMs": 10000, "closeWakeBaseMs": 100, "closeWakeMaxMs": 5000},
+  "revisionRule": "strictly increases after every action or close change; acknowledgement does not change it",
+  "cases": [
+    {"name": "missing_registration", "event": {"status": 2, "effects": 0, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 0, "consumerEpoch": 0, "phase": 0, "purpose": 0, "actions": 0, "refusal": 0, "fault": 0}},
+    {"name": "reserved", "event": {"status": 0, "effects": 0, "reply": 0, "flags": 0, "ticket": 1, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 2, "purpose": 2, "actions": 0, "refusal": 0, "fault": 0}},
+    {"name": "start", "event": {"status": 0, "effects": 536870912, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 10000}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 3, "purpose": 2, "actions": 1, "refusal": 0, "fault": 0}},
+    {"name": "start_ack", "event": {"status": 0, "effects": 0, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 9999}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 3, "purpose": 2, "actions": 0, "refusal": 0, "fault": 0}},
+    {"name": "opened", "event": {"status": 0, "effects": 0, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 4, "purpose": 2, "actions": 0, "refusal": 0, "fault": 0}},
+    {"name": "streaming", "event": {"status": 0, "effects": 536870912, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 5, "purpose": 2, "actions": 96, "refusal": 0, "fault": 0}},
+    {"name": "streaming_ack", "event": {"status": 0, "effects": 0, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 5, "purpose": 2, "actions": 0, "refusal": 0, "fault": 0}},
+    {"name": "stale_ack", "event": {"status": 0, "effects": 0, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 5, "purpose": 2, "actions": 0, "refusal": 0, "fault": 0}},
+    {"name": "start_inactive", "event": {"status": 15, "effects": 0, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 2, "purpose": 2, "actions": 0, "refusal": 0, "fault": 0}},
+    {"name": "paused", "event": {"status": 0, "effects": 536870912, "reply": 0, "flags": 1, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 6, "purpose": 2, "actions": 66, "refusal": 0, "fault": 0}},
+    {"name": "fenced_while_paused", "event": {"status": 0, "effects": 0, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 6, "purpose": 2, "actions": 0, "refusal": 0, "fault": 0}},
+    {"name": "resumed_after_paused_fence", "event": {"status": 0, "effects": 536870912, "reply": 0, "flags": 1, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 8, "purpose": 2, "actions": 68, "refusal": 0, "fault": 0}},
+    {"name": "closed", "event": {"status": 0, "effects": 0, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 12, "purpose": 2, "actions": 0, "refusal": 0, "fault": 0}},
+    {"name": "releasing", "event": {"status": 0, "effects": 536870912, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 13, "purpose": 2, "actions": 128, "refusal": 0, "fault": 0}},
+    {"name": "released", "event": {"status": 0, "effects": 0, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 0, "consumerEpoch": 0, "phase": 0, "purpose": 0, "actions": 0, "refusal": 0, "fault": 0}},
+    {"name": "disposed_close", "event": {"status": 0, "effects": 131072, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 100}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 11, "purpose": 2, "actions": 0, "refusal": 0, "fault": 0}},
+    {"name": "handoff_fault", "event": {"status": 0, "effects": 131072, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 100}, "snapshot": {"ticket": 1, "consumerEpoch": 2, "phase": 14, "purpose": 3, "actions": 0, "refusal": 7, "fault": 1}},
+    {"name": "start_timeout", "event": {"status": 0, "effects": 131072, "reply": 0, "flags": 1, "ticket": 0, "wakeMs": 100}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 11, "purpose": 2, "actions": 0, "refusal": 5, "fault": 0}},
+    {"name": "cleanup_fault", "event": {"status": 0, "effects": 131072, "reply": 0, "flags": 0, "ticket": 0, "wakeMs": 0}, "snapshot": {"ticket": 1, "consumerEpoch": 1, "phase": 15, "purpose": 2, "actions": 0, "refusal": 9, "fault": 2}}
+  ]
+}
