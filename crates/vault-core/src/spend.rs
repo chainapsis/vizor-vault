@@ -49,6 +49,9 @@ use zeroize::Zeroizing;
 #[path = "spend/sapling.rs"]
 mod sapling_spend;
 pub(crate) use sapling_spend::SaplingKeyScope;
+#[path = "spend/shape.rs"]
+mod shape;
+pub use shape::{CompactSignerView, ReviewItemRule, SpendShape};
 #[path = "spend/v7.rs"]
 pub(crate) mod v7;
 
@@ -398,23 +401,6 @@ fn preflight_spend_bytes_with_transparent(
     validate_shape_limits(policy, &pczt, &SpendScope::Single)?;
     if !allow_transparent && !pczt.transparent().inputs().is_empty() {
         return Err(SpendError::UnsupportedInputPool);
-    }
-    let sapling_actions = pczt
-        .sapling()
-        .spends()
-        .len()
-        .max(pczt.sapling().outputs().len());
-    let transparent_actions = transparent_logical_actions(&pczt)?;
-    let total_actions = pczt
-        .orchard()
-        .actions()
-        .len()
-        .checked_add(pczt.ironwood().actions().len())
-        .and_then(|value| value.checked_add(transparent_actions))
-        .and_then(|value| value.checked_add(sapling_actions))
-        .ok_or(SpendError::ResourceActions)?;
-    if total_actions > policy.max_total_actions {
-        return Err(SpendError::ResourceActions);
     }
     Ok(())
 }
@@ -847,27 +833,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         return Err(SpendError::UnsupportedShape("TEX transparent-only source"));
     }
     let transparent_actions = transparent_logical_actions(&pczt)?;
-    let total_actions = orchard
-        .action_count
-        .checked_add(ironwood.action_count)
-        .and_then(|value| value.checked_add(sapling.action_count))
-        .and_then(|v| v.checked_add(transparent_actions))
-        .ok_or(SpendError::ResourceActions)?;
-    if total_actions > policy.max_total_actions {
-        return Err(SpendError::ResourceActions);
-    }
-    let review_items = orchard
-        .action_count
-        .checked_mul(2)
-        .and_then(|value| value.checked_add(ironwood.action_count.checked_mul(2)?))
-        .and_then(|value| value.checked_add(transparent_inputs.len()))
-        .and_then(|value| value.checked_add(pczt.transparent().outputs().len()))
-        .and_then(|value| value.checked_add(sapling.inputs.len()))
-        .and_then(|value| value.checked_add(sapling.outputs.len()))
-        .ok_or(SpendError::ResourceReviewItems)?;
-    if review_items > policy.max_review_items {
-        return Err(SpendError::ResourceReviewItems);
-    }
 
     let opaque_zero_outputs = [
         (ReviewPool::Orchard, orchard.opaque_zero_output_count),
@@ -909,9 +874,11 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     if required.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(SpendError::DuplicateInput);
     }
-    if required.len() > policy.max_required_signatures {
-        return Err(SpendError::ResourceSignatures);
-    }
+    // The same counts as the structural check, now with every required
+    // signature.
+    let shape = raw_spend_shape(&pczt, required.len())?;
+    policy.check_shape(&shape)?;
+    let total_actions = shape.total_actions().ok_or(SpendError::ResourceActions)?;
 
     validate_sapling_sources(
         policy.consensus_branch,
@@ -1167,39 +1134,25 @@ fn validate_shape_limits(
     pczt: &Pczt,
     _scope: &SpendScope,
 ) -> Result<(), SpendError> {
-    let orchard = pczt.orchard().actions().len();
-    let ironwood = pczt.ironwood().actions().len();
-    let sapling_spends = pczt.sapling().spends().len();
-    let sapling_outputs = pczt.sapling().outputs().len();
-    if orchard > policy.max_actions_per_pool
-        || ironwood > policy.max_actions_per_pool
-        || sapling_spends > policy.max_actions_per_pool
-        || sapling_outputs > policy.max_actions_per_pool
-    {
-        return Err(SpendError::ResourceActions);
-    }
-    let transparent_outputs = pczt.transparent().outputs().len();
+    // Before analysis only transparent inputs are known to need signatures;
+    // the member check after analysis counts every required signature.
     let transparent_inputs = pczt.transparent().inputs().len();
-    if transparent_inputs > policy.max_required_signatures {
-        return Err(SpendError::ResourceSignatures);
-    }
-    let orchard_items = orchard
-        .checked_mul(2)
-        .ok_or(SpendError::ResourceReviewItems)?;
-    let ironwood_items = ironwood
-        .checked_mul(2)
-        .ok_or(SpendError::ResourceReviewItems)?;
-    let review_items = orchard_items
-        .checked_add(ironwood_items)
-        .and_then(|value| value.checked_add(sapling_spends))
-        .and_then(|value| value.checked_add(sapling_outputs))
-        .and_then(|value| value.checked_add(transparent_inputs))
-        .and_then(|value| value.checked_add(transparent_outputs))
-        .ok_or(SpendError::ResourceReviewItems)?;
-    if review_items > policy.max_review_items {
-        return Err(SpendError::ResourceReviewItems);
-    }
-    Ok(())
+    policy.check_shape(&raw_spend_shape(pczt, transparent_inputs)?)
+}
+
+/// The counts of `pczt` with `required_signatures` from the caller.
+fn raw_spend_shape(pczt: &Pczt, required_signatures: usize) -> Result<SpendShape, SpendError> {
+    Ok(SpendShape {
+        orchard_actions: pczt.orchard().actions().len(),
+        ironwood_actions: pczt.ironwood().actions().len(),
+        sapling_spends: pczt.sapling().spends().len(),
+        sapling_outputs: pczt.sapling().outputs().len(),
+        transparent_inputs: pczt.transparent().inputs().len(),
+        transparent_outputs: pczt.transparent().outputs().len(),
+        transparent_actions: transparent_logical_actions(pczt)?,
+        required_signatures,
+        ..SpendShape::default()
+    })
 }
 
 fn compact_size_len(value: usize) -> usize {

@@ -29,3 +29,121 @@ fn pq_uses_the_same_transport_and_its_own_response_budget() {
     let response = limits::PQ_RESPONSE;
     assert_eq!((response.bytes, response.frames), (131_072, 219));
 }
+
+#[test]
+fn every_byte_budget_follows_the_transport_envelope() {
+    use vault_protocol::{MAX_PCZT_BYTES, signing_limits as limits};
+    assert_eq!(MAX_PCZT_BYTES, MAX_SIGNING_ENVELOPE_BYTES / 2);
+    assert_eq!(
+        (MAX_PCZT_BYTES, MAX_SIGNING_TOTAL_PCZT_BYTES),
+        (65_536, 130_843)
+    );
+    // Review budgets: the PCZT budget times its factor, plus an eighth.
+    assert_eq!(
+        (
+            limits::MAX_REVIEW_CBOR_BYTES,
+            limits::MEMBER_JSON_BYTES,
+            limits::REVIEW_JSON_BYTES
+        ),
+        (
+            (65_536usize * 11).div_ceil(8) * 9 / 8,
+            (65_536usize * 15).div_ceil(4) * 9 / 8,
+            (130_843usize * 15).div_ceil(4) * 9 / 8,
+        )
+    );
+    println!(
+        "review CBOR {}, member JSON {}, round review JSON {}",
+        limits::MAX_REVIEW_CBOR_BYTES,
+        limits::MEMBER_JSON_BYTES,
+        limits::REVIEW_JSON_BYTES
+    );
+}
+
+/// A request of children with PCZTs of these lengths.
+fn request_of(
+    lengths: &[usize],
+) -> Result<vault_protocol::signing_round::SigningRoundRequest, vault_protocol::Error> {
+    use vault_protocol::{
+        AccountCommitment, NetworkId, RequestId, SigningRequest,
+        logical_manifest::LogicalOperationId,
+        signing_round::{SigningRoundRequest, SigningRoundRequestChild},
+    };
+    let account = AccountCommitment::new([0x22; 32]);
+    let children = lengths
+        .iter()
+        .enumerate()
+        .map(|(index, &length)| {
+            let mut id = [0; 32];
+            id[..4].copy_from_slice(&(index as u32 + 1).to_be_bytes());
+            let child = SigningRequest::new(
+                RequestId::new(id),
+                NetworkId::Testnet,
+                account,
+                vec![(index % 255 + 1) as u8; length],
+            )
+            .unwrap();
+            SigningRoundRequestChild::new(index as u32, child)
+        })
+        .collect();
+    SigningRoundRequest::new(
+        LogicalOperationId::new([0x33; 32]),
+        NetworkId::Testnet,
+        account,
+        children,
+    )
+}
+
+#[test]
+fn the_request_framing_is_exact_for_every_head_and_member_count() {
+    use vault_protocol::{MAX_PCZT_BYTES, signing_round_request_framing};
+    let mut shapes: Vec<Vec<usize>> = [0usize, 23, 24, 255, 256, 65_535, MAX_PCZT_BYTES]
+        .into_iter()
+        .map(|length| vec![length.max(1)])
+        .collect();
+    shapes.push(vec![
+        MAX_PCZT_BYTES - 1,
+        MAX_SIGNING_TOTAL_PCZT_BYTES - (MAX_PCZT_BYTES - 1),
+    ]);
+    shapes.push(vec![MAX_PCZT_BYTES, 1]);
+    for members in [23, 24, 25, MAX_SIGNING_ROUND_MEMBERS] {
+        shapes.push((0..members).map(|n| [1, 23, 24, 300][n % 4]).collect());
+    }
+    for lengths in shapes {
+        let request = request_of(&lengths).unwrap();
+        let pczt: usize = lengths.iter().sum();
+        assert_eq!(
+            request.encode().unwrap().len(),
+            pczt + signing_round_request_framing(&lengths),
+            "{} children",
+            lengths.len()
+        );
+    }
+}
+
+#[test]
+fn the_pczt_budget_is_the_most_any_request_carries() {
+    use vault_protocol::MAX_PCZT_BYTES;
+    // Two children under the PCZT limit fill the envelope exactly.
+    let largest = MAX_PCZT_BYTES - 1;
+    let fills = [largest, MAX_SIGNING_TOTAL_PCZT_BYTES - largest];
+    assert_eq!(
+        request_of(&fills).unwrap().encode().unwrap().len(),
+        MAX_SIGNING_ENVELOPE_BYTES
+    );
+    assert!(request_of(&[largest, fills[1] + 1]).is_err());
+    // A child at the PCZT limit takes a five-byte length head: the same total
+    // passes the envelope, and two bytes fewer fill it.
+    let longest = [
+        MAX_PCZT_BYTES,
+        MAX_SIGNING_TOTAL_PCZT_BYTES - MAX_PCZT_BYTES,
+    ];
+    assert!(matches!(
+        request_of(&longest),
+        Err(vault_protocol::Error::EnvelopeTooLarge(_))
+    ));
+    let fitting = [MAX_PCZT_BYTES, longest[1] - 2];
+    assert_eq!(
+        request_of(&fitting).unwrap().encode().unwrap().len(),
+        MAX_SIGNING_ENVELOPE_BYTES
+    );
+}

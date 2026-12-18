@@ -35,7 +35,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   #endif
 
   static let channelName = "com.keplr.vizor.vault/native"
-  static let maximumPayloadBytes = 256 * 1024
+  // Rust bounds its outputs, a round review among them, by the generated limit.
+  static let maximumPayloadBytes = IOSSigningRoundLimits.maximumReviewBytes
   static let custodyAdmission = Notification.Name("com.keplr.vizor.vault.nativeCustodyAdmission")
   static let custodyResumed = Notification.Name("com.keplr.vizor.vault.nativeCustodyResumed")
 

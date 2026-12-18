@@ -10,7 +10,7 @@ abstract final class ResponseLimits {
   static const maximumFirstOfPair = 64;
   static const maximumFrames = 219;
   static const maximumIntermediates = 64;
-  static const maximumMemberJsonBytes = 131072;
+  static const maximumMemberJsonBytes = 276480;
   static const maximumMembers = 64;
   static const maximumMetadataBytes = 4096;
   static const maximumMoney = 2100000000000000;
@@ -21,8 +21,8 @@ abstract final class ResponseLimits {
   static const maximumResponseBytes = 131072;
   static const maximumResponseSlots = 512;
   static const maximumReviewAddressBytes = 512;
-  static const maximumReviewBytes = 262144;
-  static const maximumReviewCborBytes = 65536;
+  static const maximumReviewBytes = 551994;
+  static const maximumReviewCborBytes = 101376;
   static const maximumReviewItems = 128;
   static const maximumRoundAddressBytes = 128;
   static const maximumRoundNameBytes = 384;

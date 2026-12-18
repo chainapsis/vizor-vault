@@ -67,7 +67,7 @@ Map<String, dynamic> _expectRustProjection(
 
 void main() {
   test('payment review is bounded independently of the wire member limit', () {
-    NativeSigningRoundReview parse(int count) {
+    Map<String, dynamic> source(int count) {
       final source = independentReviewCapture('ordinary-send-review.json');
       final content = source['content'] as Map;
       final member = (content['members'] as List).single as Map;
@@ -83,17 +83,25 @@ void main() {
         pool['external_output_zat'] *= count;
         pool['net_zat'] = (int.parse(pool['net_zat']) * count).toString();
       }
+      return source;
+    }
+
+    NativeSigningRoundReview parse(int count) {
+      final review = source(count);
       return NativeSigningRoundReview.fromNative(
-        source,
-        expectedBinding: source['review_binding'] as String,
+        review,
+        expectedBinding: review['review_binding'] as String,
       );
     }
 
     const limit = ResponseLimits.maximumMembers;
-    expect(parse(47).members, hasLength(47));
-    expect(() => parse(48), throwsFormatException);
-    // The serialized review reaches its byte limit before the wire member cap.
-    expect(() => parse(limit), throwsFormatException);
+    // The round review budget follows the request's PCZT budget, so small
+    // members reach the member cap first.
+    expect(
+      JsonUtf8Encoder().convert(source(limit)).length,
+      lessThanOrEqualTo(ResponseLimits.maximumReviewBytes),
+    );
+    expect(parse(limit).members, hasLength(limit));
     expect(() => parse(limit + 1), throwsFormatException);
   });
 

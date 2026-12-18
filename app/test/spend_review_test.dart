@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
+import 'package:vizor_vault/core/qr/response_limits.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 
 import 'support/spend_review_fixtures.dart';
@@ -919,7 +920,8 @@ void main() {
       (value) => ((value['pool_balances'] as List).first as Map)['net_zat'] = 0,
       (value) => (value['resource_usage'] as Map)['signer_pczt_bytes'] = 65537,
       (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] = 0,
-      (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] = 65537,
+      (value) => (value['resource_usage'] as Map)['review_cbor_bytes'] =
+          ResponseLimits.maximumReviewCborBytes + 1,
       (value) =>
           ((value['outputs'] as List).first as Map)['address'] = '$secret\n',
     ]) {

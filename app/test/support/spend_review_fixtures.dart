@@ -117,6 +117,20 @@ Map<String, dynamic> spendReviewFields(String scenario) {
       output(910000, 8, role: 'owned_internal'),
     ];
   }
+  if (scenario == 'recipients-50') {
+    // One transaction of a payment split into several: 50 recipients and
+    // four change outputs, all Ironwood, funded by one Ironwood note. A Vizor
+    // Wallet Gift Card group is one such payment.
+    inputs = [input(10010000, 0)];
+    outputs = [
+      for (var index = 0; index < 50; index++)
+        output(100000, index)
+          ..['memo'] = [0xf6, ...List<int>.filled(511, 0)]
+          ..['memo_kind'] = 'empty',
+      for (var index = 50; index < 54; index++)
+        output(1250000, index, role: 'owned_internal'),
+    ];
+  }
   if (scenario == 'three-mixed-recipients' ||
       scenario == 'fidelity-distinct-mixed-recipients') {
     outputs = [

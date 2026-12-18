@@ -673,6 +673,7 @@ final class _ScreenRig {
     Duration Function()? now,
     Map<String, dynamic>? nativeReview,
     CameraPermissionClient? permissionCamera,
+    this.roundTransform,
   }) : nativeReview = nativeReview ?? _review {
     mockCredentialMethods(messenger, _channel, _handleCall);
     controller = SharedRequestController(
@@ -696,6 +697,9 @@ final class _ScreenRig {
   final AccountDisplayName accountName;
   final bool captureOverlay;
   final Map<String, dynamic> nativeReview;
+
+  /// Reshapes the one-member round review, e.g. into several transactions.
+  final Map<String, dynamic> Function(Map<String, dynamic>)? roundTransform;
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final calls = <MethodCall>[];
@@ -828,10 +832,12 @@ final class _ScreenRig {
         'ownerId': id!,
         'reviewId': _handle,
         'binding': _handle,
-        'review': signingRoundReviewFixture(
-          id!,
-          nativeReview,
-          responseFrames: captureFrames?.length ?? 1,
+        'review': (roundTransform ?? (round) => round)(
+          signingRoundReviewFixture(
+            id!,
+            nativeReview,
+            responseFrames: captureFrames?.length ?? 1,
+          ),
         ),
       });
     }
@@ -2015,6 +2021,7 @@ void main() {
     Map<String, dynamic>? nativeReview,
     CameraPermissionClient? permissionCamera,
     Duration Function()? now,
+    Map<String, dynamic> Function(Map<String, dynamic>)? roundTransform,
   }) {
     final value = _ScreenRig(
       finishReply: finishReply,
@@ -2027,6 +2034,7 @@ void main() {
       nativeReview: nativeReview,
       permissionCamera: permissionCamera,
       now: now,
+      roundTransform: roundTransform,
     );
     rigs.add(value);
     return value;
@@ -6571,6 +6579,43 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'a 100-recipient payment reviews as two transactions under one approval',
+    (tester) async {
+      configureCaptureViewport(tester, captureViewports.first, safeArea: true);
+      final value = rig(
+        nativeReview: _nativeMigrationReview('recipients-50'),
+        roundTransform: (round) =>
+            repeatIndependentRoundMembers(round, count: 2),
+      );
+      await _reachReview(tester, value);
+      final selected = value.controller.review! as SharedRoundReviewReady;
+      expect(selected.review.members, hasLength(2));
+      for (final member in selected.review.members) {
+        expect(member.review.review.payments, hasLength(50));
+      }
+      expect(find.text('Review 2 transactions'), findsOneWidget);
+      final dock = tester.getRect(find.byType(SlideToApprove));
+      for (var index = 0; index < 2; index++) {
+        final row = vaultControl(VaultSemanticIds.reviewOutputSummary(index));
+        await tester.ensureVisible(row);
+        await tester.pump();
+        expect(row.hitTestable(), findsOneWidget);
+        final summary = tester.widget<NavRow>(
+          find.ancestor(of: row, matching: find.byType(NavRow)),
+        );
+        expect(summary.title, 'Transaction ${index + 1}');
+        expect(summary.subtitle, contains(ScreenCopy.recipients(50)));
+        expect(tester.getRect(find.byType(SlideToApprove)), dock);
+      }
+      await tester.tap(vaultControl(VaultSemanticIds.reviewOutputSummary(1)));
+      await tester.pumpAndSettle();
+      expect(find.text('Transaction 2 of 2').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await _closeController(tester, value.controller);
+    },
+  );
 
   testWidgets('approval timeout requires another slide on the frozen review', (
     tester,

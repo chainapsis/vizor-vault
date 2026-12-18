@@ -9,7 +9,7 @@ enum IOSSigningRoundLimits {
   static let maximumMetadataBytes = 4096
   static let maximumResponseBytes = 131072
   static let maximumResponseSlots = 512
-  static let maximumReviewBytes = 262144
+  static let maximumReviewBytes = 551994
   static let maximumSide = 117
   static let repairSlotsPerFragment = 2
   static let requestSourceParts = 256

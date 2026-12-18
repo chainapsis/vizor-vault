@@ -240,6 +240,8 @@ pub(super) fn analyze<R: SpendRequestView>(
     if required.is_empty() || input_zat == 0 {
         return Err(SpendError::InvalidBalance);
     }
+    // The cheap counts first; the shape check below repeats them with the
+    // totals.
     if required.len() > policy.max_required_signatures {
         return Err(SpendError::ResourceSignatures);
     }
@@ -288,19 +290,36 @@ pub(super) fn analyze<R: SpendRequestView>(
                 .len()
                 .max(pczt.transparent().outputs().len() + pczt.pq_transparent().outputs().len())
     };
-    if total_actions > policy.max_total_actions {
-        return Err(SpendError::ResourceActions);
-    }
+    // Vault's one shape check, with the version 7 review items.
+    let listed = |pool: ReviewPool, quantum_safe: bool| {
+        outputs
+            .iter()
+            .filter(|output| {
+                output.pool == pool
+                    && (output.receiver_kind == ReceiverKind::QuantumSafe) == quantum_safe
+            })
+            .count()
+    };
+    policy.check_shape(&SpendShape {
+        ironwood_actions: action_count,
+        transparent_inputs: transparent_inputs.len(),
+        transparent_outputs: listed(ReviewPool::Transparent, false),
+        quantum_safe_inputs: quantum_safe_inputs.len(),
+        quantum_safe_outputs: listed(ReviewPool::Transparent, true),
+        transparent_actions: total_actions - action_count,
+        required_signatures: required.len(),
+        review_items: ReviewItemRule::Version7 {
+            valued_ironwood_outputs: listed(ReviewPool::Ironwood, false),
+        },
+        ..SpendShape::default()
+    })?;
+    debug_assert_eq!(
+        listed(ReviewPool::Transparent, false)
+            + listed(ReviewPool::Transparent, true)
+            + listed(ReviewPool::Ironwood, false),
+        outputs.len()
+    );
     let transparent_actions = total_actions - action_count;
-    let review_items = action_count
-        .checked_mul(2)
-        .and_then(|v| v.checked_add(transparent_inputs.len() + quantum_safe_inputs.len()))
-        .and_then(|value| value.checked_add(outputs.len()))
-        .ok_or(SpendError::ResourceReviewItems)?;
-    if review_items > policy.max_review_items {
-        return Err(SpendError::ResourceReviewItems);
-    }
-
     let external_payment_zat = outputs
         .iter()
         .filter(|output| {

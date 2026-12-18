@@ -16,19 +16,34 @@ impl PqWallet {
     }
 
     pub fn linked_tex_with_inputs(&self, with_own_payment: bool, count: usize) -> Result<Pair> {
+        self.linked_tex_from(0, 9, with_own_payment, count)
+    }
+
+    /// [`Self::linked_tex_with_inputs`] spending coins of funding transaction
+    /// `source` through ephemeral key `ephemeral`, so several pairs fill one
+    /// request.
+    pub fn linked_tex_from(
+        &self,
+        source: u32,
+        ephemeral: u32,
+        with_own_payment: bool,
+        count: usize,
+    ) -> Result<Pair> {
         ensure!(
             (1..=vault_protocol::signing_limits::MAX_PQ_INPUTS).contains(&count),
             "input count"
         );
-        let mut plan = self.move_out(2, 9)?;
-        plan.inputs = vec![self.input(0)?; count];
+        let mut plan = self.move_out(2, ephemeral)?;
+        let mut input = self.input(0)?;
+        input.source = source;
+        plan.inputs = vec![input; count];
         if with_own_payment {
             plan.outputs[0].value = Some(SEND_VALUE);
             plan.outputs.push(self.payment()?.outputs.remove(1));
         }
         let parent = self.build(&plan)?;
         let signed = Transaction::read(self.sign_itself(&parent)?.as_slice(), BranchId::Nu8)?;
-        let mut coin = self.coin(2, 9)?;
+        let mut coin = self.coin(2, ephemeral)?;
         coin.value = signed.transparent_bundle().context("bridge")?.vout[0]
             .value()
             .into_u64();

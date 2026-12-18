@@ -11,7 +11,7 @@ object ResponseLimits {
     const val maximumMetadataBytes = 4096
     const val maximumResponseBytes = 131072
     const val maximumResponseSlots = 512
-    const val maximumReviewBytes = 262144
+    const val maximumReviewBytes = 551994
     const val maximumSide = 117
     const val repairSlotsPerFragment = 2
     const val requestSourceParts = 256

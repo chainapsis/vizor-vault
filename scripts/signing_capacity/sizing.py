@@ -13,8 +13,8 @@ ORDINARY_RESPONSE = 57570
 PER_CHILD = 64
 PQ_INPUTS, MOVE_INPUTS = 16, 20
 COIN_PCZT = 8192
-RESOURCE_LIMITS = dict(facts=5120, core=2787347, member_json=131072,
-                       mobile_json=262144, metadata=4096)
+RESOURCE_LIMITS = dict(facts=5120, core=2787347, member_json=276480,
+                       mobile_json=551994, metadata=4096)
 
 
 @dataclass(frozen=True)

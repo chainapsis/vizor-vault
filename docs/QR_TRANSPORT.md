@@ -139,8 +139,9 @@ Apply the [protocol encoding limits](../crates/vault-protocol/PROTOCOL.md#encodi
 and [transport constants](../crates/vault-protocol/src/lib.rs).
 Fixture success alone cannot establish device capacity or justify raising a cap.
 
-Native scan results and one-member review are capped at 128 KiB; round review
-at 256 KiB. Reject oversized/non-ASCII input before Rust parsing. A bounded
+Native scan results are capped at 128 KiB. Review budgets follow the request's
+PCZT budget ([`signing_limits`](../crates/vault-protocol/src/lib.rs)): one
+member's review at 276,480 bytes and the round review at 551,994 bytes. Reject oversized/non-ASCII input before Rust parsing. A bounded
 non-ASCII frame ends a signing scan; the unified scan shows unsupported-QR
 guidance and the receive-address scan skips the frame, and both keep
 scanning. Enforce allocation/nesting/action/metadata caps before allocation.

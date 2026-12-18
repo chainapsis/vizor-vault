@@ -221,8 +221,8 @@ class Ordinary(unittest.TestCase):
         for n, state in ((0, 0), (65, 0), (1, 8388609)):
             with self.assertRaisesRegex(ValueError, "operation"):
                 plan([model.Child(1)] * n, state=state)
-        caps = dict(facts=5120, core=2787347, member_json=131072,
-                    mobile_json=262144, metadata=4096)
+        caps = dict(facts=5120, core=2787347, member_json=276480,
+                    mobile_json=551994, metadata=4096)
         self.assertTrue(model.resources_fit(**caps))
         for key in caps:
             self.assertFalse(model.resources_fit(**dict(caps, **{key: caps[key] + 1})))

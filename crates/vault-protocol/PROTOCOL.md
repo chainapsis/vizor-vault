@@ -46,7 +46,12 @@ and invalid on account and round-response bodies. Round children reject all
 information keys.
 
 Signing rounds have a 128 KiB body limit in both directions. Each coin-funded
-version 3 PCZT is limited to 8 KiB. Other PCZTs are limited to 64 KiB. A parser
+version 3 PCZT is limited to 8 KiB. Other PCZTs are limited to 64 KiB.
+[`SpendPolicy::check_shape`](../vault-core/src/spend/shape.rs) applies the
+action, signature and review item limits of every payment member of a round,
+version 7 included, for Vault and for producers. `CompactSignerView` bounds a
+member's PCZT before it is built, and `CompactSignerView::fit_one_request`
+counts the round request's framing against the envelope. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
 map as depth 1. Each container inside an unknown information value has at most
 64 elements and each string or byte string is at most 1024 bytes. A UFVK is at
