@@ -85,6 +85,11 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if !selection::setup_is_current(&ticket) {
                     return Err(MultiWalletError::StaleSelection);
                 }
+                let original_counter = if prepared.receipt.is_some() {
+                    Some(prepared.counter.clone())
+                } else {
+                    prepared.original_counter
+                };
                 let token = token()?;
                 let mut gate = gate()?;
                 if gate.epoch != epoch || !gate.busy {
@@ -105,7 +110,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                         prepared: addition,
                         document: prepared.document,
                         counter: prepared.counter,
-                        original_counter: prepared.original_counter,
+                        original_counter,
                         deadline: match lifetime {
                             AdditionLifetime::Immediate => Some(Instant::now() + SESSION_TIMEOUT),
                             AdditionLifetime::RecoveryOwner => None,

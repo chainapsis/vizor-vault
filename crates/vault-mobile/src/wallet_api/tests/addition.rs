@@ -75,14 +75,13 @@ fn draft_addition_keeps_original_until_exact_durable_ack() {
                 OK
             );
         } else if disposition == "invalid-readback" {
-            let mut invalid = staged.doc.clone();
-            invalid[30] ^= 1;
-            let refused = call(
+            // ACK carries no readback bytes; an uncommitted receipt is refused.
+            let refused = raw_call(
                 4,
                 [
                     &[],
-                    &invalid,
-                    &staged.counter,
+                    &[],
+                    &[],
                     &[],
                     &[],
                     &[],

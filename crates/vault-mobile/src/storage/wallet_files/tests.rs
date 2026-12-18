@@ -238,11 +238,12 @@ fn root_record_write_requires_empty_store_and_matching_pending_journal() {
     .unwrap();
     assert_eq!(f.read("root.bin"), Some(old));
     // Matching pending journal writes, reads back and finishes the journal.
+    let f = Fixture::new();
     crate::storage::with_wallet(|files| files.prepare_root(&store_id)).unwrap();
     crate::storage::with_wallet(|files| files.write_root_record(&new, &store_id)).unwrap();
     assert_eq!(f.read("root.bin"), Some(new));
     assert_eq!(f.read("root.prepare").unwrap()[8], 1);
-    assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    assert!(!crate::storage::with_wallet(|files| Ok(files.is_uncertain())).unwrap());
 }
 
 #[test]

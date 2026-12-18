@@ -1025,7 +1025,7 @@ fn presentation_write_reads_document_and_counter_from_rust_storage() {
     let session = call(15, [&[]; 8]).extra;
     let mut stale = added.counter.clone();
     stale[20] ^= 1;
-    let refused = call(
+    let refused = raw_call(
         12,
         [
             &root,
@@ -1042,7 +1042,7 @@ fn presentation_write_reads_document_and_counter_from_rust_storage() {
         refused.code, INVALID,
         "document and counter fields are owned by Rust storage"
     );
-    let staged = call(
+    let staged = raw_call(
         12,
         [
             &root,
