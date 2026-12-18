@@ -4,11 +4,14 @@
 //! Vault checks every payment member of a round with
 //! [`SpendPolicy::check_shape`]: shielded sends, shielding, migration,
 //! Sapling-funded sends, TEX steps and version 7 Quantum-Safe payments. A
-//! producer that builds signing requests calls the same check, and
-//! [`CompactSignerView::upper_bound_bytes`], before it shows a request, so it
-//! never offers one Vault will refuse for its size.
+//! producer that builds signing requests plans them with
+//! [`CompactSignerView::fit_one_request`] and the same policy before it shows
+//! one. That applies the shape check, the version 7 limits and the round's
+//! limits to the members' counts and compact view bounds, so the producer
+//! never offers a request Vault will refuse for its size.
 
 use super::{SpendError, SpendPolicy};
+use vault_protocol::signing_limits;
 
 /// How a member's review lists its items.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -206,15 +209,37 @@ impl CompactSignerView {
     }
 
     /// Whether these transactions, each its shape and compact view, fit one
-    /// signing request, reviewed and approved once: no more than the member
-    /// limit, the round's aggregate signatures and Quantum-Safe inputs within
-    /// their limits, each PCZT within the PCZT limit, together within the
-    /// request's PCZT budget, and with the round request's framing around
-    /// them within the envelope.
-    pub fn fit_one_request(children: &[(SpendShape, CompactSignerView)]) -> bool {
-        if children.is_empty() || children.len() > vault_protocol::MAX_SIGNING_ROUND_MEMBERS {
+    /// signing request under `policy`, reviewed and approved once.
+    ///
+    /// Each member passes [`SpendPolicy::check_shape`], a version 7 member
+    /// the version 7 limits too, and its PCZT stays within the policy's PCZT
+    /// limit. The round has no more than the member limit, its aggregate
+    /// signatures and Quantum-Safe inputs within their limits, its PCZTs
+    /// together within the request's PCZT budget, and the round request's
+    /// framing around them within the envelope.
+    pub fn fit_one_request(
+        policy: &SpendPolicy,
+        children: &[(SpendShape, CompactSignerView)],
+    ) -> bool {
+        if policy.validate().is_err()
+            || children.is_empty()
+            || children.len() > vault_protocol::MAX_SIGNING_ROUND_MEMBERS
+        {
             return false;
         }
+        let Some(bounds) = children
+            .iter()
+            .map(|(shape, view)| {
+                view.upper_bound_bytes().filter(|&bytes| {
+                    bytes <= policy.max_signer_pczt_bytes
+                        && policy.check_shape(shape).is_ok()
+                        && fits_version_7(shape, bytes)
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
         let total = |count: fn(&SpendShape) -> usize, limit: usize| {
             children
                 .iter()
@@ -226,21 +251,10 @@ impl CompactSignerView {
             vault_protocol::MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
         ) || !total(
             |shape| shape.quantum_safe_inputs,
-            vault_protocol::signing_limits::MAX_PQ_INPUTS,
+            signing_limits::MAX_PQ_INPUTS,
         ) {
             return false;
         }
-        let Some(bounds) = children
-            .iter()
-            .map(|(_, child)| {
-                child
-                    .upper_bound_bytes()
-                    .filter(|&bytes| bytes <= vault_protocol::MAX_PCZT_BYTES)
-            })
-            .collect::<Option<Vec<_>>>()
-        else {
-            return false;
-        };
         // A longer PCZT never takes a shorter length head, so the bounds'
         // framing covers the built request's.
         bounds
@@ -254,10 +268,50 @@ impl CompactSignerView {
     }
 }
 
+// Each fact Vault keeps for a round member (a shielded input or output, a
+// coin, a transparent input or output) costs at least a transparent output in
+// the compact view bound, so a request within the PCZT budget stays within
+// the round's fact limit.
+const _: () = assert!(
+    vault_protocol::MAX_SIGNING_TOTAL_PCZT_BYTES / CompactSignerView::TRANSPARENT_OUTPUT_BYTES
+        <= signing_limits::FACTS
+);
+
+/// The version 7 limits Vault's structural pass applies to a member before it
+/// parses it, for a member whose compact view bound is `bound` bytes. Earlier
+/// versions pass.
+fn fits_version_7(shape: &SpendShape, bound: usize) -> bool {
+    let ReviewItemRule::Version7 { .. } = shape.review_items else {
+        return true;
+    };
+    // A member spends Ironwood notes, ordinary transparent coins or
+    // Quantum-Safe coins, never two of them.
+    let coins = shape.transparent_inputs > 0 || shape.quantum_safe_inputs > 0;
+    let one_source = !(shape.transparent_inputs > 0
+        && (shape.quantum_safe_inputs > 0 || shape.ironwood_actions > 0));
+    // A coin-funded member counts its Ironwood actions with its outputs.
+    let outputs = shape
+        .transparent_outputs
+        .checked_add(shape.quantum_safe_outputs)
+        .and_then(|outputs| outputs.checked_add(if coins { shape.ironwood_actions } else { 0 }));
+    shape.orchard_actions == 0
+        && shape.sapling_spends == 0
+        && shape.sapling_outputs == 0
+        && one_source
+        && shape.transparent_inputs <= signing_limits::MAX_PQ_TRANSPARENT_INPUTS
+        && shape.quantum_safe_inputs <= signing_limits::MAX_PQ_INPUTS
+        && outputs.is_some_and(|outputs| outputs <= signing_limits::MAX_PQ_OUTPUTS)
+        && (!coins || bound <= signing_limits::MAX_PQ_PCZT_BYTES)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_protocol::{NetworkId, signing_limits};
+    use vault_protocol::NetworkId;
+
+    fn policy() -> SpendPolicy {
+        SpendPolicy::provisional(NetworkId::Testnet)
+    }
 
     /// Whether these views fit one request, with no signatures.
     fn fits(views: &[CompactSignerView]) -> bool {
@@ -265,7 +319,12 @@ mod tests {
             .iter()
             .map(|view| (SpendShape::default(), *view))
             .collect();
-        CompactSignerView::fit_one_request(&children)
+        CompactSignerView::fit_one_request(&policy(), &children)
+    }
+
+    /// Whether one member of this shape and view forms a request.
+    fn plans(shape: SpendShape, view: CompactSignerView) -> bool {
+        CompactSignerView::fit_one_request(&policy(), &[(shape, view)])
     }
 
     /// 50 recipients and four change outputs from one Ironwood note.
@@ -540,7 +599,7 @@ mod tests {
 
     #[test]
     fn a_request_plan_counts_the_round_signatures_and_quantum_safe_inputs() {
-        use vault_protocol::{MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, signing_limits};
+        use vault_protocol::MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES;
         let view = CompactSignerView {
             actions: 2,
             paying_outputs: 2,
@@ -559,9 +618,9 @@ mod tests {
         let mut children = vec![signing(63); 12];
         children.push(signing(MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES - 63 * 12));
         assert_eq!(MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, 817);
-        assert!(CompactSignerView::fit_one_request(&children));
+        assert!(CompactSignerView::fit_one_request(&policy(), &children));
         children.push(signing(1));
-        assert!(!CompactSignerView::fit_one_request(&children));
+        assert!(!CompactSignerView::fit_one_request(&policy(), &children));
         let coins = |inputs| {
             (
                 SpendShape {
@@ -573,8 +632,182 @@ mod tests {
             )
         };
         let mut children = vec![coins(1); signing_limits::MAX_PQ_INPUTS];
-        assert!(CompactSignerView::fit_one_request(&children));
+        assert!(CompactSignerView::fit_one_request(&policy(), &children));
         children.push(coins(1));
-        assert!(!CompactSignerView::fit_one_request(&children));
+        assert!(!CompactSignerView::fit_one_request(&policy(), &children));
+    }
+
+    #[test]
+    fn a_request_plan_refuses_a_member_the_shape_check_refuses() {
+        let view = CompactSignerView {
+            actions: 2,
+            paying_outputs: 2,
+            ..CompactSignerView::default()
+        };
+        let per_pool = signing_limits::MAX_ACTIONS_PER_POOL;
+        let signatures = vault_protocol::MAX_ACTION_SIGNATURES;
+        assert_eq!((per_pool, signatures), (64, 64));
+        let at = SpendShape {
+            ironwood_actions: per_pool,
+            required_signatures: signatures,
+            ..SpendShape::default()
+        };
+        assert!(plans(at, view));
+        for (over, cause) in [
+            (
+                SpendShape {
+                    ironwood_actions: per_pool + 1,
+                    ..at
+                },
+                SpendError::ResourceActions,
+            ),
+            (
+                SpendShape {
+                    required_signatures: signatures + 1,
+                    ..at
+                },
+                SpendError::ResourceSignatures,
+            ),
+            (
+                SpendShape {
+                    transparent_outputs: 1,
+                    ..at
+                },
+                SpendError::ResourceReviewItems,
+            ),
+        ] {
+            assert!(!plans(over, view), "{cause:?}");
+            assert_eq!(policy().check_shape(&over), Err(cause));
+            // One refused member refuses the whole request.
+            let children = [(SpendShape::default(), view), (over, view)];
+            assert!(!CompactSignerView::fit_one_request(&policy(), &children));
+        }
+        // A narrower policy narrows the plan, and an invalid one plans nothing.
+        let mut narrow = policy();
+        narrow.max_required_signatures = 1;
+        narrow.max_signer_pczt_bytes = view.upper_bound_bytes().unwrap();
+        let one = SpendShape {
+            required_signatures: 1,
+            ..SpendShape::default()
+        };
+        assert!(CompactSignerView::fit_one_request(&narrow, &[(one, view)]));
+        let two = SpendShape {
+            required_signatures: 2,
+            ..one
+        };
+        assert!(!CompactSignerView::fit_one_request(&narrow, &[(two, view)]));
+        let larger = CompactSignerView { memos: 1, ..view };
+        assert!(!CompactSignerView::fit_one_request(
+            &narrow,
+            &[(one, larger)]
+        ));
+        narrow.max_actions_per_pool = 0;
+        assert!(!CompactSignerView::fit_one_request(&narrow, &[(one, view)]));
+    }
+
+    #[test]
+    fn a_request_plan_applies_the_version_7_limits() {
+        let version_7 = ReviewItemRule::Version7 {
+            valued_ironwood_outputs: 0,
+        };
+        // Quantum-Safe coins to one P2PKH recipient.
+        let coins = |inputs| SpendShape {
+            quantum_safe_inputs: inputs,
+            transparent_outputs: 1,
+            transparent_actions: inputs,
+            required_signatures: inputs,
+            review_items: version_7,
+            ..SpendShape::default()
+        };
+        // Ordinary transparent coins moved to one Quantum-Safe output.
+        let move_in = |inputs| SpendShape {
+            transparent_inputs: inputs,
+            quantum_safe_outputs: 1,
+            transparent_actions: inputs,
+            required_signatures: inputs,
+            review_items: version_7,
+            ..SpendShape::default()
+        };
+        // An Ironwood-funded payment to Quantum-Safe outputs.
+        let ironwood = |outputs| SpendShape {
+            ironwood_actions: 2,
+            quantum_safe_outputs: outputs,
+            transparent_actions: outputs,
+            required_signatures: 1,
+            review_items: version_7,
+            ..SpendShape::default()
+        };
+        let small = bounded(CompactSignerView::default().upper_bound_bytes().unwrap());
+        let coin_limit = signing_limits::MAX_PQ_PCZT_BYTES;
+        let outputs = signing_limits::MAX_PQ_OUTPUTS;
+        let transparent = signing_limits::MAX_PQ_TRANSPARENT_INPUTS;
+        let quantum_safe = signing_limits::MAX_PQ_INPUTS;
+        assert_eq!(
+            (coin_limit, outputs, transparent, quantum_safe),
+            (8 * 1024, 16, 20, 16)
+        );
+        for (fits, over) in [
+            (coins(quantum_safe), coins(quantum_safe + 1)),
+            (move_in(transparent), move_in(transparent + 1)),
+            (ironwood(outputs), ironwood(outputs + 1)),
+            // A coin-funded member counts its Ironwood actions as outputs.
+            (
+                SpendShape {
+                    ironwood_actions: 2,
+                    transparent_outputs: outputs - 2,
+                    ..coins(1)
+                },
+                SpendShape {
+                    ironwood_actions: 2,
+                    transparent_outputs: outputs - 1,
+                    ..coins(1)
+                },
+            ),
+            // One kind of funds per member, and no Orchard or Sapling.
+            (
+                move_in(1),
+                SpendShape {
+                    quantum_safe_inputs: 1,
+                    ..move_in(1)
+                },
+            ),
+            (
+                move_in(1),
+                SpendShape {
+                    ironwood_actions: 2,
+                    ..move_in(1)
+                },
+            ),
+            (
+                ironwood(1),
+                SpendShape {
+                    orchard_actions: 2,
+                    ..ironwood(1)
+                },
+            ),
+            (
+                ironwood(1),
+                SpendShape {
+                    sapling_outputs: 2,
+                    ..ironwood(1)
+                },
+            ),
+        ] {
+            assert_eq!(policy().check_shape(&over), Ok(()), "{over:?}");
+            assert!(plans(fits, small), "{fits:?}");
+            assert!(!plans(over, small), "{over:?}");
+        }
+        // A coin-funded PCZT has its own byte limit; an Ironwood-funded one
+        // has the ordinary limit.
+        assert!(plans(coins(1), bounded(coin_limit)));
+        assert!(!plans(coins(1), bounded(coin_limit + 1)));
+        assert!(!plans(move_in(1), bounded(coin_limit + 1)));
+        assert!(plans(ironwood(1), bounded(coin_limit + 1)));
+        // An earlier version has none of these limits.
+        let ordinary = SpendShape {
+            review_items: ReviewItemRule::Ordinary,
+            ..ironwood(outputs + 1)
+        };
+        assert!(plans(ordinary, bounded(coin_limit + 1)));
     }
 }

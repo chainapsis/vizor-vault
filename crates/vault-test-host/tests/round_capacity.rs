@@ -619,6 +619,13 @@ fn every_member_kind_meets_its_producer_shape_and_view_bound() {
             );
             assert!(vault.is_ok(), "{network:?} {name}: {:?}", vault.err());
             assert_eq!(policy.check_shape(&shape), Ok(()), "{network:?} {name}");
+            // The request planner refuses no kind Vault accepts, except where
+            // the conservative view bound passes the PCZT limit.
+            assert_eq!(
+                CompactSignerView::fit_one_request(&policy, &[(shape, view)]),
+                view.fits_signer_pczt(),
+                "{network:?} {name}"
+            );
             let bound = view.upper_bound_bytes().unwrap();
             let actual = pczt.len();
             println!(

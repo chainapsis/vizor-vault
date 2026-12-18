@@ -281,6 +281,8 @@ fn planned(recipients: usize, address_bytes: usize) -> CompactSignerView {
 /// compact-view bound says the next recipient would not fit the request.
 fn pack_by_bytes(address_bytes: usize) -> Vec<usize> {
     let largest = signing_limits::MAX_ACTIONS_PER_POOL - CHANGE;
+    let policy =
+        SpendPolicy::provisional_exact(crate::selected_network(), SupportedConsensusBranch::Nu7);
     let mut plan: Vec<usize> = Vec::new();
     loop {
         let mut next = plan.clone();
@@ -299,7 +301,7 @@ fn pack_by_bytes(address_bytes: usize) -> Vec<usize> {
                 (shape, planned(recipients, address_bytes))
             })
             .collect();
-        if !CompactSignerView::fit_one_request(&children) {
+        if !CompactSignerView::fit_one_request(&policy, &children) {
             return plan;
         }
         plan = next;
