@@ -343,17 +343,24 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         };
         let remaining_delay_ms = reserved.budget.remaining_delay_ms();
         let session_fence = reserved.session_fence;
+        let commits_counter_early = publication.credential_identity().is_some();
+        let original_counter = if commits_counter_early {
+            Some(counter.clone())
+        } else {
+            Some(stored_counter)
+        };
         let prepared = Prepared {
             remaining_delay_ms,
             cleared_failures,
             original_document,
+            original_counter,
             document: staged,
             counter,
             publication,
             receipt: None,
             session_fence,
         };
-        if prepared.publication.credential_identity().is_some() {
+        if commits_counter_early {
             crate::storage::with_wallet(|files| files.persist_counter(&prepared.counter))
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
         }

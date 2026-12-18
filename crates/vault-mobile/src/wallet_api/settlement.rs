@@ -105,6 +105,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                         prepared: addition,
                         document: prepared.document,
                         counter: prepared.counter,
+                        original_counter: prepared.original_counter,
                         deadline: match lifetime {
                             AdditionLifetime::Immediate => Some(Instant::now() + SESSION_TIMEOUT),
                             AdditionLifetime::RecoveryOwner => None,
@@ -281,6 +282,25 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let counter = prepared.counter.clone();
     let document = prepared.document.clone();
     let changes_document = document != prepared.original_document;
+    let originals_current = crate::storage::with_wallet(|files| {
+        Ok(
+            files.document()?.as_deref() == Some(prepared.original_document.as_slice())
+                && files.counter()? == prepared.original_counter,
+        )
+    });
+    match originals_current {
+        Ok(true) => {}
+        Ok(false) => {
+            drop(prepared);
+            clear_claim(epoch);
+            let _ = selection::lock();
+            return Err(MultiWalletError::StaleSelection);
+        }
+        Err(_) => {
+            publish(epoch, handle, Entry::Prepared(prepared))?;
+            return Ok(response(STORAGE, 0, &EMPTY_TOKEN, &[], &[], &[]));
+        }
+    }
     if crate::storage::with_wallet(|files| files.persist_counter(&counter)).is_err() {
         // Counter replacement is not a document mutation. Return the same
         // staged owner so native may retry or produce the unchanged proof.

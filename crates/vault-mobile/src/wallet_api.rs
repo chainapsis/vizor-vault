@@ -83,6 +83,7 @@ struct AdditionAuthorization {
     prepared: PreparedAddition,
     document: Vec<u8>,
     counter: Vec<u8>,
+    original_counter: Option<Vec<u8>>,
     deadline: Option<Instant>,
 }
 struct ReadAuthorization {
@@ -179,6 +180,7 @@ struct Prepared {
     /// only from FAILED_UNLOCK_THRESHOLD and saturated at 255; otherwise 0.
     cleared_failures: u8,
     original_document: Vec<u8>,
+    original_counter: Option<Vec<u8>>,
     document: Vec<u8>,
     counter: Vec<u8>,
     publication: Publication,
@@ -1017,6 +1019,14 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], value.as_slice()))
         }
         12 => {
+            if !f[1].is_empty()
+                || !f[2].is_empty()
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| ![0, 4, 5, 6, 7].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
             let _worker = Worker::begin();
             let mut gate = gate()?;
             if gate.busy
@@ -1034,7 +1044,11 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let result = (|| {
                 let action = selection::begin_presentation_action(f[6])?;
                 let root = RootRecord::from_protected_record(f[0])?;
-                let mut document = VaultDocument::open(&root, f[1])?;
+                let (stored_document, stored_counter) = crate::storage::with_wallet(|files| {
+                    Ok((files.document_required()?, files.counter()?))
+                })
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+                let mut document = VaultDocument::open(&root, &stored_document)?;
                 let name = std::str::from_utf8(f[4]).map_err(|_| MultiWalletError::InvalidInput)?;
                 let [avatar] = f[7] else {
                     return Err(MultiWalletError::InvalidInput);
@@ -1046,13 +1060,19 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     selection::rewrite_presentation(&action, &mut document, name, *avatar)?;
                 let write = document.prepare_write(&root)?;
                 let bytes = write.bytes().to_vec();
-                let counter = if f[2].is_empty() {
-                    // The auxiliary checkpoint is not custody. Rebuild only the
-                    // conservative maximum wait; never grant a fresh probe.
-                    AttemptBudget::restore(&root, None, document.occupied() != 0, clock(f[5])?)?
+                let counter = match &stored_counter {
+                    Some(counter) => counter.clone(),
+                    None => {
+                        // The auxiliary checkpoint is not custody. Rebuild only the
+                        // conservative maximum wait; never grant a fresh probe.
+                        AttemptBudget::restore(
+                            &root,
+                            None,
+                            document.occupied() != 0,
+                            clock(f[5])?,
+                        )?
                         .seal(&root)?
-                } else {
-                    f[2].to_vec()
+                    }
                 };
                 let handle = token()?;
                 publish_prepared(
@@ -1061,7 +1081,8 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     Prepared {
                         remaining_delay_ms: 0,
                         cleared_failures: 0,
-                        original_document: f[1].to_vec(),
+                        original_document: stored_document,
+                        original_counter: stored_counter,
                         document: bytes,
                         counter,
                         publication: Publication::Changed(

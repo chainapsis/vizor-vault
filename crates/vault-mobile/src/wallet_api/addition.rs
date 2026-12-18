@@ -157,6 +157,7 @@ pub(super) fn finish_addition(
                 remaining_delay_ms: 0,
                 cleared_failures: 0,
                 original_document: f[1].to_vec(),
+                original_counter: auth.original_counter,
                 document: bytes,
                 counter: auth.counter,
                 publication: Publication::Open(

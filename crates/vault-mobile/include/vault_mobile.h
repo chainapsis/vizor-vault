@@ -471,8 +471,8 @@ typedef struct VaultNativeFinishResult {
  * 19 reserved (rejected),20 onboarding reminder,21 selected summary,
  * 22 selected credential identity,33 commit staged owner,34 observe orphan state
  * for root fact field 7 byte,35 write 103-byte root record field 0 with store id field 7.
- * Commands 2,4,10 and 33 carry no document or counter field: Rust reads the wallet
- * files under the installed vault area. Reserve persists and reads back the counter
+ * Commands 2,4,10,12 and 33 carry no document or counter field: Rust reads the
+ * wallet files under the installed vault area. Reserve persists and reads back the counter
  * under GATE before returning a token. Commit writes the counter, rechecks its lock
  * and selection fences, writes the changed document, and keeps the durable receipt
  * for ACK. Cancel derives the unchanged-document proof from Rust's own writer view.
@@ -502,8 +502,9 @@ typedef struct VaultNativeFinishResult {
  * The name belongs to the exact live viewing context. Hidden/base-empty names
  * are native device-private personas; no key, fingerprint or origin is returned.
  * It is display only and must not be written into stored/retained presentation.
- * Command 12 fields: root,document,counter,empty,name UTF8,clock,session8,avatar byte.
- * Its clock is required only for conservative recovery of an absent auxiliary counter.
+ * Command 12 fields: root,empty,empty,empty,name UTF8,clock,session8,avatar byte.
+ * Rust reads the document and counter from the installed vault files. Its clock is
+ * required only for conservative recovery of an absent auxiliary counter.
  * Command 13 extra: store id[16] + selected wallet id[16], never other slots.
  * Native owner persists reservation before probe and both staged files before ACK.
  * Existing document/counter bytes must be supplied from post-fsync readback. */

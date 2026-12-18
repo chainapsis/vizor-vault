@@ -658,6 +658,7 @@ fn presentation_write_recovers_missing_attempts_with_maximum_delay() {
     let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
     assert_eq!(done.code, OK);
     let session = call(15, [&[]; 8]).extra;
+    crate::storage::with_wallet(|files| files.set_test_file("attempts.bin", &[])).unwrap();
     let prepared = call(
         12,
         [
@@ -942,5 +943,113 @@ fn failed_or_cancelled_unlock_can_retry_without_another_global_lock() {
         &[],
     );
     assert_eq!(done.code, OK);
+    call(6, [&[]; 8]);
+}
+
+#[test]
+fn presentation_write_reads_document_and_counter_from_rust_storage() {
+    let _serial = crate::global_c_abi_test_guard();
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    let session = call(15, [&[]; 8]).extra;
+    let mut stale = added.counter.clone();
+    stale[20] ^= 1;
+    let refused = call(
+        12,
+        [
+            &root,
+            &added.doc,
+            &stale,
+            &[],
+            b"Public fixture",
+            &clock(),
+            &session,
+            &[2],
+        ],
+    );
+    assert_eq!(
+        refused.code, INVALID,
+        "document and counter fields are owned by Rust storage"
+    );
+    let staged = call(
+        12,
+        [
+            &root,
+            &[],
+            &[],
+            &[],
+            b"Public fixture",
+            &clock(),
+            &session,
+            &[2],
+        ],
+    );
+    assert_eq!(staged.code, PENDING);
+    assert_eq!(staged.counter, added.counter);
+    assert_ne!(staged.doc, added.doc);
+    let committed = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+    assert_eq!(committed.code, OK);
+    let acked = raw_call(4, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+    assert_eq!(acked.code, OK);
+    let shown = call(11, [&[]; 8]);
+    assert_eq!(&shown.extra[2..16], b"Public fixture");
+    assert_eq!(shown.extra[130], 2);
+    call(6, [&[]; 8]);
+}
+
+#[test]
+fn commit_refuses_changed_document_or_counter_on_disk() {
+    let _serial = crate::global_c_abi_test_guard();
+    for alter_document in [false, true] {
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let session = call(15, [&[]; 8]).extra;
+        let staged = call(
+            12,
+            [
+                &root,
+                &[],
+                &[],
+                &[],
+                b"Public fixture",
+                &clock(),
+                &session,
+                &[2],
+            ],
+        );
+        assert_eq!(staged.code, PENDING);
+        let mut altered_counter = added.counter.clone();
+        altered_counter[20] ^= 1;
+        let mut altered_document = added.doc.clone();
+        altered_document[20] ^= 1;
+        let (disk_counter, disk_document) = if alter_document {
+            (added.counter.clone(), altered_document)
+        } else {
+            (altered_counter, added.doc.clone())
+        };
+        crate::storage::with_wallet(|files| {
+            files.set_test_file("wallets.bin", &disk_document)?;
+            files.set_test_file("attempts.bin", &disk_counter)
+        })
+        .unwrap();
+        let refused = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+        assert_eq!(refused.code, STALE, "alter_document={alter_document}");
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.counter()).unwrap(),
+            Some(disk_counter),
+            "alter_document={alter_document}"
+        );
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.document()).unwrap(),
+            Some(disk_document),
+            "alter_document={alter_document}"
+        );
+    }
     call(6, [&[]; 8]);
 }
