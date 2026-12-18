@@ -24,10 +24,7 @@ enum Presence {
 pub(super) enum AutoLockEvent {
     Active,
     Inactive,
-    /// `None` when the preference is unreadable or outside 0, 30 and 60.
-    Background {
-        delay_seconds: Option<u64>,
-    },
+    Background,
     LockNow,
     /// The grace deadline may have passed.
     Wake,
@@ -52,9 +49,20 @@ pub(super) struct AutoLock {
     presence: Presence,
     /// Auto-lock asked for a Lock and has admitted nothing since.
     requested: bool,
+    /// Stored delay; zero until policy storage reads a valid record or fails
+    /// closed to immediate locking.
+    delay_seconds: u64,
 }
 
 impl AutoLock {
+    pub(super) fn set_delay_seconds(&mut self, delay: u64) {
+        self.delay_seconds = if AUTO_LOCK_DELAYS_SECONDS.contains(&delay) {
+            delay
+        } else {
+            0
+        };
+    }
+
     /// `lock_pending` is the session fence before this event.
     pub(super) fn apply(
         &mut self,
@@ -83,7 +91,7 @@ impl AutoLock {
                 }
                 !device_safe
             }
-            AutoLockEvent::Background { delay_seconds } => {
+            AutoLockEvent::Background => {
                 if self.is_background() {
                     // Duplicate callbacks share the first captured epoch.
                     false
@@ -95,8 +103,9 @@ impl AutoLock {
                     false
                 } else {
                     entered = true;
-                    let deadline_ms = delay_seconds
-                        .and_then(|seconds| seconds.checked_mul(1_000))
+                    let deadline_ms = self
+                        .delay_seconds
+                        .checked_mul(1_000)
                         .and_then(|delay| now_ms.checked_add(delay));
                     self.presence = Presence::Background { deadline_ms };
                     deadline_ms.is_none() || !device_safe || self.expired(now_ms)
@@ -145,6 +154,11 @@ impl AutoLock {
 
     pub(super) fn is_background(&self) -> bool {
         matches!(self.presence, Presence::Background { .. })
+    }
+
+    #[cfg(test)]
+    pub(super) fn delay_seconds_for_test(&self) -> u64 {
+        self.delay_seconds
     }
 
     /// What is left of the grace period, if one runs.

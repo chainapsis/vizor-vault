@@ -184,6 +184,24 @@ internal object AdmissionCode {
     const val BUSY = 3
 }
 
+internal object StorageArea {
+    const val VAULT = 1
+    const val SECURITY_LOG = 2
+    const val POLICY = 3
+}
+
+internal object PolicySetting {
+    const val ONE_TIME_ADDRESS_VERIFICATION = 1
+    const val AUTO_LOCK = 2
+}
+
+internal object PolicyOp {
+    const val BOOTSTRAP = 1
+    const val READ = 2
+    const val SET = 3
+    const val READ_CACHED = 4
+}
+
 internal object QrDisplay {
     const val ACCOUNT = 1
     const val RESPONSE = 2

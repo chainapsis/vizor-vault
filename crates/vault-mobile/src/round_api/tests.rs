@@ -2602,7 +2602,7 @@ fn one_time_typed_round_hidden_ack_preserves_disabled_status_without_review_or_q
             drop(viewing);
             for enabled in [1, 0] {
                 assert_eq!(
-                    crate::vault_one_time_address_verification_policy_set(enabled),
+                    crate::one_time_policy::POLICY.set(enabled),
                     VaultNativeStatus::Ok
                 );
                 let stale = crate::vault_round_acknowledge_hidden(hidden.hidden.clone());
@@ -2750,10 +2750,7 @@ fn preparation_rechecks_live_generation_before_publication() {
 fn one_time_policy_mutation_rejected_during_first_round_review() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
-    assert_eq!(
-        crate::vault_one_time_address_verification_policy_set(1),
-        VaultNativeStatus::Ok
-    );
+    assert_eq!(crate::one_time_policy::POLICY.set(1), VaultNativeStatus::Ok);
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
     let begun = prepare_request(
         fixture.request,
@@ -2767,25 +2764,19 @@ fn one_time_policy_mutation_rejected_during_first_round_review() {
         assert_eq!(viewing.round.worker_count(), 0);
     }
     assert_eq!(
-        crate::vault_one_time_address_verification_policy_set(0),
+        crate::one_time_policy::POLICY.set(0),
         VaultNativeStatus::Pending
     );
     assert!(crate::one_time_policy::POLICY.enabled());
     assert!(review(begun.review()).is_ok());
     terminal_cancel(begun.terminal_cancel()).unwrap();
-    assert_eq!(
-        crate::vault_one_time_address_verification_policy_set(0),
-        VaultNativeStatus::Ok
-    );
+    assert_eq!(crate::one_time_policy::POLICY.set(0), VaultNativeStatus::Ok);
 }
 
 #[test]
 fn one_time_mixed_round_projects_sources_and_verifies_the_native_response() {
     let _guard = crate::lock_process_owner_for_test();
-    assert_eq!(
-        crate::vault_one_time_address_verification_policy_set(1),
-        VaultNativeStatus::Ok
-    );
+    assert_eq!(crate::one_time_policy::POLICY.set(1), VaultNativeStatus::Ok);
     let selection = install_one_time_testnet_selection();
     let selected = crate::viewing_api::snapshot().unwrap();
     let child = retained_one_time_child(include_bytes!(

@@ -71,7 +71,7 @@ class MainActivityPrivateWorkLockTest {
             LifecycleReply.BUSY to "vault_busy", LifecycleReply.STORAGE to "vault_storage",
             LifecycleReply.INTERRUPTED to "vault_inactive")
         for ((answer, reply) in expected) {
-            activity.lifecycleDriver = AndroidLifecycleDriver({ 30 }, { true }, RoundScheduler()) { event, _, _, arg ->
+            activity.lifecycleDriver = AndroidLifecycleDriver({ true }, RoundScheduler()) { event, _, _, arg ->
                 assertEquals(LifecycleEvent.USER_LOCK, event); assertEquals(1L, arg)
                 LifecycleResult(reply = answer)
             }

@@ -6,7 +6,7 @@
 //! `Unsupported`; ignored cases name their missing public test capability.
 //! See `session_contract/README.md`.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,6 +33,40 @@ const HIDDEN_PASSPHRASE: &[u8] = b"public fixture passphrase";
 
 /// The C ABI owner is process-global, so cases run one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
+
+/// Installs the process policy storage once and stores the Auto-lock delay the
+/// native adapter would have persisted before reporting BACKGROUND.
+fn set_stored_auto_lock_delay(seconds: u64) {
+    static STORAGE: OnceLock<()> = OnceLock::new();
+    STORAGE.get_or_init(|| {
+        let mut nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |value| value.as_nanos());
+        nonce ^= u128::from(std::process::id());
+        let path = std::env::temp_dir().join(format!(
+            "vault-session-contract-{}-{nonce}",
+            std::process::id()
+        ));
+        let bytes = path.as_os_str().as_encoded_bytes();
+        // SAFETY: path is live and Android-like host tests pass no protection callback.
+        let status = unsafe {
+            vault_mobile::vault_storage_install(3, bytes.as_ptr(), bytes.len(), std::ptr::null())
+        };
+        assert_eq!(status, VaultNativeStatus::Ok);
+    });
+    let mut out = 0u32;
+    // SAFETY: out is a writable local and the stored delay is validated by Rust.
+    let status = unsafe {
+        vault_mobile::vault_policy_setting(
+            2,
+            3,
+            u32::try_from(seconds).unwrap(),
+            vault_mobile::VAULT_FACT_FOREGROUND,
+            &mut out,
+        )
+    };
+    assert_eq!(status, VaultNativeStatus::Ok);
+}
 
 /// Device safe; a user Lock also needs the foreground and registered roots.
 const SAFE: u32 = 1 << 10;
@@ -288,9 +322,11 @@ impl Driver {
         if code != 5 {
             self.os_safe = code == 1;
         }
-        let delay = event.delay_ms.map_or(u64::MAX, |value| value / 1_000);
+        if code == 3 {
+            set_stored_auto_lock_delay(event.delay_ms.map_or(0, |value| value / 1_000));
+        }
         let facts = if code == 4 { 0 } else { SAFE };
-        let decision = vault_lifecycle_event(code, event.now_ms, facts, delay);
+        let decision = vault_lifecycle_event(code, event.now_ms, facts, 0);
         assert_eq!(decision.status, VaultNativeStatus::Ok);
         let locks = decision.effects & PUBLISH != 0;
         self.deadline_ms =
@@ -535,6 +571,7 @@ fn run_case(case: &Case) -> Outcome {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    set_stored_auto_lock_delay(30);
     let mut driver = Driver::new();
     driver.set_start(&case.start);
     let mut mismatches = Vec::new();

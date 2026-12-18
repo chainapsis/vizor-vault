@@ -2,19 +2,6 @@
 
 use super::*;
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_oneTimeAddressVerificationPolicySet(
-    _env: JNIEnv<'_>,
-    _object: JObject<'_>,
-    enabled: jint,
-) -> jint {
-    if enabled < 0 {
-        VaultNativeStatus::InvalidInput as jint
-    } else {
-        vault_one_time_address_verification_policy_set(enabled as u32) as jint
-    }
-}
-
 /// Returns the nonzero registry ticket, or 0 when refused.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workBegin(
@@ -311,4 +298,56 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_walletContextChec
             .map_or(ptr::null_mut(), |()| output.into_raw())
     }))
     .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_storageInstall<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    area: jint,
+    path: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Ok(area), Ok(path)) = (u32::try_from(area), env.convert_byte_array(&path)) else {
+            return VaultNativeStatus::InvalidInput as jint;
+        };
+        if path.is_empty() || path.len() > 4096 {
+            return VaultNativeStatus::InvalidInput as jint;
+        }
+        // SAFETY: path is held live for this call; Android passes no protection
+        // callbacks and Rust enforces private permissions directly.
+        unsafe { vault_storage_install(area, path.as_ptr(), path.len(), ptr::null()) as jint }
+    }))
+    .unwrap_or(VaultNativeStatus::Internal as jint)
+}
+
+/// Packs status in the high 32 bits and the resulting setting value in the low
+/// 32 bits; null/garbled JNI input cannot become success.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_policySetting(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    setting: jint,
+    op: jint,
+    value: jint,
+    facts: jint,
+) -> jlong {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (status, out) = match (
+            u32::try_from(setting),
+            u32::try_from(op),
+            u32::try_from(value),
+            u32::try_from(facts),
+        ) {
+            (Ok(setting), Ok(op), Ok(value), Ok(facts)) => {
+                let mut out = 0;
+                // SAFETY: out is a writable local for this call.
+                let status = unsafe { vault_policy_setting(setting, op, value, facts, &mut out) };
+                (status as u32, out)
+            }
+            _ => (VaultNativeStatus::InvalidInput as u32, 0),
+        };
+        (((u64::from(status)) << 32) | u64::from(out)) as jlong
+    }))
+    .unwrap_or(((VaultNativeStatus::Internal as u64) << 32) as jlong)
 }

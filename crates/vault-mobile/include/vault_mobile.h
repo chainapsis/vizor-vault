@@ -209,6 +209,15 @@ enum {
 #define VAULT_ADMISSION_STORAGE 1u
 #define VAULT_ADMISSION_INACTIVE 2u
 #define VAULT_ADMISSION_BUSY 3u
+#define VAULT_STORAGE_AREA_VAULT 1u
+#define VAULT_STORAGE_AREA_SECURITY_LOG 2u
+#define VAULT_STORAGE_AREA_POLICY 3u
+#define VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION 1u
+#define VAULT_POLICY_SETTING_AUTO_LOCK 2u
+#define VAULT_POLICY_OP_BOOTSTRAP 1u
+#define VAULT_POLICY_OP_READ 2u
+#define VAULT_POLICY_OP_SET 3u
+#define VAULT_POLICY_OP_READ_CACHED 4u
 #define VAULT_QR_ACCOUNT 1u
 #define VAULT_QR_RESPONSE 2u
 #define VAULT_QR_BOOST 4u
@@ -305,8 +314,39 @@ typedef struct VaultNativeLeaseResult {
   VaultNativeToken lease;
 } VaultNativeLeaseResult;
 
-// enabled must be 0 or 1; returns the existing native status code.
-uint32_t vault_one_time_address_verification_policy_set(uint32_t enabled);
+/* Native storage areas. Rust owns all path operations, owner/link/mode/size
+ * checks, temporary publication and sync under the installed directory.
+ * area: 1 vault-root-v1, 2 security-log, 3 settings policy.
+ * The protection callbacks are iOS-only; Android passes NULL and Rust enforces
+ * permissions directly under no-backup storage. apply runs before the first
+ * byte of a new temporary and when a directory is first created; verify runs
+ * on every read and on the target immediately after rename. Callbacks never
+ * re-enter Rust, receive no secret and run on the existing worker, never the
+ * main thread. A missing iOS callback or either nonzero answer is a storage
+ * failure. Install each area once per process on the worker. */
+typedef struct VaultStorageProtection {
+  void *context;
+  uint32_t (*apply)(void *context, const char *path, uint32_t directory);
+  uint32_t (*verify)(void *context, const char *path, uint32_t directory);
+} VaultStorageProtection;
+uint32_t vault_storage_install(uint32_t area, const uint8_t *path, size_t len,
+    const VaultStorageProtection *protection);
+
+/* Settings policy owned by Rust, storing versioned records under the policy
+ * area: setting 1 is one-time address verification (0/1), setting 2 is the
+ * Auto-lock delay (0/30/60 seconds). op 1 bootstraps, 2 reads, 3 sets, 4 reads
+ * only the in-memory cached value without file I/O (unavailable when not
+ * loaded or failed). facts carries native admission facts; one-time SET
+ * checks START admission before publishing OFF and Auto-lock SET requires
+ * FOREGROUND. *out may be NULL and otherwise receives the resulting value on
+ * success.
+ * One-time SET publishes OFF before the pending marker and value, then ON,
+ * then removes the marker; a busy refusal leaves policy, files and tickets
+ * unchanged, and a failed change republishes OFF and latches unavailable.
+ * Auto-lock SET writes atomically and reads back before the Auto-lock owner
+ * uses it; an unreadable preference is an immediate lock (0 seconds). */
+uint32_t vault_policy_setting(uint32_t setting, uint32_t op, uint32_t value,
+    uint32_t facts, uint32_t *out);
 
 /* Process registry of admitted private work and its sticky cleanup-fault
  * latch. Kind 1 is receive-address verification. Begin returns a nonzero
@@ -725,13 +765,13 @@ uint32_t vault_viewing_status(void);
  * an event with the facts it sees (VAULT_FACT_*), then runs the returned effects
  * from the lowest bit up. It keeps one timer and the replies it owes; Rust owns
  * order, waiting, retry and every answer.
- * now_ms is the sleep-inclusive monotonic clock. arg is the Auto-lock delay in
- * seconds for BACKGROUND (any value but 0, 30 or 60 is unreadable), a ticket
- * that still owes a reply or 0 for WAKE, 1 for USER_LOCK when the public frame
- * is already painted, 1 for LOCK_NOW when the screen can no longer show private
- * work, and 1 for DETACHED when the screen is destroyed, not replaced. Call it on the main thread, except ADMISSION, which
- * any thread may ask, and DRAIN, which the native worker runs. Any status but 0
- * admits nothing. */
+ * now_ms is the sleep-inclusive monotonic clock. BACKGROUND takes no argument
+ * and reads the delay Rust owns after policy persistence/readback. arg is a
+ * ticket that still owes a reply or 0 for WAKE, 1 for USER_LOCK when the public
+ * frame is already painted, 1 for LOCK_NOW when the screen can no longer show
+ * private work, and 1 for DETACHED when the screen is destroyed, not replaced.
+ * Call it on the main thread, except ADMISSION, which any thread may ask, and
+ * DRAIN, which the native worker runs. Any status but 0 admits nothing. */
 typedef struct VaultLifecycleResult {
   uint32_t status;
   uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */
