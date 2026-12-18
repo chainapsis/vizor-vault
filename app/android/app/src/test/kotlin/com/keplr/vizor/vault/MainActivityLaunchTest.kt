@@ -679,11 +679,12 @@ class MainActivityLaunchTest {
     @Test fun anotherNativeOperationDropsThePendingSetupNotice() {
         val activity = launchController().get()
         TestActivityPrivateWork(activity)
+        ReflectionHelpers.setField(activity, "isForeground", true)
         ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
         val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
         val network = kind.enumConstants!!.single { (it as Enum<*>).name == "NETWORK" }
-        val reserve = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
-        val scope = reserve.invoke(activity, network, "public-test-operation", false)
+        val reserve = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Admit::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        val scope = reserve.invoke(activity, network, "public-test-operation", Admit.START, false)
         try {
             assertNull(activity.onRetainNonConfigurationInstance())
         } finally {
@@ -698,8 +699,8 @@ class MainActivityLaunchTest {
         ReflectionHelpers.setField(activity, "pendingSetupInterruption", RecoverySetupInterruption.INTERRUPTED)
         val kind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
         val generic = kind.enumConstants!!.single { (it as Enum<*>).name == "GENERIC" }
-        val reserve = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
-        val scope = reserve.invoke(activity, generic, "automatic-resume-reset", true)
+        val reserve = MainActivity::class.java.getDeclaredMethod("reserveScope", kind, String::class.java, Admit::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        val scope = reserve.invoke(activity, generic, "automatic-resume-reset", Admit.OWNED, true)
         try {
             assertSame(RecoverySetupInterruption.INTERRUPTED, activity.onRetainNonConfigurationInstance())
         } finally {
