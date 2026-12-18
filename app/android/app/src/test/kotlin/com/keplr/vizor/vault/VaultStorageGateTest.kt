@@ -314,7 +314,7 @@ class VaultStorageGateTest {
         f.create()
         f.native.signingStatus = 9
         val read = f.second.prepareRoundForTest(ByteArray(32) { 1 })
-        rejects(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
+        rejects(VaultFailureCode.STORAGE) { read.finish(read.cipher, f.lifetime, f.ticket) }
         rejects(VaultFailureCode.BUSY) { f.remove() }
         read.close()
         f.remove().close()

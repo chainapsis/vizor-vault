@@ -721,11 +721,11 @@ class VaultStoreTest {
         f.create()
         f.native.signingStatus = 1
         f.store.prepareRoundForTest(ByteArray(32) { 1 }).use { read ->
-            fails(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
+            fails(VaultFailureCode.INVALID_INPUT) { read.finish(read.cipher, f.lifetime, f.ticket) }
         }
         f.native.signingStatus = 1
         f.store.prepareRoundForTest(ByteArray(32) { 7 }).use { read ->
-            fails(VaultFailureCode.NATIVE) { read.finish(read.cipher, f.lifetime, f.ticket) }
+            fails(VaultFailureCode.INVALID_INPUT) { read.finish(read.cipher, f.lifetime, f.ticket) }
         }
         assertEquals(2, f.native.signatures)
         assertEquals(0, f.native.addressVerifications)
