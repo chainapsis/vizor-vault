@@ -328,7 +328,9 @@ final class _WalletInventory {
         _app._expectedCreatedProfile != null &&
         const {AppStage.checklist, AppStage.protection}.contains(route.stage);
     // A completed PIN presentation refusal has an actionable entry result,
-    // even if there is no new foreground event to trigger an observation.
+    // even if there is no new foreground event to trigger an observation. It
+    // carries a diagnostic; an inactive inspection that never began does not,
+    // and is deferred like a busy one.
     final inactivePasscodeRefusal =
         entryRequested &&
         settledFailure?.code == 'vault_inactive' &&

@@ -26,6 +26,7 @@ internal class SyntheticRecoveryNative : RecoveryNative {
     var abortStatus = 0
     var resetSucceeds = true
     var inputReference: ByteArray? = null
+    var submittedIndices: ByteArray? = null
 
     fun packet(bytes: ByteArray, status: Int = 0): ByteArray =
         (ByteBuffer.allocate(4 + bytes.size).putInt(status).put(bytes).array()).also { packets.add(it) }
@@ -39,6 +40,7 @@ internal class SyntheticRecoveryNative : RecoveryNative {
     override fun restore(indices: ByteArray): ByteArray {
         restores++
         inputReference = indices
+        submittedIndices = indices.copyOf()
         if (restoreStatus != 0) return packet(byteArrayOf(), restoreStatus)
         owned = true
         return packet(ByteArray(tokenBytes) { 9 })
@@ -52,7 +54,6 @@ internal class SyntheticRecoveryNative : RecoveryNative {
     var quizGeneration = 0L
     var remaining = 3
     var quizChoices = 0
-    var invalidQuizOptions = false
     var returnQuizStatus = 0
 
     override fun beginQuiz(token: ByteArray): ByteArray {
@@ -92,7 +93,7 @@ internal class SyntheticRecoveryNative : RecoveryNative {
         putLong(++quizGeneration)
         repeat(5) { option ->
             val word = when {
-                outcome in 3..4 || invalidQuizOptions -> 0
+                outcome in 3..4 -> 0
                 option == 0 -> wordValue
                 else -> option * 384
             }
@@ -142,12 +143,9 @@ class RecoverySessionTest {
         val native = SyntheticRecoveryNative()
         var clock = 100L
         val session = AndroidRecoverySession(native, { clock }, mode)
-        fun choose(index: Int) {
-            native.dictionaryWords[index].forEach { session.type(it) }
-            assertTrue(index in session.candidates())
-            session.select(index)
-        }
-        fun enterPhrase() { repeat(24) { choose(it) } }
+        /** Word N carries dictionary index N. */
+        fun submit() = session.adoptRestoreIndices(phrase())
+        fun phrase() = ByteArray(48) { if (it % 2 == 1) (it / 2).toByte() else 0 }
         fun answer(option: Int) = session.chooseQuiz(session.quizGeneration, option)
         fun exhaust() { session.startQuiz(); repeat(3) { answer(1) } }
         fun complete() { session.startQuiz(); repeat(24) { answer(0) } }
@@ -330,10 +328,9 @@ class RecoverySessionTest {
 
     @Test fun restoreUsesExactIndicesThenClearsPhraseWithoutBackupChallenge() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
-        f.enterPhrase()
-        assertEquals(23, f.session.wordIndex(23))
-        f.session.beginConfirmation()
+        f.submit()
         assertEquals(1, f.native.restores)
+        assertArrayEquals(f.phrase(), f.native.submittedIndices)
         assertTrue(f.native.inputReference!!.all { it == 0.toByte() })
         assertNull(f.session.wordIndex(0))
         assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
@@ -349,55 +346,29 @@ class RecoverySessionTest {
         f.session.close()
     }
 
-    @Test fun restoreTypingAndDraftCreationHaveNoInputDeadline() {
+    @Test fun restoreEntryAndDraftCreationHaveNoInputDeadline() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
         f.clock += 901_000
-        f.session.replacePrefix("a")
-        f.session.select(0)
-        f.clock += 901_000
-        repeat(22) { f.choose(it + 1) }
-        f.choose(23)
-        f.session.beginConfirmation()
+        f.submit()
         assertNull(f.session.workDeadline)
         assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
         f.session.close()
     }
 
-    @Test fun passcodeCancelReturnsToCompletedEntryAndRetiresTheValidatedDraft() {
-        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
-        f.enterPhrase()
-        f.session.beginConfirmation()
-        f.session.returnToCompletedRestore()
-        assertEquals(AndroidRecoverySession.Phase.ENTERING, f.session.phase)
-        assertEquals(24, f.session.selectedCount)
-        assertTrue(f.session.readyForConfirmation)
-        assertFalse(f.native.owned)
-        assertEquals(1, f.native.aborts)
-        f.session.beginConfirmation()
-        assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
-        assertEquals(2, f.native.restores)
-        assertNull(f.session.wordIndex(0))
-        f.session.close()
-    }
-
     @Test fun invalidChecksumRetainsIndicesUntilStartOverZeroizesThem() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
-        f.enterPhrase()
         f.native.restoreStatus = 1
-        assertCode(VaultFailureCode.CORRUPT) { f.session.beginConfirmation() }
+        assertCode(VaultFailureCode.CORRUPT) { f.submit() }
         assertTrue(f.session.readyForConfirmation)
         assertEquals((0 until 24).toList(), (0 until 24).map(f.session::wordIndex))
         assertFalse(f.native.owned)
         assertEquals(0, f.native.resets)
         f.session.restartRestore()
-        assertEquals(0, f.session.inputPosition())
         assertEquals(0, f.session.selectedCount)
-        assertEquals(0, f.session.prefixLength)
         assertNull(f.session.wordIndex(23))
         assertTrue(f.native.inputReference!!.all { it == 0.toByte() })
         f.native.restoreStatus = 0
-        f.enterPhrase()
-        f.session.beginConfirmation()
+        f.submit()
         assertEquals(2, f.native.restores)
         assertCode(VaultFailureCode.CANCELLED) { f.session.restartRestore() }
         f.session.close()
@@ -423,23 +394,19 @@ class RecoverySessionTest {
         assertFalse(f.native.owned)
     }
 
-    @Test fun inputIsBoundedAndCandidateSelectionIsRequired() {
+    @Test fun malformedIndexSubmissionNeverReachesNativeRestore() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
-        assertTrue(f.session.candidates().isEmpty())
-        f.session.type('한')
-        assertEquals(0, f.session.prefixLength)
-        repeat(12) { f.session.type('a') }
-        assertEquals(8, f.session.prefixLength)
-        assertCode(VaultFailureCode.CORRUPT) { f.session.select(2047) }
-        repeat(8) { f.session.eraseLast() }
-        f.session.type('a')
-        assertEquals(6, f.session.candidates().size)
-        f.session.eraseLast()
-        f.choose(12)
-        f.session.eraseLast()
+        val outside = f.phrase().also { it[46] = 8 } // Index 2048 is past the dictionary.
+        for (bytes in listOf(ByteArray(0), ByteArray(47), ByteArray(49), outside))
+            assertCode(VaultFailureCode.INVALID_INPUT) { f.session.adoptRestoreIndices(bytes) }
+        assertEquals(0, f.native.restores)
         assertEquals(0, f.session.selectedCount)
         assertNull(f.session.wordIndex(0))
         f.session.close()
+        val created = Fixture(AndroidRecoverySession.Mode.CREATE)
+        assertCode(VaultFailureCode.INVALID_INPUT) { created.submit() }
+        assertEquals(0, created.native.restores)
+        created.session.close()
     }
 
     @Test fun acceptedCommitTransfersOnceAndErasesOnlyModelOwnedBuffers() {
@@ -501,14 +468,14 @@ class RecoverySessionTest {
 
     @Test fun restoreEntryClearsOnCloseBeforeAnyNativeDraftExists() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
-        f.choose(123)
-        f.session.type('a')
+        f.native.restoreStatus = 1
+        assertCode(VaultFailureCode.CORRUPT) { f.submit() }
         f.clock += 901_000
-        f.session.type('b')
+        assertEquals(24, f.session.selectedCount)
         f.session.close()
         assertEquals(0, f.session.selectedCount)
-        assertEquals(0, f.session.prefixLength)
-        assertEquals(0, f.native.restores)
+        assertTrue(f.native.inputReference!!.all { it == 0.toByte() })
+        assertEquals(0, f.native.aborts)
     }
 
     @Test fun malformedSuccessfulCreateMustConfirmResetWithoutKnownToken() {
@@ -521,18 +488,13 @@ class RecoverySessionTest {
         assertTrue(native.packets.all { bytes -> bytes.all { it == 0.toByte() } })
     }
 
-    @Test fun malformedWordsOrChallengeAbortsRatherThanOfferingConfirmation() {
+    @Test fun malformedWordsAbortRatherThanOfferingConfirmation() {
         val native = SyntheticRecoveryNative().also { it.wordValue = 2048 }
         val pending = AndroidRecoverySession(native, { 0 }, AndroidRecoverySession.Mode.CREATE)
         assertEquals(0, native.wordReads)
         assertCode(VaultFailureCode.NATIVE) { pending.consumeDisplayWords() }
         assertEquals(AndroidRecoverySession.Phase.CLOSED, pending.phase)
         assertEquals(1, native.aborts)
-        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
-        f.native.invalidQuizOptions = true
-        assertCode(VaultFailureCode.NATIVE) { f.session.startQuiz() }
-        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
-        assertFalse(f.native.owned)
     }
 
     @Test fun unknownAbortRequiresConfirmedResetAndFailedCleanupIsVisible() {
@@ -574,10 +536,9 @@ class RecoverySessionTest {
 
     @Test fun failedBeginCannotResetAnExistingNativeOwner() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
-        f.enterPhrase()
         f.native.owned = true
         f.native.restoreStatus = 9
-        assertCode(VaultFailureCode.NATIVE) { f.session.beginConfirmation() }
+        assertCode(VaultFailureCode.NATIVE) { f.submit() }
         assertTrue(f.native.owned)
         assertEquals(0, f.native.resets)
         assertEquals(0, f.native.aborts)

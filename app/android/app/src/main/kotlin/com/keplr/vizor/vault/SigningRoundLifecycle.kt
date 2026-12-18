@@ -20,7 +20,7 @@ internal sealed class SigningRoundLifecycle(
     private val beginKeepAwake: (String) -> Boolean,
     private val endKeepAwake: (String) -> Unit,
     private val preparationAdmission: () -> Unit,
-    private val ownerLive: (String) -> Boolean,
+    private val ownerRetained: (String, Boolean) -> Boolean,
 ) : SigningRoundPackets(scheduler, native, jsonDecoder) {
     protected class Response(
         val pair: ByteArray, val requestDigest: String, val reviewBinding: String,
@@ -894,7 +894,7 @@ internal sealed class SigningRoundLifecycle(
     }
     protected fun live(current: Operation) = retained(current) && foreground()
     protected fun retained(current: Operation) =
-        operation === current && current.phase != Phase.CLOSING && ownerLive(current.id)
+        operation === current && ownerRetained(current.id, current.phase == Phase.CLOSING)
     private fun erase(current: Operation) {
         current.cleanupWatch?.settle()
         current.abortedScan = null

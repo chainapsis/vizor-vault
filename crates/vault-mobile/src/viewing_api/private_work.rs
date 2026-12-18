@@ -59,6 +59,12 @@ impl Registry {
         }
     }
 
+    pub(super) fn live(&self, ticket: u64) -> bool {
+        self.pending
+            .iter()
+            .any(|work| work.ticket == ticket && ticket != 0 && work.retirement == 0)
+    }
+
     /// Registered kinds, `1 << kind`, until each exact cleanup settles.
     pub(super) fn kinds(&self) -> u32 {
         self.pending

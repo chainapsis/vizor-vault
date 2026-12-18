@@ -93,7 +93,7 @@ internal class AndroidRecoveryOwner(
         if (!restoreInputActive || !safe()) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (inputOperation != null || inputToken != null) throw VaultFailure(VaultFailureCode.BUSY)
         require(CredentialOperationProtocol.operation(operation))
-        val work = workEffects.begin(RustPrivateWork.SETUP) { interrupt() }
+        val work = workEffects.begin(PrivateWorkCode.SETUP) { interrupt() }
             ?: throw VaultFailure(VaultFailureCode.BUSY)
         if (!work.phase(PrivateWorkPhase.RETAINED)) {
             work.end(confirmed = true)

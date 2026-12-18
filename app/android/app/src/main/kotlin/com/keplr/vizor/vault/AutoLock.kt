@@ -13,8 +13,6 @@ internal object AutoLockDelay {
 }
 
 /** Event codes of the shared Rust Auto-lock owner; a negative delay is unreadable. */
-internal object AutoLockEvent { const val ACTIVE = 1; const val INACTIVE = 2; const val BACKGROUND = 3
-    const val LOCK_NOW = 4; const val TIMER = 5; const val ADMISSION = 6 }
 internal class AutoLockDecision(val lock: Boolean, val admitted: Boolean, val timerEpoch: Long = 0, val timerMs: Long = 0)
 
 /** Rust owns the Auto-lock epoch, deadline, fence and lock request; this keeps Activity coalescing and delivery. */

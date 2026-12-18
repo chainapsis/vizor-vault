@@ -8,7 +8,8 @@ mod attempts;
 mod name;
 mod security_log;
 pub use attempts::{
-    Attempt, AttemptBudget, AttemptKind, AttemptReservation, Clock, DELAYS_MS, FAILURE_DECAY_MS,
+    Attempt, AttemptBudget, AttemptKind, AttemptReservation, COUNTER_BYTES, Clock, DELAYS_MS,
+    FAILURE_DECAY_MS,
 };
 pub use name::{
     VAULT_NAME_ADJECTIVES, VAULT_NAME_ARCHETYPES, WALLET_NAME_MAX_BYTES, WALLET_NAME_MAX_CHARS,

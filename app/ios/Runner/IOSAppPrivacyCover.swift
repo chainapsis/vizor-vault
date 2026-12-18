@@ -2,26 +2,20 @@ import Foundation
 
 /// OS effects and wire parsing only. Rust owns the tuple and release policy.
 final class IOSAppPrivacyCover {
-  enum State: String {
+  enum State: String, CaseIterable {
     case open, locked, empty, lockUnconfirmed, unavailable
     var code: UInt32 {
       switch self {
-      case .open: return 1
-      case .locked: return 2
-      case .empty: return 3
-      case .lockUnconfirmed: return 4
-      case .unavailable: return 5
+      case .open: return VAULT_PRIVACY_STATE_OPEN
+      case .locked: return VAULT_PRIVACY_STATE_LOCKED
+      case .empty: return VAULT_PRIVACY_STATE_EMPTY
+      case .lockUnconfirmed: return VAULT_PRIVACY_STATE_LOCK_UNCONFIRMED
+      case .unavailable: return VAULT_PRIVACY_STATE_UNAVAILABLE
       }
     }
     init?(code: UInt32) {
-      switch code {
-      case 1: self = .open
-      case 2: self = .locked
-      case 3: self = .empty
-      case 4: self = .lockUnconfirmed
-      case 5: self = .unavailable
-      default: return nil
-      }
+      guard let state = Self.allCases.first(where: { $0.code == code }) else { return nil }
+      self = state
     }
   }
   typealias Report = (UInt32, UInt64, UInt32, UInt64, UInt64, UInt32) -> VaultPrivacyCoverResult
@@ -47,11 +41,11 @@ final class IOSAppPrivacyCover {
   }
 
   private func valid(_ result: VaultPrivacyCoverResult, owner: UInt64? = nil) -> Bool {
-    guard VaultNativeStatusTable.privacyTransitionStatuses.contains(result.status), result.reply <= 4,
+    guard VaultNativeStatusTable.privacyTransitionStatuses.contains(result.status), result.reply <= VAULT_PRIVACY_REPLY_STALE,
           result.flags & ~UInt32(63) == 0 else { return false }
     if result.status != 0 {
       return result.owner == 0 && result.cover_epoch == 0 && result.selection_epoch == 0 &&
-        result.state == 0 && result.reply == 3 && result.flags & 1 != 0
+        result.state == 0 && result.reply == VAULT_PRIVACY_REPLY_UNSAFE && result.flags & VAULT_PRIVACY_FLAG_HELD != 0
     }
     return result.owner > 0 && result.owner <= UInt64(Int64.max) &&
       (owner == nil || owner == result.owner) &&
@@ -69,8 +63,8 @@ final class IOSAppPrivacyCover {
   /// Closures and OS effects always execute after the Rust call has returned.
   private func ensureContext(alreadyInstalled: Bool = false) -> Bool {
     if let context { return context > 0 }
-    let result = report(1, 0, 0, 0, 0, 0)
-    guard valid(result), result.status == 0, result.reply == 0, result.flags & 32 == 0 else {
+    let result = report(VAULT_PRIVACY_BIND, 0, 0, 0, 0, 0)
+    guard valid(result), result.status == 0, result.reply == VAULT_PRIVACY_REPLY_SNAPSHOT, result.flags & VAULT_PRIVACY_FLAG_EXHAUSTED == 0 else {
       context = 0
       if !alreadyInstalled { install() }
       return false
@@ -81,18 +75,18 @@ final class IOSAppPrivacyCover {
   }
   private func snapshot() -> VaultPrivacyCoverResult? {
     guard let owner = context, owner > 0 else { return nil }
-    let result = report(10, owner, 0, 0, 0, 0)
-    return valid(result, owner: owner) && result.status == 0 && result.reply == 0 &&
-      result.flags & 12 == 0 ? result : nil
+    let result = report(VAULT_PRIVACY_SNAPSHOT, owner, 0, 0, 0, 0)
+    return valid(result, owner: owner) && result.status == 0 && result.reply == VAULT_PRIVACY_REPLY_SNAPSHOT &&
+      result.flags & (VAULT_PRIVACY_FLAG_PUBLISH | VAULT_PRIVACY_FLAG_INSTALL) == 0 ? result : nil
   }
   private func effects(_ result: VaultPrivacyCoverResult, alreadyInstalled: Bool = false) {
     guard result.status == 0, result.owner == context else { return }
-    if result.flags & 8 != 0, !alreadyInstalled { install() }
-    if result.flags & 4 != 0, let current = snapshot(), current.owner == result.owner { send(wire(current)) }
+    if result.flags & VAULT_PRIVACY_FLAG_INSTALL != 0, !alreadyInstalled { install() }
+    if result.flags & VAULT_PRIVACY_FLAG_PUBLISH != 0, let current = snapshot(), current.owner == result.owner { send(wire(current)) }
   }
   private func freshFacts(safety: Bool) -> UInt32 {
     let raw = facts()
-    return safety && safe() ? raw | 8 : raw
+    return safety && safe() ? raw | VAULT_PRIVACY_SURFACES_SAFE : raw
   }
   /// A failed finish may have committed in Rust before its result was lost.
   /// Reinstall pixels first, then retire that frame proof in the same context.
@@ -101,9 +95,9 @@ final class IOSAppPrivacyCover {
     guard context == owner else { return }
     install()
     guard context == owner else { return }
-    let input = facts() | 64
+    let input = facts() | VAULT_PRIVACY_FORCE
     guard context == owner else { return }
-    let result = report(2, owner, input, 0, 0, 0)
+    let result = report(VAULT_PRIVACY_PROTECT, owner, input, 0, 0, 0)
     guard context == owner else { return }
     guard valid(result, owner: owner), result.status == 0 else { context = 0; return }
     effects(result, alreadyInstalled: true)
@@ -122,18 +116,21 @@ final class IOSAppPrivacyCover {
     effects(result, alreadyInstalled: alreadyInstalled)
   }
 
+  private static func guides(_ result: VaultPrivacyCoverResult) -> Bool {
+    [VAULT_PRIVACY_STATE_LOCK_UNCONFIRMED, VAULT_PRIVACY_STATE_UNAVAILABLE].contains(result.state)
+  }
   var fields: [String: Any] { snapshot().map(wire) ?? ["version": 1] }
-  var requiresCover: Bool { snapshot().map { $0.flags & 1 != 0 } ?? true }
-  var isPublicGuidance: Bool { snapshot().map { $0.state == 4 || $0.state == 5 } ?? false }
+  var requiresCover: Bool { snapshot().map { $0.flags & VAULT_PRIVACY_FLAG_HELD != 0 } ?? true }
+  var isPublicGuidance: Bool { snapshot().map { Self.guides($0) } ?? false }
   var publicGuidanceReleased: Bool {
-    snapshot().map { $0.flags & 1 == 0 && ($0.state == 4 || $0.state == 5) } ?? false
+    snapshot().map { $0.flags & VAULT_PRIVACY_FLAG_HELD == 0 && Self.guides($0) } ?? false
   }
 
   func attach() {
     precondition(Thread.isMainThread)
     install()
-    let result = report(1, 0, facts() | 512 | 64, 0, 0, 0)
-    guard valid(result), result.status == 0, result.reply == 0, result.flags & 32 == 0 else {
+    let result = report(VAULT_PRIVACY_BIND, 0, facts() | VAULT_PRIVACY_ATTACH | VAULT_PRIVACY_FORCE, 0, 0, 0)
+    guard valid(result), result.status == 0, result.reply == VAULT_PRIVACY_REPLY_SNAPSHOT, result.flags & VAULT_PRIVACY_FLAG_EXHAUSTED == 0 else {
       context = 0; return
     }
     context = result.owner
@@ -143,7 +140,7 @@ final class IOSAppPrivacyCover {
     precondition(Thread.isMainThread)
     install()
     guard context.map({ $0 > 0 }) == true else { context = 0; return }
-    event(9, alreadyInstalled: true)
+    event(VAULT_PRIVACY_DETACH, alreadyInstalled: true)
     // Retire the native window binding as well as Rust's attached policy.
     // A delayed OS remover must fail its still-current check immediately.
     context = 0
@@ -151,24 +148,25 @@ final class IOSAppPrivacyCover {
   func require(selectionChanged: Bool = false, republish: Bool = false) {
     precondition(Thread.isMainThread)
     install()
-    event(2, extra: (selectionChanged ? 128 : 0) | (republish ? 64 : 0), alreadyInstalled: true)
+    event(VAULT_PRIVACY_PROTECT, extra: (selectionChanged ? VAULT_PRIVACY_SELECTION_RETIRED : 0) | (republish ? VAULT_PRIVACY_FORCE : 0),
+       alreadyInstalled: true)
   }
   /// Records an already-installed OS plate without reentering word cleanup.
   func observeInstalledCover() {
     precondition(Thread.isMainThread)
-    event(2, extra: 64, alreadyInstalled: true)
+    event(VAULT_PRIVACY_PROTECT, extra: VAULT_PRIVACY_FORCE, alreadyInstalled: true)
   }
   func observeWordSettlement() {
     precondition(Thread.isMainThread)
-    event(5, safety: true, alreadyInstalled: true)
+    event(VAULT_PRIVACY_WORD_SETTLED, safety: true, alreadyInstalled: true)
   }
   func observeOperationSettlement() {
     precondition(Thread.isMainThread)
-    event(4, safety: true)
+    event(VAULT_PRIVACY_SETTLE, safety: true)
   }
   func retryIfSafe() {
     precondition(Thread.isMainThread)
-    event(6, safety: true)
+    event(VAULT_PRIVACY_RETRY, safety: true)
   }
 
   func ready(fields candidate: [String: IOSCredentialWirePacket.Value],
@@ -184,17 +182,17 @@ final class IOSAppPrivacyCover {
     }
     let input = freshFacts(safety: true)
     guard context == owner else { reply(["version": 1, "status": "unsafe"]); return }
-    let begun = report(7, owner, input, UInt64(cover), UInt64(selection), state.code)
+    let begun = report(VAULT_PRIVACY_READY, owner, input, UInt64(cover), UInt64(selection), state.code)
     guard valid(begun, owner: owner), begun.status == 0 else {
       context = 0
       if begun.status != VaultStatusCode.viewingStale { install() }
       reply(["version": 1, "status": "unsafe"]); return
     }
     effects(begun)
-    guard begun.reply == 1 else {
-      if begun.reply == 4 { answer(begun, reply: reply) }
+    guard begun.reply == VAULT_PRIVACY_REPLY_REMOVE else {
+      if begun.reply == VAULT_PRIVACY_REPLY_STALE { answer(begun, reply: reply) }
       else {
-        if begun.reply != 3 { reprotect(owner) }
+        if begun.reply != VAULT_PRIVACY_REPLY_UNSAFE { reprotect(owner) }
         reply(["version": 1, "status": "unsafe"])
       }
       return
@@ -208,21 +206,21 @@ final class IOSAppPrivacyCover {
       // must stop it before it touches the successor plate, not just at reply.
       return current.owner == owner && current.cover_epoch == UInt64(cover) &&
         current.selection_epoch == UInt64(selection) && current.state == state.code &&
-        current.flags & 18 == 18
+        current.flags & (VAULT_PRIVACY_FLAG_RELEASABLE | VAULT_PRIVACY_FLAG_ATTACHED) == VAULT_PRIVACY_FLAG_RELEASABLE | VAULT_PRIVACY_FLAG_ATTACHED
     }) { [weak self] removed in
       guard let self, self.context == owner,
             let current = self.snapshot(), current.owner == owner else {
         reply(["version": 1, "status": "unsafe"]); return
       }
-      let input = self.freshFacts(safety: true) | (removed ? 256 : 0)
+      let input = self.freshFacts(safety: true) | (removed ? VAULT_PRIVACY_DID_REMOVE : 0)
       guard self.context == owner else { reply(["version": 1, "status": "unsafe"]); return }
-      let finished = self.report(8, owner, input, UInt64(cover), UInt64(selection), state.code)
+      let finished = self.report(VAULT_PRIVACY_REMOVED, owner, input, UInt64(cover), UInt64(selection), state.code)
       guard self.context == owner, finished.status != VaultStatusCode.viewingStale else {
         if self.context == owner { self.context = 0 }
         reply(["version": 1, "status": "unsafe"]); return
       }
       guard self.valid(finished, owner: owner), finished.status == 0,
-            finished.reply != 2 || (removed && finished.flags & 17 == 16 &&
+            finished.reply != VAULT_PRIVACY_REPLY_RELEASED || (removed && finished.flags & (VAULT_PRIVACY_FLAG_HELD | VAULT_PRIVACY_FLAG_ATTACHED) == VAULT_PRIVACY_FLAG_ATTACHED &&
               finished.cover_epoch == UInt64(cover) && finished.selection_epoch == UInt64(selection) &&
               finished.state == state.code) else {
         if removed { self.reprotect(owner) }
@@ -230,15 +228,15 @@ final class IOSAppPrivacyCover {
         reply(["version": 1, "status": "unsafe"]); return
       }
       // Old contexts never reach these effects after attach rotates the binding.
-      if removed, finished.reply != 2 { self.reprotect(owner) }
+      if removed, finished.reply != VAULT_PRIVACY_REPLY_RELEASED { self.reprotect(owner) }
       else { self.effects(finished) }
       self.answer(finished, reply: reply)
     }
   }
   private func answer(_ result: VaultPrivacyCoverResult, reply: ([String: Any]) -> Void) {
     switch result.reply {
-    case 2: reply(["version": 1, "status": "released"])
-    case 4:
+    case VAULT_PRIVACY_REPLY_RELEASED: reply(["version": 1, "status": "released"])
+    case VAULT_PRIVACY_REPLY_STALE:
       guard let current = snapshot() else { reply(["version": 1, "status": "unsafe"]); return }
       var fields = wire(current); fields["status"] = "stale"; reply(fields)
     default: reply(["version": 1, "status": "unsafe"])

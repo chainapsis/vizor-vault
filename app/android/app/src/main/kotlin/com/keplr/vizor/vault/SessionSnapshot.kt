@@ -12,7 +12,7 @@ internal data class SessionSnapshot(
         "selection" to listOf("locked", "open", "switching", "locking")[selection - 1],
         "hidden" to listOf("none", "opening", "open", "closing")[hidden],
         "fault" to if (fault == 0) "none" else "storage",
-        "context" to contextFields(kind, generation), "lockFailed" to (flags and 1 != 0), "addition" to (flags and 2 != 0))
+        "context" to contextFields(kind, generation), "lockFailed" to (flags and SnapshotFlag.LOCK_FAILED != 0), "addition" to (flags and SnapshotFlag.ADDITION != 0))
     companion object {
         fun decode(packet: ByteArray?): SessionSnapshot? {
             if (packet?.size != 40) return null

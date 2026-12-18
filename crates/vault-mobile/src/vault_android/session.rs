@@ -81,6 +81,19 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_admission(
     ) as jint
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workRetained(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    ticket: jlong,
+    facts: jint,
+) -> jint {
+    vault_work_retained(
+        u64::try_from(ticket).unwrap_or(0),
+        u32::try_from(facts).unwrap_or(u32::MAX),
+    ) as jint
+}
+
 /// Latched fault bits; Kotlin treats any nonzero value as faulted.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workFaults(

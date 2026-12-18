@@ -43,7 +43,8 @@ struct IOSSessionSnapshot {
     return ["version": 1, "revision": String(result.revision), "selection": selection,
       "hidden": hidden, "context": context.fields,
       "fault": result.fault == 0 ? "none" : "storage",
-      "lockFailed": result.flags & 1 != 0, "addition": result.flags & 2 != 0]
+      "lockFailed": result.flags & VAULT_SNAPSHOT_LOCK_FAILED != 0,
+      "addition": result.flags & VAULT_SNAPSHOT_ADDITION != 0]
   }
 
   func fields(nativeFault: Bool) -> [String: Any]? { Self.decode(read(nativeFault ? 1 : 0)) }

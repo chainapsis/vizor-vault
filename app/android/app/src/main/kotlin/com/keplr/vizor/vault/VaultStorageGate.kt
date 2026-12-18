@@ -171,12 +171,16 @@ internal interface PrivateWork {
     fun begin(): Long?
     fun phase(ticket: Long, phase: PrivateWorkPhase): Boolean
     fun retirement(ticket: Long): PrivateWorkRetirement
+    fun retained(ticket: Long, facts: Int): Boolean
     fun end(ticket: Long)
     fun fault()
     val faulted: Boolean
 }
 
-internal enum class PrivateWorkPhase(val raw: Int) { PRIVATE(1), RETAINED(2), SIGNING_DISPLAY(3) }
+internal enum class PrivateWorkPhase(val raw: Int) {
+    PRIVATE(PrivateWorkCode.PHASE_PRIVATE), RETAINED(PrivateWorkCode.PHASE_RETAINED),
+    SIGNING_DISPLAY(PrivateWorkCode.PHASE_SIGNING_DISPLAY),
+}
 internal enum class PrivateWorkRetirement { LIVE, INACTIVE, BACKGROUND, LOCK, UNKNOWN }
 
 /// A bridge failure reads as faulted; the same library serves every call.
@@ -187,25 +191,17 @@ internal class RustPrivateWork(private val kind: Int) : PrivateWork {
     override fun retirement(ticket: Long): PrivateWorkRetirement =
         when (runCatching { NativeBridge.workRetirement(ticket) }.getOrDefault(-1)) {
             0 -> PrivateWorkRetirement.LIVE
-            1 -> PrivateWorkRetirement.INACTIVE
-            2 -> PrivateWorkRetirement.BACKGROUND
-            3 -> PrivateWorkRetirement.LOCK
+            PrivateWorkCode.RETIRE_INACTIVE -> PrivateWorkRetirement.INACTIVE
+            PrivateWorkCode.RETIRE_BACKGROUND -> PrivateWorkRetirement.BACKGROUND
+            PrivateWorkCode.RETIRE_LOCK -> PrivateWorkRetirement.LOCK
             else -> PrivateWorkRetirement.UNKNOWN.also { fault() }
         }
+    override fun retained(ticket: Long, facts: Int) = runCatching { NativeBridge.workRetained(ticket, facts) == 1 }.getOrDefault(false)
     override fun end(ticket: Long) {
         if (runCatching { NativeBridge.workEnd(ticket) }.getOrNull() != 0) fault()
     }
     override fun fault() { runCatching { NativeBridge.workFault(kind) } }
     override val faulted get() = runCatching { NativeBridge.workFaults() != 0 }.getOrDefault(true)
-
-    companion object {
-        const val ADDRESS_SCAN = 1
-        const val SECRET_REVEAL = 2
-        const val SIGNING_ROUND = 3
-        const val UNIFIED_SCAN = 4
-        const val CREDENTIAL = 5
-        const val SETUP = 6
-    }
 }
 
 /**
@@ -282,6 +278,9 @@ internal class PrivateWorkRegistration(
     private val endWaiters = mutableListOf<(Boolean) -> Unit>()
     val faulted: Boolean get() = work.faulted
     val live: Boolean get() = !ended && work.retirement(ticket) == PrivateWorkRetirement.LIVE
+    /** Rust decides whether this exact work may keep its display. */
+    fun retained(closing: Boolean, rootLost: Boolean): Boolean =
+        !ended && work.retained(ticket, (if (closing) RetainFact.CLOSING else 0) or (if (rootLost) RetainFact.ROOT_LOST else 0))
 
     fun phase(phase: PrivateWorkPhase): Boolean {
         if (ended || retirementApplied) return false

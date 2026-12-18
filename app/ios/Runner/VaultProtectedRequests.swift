@@ -9,7 +9,7 @@ extension IOSVaultCoordinator {
 
   private var requests: RequestContext { contextForRequests(RequestAccess()) }
   private static var storeAccess: StoreAccess { requestStoreAccess(RequestAccess()) }
-  private static let passphraseActionBudget: TimeInterval = 120
+  private static let passphraseActionBudget = IOSProtectedAction.seconds
 
   #if DEBUG
   func removeConfirmedVault(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
@@ -57,7 +57,7 @@ extension IOSVaultCoordinator {
     precondition(Thread.isMainThread)
     let answers = IOSVaultAnswers.restoredDraft()
     if let failure = requests.lifetime.admissionFailure { completion(.failure(failure)); return false }
-    guard deadline.isFinite, deadline > requests.now(), deadline - requests.now() <= 300 else {
+    guard deadline.isFinite, deadline > requests.now(), deadline - requests.now() <= IOSProtectedAction.setupSeconds else {
       completion(.failure(.expired)); return false
     }
     let custody: Custody
@@ -113,7 +113,7 @@ extension IOSVaultCoordinator {
                           prepared: IOSPreparedRoundSnapshot? = nil) {
     precondition(Thread.isMainThread)
     if let failure = requests.lifetime.admissionFailure { completion(.failure(failure)); return }
-    guard deadline.isFinite, deadline > requests.now(), deadline - requests.now() <= 300 else {
+    guard deadline.isFinite, deadline > requests.now(), deadline - requests.now() <= IOSProtectedAction.setupSeconds else {
       completion(.failure(.expired)); return
     }
     let custody: Custody
@@ -288,7 +288,7 @@ extension IOSVaultCoordinator {
                              completion: @escaping SigningRoundRedisplayCompletion) {
     precondition(Thread.isMainThread)
     diagnostics.mark("signing-round-redisplay")
-    guard deadline.isFinite, deadline > requests.now(), deadline - requests.now() <= 300 else {
+    guard deadline.isFinite, deadline > requests.now(), deadline - requests.now() <= IOSProtectedAction.setupSeconds else {
       diagnostics.fail("expired")
       completion(.failure(.expired)); return
     }
@@ -717,7 +717,7 @@ extension IOSVaultCoordinator {
     if let failure = requests.lifetime.admissionFailure {
       diagnostics?.fail(failure.diagnosticReason); completion(.failure(failure)); return
     }
-    let deadline = requests.now() + 120
+    let deadline = requests.now() + IOSProtectedAction.seconds
     let custody: Custody
     do { custody = try requests.captureCustody() }
     catch {
@@ -769,7 +769,7 @@ extension IOSVaultCoordinator {
                      deadline: TimeInterval, completion: @escaping AddressCompletion) {
     precondition(Thread.isMainThread)
     if let failure = requests.lifetime.admissionFailure { completion(.failure(failure)); return }
-    guard deadline.isFinite, deadline > requests.now(), deadline - requests.now() <= 120 else { completion(.failure(.expired)); return }
+    guard deadline.isFinite, deadline > requests.now(), deadline - requests.now() <= IOSProtectedAction.seconds else { completion(.failure(.expired)); return }
     let custody: Custody
     do { custody = try requests.captureCustody() }
     catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }

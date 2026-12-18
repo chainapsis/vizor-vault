@@ -1,0 +1,140 @@
+//! The numbers Rust owns and native relays. One table writes the C definitions
+//! Swift reads and the Kotlin objects, so neither platform spells a number.
+use crate::viewing_api::{
+    admission::*, auto_lock::*, presentation::*, privacy, private_work::*, session::*,
+};
+use vault_store::multi_wallet::{COUNTER_BYTES, DOCUMENT_BYTES};
+use vault_store::native_vault::BackupQuizOutcome;
+
+pub(super) const KOTLIN: &str =
+    "app/android/app/src/main/kotlin/com/keplr/vizor/vault/VaultNativeConstants.kt";
+pub(super) const BEGIN: &str = "/* BEGIN generated constants */";
+pub(super) const END: &str = "/* END generated constants */";
+
+struct Group {
+    kotlin: &'static str,
+    /// Follows `VAULT_` in every C name.
+    c: &'static str,
+    rows: Vec<(&'static str, u64)>,
+}
+
+/// Names come from the Rust constants themselves, without their shared prefix.
+macro_rules! group {
+    ($kotlin:literal, $c:literal, $($value:ident)+) => {
+        Group {
+            kotlin: $kotlin,
+            c: $c,
+            rows: vec![$({
+                let name = stringify!($value);
+                let name = name.strip_prefix("VAULT_").unwrap_or(name);
+                (name.strip_prefix($c).unwrap_or(name), u64::from($value))
+            }),+],
+        }
+    };
+}
+
+fn groups() -> Vec<Group> {
+    let privacy = {
+        use privacy::*;
+        let mut group = group!("PrivacyCommand", "PRIVACY_",
+            BIND PROTECT OBSERVE SETTLE WORD_SETTLED RETRY READY REMOVED DETACH SNAPSHOT
+            OS_SAFE SURFACES_SAFE WORD_BORROW NATIVE_FAULT FORCE SELECTION_RETIRED
+            DID_REMOVE ATTACH);
+        group.rows.extend([
+            ("FLAG_HELD", HELD.into()),
+            ("FLAG_RELEASABLE", RELEASABLE.into()),
+            ("FLAG_PUBLISH", PUBLISH.into()),
+            ("FLAG_INSTALL", INSTALL.into()),
+            ("FLAG_ATTACHED", ATTACHED.into()),
+            ("FLAG_EXHAUSTED", EXHAUSTED.into()),
+            ("REPLY_SNAPSHOT", Reply::Snapshot as u64),
+            ("REPLY_REMOVE", Reply::Remove as u64),
+            ("REPLY_RELEASED", Reply::Released as u64),
+            ("REPLY_UNSAFE", Reply::Unsafe as u64),
+            ("REPLY_STALE", Reply::Stale as u64),
+            ("STATE_OPEN", State::Open as u64),
+            ("STATE_LOCKED", State::Locked as u64),
+            ("STATE_EMPTY", State::Empty as u64),
+            ("STATE_LOCK_UNCONFIRMED", State::LockUnconfirmed as u64),
+            ("STATE_UNAVAILABLE", State::Unavailable as u64),
+        ]);
+        group
+    };
+    vec![
+        group!("SessionCommand", "SESSION_",
+            SESSION_LOCK_CLAIM SESSION_LOCK_STEP SESSION_LOCK_ABANDON SESSION_LOCK_FAILED
+            SESSION_CLOSE_REQUEST SESSION_CLOSE_STEP SESSION_STATE SESSION_ADMISSION_BEGIN
+            SESSION_ADMISSION_END SESSION_CLEANUP_FAILED SESSION_LOCK_RECEIPT
+            SESSION_LOCK_PENDING SESSION_LOCK_IN_FLIGHT SESSION_LOCK_FAILURE
+            SESSION_CLOSE_PENDING SESSION_SWITCH_PENDING SESSION_CLEANUP_FAULT),
+        group!("SnapshotFlag", "SNAPSHOT_", SNAPSHOT_LOCK_FAILED SNAPSHOT_ADDITION),
+        group!("AutoLockEvent", "AUTO_LOCK_",
+            AUTO_LOCK_ACTIVE AUTO_LOCK_INACTIVE AUTO_LOCK_BACKGROUND AUTO_LOCK_LOCK_NOW
+            AUTO_LOCK_TIMER AUTO_LOCK_ADMISSION),
+        privacy,
+        group!("AdmitPurpose", "ADMIT_",
+            VAULT_ADMIT_START VAULT_ADMIT_READ VAULT_ADMIT_CLOSE VAULT_ADMIT_RESUME
+            VAULT_ADMIT_CAMERA VAULT_ADMIT_OWNED),
+        group!("AdmissionFact", "FACT_",
+            VAULT_FACT_FOREGROUND VAULT_FACT_CLEANUP_FAULT VAULT_FACT_ROOT
+            VAULT_FACT_OPERATION VAULT_FACT_CAMERA_OWNER VAULT_FACT_PRESENTATION),
+        group!("AdmissionCode", "ADMISSION_",
+            VAULT_ADMISSION_OK VAULT_ADMISSION_STORAGE VAULT_ADMISSION_INACTIVE
+            VAULT_ADMISSION_BUSY),
+        group!("RetainFact", "RETAIN_", VAULT_RETAIN_CLOSING VAULT_RETAIN_ROOT_LOST),
+        group!("PrivateWorkCode", "WORK_",
+            VAULT_WORK_ADDRESS_SCAN VAULT_WORK_SECRET_REVEAL VAULT_WORK_SIGNING_ROUND
+            VAULT_WORK_UNIFIED_SCAN VAULT_WORK_CREDENTIAL VAULT_WORK_SETUP
+            VAULT_WORK_PHASE_PRIVATE VAULT_WORK_PHASE_RETAINED VAULT_WORK_PHASE_SIGNING_DISPLAY
+            VAULT_WORK_RETIRE_INACTIVE VAULT_WORK_RETIRE_BACKGROUND VAULT_WORK_RETIRE_LOCK),
+        Group {
+            kotlin: "QuizOutcome",
+            c: "QUIZ_",
+            rows: vec![
+                ("RETRY", BackupQuizOutcome::Retry as u64),
+                ("EXHAUSTED", BackupQuizOutcome::Exhausted as u64),
+                ("COMPLETE", BackupQuizOutcome::Complete as u64),
+            ],
+        },
+        Group {
+            kotlin: "VaultLimits",
+            c: "LIMIT_",
+            rows: vec![
+                (
+                    "PROTECTED_ACTION_MS",
+                    crate::SESSION_TIMEOUT.as_millis() as u64,
+                ),
+                (
+                    "SETUP_DRAFT_MS",
+                    crate::vault_api::DRAFT_TIMEOUT.as_millis() as u64,
+                ),
+                ("WALLET_DOCUMENT_BYTES", DOCUMENT_BYTES as u64),
+                ("WALLET_COUNTER_BYTES", COUNTER_BYTES as u64),
+            ],
+        },
+    ]
+}
+
+pub(super) fn kotlin(header: &str) -> String {
+    let mut out = format!("{header}\npackage com.keplr.vizor.vault\n");
+    for group in groups() {
+        out.push_str(&format!("\ninternal object {} {{\n", group.kotlin));
+        for (name, value) in group.rows {
+            // Kotlin clocks are Long.
+            let long = if name.ends_with("_MS") { "L" } else { "" };
+            out.push_str(&format!("    const val {name} = {value}{long}\n"));
+        }
+        out.push_str("}\n");
+    }
+    out
+}
+
+pub(super) fn c() -> String {
+    let mut out = format!("{BEGIN}\n");
+    for group in groups() {
+        for (name, value) in group.rows {
+            out.push_str(&format!("#define VAULT_{}{name} {value}u\n", group.c));
+        }
+    }
+    out + END
+}

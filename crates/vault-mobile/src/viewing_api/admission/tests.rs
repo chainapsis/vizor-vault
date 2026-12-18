@@ -219,6 +219,37 @@ fn a_background_close_request_does_not_ask_for_admission() {
 }
 
 #[test]
+fn a_retained_display_needs_live_work_and_no_fact_against_it() {
+    let _guard = crate::lock_process_owner_for_test();
+    foreground();
+    let round = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
+    assert_eq!(vault_work_retained(round, 0), 1);
+    for facts in [VAULT_RETAIN_CLOSING, VAULT_RETAIN_ROOT_LOST, 3, 4, u32::MAX] {
+        assert_eq!(vault_work_retained(round, facts), 0);
+    }
+    for unknown in [0, round + 1] {
+        assert_eq!(vault_work_retained(unknown, 0), 0);
+    }
+    // Temporary inactivity keeps the display; a Lock request ends it.
+    crate::vault_auto_lock_event(super::super::auto_lock::AUTO_LOCK_INACTIVE, 1, 1, 0, 0);
+    assert_eq!(vault_work_retained(round, 0), 1);
+    crate::vault_auto_lock_event(AUTO_LOCK_LOCK_NOW, 2, 1, 0, 0);
+    assert_eq!(vault_work_retained(round, 0), 0);
+    assert_eq!(vault_work_end(round), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn a_cleanup_fault_ends_a_retained_display() {
+    let _guard = crate::lock_process_owner_for_test();
+    foreground();
+    let round = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
+    vault_work_fault(VAULT_WORK_CREDENTIAL);
+    assert_eq!(vault_work_retirement(round), 0);
+    assert_eq!(vault_work_retained(round, 0), 0);
+    assert_eq!(vault_work_end(round), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn unknown_input_fails_closed() {
     let _guard = crate::lock_process_owner_for_test();
     foreground();

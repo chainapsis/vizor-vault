@@ -48,7 +48,7 @@ internal class SigningCleanupWatch(
          * cap that Rust owns for the lock drain and both platforms. Shorter
          * would flag valid work.
          */
-        const val SIGNING_CLEANUP_NOTICE_MILLIS = PROTECTED_ACTION_MILLIS
+        const val SIGNING_CLEANUP_NOTICE_MILLIS = VaultLimits.PROTECTED_ACTION_MS
 
         fun delayedEvent(id: String): Map<String, Any?> = mapOf(
             "version" to 1, "kind" to "sharedSpend", "id" to id,

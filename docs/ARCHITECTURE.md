@@ -909,6 +909,16 @@ Admission is not a grant: work registration and the storage root still refuse
 atomically. `fixtures/app/admission_v1.json` pins the decision for all three
 languages.
 
+Native relays the refusal code unchanged. Dart treats busy and inactive as work
+that never began: it defers the observation, and it releases a refused removal
+only after an exact absent query. An inactive unlock that did reach its PIN
+surface carries a diagnostic, which is how Dart tells the two apart.
+
+Rust also decides whether a signing round or scan may keep its display. Native
+finds the exact operation and reports two facts, that its own cleanup began and
+that its storage root is gone. Rust answers from the work registration, its
+retirement and the cleanup fault.
+
 The global cover, private-input retirement and hidden passphrase closure
 remain immediate during grace. The selected base vault and its
 [eligible signing display](SECURITY.md#auto-lock-and-background-privacy)

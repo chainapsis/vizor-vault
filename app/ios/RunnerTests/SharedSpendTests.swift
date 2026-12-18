@@ -2270,9 +2270,9 @@ final class SharedSpendTests: XCTestCase {
       coordinator.acknowledgeHidden(id: id, handle: stage.handle) { review = try? $0.get() }
       guard let review else { return XCTFail("Lost the retained review") }
       coordinator.reportBackgroundDisplay()
-      XCTAssertEqual(work.phases.values.first, .signingDisplay)
+      XCTAssertEqual(work.phases.values.first, VAULT_WORK_PHASE_SIGNING_DISPLAY)
       let ticket = owner.privateWork!.ticket
-      XCTAssertTrue(owner.privateWork!.phase(.retained))
+      XCTAssertTrue(owner.privateWork!.phase(VAULT_WORK_PHASE_RETAINED))
       var response: [String: Any]?
       var failure: IOSVaultFailure?
       func finish() {
@@ -2291,7 +2291,7 @@ final class SharedSpendTests: XCTestCase {
       finish()
       guard let display = response?["displayId"] as? String else { return XCTFail("Lost the response") }
       coordinator.reportBackgroundDisplay()
-      XCTAssertEqual(work.phases[ticket], .signingDisplay)
+      XCTAssertEqual(work.phases[ticket], VAULT_WORK_PHASE_SIGNING_DISPLAY)
       var frame: [String: Any]?
       func load() {
         coordinator.frame(id: id, displayId: display, index: 0) {

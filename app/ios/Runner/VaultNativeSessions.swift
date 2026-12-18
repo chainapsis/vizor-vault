@@ -3,19 +3,6 @@ import Foundation
 /// Stateless native scheduling adapter. All selection fences, attempt budgets
 /// and completion receipts belong to the Rust viewing owner.
 struct IOSSessionTransitions {
-  enum Command: UInt32 {
-    case claim = 2, step = 3, abandon = 4, failed = 5
-    case closeRequest = 6, closeStep = 7, state = 8
-    case admissionBegin = 9, admissionEnd = 10, cleanupFailed = 11, receipt = 12
-  }
-  enum Flag {
-    static let lockPending: UInt32 = 1
-    static let inFlight: UInt32 = 2
-    static let lockFailed: UInt32 = 4
-    static let closePending: UInt32 = 8
-    static let switching: UInt32 = 16
-    static let cleanupFault: UInt32 = 32
-  }
   typealias Report = (UInt32, UInt64, UInt64) -> VaultSessionTransitionResult
   private let report: Report
   private let milliseconds: () -> UInt64?
@@ -31,18 +18,18 @@ struct IOSSessionTransitions {
   }
 
   static func unavailable() -> VaultSessionTransitionResult {
-    VaultSessionTransitionResult(status: 9, flags: Flag.lockPending | Flag.cleanupFault,
+    VaultSessionTransitionResult(status: 9, flags: VAULT_SESSION_LOCK_PENDING | VAULT_SESSION_CLEANUP_FAULT,
       ticket: 0, revision: 0, generation: 0, wallet_epoch: 0, changed: 0, reserved: 0)
   }
 
-  func call(_ command: Command, ticket: UInt64 = 0) -> VaultSessionTransitionResult {
+  func call(_ command: UInt32, ticket: UInt64 = 0) -> VaultSessionTransitionResult {
     guard let now = milliseconds() else { return Self.unavailable() }
-    let result = report(command.rawValue, now, ticket)
+    let result = report(command, now, ticket)
     let validTicket: Bool
     if result.status == 0 {
       switch command {
-      case .claim, .closeRequest, .admissionBegin: validTicket = result.ticket != 0
-      case .step, .closeStep, .receipt: validTicket = ticket != 0 && result.ticket == ticket
+      case VAULT_SESSION_LOCK_CLAIM, VAULT_SESSION_CLOSE_REQUEST, VAULT_SESSION_ADMISSION_BEGIN: validTicket = result.ticket != 0
+      case VAULT_SESSION_LOCK_STEP, VAULT_SESSION_CLOSE_STEP, VAULT_SESSION_LOCK_RECEIPT: validTicket = ticket != 0 && result.ticket == ticket
       default: validTicket = true
       }
     } else { validTicket = true }
@@ -50,24 +37,24 @@ struct IOSSessionTransitions {
           result.flags & ~UInt32(63) == 0, result.reserved == 0,
           result.changed <= 1, result.ticket <= UInt64(Int64.max), validTicket else {
       // An unknown transport result is not an exact cleanup acknowledgement.
-      _ = report(Command.cleanupFailed.rawValue, now, 0)
+      _ = report(VAULT_SESSION_CLEANUP_FAILED, now, 0)
       return Self.unavailable()
     }
     return result
   }
 
-  func state() -> VaultSessionTransitionResult { call(.state) }
+  func state() -> VaultSessionTransitionResult { call(VAULT_SESSION_STATE) }
   func claim() throws -> UInt64? {
-    let result = call(.claim)
+    let result = call(VAULT_SESSION_LOCK_CLAIM)
     if result.status == VaultStatusCode.pending, result.ticket == 0 { return nil }
     guard result.status == 0, result.ticket != 0 else {
-      if result.status == 0 || result.status == VaultStatusCode.pending { _ = call(.cleanupFailed) }
+      if result.status == 0 || result.status == VaultStatusCode.pending { _ = call(VAULT_SESSION_CLEANUP_FAILED) }
       throw IOSVaultFailure.storage
     }
     return result.ticket
   }
   func isCurrent(_ ticket: UInt64) -> Bool {
-    let receipt = call(.receipt, ticket: ticket)
+    let receipt = call(VAULT_SESSION_LOCK_RECEIPT, ticket: ticket)
     return receipt.status == 0 && receipt.ticket == ticket
   }
 }

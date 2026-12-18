@@ -662,7 +662,7 @@ internal sealed class MultiWalletOperations(
     }
 
     final override fun preparePresentation(name: ByteArray, avatar: Int, session: ByteArray): VaultProtectedRead {
-        if (name.size > 128 || avatar !in 0..15 || session.size != 8) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        if (name.size > 128 || session.size != 8) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val use = acquireUse()
 
         val bytes = name.copyOf()

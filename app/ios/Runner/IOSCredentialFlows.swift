@@ -469,7 +469,7 @@ final class IOSWalletPasscodeChangeFlow {
     switch result {
     case .failure(let failure): cancelFromPresentedPIN(failure)
     case .success(let pin):
-      let candidateDeadline = monotonicNow() + 120
+      let candidateDeadline = monotonicNow() + IOSProtectedAction.seconds
       run(
         pin, authorization: Data(), deadline: candidateDeadline,
         attempt: oldAttempt, commitsChange: false

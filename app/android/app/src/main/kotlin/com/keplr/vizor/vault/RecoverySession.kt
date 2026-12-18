@@ -55,11 +55,8 @@ internal class AndroidRecoverySession(
         private set
     var selectedCount = 0
         private set
-    var prefixLength = 0
-        private set
 
     private val indices = ByteArray(48)
-    private val prefix = CharArray(8)
     private val quizOptions = ByteArray(10)
     var quizGeneration = 0L
         private set
@@ -98,57 +95,6 @@ internal class AndroidRecoverySession(
         if (phase == Phase.CLOSED) throw VaultFailure(VaultFailureCode.CANCELLED)
     }
 
-    fun type(letter: Char) {
-        requireInput()
-        if (!canEnter) return
-        if (letter !in 'a'..'z' || prefixLength >= prefix.size) return
-        prefix[prefixLength++] = letter
-    }
-
-    fun replacePrefix(value: CharSequence) {
-        requireInput()
-        if (value.length > prefix.size || value.any { it !in 'a'..'z' }) {
-            throw VaultFailure(VaultFailureCode.CORRUPT)
-        }
-        if (!canEnter && value.isNotEmpty()) throw VaultFailure(VaultFailureCode.CORRUPT)
-        val unchanged = value.length == prefixLength && value.indices.all { prefix[it] == value[it] }
-        if (unchanged) return
-        erasePrefix()
-        value.forEach { prefix[prefixLength++] = it }
-    }
-
-    fun eraseLast() {
-        requireInput()
-        if (prefixLength > 0) {
-            prefix[--prefixLength] = '\u0000'
-        }
-        else if (phase == Phase.ENTERING && selectedCount > 0) {
-            selectedCount--
-            indices[selectedCount * 2] = 0
-            indices[selectedCount * 2 + 1] = 0
-        }
-    }
-
-    fun candidates(): List<Int> {
-        requireInput()
-        if (prefixLength == 0) return emptyList()
-        if (!canEnter) return emptyList()
-        return dictionary.indices.asSequence().filter { index ->
-            val word = dictionary[index]
-            word.length >= prefixLength && (0 until prefixLength).all { word[it] == prefix[it] }
-        }.take(6).toList()
-    }
-
-    fun select(index: Int) {
-        requireInput()
-        if (index !in candidates()) throw VaultFailure(VaultFailureCode.CORRUPT)
-        if (selectedCount >= 24) throw VaultFailure(VaultFailureCode.CORRUPT)
-        val offset = selectedCount++ * 2
-        indices[offset] = (index ushr 8).toByte()
-        indices[offset + 1] = index.toByte()
-        erasePrefix()
-    }
-
     // The word-display packet builder resolves one public dictionary entry at a
     // time. It never receives the phrase, entropy or a joined recovery string.
     fun wordIndex(position: Int): Int? {
@@ -158,29 +104,16 @@ internal class AndroidRecoverySession(
         return readIndex(indices, position)
     }
 
-    fun drawPrefix(draw: (CharArray, Int) -> Unit) {
-        requireInput()
-        draw(prefix, prefixLength)
-    }
-
-    fun inputPosition(): Int? {
-        requireInput()
-        return selectedCount.takeIf { it < 24 }
-    }
-
     val readyForConfirmation: Boolean
-        get() = phase == Phase.ENTERING && selectedCount == 24 &&
-            prefixLength == 0
+        get() = phase == Phase.ENTERING && selectedCount == 24
 
     fun restartRestore() {
-        requireInput()
         if (!readyForConfirmation || token != null) throw VaultFailure(VaultFailureCode.CANCELLED)
         indices.fill(0)
         selectedCount = 0
-        erasePrefix()
     }
 
-    fun beginConfirmation() {
+    private fun beginConfirmation() {
         requireLive()
         if (mode != Mode.RESTORE || !readyForConfirmation) {
             throw VaultFailure(VaultFailureCode.CORRUPT)
@@ -189,7 +122,6 @@ internal class AndroidRecoverySession(
         takeDraft { native.restore(indices) }
         indices.fill(0)
         selectedCount = 0
-        erasePrefix()
         phase = Phase.READY_TO_PROTECT
     }
 
@@ -219,7 +151,7 @@ internal class AndroidRecoverySession(
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
         if (mode != Mode.CREATE || phase != Phase.REVEALING) throw VaultFailure(VaultFailureCode.CANCELLED)
         try {
-            acceptQuiz(native.beginQuiz(current), previousIndex = null)
+            acceptQuiz(native.beginQuiz(current))
             indices.fill(0)
             selectedCount = 0
         } catch (failure: Exception) {
@@ -254,7 +186,7 @@ internal class AndroidRecoverySession(
                 }
                 phase == Phase.CONFIRMING && quizIndex != null -> {
                     val current = token ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-                    acceptQuiz(native.resumeQuiz(current, quizGeneration), quizIndex, resuming = true)
+                    acceptQuiz(native.resumeQuiz(current, quizGeneration))
                 }
                 quizVerified || phase == Phase.EXHAUSTED -> Unit
                 else -> throw VaultFailure(VaultFailureCode.CANCELLED)
@@ -277,11 +209,10 @@ internal class AndroidRecoverySession(
     }
 
     fun chooseQuiz(generation: Long, position: Int) {
-        val index = quizIndex ?: return
         val current = token ?: return
-        if (generation != quizGeneration || phase != Phase.CONFIRMING || position !in 0..4) return
+        if (quizIndex == null || generation != quizGeneration || phase != Phase.CONFIRMING || position !in 0..4) return
         try {
-            acceptQuiz(native.chooseQuiz(current, generation, position), previousIndex = index)
+            acceptQuiz(native.chooseQuiz(current, generation, position))
         } catch (failure: Exception) {
             close()
             throw failure
@@ -308,51 +239,18 @@ internal class AndroidRecoverySession(
         wordDisplayConsumed = false
     }
 
-    private fun acceptQuiz(packet: ByteArray, previousIndex: Int?, resuming: Boolean = false) {
+    /** Rust validated this packet against its own challenge; native only stores it. */
+    private fun acceptQuiz(packet: ByteArray) {
         val bytes = payload(packet, 22)
         try {
             val outcome = bytes[1].toInt()
-            val index = bytes[2].toInt()
-            val attempts = bytes[3].toInt()
-            val generation = ByteBuffer.wrap(bytes, 4, 8).long
-            if (bytes[0].toInt() != 1 || index !in 0..23 || generation <= quizGeneration) {
-                throw VaultFailure(VaultFailureCode.NATIVE)
-            }
-            val active = if (resuming) outcome == 5 && previousIndex == index && attempts == quizTriesLeft && attempts in 1..3
-            else when (outcome) {
-                0 -> previousIndex == null && index == 0 && attempts == 3
-                1 -> previousIndex != null && index == previousIndex + 1 && attempts == quizTriesLeft
-                2 -> index == previousIndex && attempts == quizTriesLeft - 1 && attempts > 0
-                else -> false
-            }
-            val terminal = when (outcome) {
-                3 -> index == previousIndex && quizTriesLeft == 1 && attempts == 0
-                4 -> index == 23 && previousIndex == 23 && attempts == quizTriesLeft
-                else -> false
-            }
-            if (active) {
-                val initials = mutableSetOf<Char>()
-                for (position in 6..10) {
-                    val option = readIndex(bytes, position)
-                    if (option !in dictionary.indices || !initials.add(dictionary[option].first())) {
-                        throw VaultFailure(VaultFailureCode.NATIVE)
-                    }
-                }
-                bytes.copyInto(quizOptions, startIndex = 12)
-                quizIndex = index
-                phase = Phase.CONFIRMING
-            } else if (terminal) {
-                if ((12..21).any { bytes[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-                quizOptions.fill(0)
-                quizIndex = null
-                quizComplete = outcome == 4
-                phase = if (quizComplete) Phase.CONFIRMING else Phase.EXHAUSTED
-            } else {
-                throw VaultFailure(VaultFailureCode.NATIVE)
-            }
-            quizWrong = outcome == 2
-            quizTriesLeft = attempts
-            quizGeneration = generation
+            quizComplete = outcome == QuizOutcome.COMPLETE
+            quizWrong = outcome == QuizOutcome.RETRY
+            quizTriesLeft = bytes[3].toInt()
+            quizGeneration = ByteBuffer.wrap(bytes, 4, 8).long
+            quizIndex = bytes[2].toInt().takeUnless { quizComplete || outcome == QuizOutcome.EXHAUSTED }
+            bytes.copyInto(quizOptions, startIndex = 12)
+            phase = if (outcome == QuizOutcome.EXHAUSTED) Phase.EXHAUSTED else Phase.CONFIRMING
         } finally {
             bytes.fill(0)
         }
@@ -360,15 +258,6 @@ internal class AndroidRecoverySession(
 
     val quizVerified: Boolean
         get() = phase == Phase.CONFIRMING && quizComplete
-
-    fun returnToCompletedRestore() {
-        requireLive()
-        if (mode != Mode.RESTORE || phase != Phase.READY_TO_PROTECT) {
-            throw VaultFailure(VaultFailureCode.CANCELLED)
-        }
-        readWords()
-        releaseValidatedRestoreDraft()
-    }
 
     fun commit(
         acceptConfirmed: (ByteArray, ByteArray) -> Boolean,
@@ -381,7 +270,7 @@ internal class AndroidRecoverySession(
         }
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
         phase = Phase.COMMITTING
-        workDeadline = now() + WORK_BUDGET_MILLIS
+        workDeadline = now() + VaultLimits.SETUP_DRAFT_MS
         // The coordinator synchronously copies these buffers on acceptance.
         // A rejected admission leaves exact draft cleanup with this owner.
         val accepted = try {
@@ -420,34 +309,6 @@ internal class AndroidRecoverySession(
         if (!released) { cleanupFailed = true; throw VaultFailure(VaultFailureCode.STORAGE) }
     }
 
-    private fun requireInput() {
-        requireLive()
-        if (phase != Phase.ENTERING) throw VaultFailure(VaultFailureCode.CANCELLED)
-    }
-
-    private fun releaseValidatedRestoreDraft() {
-        val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
-        val status = runCatching { native.abort(current) }.getOrElse {
-            current.fill(0)
-            token = null
-            cleanupFailed = true
-            phase = Phase.CLOSED
-            eraseBuffers()
-            throw VaultFailure(VaultFailureCode.STORAGE)
-        }
-        current.fill(0)
-        token = null
-        if (status !in draftReleasedStatuses) {
-            cleanupFailed = true
-            phase = Phase.CLOSED
-            eraseBuffers()
-            throw VaultFailure(VaultFailureCode.STORAGE)
-        }
-        phase = Phase.ENTERING
-    }
-
-    private val canEnter: Boolean
-        get() = phase == Phase.ENTERING && selectedCount < 24
 
     private fun readWords() {
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
@@ -483,7 +344,6 @@ internal class AndroidRecoverySession(
         }
     }
 
-    private fun erasePrefix() { prefix.fill('\u0000'); prefixLength = 0 }
     private fun eraseBuffers() {
         quizOptions.fill(0)
         quizGeneration = 0
@@ -493,11 +353,9 @@ internal class AndroidRecoverySession(
         quizComplete = false
         indices.fill(0)
         selectedCount = 0
-        erasePrefix()
     }
 
     companion object {
-        const val WORK_BUDGET_MILLIS = 300_000L
         private fun readIndex(bytes: ByteArray, position: Int): Int =
             ((bytes[position * 2].toInt() and 255) shl 8) or (bytes[position * 2 + 1].toInt() and 255)
 

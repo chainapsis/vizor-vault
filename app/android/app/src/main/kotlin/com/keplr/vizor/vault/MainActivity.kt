@@ -137,8 +137,9 @@ open class MainActivity : FlutterActivity() {
     internal fun sharedSpendScope(id: String): NativeScope? =
         nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id && it.owner.isCurrent }
 
-    internal fun signingOwnerLive(id: String): Boolean =
-        sharedSpendScope(id)?.owner?.privateWork?.live == true
+    internal fun signingOwnerRetained(id: String, closing: Boolean): Boolean =
+        nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id }?.owner
+            ?.let { it.privateWork?.retained(closing, rootLost = !it.isCurrent) } == true
 
     private fun reserveScope(kind: ScopeKind, id: String, purpose: Admit = Admit.START,
         preserveSetupInterruption: Boolean = false): NativeScope =

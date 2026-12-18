@@ -32,8 +32,6 @@ mod native_api;
 mod one_time_policy;
 mod phrase_api;
 mod pq_transparent_api;
-#[cfg(test)]
-mod protected_action_tests;
 mod round_abi;
 pub mod round_api;
 #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -90,7 +88,8 @@ pub use viewing_api::admission::{
     VAULT_ADMISSION_BUSY, VAULT_ADMISSION_INACTIVE, VAULT_ADMISSION_OK, VAULT_ADMISSION_STORAGE,
     VAULT_ADMIT_CAMERA, VAULT_ADMIT_CLOSE, VAULT_ADMIT_OWNED, VAULT_ADMIT_READ, VAULT_ADMIT_RESUME,
     VAULT_ADMIT_START, VAULT_FACT_CAMERA_OWNER, VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_FOREGROUND,
-    VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION, VAULT_FACT_ROOT, vault_admission,
+    VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION, VAULT_FACT_ROOT, VAULT_RETAIN_CLOSING,
+    VAULT_RETAIN_ROOT_LOST, vault_admission, vault_work_retained,
 };
 pub use viewing_api::private_work::{
     VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_CREDENTIAL, VAULT_WORK_PHASE_PRIVATE,
@@ -131,7 +130,7 @@ const MAX_INPUT_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_OUTPUT_BYTES: usize = vault_protocol::signing_limits::REVIEW_JSON_BYTES;
 const HANDLE_BYTES: usize = 32;
 /// The protected-action cap. The session drain budget derives from it, and
-/// protected_action_limits_match_rust generates the Kotlin and Swift values.
+/// native_status_tables_match_rust generates the C and Kotlin values.
 const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Each protected action owns a finite budget independently of presentation.

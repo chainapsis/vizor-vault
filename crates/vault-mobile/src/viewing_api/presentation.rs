@@ -9,6 +9,10 @@ struct Context {
     generation: u64,
 }
 
+/// `VaultSessionSnapshotResult::flags`.
+pub(crate) const SNAPSHOT_LOCK_FAILED: u32 = 1;
+pub(crate) const SNAPSHOT_ADDITION: u32 = 1 << 1;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Facts {
     selection: u32,
@@ -55,7 +59,7 @@ impl VaultSessionSnapshotResult {
             revision: 0,
             generation: 0,
             kind: 0,
-            flags: 1,
+            flags: SNAPSHOT_LOCK_FAILED,
         }
     }
 }
@@ -124,7 +128,12 @@ fn facts(owner: &ViewingOwner) -> Facts {
         },
         fault: u32::from(fault),
         context: context(owner),
-        flags: u32::from(failed) | (u32::from(owner.wallet_addition.is_some()) << 1),
+        flags: if failed { SNAPSHOT_LOCK_FAILED } else { 0 }
+            | if owner.wallet_addition.is_some() {
+                SNAPSHOT_ADDITION
+            } else {
+                0
+            },
         generation: owner.generation,
         wallet_epoch: owner.wallet_epoch,
     }

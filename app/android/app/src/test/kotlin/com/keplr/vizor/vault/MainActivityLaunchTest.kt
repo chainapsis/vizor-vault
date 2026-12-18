@@ -35,6 +35,7 @@ class MainActivityLaunchTest {
             override fun begin(): Long? = error("No native scan work")
             override fun phase(ticket: Long, phase: PrivateWorkPhase): Boolean = error("No native scan work")
             override fun retirement(ticket: Long): PrivateWorkRetirement = error("No native scan work")
+            override fun retained(ticket: Long, facts: Int): Boolean = error("No native scan work")
             override fun end(ticket: Long) { error("No native scan work") }
             override fun fault() { error("No native scan work") }
         })

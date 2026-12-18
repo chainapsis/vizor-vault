@@ -276,7 +276,7 @@ class MultiWalletTest {
     }
 
     @Test
-    fun presentationContainsNoEntropyAndRequiresCanonicalFields() {
+    fun presentationContainsNoEntropyAndRequiresALiveSession() {
         val bytes = ByteArray(149)
         bytes[1] = 4
         "Test".encodeToByteArray()
@@ -296,44 +296,7 @@ class MultiWalletTest {
         assertEquals("2023-03", info.month)
         assertEquals("0807060504030201", info.session)
         expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(bytes.copyOf(154)) }
-        bytes[130] = 16
-        expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(bytes) }
-        bytes[130] = 3
         bytes.fill(0, 141, 149)
         expect(VaultFailureCode.CORRUPT) { WalletPresentation.decode(bytes) }
     }
-
-    @Test
-    fun presentationRequiresKnownOriginAndCanonicalOrEmptyMonth() {
-        fun presentation(origin: Int, setupMonth: String?): ByteArray = ByteArray(149).also { bytes ->
-            bytes[1] = 4
-            "Test".encodeToByteArray().copyInto(bytes, 2)
-            bytes[130] = 3
-            bytes[131] = 1
-            bytes[132] = origin.toByte()
-            if (setupMonth != null) {
-                bytes[133] = 1
-                setupMonth.encodeToByteArray().copyInto(bytes, 134)
-            }
-            byteArrayOf(8, 7, 6, 5, 4, 3, 2, 1).copyInto(bytes, 141)
-        }
-
-        for ((origin, setupMonth) in listOf(3 to "2026-11", 2 to "2026-13")) {
-            expect(VaultFailureCode.CORRUPT) {
-                WalletPresentation.decode(presentation(origin, setupMonth))
-            }
-        }
-
-        WalletPresentation.decode(presentation(0, null))
-        WalletPresentation.decode(presentation(1, "2026-11"))
-        WalletPresentation.decode(presentation(2, "2026-11"))
-        WalletPresentation.decode(presentation(2, null))
-
-        val absentMonthWithBytes = presentation(2, null)
-        absentMonthWithBytes[140] = 1
-        expect(VaultFailureCode.CORRUPT) {
-            WalletPresentation.decode(absentMonthWithBytes)
-        }
-    }
-
 }

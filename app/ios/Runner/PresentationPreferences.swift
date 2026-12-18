@@ -47,10 +47,10 @@ final class IOSAutoLockController {
   func lockImmediately() { send(VAULT_AUTO_LOCK_LOCK_NOW) }
 
   @discardableResult
-  private func send<Event: BinaryInteger>(_ event: Event, delay: UInt32 = 0, epoch: UInt64 = 0,
+  private func send(_ event: UInt32, delay: UInt32 = 0, epoch: UInt64 = 0,
                                           beforeLock: (VaultAutoLockResult) -> Void = { _ in }) -> VaultAutoLockResult {
     mutex.lock()
-    let result = report(UInt32(event), now(), protectedDataAvailable(), delay, epoch)
+    let result = report(event, now(), protectedDataAvailable(), delay, epoch)
     if result.lock != 0 || result.timer_ms > 0 || event == VAULT_AUTO_LOCK_ACTIVE { cancelTimer?(); cancelTimer = nil }
     if result.timer_ms > 0 {
       cancelTimer = schedule(Double(result.timer_ms) / 1_000) { [weak self] in

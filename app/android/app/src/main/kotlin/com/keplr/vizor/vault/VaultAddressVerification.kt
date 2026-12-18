@@ -147,7 +147,7 @@ internal class AndroidVaultAddressScan(
         var current: Operation? = null
         try {
             val parent = rootWork(id)
-            if (parent != null && (parent.kind != RustPrivateWork.ADDRESS_SCAN || !parent.live))
+            if (parent != null && (parent.kind != PrivateWorkCode.ADDRESS_SCAN || !parent.live))
                 throw VaultFailure(VaultFailureCode.CANCELLED)
             val begun = consumeNativeLeasePacket(beginNative())
             val network = selectedNetwork()
@@ -182,7 +182,7 @@ internal class AndroidVaultAddressScan(
         stopped: UnifiedStoppedTransfer, network: Int, parentWork: PrivateWorkRegistration): Result<Adoption> = runCatching {
         scheduler.requireMain()
         if (hasCleanupFault || hasOwner || network !in 1..2 || selectedNetwork() != network ||
-            parentWork.kind != RustPrivateWork.UNIFIED_SCAN || !parentWork.live) {
+            parentWork.kind != PrivateWorkCode.UNIFIED_SCAN || !parentWork.live) {
             if (runCatching { cancelNative(lease.lease) }.getOrNull() !in releasedStatuses) work.fault()
             throw VaultFailure(VaultFailureCode.STORAGE)
         }

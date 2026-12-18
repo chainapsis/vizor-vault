@@ -56,7 +56,7 @@ class MainActivityPrivateWorkLockTest {
         val child = if (pendingDebt) {
             val root = gate.reserveOwner()
             val use = root.acquireUse()
-            val registration = checkNotNull(effects.bind(RustPrivateWork.CREDENTIAL, root,
+            val registration = checkNotNull(effects.bind(PrivateWorkCode.CREDENTIAL, root,
                 { it() }, { root.block() }, { root.close() }))
             work.retirements[registration.ticket] = PrivateWorkRetirement.LOCK
             use

@@ -167,7 +167,7 @@ final class IOSSetupFlowOwner {
   func reportCurrentPhase() -> Bool {
     // The admitted parent survives transient OS cover. Its actual display
     // borrow still uses non-retainable SECRET_REVEAL and drains separately.
-    work.phase(.retained)
+    work.phase(VAULT_WORK_PHASE_RETAINED)
   }
   func suspendDisplay() {
     guard !isTerminal, !cancelling,

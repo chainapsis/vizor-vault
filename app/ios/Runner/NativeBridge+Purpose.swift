@@ -433,9 +433,7 @@ extension NativeBridge {
         }
         return
       }
-      if let refusal = admissionFailure(VAULT_ADMIT_START) {
-        result(Self.flutterError(failure: Self.unadmittedFailure(refusal), message: "Wallet removal is unavailable now.")); return
-      }
+      guard !refuses(VAULT_ADMIT_START, result, "Wallet removal is unavailable now.") else { return }
       guard let presenter = routing.recoveryPresentationSource() else {
         result(Self.flutterError(code: "vault_busy", message: "Wallet removal is unavailable now.")); return
       }
@@ -650,7 +648,7 @@ extension NativeBridge {
                 self.lifecycleGate.ticketIfActive() != nil,
                 !self.routing.privacyCover.requiresCover else { return }
           self.routing.phraseAuthorizationReady = nil
-          guard root.privateWork?.phase(.privateContent) == true else { return }
+          guard root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else { return }
           authenticated = true
           result(["version": 1, "id": id, "status": "readAuthorized"])
         }
@@ -749,11 +747,8 @@ extension NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid vault inspection request.",
           diagnostic: diagnostics.wire)); return
       }
-      if let refusal = admissionFailure(VAULT_ADMIT_START) {
-        diagnostics.fail(refusal.diagnosticReason)
-        result(Self.flutterError(failure: Self.unadmittedFailure(refusal), message: "Vault inspection is unavailable now.",
-          diagnostic: diagnostics.wire)); return
-      }
+      // No diagnostic: Dart reads its absence as an inspection that never began.
+      guard !refuses(VAULT_ADMIT_START, result, "Vault inspection is unavailable now.") else { return }
       let storageObservation: IOSVaultStorageGate.Observation
       do { storageObservation = try storageGate.acquireObservation() }
       catch {
@@ -815,10 +810,9 @@ extension NativeBridge {
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault inventory takes no arguments.")); return
       }
-      let refusal = admissionFailure(VAULT_ADMIT_READ)
-      guard refusal == nil, let ticket = lifecycleGate.ticketIfActive() else {
-        result(Self.flutterError(failure: Self.unadmittedFailure(refusal ?? .inactive),
-          message: "Vault inventory is unavailable now.")); return
+      guard !refuses(VAULT_ADMIT_READ, result, "Vault inventory is unavailable now.") else { return }
+      guard let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.flutterError(failure: .inactive, message: "Vault inventory is unavailable now.")); return
       }
       let observation: IOSVaultStorageGate.Observation
       do { observation = try storageGate.acquireObservation() }
@@ -830,13 +824,9 @@ extension NativeBridge {
           ? self.routing.inspectVaultObservation() : IOSVaultInventoryObservation(.unavailable)
         DispatchQueue.main.async {
           defer { observation.close() }
-          let refusal = self.admissionFailure(VAULT_ADMIT_READ)
-          if case .storage? = refusal {
-            result(Self.flutterError(failure: .storage, message: "Custody cleanup was not confirmed.")); return
-          }
+          guard !self.refuses(VAULT_ADMIT_READ, result, "The vault read was interrupted.") else { return }
           guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),
-                self.rustAdmission.isCurrent(ownerTicket),
-                refusal == nil else {
+                self.rustAdmission.isCurrent(ownerTicket) else {
             result(Self.flutterError(code: "vault_inactive", message: "Vault inventory was interrupted.")); return
           }
           result(inventory.wire)
@@ -846,10 +836,9 @@ extension NativeBridge {
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault capacity takes no arguments.")); return
       }
-      let refusal = admissionFailure(VAULT_ADMIT_READ)
-      guard refusal == nil, let ticket = lifecycleGate.ticketIfActive() else {
-        result(Self.flutterError(failure: Self.unadmittedFailure(refusal ?? .inactive),
-          message: "Vault capacity is unavailable now.")); return
+      guard !refuses(VAULT_ADMIT_READ, result, "Vault capacity is unavailable now.") else { return }
+      guard let ticket = lifecycleGate.ticketIfActive() else {
+        result(Self.flutterError(failure: .inactive, message: "Vault capacity is unavailable now.")); return
       }
       let observation: IOSVaultStorageGate.Observation
       do { observation = try storageGate.acquireObservation() }
@@ -860,12 +849,9 @@ extension NativeBridge {
         let capacity = Result { try self.routing.multiWallet.capacityReached() }
         DispatchQueue.main.async {
           defer { observation.close() }
-          let refusal = self.admissionFailure(VAULT_ADMIT_READ)
-          if case .storage? = refusal {
-            result(Self.flutterError(failure: .storage, message: "Custody cleanup was not confirmed.")); return
-          }
+          guard !self.refuses(VAULT_ADMIT_READ, result, "The vault read was interrupted.") else { return }
           guard observation.isCurrent, self.lifecycleGate.isCurrent(ticket),
-                self.rustAdmission.isCurrent(ownerTicket), refusal == nil else {
+                self.rustAdmission.isCurrent(ownerTicket) else {
             result(Self.flutterError(code: "vault_inactive", message: "Vault capacity was interrupted.")); return
           }
           switch capacity {
@@ -978,7 +964,7 @@ extension NativeBridge {
       case .failure(let failure): failed(failure); return
       case .success(let value): buffer = value
       }
-      guard self.routing.accountRevealId == id, root.privateWork?.phase(.privateContent) == true else { failed(.cancelled); return }
+      guard self.routing.accountRevealId == id, root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else { failed(.cancelled); return }
       var conversionFailure: IOSVaultFailure = .native
       let display = buffer?.withBytes { bytes -> Data? in
         guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }

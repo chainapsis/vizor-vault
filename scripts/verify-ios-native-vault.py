@@ -492,7 +492,7 @@ RECOVERY_TESTS = [
     "RecoveryTests/testFlutterRestoreScreenshotInterruptsWithScreenshotCauseAndReleasesWake()",
     "RecoveryTests/testFlutterRestoreSubmitConsumesOnceAndCancellationWaitsForActualCleanup()",
     "RecoveryTests/testGeneratedDraftShowsOnlyBoundedIndividualWordsAndClosesOnce()",
-    "RecoveryTests/testInputPrefixIsBoundedAndDeletionClearsSelectedWords()",
+    "RecoveryTests/testMalformedIndexSubmissionNeverReachesNativeRestore()",
     "RecoveryTests/testInvalidChecksumRetainsWordsUntilStartOver()",
     "RecoveryTests/testLateCloseWithoutCurrentAdmissionCannotResetAReplacementDraft()",
     "RecoveryTests/testLateQuizResultCannotReviveClosedEditorOrResetReplacement()",

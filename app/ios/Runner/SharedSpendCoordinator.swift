@@ -116,8 +116,9 @@ final class IOSSigningRoundCoordinator {
     var releasing = false
     var privacyRevocationSent = false
     var retained: Bool {
-      !lifecycleTerminating && !privacyRevocationSent && pendingTermination == nil &&
-        storageOwner.isCurrent && storageOwner.privateWork?.live == true
+      storageOwner.privateWork?.retained(
+        closing: lifecycleTerminating || privacyRevocationSent || pendingTermination != nil,
+        rootLost: !storageOwner.isCurrent) == true
     }
     var pendingTermination: (requestedId: String, completion: (Result<[String: Any], IOSVaultFailure>) -> Void)?
     var abortedScan: (id: String, alias: String, response: Response)?

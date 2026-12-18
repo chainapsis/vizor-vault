@@ -20,12 +20,12 @@ final class SetupFlowTests: XCTestCase {
       XCTAssertTrue(flow.reportCurrentPhase())
       try flow.proceed(request()) { _ in }
       flow.presentBackup(.backupIntroduction)
-      XCTAssertEqual(work.phases[registration.ticket], .retained)
+      XCTAssertEqual(work.phases[registration.ticket], VAULT_WORK_PHASE_RETAINED)
       work.failPhase = failPhase
       try flow.proceed(request(revision: 3, action: "revealWords")) { _ in }
       XCTAssertEqual(actions, failPhase ? 0 : 1)
       XCTAssertEqual(cancels, failPhase ? 1 : 0)
-      if !failPhase { XCTAssertEqual(work.phases[registration.ticket], .retained) }
+      if !failPhase { XCTAssertEqual(work.phases[registration.ticket], VAULT_WORK_PHASE_RETAINED) }
       root.close()
       XCTAssertEqual(work.pending, [registration.ticket])
       child.close()

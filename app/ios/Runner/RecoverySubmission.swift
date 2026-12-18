@@ -540,7 +540,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
 /// Records accepted native ownership before any synchronous rejection callback
 /// can close the editor. Rejected recovery cannot cancel another vault read.
 final class IOSRecoverySubmission {
-  private static let workBudget: TimeInterval = 300
+  private static let workBudget = IOSProtectedAction.setupSeconds
   private let session: IOSRecoverySession
   private let committer: IOSRecoveryCommitter
   private let now: () -> TimeInterval

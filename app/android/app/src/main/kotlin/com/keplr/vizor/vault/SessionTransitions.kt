@@ -4,24 +4,9 @@ import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReference
 
-internal object SessionCommand {
-    const val LOCK_CLAIM = 2; const val LOCK_STEP = 3
-    const val LOCK_ABANDON = 4; const val LOCK_FAILED = 5; const val CLOSE_REQUEST = 6
-    const val CLOSE_STEP = 7; const val STATE = 8; const val ADMISSION_BEGIN = 9
-    const val ADMISSION_END = 10; const val CLEANUP_FAILED = 11; const val LOCK_RECEIPT = 12
-    const val LOCK_PENDING = 1; const val LOCK_IN_FLIGHT = 2; const val LOCK_FAILURE = 4
-    const val CLOSE_PENDING = 8; const val SWITCH_PENDING = 16; const val CLEANUP_FAULT = 32
-}
-
 /** What native is about to do. [checksExpiry] lets an expired return fence first. */
 internal enum class Admit(val raw: Int, val checksExpiry: Boolean = true) {
-    START(1), READ(2, false), CLOSE(3), RESUME(4), CAMERA(5, false), OWNED(6)
-}
-
-/** The facts only native can see. Rust owns every other admission input. */
-internal object AdmissionFact {
-    const val FOREGROUND = 1; const val CLEANUP_FAULT = 2; const val ROOT = 4
-    const val OPERATION = 8; const val CAMERA_OWNER = 16; const val PRESENTATION = 32
+    START(AdmitPurpose.START), READ(AdmitPurpose.READ, false), CLOSE(AdmitPurpose.CLOSE), RESUME(AdmitPurpose.RESUME), CAMERA(AdmitPurpose.CAMERA, false), OWNED(AdmitPurpose.OWNED)
 }
 
 internal data class SessionTransitionResult(
@@ -133,9 +118,9 @@ internal class SessionSelection(
     fun refusal(purpose: Admit, facts: Int): VaultFailureCode? {
         val current = if (purpose.checksExpiry && !beforeAdmission()) facts and AdmissionFact.FOREGROUND.inv() else facts
         return when (runCatching { driver.admission(purpose.raw, current) }.getOrNull()) {
-            0 -> null
-            2 -> VaultFailureCode.INACTIVE
-            3 -> VaultFailureCode.BUSY
+            AdmissionCode.OK -> null
+            AdmissionCode.INACTIVE -> VaultFailureCode.INACTIVE
+            AdmissionCode.BUSY -> VaultFailureCode.BUSY
             else -> VaultFailureCode.STORAGE
         }
     }

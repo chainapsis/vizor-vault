@@ -31,7 +31,7 @@ internal class CredentialOperationOwner(
     init { require(CredentialOperationProtocol.operation(operation)) }
     // A completion-only receipt has no admitted input or pending native work.
     // It must not acquire a new registration after the purpose already settled.
-    private val work = workEffects?.let { effects -> effects.begin(RustPrivateWork.CREDENTIAL) { reason ->
+    private val work = workEffects?.let { effects -> effects.begin(PrivateWorkCode.CREDENTIAL) { reason ->
         retire(when (reason) {
             PrivateWorkRetirement.LOCK -> "lock"
             PrivateWorkRetirement.BACKGROUND, PrivateWorkRetirement.INACTIVE -> "background"

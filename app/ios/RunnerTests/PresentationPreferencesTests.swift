@@ -301,18 +301,18 @@ private final class AutoLockHarness {
   }
   static func foreground() {
     drain()
-    _ = vault_auto_lock_event(UInt32(VAULT_AUTO_LOCK_ACTIVE), 0, 1, 0, 0)
+    _ = vault_auto_lock_event(VAULT_AUTO_LOCK_ACTIVE, 0, 1, 0, 0)
   }
   static var fenced: Bool {
-    vault_session_transition(UInt32(VAULT_SESSION_STATE), 0, 0).flags & UInt32(VAULT_SESSION_LOCK_PENDING) != 0
+    vault_session_transition(VAULT_SESSION_STATE, 0, 0).flags & VAULT_SESSION_LOCK_PENDING != 0
   }
   /// Completes the requested Lock in Rust, joining an attempt a bridge already owns.
   static func drain() {
     let limit = Date().addingTimeInterval(5)
     while fenced, Date() < limit {
-      let claim = vault_session_transition(UInt32(VAULT_SESSION_LOCK_CLAIM), 0, 0)
+      let claim = vault_session_transition(VAULT_SESSION_LOCK_CLAIM, 0, 0)
       guard claim.status == 0 else { RunLoop.current.run(until: Date().addingTimeInterval(0.01)); continue }
-      while vault_session_transition(UInt32(VAULT_SESSION_LOCK_STEP), 0, claim.ticket).status == VaultStatusCode.pending,
+      while vault_session_transition(VAULT_SESSION_LOCK_STEP, 0, claim.ticket).status == VaultStatusCode.pending,
             Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
     }
     XCTAssertFalse(fenced, "The Rust Lock did not drain")

@@ -271,6 +271,7 @@ fn status_numbers(values: &[VaultNativeStatus]) -> String {
         .join(", ")
 }
 
+mod constants;
 mod labels;
 
 fn kotlin_source(statuses: &[VaultNativeStatus]) -> String {
@@ -577,7 +578,7 @@ fn constant_name(status: VaultNativeStatus) -> String {
 }
 
 fn c_header(statuses: &[VaultNativeStatus]) -> String {
-    // Only the status enum is generated. Never rewrite the surrounding ABI declarations.
+    // Only the marked blocks are generated. Never rewrite the surrounding ABI declarations.
     let live = std::fs::read_to_string(root().join(C_HEADER)).expect("mobile header");
     let (prefix, rest) = live.split_once(BEGIN).expect("status enum start");
     let (_, suffix) = rest.split_once(END).expect("status enum end");
@@ -590,7 +591,9 @@ fn c_header(statuses: &[VaultNativeStatus]) -> String {
         ));
     }
     out.push_str(&format!("}};\n{END}{suffix}"));
-    out
+    let (prefix, rest) = out.split_once(constants::BEGIN).expect("constants start");
+    let (_, suffix) = rest.split_once(constants::END).expect("constants end");
+    format!("{prefix}{}{suffix}", constants::c())
 }
 
 fn sources(statuses: &[VaultNativeStatus]) -> [(&'static str, String); 4] {
@@ -811,6 +814,10 @@ fn native_status_tables_match_rust() {
     crate::adapter_contracts::check_file(
         &root().join("app/lib/features/address_check/native/address_labels.dart"),
         labels::dart().as_bytes(),
+    );
+    crate::adapter_contracts::check_file(
+        &root().join(constants::KOTLIN),
+        constants::kotlin(HEADER).as_bytes(),
     );
     for (path, source) in sources(&ALL) {
         assert_eq!(missing_rows(path, &source), Vec::<String>::new());

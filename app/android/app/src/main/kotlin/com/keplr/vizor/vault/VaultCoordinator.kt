@@ -3,9 +3,8 @@ package com.keplr.vizor.vault
 import android.app.Activity
 
 /** An action budget is independent of the retained QR presentation owner. */
-internal const val PROTECTED_ACTION_MILLIS = ProtectedActionLimits.MAXIMUM_MILLIS
-internal fun protectedActionDeadline(now: Long, budgetMs: Long = PROTECTED_ACTION_MILLIS): Long? =
-    if (now < 0 || budgetMs !in 1..PROTECTED_ACTION_MILLIS || now > Long.MAX_VALUE - budgetMs) null
+internal fun protectedActionDeadline(now: Long, budgetMs: Long = VaultLimits.PROTECTED_ACTION_MS): Long? =
+    if (now < 0 || budgetMs !in 1..VaultLimits.PROTECTED_ACTION_MS || now > Long.MAX_VALUE - budgetMs) null
     else now + budgetMs
 
 
@@ -96,14 +95,14 @@ internal class AndroidVaultCoordinator(
         val failure = when {
             hasCleanupFault -> VaultFailureCode.STORAGE
             isBusy -> VaultFailureCode.BUSY
-            deadline <= now || deadline - now > 120_000 -> VaultFailureCode.EXPIRED
+            deadline <= now || deadline - now > VaultLimits.PROTECTED_ACTION_MS -> VaultFailureCode.EXPIRED
             handle.size != 32 || handle.all { it == 0.toByte() } || address.size !in 1..512 || expectedNetwork !in 1..2 -> VaultFailureCode.NATIVE
             else -> null
         }
         if (failure != null) { completion(Result.failure(VaultFailure(failure))); return }
         val ownedHandle = handle.copyOf()
         val ownedAddress = address.copyOf()
-        startKeyless(deadline, 120_000, {
+        startKeyless(deadline, VaultLimits.PROTECTED_ACTION_MS, {
             val packet = nativeAccess.verifyAddress(ownedHandle, ownedAddress)
             VaultAddressVerification.validate(packet, ownedAddress, expectedNetwork)
             packet
@@ -132,7 +131,7 @@ internal class AndroidVaultCoordinator(
         scheduler.requireMain()
         val pin = digits.copyOf()
         digits.fill(0)
-        val reservation = try { reserve(scheduler.now() + 120_000) }
+        val reservation = try { reserve(scheduler.now() + VaultLimits.PROTECTED_ACTION_MS) }
         catch (failure: Exception) {
             pin.fill(0)
             completion(Result.failure(stableFailure(failure)))
@@ -225,7 +224,7 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(VaultFailure(if (clean) VaultFailureCode.CORRUPT else VaultFailureCode.STORAGE)))
             return false
         }
-        if (deadline <= scheduler.now() || deadline - scheduler.now() > 300_000) {
+        if (deadline <= scheduler.now() || deadline - scheduler.now() > VaultLimits.SETUP_DRAFT_MS) {
             val clean = closeRejectedSetupBiometric(setupBiometric)
             completion(Result.failure(VaultFailure(if (clean) VaultFailureCode.EXPIRED else VaultFailureCode.STORAGE)))
             return false
@@ -258,7 +257,7 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(VaultFailure(if (clean) VaultFailureCode.CORRUPT else VaultFailureCode.STORAGE)))
             return false
         }
-        if (deadline <= scheduler.now() || deadline - scheduler.now() > 300_000) {
+        if (deadline <= scheduler.now() || deadline - scheduler.now() > VaultLimits.SETUP_DRAFT_MS) {
             val clean = closeRejectedSetupBiometric(setupBiometric)
             completion(Result.failure(VaultFailure(if (clean) VaultFailureCode.EXPIRED else VaultFailureCode.STORAGE)))
             return false
@@ -284,7 +283,7 @@ internal class AndroidVaultCoordinator(
         completion: (Result<ByteArray?>) -> Unit,
     ):Boolean {
         scheduler.requireMain()
-        if(name.size>128||avatar !in 0..15||session.size!=8){completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false}
+        if(name.size>128||session.size!=8){completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false}
         return start(Intent.Presentation(name.copyOf(),avatar,session.copyOf()),completion)
     }
     fun walletAction(
@@ -328,7 +327,7 @@ internal class AndroidVaultCoordinator(
             completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false
         }
         val now = scheduler.now()
-        if (deadline != null && (deadline <= now || deadline - now > 120_000)) {
+        if (deadline != null && (deadline <= now || deadline - now > VaultLimits.PROTECTED_ACTION_MS)) {
             completion(Result.failure(VaultFailure(
                 if (deadline <= now) VaultFailureCode.EXPIRED else VaultFailureCode.INVALID_INPUT
             )))
@@ -338,7 +337,7 @@ internal class AndroidVaultCoordinator(
             Intent.Wallet(kind,passcode.copyOf(),authorization.copyOf(),concealExpired,biometricPresented,biometricEnrollmentRetired,
                 biometricRemoval?.let { WalletCredentialBinding(it.method, it.walletId.copyOf()) }),
             completion,
-            deadline = deadline ?: now + 120_000,
+            deadline = deadline ?: now + VaultLimits.PROTECTED_ACTION_MS,
         )
     }
 

@@ -21,15 +21,11 @@ class PresentationPreferencesTest {
         }
         assertNull(PresentationRequest.displayIdentity(source + ("hidden" to true)))
     }
-    @Test fun displayProjectionDecodesOnlyCanonicalIdAndBoundedAvatar() {
+    @Test fun displayProjectionDecodesTheFieldsRustValidated() {
         val valid = "3BBB E910".encodeToByteArray() + byteArrayOf(15) + "Calm Owl".encodeToByteArray()
         assertEquals(Triple("3BBB E910", 15, "Calm Owl"), WalletPresentation.decodeDisplayIdentity(valid))
-        val malformed = listOf(valid.copyOf(10), valid.copyOf(10) + byteArrayOf(0xff.toByte()),
-            valid.copyOf(10) + ByteArray(129) { 97 },
-            valid.copyOf().also { it[4] = 0 }, valid.copyOf().also { it[0] = 'g'.code.toByte() },
-            valid.copyOf().also { it[0] = 'b'.code.toByte() }, valid.copyOf().also { it[9] = 0 },
-            valid.copyOf().also { it[9] = 16 })
-        for (bytes in malformed) assertThrows(VaultFailure::class.java) {
+        val undecodable = listOf(valid.copyOf(10), valid.copyOf(10) + byteArrayOf(0xff.toByte()))
+        for (bytes in undecodable) assertThrows(VaultFailure::class.java) {
             WalletPresentation.decodeDisplayIdentity(bytes)
         }
     }

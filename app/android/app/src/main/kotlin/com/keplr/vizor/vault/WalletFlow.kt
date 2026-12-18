@@ -18,7 +18,7 @@ internal fun releaseWalletFlowNative(
     val authorizationReleased = runCatching { cancelAuthorization(authorization) }.getOrDefault(false)
     var walletLocked = true
     if (lockSelectedWallet) {
-        val deadline = now() + 120_000
+        val deadline = now() + VaultLimits.PROTECTED_ACTION_MS
         walletLocked = runCatching(lockWallet).getOrDefault(false)
         while (!walletLocked && now() < deadline) {
             pause(10)

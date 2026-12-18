@@ -259,19 +259,19 @@ extension IOSVaultCoordinator {
       return
     }
     let transitions = sessionTransitions
-    let begun = resources.admission.transition { transitions.call(.closeRequest) }
+    let begun = resources.admission.transition { transitions.call(VAULT_SESSION_CLOSE_REQUEST) }
     guard begun.status == 0, begun.ticket != 0 else {
-      _ = transitions.call(.cleanupFailed, ticket: begun.ticket)
+      _ = transitions.call(VAULT_SESSION_CLEANUP_FAILED, ticket: begun.ticket)
       resources.latchCleanupFault()
       completion?(.failure(.storage))
       return
     }
     operationState.retainCloseCallback()
     resources.worker.async {
-      var result = transitions.call(.closeStep, ticket: begun.ticket)
+      var result = transitions.call(VAULT_SESSION_CLOSE_STEP, ticket: begun.ticket)
       while result.status == VaultStatusCode.pending {
         Thread.sleep(forTimeInterval: 0.01)
-        result = transitions.call(.closeStep, ticket: begun.ticket)
+        result = transitions.call(VAULT_SESSION_CLOSE_STEP, ticket: begun.ticket)
       }
       let terminal = result
       DispatchQueue.main.async {
@@ -280,12 +280,12 @@ extension IOSVaultCoordinator {
         // selection must never receive this retired caller's completion.
         let current =
           terminal.status == 0
-          ? transitions.call(.closeStep, ticket: begun.ticket) : terminal
+          ? transitions.call(VAULT_SESSION_CLOSE_STEP, ticket: begun.ticket) : terminal
         switch current.status {
         case 0: completion?(.success(current.changed != 0))
         case VaultStatusCode.viewingStale: completion?(.failure(.cancelled))
         default:
-          _ = transitions.call(.cleanupFailed, ticket: begun.ticket)
+          _ = transitions.call(VAULT_SESSION_CLEANUP_FAILED, ticket: begun.ticket)
           self.resources.latchCleanupFault()
           completion?(.failure(.storage))
         }

@@ -371,7 +371,7 @@ extension NativeBridge {
           result(Self.flutterError(code: "vault_busy", message: "Setup did not begin.")); return
         }
         let generation = Self.setupFlowGeneration + 1
-        guard setupWork.phase(.retained) else {
+        guard setupWork.phase(VAULT_WORK_PHASE_RETAINED) else {
           controller.close()
           result(Self.flutterError(code: "vault_inactive", message: "Setup was interrupted.")); return
         }

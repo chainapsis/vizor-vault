@@ -165,7 +165,7 @@ internal sealed class VaultDisclosureOperations(
             hasCleanupFault -> VaultFailureCode.STORAGE
             isBusy -> VaultFailureCode.BUSY
             id.length != 64 || id.any { it !in '0'..'9' && it !in 'a'..'f' } -> VaultFailureCode.NATIVE
-            deadline <= now || deadline - now > 120_000 -> VaultFailureCode.EXPIRED
+            deadline <= now || deadline - now > VaultLimits.PROTECTED_ACTION_MS -> VaultFailureCode.EXPIRED
             else -> null
         }
         if (failure != null) { completion(Result.failure(VaultFailure(failure))); return }
@@ -236,7 +236,7 @@ internal sealed class VaultDisclosureOperations(
     fun closePassphraseContext(deadline: Long, completion: (Result<Boolean>) -> Unit) {
         scheduler.requireMain()
         val now = scheduler.now()
-        if (deadline <= now || deadline - now > 120_000) {
+        if (deadline <= now || deadline - now > VaultLimits.PROTECTED_ACTION_MS) {
             completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
             return
         }
@@ -335,7 +335,7 @@ internal sealed class VaultDisclosureOperations(
     private fun passphraseAttempt(parent: PassphraseOwner): Operation {
         check(passphraseOwner === parent && operation == null)
         val custody = checkNotNull(parent.custody)
-        val ticket = lifetime.reserve(scheduler.now() + 120_000)
+        val ticket = lifetime.reserve(scheduler.now() + VaultLimits.PROTECTED_ACTION_MS)
         val current = Operation(Reservation(ticket, custody.owner, custody.use, credentialOwner(custody.owner)), parent.intent,
             { deliverPassphrase(parent, it) }, parent)
         // A single counted use moves between the untimed parent and exact attempt.

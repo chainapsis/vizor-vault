@@ -2575,7 +2575,7 @@ class VaultCoordinatorTest {
         val stopped = UnifiedCaptureStop(capture.handle, capture).transfer(capture)
         val adopted = f.addressScans.adoptCandidate(addressId,
             NativeLease(token), bytes, stopped, 2,
-            PrivateWorkEffects { TestPrivateWork() }.begin(RustPrivateWork.UNIFIED_SCAN) {}!!).getOrThrow()
+            PrivateWorkEffects { TestPrivateWork() }.begin(PrivateWorkCode.UNIFIED_SCAN) {}!!).getOrThrow()
         assertNotEquals("58".repeat(32), adopted.handle)
         assertNotEquals(capture.handle, adopted.handle)
         bytes.fill(0); token.fill(0)
@@ -3100,8 +3100,7 @@ class VaultCoordinatorTest {
                     recovery.startQuiz()
                     repeat(24) { recovery.chooseQuiz(recovery.quizGeneration, 0) }
                 } else {
-                    repeat(24) { recovery.replacePrefix(native.dictionaryWords[0]); recovery.select(0) }
-                    recovery.beginConfirmation()
+                    recovery.adoptRestoreIndices(ByteArray(48))
                 }
                 val submission = AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX,
                     f.coordinator, f::creationRetry)
