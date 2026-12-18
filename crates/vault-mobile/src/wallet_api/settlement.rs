@@ -392,7 +392,13 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         Some(expected) => selection::session().ok() == Some(expected),
         None => true,
     };
-    if !session_current || held.epoch != epoch || !held.busy {
+    let staged_current = match &prepared.publication {
+        Publication::Open(ticket, _, _) => selection::setup_is_current(ticket),
+        Publication::Changed(action, _, _) => selection::action_is_current(action),
+        Publication::Removal(removal) => removal.is_current(),
+        _ => true,
+    };
+    if !session_current || !staged_current || held.epoch != epoch || !held.busy {
         drop(held);
         drop(prepared);
         clear_claim(epoch);
