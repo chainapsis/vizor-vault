@@ -68,10 +68,11 @@ revocation cannot hide a successor.
 Rust request refusals use a numeric `nativeStatus` in local error results and
 the fixed `vault_native_status` method-error code with closed numeric details.
 Dart derives its status enum and refusal names from Rust's explicit discriminants.
-Native code retains status-dependent custody, rollback and cleanup decisions;
-local OS and permission failures retain their own codes. Review checks that gate
-native replacement adoption also remain native: downstream Dart rejection occurs
-too late to preserve an already replaced owner or erased predecessor response.
+Native code retains status-dependent custody decisions, and Rust orders each
+signing rollback and close. Local OS and permission failures retain their own
+codes. Review checks that gate native replacement adoption also remain native:
+downstream Dart rejection occurs too late to preserve an already replaced owner
+or erased predecessor response.
 
 ## QR presentation lifetime
 

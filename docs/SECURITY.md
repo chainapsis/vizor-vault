@@ -961,11 +961,9 @@ forcibly end that call or terminate the process to enforce an erasure deadline.
 This is a residual memory-lifetime risk, not successful cleanup; the admission
 fence/fault continues to block replacement custody work.
 
-A waiting signing close has a visible end on both platforms. Cleanup arms one
-notice deadline at the 120-second protected-action cap, the budget of the native
-work it waits behind. Rust owns that cap, and
-[`native_status_tables_match_rust`](../crates/vault-mobile/src/native_api/status_table.rs)
-generates the C and Kotlin values. Work still draining at that deadline
+A waiting signing close has a visible end on both platforms. Rust arms one
+notice deadline for it at the 120-second protected-action cap, the budget of the
+native work it waits behind. Work still draining at that deadline
 sends the [`cleanupDelayed` event](ARCHITECTURE.md#signing-cleanup-notice),
 repeated to each caller that joins later. A close parked behind review
 preparation, commit or a response frame that has not returned gets the same
