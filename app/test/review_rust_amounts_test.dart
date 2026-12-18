@@ -287,4 +287,111 @@ void main() {
       round.network.amount(_member(source, 0, 'change_zat')),
     );
   });
+
+  // Decoding checks shape only, so a value the outputs cannot produce shows
+  // that each screen reads the field. Native refuses such a review earlier.
+  const sentinel = 1234567;
+  PaymentCollectionReview collection(
+    NativeSigningRoundReview round,
+    CollectionReviewKind kind,
+  ) => PaymentCollectionReview(
+    round: round,
+    kind: kind,
+    openPage: (_) {},
+    openDetails: () {},
+  );
+  Map<String, dynamic> member(Map<String, dynamic> content) =>
+      content['members'][0]['amounts'] as Map<String, dynamic>;
+  Map<String, dynamic> shown(Map<String, dynamic> content) =>
+      content['presentation'] as Map<String, dynamic>;
+  for (final (name, key, owner, source, build) in [
+    (
+      'member destination',
+      'destination_zat',
+      member,
+      independentReviewCapture('batch-review.json'),
+      (NativeSigningRoundReview round) =>
+          collection(round, CollectionReviewKind.transactions),
+    ),
+    (
+      'collection change',
+      'change_zat',
+      member,
+      coinRoundCapture('send'),
+      (NativeSigningRoundReview round) =>
+          collection(round, CollectionReviewKind.payments),
+    ),
+    (
+      'single-send change',
+      'change_zat',
+      member,
+      independentNativeReview('mixed.json').review,
+      (NativeSigningRoundReview round) => _intent(round),
+    ),
+    (
+      'retained value',
+      'retained_zat',
+      member,
+      independentNativeReview('sapling-self.json').review,
+      (NativeSigningRoundReview round) => SigningRoundReviewBody(review: round),
+    ),
+    (
+      'external outgoing value',
+      'external_outgoing_zat',
+      shown,
+      _displayCapture('linked-transparent-parent.json'),
+      (NativeSigningRoundReview round) => SigningRoundReviewBody(review: round),
+    ),
+    (
+      'round unlisted change',
+      'unlisted_change_zat',
+      shown,
+      coinRoundCapture('move_in'),
+      (NativeSigningRoundReview round) => SigningIntentReview(
+        roundReview: round,
+        amountZat: round.presentation.headlineZat,
+        action: ScreenCopy.youMove,
+        accountName: AccountDisplayName.defaultAccount0,
+        detailsContent: const SizedBox.shrink(),
+        onOpenDetails: (_) {},
+      ),
+    ),
+    (
+      'member unlisted change',
+      'unlisted_change_zat',
+      member,
+      coinRoundCapture('move_in'),
+      (NativeSigningRoundReview round) => SigningIntentReview(
+        review: round.members.single.review.review,
+        memberAmounts: round.members.single.amounts,
+        amountZat: round.presentation.headlineZat,
+        action: ScreenCopy.youMove,
+        accountName: AccountDisplayName.defaultAccount0,
+        detailsContent: const SizedBox.shrink(),
+        onOpenDetails: (_) {},
+      ),
+    ),
+    (
+      'TEX vault funds',
+      'vault_funds_zat',
+      shown,
+      coinRoundCapture('linked_tex'),
+      (NativeSigningRoundReview round) => TexPaymentRoute.forRound(round)!,
+    ),
+  ]) {
+    testWidgets('a screen reads $name', (tester) async {
+      final changed = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
+      owner(changed['content'] as Map<String, dynamic>)[key] = sentinel;
+      final round = _decode(changed);
+      await _pump(tester, build(round));
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              (widget is VaultAmountText && widget.amount == sentinel) ||
+              (widget is Text && widget.data == round.network.amount(sentinel)),
+        ),
+        findsWidgets,
+      );
+    });
+  }
 }
