@@ -338,6 +338,7 @@ final class NativeSigningRoundReview {
 
   bool get isPayment => purpose == NativeSigningRoundPurpose.payment;
   bool get isVoting => purpose == NativeSigningRoundPurpose.votingDelegation;
+  PaymentPresentation get presentation => _paymentContent.presentation;
   int get feeZat => _paymentContent.feeZat;
   bool get feeAboveStandard => _paymentContent.feeAboveStandard;
   bool get changeIndexUnusual => _paymentContent.changeIndexUnusual;
@@ -465,8 +466,42 @@ final class NativeSigningRoundReview {
   );
 }
 
+enum PaymentAction { send, move, moveIn, moveOut, shielding, texPayment }
+
+final class PaymentPresentation {
+  const PaymentPresentation._(
+    this.action,
+    this.headlineZat,
+    this.recipientCount,
+  );
+
+  final PaymentAction action;
+  final int headlineZat;
+  final int recipientCount;
+
+  factory PaymentPresentation._decode(Object? raw) {
+    final value = _object(raw);
+    _keys(value, const {'action', 'headline_zat', 'recipient_count'});
+    return PaymentPresentation._(
+      switch (value['action']) {
+        'send' => PaymentAction.send,
+        'move' => PaymentAction.move,
+        'move_in' => PaymentAction.moveIn,
+        'move_out' => PaymentAction.moveOut,
+        'shielding' => PaymentAction.shielding,
+        'tex_payment' => PaymentAction.texPayment,
+        _ => throw const FormatException(),
+      },
+      _uint(value['headline_zat'], _maximumMoney),
+      _uint(value['recipient_count'], 0xffffffff),
+    );
+  }
+}
+
 final class _PaymentContent extends NativeSigningRoundContent {
+  final PaymentPresentation presentation;
   const _PaymentContent({
+    required this.presentation,
     required super.network,
     required super.accountCommitmentHex,
     required this.feeZat,
@@ -573,6 +608,7 @@ _PaymentContent _payment(
     );
   }
   return _PaymentContent(
+    presentation: PaymentPresentation._decode(content['presentation']),
     feeZat: fee,
     feeAboveStandard: feeAboveStandard,
     changeIndexUnusual: changeIndexUnusual,

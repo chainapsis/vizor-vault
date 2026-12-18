@@ -105,7 +105,7 @@ fn review_keys() -> [KeySet; 5] {
             name: "paymentReviewContentKeys",
             swift_name: "paymentContent",
             native: false,
-            keys: agreed_keys(payments.map(|r| &r["content"]), 7, "payment content"),
+            keys: agreed_keys(payments.map(|r| &r["content"]), 8, "payment content"),
         },
         KeySet {
             name: "votingReviewContentKeys",

@@ -1328,6 +1328,7 @@ fn protocol_signature_locations(
                 vault_core::spend::ReviewPool::Sapling => PoolId::Sapling,
                 vault_core::spend::ReviewPool::Orchard => PoolId::Orchard,
                 vault_core::spend::ReviewPool::Ironwood => PoolId::Ironwood,
+                vault_core::spend::ReviewPool::QuantumSafe => PoolId::QuantumSafe,
             };
             (pool, location.action_index)
         })
@@ -1389,7 +1390,7 @@ fn assert_response_locations(
         child
             .signatures()
             .iter()
-            .all(|signature| signature.signature != [0; 64])
+            .all(|signature| signature.signature.as_ref() != [0; 64])
     );
 }
 

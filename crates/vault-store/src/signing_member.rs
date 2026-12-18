@@ -99,10 +99,38 @@ impl RevalidatedSigningMember {
         }
     }
 
+    fn coin_funded(&self) -> bool {
+        self.validated.as_payment().is_some_and(|p| {
+            p.is_v7()
+                && (!p.review().quantum_safe_inputs.is_empty()
+                    || !p.review().transparent_inputs.is_empty())
+        })
+    }
+
+    /// A coin-funded v7 child needs the seed. All other members use prepared keys.
+    pub(crate) fn sign_coins(
+        self,
+        context: &crate::native_vault::FreshVaultSigningContext,
+    ) -> Result<MemberSigningState, vault_core::bonsai::PqError> {
+        if !self.coin_funded() {
+            return Ok(MemberSigningState::Pending(self));
+        }
+        let payment = self
+            .validated
+            .into_payment()
+            .map_err(|_| vault_core::bonsai::PqError::Unsupported)?;
+        context
+            .sign_coin_member(payment)
+            .map(MemberSigningState::Signed)
+    }
+
     pub(crate) fn collect_transparent_children(
         &self,
         children: &mut std::collections::BTreeSet<crate::transparent_inputs::TransparentChildId>,
     ) {
+        if self.coin_funded() {
+            return;
+        }
         if let Some(payment) = self.validated.as_payment() {
             for input in &payment.review().transparent_inputs {
                 children.insert(crate::transparent_inputs::TransparentChildId {
@@ -114,7 +142,7 @@ impl RevalidatedSigningMember {
         }
     }
 
-    /// Own Quantum-Safe keys this member's outputs claim, for proof before signing.
+    /// Own Quantum-Safe keys this member's inputs and outputs claim, for proof before signing.
     pub(crate) fn collect_pq_own_key_claims(
         &self,
         claims: &mut Vec<vault_core::bonsai::PqOwnKeyClaim>,
@@ -127,4 +155,9 @@ impl RevalidatedSigningMember {
     pub(crate) fn as_ref(&self) -> &ValidatedMember {
         &self.validated
     }
+}
+
+pub(crate) enum MemberSigningState {
+    Pending(RevalidatedSigningMember),
+    Signed(Vec<vault_protocol::ActionSignature>),
 }

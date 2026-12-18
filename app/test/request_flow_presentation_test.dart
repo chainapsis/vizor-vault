@@ -125,6 +125,7 @@ Map<String, dynamic> _round(
   }
   final member = Map<String, dynamic>.from(_native(fields) as Map)
     ..['schema_version'] = 1
+    ..['quantum_safe_inputs'] = <Object>[]
     ..['transparent_inputs'] = <Object>[]
     ..['scope'] = {'kind': 'single'}
     ..['review_hash'] = sharedSpendFixtureHandle;
@@ -132,6 +133,13 @@ Map<String, dynamic> _round(
   value['network'] = member['network'];
   value['account_commitment'] = member['account_commitment'];
   value['content'] = {
+    'presentation': {
+      'action': 'send',
+      'headline_zat': member['external_payment_zat'],
+      'recipient_count': outputs
+          .where((o) => o['role'] == 'external_payment')
+          .length,
+    },
     'fee_zat': member['fee_zat'],
     'fee_above_standard': member['fee_above_standard'],
     'change_index_unusual': member['change_index_unusual'],

@@ -10,11 +10,11 @@ use super::*;
 #[test]
 fn pq16_display_cycle_verifies_original_and_rejects_partial_capture() {
     let (request, response, unsigned) = vault_test_host::pq_wallet::pq16_fixture().unwrap();
-    let count = UrFragmentEncoder::for_pq_transparent_request(&request, 200)
+    let count = UrFragmentEncoder::for_signing_round_request(&request, 200)
         .unwrap()
         .fragment_count();
-    assert_eq!((count, unsigned.fee), (23, 795_000));
-    let mut encoder = UrFragmentEncoder::for_pq_transparent_response(&response, 600).unwrap();
+    assert_eq!((count, unsigned.fee), (18, 795_000));
+    let mut encoder = UrFragmentEncoder::for_signing_round_response(&response, 600).unwrap();
     let frames = (0..encoder.fragment_count())
         .map(|_| encoder.next_fragment().unwrap())
         .collect::<Vec<_>>();

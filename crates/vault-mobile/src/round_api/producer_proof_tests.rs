@@ -169,6 +169,7 @@ fn matching_closed_record_sequences(value: &Value) -> Vec<Mutation> {
             "effect_hash",
             "shielded_sighash",
             "inputs",
+            "quantum_safe_inputs",
             "transparent_inputs",
             "outputs",
             "opaque_zero_outputs",
@@ -212,7 +213,9 @@ fn matching_closed_record_sequences(value: &Value) -> Vec<Mutation> {
             "projected_response_geometry",
             "content",
         ],
+        &["action", "headline_zat", "recipient_count"],
         &[
+            "presentation",
             "fee_zat",
             "fee_above_standard",
             "change_index_unusual",

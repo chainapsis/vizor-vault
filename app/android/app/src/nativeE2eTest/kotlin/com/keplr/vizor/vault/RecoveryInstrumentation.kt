@@ -1831,18 +1831,13 @@ class RecoveryInstrumentation : Instrumentation() {
         val frameBytes = targetContext.assets.open("$root-request-frames.json").use { it.readBytes() }
         val source = JSONObject(frameBytes.toString(Charsets.UTF_8))
         check(source.getString("schema") == "vault.signing-round-app-e2e-frames.v1")
-        if (case == "pq16") {
-            check(source.getString("message") == "PqTransparentRequest")
-            check(source.getString("urType") == "vv-pq-request")
-        } else {
-            check(source.getString("message") == "SigningRoundRequest")
-            checkUrMessageType(source.getString("urType"), VaultUrMessageType.ROUND_REQUEST)
-        }
+        check(source.getString("message") == "SigningRoundRequest")
+        checkUrMessageType(source.getString("urType"), VaultUrMessageType.ROUND_REQUEST)
         check(source.getInt("fragmentDataBytes") == 200)
         val values = source.getJSONArray("frames")
         val frames = List(values.length()) { index -> values.getString(index) }
         check(frames.size == when (case to round) {
-            "pq16" to 0 -> 23
+            "pq16" to 0 -> 18
             "voting-single" to 0 -> 11
             "voting-multi" to 0 -> 21
             "base-ordinary-ironwood" to 0 -> 8

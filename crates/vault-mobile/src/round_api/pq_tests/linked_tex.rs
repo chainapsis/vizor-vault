@@ -60,7 +60,9 @@ fn linked_tex_adapter_contract_signs_both_transactions_in_one_approval() {
             panic!("one signature for B")
         };
         assert_eq!(
-            pair.child.complete_coins(&[child.signature]).unwrap(),
+            pair.child
+                .complete_coins(&[child.compact().unwrap()])
+                .unwrap(),
             wallet.sign_coins_itself(&pair.child).unwrap().1
         );
         if attempt == 0 {

@@ -8,22 +8,12 @@
 //! the case refuse to approve. Wallet checks the response against the
 //! originals it holds.
 use super::{DENY, R};
-use vault_core::{
-    bonsai::{PqAction, PqOutputKind, PqOutputRole, PqReview},
-    spend::{OutputRole, ReviewPool},
-};
+use vault_core::spend::{OutputRole, ReviewPool};
 use vault_protocol::NetworkId;
 use vault_store::native_operation::PreparedSigningRound;
 use zcash_address::unified::{self, Encoding};
 use zcash_keys::address::Address;
 use zcash_protocol::consensus::{MainNetwork, NetworkType, TestNetwork};
-
-/// The QR family a case's requests travel in.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Family {
-    Round,
-    Pq,
-}
 
 /// An output the review must show leaving the account, or claimed as the
 /// account's own Quantum-Safe key.
@@ -39,16 +29,17 @@ pub(super) enum Leaving {
 pub(super) enum Owned {
     None,
     Pool(ReviewPool),
-    Pq(PqOutputKind),
+    Deposit,
 }
 
 pub(super) struct Case {
     pub(super) network: NetworkId,
-    pub(super) family: Family,
+    bonsai: bool,
+    ordinary_coins: bool,
     pub(super) rounds: u32,
     members: usize,
     intermediates: usize,
-    action: Option<PqAction>,
+
     leaving: Vec<Leaving>,
     owned: Owned,
     voting: bool,
@@ -137,25 +128,20 @@ pub(super) fn case(id: &str) -> Option<Case> {
     };
     let round = |members, intermediates, leaving: Vec<Leaving>, owned| Case {
         network,
-        family: Family::Round,
+        bonsai: false,
+        ordinary_coins: false,
         rounds: 1,
         members,
         intermediates,
-        action: None,
+
         leaving,
         owned,
         voting: false,
     };
-    let pq = |action, intermediates, leaving: Vec<Leaving>, owned| Case {
-        network,
-        family: Family::Pq,
-        rounds: 1,
-        members: 1,
-        intermediates,
-        action: Some(action),
-        leaving,
-        owned,
-        voting: false,
+    let coins = |intermediates, leaving, owned| Case {
+        bonsai: kind.starts_with("qs-") && kind != "qs-deposit",
+        ordinary_coins: kind == "qs-deposit" || kind == "transparent-external-qs",
+        ..round(1 + intermediates, intermediates, leaving, owned)
     };
     let external = |address: String| vec![Leaving::External(address, AMOUNT)];
     Some(match kind {
@@ -189,54 +175,16 @@ pub(super) fn case(id: &str) -> Option<Case> {
             voting: true,
             ..round(2, 0, vec![], Owned::None)
         },
-        "qs-transparent" => pq(
-            PqAction::Send,
-            0,
-            external(p2pkh(network, [0x74; 20])),
-            Owned::None,
-        ),
-        "qs-external-qs" | "transparent-external-qs" => pq(
-            PqAction::Send,
-            0,
-            external(external_quantum_safe(network)),
-            Owned::None,
-        ),
-        "qs-external-ua" => pq(
-            PqAction::Send,
-            0,
-            external(external_ua(network)),
-            Owned::None,
-        ),
-        "qs-tex" => pq(
-            PqAction::TexPayment,
-            1,
-            external(tex(network, [0x74; 20])),
-            Owned::None,
-        ),
-        "qs-deposit" => pq(
-            PqAction::MoveIn,
-            0,
-            vec![],
-            Owned::Pq(PqOutputKind::PqTransparent),
-        ),
-        "qs-withdraw" => pq(
-            PqAction::Shielding,
-            0,
-            vec![],
-            Owned::Pq(PqOutputKind::Shielded),
-        ),
-        "qs-own-qs" => pq(
-            PqAction::Send,
-            0,
-            vec![Leaving::ClaimedOwn(AMOUNT)],
-            Owned::None,
-        ),
-        "qs-own-transparent" => pq(
-            PqAction::MoveOut,
-            0,
-            vec![],
-            Owned::Pq(PqOutputKind::TransparentChange),
-        ),
+        "qs-transparent" => coins(0, external(p2pkh(network, [0x74; 20])), Owned::None),
+        "qs-external-qs" | "transparent-external-qs" => {
+            coins(0, external(external_quantum_safe(network)), Owned::None)
+        }
+        "qs-external-ua" => coins(0, external(external_ua(network)), Owned::None),
+        "qs-tex" => coins(1, external(tex(network, [0x74; 20])), Owned::None),
+        "qs-deposit" => coins(0, vec![], Owned::Deposit),
+        "qs-withdraw" => coins(0, vec![], Owned::Pool(ReviewPool::Ironwood)),
+        "qs-own-qs" => coins(0, vec![Leaving::ClaimedOwn(AMOUNT)], Owned::None),
+        "qs-own-transparent" => coins(0, vec![], Owned::Pool(ReviewPool::Transparent)),
         _ => return None,
     })
 }
@@ -251,8 +199,7 @@ fn same(mut found: Vec<Leaving>, expected: &[Leaving]) -> bool {
 /// Checks one reviewed round against its case.
 pub(super) fn check_round(case: &Case, prepared: &PreparedSigningRound) -> R<()> {
     let review = prepared.review();
-    if case.family != Family::Round
-        || prepared.member_reviews().len() != case.members
+    if prepared.member_reviews().len() != case.members
         || review.verified_intermediates().len() != case.intermediates
         || review.voting_delegation().is_some() != case.voting
     {
@@ -267,15 +214,38 @@ pub(super) fn check_round(case: &Case, prepared: &PreparedSigningRound) -> R<()>
     }
     let mut leaving = vec![];
     let mut owned = false;
-    for (_, member) in prepared.member_reviews() {
+    let mut claimed_returns = 0u64;
+    for (ordinal, member) in prepared.member_reviews() {
         let spend = member.payment().ok_or(DENY)?;
+        if ordinal == 0
+            && (case.bonsai == spend.quantum_safe_inputs.is_empty()
+                || (case.ordinary_coins
+                    && (spend.transaction_version != 7 || spend.transparent_inputs.is_empty())))
+        {
+            return Err(DENY);
+        }
         for output in &spend.outputs {
+            if review.verified_intermediates().iter().any(|edge| {
+                edge.parent_ordinal() == ordinal
+                    && edge.pool() == vault_protocol::PoolId::from(output.pool)
+                    && edge.action_index() == output.action_index
+            }) {
+                continue;
+            }
             match output.role {
                 OutputRole::ExternalPayment => {
                     leaving.push(Leaving::External(output.address.clone(), output.amount_zat))
                 }
                 OutputRole::ClaimedOwnPayment => {
-                    leaving.push(Leaving::ClaimedOwn(output.amount_zat))
+                    let claim = Leaving::ClaimedOwn(output.amount_zat);
+                    if (case.bonsai || case.ordinary_coins) && !case.leaving.contains(&claim) {
+                        // A spent-key return must pass seed proof and remains in total leaving.
+                        claimed_returns =
+                            claimed_returns.checked_add(output.amount_zat).ok_or(DENY)?;
+                        owned |= case.owned == Owned::Deposit && output.amount_zat > 0;
+                    } else {
+                        leaving.push(claim)
+                    }
                 }
                 OutputRole::OwnedExternalPayment | OutputRole::OwnedInternal => {
                     owned |= matches!(case.owned, Owned::Pool(pool)
@@ -292,45 +262,7 @@ pub(super) fn check_round(case: &Case, prepared: &PreparedSigningRound) -> R<()>
         })
         .sum();
     if !same(leaving, &case.leaving)
-        || review.total_leaving_zat() != pinned + review.fee_zat()
-        || owned != (case.owned != Owned::None)
-    {
-        return Err(DENY);
-    }
-    Ok(())
-}
-
-/// Checks one reviewed Quantum-Safe request against its case.
-pub(super) fn check_pq(case: &Case, review: &PqReview) -> R<()> {
-    if case.family != Family::Pq || Some(review.action()) != case.action {
-        return Err(DENY);
-    }
-    let mut leaving = vec![];
-    let mut owned = false;
-    let mut intermediates = 0;
-    for output in review.outputs() {
-        match output.role() {
-            PqOutputRole::Recipient => leaving.push(Leaving::External(
-                output.address().to_owned(),
-                output.value(),
-            )),
-            PqOutputRole::OwnAddressPayment => {
-                // Spent-key change of a partial payment is not pinned; a
-                // pinned own payment must carry the case's amount.
-                if case.leaving.contains(&Leaving::ClaimedOwn(output.value())) {
-                    leaving.push(Leaving::ClaimedOwn(output.value()))
-                } else if case.owned == Owned::Pq(PqOutputKind::PqTransparent) {
-                    owned = true
-                }
-            }
-            PqOutputRole::VerifiedReturn => {
-                owned |= case.owned == Owned::Pq(output.kind());
-            }
-            PqOutputRole::Intermediate => intermediates += 1,
-        }
-    }
-    if !same(leaving, &case.leaving)
-        || intermediates != case.intermediates
+        || review.total_leaving_zat() != pinned + claimed_returns + review.fee_zat()
         || owned != (case.owned != Owned::None)
     {
         return Err(DENY);

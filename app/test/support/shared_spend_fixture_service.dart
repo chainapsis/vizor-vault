@@ -476,6 +476,7 @@ Map<String, dynamic> signingRoundReviewFixture(
   final member = <String, dynamic>{
     for (final key in template.keys) key: source[key],
     'schema_version': template['schema_version'],
+    'quantum_safe_inputs': <Object>[],
     'transparent_inputs': source['transparent_inputs'] ?? <Object>[],
   };
   final pools = <Map<String, dynamic>>[];

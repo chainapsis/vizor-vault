@@ -78,6 +78,7 @@ Map<String, dynamic> _feeRound(String name) {
   envelope['change_index_unusual'] = original['change_index_unusual'];
   round['content'] = {
     ...content,
+    'presentation': projected['presentation'],
     'members': [envelope],
   };
   // Start each mutation from a successfully decoded, single-member review.

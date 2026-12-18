@@ -17,6 +17,9 @@ use vault_core::{
     transparent_inputs::ReviewedTransparentInput, transparent_inputs::TransparentInputScope,
 };
 
+mod presentation;
+use presentation::{Presentation, presentation};
+
 const SIGNING_REVIEW_SCHEMA_VERSION: u8 = 1;
 
 // These are review envelope purposes. PQ input/output kinds are separate.
@@ -78,6 +81,7 @@ fn pool(value: ReviewPool) -> &'static str {
         ReviewPool::Sapling => "sapling",
         ReviewPool::Orchard => "orchard",
         ReviewPool::Ironwood => "ironwood",
+        ReviewPool::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -149,6 +153,7 @@ enum JsonNetwork {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JsonPool {
+    QuantumSafe,
     Transparent,
     Sapling,
     Orchard,
@@ -211,6 +216,7 @@ fn json_pool_name(value: JsonPool) -> &'static str {
         JsonPool::Sapling => "sapling",
         JsonPool::Orchard => "orchard",
         JsonPool::Ironwood => "ironwood",
+        JsonPool::QuantumSafe => "quantum_safe",
     }
 }
 
@@ -449,6 +455,18 @@ impl Serialize for RoundInputs<'_> {
 }
 
 #[derive(Serialize)]
+struct RoundCoinInput<'a> {
+    receiver_kind: &'static str,
+    action_index: u32,
+    prevout_txid: HexBytes<'a>,
+    prevout_index: u32,
+    value_zat: u64,
+    commitment: HexBytes<'a>,
+    key_index: u32,
+    digest: HexBytes<'a>,
+}
+
+#[derive(Serialize)]
 struct RoundTransparentInputJson<'a> {
     action_index: u32,
     prevout_txid: HexBytes<'a>,
@@ -659,6 +677,7 @@ struct RoundMemberJson<'a> {
     effect_hash: HexBytes<'a>,
     shielded_sighash: HexBytes<'a>,
     inputs: RoundInputs<'a>,
+    quantum_safe_inputs: Vec<RoundCoinInput<'a>>,
     transparent_inputs: RoundTransparentInputs<'a>,
     outputs: RoundOutputs<'a>,
     opaque_zero_outputs: RoundOpaqueZeroOutputCounts<'a>,
@@ -695,6 +714,20 @@ impl<'a> RoundMemberJson<'a> {
             effect_hash: HexBytes(&review.effect_hash),
             shielded_sighash: HexBytes(&review.shielded_sighash),
             inputs: RoundInputs(&review.inputs),
+            quantum_safe_inputs: review
+                .quantum_safe_inputs
+                .iter()
+                .map(|row| RoundCoinInput {
+                    receiver_kind: receiver_kind(row.receiver_kind),
+                    action_index: row.action_index,
+                    prevout_txid: HexBytes(&row.prevout_txid),
+                    prevout_index: row.prevout_index,
+                    value_zat: row.value_zat,
+                    commitment: HexBytes(&row.commitment),
+                    key_index: row.key_index,
+                    digest: HexBytes(&row.digest),
+                })
+                .collect(),
             transparent_inputs: RoundTransparentInputs(&review.transparent_inputs),
             outputs: RoundOutputs(&review.outputs),
             opaque_zero_outputs: RoundOpaqueZeroOutputCounts(&review.opaque_zero_outputs),
@@ -777,6 +810,7 @@ impl Serialize for RoundAggregatePools<'_> {
                     vault_protocol::PoolId::Sapling => "sapling",
                     vault_protocol::PoolId::Orchard => "orchard",
                     vault_protocol::PoolId::Ironwood => "ironwood",
+                    vault_protocol::PoolId::QuantumSafe => "quantum_safe",
                 },
                 input_zat: value.input_zat(),
                 owned_output_zat: value.owned_output_zat(),
@@ -812,6 +846,7 @@ impl Serialize for RoundIntermediates<'_> {
                     vault_protocol::PoolId::Sapling => "sapling",
                     vault_protocol::PoolId::Orchard => "orchard",
                     vault_protocol::PoolId::Ironwood => "ironwood",
+                    vault_protocol::PoolId::QuantumSafe => "quantum_safe",
                 },
                 action_index: value.action_index(),
                 value_zat: value.value_zat(),
@@ -853,6 +888,7 @@ struct RoundReviewJson<'a, C: Serialize> {
 
 #[derive(Serialize)]
 struct RoundPaymentContent<'a> {
+    presentation: Presentation,
     fee_zat: u64,
     fee_above_standard: bool,
     change_index_unusual: bool,
@@ -976,6 +1012,7 @@ fn round_projection_preflight(review: &SpendReview) -> Result<(), VaultNativeSta
         .inputs
         .len()
         .checked_add(review.transparent_inputs.len())
+        .and_then(|value| value.checked_add(review.quantum_safe_inputs.len()))
         .and_then(|value| value.checked_add(review.outputs.len()))
         .and_then(|value| value.checked_add(review.pool_balances.len()))
         .and_then(|value| value.checked_add(review.required_signatures.len()))
@@ -1111,6 +1148,7 @@ fn encode_round_review_json_with_cap<'a>(
             qr_payload_bytes: None,
         },
         content: RoundPaymentContent {
+            presentation: presentation(&projected, facts.verified_intermediates)?,
             fee_zat: facts.fee_zat,
             fee_above_standard: projected
                 .iter()
@@ -1127,6 +1165,19 @@ fn encode_round_review_json_with_cap<'a>(
     let bytes = mutate_round_projection_for_test(bytes);
     strict_round_review_json(&bytes, &projected, &facts)?;
     Ok(bytes)
+}
+
+closed_json_object! {
+struct StrictCoinInput {
+    receiver_kind: JsonReceiverKind,
+    action_index: u32,
+    prevout_txid: String,
+    prevout_index: u32,
+    value_zat: u64,
+    commitment: String,
+    key_index: u32,
+    digest: String,
+}
 }
 
 closed_json_object! {
@@ -1158,6 +1209,7 @@ struct StrictRoundMember {
     effect_hash: String,
     shielded_sighash: String,
     inputs: Vec<JsonInput>,
+    quantum_safe_inputs: Vec<StrictCoinInput>,
     transparent_inputs: Vec<StrictRoundTransparentInput>,
     outputs: Vec<JsonOutput>,
     opaque_zero_outputs: Vec<JsonOpaqueZeroOutputCount>,
@@ -1240,7 +1292,16 @@ struct StrictRoundEnvelope<Content> {
 }
 
 closed_json_object! {
+struct StrictPresentation {
+    action: presentation::Action,
+    headline_zat: u64,
+    recipient_count: usize,
+}
+}
+
+closed_json_object! {
 struct StrictPaymentContent {
+    presentation: StrictPresentation,
     fee_zat: u64,
     fee_above_standard: bool,
     change_index_unusual: bool,
@@ -1307,7 +1368,11 @@ fn strict_round_review_json(
 ) -> Result<(), VaultNativeStatus> {
     let value = decode_round_envelope::<StrictPaymentContent>(bytes, facts, "payment")?;
     let content = value.content;
-    if content.members.len() != expected_members.len()
+    let expected_presentation = presentation(expected_members, facts.verified_intermediates)?;
+    if content.presentation.action != expected_presentation.action
+        || content.presentation.headline_zat != expected_presentation.headline_zat
+        || content.presentation.recipient_count != expected_presentation.recipient_count
+        || content.members.len() != expected_members.len()
         || content.members.len() != value.member_count as usize
         || content.pools.len() != facts.pools.len()
         || content.verified_intermediates.len() != facts.verified_intermediates.len()
@@ -1340,6 +1405,7 @@ fn strict_round_review_json(
             vault_protocol::PoolId::Sapling => JsonPool::Sapling,
             vault_protocol::PoolId::Orchard => JsonPool::Orchard,
             vault_protocol::PoolId::Ironwood => JsonPool::Ironwood,
+            vault_protocol::PoolId::QuantumSafe => JsonPool::QuantumSafe,
         };
         if actual.pool != expected_pool
             || actual.input_zat != expected.input_zat()
@@ -1360,6 +1426,7 @@ fn strict_round_review_json(
             vault_protocol::PoolId::Sapling => JsonPool::Sapling,
             vault_protocol::PoolId::Orchard => JsonPool::Orchard,
             vault_protocol::PoolId::Ironwood => JsonPool::Ironwood,
+            vault_protocol::PoolId::QuantumSafe => JsonPool::QuantumSafe,
         };
         if actual.parent_ordinal != expected.parent_ordinal()
             || actual.pool != expected_pool
@@ -1394,6 +1461,7 @@ fn strict_round_review_json(
                             ReviewPool::Sapling => JsonPool::Sapling,
                             ReviewPool::Orchard => JsonPool::Orchard,
                             ReviewPool::Ironwood => JsonPool::Ironwood,
+                            ReviewPool::QuantumSafe => JsonPool::QuantumSafe,
                         }
                         && actual.count == expected.count
                 });
@@ -1423,6 +1491,21 @@ fn strict_round_review_json(
             || member.external_payment_zat != expected.external_payment_zat
             || member.external_debit_zat != expected.external_debit_zat
             || member.inputs.len() != expected.inputs.len()
+            || member.quantum_safe_inputs.len() != expected.quantum_safe_inputs.len()
+            || member
+                .quantum_safe_inputs
+                .iter()
+                .zip(&expected.quantum_safe_inputs)
+                .any(|(row, input)| {
+                    json_receiver_kind_name(row.receiver_kind) != receiver_kind(input.receiver_kind)
+                        || row.action_index != input.action_index
+                        || row.prevout_txid != hex::encode(input.prevout_txid)
+                        || row.prevout_index != input.prevout_index
+                        || row.value_zat != input.value_zat
+                        || row.commitment != hex::encode(input.commitment)
+                        || row.key_index != input.key_index
+                        || row.digest != hex::encode(input.digest)
+                })
             || member.transparent_inputs.len() != expected.transparent_inputs.len()
             || member.outputs.len() != expected.outputs.len()
             || !opaque_zero_outputs_match

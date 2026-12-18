@@ -305,18 +305,41 @@ impl NativeSigningRoundOperation {
                 vault_core::bonsai::PqError::NotOwned => SigningRoundFinishError::PqKeyNotOwned,
                 _ => SigningRoundFinishError::Signing,
             })?;
+        // Keep the results private until every child and coordinate has passed.
+        use crate::signing_member::MemberSigningState;
+        let mut states = Vec::new();
+        states
+            .try_reserve_exact(fresh.len())
+            .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
+        for member in fresh {
+            states.push(member.sign_coins(&context).map_err(|error| match error {
+                vault_core::bonsai::PqError::NotOwned => SigningRoundFinishError::PqKeyNotOwned,
+                vault_core::bonsai::PqError::ReviewChanged => {
+                    SigningRoundFinishError::BindingMismatch
+                }
+                _ => SigningRoundFinishError::Signing,
+            })?);
+        }
         let signing_keys = context
             .prepare_signing_keys(transparent_children, sapling_scopes)
             .map_err(|_| SigningRoundFinishError::Revalidation)?;
         let mut items = Vec::new();
         items
-            .try_reserve_exact(fresh.len())
+            .try_reserve_exact(states.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        for ((_ordinal, expected), member) in expected.into_iter().zip(fresh) {
-            let signed = member.sign(&signing_keys).map_err(|error| {
-                map_member_finish_error(error, SigningRoundFinishError::Signing)
-            })?;
-            items.push(SigningRoundResponseItem::new(signed.signatures));
+        for ((_ordinal, expected), state) in expected.into_iter().zip(states) {
+            let signatures = match state {
+                MemberSigningState::Signed(s) => s,
+                MemberSigningState::Pending(member) => {
+                    member
+                        .sign(&signing_keys)
+                        .map_err(|error| {
+                            map_member_finish_error(error, SigningRoundFinishError::Signing)
+                        })?
+                        .signatures
+                }
+            };
+            items.push(SigningRoundResponseItem::new(signatures));
             let actual = items
                 .last()
                 .expect("just pushed response item")

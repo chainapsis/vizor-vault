@@ -302,11 +302,15 @@ pub enum SigningRoundVerificationError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SigningRoundResponseProjection {
+    limit: vault_protocol::ResponseLimit,
     canonical_bytes: usize,
     fragment_count: usize,
 }
 
 impl SigningRoundResponseProjection {
+    pub const fn limit(&self) -> vault_protocol::ResponseLimit {
+        self.limit
+    }
     pub const fn canonical_bytes(&self) -> usize {
         self.canonical_bytes
     }
@@ -509,6 +513,7 @@ impl PreparedRoundState {
         let encoder = UrFragmentEncoder::for_signing_round_response(&response, fragment_data_bytes)
             .map_err(|_| SigningRoundProjectionError::Protocol)?;
         Ok(SigningRoundResponseProjection {
+            limit: response.limit(),
             canonical_bytes,
             fragment_count: encoder.fragment_count(),
         })
@@ -849,7 +854,10 @@ fn aggregate_review(
     let current_child_edges = edges.iter();
     let same_round_edges = edges.iter();
     for member in members {
-        let mut member_change_index_unusual = false;
+        // Coin reviews also warn for distant external-scope returns.
+        let mut member_change_index_unusual =
+            member.validated.is_v7() && member.validated.review().change_index_unusual;
+        change_index_unusual |= member_change_index_unusual;
         fee = add_money(fee, member.validated.review().fee_zat)?;
         fee_above_standard |= member.validated.review().fee_above_standard();
         let facts = member.validated.verified_facts();
