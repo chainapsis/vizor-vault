@@ -57,6 +57,10 @@ producer or silently rewrite its provenance.
 
 ## Adapter contracts
 
+The `review-display/coin/` samples compare the two-member TEX route with
+Rust's approved amounts, fees and destinations. The fee-limit case pays
+one zatoshi. A fee consuming the entire intermediate is refused.
+
 The [coin round samples](hash-domains-v1/adapter-contracts/coin-round-review.json)
 pin the action, headline and recipient count for nine Testnet payments
 produced by the synthetic wallet and reviewed by the live Rust owner.

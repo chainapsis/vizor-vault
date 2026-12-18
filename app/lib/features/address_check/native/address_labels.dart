@@ -14,7 +14,14 @@ enum AddressVerdict {
   unavailableNetwork,
 }
 
-enum AddressKind { ua, p2pkh, p2sh, tex, sapling, sprout }
+enum AddressKind {
+  ua,
+  p2pkh,
+  p2sh,
+  tex,
+  sapling,
+  sprout,
+}
 
 const _addressKinds = <String, AddressKind>{
   'UA': AddressKind.ua,
@@ -25,7 +32,11 @@ const _addressKinds = <String, AddressKind>{
   'Sprout': AddressKind.sprout,
 };
 
-enum AddressNetwork { mainnet, testnet, regtest }
+enum AddressNetwork {
+  mainnet,
+  testnet,
+  regtest,
+}
 
 enum AddressComponentState {
   absent,

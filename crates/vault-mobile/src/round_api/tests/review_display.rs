@@ -475,6 +475,64 @@ fn orchard_to_ironwood_migration_display_matches_live_owner() {
     check_embedded(EMBEDDED[4], &capture);
 }
 
+const COIN_LINKED_TEX: [&str; 2] = ["coin/linked-tex.json", "coin/linked-tex-fee-limit.json"];
+
+#[test]
+fn linked_tex_display_matches_live_owner() {
+    use crate::round_api::pq_tests;
+    let _guard = crate::lock_process_owner_for_test();
+    let network = NetworkId::Testnet;
+    let _selection = pq_tests::install_on(network);
+    let wallet = pq_tests::wallet();
+    let pair = wallet.linked_tex(true).unwrap();
+    let intermediate = pair.payment.coins[0].value;
+    let at_limit = wallet
+        .tex_child(&pair.payment, pair.recipient, intermediate - 1)
+        .unwrap();
+    let request = |child: &Vec<u8>| {
+        support_matrix::coin_request(network, vec![pair.parent.pczt.clone(), child.clone()])
+    };
+    let policy =
+        || SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
+    for (path, child) in [
+        (COIN_LINKED_TEX[0], &pair.child.pczt),
+        (COIN_LINKED_TEX[1], &at_limit.pczt),
+    ] {
+        let request = request(child);
+        let begun = prepare_request(request.clone(), policy(), limits()).unwrap();
+        let snapshot = review(begun.review()).unwrap();
+        let capture = capture_live_payment(&request, &snapshot);
+        let shown = capture.parsed;
+        let typed = capture.display;
+        let a = &typed["members"][0];
+        let b = &typed["members"][1];
+        let destination = &b["recipients"][0];
+        assert_eq!(
+            destination["amount_zat"].as_u64().unwrap() + b["fee_zat"].as_u64().unwrap(),
+            intermediate
+        );
+        let display = json!({
+            "temporary_address": shown["content"]["members"][0]["review"]["outputs"][0]["address"],
+            "temporary_zat": intermediate,
+            "recipient_address": destination["address"],
+            "recipient_zat": destination["amount_zat"],
+            "transfer_fee_zat": a["fee_zat"],
+            "payment_fee_zat": b["fee_zat"],
+            "network_fee_zat": typed["fee_zat"],
+            "fee_above_standard": typed["fee_above_standard"],
+            "total_leaving_zat": typed["total_leaving_zat"],
+            "own_payments": [{"address":a["recipients"][0]["address"], "amount_zat":a["recipients"][0]["amount_zat"]}],
+        });
+        write(path, json!({"review": shown, "display": display}));
+        drop(snapshot);
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+    }
+    let over = wallet
+        .tex_child(&pair.payment, pair.recipient, intermediate)
+        .unwrap();
+    assert!(prepare_request(request(&over.pczt), policy(), limits()).is_err());
+}
+
 #[test]
 fn review_display_directory_lists_only_generated_cases() {
     let root = root();
@@ -499,6 +557,7 @@ fn review_display_directory_lists_only_generated_cases() {
     let mut expected: Vec<String> = REFERENCED
         .iter()
         .chain(EMBEDDED.iter())
+        .chain(COIN_LINKED_TEX.iter())
         .map(|path| (*path).to_owned())
         .collect();
     expected.sort();

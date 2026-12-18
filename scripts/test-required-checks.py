@@ -541,7 +541,6 @@ class ReviewRegressions(unittest.TestCase):
 
 
 FIXTURE_TEST = "test/review_display_fixture_test.dart: "
-TEX_TEST = "test/bonsai_tex_review_test.dart: "
 INTENT_TEST = "test/signing_intent_review_test.dart: "
 # Spelled out here so that deleting a name from the registry fails this file.
 DISPLAY_CHECKS = {
@@ -578,12 +577,10 @@ DISPLAY_CHECKS = {
         FIXTURE_TEST + "decoded review presents the Rust review values: sapling-self.json",
         FIXTURE_TEST + "decoded review presents the Rust review values: unusual-change-index.json",
         FIXTURE_TEST + "decoded review presents the Rust review values: orchard-to-ironwood-migration.json",
-        FIXTURE_TEST + "a linked TEX route presents the Rust review values: pq/linked-tex.json",
-        FIXTURE_TEST + "a linked TEX route presents the Rust review values: pq/linked-tex-fee-limit.json",
-        TEX_TEST + "Bonsai standalone 390-light",
-        TEX_TEST + "Bonsai standalone 320-200-light",
-        TEX_TEST + "Bonsai tex_payment 390-light",
-        TEX_TEST + "Bonsai tex_payment 320-200-light",
+        FIXTURE_TEST + "a linked TEX route presents the Rust review values: coin/linked-tex.json",
+        FIXTURE_TEST + "a linked TEX route presents the Rust review values: coin/linked-tex-fee-limit.json",
+        "test/shared_request_screen_test.dart: coin capture review and details ",
+        "test/coin_round_review_test.dart: coin input fields and signature coordinates have closed types",
         INTENT_TEST + "decision Change never repeats a shown recipient (sapling-self.json)",
         INTENT_TEST + "decision Change never repeats a shown recipient (sapling-consolidation.json)",
         INTENT_TEST + "decision Change never repeats a shown recipient (owned-external.json)",
@@ -661,7 +658,7 @@ anchor_sources = importlib.util.module_from_spec(anchor_spec)
 anchor_spec.loader.exec_module(anchor_sources)
 
 CORPUS = """const _root = '../fixtures/review-display';
-const _linkedTexPrefix = 'pq/';
+const _linkedTexPrefix = 'coin/';
 void main() {
 """ + anchor_sources.CORPUS_LISTING + anchor_sources.CORPUS_SPLIT + """
   test('corpus', () {});
@@ -754,10 +751,10 @@ void main() {
 
     def test_a_fixture_name_must_be_in_the_list_of_its_own_loop(self):
         self.write({"fixtures/review-display/kept.json": "{}",
-                    "fixtures/review-display/pq/linked.json": "{}"})
+                    "fixtures/review-display/coin/linked.json": "{}"})
         path = anchor_sources.CORPUS_TEST
-        self.assert_dart(CORPUS, ["decoded: kept.json", "linked: pq/linked.json"],
-                         ["decoded: pq/linked.json", "linked: kept.json", "decoded: gone.json"], path)
+        self.assert_dart(CORPUS, ["decoded: kept.json", "linked: coin/linked.json"],
+                         ["decoded: coin/linked.json", "linked: kept.json", "decoded: gone.json"], path)
         # A list built any other way is not one this can read.
         narrowed = CORPUS.replace("  test('corpus'", "  files.removeLast();\n  test('corpus'")
         self.assert_dart(narrowed, ["corpus"], ["decoded: kept.json"], path)
@@ -894,8 +891,8 @@ class DisplayCoverage(unittest.TestCase):
         for name, old, new, fixture in (
                 (self.TESTS, '"owned-transparent",\n            include_bytes!',
                  '"other",\n            include_bytes!', "payments/owned-transparent.json"),
-                (anchor_sources.PRODUCERS, "(PQ_LINKED_TEX[1], ", "(PQ_LINKED_TEX[0], ",
-                 "pq/linked-tex-fee-limit.json")):
+                (anchor_sources.PRODUCERS, "(COIN_LINKED_TEX[1], ", "(COIN_LINKED_TEX[0], ",
+                 "coin/linked-tex-fee-limit.json")):
             start = (self.root / name).read_text().index(old)
             with self.edited(name, start, start + len(old), new):
                 self.assertEqual(self.uncovered(), {"rust " + fixture})
@@ -911,7 +908,7 @@ class DisplayCoverage(unittest.TestCase):
                 self.assertTrue(self.uncovered(), (function, statement))
 
     def test_removing_a_flutter_comparison_is_reported(self):
-        linked = {name for name in self.fixtures if name.startswith("pq/")}
+        linked = {name for name in self.fixtures if name.startswith("coin/")}
         for call, expected in (("_presented", self.fixtures - linked), ("_linkedTex", linked)):
             (start, end), = self.calls(self.DART, rf"expect\({call}\(review\), file\['display'\]\);")
             with self.edited(self.DART, start, end, ""):
@@ -919,7 +916,7 @@ class DisplayCoverage(unittest.TestCase):
 
     def test_deleting_the_linked_tex_loop_is_reported_while_the_file_list_check_remains(self):
         (start, end), = self.calls(self.DART, r"  for \(final path in linkedTex\) \{.*?\n  \}\n")
-        linked = self.every("flutter", {name for name in self.fixtures if name.startswith("pq/")})
+        linked = self.every("flutter", {name for name in self.fixtures if name.startswith("coin/")})
         with self.edited(self.DART, start, end, ""):
             self.assertIn("expect(linkedTex, [", (self.root / self.DART).read_text())
             unresolved = anchor_sources.unresolved_anchors(self.root, [

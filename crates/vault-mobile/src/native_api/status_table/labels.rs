@@ -86,21 +86,11 @@ pub(super) fn dart() -> String {
     let mut out = format!("{HEADER}\npart of 'address_check_client.dart';\n");
     for table in tables() {
         let name = table.name;
-        let variants = table
-            .values
-            .iter()
-            .map(|(_, variant, _)| variant.as_str())
-            .collect::<Vec<_>>();
-        let compact = format!("enum {name} {{ {} }}", variants.join(", "));
-        if compact.len() <= 80 {
-            out.push_str(&format!("\n{compact}\n"));
-        } else {
-            out.push_str(&format!("\nenum {name} {{\n"));
-            for variant in variants {
-                out.push_str(&format!("  {variant},\n"));
-            }
-            out.push_str("}\n");
+        out.push_str(&format!("\nenum {name} {{\n"));
+        for (_, variant, _) in &table.values {
+            out.push_str(&format!("  {variant},\n"));
         }
+        out.push_str("}\n");
         if name == "AddressKind" {
             out.push_str("\nconst _addressKinds = <String, AddressKind>{\n");
             for (_, variant, wire) in table.values {

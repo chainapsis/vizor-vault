@@ -392,7 +392,7 @@ fn review_coin_case(request: SigningRoundRequest) -> Outcome {
 }
 
 /// Only original child bytes cross the air gap.
-fn coin_request(network: NetworkId, children: Vec<Vec<u8>>) -> SigningRoundRequest {
+pub(super) fn coin_request(network: NetworkId, children: Vec<Vec<u8>>) -> SigningRoundRequest {
     SigningRoundRequest::new(
         LogicalOperationId::new([0x83; 32]),
         network,
