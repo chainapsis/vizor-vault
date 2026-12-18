@@ -1,5 +1,9 @@
 use super::{
     super::{
+        camera_permission::{
+            LIFECYCLE_EFFECT_PERMISSION_CHANGED, LIFECYCLE_PERMISSION_REQUEST,
+            VAULT_CAMERA_OS_NOT_DETERMINED, vault_permission_snapshot,
+        },
         private_work::*,
         session::{
             test_commands::*,
@@ -850,15 +854,43 @@ fn temporary_inactivity_resets_only_a_session_nothing_owns() {
     }
     // The permission prompt caused this inactivity, so its request survives.
     effects_at(LIFECYCLE_ACTIVE, 0, safe, 0);
-    let prompt = safe | VAULT_FACT_ROOT | VAULT_FACT_PERMISSION_PROMPT;
+    let request = vault_lifecycle_event(
+        LIFECYCLE_PERMISSION_REQUEST,
+        0,
+        safe | VAULT_FACT_FOREGROUND,
+        VAULT_CAMERA_OS_NOT_DETERMINED,
+    );
+    assert_eq!(request.reply, 0);
+    let snapshot = vault_permission_snapshot(0);
+    let ticket = snapshot.ticket;
+    assert_ne!(ticket, 0);
+    vault_lifecycle_event(
+        LIFECYCLE_EFFECTS_DONE,
+        0,
+        safe | VAULT_FACT_FOREGROUND,
+        camera_permission::ack_arg(ticket, snapshot.phase),
+    );
+    let prompt = safe | VAULT_FACT_ROOT;
     assert_eq!(
         effects_at(LIFECYCLE_INACTIVE, 0, prompt, 0),
         LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_RELEASE_CAMERA
     );
-    // A real background ends it.
+    // A real background ends it and asks native to read the revoked snapshot.
+    let left = background_event(1, prompt, 30);
     assert_eq!(
-        effects_at(LIFECYCLE_BACKGROUND, 1, prompt, 30) & !LIFECYCLE_EFFECT_HOLD,
+        left.effects & !(LIFECYCLE_EFFECT_HOLD | LIFECYCLE_EFFECT_PERMISSION_CHANGED),
         IDLE_LEAVE
+    );
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(
+        vault_lifecycle_event(
+            LIFECYCLE_EFFECTS_DONE,
+            1,
+            prompt,
+            camera_permission::ack_arg(snapshot.ticket, snapshot.phase)
+        )
+        .status,
+        VaultNativeStatus::Ok
     );
     // Background admits no root, so its reset waits for the return or a Lock.
     effects_at(LIFECYCLE_ACTIVE, 2, safe, 0);
@@ -898,7 +930,7 @@ fn live_work_keeps_its_operation_and_camera_until_background() {
 fn inactivity_with_the_screen_off_locks_and_stops_everything() {
     let _global = crate::global_c_abi_test_guard();
     let round = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
-    let off = vault_lifecycle_event(LIFECYCLE_INACTIVE, 0, VAULT_FACT_PERMISSION_PROMPT, 0);
+    let off = vault_lifecycle_event(LIFECYCLE_INACTIVE, 0, 0, 0);
     assert_eq!(off.effects, LOCK_EFFECTS | LEAVE_EFFECTS);
     assert!(drains(&off));
     assert_eq!(vault_work_retirement(round), VAULT_WORK_RETIRE_LOCK);

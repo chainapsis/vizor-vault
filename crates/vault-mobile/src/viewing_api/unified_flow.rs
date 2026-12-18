@@ -9,39 +9,39 @@ use super::{admission::*, lifecycle::*, private_work::*, *};
 use crate::{address_api, native_api, unified_scan_api};
 use vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES;
 
-pub const LIFECYCLE_UNIFIED_SCAN_START: u32 = 41;
+pub const LIFECYCLE_UNIFIED_SCAN_START: u32 = 47;
 /// The request candidate's source capture was fenced and drained.
-pub const LIFECYCLE_UNIFIED_CAMERA_QUIET: u32 = 42;
+pub const LIFECYCLE_UNIFIED_CAMERA_QUIET: u32 = 48;
 /// The address candidate's capture closed and drained.
-pub const LIFECYCLE_UNIFIED_CAMERA_CLOSED: u32 = 43;
+pub const LIFECYCLE_UNIFIED_CAMERA_CLOSED: u32 = 49;
 /// Native bound the selected capture, owner and alias for the adopted kind.
-pub const LIFECYCLE_UNIFIED_SELECTED: u32 = 44;
+pub const LIFECYCLE_UNIFIED_SELECTED: u32 = 50;
 /// A native effect or selected handoff could not complete.
-pub const LIFECYCLE_UNIFIED_WORK_FAILED: u32 = 45;
+pub const LIFECYCLE_UNIFIED_WORK_FAILED: u32 = 51;
 /// Dart acknowledged the selected scan after the native alias CAS.
-pub const LIFECYCLE_UNIFIED_SELECTION_SEEN: u32 = 46;
+pub const LIFECYCLE_UNIFIED_SELECTION_SEEN: u32 = 52;
 /// Dart cancelled the scan, or native interrupted or retired it.
-pub const LIFECYCLE_UNIFIED_CANCEL: u32 = 47;
+pub const LIFECYCLE_UNIFIED_CANCEL: u32 = 53;
 /// Dart confirmed the closed scan is hidden.
-pub const LIFECYCLE_UNIFIED_CANCELLED_HIDDEN: u32 = 48;
+pub const LIFECYCLE_UNIFIED_CANCELLED_HIDDEN: u32 = 54;
 /// The selected presentation or cleanup no longer holds the mailbox.
-pub const LIFECYCLE_UNIFIED_SELECTED_RETIRED: u32 = 49;
+pub const LIFECYCLE_UNIFIED_SELECTED_RETIRED: u32 = 55;
 /// Native confirmed the retire effect completed, with the cleanup-fault fact.
-pub const LIFECYCLE_UNIFIED_EFFECTS_DONE: u32 = 50;
+pub const LIFECYCLE_UNIFIED_EFFECTS_DONE: u32 = 56;
 
 /// Fence the request candidate's capture source, then report `CAMERA_QUIET`.
-pub const LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE: u32 = 1 << 22;
+pub const LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE: u32 = 1 << 23;
 /// Close and drain the address candidate's capture, then report `CAMERA_CLOSED`.
-pub const LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE: u32 = 1 << 23;
+pub const LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE: u32 = 1 << 24;
 /// Protect the scene from the failed or forced close.
-pub const LIFECYCLE_EFFECT_UNIFIED_COVER: u32 = 1 << 24;
+pub const LIFECYCLE_EFFECT_UNIFIED_COVER: u32 = 1 << 25;
 /// Revoke, cancel any selected owner, clear the alias and release wake, then
 /// report `UNIFIED_EFFECTS_DONE`.
-pub const LIFECYCLE_EFFECT_UNIFIED_RETIRE: u32 = 1 << 25;
+pub const LIFECYCLE_EFFECT_UNIFIED_RETIRE: u32 = 1 << 26;
 /// Read the unified snapshot and publish its event, change or hint.
-pub const LIFECYCLE_EFFECT_UNIFIED_CHANGED: u32 = 1 << 26;
+pub const LIFECYCLE_EFFECT_UNIFIED_CHANGED: u32 = 1 << 27;
 /// Register the scan's camera alias, then report a registration failure.
-pub const LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER: u32 = 1 << 27;
+pub const LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER: u32 = 1 << 28;
 
 pub const UNIFIED_PHASE_NONE: u32 = 0;
 pub const UNIFIED_PHASE_SCANNING: u32 = 1;

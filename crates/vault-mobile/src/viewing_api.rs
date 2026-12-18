@@ -11,6 +11,7 @@ use vault_store::{
 pub(super) mod address_flow;
 pub(super) mod admission;
 pub(crate) mod auto_lock;
+pub(super) mod camera_permission;
 mod installation;
 mod invalidation;
 pub(super) mod lifecycle;
@@ -24,7 +25,7 @@ pub mod unified_flow;
 pub use address_flow::{
     VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
 };
-
+pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
 pub(crate) use session::pay_retirement_owed;
 
 #[cfg(test)]
@@ -208,6 +209,7 @@ pub(super) struct ViewingOwner {
     auto_lock: auto_lock::AutoLock,
     private_work: private_work::Registry,
     address_flows: address_flow::AddressFlows,
+    camera_permission: camera_permission::CameraPermission,
     pub(super) unified_flows: unified_flow::UnifiedFlows,
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,

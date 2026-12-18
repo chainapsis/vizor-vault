@@ -30,7 +30,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val accountHandler: android.os.Handler
     protected abstract val custodyFault: Boolean
     protected abstract val isForeground: Boolean
-    protected abstract val cameraPermission: AndroidCameraPermissionGate
     protected abstract val setupFlow: SetupFlowOwner?
     protected abstract val setupBeginPending: Boolean
     protected abstract val credentialOperations: CredentialOperationRegistry?
@@ -181,10 +180,9 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         fun bit(fact: Int, set: Boolean) = if (set) fact else 0
         return activity.admissionFacts() or bit(AdmissionFact.FOREGROUND, activity.userCanLock()) or
             bit(AdmissionFact.ROOT_REGISTERED, gate.currentOwner?.let(privateWorkEffects::ownsRoot) == true) or
-            bit(AdmissionFact.EXCLUSIVE, gate.removalPending || gate.hasObservations || cameraPermission.isPending) or
+            bit(AdmissionFact.EXCLUSIVE, gate.removalPending || gate.hasObservations) or
             bit(AdmissionFact.UNREGISTERED, credentialOperations?.hasPrivateWork == true && !privateWorkEffects.hasWork) or
             bit(AdmissionFact.UNCOVERED, isForeground && !appPrivacyCover.held) or
-            bit(AdmissionFact.PERMISSION_PROMPT, cameraPermission.awaitsResume) or
             bit(AdmissionFact.CAMERA_RETAINED, retainsCapture())
     }
 
@@ -229,6 +227,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             LifecycleEffect.UNIFIED_COVER, LifecycleEffect.UNIFIED_RETIRE,
             LifecycleEffect.UNIFIED_CHANGED, LifecycleEffect.UNIFIED_CAMERA_REGISTER ->
                 activity.unifiedScans.effect(effect)
+            LifecycleEffect.PERMISSION_CHANGED -> activity.scanSession.permissionChanged()
             else -> activity.addressScans.effect(effect)
         }
     }

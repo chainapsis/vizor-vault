@@ -98,16 +98,22 @@ enum {
 #define VAULT_LIFECYCLE_WORK_DONE 38u
 #define VAULT_LIFECYCLE_HIDDEN 39u
 #define VAULT_LIFECYCLE_EFFECTS_DONE 40u
-#define VAULT_LIFECYCLE_UNIFIED_SCAN_START 41u
-#define VAULT_LIFECYCLE_UNIFIED_CAMERA_QUIET 42u
-#define VAULT_LIFECYCLE_UNIFIED_CAMERA_CLOSED 43u
-#define VAULT_LIFECYCLE_UNIFIED_SELECTED 44u
-#define VAULT_LIFECYCLE_UNIFIED_WORK_FAILED 45u
-#define VAULT_LIFECYCLE_UNIFIED_SELECTION_SEEN 46u
-#define VAULT_LIFECYCLE_UNIFIED_CANCEL 47u
-#define VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN 48u
-#define VAULT_LIFECYCLE_UNIFIED_SELECTED_RETIRED 49u
-#define VAULT_LIFECYCLE_UNIFIED_EFFECTS_DONE 50u
+#define VAULT_LIFECYCLE_PERMISSION_REQUEST 41u
+#define VAULT_LIFECYCLE_PERMISSION_ARMED 42u
+#define VAULT_LIFECYCLE_PERMISSION_GRANTED 43u
+#define VAULT_LIFECYCLE_PERMISSION_DENIED 44u
+#define VAULT_LIFECYCLE_PERMISSION_FAILED 45u
+#define VAULT_LIFECYCLE_USER_LEAVE 46u
+#define VAULT_LIFECYCLE_UNIFIED_SCAN_START 47u
+#define VAULT_LIFECYCLE_UNIFIED_CAMERA_QUIET 48u
+#define VAULT_LIFECYCLE_UNIFIED_CAMERA_CLOSED 49u
+#define VAULT_LIFECYCLE_UNIFIED_SELECTED 50u
+#define VAULT_LIFECYCLE_UNIFIED_WORK_FAILED 51u
+#define VAULT_LIFECYCLE_UNIFIED_SELECTION_SEEN 52u
+#define VAULT_LIFECYCLE_UNIFIED_CANCEL 53u
+#define VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN 54u
+#define VAULT_LIFECYCLE_UNIFIED_SELECTED_RETIRED 55u
+#define VAULT_LIFECYCLE_UNIFIED_EFFECTS_DONE 56u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_END_OWNERS 4u
@@ -130,12 +136,13 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_FLOW_COVER 524288u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE 1048576u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED 2097152u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE 4194304u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE 8388608u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER 16777216u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE 33554432u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED 67108864u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER 134217728u
+#define VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED 4194304u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE 8388608u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE 16777216u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER 33554432u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE 67108864u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED 134217728u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER 268435456u
 #define VAULT_FLOW_SCANNING 1u
 #define VAULT_FLOW_STOPPING 2u
 #define VAULT_FLOW_CANDIDATE 3u
@@ -193,6 +200,9 @@ enum {
 #define VAULT_LIFECYCLE_REPLY_ROUND_HIDDEN 11u
 #define VAULT_LIFECYCLE_REPLY_ROUND_REVIEW 12u
 #define VAULT_LIFECYCLE_REPLY_ROUND_RESPONSE 13u
+#define VAULT_LIFECYCLE_REPLY_PERMISSION_GRANTED 14u
+#define VAULT_LIFECYCLE_REPLY_PERMISSION_DENIED 15u
+#define VAULT_LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE 16u
 #define VAULT_ROUND_PHASE_NONE 0u
 #define VAULT_ROUND_PHASE_SCANNING 1u
 #define VAULT_ROUND_PHASE_STOPPING 2u
@@ -204,6 +214,16 @@ enum {
 #define VAULT_ROUND_PHASE_CLOSING 8u
 #define VAULT_LIFECYCLE_FLAG_ADMITTED 1u
 #define VAULT_LIFECYCLE_FLAG_DRAIN 2u
+#define VAULT_LIFECYCLE_FLAG_USER_LEAVE_CONSUMED 4u
+#define VAULT_CAMERA_OS_NOT_DETERMINED 1u
+#define VAULT_CAMERA_OS_DENIED 2u
+#define VAULT_CAMERA_OS_RESTRICTED 3u
+#define VAULT_CAMERA_OS_AUTHORIZED 4u
+#define VAULT_PERMISSION_PHASE_NONE 0u
+#define VAULT_PERMISSION_PHASE_ARM 1u
+#define VAULT_PERMISSION_PHASE_PROMPT 2u
+#define VAULT_PERMISSION_PHASE_COMPLETE 3u
+#define VAULT_PERMISSION_PHASE_REVOKED 4u
 #define VAULT_PRIVACY_BIND 1u
 #define VAULT_PRIVACY_PROTECT 2u
 #define VAULT_PRIVACY_OBSERVE 3u
@@ -256,7 +276,6 @@ enum {
 #define VAULT_FACT_UNCOVERED 512u
 #define VAULT_FACT_DEVICE_SAFE 1024u
 #define VAULT_FACT_STALE 2048u
-#define VAULT_FACT_PERMISSION_PROMPT 4096u
 #define VAULT_FACT_CAMERA_RETAINED 8192u
 #define VAULT_FACT_ADDRESS_ONLY 16384u
 #define VAULT_FACT_DELIBERATE 32768u
@@ -822,7 +841,9 @@ uint32_t vault_viewing_status(void);
  * ticket that still owes a reply or 0 for WAKE, 1 for USER_LOCK when the public
  * frame is already painted, 1 for LOCK_NOW when the screen can no longer show
  * private work, and 1 for DETACHED when the screen is destroyed, not replaced.
- * Call it on the main thread, except ADMISSION, which any thread may ask, and
+ * PERMISSION_REQUEST carries the OS camera authorization status, USER_LEAVE
+ * takes no argument, and the other permission events carry the permission
+ * ticket. Call it on the main thread, except ADMISSION, which any thread may ask, and
  * DRAIN, which the native worker runs. Any status but 0 admits nothing. */
 typedef struct VaultLifecycleResult {
   uint32_t status;
@@ -834,6 +855,27 @@ typedef struct VaultLifecycleResult {
 } VaultLifecycleResult;
 VaultLifecycleResult vault_lifecycle_event(uint32_t event, uint64_t now_ms,
     uint32_t facts, uint64_t arg);
+
+/* Camera permission. Native reports the OS authorization status on
+ * PERMISSION_REQUEST, then runs the OS prompt phase the snapshot names; Android
+ * arms the Dart handshake first, while iOS launches PROMPT directly. Native
+ * reports the OS result or launch failure with the permission ticket. Rust
+ * answers immediate statuses in REPLY_PERMISSION_* (busy and inactive keep BUSY
+ * and INTERRUPTED), and an already authorized camera answers before busy
+ * admission. PERMISSION_CHANGED asks native to read the snapshot, run its
+ * arm/prompt/completion step, and acknowledge with EFFECTS_DONE whose arg sets
+ * bit 63, carries the acknowledged snapshot phase in bits 60..62 and the ticket
+ * below; Rust repeats the effect until that exact phase is acknowledged.
+ * Pending permission blocks storage admissions and Lock until its OS callback
+ * ends, and answers interrupted prompts with INTERRUPTED. */
+typedef struct VaultPermissionSnapshot {
+  uint64_t ticket;
+  uint32_t phase; /* VAULT_PERMISSION_PHASE_* */
+  uint32_t request_code; /* Android requestPermissions code; 0 when unused */
+  uint32_t outcome; /* REPLY_PERMISSION_* or INTERRUPTED; 0 until complete */
+} VaultPermissionSnapshot;
+/* Zero selects the current permission; a nonzero value selects that ticket. */
+VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
 
 /* The receive-address check uses the same entry, from SCAN_START to
  * EFFECTS_DONE. arg is the live work ticket native registered for the check,

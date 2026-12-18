@@ -265,29 +265,24 @@ extension NativeBridge {
     return cameraAuthorized ? lifecycleGate.ticketIfActive() != nil : admissionFailure(VAULT_ADMIT_START) == nil
   }
 
-  func requestCameraPermission(reply: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
+  func requestCameraPermission(reply: @escaping (UInt32) -> Void) {
     precondition(Thread.isMainThread)
-    guard lifecycleGate.ticketIfActive() != nil else { reply(.failure(.inactive)); return }
-    let status = cameraAuthorizationStatus
-    if status == .authorized { reply(.success(true)); return }
-    guard admissionFailure(VAULT_ADMIT_START) == nil else { reply(.failure(.busy)); return }
-    do {
-      try cameraPermission.request({ completed in
-        switch status {
-        case .authorized: completed(true)
-        case .notDetermined: AVCaptureDevice.requestAccess(for: .video, completionHandler: completed)
-        case .denied, .restricted: completed(false)
-        @unknown default: completed(false)
-        }
-      }, waitForForegroundReturn: status == .notDetermined) { granted in
-        guard self.lifecycleGate.ticketIfActive() != nil else { reply(.failure(.inactive)); return }
-        if granted { reply(.success(true)); return }
-        switch self.cameraAuthorizationStatus {
-        case .denied, .restricted: reply(.success(false))
-        default: reply(.failure(.unavailable))
-        }
+    let osStatus: UInt32
+    switch cameraAuthorizationStatus {
+    case .authorized: osStatus = UInt32(VAULT_CAMERA_OS_AUTHORIZED)
+    case .notDetermined: osStatus = UInt32(VAULT_CAMERA_OS_NOT_DETERMINED)
+    case .denied: osStatus = UInt32(VAULT_CAMERA_OS_DENIED)
+    case .restricted: osStatus = UInt32(VAULT_CAMERA_OS_RESTRICTED)
+    @unknown default: osStatus = UInt32(VAULT_CAMERA_OS_DENIED)
+    }
+    cameraPermission.request(osStatus: osStatus, prompt: { [weak self] completed in
+      #if DEBUG
+      if let testRequestCameraAccess = self?.testRequestCameraAccess {
+        testRequestCameraAccess(completed); return
       }
-    } catch { reply(.failure((error as? IOSVaultFailure) ?? .unavailable)) }
+      #endif
+      AVCaptureDevice.requestAccess(for: .video, completionHandler: completed)
+    }, reply: reply)
   }
 
   func cameraCanStart(_ handle: String) -> Bool {
