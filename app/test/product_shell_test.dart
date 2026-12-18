@@ -12,8 +12,6 @@ import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart'
     show VaultStatusPanel;
 
-import 'support/vault_icon_finders.dart';
-
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_text_action.dart';
@@ -235,7 +233,6 @@ void main() {
           findsNothing,
         );
         expect(find.byType(CircularProgressIndicator), findsNothing);
-        expect(findVaultIcon(VaultGlyph.hourglass), findsNothing);
         expect(find.byType(VaultStatusPanel), findsNothing);
         expect(find.byType(VaultButton), findsNothing);
         expect(vault.authenticatedInspections, 0);

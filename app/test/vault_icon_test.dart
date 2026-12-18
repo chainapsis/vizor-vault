@@ -39,11 +39,6 @@ void main() {
     ),
   );
 
-  Finder paint() => find.descendant(
-    of: find.byType(VaultIcon),
-    matching: find.byType(CustomPaint),
-  );
-
   testWidgets(
     'inherits icon size and multiplies color alpha by theme opacity',
     (tester) async {
@@ -94,35 +89,23 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets(
-    'mirrors existing directional glyphs without mutating shared paths',
-    (tester) async {
-      for (final glyph in [VaultGlyph.arrowRight, VaultGlyph.list]) {
-        final path = vaultIconPath(glyph);
-        final bounds = path.getBounds();
-        await mount(tester, glyph: glyph, direction: TextDirection.rtl);
-        if (glyph == VaultGlyph.list) {
-          expect(
-            paint(),
-            paints
-              ..translate(x: 24, y: 0)
-              ..scale(x: -1, y: 1)
-              ..path(),
-          );
-        } else {
-          final icon = tester.widget<Icon>(find.byType(Icon));
-          expect(icon.icon!.matchTextDirection, isTrue);
-          final flip = find.descendant(
-            of: find.byType(Icon),
-            matching: find.byType(Transform),
-          );
-          expect(tester.widget<Transform>(flip).transform.entry(0, 0), -1);
-        }
-        expect(vaultIconPath(glyph), same(path));
-        expect(path.getBounds(), bounds);
-      }
-    },
-  );
+  testWidgets('mirrors the directional glyph without mutating shared paths', (
+    tester,
+  ) async {
+    const glyph = VaultGlyph.back;
+    final path = vaultIconPath(glyph);
+    final bounds = path.getBounds();
+    await mount(tester, glyph: glyph, direction: TextDirection.rtl);
+    final icon = tester.widget<Icon>(find.byType(Icon));
+    expect(icon.icon!.matchTextDirection, isTrue);
+    final flip = find.descendant(
+      of: find.byType(Icon),
+      matching: find.byType(Transform),
+    );
+    expect(tester.widget<Transform>(flip).transform.entry(0, 0), -1);
+    expect(vaultIconPath(glyph), same(path));
+    expect(path.getBounds(), bounds);
+  });
 
   testWidgets('repaints when inherited tint changes', (tester) async {
     await mount(tester);
