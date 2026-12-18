@@ -19,9 +19,6 @@ use orchard::{
     value::NoteValue,
 };
 use pczt::v3::Pczt;
-use zakura_pq_keys::{
-    PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _, SeedPqSigner,
-};
 use secp256k1::{PublicKey, SecretKey, ecdsa};
 use secrecy::{ExposeSecret as _, SecretVec};
 use transparent::{
@@ -33,6 +30,9 @@ use transparent::{
     sighash::SIGHASH_ALL,
 };
 use vault_protocol::NetworkId;
+use zakura_pq_keys::{
+    PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _, SeedPqSigner,
+};
 use zcash_primitives::transaction::{
     Authorized, Transaction, TransactionData, TxVersion,
     builder::{BuildConfig, Builder, BundlePadding, PcztParts},

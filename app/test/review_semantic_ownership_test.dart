@@ -114,7 +114,6 @@ void main() {
     ('outer schema', ['schema_version'], 2),
     ('former outer schema', ['schema_version'], 3),
     ('outer profile', ['profile'], 'signing_round_v1'),
-    ('outer member count zero', ['member_count'], 0),
     ('outer unknown network', ['network'], 'unknown'),
     ('outer account digest', ['account_commitment'], '11'),
     ('outer operation digest', ['operation_id'], '11'),
@@ -146,13 +145,11 @@ void main() {
     ('member schema', [...member, 'schema_version'], 2),
     ('former member schema', [...member, 'schema_version'], 3),
     ('member count', ['content', 'members'], <Object>[]),
-    ('member ordinal', [...envelope, 'ordinal'], 1),
     ('member change flag type', [...envelope, 'change_index_unusual'], 1),
     ('member fee flag type', [...member, 'fee_above_standard'], 1),
     ('member change type', [...member, 'change_index_unusual'], 1),
     ('member unknown network', [...member, 'network'], 'unknown'),
     ('aggregate fee flag type', ['content', 'fee_above_standard'], 1),
-    ('aggregate fee flag conflict', ['content', 'fee_above_standard'], true),
     ('aggregate change flag type', ['content', 'change_index_unusual'], 1),
     ('aggregate fee negative', ['content', 'fee_zat'], -1),
     ('aggregate fee string', ['content', 'fee_zat'], '20000'),
@@ -170,20 +167,9 @@ void main() {
       'unknown',
     ),
     (
-      'input source requires Ironwood',
-      [...member, 'inputs', 0, 'address_source'],
-      'refund',
-    ),
-    (
       'input unknown authorization',
       [...member, 'inputs', 0, 'authorization'],
       'unknown',
-    ),
-    ('input dummy nonzero', [...member, 'inputs', 2, 'value_zat'], 1),
-    (
-      'input dummy nonstandard source',
-      [...member, 'inputs', 2, 'address_source'],
-      'refund',
     ),
     ('input unknown field', [...member, 'inputs', 0, 'unexpected'], true),
     ('input action index type', [...member, 'inputs', 0, 'action_index'], '0'),
@@ -246,7 +232,6 @@ void main() {
   final vote = <Mutation>[
     ('voting name empty', ['content', 'round_name'], ''),
     ('voting name too long', ['content', 'round_name'], 'x' * 385),
-    ('voting name forbidden control', ['content', 'round_name'], 'a\nb'),
     ('voting round id digest', ['content', 'round_id'], '11'),
     (
       'voting snapshot above uint32',
@@ -265,7 +250,6 @@ void main() {
     ('voting ballots above cap', ['content', 'ballot_count'], 168000001),
     ('voting content unknown field', ['content', 'unexpected'], true),
     ('voting member count', ['content', 'members'], <Object>[]),
-    ('voting member ordinal', [...envelope, 'ordinal'], 1),
     ('voting member schema', [...member, 'schema_version'], 2),
     ('voting member unknown field', [...member, 'unexpected'], true),
     for (final key in [
@@ -285,37 +269,8 @@ void main() {
       [...member, 'consensus_branch_id'],
       4294967296,
     ),
-    (
-      'voting member mixed account',
-      [...second, 'account_commitment'],
-      '11' * 32,
-    ),
-    ('voting member mixed branch', [...second, 'consensus_branch_id'], 0),
-    ('voting member conflicting round', [...member, 'round_id'], '11' * 32),
-    ('voting member conflicting name', [...member, 'round_name'], 'different'),
-    ('voting member conflicting snapshot', [...member, 'snapshot_height'], 0),
-    (
-      'voting member conflicting hotkey',
-      [...member, 'hotkey_address'],
-      'different',
-    ),
-    (
-      'voting member conflicting receiver',
-      [...member, 'hotkey_receiver'],
-      '11' * 43,
-    ),
     ('voting member ballots zero', [...member, 'ballot_count'], 0),
     ('voting member ballots above cap', [...member, 'ballot_count'], 168000001),
-    (
-      'voting member no signature',
-      [...member, 'required_signatures'],
-      <Object>[],
-    ),
-    (
-      'voting member signature keys',
-      [...member, 'required_signatures', 0, 'unexpected'],
-      true,
-    ),
     (
       'voting member total overflow',
       [...member, 'raw_amount_zat'],
@@ -385,8 +340,12 @@ void main() {
     }
   }
 
-  // Rust rejects these edits before export (producer rows 13, 21–23).
-  // Inject them after export to verify exactly what Dart projects.
+  // Rust rejects these edits before export, and Dart no longer re-decides
+  // them (34172d38b): crates/vault-mobile/src/round_api/producer_proof_tests.rs
+  // rows 01 (member count), 03 (ordinals), 04 (PQ member count), 06 (member
+  // network), 07 (input sources and dummies), 09 (fee warning), 13 (pool set),
+  // 15 (title scalars), 19–20 (member identity), 21–23 (voting amounts and
+  // signatures). Inject them after export to verify exactly what Dart projects.
   void projects(
     String parent,
     Map<String, dynamic> review,
@@ -411,6 +370,13 @@ void main() {
     'sapling',
   ), (round) => expect(round.pools.first.pool, SpendPool.sapling));
   const voteParent = 'voting/multi/valid';
+  void retainsFirstVotingMember(NativeSigningRoundReview round) {
+    final original = voting['content']['members'][0]['review'] as Map;
+    final first = round.voting!.members.first;
+    expect(first.reviewHashHex, original['review_hash']);
+    expect(first.delegatedAmountZat, original['delegated_amount_zat']);
+  }
+
   projects(voteParent, voting, (
     'voting delegated contradiction',
     ['content', 'delegated_amount_zat'],
@@ -426,44 +392,161 @@ void main() {
     [...member, 'delegated_amount_zat'],
     1,
   ), (round) => expect(round.voting!.members.first.delegatedAmountZat, 1));
-  for (final (name, key, value, malformed) in [
-    ('pool', 'pool', 'orchard', 'unknown'),
-    ('action', 'action_index', 1, -1),
+  // Dart retains the displayed member and does not project signatures.
+  // Rust verifies the single Ironwood signature at action 0 (row 22).
+  for (final (name, key, value) in <(String, String, Object)>[
+    ('pool', 'pool', 'orchard'),
+    ('action', 'action_index', 1),
+    ('keys', 'unexpected', true),
   ]) {
-    final path = [...member, 'required_signatures', 0, key];
-    projects(
-      voteParent,
-      voting,
-      ('voting member signature $name', path, value),
-      (round) {
-        // Dart retains the displayed member and checks the wire types.
-        // Rust verifies the exact signature pool and action.
-        final original = voting['content']['members'][0]['review'] as Map;
-        final first = round.voting!.members.first;
-        expect(first.reviewHashHex, original['review_hash']);
-        expect(first.delegatedAmountZat, original['delegated_amount_zat']);
-        final invalid = derive(voteParent, voting, (
-          'invalid signature $name',
-          path,
-          malformed,
-        ));
-        expect(
-          () => NativeSigningRoundReview.fromNative(
-            invalid,
-            expectedBinding: round.reviewBinding,
-          ),
-          throwsFormatException,
-        );
-      },
-    );
+    projects(voteParent, voting, (
+      'voting member signature $name',
+      [...member, 'required_signatures', 0, key],
+      value,
+    ), (round) => retainsFirstVotingMember(round));
   }
+  projects(voteParent, voting, (
+    'voting member no signature',
+    [...member, 'required_signatures'],
+    <Object>[],
+  ), (round) => retainsFirstVotingMember(round));
+  for (final (parent, review) in [
+    ('ordinary-send/valid', ordinary),
+    ('batch/valid', batch),
+    (voteParent, voting),
+    ('pq/send/valid', pq),
+  ]) {
+    projects(parent, review, (
+      'outer member count zero',
+      ['member_count'],
+      0,
+    ), (round) => expect(round.memberCount, 0));
+  }
+  SpendReview ordinaryMember(NativeSigningRoundReview round) =>
+      round.members.first.review.review;
+  projects('ordinary-send/valid', ordinary, (
+    'member ordinal',
+    [...envelope, 'ordinal'],
+    1,
+  ), (round) => expect(round.members.first.ordinal, 1));
+  projects(
+    'ordinary-send/valid',
+    ordinary,
+    ('aggregate fee flag conflict', ['content', 'fee_above_standard'], true),
+    (round) {
+      expect(round.feeAboveStandard, isTrue);
+      expect(ordinaryMember(round).feeAboveStandard, isFalse);
+    },
+  );
+  projects(
+    'ordinary-send/valid',
+    ordinary,
+    (
+      'input source requires Ironwood',
+      [...member, 'inputs', 0, 'address_source'],
+      'refund',
+    ),
+    (round) {
+      final input = ordinaryMember(round).inputs[0];
+      expect(input.pool, isNot(SpendPool.ironwood));
+      expect(input.addressSource, SpendInputAddressSource.refund);
+    },
+  );
+  projects('ordinary-send/valid', ordinary, (
+    'input dummy nonzero',
+    [...member, 'inputs', 2, 'value_zat'],
+    1,
+  ), (round) => expect(ordinaryMember(round).inputs[2].valueZat, 1));
+  projects(
+    'ordinary-send/valid',
+    ordinary,
+    (
+      'input dummy nonstandard source',
+      [...member, 'inputs', 2, 'address_source'],
+      'refund',
+    ),
+    (round) {
+      final input = ordinaryMember(round).inputs[2];
+      expect(input.authorization, SpendInputAuthorization.preauthorizedDummy);
+      expect(input.addressSource, SpendInputAddressSource.refund);
+    },
+  );
+  projects('batch/valid', batch, (
+    'member order',
+    ['content', 'members', 0, 'ordinal'],
+    2,
+  ), (round) => expect(round.members.first.ordinal, 2));
+  projects(
+    'batch/valid',
+    batch,
+    ('mixed payment network', [...second, 'network'], 'testnet'),
+    (round) {
+      expect(round.network, SpendNetwork.mainnet);
+      expect(round.members[1].review.review.network, SpendNetwork.testnet);
+    },
+  );
+  projects(voteParent, voting, (
+    'voting name forbidden control',
+    ['content', 'round_name'],
+    'a\nb',
+  ), (round) => expect(round.voting!.roundName, 'a\nb'));
+  projects(voteParent, voting, (
+    'voting member ordinal',
+    [...envelope, 'ordinal'],
+    1,
+  ), (round) => expect(round.voting!.members.first.ordinal, 1));
+  projects(
+    voteParent,
+    voting,
+    (
+      'voting member mixed account',
+      [...second, 'account_commitment'],
+      '11' * 32,
+    ),
+    (round) {
+      expect(round.voting!.members[1].accountCommitmentHex, '11' * 32);
+    },
+  );
+  projects(voteParent, voting, (
+    'voting member mixed branch',
+    [...second, 'consensus_branch_id'],
+    0,
+  ), (round) => expect(round.voting!.members[1].consensusBranchId, 0));
+  projects(voteParent, voting, (
+    'voting member conflicting round',
+    [...member, 'round_id'],
+    '11' * 32,
+  ), (round) => expect(round.voting!.members.first.roundIdHex, '11' * 32));
+  projects(voteParent, voting, (
+    'voting member conflicting name',
+    [...member, 'round_name'],
+    'different',
+  ), (round) => expect(round.voting!.members.first.roundName, 'different'));
+  projects(voteParent, voting, (
+    'voting member conflicting snapshot',
+    [...member, 'snapshot_height'],
+    0,
+  ), (round) => expect(round.voting!.members.first.snapshotHeight, 0));
+  projects(voteParent, voting, (
+    'voting member conflicting hotkey',
+    [...member, 'hotkey_address'],
+    'different',
+  ), (round) => expect(round.voting!.members.first.hotkeyAddress, 'different'));
+  projects(
+    voteParent,
+    voting,
+    (
+      'voting member conflicting receiver',
+      [...member, 'hotkey_receiver'],
+      '11' * 43,
+    ),
+    (round) {
+      expect(round.voting!.members.first.hotkeyReceiverHex, '11' * 43);
+    },
+  );
 
   rejects('ordinary-send/valid', ordinary, [...common, ...payment]);
-  rejects('batch/valid', batch, [
-    ...common,
-    ('member order', ['content', 'members', 0, 'ordinal'], 2),
-    ('mixed payment network', [...second, 'network'], 'testnet'),
-  ]);
+  rejects('batch/valid', batch, common);
   rejects(voteParent, voting, [...common, ...vote]);
   rejects('pq/send/valid', pq, [
     ...common,
