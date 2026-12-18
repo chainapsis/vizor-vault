@@ -167,6 +167,44 @@ fn uncertain_writer_refuses_mutation_until_an_empty_store_is_reconciled() {
 }
 
 #[test]
+fn orphan_classification_matrix_covers_root_document_and_journal_states() {
+    let _guard = crate::global_c_abi_test_guard();
+    for journal_state in ["none", "pending", "finished", "corrupt"] {
+        for document_present in [false, true] {
+            for root_present in [false, true] {
+                let f = Fixture::new();
+                if document_present {
+                    f.store("wallets.bin", &Fixture::document(&id(8)));
+                }
+                let journal = match journal_state {
+                    "none" => None,
+                    "pending" => Some(WalletFiles::journal_bytes(&id(8), false)),
+                    "finished" => Some(WalletFiles::journal_bytes(&id(8), true)),
+                    "corrupt" => Some(vec![0u8; JOURNAL_BYTES]),
+                    _ => unreachable!(),
+                };
+                if let Some(bytes) = journal {
+                    f.store("root.prepare", &bytes);
+                }
+                let observed = crate::storage::with_wallet(|files| files.classify(root_present));
+                if journal_state == "corrupt" {
+                    assert_eq!(observed.unwrap_err().kind(), io::ErrorKind::InvalidData);
+                    continue;
+                }
+                let expected = match (root_present, document_present, journal_state) {
+                    (true, true, _) => OrphanState::Both,
+                    (true, false, _) => OrphanState::RootOnly,
+                    (false, true, _) => OrphanState::DocumentOnly,
+                    (false, false, "none") => OrphanState::Absent,
+                    (false, false, _) => OrphanState::PrepareOnly,
+                };
+                assert_eq!(observed.unwrap(), expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn journal_write_fault_before_rename_leaves_no_journal() {
     let _guard = crate::global_c_abi_test_guard();
     let f = Fixture::new();
