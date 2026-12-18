@@ -390,12 +390,6 @@ extension IOSVaultCoordinator {
     if let failure { completion(.failure(failure)) }
   }
 
-  /// Displays the prepared viewing address without a credential or protected
-  /// read. The display remains scoped to the existing export owner.
-  func revealQuantumSafeAddress(id: String, completion: @escaping AccountExportCompletion) {
-    exportAccount(id: id, kind: .pqReceiveAddress, completion: completion)
-  }
-
   /// The account QR with Quantum-Safe keys: the same account export as
   /// `exportAccount(kind: .account)`, plus public keys only the seed can derive,
   /// so each reveal is one fresh protected read with purpose 6 under the same

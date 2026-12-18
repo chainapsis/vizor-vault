@@ -24,6 +24,7 @@ import 'package:vizor_vault/features/signing/review/review_presentation.dart'
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'support/receive_address_fixture.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
@@ -35,6 +36,7 @@ String _publicAddress(String seed) =>
 Map<String, Object> _receipt(String seed) => {
   'ok': true,
   'kind': 'receiveAddress',
+  'quantumSafe': quantumSafeHalfFixture(),
   'network': kSignerNetwork,
   'address': _publicAddress(seed),
   'frame': {'size': 21, 'modules': '1' * (21 * 21)},

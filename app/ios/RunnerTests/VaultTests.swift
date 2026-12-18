@@ -813,7 +813,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
       credentialChallenge = nil
       let result = step["result"] as? [String: Any]
       if let payload = result?["value"], !(payload is NSNull) { current.completion(payload) }
-      else if ["revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress",
+      else if ["revealAccount", "revealReceiveAddress",
                 "revealQuantumSafeAccount"].contains(current.method),
               result?["outcome"] as? String == "completed", let parentID = current.parentID {
         call("readAccountReveal", arguments: ["version": 1, "id": parentID], completion: current.completion)
@@ -875,7 +875,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
   }
 
   func call(_ method: String, arguments: Any?, completion: @escaping (Any?) -> Void) {
-    let contextMethods: Set<String> = ["revealAccount", "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount", "readAccountReveal", "startUnifiedScan", "adoptUnifiedScan", "readSelectedScanState", "consumeSelectedScanState", "startSigningScan", "acknowledgeSigningScanHidden", "finishSharedSpend", "sharedSpendResponseFrame", "redisplaySharedSpendResponse", "startVaultAddressScan", "verifyVaultAddress"]
+    let contextMethods: Set<String> = ["revealAccount", "revealReceiveAddress", "revealQuantumSafeAccount", "readAccountReveal", "startUnifiedScan", "adoptUnifiedScan", "readSelectedScanState", "consumeSelectedScanState", "startSigningScan", "acknowledgeSigningScanHidden", "finishSharedSpend", "sharedSpendResponseFrame", "redisplaySharedSpendResponse", "startVaultAddressScan", "verifyVaultAddress"]
     var arguments = arguments
     if contextMethods.contains(method), var fields = arguments as? [String: Any],
        fields["contextKind"] == nil, let context = sessionState?["context"] as? [String: Any] {
@@ -890,7 +890,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
     }
     let starts: Set<String> = ["vaultInspect", "configureVaultBiometrics", "configureVaultSigningSettings",
       "launchVaultPasscodeChange", "launchVaultRetirement", "launchPhraseView", "revealAccount",
-      "revealReceiveAddress", "revealQuantumSafeAddress", "revealQuantumSafeAccount", "finishSharedSpend",
+      "revealReceiveAddress", "revealQuantumSafeAccount", "finishSharedSpend",
       "continueSetupFlow", "networkSwitch"]
     var operation: String?
     if starts.contains(method), arguments == nil || arguments is [String: Any] {
@@ -7965,13 +7965,9 @@ final class VaultTests: XCTestCase {
     switchSelectedNetwork(coordinator, store, to: .testnet)
     let malformed = [String(Self.accountRevealId.dropLast()), Self.accountRevealId.uppercased(),
       String(repeating: "g", count: 64), String(repeating: "0", count: 64)]
-    for kind in [IOSAccountExportKind.account, .receiveAddress, .pqReceiveAddress] {
+    for kind in [IOSAccountExportKind.account, .receiveAddress] {
       func reveal(_ id: String, completion: @escaping IOSVaultCoordinator.AccountExportCompletion) {
-        if kind == .pqReceiveAddress {
-          coordinator.revealQuantumSafeAddress(id: id, completion: completion)
-        } else {
-          coordinator.exportAccount(id: id, kind: kind, completion: completion)
-        }
+        coordinator.exportAccount(id: id, kind: kind, completion: completion)
       }
       let begins = sessions.pairingExportBegins.count
       let invalidations = sessions.viewingInvalidations
@@ -8057,15 +8053,12 @@ final class VaultTests: XCTestCase {
         completion(.failure(.cancelled))
       }
     }
-    let bytes = try XCTUnwrap(revealQuantumSafe(coordinator))
-    let display = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-    XCTAssertEqual(display["kind"] as? String, "pqReceiveAddress")
-    XCTAssertEqual(display["address"] as? String, try publicQuantumSafeAddress())
-    XCTAssertEqual(revealQuantumSafe(coordinator, id: String(repeating: "cd", count: 32)), bytes)
+    let address = try preparedAddress(revealQuantumSafe(coordinator))
+    XCTAssertEqual(address, try publicQuantumSafeAddress())
+    XCTAssertEqual(try preparedAddress(revealQuantumSafe(coordinator, id: String(repeating: "cd", count: 32))), address)
     XCTAssertEqual(credentials, 0)
     XCTAssertEqual(keys.readPolicies.count, reads)
-    XCTAssertEqual(sessions.pairingExportBegins.last?.0, 3)
-    XCTAssertEqual(sessions.pairingExportBegins.map(\.0), [3, 3])
+    XCTAssertEqual(sessions.pairingExportBegins.map(\.0), [2, 2])
   }
 
   func testQuantumSafeAddressRefusalsKeepTheViewingExportContract() throws {
@@ -8111,7 +8104,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(mainnetDisplay["network"] as? String, "mainnet")
     XCTAssertNil(mainnetDisplay["quantumStorage"])
     switchSelectedNetwork(coordinator, store, to: .testnet)
-    let baseAddress = try XCTUnwrap(revealQuantumSafe(coordinator))
+    let baseAddress = try preparedAddress(revealQuantumSafe(coordinator))
     let basePlain = try XCTUnwrap(export(coordinator))
     let baseAccount = try TestAccountExport(XCTUnwrap(sessions.renderedPairings.last))
     let basePq = try XCTUnwrap(revealQuantumSafe(coordinator, account: true))
@@ -8124,9 +8117,9 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [opened], timeout: 8)
     let reads = keys.readPolicies.count
-    let hiddenAddress = try XCTUnwrap(revealQuantumSafe(coordinator))
+    let hiddenAddress = try preparedAddress(revealQuantumSafe(coordinator))
     XCTAssertNotEqual(hiddenAddress, baseAddress)
-    XCTAssertEqual(revealQuantumSafe(coordinator), hiddenAddress)
+    XCTAssertEqual(try preparedAddress(revealQuantumSafe(coordinator)), hiddenAddress)
     XCTAssertEqual(keys.readPolicies.count, reads, "Hidden receive uses no extra protected read")
     let hiddenPlain = try XCTUnwrap(export(coordinator))
     let hiddenAccount = try TestAccountExport(XCTUnwrap(sessions.renderedPairings.last))
@@ -8151,7 +8144,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(try? $0.get(), true); closed.fulfill()
     } }
     wait(for: [closed], timeout: 8)
-    XCTAssertEqual(revealQuantumSafe(coordinator), baseAddress)
+    XCTAssertEqual(try preparedAddress(revealQuantumSafe(coordinator)), baseAddress)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
@@ -8170,7 +8163,7 @@ final class VaultTests: XCTestCase {
     let released = DispatchSemaphore(value: 0)
     sessions.beforePairingFinish = { entered.fulfill(); released.wait() }
     let settled = expectation(description: "cancelled prepared address")
-    onMain { coordinator.revealQuantumSafeAddress(id: Self.accountRevealId) {
+    onMain { coordinator.exportAccount(id: Self.accountRevealId, kind: .receiveAddress) {
       XCTAssertEqual($0.failure, .cancelled); settled.fulfill()
     } }
     wait(for: [entered], timeout: 8)
@@ -8421,8 +8414,9 @@ final class VaultTests: XCTestCase {
     let mainBytes = try XCTUnwrap(revealQuantumSafe(coordinator))
     let main = try XCTUnwrap(JSONSerialization.jsonObject(with: mainBytes) as? [String: Any])
     XCTAssertEqual(main["network"] as? String, "mainnet")
-    XCTAssertEqual(main["kind"] as? String, "pqReceiveAddress")
-    XCTAssertTrue(try XCTUnwrap(main["address"] as? String).hasPrefix("tu1"))
+    XCTAssertEqual(main["kind"] as? String, "receiveAddress")
+    XCTAssertTrue(try XCTUnwrap(main["address"] as? String).hasPrefix("u1"))
+    XCTAssertTrue(try preparedAddress(mainBytes).hasPrefix("tu1"))
     XCTAssertEqual(sessions.viewingInvalidations, 0)
     XCTAssertEqual(sessions.viewingStatus(), 0)
 
@@ -8430,17 +8424,21 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultNetwork.selected, .testnet)
     let bytes = try XCTUnwrap(revealQuantumSafe(coordinator))
     let display = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-    XCTAssertEqual(Set(display.keys), ["ok", "kind", "network", "address", "frame"])
+    XCTAssertEqual(Set(display.keys), ["ok", "kind", "network", "address", "frame", "quantumSafe"])
     XCTAssertEqual(display["ok"] as? Bool, true)
-    XCTAssertEqual(display["kind"] as? String, "pqReceiveAddress")
+    XCTAssertEqual(display["kind"] as? String, "receiveAddress")
     XCTAssertEqual(display["network"] as? String, "testnet")
     // Key 0 of the public test seed, as the core Bonsai tests pin it.
-    XCTAssertEqual(display["address"] as? String,
-      try publicQuantumSafeAddress())
-    let frame = try XCTUnwrap(display["frame"] as? [String: Any])
-    let size = try XCTUnwrap(frame["size"] as? Int)
-    XCTAssertEqual((frame["modules"] as? String)?.count, size * size)
-    XCTAssertEqual(revealQuantumSafe(coordinator), bytes, "Every reveal displays the same prepared address")
+    let prepared = try XCTUnwrap(display["quantumSafe"] as? [String: Any])
+    XCTAssertEqual(Set(prepared.keys), ["address", "frame"])
+    XCTAssertEqual(prepared["address"] as? String, try publicQuantumSafeAddress())
+    for source in [display, prepared] {
+      let frame = try XCTUnwrap(source["frame"] as? [String: Any])
+      let size = try XCTUnwrap(frame["size"] as? Int)
+      XCTAssertEqual((frame["modules"] as? String)?.count, size * size)
+    }
+    XCTAssertEqual(try preparedAddress(revealQuantumSafe(coordinator)), try publicQuantumSafeAddress(),
+      "Every reveal displays the same prepared address")
     XCTAssertEqual(sessions.pairingExports, 3)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
@@ -14080,7 +14078,7 @@ final class VaultTests: XCTestCase {
     let replied = expectation(description: "Quantum-Safe address reply")
     var reply: Any?
     onMain {
-      context.messenger.call("revealQuantumSafeAddress", arguments: arguments) {
+      context.messenger.call("revealReceiveAddress", arguments: arguments) {
         reply = $0
         replied.fulfill()
       }
@@ -14092,14 +14090,13 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(value["id"] as? String, context.id)
     let expected = try XCTUnwrap((value["display"] as? FlutterStandardTypedData)?.data)
     let display = try XCTUnwrap(JSONSerialization.jsonObject(with: expected) as? [String: Any])
-    XCTAssertEqual(display["kind"] as? String, "pqReceiveAddress")
+    XCTAssertEqual(display["kind"] as? String, "receiveAddress")
     XCTAssertEqual(display["network"] as? String, "testnet")
-    XCTAssertEqual(display["address"] as? String,
-      try publicQuantumSafeAddress())
+    XCTAssertEqual(try preparedAddress(expected), try publicQuantumSafeAddress())
     XCTAssertEqual(biometricChecks, 0, "Credential-only signing policy; the phrase-only biometric rule does not apply")
     XCTAssertNil(onMainValue { context.messenger.credentialChallenge })
     XCTAssertEqual(context.keychain.readPolicies.count, readsBefore)
-    XCTAssertEqual(context.sessions.pairingExportBegins.last?.0, 3)
+    XCTAssertEqual(context.sessions.pairingExportBegins.last?.0, 2)
     onMain { XCTAssertTrue(context.bridge.hasPrivateAccountDisplay) }
 
     let again = bridgeCall(context.messenger, "readAccountReveal", arguments) as? [String: Any]
@@ -14125,9 +14122,9 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(context.bridge.hasAccountReveal)
     }
     XCTAssertNoThrow(try context.coordinator.storageGate.reserveRemoval().close())
-    XCTAssertFalse(IOSSecurityLogSource.methods.contains("revealQuantumSafeAddress"))
+    XCTAssertFalse(IOSSecurityLogSource.methods.contains("revealReceiveAddress"))
     XCTAssertNil(IOSSecurityLogSource.event(
-      method: "revealQuantumSafeAddress", arguments: arguments, response: value))
+      method: "revealReceiveAddress", arguments: arguments, response: value))
     XCTAssertEqual(try securityLogEventCount(context.store), eventsBefore,
       "Showing the Quantum-Safe address leaves no Security log entry")
   }
@@ -14137,11 +14134,12 @@ final class VaultTests: XCTestCase {
     defer { closeBridgePhrase(context) }
     let reads = context.keychain.readPolicies.count
     let arguments: [String: Any] = ["version": 1, "id": context.id]
-    let reply = try XCTUnwrap(bridgeCall(context.messenger, "revealQuantumSafeAddress", arguments) as? [String: Any])
+    let reply = try XCTUnwrap(bridgeCall(context.messenger, "revealReceiveAddress", arguments) as? [String: Any])
     let bytes = try XCTUnwrap((reply["display"] as? FlutterStandardTypedData)?.data)
     let display = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
     XCTAssertEqual(display["network"] as? String, "mainnet")
-    XCTAssertEqual(display["kind"] as? String, "pqReceiveAddress")
+    XCTAssertEqual(display["kind"] as? String, "receiveAddress")
+    XCTAssertTrue(try preparedAddress(bytes).hasPrefix("tu1"))
     XCTAssertNil(onMainValue { context.messenger.credentialChallenge })
     XCTAssertEqual(context.keychain.readPolicies.count, reads)
     XCTAssertEqual((bridgeCall(context.messenger, "cancelAccountReveal", arguments) as? [String: Any])?["status"]
@@ -14166,7 +14164,7 @@ final class VaultTests: XCTestCase {
     }
     let arguments: [String: Any] = ["version": 1, "id": String(repeating: "e", count: 64)]
     // After admission the credential step union carries only its closed failure codes.
-    XCTAssertEqual((bridgeCall(messenger, "revealQuantumSafeAddress", arguments) as? FlutterError)?.code,
+    XCTAssertEqual((bridgeCall(messenger, "revealReceiveAddress", arguments) as? FlutterError)?.code,
       "vault_unavailable")
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
     XCTAssertEqual((bridgeCall(messenger, "readAccountReveal", arguments) as? FlutterError)?.code,
@@ -14538,6 +14536,11 @@ final class VaultTests: XCTestCase {
   }
 
   @discardableResult
+  /// The shielded half of My address is fresh and random; only this one repeats.
+  private func preparedAddress(_ display: Data?) throws -> String {
+    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(display)) as? [String: Any])
+    return try XCTUnwrap((fields["quantumSafe"] as? [String: Any])?["address"] as? String)
+  }
   private func revealQuantumSafe(
     _ coordinator: IOSVaultCoordinator, id: String = VaultTests.accountRevealId,
     account: Bool = false,
@@ -14554,7 +14557,7 @@ final class VaultTests: XCTestCase {
         done.fulfill()
       }
       if account { coordinator.revealQuantumSafeAccount(id: id, completion: completion) }
-      else { coordinator.revealQuantumSafeAddress(id: id, completion: completion) }
+      else { coordinator.exportAccount(id: id, kind: .receiveAddress, completion: completion) }
     }
     wait(for: [done], timeout: 8)
     if let handle {

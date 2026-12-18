@@ -100,7 +100,6 @@ internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
 internal enum class AndroidAccountExportKind(val nativeValue: Int) {
     ACCOUNT(1),
     RECEIVE_ADDRESS(2),
-    PQ_RECEIVE_ADDRESS(3),
 }
 
 /** A Quantum-Safe reveal derived from the seed, by the read purpose its one-use grant is bound to. */

@@ -14,6 +14,7 @@ import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/receive_address_fixture.dart';
 import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
 
@@ -32,6 +33,7 @@ Future<RetirementRig> _open(WidgetTester tester) async {
       AccountDisplay.fromReceiveAddress({
         'ok': true,
         'kind': 'receiveAddress',
+        'quantumSafe': quantumSafeHalfFixture(),
         'network': kSignerNetwork,
         'address':
             '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 108}',

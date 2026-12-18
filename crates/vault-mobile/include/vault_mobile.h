@@ -572,10 +572,10 @@ uint32_t vault_custody_abort(VaultNativeToken token);
  * selector, not a QR wire kind. Begin binds it and the exact
  * 32-byte UI intent, selected viewing generation and one original
  * 120-second deadline, native network epoch and viewing identity. Finish
- * returns canonical account CBOR (kind 1) or a plain Orchard receive address
- * and matching local QR matrix (kind 2), or the prepared PQ key-0 address and
- * QR (kind 3). Kind 1 requires fresh account credential verification; kinds
- * 2 and 3 use viewing data only. This API accepts no seed,
+ * returns canonical account CBOR (kind 1), or a fresh plain Orchard receive
+ * address and the prepared PQ key-0 address, each with its matching local QR
+ * matrix (kind 2). Kind 1 requires fresh account credential verification; kind
+ * 2 uses viewing data only. This API accepts no seed,
  * protected record or passphrase. The 32-byte intent must be nonzero.
  * No unavailable-context fallback exists. */
 VaultNativeLeaseResult vault_custody_export_begin(uint32_t kind,
@@ -599,7 +599,7 @@ uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
  * The call takes the grant before pointer/length validation. Hidden contexts
  * use their own native passphrase.
  * Caller keeps the bytes stable for the call and clears them afterward.
- * Receive-address display instead uses viewing-only export kind 3. */
+ * Receive-address display instead uses viewing-only export kind 2. */
 VaultNativeFinishResult vault_custody_pq_account_qr(const uint8_t *payload, size_t len);
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.

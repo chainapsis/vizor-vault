@@ -162,7 +162,6 @@ fn all_contextual_method_variants_share_the_same_owner_policy() {
     for start in [
         "revealAccount",
         "revealReceiveAddress",
-        "revealQuantumSafeAddress",
         "revealQuantumSafeAccount",
         "startUnifiedScan",
         "startSigningScan",

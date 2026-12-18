@@ -301,7 +301,7 @@ retain their existing lifetime. Read/cancel/await APIs retain their typed replie
 | `networkSwitch` | `version:2,session,target` |
 | `configureVaultBiometrics` | `version:1` |
 | `configureVaultSigningSettings` | `version:1,policy` |
-| `launchVaultPasscodeChange`, `launchPhraseView`, `revealAccount`, `revealReceiveAddress`, `revealQuantumSafeAddress`, `revealQuantumSafeAccount`, `launchVaultRetirement` | `version:1,id` |
+| `launchVaultPasscodeChange`, `launchPhraseView`, `revealAccount`, `revealReceiveAddress`, `revealQuantumSafeAccount`, `launchVaultRetirement` | `version:1,id` |
 | `finishSharedSpend` | `version:1,id,reviewId,binding`; a fresh child for every round |
 | credential-capable `continueSetupFlow` | `version:1,id,generation,revision` and `method,useBiometrics` or `action` |
 
@@ -820,7 +820,8 @@ use the same two-member round, transparent edge check and approval.
 Account export uses `vv-account`. Plain address verification has its own native
 purpose and preserves complete receiver coverage.
 
-For `revealQuantumSafeAddress`, follow the [Quantum-Safe receive address policy](SECURITY.md#quantum-safe-receive-address).
+`revealReceiveAddress` returns both receive addresses in one display. Follow the
+[Quantum-Safe receive address policy](SECURITY.md#quantum-safe-receive-address).
 
 [Rust native statuses](../crates/vault-mobile/src/native_api.rs) define request
 refusal membership and the one cause key per refusal through `refusal_name`.

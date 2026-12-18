@@ -15,6 +15,8 @@ import 'package:vizor_vault/app/app_controller.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 
+import 'support/receive_address_fixture.dart';
+
 class _Presentation implements QrPresentationClient {
   @override
   Future<void> begin(String id, {bool boostBrightness = true}) async {}
@@ -41,6 +43,7 @@ void main() {
               AccountDisplay.fromReceiveAddress({
                 'ok': true,
                 'kind': 'receiveAddress',
+                'quantumSafe': quantumSafeHalfFixture(),
                 'network': kSignerNetwork,
                 'address':
                     '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',

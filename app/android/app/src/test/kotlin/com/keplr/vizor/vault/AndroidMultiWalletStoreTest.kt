@@ -1512,7 +1512,7 @@ class AndroidMultiWalletStoreTest {
             ByteBuffer.allocate(4).putInt(11).array() to VaultFailureCode.NETWORK_MISMATCH,
             ByteBuffer.allocate(4).putInt(3).array() to VaultFailureCode.BINDING_MISMATCH,
             ByteBuffer.allocate(4).putInt(15).array() to VaultFailureCode.UNAVAILABLE,
-            ByteArray(4) + syntheticPqAddressDisplay() to VaultFailureCode.NATIVE,
+            ByteArray(4) + syntheticReceiveAddressDisplay() to VaultFailureCode.NATIVE,
         )
         for ((packet, code) in cases) {
             val fixture = fixture(); fixture.installRootAndDocument()

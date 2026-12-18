@@ -741,7 +741,7 @@ open class MainActivity : FlutterActivity() {
                 if (handleExperimentalSettingCall(call, result)) return@setMethodCallHandler
                 if (!experimentalSettingsAdmitStart(oneTimeVerification) &&
                     (call.method.startsWith("start") || call.method in setOf("revealAccount", "revealReceiveAddress",
-                        "revealQuantumSafeAddress", "revealQuantumSafeAccount"))) {
+                        "revealQuantumSafeAccount"))) {
                     result.error("vault_busy", "Finish the current step before trying again.", null)
                     return@setMethodCallHandler
                 }

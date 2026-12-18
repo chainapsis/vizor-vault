@@ -664,11 +664,13 @@ def main():
     assert retained_fields[6] != current_fields[6]
     assert {**retained_fields, 6: current_fields[6]} == current_fields
     export_intent = bytes([0xA5]) * 32
-    assert library.vault_custody_export_begin(3, None, 32).status == 1
+    assert library.vault_custody_export_begin(2, None, 32).status == 1
     for invalid in (b"", bytes(31), bytes(32), bytes(33)):
-        refused = secret_call(library.vault_custody_export_begin, invalid, 3)
+        refused = secret_call(library.vault_custody_export_begin, invalid, 2)
         assert refused.status == 1 and not any(refused.lease.bytes)
-    assert secret_call(library.vault_custody_export_begin, export_intent, 3).status == 14
+    # The separate Quantum-Safe read is gone; one read returns both addresses.
+    assert secret_call(library.vault_custody_export_begin, export_intent, 3).status == 1
+    assert secret_call(library.vault_custody_export_begin, export_intent, 2).status == 14
     unavailable_export = secret_call(library.vault_custody_export_begin, export_intent, 1)
     assert unavailable_export.status == 14 and bytes(unavailable_export.lease.bytes) == bytes(32)
     export_viewing = library.vault_viewing_install_begin()
@@ -680,25 +682,27 @@ def main():
 
     def prepared_address_export(network):
         # No wallet credential, read grant or protected record is supplied.
-        reserved = secret_call(library.vault_custody_export_begin, export_intent, 3)
+        reserved = secret_call(library.vault_custody_export_begin, export_intent, 2)
         assert reserved.status == 0 and any(reserved.lease.bytes)
         try:
             status, encoded = take(library.vault_custody_export_finish(reserved.lease))
             assert status == 0 and len(encoded) <= 96 * 1024
             display = json.loads(encoded)
-            assert set(display) == {"ok", "kind", "network", "address", "frame"}
-            assert display["ok"] and display["kind"] == "pqReceiveAddress"
+            assert set(display) == {"ok", "kind", "network", "address", "frame", "quantumSafe"}
+            assert display["ok"] and display["kind"] == "receiveAddress"
+            prepared = display["quantumSafe"]
+            assert set(prepared) == {"address", "frame"}
             assert display["network"] == network
             if network == "mainnet":
-                assert display["address"].startswith("tu1")
+                assert display["address"].startswith("u1") and prepared["address"].startswith("tu1")
             else:
                 assert network == "testnet"
                 expected = json.loads((ROOT / "fixtures/mobile/pq-public-vault-testnet.json").read_text())
-                assert display["address"] == expected["receiveAddress"]
-            frame = display["frame"]
-            assert len(frame["modules"]) == frame["size"] ** 2
+                assert prepared["address"] == expected["receiveAddress"]
+            for frame in (display["frame"], prepared["frame"]):
+                assert len(frame["modules"]) == frame["size"] ** 2
             assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
-            return encoded
+            return prepared
         finally:
             assert library.vault_custody_export_cancel(reserved.lease) in (0, 5, 6)
 
@@ -963,7 +967,7 @@ def main():
     wallet_document[:] = bytes(len(wallet_document))
     wallet_counter[:] = bytes(len(wallet_counter))
     assert library.vault_viewing_invalidate() == 0
-    assert secret_call(library.vault_custody_export_begin, export_intent, 3).status == 14
+    assert secret_call(library.vault_custody_export_begin, export_intent, 2).status == 14
     draft = secret_call(library.vault_custody_restore, word_bytes).lease
     assert take(library.vault_custody_complete_creation(draft)) == (3, b"")
     assert take(library.vault_custody_words(draft)) == (0, word_bytes)

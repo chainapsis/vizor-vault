@@ -20,13 +20,14 @@ class AccountDisplay {
     this.frames,
     this.coarserFrames, {
     this.receiveAddress,
-    this.quantumSafe = false,
+    this.quantumSafe,
     this.carriesQuantumStorage = false,
   });
   final String? receiveAddress;
 
-  /// The selected network’s Bonsai address of post-quantum key 0, not a shielded one.
-  final bool quantumSafe;
+  /// My address also carries the selected network’s Bonsai address of
+  /// post-quantum key 0. It is never a shielded one.
+  final QuantumSafeReceiveAddress? quantumSafe;
 
   /// The account QR also carries the account's Quantum-Safe keys, as native
   /// code reported from the QR it encoded.
@@ -41,7 +42,6 @@ class AccountDisplay {
     Map<String, dynamic>? value, {
     required String id,
     bool receiveAddress = false,
-    bool quantumSafe = false,
   }) {
     final raw = value?['display'];
     if (value == null ||
@@ -63,9 +63,7 @@ class AccountDisplay {
       if (decoded is! Map<String, dynamic>) {
         throw const NativeFailure('invalid_account_display');
       }
-      return quantumSafe
-          ? AccountDisplay.fromQuantumSafeAddress(decoded)
-          : receiveAddress
+      return receiveAddress
           ? AccountDisplay.fromReceiveAddress(decoded)
           : AccountDisplay.fromNative(decoded);
     } catch (_) {
@@ -76,8 +74,12 @@ class AccountDisplay {
   }
 
   factory AccountDisplay.fromReceiveAddress(Map<String, dynamic> source) {
-    const keys = {'ok', 'kind', 'network', 'address', 'frame'};
+    const keys = {'ok', 'kind', 'network', 'address', 'frame', 'quantumSafe'};
     final address = source['address'];
+    final quantumSafe = source['quantumSafe'];
+    final quantumSafeAddress = quantumSafe is Map<String, dynamic>
+        ? quantumSafe['address']
+        : null;
     final prefix = kSignerNetwork == 'mainnet' ? 'u1' : 'utest1';
     if (source.length != keys.length ||
         !keys.every(source.containsKey) ||
@@ -88,38 +90,31 @@ class AccountDisplay {
         address.length > 128 ||
         !address.startsWith(prefix) ||
         !RegExp(r'^[023456789acdefghjklmnpqrstuvwxyz]+$')
-            .hasMatch(address.substring(prefix.length))) {
+            .hasMatch(address.substring(prefix.length)) ||
+        quantumSafe is! Map<String, dynamic> ||
+        quantumSafe.length != 2 ||
+        !quantumSafe.containsKey('frame') ||
+        // Rust encodes this address. Dart bounds its length, not its alphabet.
+        quantumSafeAddress is! String ||
+        quantumSafeAddress.length < 8 ||
+        quantumSafeAddress.length > 128) {
       throw const NativeFailure('invalid_account_display');
     }
-    return AccountDisplay._(
-      List.unmodifiable([QrFrame.fromNative(source['frame'])]),
-      const [],
-
-      receiveAddress: address,
-    );
-  }
-
-  /// Rust encodes the Quantum-Safe address and renders its matching QR.
-  factory AccountDisplay.fromQuantumSafeAddress(Map<String, dynamic> source) {
-    const keys = {'ok', 'kind', 'network', 'address', 'frame'};
-    final address = source['address'];
-    if (source.length != keys.length ||
-        !keys.every(source.containsKey) ||
-        source['ok'] != true ||
-        source['kind'] != 'pqReceiveAddress' ||
-        source['network'] != kSignerNetwork ||
-        address is! String ||
-        address.length < 8 ||
-        address.length > 128) {
-      throw const NativeFailure('invalid_account_display');
+    final frame = QrFrame.fromNative(source['frame']);
+    try {
+      return AccountDisplay._(
+        List.unmodifiable([frame]),
+        const [],
+        receiveAddress: address,
+        quantumSafe: QuantumSafeReceiveAddress._(
+          quantumSafeAddress,
+          List.unmodifiable([QrFrame.fromNative(quantumSafe['frame'])]),
+        ),
+      );
+    } catch (_) {
+      frame.close();
+      rethrow;
     }
-    return AccountDisplay._(
-      List.unmodifiable([QrFrame.fromNative(source['frame'])]),
-      const [],
-
-      receiveAddress: address,
-      quantumSafe: true,
-    );
   }
 
   factory AccountDisplay.fromNative(Map<String, dynamic> source) {
@@ -194,12 +189,19 @@ class AccountDisplay {
   void close() {
     if (_closed) return;
     _closed = true;
-    for (final level in [frames, ...coarserFrames]) {
+    for (final level in [frames, ...coarserFrames, ?quantumSafe?.frames]) {
       for (final frame in level) {
         frame.close();
       }
     }
   }
+}
+
+/// The second address of one My address display, closed with it.
+class QuantumSafeReceiveAddress {
+  const QuantumSafeReceiveAddress._(this.address, this.frames);
+  final String address;
+  final List<QrFrame> frames;
 }
 
 abstract interface class AccountClient {
@@ -208,14 +210,10 @@ abstract interface class AccountClient {
   Future<void> cancel(String id);
 }
 
+/// Both receive addresses of the selected viewing identity, in one display and
+/// without a new credential.
 abstract interface class ReceiveAddressAccountClient implements AccountClient {
   Future<AccountDisplay> revealReceiveAddress(String id);
-}
-
-/// Shows the selected viewing identity's prepared address without a new credential.
-abstract interface class QuantumSafeAddressAccountClient
-    implements ReceiveAddressAccountClient {
-  Future<AccountDisplay> revealQuantumSafeAddress(String id);
 }
 
 /// The account QR with Quantum-Safe keys. The keys come from the seed, so
@@ -225,7 +223,7 @@ abstract interface class QuantumStorageAccountClient implements AccountClient {
 }
 
 class PlatformAccountClient
-    implements QuantumSafeAddressAccountClient, QuantumStorageAccountClient {
+    implements ReceiveAddressAccountClient, QuantumStorageAccountClient {
   final WalletContextIdentity? Function() selectedContext;
   static const _channel = PlatformCapabilityClient.channel;
   final PlatformPrivacyEventClient _privacy;
@@ -247,17 +245,12 @@ class PlatformAccountClient
       _reveal(id, receiveAddress: true);
 
   @override
-  Future<AccountDisplay> revealQuantumSafeAddress(String id) =>
-      _reveal(id, receiveAddress: true, quantumSafe: true);
-
-  @override
   Future<AccountDisplay> revealQuantumSafeAccount(String id) =>
       _reveal(id, receiveAddress: false, quantumStorage: true);
 
   Future<AccountDisplay> _reveal(
     String id, {
     required bool receiveAddress,
-    bool quantumSafe = false,
     bool quantumStorage = false,
   }) async {
     final context = WalletContextCall(selectedContext);
@@ -265,9 +258,7 @@ class PlatformAccountClient
       final receipt = await runCredentialOperation(
         credentialOperations,
         CredentialFlow.account,
-        quantumSafe
-            ? 'revealQuantumSafeAddress'
-            : receiveAddress
+        receiveAddress
             ? 'revealReceiveAddress'
             : quantumStorage
             ? 'revealQuantumSafeAccount'
@@ -286,7 +277,6 @@ class PlatformAccountClient
         context.unwrap(value),
         id: id,
         receiveAddress: receiveAddress,
-        quantumSafe: quantumSafe,
       );
       // Each path accepts only its own kind of account QR.
       if (display.carriesQuantumStorage != quantumStorage) {

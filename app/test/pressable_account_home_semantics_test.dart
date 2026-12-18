@@ -25,6 +25,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/receive_address_fixture.dart';
 import 'support/address_fakes.dart';
 import 'support/button_semantics_audit.dart';
 import 'support/connection_state_fake.dart';
@@ -50,6 +51,7 @@ class _ConnectionClient extends ConnectionFake {
 AccountDisplay _receive() => AccountDisplay.fromReceiveAddress({
   'ok': true,
   'kind': 'receiveAddress',
+  'quantumSafe': quantumSafeHalfFixture(),
   'network': kSignerNetwork,
   'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
   'frame': {'size': 21, 'modules': '1' * 441},
