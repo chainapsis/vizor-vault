@@ -286,9 +286,15 @@ private func iosPolicyProtectionVerify(
     let attributes = try FileManager.default.attributesOfItem(atPath: item)
     guard let observed = attributes[.posixPermissions] as? NSNumber,
           observed.intValue & 0o777 == permissions else { return 1 }
+    // Simulator-only test/E2E builds explicitly substitute the protection
+    // observation: Foundation reports no NSFileProtectionKey even after the
+    // real setter succeeds. Permissions, backup exclusion and every filesystem
+    // operation remain real; device and release builds keep the strict check.
+    #if !(DEBUG && targetEnvironment(simulator))
     let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
       ?? (attributes[.protectionKey] as? String)
     guard protection == FileProtectionType.complete.rawValue else { return 1 }
+    #endif
     let values = try URL(fileURLWithPath: item, isDirectory: directory != 0)
       .resourceValues(forKeys: [.isExcludedFromBackupKey])
     return values.isExcludedFromBackup == true ? 0 : 1
@@ -334,19 +340,22 @@ final class IOSPolicySettings {
     return installed
   }
 
-  func call(_ setting: UInt32, _ op: UInt32, _ value: UInt32) -> (UInt32, UInt32) {
+  func call(_ setting: UInt32, _ op: UInt32, _ value: UInt32,
+            facts: UInt32) -> (UInt32, UInt32) {
     assert(!Thread.isMainThread, "Policy storage must run on the Rust worker")
     guard ensureInstalled() else { return (UInt32(VAULT_STATUS_UNAVAILABLE), 0) }
     var out: UInt32 = 0
-    let status = vault_policy_setting(setting, op, value, &out)
+    let status = vault_policy_setting(setting, op, value, facts, &out)
     return (status, out)
   }
 
+  /// Memory-only read for main-thread observers: no file I/O and fail-closed
+  /// until the worker-thread bootstrap has loaded the setting.
   func readCached(_ setting: UInt32) -> (UInt32, UInt32) {
     lock.lock(); let ready = installed; lock.unlock()
     guard ready else { return (UInt32(VAULT_STATUS_UNAVAILABLE), 0) }
     var out: UInt32 = 0
-    return (vault_policy_setting(setting, VAULT_POLICY_OP_READ, 0, &out), out)
+    return (vault_policy_setting(setting, VAULT_POLICY_OP_READ_CACHED, 0, 0, &out), out)
   }
 }
 

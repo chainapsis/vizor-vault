@@ -15,6 +15,7 @@ impl Fixture {
         fs::create_dir_all(&root).unwrap();
         let directory = root.join("vault-policy-v1");
         let value = Self { root, directory };
+        crate::viewing_api::reset_for_test();
         assert_eq!(value.install(None), VaultNativeStatus::Ok);
         value
     }
@@ -69,6 +70,7 @@ impl Fixture {
             VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
             VAULT_POLICY_OP_READ,
             0,
+            0,
         );
         (status, POLICY.enabled(), out)
     }
@@ -80,16 +82,19 @@ impl Drop for Fixture {
     }
 }
 
+const FOREGROUND: u32 = crate::viewing_api::admission::VAULT_FACT_FOREGROUND;
+
 fn one_time(op: u32, value: u32) -> (VaultNativeStatus, u32) {
     policy_setting(
         VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
         op,
         value,
+        FOREGROUND,
     )
 }
 
 fn auto_lock(op: u32, value: u32) -> (VaultNativeStatus, u32) {
-    policy_setting(VAULT_POLICY_SETTING_AUTO_LOCK, op, value)
+    policy_setting(VAULT_POLICY_SETTING_AUTO_LOCK, op, value, FOREGROUND)
 }
 
 #[test]
@@ -121,8 +126,9 @@ fn busy_refusal_preserves_policy_files_and_tickets() {
     let f = Fixture::new();
     assert_eq!(one_time(VAULT_POLICY_OP_SET, 1), (VaultNativeStatus::Ok, 1));
     let before = f.read(ONE_TIME_FILE);
-    let scan = crate::vault_viewing_install_begin();
-    assert_eq!(scan.status, VaultNativeStatus::Ok);
+    let ticket =
+        crate::vault_work_begin(crate::viewing_api::private_work::VAULT_WORK_SIGNING_ROUND);
+    assert_ne!(ticket, 0);
     assert_eq!(
         one_time(VAULT_POLICY_OP_SET, 0),
         (VaultNativeStatus::Pending, 0)
@@ -130,12 +136,97 @@ fn busy_refusal_preserves_policy_files_and_tickets() {
     assert!(POLICY.enabled());
     assert_eq!(f.read(ONE_TIME_FILE), before);
     assert_eq!(f.read(ONE_TIME_PENDING), None);
+    assert_eq!(crate::vault_work_retirement(ticket), 0);
     assert_eq!(
-        crate::vault_viewing_install_cancel(scan.install),
-        VaultNativeStatus::Ok
+        crate::vault_admission(crate::viewing_api::admission::VAULT_ADMIT_START, FOREGROUND),
+        crate::viewing_api::admission::VAULT_ADMISSION_BUSY
     );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
     assert_eq!(one_time(VAULT_POLICY_OP_SET, 0), (VaultNativeStatus::Ok, 0));
     assert!(!POLICY.enabled());
+}
+
+#[test]
+fn start_admission_refuses_before_publishing_off() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    assert_eq!(one_time(VAULT_POLICY_OP_SET, 1), (VaultNativeStatus::Ok, 1));
+    let before = f.read(ONE_TIME_FILE);
+    for facts in [
+        0,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_ROOT,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_OPERATION,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_CAMERA_OWNER,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_PRESENTATION,
+    ] {
+        assert_eq!(
+            policy_setting(
+                VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
+                VAULT_POLICY_OP_SET,
+                0,
+                facts
+            ),
+            (VaultNativeStatus::Pending, 0),
+            "{facts}"
+        );
+        assert!(POLICY.enabled());
+        assert_eq!(f.read(ONE_TIME_FILE), before);
+        assert_eq!(f.read(ONE_TIME_PENDING), None);
+    }
+    assert_eq!(
+        policy_setting(
+            VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
+            VAULT_POLICY_OP_SET,
+            0,
+            FOREGROUND | crate::viewing_api::admission::VAULT_FACT_CLEANUP_FAULT
+        ),
+        (VaultNativeStatus::Unavailable, 0)
+    );
+    assert_eq!(
+        policy_setting(
+            VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
+            VAULT_POLICY_OP_SET,
+            0,
+            FOREGROUND | (1 << 14)
+        ),
+        (VaultNativeStatus::InvalidInput, 0)
+    );
+    assert!(POLICY.enabled());
+    assert_eq!(f.read(ONE_TIME_FILE), before);
+    assert_eq!(one_time(VAULT_POLICY_OP_SET, 0), (VaultNativeStatus::Ok, 0));
+    assert!(!POLICY.enabled());
+}
+
+#[test]
+fn bootstrap_refused_as_busy_retries_on_next_call() {
+    let _guard = crate::global_c_abi_test_guard();
+    for stored in [false, true] {
+        let f = Fixture::new();
+        f.write(ONE_TIME_FILE, &[1, u8::from(stored)]);
+        OWNER.lock().unwrap().one_time = OneTimeState::new();
+        POLICY.reset_for_test();
+        crate::viewing_api::reset_for_test();
+        let scan = crate::vault_viewing_install_begin();
+        assert_eq!(scan.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            one_time(VAULT_POLICY_OP_READ, 0),
+            (VaultNativeStatus::Pending, 0),
+            "stored {stored}"
+        );
+        assert!(!OWNER.lock().unwrap().one_time.initialized);
+        assert!(!POLICY.enabled());
+        assert_eq!(
+            crate::vault_viewing_install_cancel(scan.install),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            one_time(VAULT_POLICY_OP_READ, 0),
+            (VaultNativeStatus::Ok, u32::from(stored)),
+            "stored {stored}"
+        );
+        assert!(OWNER.lock().unwrap().one_time.initialized);
+        assert_eq!(POLICY.enabled(), stored);
+    }
 }
 
 #[test]
@@ -395,6 +486,106 @@ fn auto_lock_validates_persists_reads_back_and_fails_closed_immediately() {
 }
 
 #[test]
+fn repaired_auto_lock_file_is_read_again_without_a_settings_write() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    f.write(AUTO_LOCK_FILE, &[1, 45]);
+    assert_eq!(
+        auto_lock(VAULT_POLICY_OP_BOOTSTRAP, 0),
+        (VaultNativeStatus::Unavailable, 0)
+    );
+    assert_eq!(crate::viewing_api::auto_lock_delay_for_test(), 0);
+    assert_eq!(
+        policy_setting(
+            VAULT_POLICY_SETTING_AUTO_LOCK,
+            VAULT_POLICY_OP_READ_CACHED,
+            0,
+            0
+        ),
+        (VaultNativeStatus::Unavailable, 0)
+    );
+    fs::remove_file(f.directory.join(Fixture::file(AUTO_LOCK_FILE))).unwrap();
+    assert_eq!(
+        auto_lock(VAULT_POLICY_OP_READ, 0),
+        (VaultNativeStatus::Ok, 30)
+    );
+    assert_eq!(crate::viewing_api::auto_lock_delay_for_test(), 30);
+    assert_eq!(f.read(AUTO_LOCK_FILE), None);
+}
+
+#[test]
+fn failed_auto_lock_write_does_not_poison_the_next_read() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    assert_eq!(
+        auto_lock(VAULT_POLICY_OP_READ, 0),
+        (VaultNativeStatus::Ok, 30)
+    );
+    arm_fault(FaultStage::BeforeWrite, || {
+        Err(std::io::Error::other("write interrupted"))
+    });
+    assert_eq!(
+        auto_lock(VAULT_POLICY_OP_SET, 60),
+        (VaultNativeStatus::Unavailable, 0)
+    );
+    assert_eq!(crate::viewing_api::auto_lock_delay_for_test(), 0);
+    assert_eq!(f.read(AUTO_LOCK_FILE), None);
+    assert_eq!(
+        auto_lock(VAULT_POLICY_OP_READ, 0),
+        (VaultNativeStatus::Ok, 30)
+    );
+    assert_eq!(crate::viewing_api::auto_lock_delay_for_test(), 30);
+    assert_eq!(
+        auto_lock(VAULT_POLICY_OP_SET, 0),
+        (VaultNativeStatus::Ok, 0)
+    );
+    assert_eq!(
+        auto_lock(VAULT_POLICY_OP_READ, 0),
+        (VaultNativeStatus::Ok, 0)
+    );
+}
+
+#[test]
+fn cached_reads_never_load_files_or_change_state() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    f.write(ONE_TIME_FILE, &[1, 1]);
+    assert_eq!(
+        policy_setting(
+            VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
+            VAULT_POLICY_OP_READ_CACHED,
+            0,
+            0
+        ),
+        (VaultNativeStatus::Unavailable, 0)
+    );
+    assert!(!OWNER.lock().unwrap().one_time.initialized);
+    assert!(!POLICY.enabled());
+    assert_eq!(
+        policy_setting(
+            VAULT_POLICY_SETTING_AUTO_LOCK,
+            VAULT_POLICY_OP_READ_CACHED,
+            0,
+            0
+        ),
+        (VaultNativeStatus::Ok, 30)
+    );
+    assert_eq!(
+        one_time(VAULT_POLICY_OP_BOOTSTRAP, 0),
+        (VaultNativeStatus::Ok, 1)
+    );
+    assert_eq!(
+        policy_setting(
+            VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
+            VAULT_POLICY_OP_READ_CACHED,
+            0,
+            0
+        ),
+        (VaultNativeStatus::Ok, 1)
+    );
+}
+
+#[test]
 fn unreadable_auto_lock_and_write_failures_lock_immediately() {
     let _guard = crate::global_c_abi_test_guard();
     let f = Fixture::new();
@@ -469,13 +660,13 @@ fn storage_install_contract_rejects_bad_inputs_duplicates_and_protection_failure
     // SAFETY: out is writable and the null-free path is not dereferenced for
     // invalid setting/op input.
     assert_eq!(
-        unsafe { crate::vault_policy_setting(0, 0, 0, &mut out) },
+        unsafe { crate::vault_policy_setting(0, 0, 0, 0, &mut out) },
         VaultNativeStatus::InvalidInput
     );
     assert_eq!(out, 0);
     // SAFETY: null out is accepted.
     assert_eq!(
-        unsafe { crate::vault_policy_setting(1, 0, 0, std::ptr::null_mut()) },
+        unsafe { crate::vault_policy_setting(1, 0, 0, 0, std::ptr::null_mut()) },
         VaultNativeStatus::InvalidInput
     );
 

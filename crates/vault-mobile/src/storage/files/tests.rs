@@ -156,16 +156,61 @@ fn protection_applies_to_created_directory_and_temporaries_and_verifies_reads_an
     let mut probe = Probe::default();
     let directory = Directory::open_or_create(&f.path(), protection(&mut probe)).unwrap();
     assert_eq!(probe.apply_calls, 1);
+    assert_eq!(probe.verify_calls, 1, "verify the directory");
     assert_eq!(probe.last_directory, Some(true));
     directory.write_atomic(c"value", &[1, 30]).unwrap();
     assert_eq!(probe.apply_calls, 2);
-    assert_eq!(probe.verify_calls, 1, "verify after rename");
+    assert_eq!(probe.verify_calls, 2, "verify after rename");
+    assert_eq!(probe.last_directory, Some(false));
     assert_eq!(
         directory.read_exact(c"value", 2).unwrap(),
         Some(vec![1, 30])
     );
-    assert_eq!(probe.verify_calls, 2, "verify every read");
+    assert_eq!(probe.verify_calls, 3, "verify every read");
     assert!(directory.remove_and_sync(c"value").unwrap());
+}
+
+#[test]
+fn protection_applies_and_verifies_an_existing_directory_on_open() {
+    let f = Fixture::new();
+    fs::create_dir(&f.directory).unwrap();
+    fs::set_permissions(&f.directory, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut probe = Probe::default();
+    Directory::open_or_create(&f.path(), protection(&mut probe)).unwrap();
+    assert_eq!(probe.apply_calls, 1);
+    assert_eq!(probe.verify_calls, 1);
+    assert_eq!(probe.last_directory, Some(true));
+
+    let f = Fixture::new();
+    fs::create_dir(&f.directory).unwrap();
+    fs::set_permissions(&f.directory, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut probe = Probe {
+        verify_fail: true,
+        ..Probe::default()
+    };
+    assert!(Directory::open_or_create(&f.path(), protection(&mut probe)).is_err());
+    assert_eq!(probe.apply_calls, 1);
+    assert_eq!(probe.verify_calls, 1);
+}
+
+#[test]
+fn missing_parent_directories_are_created_privately() {
+    let f = Fixture::new();
+    let nested = f.root.join("missing/child/policy");
+    let directory = Directory::open_or_create(nested.as_os_str().as_bytes(), None).unwrap();
+    for parent in [
+        nested.parent().unwrap(),
+        nested.parent().unwrap().parent().unwrap(),
+    ] {
+        let meta = fs::metadata(parent).unwrap();
+        assert!(meta.is_dir());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+    }
+    directory.write_atomic(c"value", &[1, 30]).unwrap();
+    assert_eq!(
+        directory.read_exact(c"value", 2).unwrap(),
+        Some(vec![1, 30])
+    );
 }
 
 #[test]

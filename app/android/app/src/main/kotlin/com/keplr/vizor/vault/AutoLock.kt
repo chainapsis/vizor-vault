@@ -131,7 +131,7 @@ internal object AndroidAutoLock {
         val path = AndroidPolicySettings.directory(app)
         worker.execute {
             val (status, _) = AndroidPolicySettings.callHere(
-                PolicySetting.AUTO_LOCK, PolicyOp.BOOTSTRAP, 0, path,
+                PolicySetting.AUTO_LOCK, PolicyOp.BOOTSTRAP, 0, 0, path,
             )
             if (status != VaultStatusCode.OK) scheduler.main { created.lockImmediately() }
         }
@@ -148,7 +148,6 @@ internal object AndroidAutoLock {
 
 /** Closed settings wire; only a completed native write and exact readback can succeed. */
 internal class AndroidAutoLockSettings(
-    private val foreground: () -> Boolean,
     private val failed: () -> Unit,
     private val dispatch: (op: Int, value: Int, completion: (Int, Int) -> Unit) -> Unit,
 ) {
@@ -159,9 +158,6 @@ internal class AndroidAutoLockSettings(
         if (fields?.keys != (if (set) setOf("version", "delaySeconds") else setOf("version")) ||
             fields["version"] !is Int || fields["version"] != 1 || (set && !AutoLockDelay.valid(fields["delaySeconds"]))) {
             result.error("invalid_argument", "Invalid auto-lock setting.", null)
-        } else if (set && !foreground()) {
-            failed()
-            result.error("auto_lock_unavailable", "Auto-lock setting is unavailable.", null)
         } else dispatch(
             if (set) PolicyOp.SET else PolicyOp.READ,
             if (set) fields["delaySeconds"] as Int else 0,

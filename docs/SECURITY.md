@@ -114,7 +114,7 @@ retirement, authentication and lock policy.
 
 ### Auto-lock and background privacy
 
-Auto-lock is one native-authoritative, app-wide preference: Immediately (0s),
+Auto-lock is one Rust-owned, app-wide preference: Immediately (0s),
 After 30 seconds (the fresh-install default), or After 1 minute (60s). The
 general native channel accepts exactly `autoLockRead {version:1}` and
 `autoLockSet {version:1,delaySeconds:0|30|60}` and returns exactly
@@ -1749,9 +1749,9 @@ conditions.
   the hidden vault and disappear when it closes, so the persistent setting can
   have no corresponding row in the base log. Auto-lock is available in that
   context through [`VaultSemanticIds.settingsAutoLock`](../app/lib/features/settings/screens/settings_screen.dart).
-  Android persists the setting via [`AndroidAutoLock.write`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/AutoLock.kt)
-  and [`writeAutoLockDelay`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/PresentationPreferences.kt).
-  iOS uses [`writeAutoLockDelay`](../app/ios/Runner/PresentationPreferences.swift).
+  Rust persists the setting in [`policy_setting`](../crates/vault-mobile/src/storage/policy.rs);
+  native relays it through [`AndroidAutoLockSettings`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/AutoLock.kt)
+  and [`NativeBridge+Purpose.swift`](../app/ios/Runner/NativeBridge+Purpose.swift).
   Android keeps hidden log writes in memory via
   [`record`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/WalletSecurityLog.kt).
   [`close_begin_for_request`](../crates/vault-mobile/src/viewing_api/passphrase_context.rs)

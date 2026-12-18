@@ -383,17 +383,26 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var accountRevealId: String?
   private var accountDisplayId: String?
   private var responseDisplayId: String?
-  func policySetting(_ setting: UInt32, _ op: UInt32, _ value: UInt32,
+  func policySetting(_ setting: UInt32, _ op: UInt32, _ value: UInt32, facts: UInt32,
                      completion: @escaping (UInt32, UInt32) -> Void) {
     rustQueue.async {
-      let answer = IOSPolicySettings.shared.call(setting, op, value)
+      let answer = IOSPolicySettings.shared.call(setting, op, value, facts: facts)
       DispatchQueue.main.async { completion(answer.0, answer.1) }
     }
   }
 
+  /// Native admission facts for the settings policy. A displayed shared
+  /// response QR is reported as OPERATION, matching Android so Rust refuses
+  /// one-time SET before publishing OFF.
+  func policyFacts() -> UInt32 {
+    nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil)
+      | (responseDisplayId == nil ? 0 : VAULT_FACT_OPERATION)
+  }
+
   func bootstrapExperimentalSettings() {
     rustQueue.async { _ = IOSPolicySettings.shared.call(
-      VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION, VAULT_POLICY_OP_BOOTSTRAP, 0) }
+      VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION, VAULT_POLICY_OP_BOOTSTRAP, 0,
+      facts: 0) }
   }
 
   private var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>?
@@ -657,7 +666,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     lifecycle.effect = { [weak self] in self?.applyLifecycleEffect(SessionCall(), $0) }
     rustQueue.async { [weak self] in
       let answer = IOSPolicySettings.shared.ensureInstalled()
-        ? IOSPolicySettings.shared.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_BOOTSTRAP, 0)
+        ? IOSPolicySettings.shared.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_BOOTSTRAP, 0,
+                                        facts: 0)
         : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
       if answer.0 != VAULT_STATUS_OK { DispatchQueue.main.async { self?.lifecycle.lockImmediately() } }
     }
@@ -826,7 +836,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var answer: (UInt32, UInt32)?
     rustQueue.async {
       if IOSPolicySettings.shared.ensureInstalled() {
-        answer = IOSPolicySettings.shared.call(VAULT_POLICY_SETTING_AUTO_LOCK, op, value)
+        answer = IOSPolicySettings.shared.call(
+          VAULT_POLICY_SETTING_AUTO_LOCK, op, value,
+          facts: op == VAULT_POLICY_OP_SET ? VAULT_FACT_FOREGROUND : 0)
       }
       ready.signal()
     }
@@ -1117,10 +1129,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     fileprivate let owner: NativeBridge
     var sessionCall: SessionCall { SessionCall() }
     var setupCall: SetupCall { SetupCall() }
-    func policySetting(_ s: UInt32, _ op: UInt32, _ v: UInt32,
+    func policySetting(_ s: UInt32, _ op: UInt32, _ v: UInt32, facts: UInt32,
                        completion: @escaping (UInt32, UInt32) -> Void) {
-      owner.policySetting(s, op, v, completion: completion)
+      owner.policySetting(s, op, v, facts: facts, completion: completion)
     }
+    func policyFacts() -> UInt32 { owner.policyFacts() }
     var lifecycle: IOSLifecycleDriver { owner.lifecycle }
     var multiWallet: IOSMultiWalletStore { owner.multiWallet }
     var biometricSettings: IOSBiometricSettingsOperation? {

@@ -157,6 +157,92 @@ fn expiry_fences_work_before_native_delivery_and_only_the_receipt_reopens_it() {
     assert_eq!(vault_work_end(fresh), VaultNativeStatus::Ok);
 }
 
+/// Replaces the deleted iOS driver test that checked IOSLifecycleGate after a
+/// sleep jump: its ticket calls ADMISSION, which must stay refused until the
+/// Lock drains and a fresh safe admission follows.
+#[test]
+fn sleep_jump_on_resume_fences_admission_until_lock_drain_and_next_admission() {
+    let _global = crate::global_c_abi_test_guard();
+    auto_lock_event(LIFECYCLE_ACTIVE, 100_000, 1, 0);
+    let started = auto_lock_event(LIFECYCLE_BACKGROUND, 100_000, 1, 60);
+    assert_eq!(started.timer_ms, 60_000);
+    let jumped = auto_lock_event(LIFECYCLE_ACTIVE, 10_000_000, 1, 0);
+    assert_eq!((jumped.lock, jumped.admitted), (1, 0));
+    assert!(lock_fence());
+    for event in [LIFECYCLE_ADMISSION, LIFECYCLE_ACTIVE] {
+        let gate = auto_lock_event(event, 10_000_001, 1, 0);
+        assert_eq!((gate.lock, gate.admitted), (0, 0), "{event}");
+        assert_eq!(vault_work_begin(VAULT_WORK_SIGNING_ROUND), 0);
+        assert_eq!(
+            vault_admission(VAULT_ADMIT_OWNED, VAULT_FACT_FOREGROUND),
+            VAULT_ADMISSION_INACTIVE
+        );
+    }
+    let claim = session_command(SESSION_LOCK_CLAIM, 10_000_002, 0);
+    assert_eq!(claim.status, VaultNativeStatus::Ok);
+    while session_command(SESSION_LOCK_STEP, 10_000_003, claim.ticket).status
+        == VaultNativeStatus::Pending
+    {}
+    assert_eq!(
+        session_command(SESSION_LOCK_RECEIPT, 10_000_004, claim.ticket).status,
+        VaultNativeStatus::Ok
+    );
+    assert!(!lock_fence());
+    let reopened = auto_lock_event(LIFECYCLE_ADMISSION, 10_000_005, 1, 0);
+    assert_eq!((reopened.lock, reopened.admitted), (0, 1));
+    let fresh = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
+    assert_ne!(fresh, 0);
+    assert_eq!(vault_work_end(fresh), VaultNativeStatus::Ok);
+}
+
+/// Replaces the deleted iOS driver test for temporary inactivity: no grace
+/// deadline starts, and a later safe foreground admission needs no Lock.
+#[test]
+fn temporary_inactivity_keeps_gate_admission_and_starts_no_grace_timer() {
+    let _global = crate::global_c_abi_test_guard();
+    auto_lock_event(LIFECYCLE_ACTIVE, 100_000, 1, 0);
+    let paused = auto_lock_event(LIFECYCLE_INACTIVE, 100_000, 1, 0);
+    assert_eq!((paused.lock, paused.timer_ms), (0, 0));
+    let resumed = auto_lock_event(LIFECYCLE_ACTIVE, 3_700_000, 1, 0);
+    assert_eq!(
+        (resumed.lock, resumed.admitted, resumed.timer_ms),
+        (0, 1, 0)
+    );
+    assert!(!lock_fence());
+    let gate = auto_lock_event(LIFECYCLE_ADMISSION, 3_700_001, 1, 0);
+    assert_eq!((gate.lock, gate.admitted), (0, 1));
+    let fresh = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
+    assert_ne!(fresh, 0);
+    assert_eq!(vault_work_end(fresh), VaultNativeStatus::Ok);
+}
+
+/// Replaces the deleted iOS driver test for credential work in grace:
+/// background retires credential work immediately without a selection Lock.
+#[test]
+fn background_grace_retires_credential_work_without_locking_selection() {
+    let _global = crate::global_c_abi_test_guard();
+    let credential = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_ne!(credential, 0);
+    let left = background_event(1_000, FRONT, 30);
+    assert!(left.wake_ms > 0 && left.wake_ms <= 30_000);
+    assert_eq!(
+        left.effects & (LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_PUBLISH),
+        0
+    );
+    assert_ne!(left.effects & LIFECYCLE_EFFECT_RETIRE, 0);
+    assert_eq!(
+        vault_work_retirement(credential),
+        VAULT_WORK_RETIRE_BACKGROUND
+    );
+    assert!(!lock_fence());
+    let duplicate = background_event(1_001, FRONT, 30);
+    assert_eq!(duplicate.effects, 0);
+    assert_eq!(vault_work_end(credential), VaultNativeStatus::Ok);
+    let back = auto_lock_event(LIFECYCLE_ACTIVE, 2_000, 1, 0);
+    assert_eq!((back.lock, back.admitted), (0, 1));
+    assert!(!lock_fence());
+}
+
 #[test]
 fn a_completed_user_lock_never_hides_the_next_auto_lock_request() {
     let _global = crate::global_c_abi_test_guard();

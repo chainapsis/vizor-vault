@@ -330,17 +330,19 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_policySetting(
     setting: jint,
     op: jint,
     value: jint,
+    facts: jint,
 ) -> jlong {
     catch_unwind(AssertUnwindSafe(|| {
         let (status, out) = match (
             u32::try_from(setting),
             u32::try_from(op),
             u32::try_from(value),
+            u32::try_from(facts),
         ) {
-            (Ok(setting), Ok(op), Ok(value)) => {
+            (Ok(setting), Ok(op), Ok(value), Ok(facts)) => {
                 let mut out = 0;
                 // SAFETY: out is a writable local for this call.
-                let status = unsafe { vault_policy_setting(setting, op, value, &mut out) };
+                let status = unsafe { vault_policy_setting(setting, op, value, facts, &mut out) };
                 (status as u32, out)
             }
             _ => (VaultNativeStatus::InvalidInput as u32, 0),

@@ -199,6 +199,7 @@ internal object PolicyOp {
     const val BOOTSTRAP = 1
     const val READ = 2
     const val SET = 3
+    const val READ_CACHED = 4
 }
 
 internal object QrDisplay {

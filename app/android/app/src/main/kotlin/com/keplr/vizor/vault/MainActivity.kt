@@ -162,9 +162,10 @@ open class MainActivity : FlutterActivity() {
         set(value) { boundLifecycleDriver = value }
     private var boundLifecycleDriver: AndroidLifecycleDriver? = null
     private val autoLockSettings by lazy {
-        AndroidAutoLockSettings({ isForeground }, { lifecycleDriver.lockImmediately() }) { op, value, done ->
+        AndroidAutoLockSettings({ lifecycleDriver.lockImmediately() }) { op, value, done ->
             AndroidPolicySettings.dispatch(
-                PolicySetting.AUTO_LOCK, op, value, policyPath, probeExecutor, accountHandler::post, done,
+                PolicySetting.AUTO_LOCK, op, value, policyFacts(), policyPath,
+                probeExecutor, accountHandler::post, done,
             )
         }
     }
@@ -418,6 +419,10 @@ open class MainActivity : FlutterActivity() {
     /** Rust decides; null admits. [observed] adds facts this exact caller vouches for. */
     internal open fun admissionRefusal(purpose: Admit, observed: Int = 0): VaultFailureCode? =
         sessionSelection.refusal(purpose, admissionFacts() or observed)
+    /** Native admission facts for the settings policy. A displayed shared
+     * response QR is reported as OPERATION, matching iOS. */
+    private fun policyFacts(): Int = admissionFacts() or
+        (if (scanSession.sharedDisplayId != null) AdmissionFact.OPERATION else 0)
     internal open fun recoveryCustodyFault(): Boolean = custodyFault
     @Volatile private var isForeground = false
     private val cameraPermission = AndroidCameraPermissionGate(AndroidVaultStorageGate.process)
@@ -612,14 +617,7 @@ open class MainActivity : FlutterActivity() {
         }
         keyboardFrame?.dispose()
         keyboardFrame = KeyboardFrame(this, flutterEngine.dartExecutor.binaryMessenger)
-        val oneTimePath = policyPath
-        probeExecutor.execute {
-            runCatching {
-                AndroidPolicySettings.callHere(
-                    PolicySetting.ONE_TIME_ADDRESS_VERIFICATION, PolicyOp.BOOTSTRAP, 0, oneTimePath,
-                )
-            }
-        }
+        bootstrapExperimentalSettings()
         MethodChannel(CredentialWorkMessenger(flutterEngine.dartExecutor.binaryMessenger, registry::transportFailed), CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { incoming, originalResult ->
@@ -709,6 +707,7 @@ open class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (handleExperimentalSettingCall(call, result)) return@setMethodCallHandler
+                bootstrapExperimentalSettings()
                 if (handleNetworkChannelCall(call, result)) return@setMethodCallHandler
                 if (walletPresentation.handleAvatar(call, result)) return@setMethodCallHandler
                 if (walletSettings.handle(call, result)) return@setMethodCallHandler
@@ -949,6 +948,17 @@ open class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
+    /** Worker-thread relay into Rust bootstrap; no native decision. */
+    private fun bootstrapExperimentalSettings() {
+        probeExecutor.execute {
+            runCatching {
+                AndroidPolicySettings.callHere(
+                    PolicySetting.ONE_TIME_ADDRESS_VERIFICATION, PolicyOp.BOOTSTRAP, 0, 0, policyPath,
+                )
+            }
+        }
+    }
+
     private fun handleExperimentalSettingCall(call: MethodCall, result: MethodChannel.Result): Boolean {
         if (call.method != "oneTimeAddressVerificationRead" && call.method != "oneTimeAddressVerificationSet") return false
         val fields = call.arguments as? Map<*, *>
@@ -962,7 +972,7 @@ open class MainActivity : FlutterActivity() {
         val op = if (read) PolicyOp.READ else PolicyOp.SET
         val value = if (read) 0 else if (fields["enabled"] as Boolean) 1 else 0
         AndroidPolicySettings.dispatch(
-            PolicySetting.ONE_TIME_ADDRESS_VERIFICATION, op, value, policyPath,
+            PolicySetting.ONE_TIME_ADDRESS_VERIFICATION, op, value, policyFacts(), policyPath,
             probeExecutor, accountHandler::post,
         ) { status, enabled ->
             if (status == VaultStatusCode.OK) {

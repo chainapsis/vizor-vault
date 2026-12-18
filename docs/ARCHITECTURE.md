@@ -895,7 +895,7 @@ physical QR exchange, actual OS protection, paired-app acceptance or safe funds.
 One Rust owner in the viewing owner holds the background epoch, the deadline
 and the expiry decision for both platforms. Rust persists and reads back the
 app-wide Auto-lock preference (0, 30 fresh-install default, or 60 seconds) and
-feeds the stored value to that owner after native persistence/readback; native
+feeds the stored value to that owner after Rust policy persistence/readback; native
 reports `BACKGROUND` with no preference argument and each lifecycle event with
 its sleep-inclusive monotonic clock: iOS `CLOCK_MONOTONIC_RAW`, Android
 `SystemClock.elapsedRealtime`. Rust rechecks expiry on foreground return, native
@@ -981,7 +981,7 @@ verification under the [security contract](SECURITY.md).
 
 The shared native channel accepts `autoLockRead` with exactly `{version:1}` and
 `autoLockSet` with exactly `{version:1,delaySeconds:0|30|60}`. A successful reply
-is exactly `{version:1,delaySeconds:0|30|60}` after native persistence/readback.
+is exactly `{version:1,delaySeconds:0|30|60}` after Rust policy persistence/readback.
 Booleans, floats, extra keys and unsupported values return `invalid_argument`.
 Unreadable/corrupt preferences or failed writes force immediate lock and return
 `auto_lock_unavailable`; Dart must not substitute a grace default. The nonsecret
