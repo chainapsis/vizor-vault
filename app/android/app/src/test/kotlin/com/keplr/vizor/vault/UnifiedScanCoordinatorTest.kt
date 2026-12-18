@@ -1,5 +1,6 @@
 package com.keplr.vizor.vault
 
+import java.io.File
 import java.nio.ByteBuffer
 import org.junit.Assert.*
 import org.junit.Test
@@ -395,6 +396,33 @@ class UnifiedScanCoordinatorTest {
             record.observeConcealed(record.source); record.observeEndpointRetired(record.source)
             record.observeUnbound(record.source); record.observeCameraClosed(record.source)
         }
+    }
+
+    @Test fun scanFlowFixtureMatchesNativeRelayContract() {
+        val root = org.json.JSONObject(File("../../../fixtures/app/scan_flow_v1.json").readText())
+        val events = root.getJSONObject("events")
+        assertEquals(LifecycleEvent.UNIFIED_SCAN_START, events.getInt("unifiedScanStart"))
+        assertEquals(LifecycleEvent.UNIFIED_CAMERA_QUIET, events.getInt("cameraQuiet"))
+        assertEquals(LifecycleEvent.UNIFIED_CAMERA_CLOSED, events.getInt("cameraClosed"))
+        assertEquals(LifecycleEvent.UNIFIED_SELECTED, events.getInt("selected"))
+        assertEquals(LifecycleEvent.UNIFIED_WORK_FAILED, events.getInt("workFailed"))
+        assertEquals(LifecycleEvent.UNIFIED_SELECTION_SEEN, events.getInt("selectionSeen"))
+        assertEquals(LifecycleEvent.UNIFIED_CANCEL, events.getInt("cancel"))
+        assertEquals(LifecycleEvent.UNIFIED_CANCELLED_HIDDEN, events.getInt("cancelledHidden"))
+        assertEquals(LifecycleEvent.UNIFIED_SELECTED_RETIRED, events.getInt("selectedRetired"))
+        assertEquals(LifecycleEvent.UNIFIED_EFFECTS_DONE, events.getInt("effectsDone"))
+        val effects = root.getJSONObject("effects")
+        assertEquals(LifecycleEffect.UNIFIED_CAMERA_REGISTER, effects.getInt("cameraRegister"))
+        assertEquals(LifecycleEffect.UNIFIED_CAMERA_FENCE, effects.getInt("cameraFence"))
+        assertEquals(LifecycleEffect.UNIFIED_CAMERA_CLOSE, effects.getInt("cameraClose"))
+        assertEquals(LifecycleEffect.UNIFIED_COVER, effects.getInt("cover"))
+        assertEquals(LifecycleEffect.UNIFIED_RETIRE, effects.getInt("retire"))
+        assertEquals(LifecycleEffect.UNIFIED_CHANGED, effects.getInt("changed"))
+        val facts = root.getJSONObject("facts")
+        assertEquals(AdmissionFact.FOREGROUND, facts.getInt("foreground"))
+        assertEquals(AdmissionFact.ADDRESS_ONLY, facts.getInt("addressOnly"))
+        assertEquals(AdmissionFact.CAPTURE_CLOSED, facts.getInt("captureClosed"))
+        assertEquals(6, root.getJSONArray("cases").length())
     }
 
     @Test fun singlePartRequestFromFirstFrameThroughAdoptionReachesCameraStop() {

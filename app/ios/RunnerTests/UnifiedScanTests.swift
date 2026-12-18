@@ -72,6 +72,46 @@ final class UnifiedScanTests: XCTestCase {
     }
   }
 
+  func testScanFlowFixtureMatchesNativeRelayContract() throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../../fixtures/app/scan_flow_v1.json")
+    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    let events = try XCTUnwrap(root["events"] as? [String: Int])
+    XCTAssertEqual(events["unifiedScanStart"], Int(VAULT_LIFECYCLE_UNIFIED_SCAN_START))
+    XCTAssertEqual(events["cameraQuiet"], Int(VAULT_LIFECYCLE_UNIFIED_CAMERA_QUIET))
+    XCTAssertEqual(events["cameraClosed"], Int(VAULT_LIFECYCLE_UNIFIED_CAMERA_CLOSED))
+    XCTAssertEqual(events["selected"], Int(VAULT_LIFECYCLE_UNIFIED_SELECTED))
+    XCTAssertEqual(events["workFailed"], Int(VAULT_LIFECYCLE_UNIFIED_WORK_FAILED))
+    XCTAssertEqual(events["selectionSeen"], Int(VAULT_LIFECYCLE_UNIFIED_SELECTION_SEEN))
+    XCTAssertEqual(events["cancel"], Int(VAULT_LIFECYCLE_UNIFIED_CANCEL))
+    XCTAssertEqual(events["cancelledHidden"], Int(VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN))
+    XCTAssertEqual(events["selectedRetired"], Int(VAULT_LIFECYCLE_UNIFIED_SELECTED_RETIRED))
+    XCTAssertEqual(events["effectsDone"], Int(VAULT_LIFECYCLE_UNIFIED_EFFECTS_DONE))
+    let effects = try XCTUnwrap(root["effects"] as? [String: Int])
+    XCTAssertEqual(effects["cameraRegister"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER))
+    XCTAssertEqual(effects["cameraFence"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE))
+    XCTAssertEqual(effects["cameraClose"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE))
+    XCTAssertEqual(effects["cover"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER))
+    XCTAssertEqual(effects["retire"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE))
+    XCTAssertEqual(effects["changed"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED))
+    let facts = try XCTUnwrap(root["facts"] as? [String: Int])
+    XCTAssertEqual(facts["foreground"], Int(VAULT_FACT_FOREGROUND))
+    XCTAssertEqual(facts["addressOnly"], Int(VAULT_FACT_ADDRESS_ONLY))
+    XCTAssertEqual(facts["captureClosed"], Int(VAULT_FACT_CAPTURE_CLOSED))
+    let phases = try XCTUnwrap(root["phases"] as? [String: Int])
+    XCTAssertEqual(phases["candidate"], Int(VAULT_UNIFIED_PHASE_CANDIDATE))
+    XCTAssertEqual(phases["handoff"], Int(VAULT_UNIFIED_PHASE_HANDOFF))
+    XCTAssertEqual(phases["closed"], Int(VAULT_UNIFIED_PHASE_CLOSED))
+    let codes = try XCTUnwrap(root["codes"] as? [String: Int])
+    XCTAssertEqual(codes["unsupportedQr"], Int(VAULT_FLOW_CODE_UNSUPPORTED_QR))
+    XCTAssertEqual(codes["paymentLink"], Int(VAULT_FLOW_CODE_PAYMENT_LINK))
+    XCTAssertEqual(codes["scanPurposeRequestNotAllowed"], Int(VAULT_FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED))
+    let flags = try XCTUnwrap(root["flags"] as? [String: Int])
+    XCTAssertEqual(flags["mailboxReady"], Int(VAULT_FLOW_FLAG_MAILBOX_READY))
+    XCTAssertEqual(flags["mailboxRetired"], Int(VAULT_FLOW_FLAG_MAILBOX_RETIRED))
+    XCTAssertEqual((root["cases"] as? [[String: Any]])?.count, 6)
+  }
+
   func testUnifiedSinglePartRequestThroughBridgeReachesCameraStop() throws {
     let single = "ur:vv-round-request/oxaohdcxoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeaxadaahdcxkgfdlggrotkgamsbmeeectlnvsimfzdarscsdreepelbgwtykooywmlfdmvauypraslyoxadaeaohdcxoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyaxfpaeaahdcxrodpecfwpahydldpoetldpwffpcalgbnkkqzptvtkgzcqdbtsoamsrselkjernsbtofgynwt"
     try assertUnifiedRequestThroughBridge(frames: [single])
