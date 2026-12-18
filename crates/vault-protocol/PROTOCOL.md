@@ -49,12 +49,10 @@ and invalid on account and round-response bodies. Round children and
 post-quantum messages reject all information keys.
 
 Ordinary and post-quantum signing share a 128 KiB body limit in both
-directions. One ordinary PCZT may use a request's whole 130,843-byte PCZT
-budget. A payment member has at most 128 actions in each shielded pool and
-256 in total ([`signing_limits`](src/lib.rs)).
-[`SpendPolicy::check_shape`](../vault-core/src/spend/shape.rs) applies the
-action, signature and review item limits for Vault and for producers, and
-`CompactSignerView` bounds a payment's compact signer PCZT before it is built.
+directions. Each ordinary PCZT is at most 64 KiB.
+[`SpendPolicy::check_shape`](../vault-core/src/spend/shape.rs) applies a payment
+member's action, signature and review item limits for Vault and for producers,
+and `CompactSignerView` bounds its compact signer PCZT before it is built.
 A post-quantum request
 allows 8 KiB across both PCZTs when linked, or 8 KiB for a single PCZT. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
@@ -237,9 +235,9 @@ Children number 1 to 64, with exact local ordinals `0..n-1` in array order:
 Child IDs and digests are unique. Recompute each child hash from its exact PCZT,
 ID, network and selected account. A child PCZT is encoding 1 or 2, or ZIP 374
 version 3 for a [version 7 Quantum-Safe payment](#quantum-safe-outputs-version-7).
-Together the PCZTs may occupy at most 130,843 bytes, which also bounds a
-single PCZT, subject to the 128 KiB envelope including all headers and
-metadata. Children are closed maps.
+Each PCZT is at most 64 KiB. Together they
+may occupy at most 130,843 bytes, subject to the 128 KiB envelope including
+all headers and metadata. Children are closed maps.
 Admitted bounded top-level information is checked before skipping and never
 enters canonical authority identity, Hreq or Hreview. An information-only variant
 has the same request identity; malformed/noncanonical information still refuses.
