@@ -302,12 +302,13 @@ impl FreshVaultSigningContext {
     pub(crate) fn sign_coin_member(
         &self,
         payment: vault_core::spend::ValidatedSpend,
+        approval: vault_core::signing_round_verification::ApprovedPaymentMember,
     ) -> Result<Vec<vault_protocol::ActionSignature>, vault_core::bonsai::PqError> {
         let seed = self
             .seed
             .as_ref()
             .ok_or(vault_core::bonsai::PqError::Signing)?;
-        vault_core::bonsai::sign_coin_member(payment, seed.as_slice())
+        vault_core::bonsai::sign_coin_member(payment, approval, seed.as_slice())
     }
 
     pub(crate) fn prepare_signing_keys(

@@ -12,7 +12,16 @@ pub struct Pair {
 
 impl PqWallet {
     pub fn linked_tex(&self, with_own_payment: bool) -> Result<Pair> {
+        self.linked_tex_with_inputs(with_own_payment, 1)
+    }
+
+    pub fn linked_tex_with_inputs(&self, with_own_payment: bool, count: usize) -> Result<Pair> {
+        ensure!(
+            (1..=vault_protocol::signing_limits::MAX_PQ_INPUTS).contains(&count),
+            "input count"
+        );
         let mut plan = self.move_out(2, 9)?;
+        plan.inputs = vec![self.input(0)?; count];
         if with_own_payment {
             plan.outputs[0].value = Some(SEND_VALUE);
             plan.outputs.push(self.payment()?.outputs.remove(1));

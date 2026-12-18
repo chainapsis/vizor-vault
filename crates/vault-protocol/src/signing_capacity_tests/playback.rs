@@ -25,7 +25,7 @@ fn response_cycle(encoder: UrFragmentEncoder) -> Vec<Zeroizing<String>> {
 // pass two. No reset, counter substitution or third pass is allowed.
 fn playback<T: PartialEq>(
     family: UrMessageType,
-    pending_response: Option<UrAdmissionLimits>,
+    has_bonsai: bool,
     cycle: Vec<Zeroizing<String>>,
     expected: &T,
     decode: fn(&[u8]) -> Result<T, Error>,
@@ -46,7 +46,7 @@ fn playback<T: PartialEq>(
         };
         let mut rx = BoundedUrReassembler::new(ReassemblyLifetime::Timed, STANDARD_UR_ADMISSION)
             .with_family(family);
-        rx.pending_response = pending_response;
+        rx.pending_bonsai = has_bonsai;
         let mut attempts = 0;
         let mut bytes = 0;
         let mut misses = 0;
@@ -121,7 +121,7 @@ fn ordinary_playback_at_both_request_limits_and_response_limit() {
         let tx = UrFragmentEncoder::for_signing_round_request(&request, piece).unwrap();
         playback(
             UrMessageType::RoundRequest,
-            None,
+            false,
             request_cycle(tx),
             &request,
             SigningRoundRequest::decode,
@@ -132,7 +132,7 @@ fn ordinary_playback_at_both_request_limits_and_response_limit() {
     let tx = UrFragmentEncoder::for_signing_round_response(&reply, 600).unwrap();
     playback(
         UrMessageType::RoundResponse,
-        Some(ROUND_RESPONSE_TRANSPORT),
+        false,
         response_cycle(tx),
         &reply,
         SigningRoundResponse::decode,
@@ -149,18 +149,20 @@ fn bonsai_round_playback_with_sixteen_signatures() {
             signature: vec![0; signing_limits::PQ_SIGNATURE_BYTES].into(),
         })
         .collect();
-    let reply = SigningRoundResponse::new(
+    let reply = SigningRoundResponse::new_for_pending(
         &request,
         ReviewHash::new([0; 32]),
         vec![SigningRoundResponseItem::new(signatures)],
+        Vec::new(),
+        true,
     )
     .unwrap();
     let tx = UrFragmentEncoder::for_signing_round_response(&reply, 600).unwrap();
     playback(
         UrMessageType::RoundResponse,
-        Some(UNIFIED_TRANSPORT),
+        true,
         response_cycle(tx),
         &reply,
-        SigningRoundResponse::decode,
+        |bytes| SigningRoundResponse::decode_for_pending(bytes, true),
     );
 }

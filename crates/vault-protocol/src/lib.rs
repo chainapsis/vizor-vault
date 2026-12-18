@@ -1643,7 +1643,7 @@ pub struct UrReassembler {
 struct BoundedUrReassembler {
     family: Option<UrMessageType>,
     expected_family: Option<UrMessageType>,
-    pending_response: Option<UrAdmissionLimits>,
+    pending_bonsai: bool,
     decoder: ur::Decoder,
     lifetime: ReassemblyLifetime,
     limits: UrAdmissionLimits,
@@ -1760,7 +1760,7 @@ impl BoundedUrReassembler {
         Self {
             family: None,
             expected_family: None,
-            pending_response: None,
+            pending_bonsai: false,
             decoder: ur::Decoder::default(),
             lifetime,
             limits,
@@ -1782,11 +1782,11 @@ impl BoundedUrReassembler {
         self
     }
     fn reset(&mut self) {
-        let pending_response = self.pending_response;
+        let pending_bonsai = self.pending_bonsai;
         let expected = self.expected_family;
         *self = Self::new(self.lifetime, self.initial_limits);
         self.expected_family = expected;
-        self.pending_response = pending_response;
+        self.pending_bonsai = pending_bonsai;
     }
 
     fn receive<T>(
@@ -1822,7 +1822,11 @@ impl BoundedUrReassembler {
             return Err(Error::MixedSession);
         }
         if self.family.is_none() {
-            self.limits = self.pending_response.unwrap_or_else(|| family.admission());
+            self.limits = if self.pending_bonsai {
+                family.codec_limits()
+            } else {
+                family.admission()
+            };
             self.family = Some(family);
         }
         if self.last_observed_at.is_some_and(|last| now < last) {

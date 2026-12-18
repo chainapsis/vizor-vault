@@ -1349,10 +1349,12 @@ pub fn pq16_fixture() -> Result<(
         });
         Ok(())
     })?;
-    let response = SigningRoundResponse::new(
+    let response = SigningRoundResponse::new_for_pending(
         &request,
         ReviewHash::new(*pending.review().binding().as_bytes()),
         vec![SigningRoundResponseItem::new(signatures)],
+        Vec::new(),
+        true,
     )?;
     pending
         .verify_response(&response.encode()?)

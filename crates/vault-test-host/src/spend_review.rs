@@ -51,7 +51,7 @@ pub(crate) fn encode(review: &SpendReview, review_hash: &[u8; 32]) -> Result<Vec
             })
         })
         .collect::<Vec<_>>();
-    let value = json!({
+    let mut value = json!({
         "schema_version": review.schema_version,
         "request_id": hex::encode(review.request_id),
         "request_digest": hex::encode(review.request_digest),
@@ -84,6 +84,21 @@ pub(crate) fn encode(review: &SpendReview, review_hash: &[u8; 32]) -> Result<Vec
             "review_cbor_bytes": review.resource_usage.review_cbor_bytes,
         },
     });
+    if review.transaction_version == 7 {
+        use vault_core::transparent_inputs::TransparentInputScope;
+        value["quantum_safe_inputs"] = Value::Array(review.quantum_safe_inputs.iter().map(|i| json!({
+            "receiver_kind": receiver_kind(i.receiver_kind), "action_index": i.action_index,
+            "prevout_txid": hex::encode(i.prevout_txid), "prevout_index": i.prevout_index,
+            "value_zat": i.value_zat, "commitment": hex::encode(i.commitment),
+            "key_index": i.key_index, "digest": hex::encode(i.digest)
+        })).collect());
+        value["transparent_inputs"] = Value::Array(review.transparent_inputs.iter().map(|i| json!({
+            "action_index": i.action_index, "prevout_txid": hex::encode(i.prevout_txid),
+            "prevout_index": i.prevout_index, "value_zat": i.value_zat, "pubkey": hex::encode(i.pubkey),
+            "scope": match i.scope {TransparentInputScope::External=>"external",TransparentInputScope::Internal=>"internal",TransparentInputScope::Ephemeral=>"ephemeral"},
+            "child_index": i.child_index, "sighash_type": i.sighash_type, "sighash": hex::encode(i.sighash)
+        })).collect());
+    }
     let bytes = serde_json::to_vec(&value)?;
     ensure!(
         !bytes.is_empty() && bytes.len() <= MAX_REVIEW_JSON_BYTES,

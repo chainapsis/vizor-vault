@@ -87,7 +87,11 @@ is at most 57,570 canonical bytes and 96 primary frames. The limit rises to
 when a verified member requires a Bonsai signature. Wallet selects the
 receiver limit from the pending request before the first fragment. A response
 cannot raise its own receiver limit. Enforce the content limit again on the
-decoded response and require exact coordinate equality.
+decoded response and require exact coordinate equality. The default typed
+codec admits only ordinary responses. Pass the verified pending round's
+`requires_bonsai()` to the scoped constructor, decoder and reassembler.
+Signing requires a member hash selected by ordinal from the graph-checked
+round and the approved Hreview. Neither value comes from a response.
 Optional coarser cycles use 200 and 100 bytes, each of at most 128 frames, so
 when both are present the 200-byte cycle has at most 64. A cycle with the same
 frame count as the preceding cycle is omitted; generation stops at the first

@@ -24,7 +24,12 @@ fn a_coin_paid_to_an_account_qr_key_can_be_spent() {
             spend.inputs[0].exported_key = Some(*key);
             let unsigned = wallet.build(&spend).unwrap();
             let member = validate(&wallet, network, &unsigned.pczt);
-            let signed = sign_coin_member(member, wallet.seed()).unwrap();
+            let signed = sign_coin_member(
+                member,
+                approval(&wallet, network, &unsigned.pczt),
+                wallet.seed(),
+            )
+            .unwrap();
             let signature = &signed[0];
             assert_eq!(
                 unsigned
@@ -76,7 +81,12 @@ fn the_receive_address_is_the_first_key_and_a_coin_paid_to_it_can_be_spent() {
     assert!(unsigned.funding[0].windows(32).any(|bytes| bytes == first));
     let member = validate(&wallet, NetworkId::Testnet, &unsigned.pczt);
     assert_eq!(member.review().outputs[1].address, address);
-    let signed = sign_coin_member(member, wallet.seed()).unwrap();
+    let signed = sign_coin_member(
+        member,
+        approval(&wallet, NetworkId::Testnet, &unsigned.pczt),
+        wallet.seed(),
+    )
+    .unwrap();
     let signature = &signed[0];
     assert_eq!(
         unsigned
@@ -227,4 +237,46 @@ fn exported_binding_verifies_only_for_the_selected_account_and_ordered_keys() {
         let replacement = AccountPqKeys::new(other.public_keys(0, 2).unwrap()).unwrap();
         assert!(!verifies(&replacement, &account.commitment, 0));
     }
+}
+
+fn approval(
+    wallet: &vault_test_host::pq_wallet::PqWallet,
+    network: NetworkId,
+    bytes: &[u8],
+) -> vault_core::signing_round_verification::ApprovedPaymentMember {
+    use vault_core::{
+        signing_account::SigningAccountContext,
+        signing_round_verification::{SigningRoundLimits, prepare_request},
+        spend::SpendPolicy,
+    };
+    use vault_protocol::{
+        RequestId, SigningRequest, logical_manifest::LogicalOperationId, signing_round::*,
+    };
+    let export = vault_test_host::round_fixture::account_from_seed(network, wallet.seed()).unwrap();
+    let context = SigningAccountContext::from_account_export(&export).unwrap();
+    let request = SigningRequest::new(
+        RequestId::new([9; 32]),
+        network,
+        export.account_commitment,
+        bytes.to_vec(),
+    )
+    .unwrap();
+    let round = SigningRoundRequest::new(
+        LogicalOperationId::new([1; 32]),
+        network,
+        export.account_commitment,
+        vec![SigningRoundRequestChild::new(0, request)],
+    )
+    .unwrap();
+    let checked = prepare_request(
+        &context,
+        SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8),
+        round,
+        SigningRoundLimits::for_signing_request().unwrap(),
+    )
+    .unwrap();
+    checked
+        .review()
+        .approved_payment_member(checked.review().binding(), 0)
+        .unwrap()
 }
