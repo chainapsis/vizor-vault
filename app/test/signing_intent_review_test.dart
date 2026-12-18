@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
@@ -57,8 +58,8 @@ Map<String, dynamic> _selfPaymentRound({
   retained['amount_zat'] = (retained['amount_zat'] as int) + amount;
   review['external_payment_zat'] = 0;
 
-  final memberPools = (review['pool_balances'] as List)
-      .cast<Map<String, dynamic>>();
+  final memberPools =
+      (review['pool_balances'] as List).cast<Map<String, dynamic>>();
   final paymentPool = memberPools.singleWhere(
     (pool) => pool['pool'] == payment['pool'],
   );
@@ -88,10 +89,8 @@ Map<String, dynamic> _selfPaymentRound({
   return withSyntheticRoundAmounts(source);
 }
 
-typedef _SyntheticOrdinaryPair = ({
-  Map<String, dynamic> source,
-  String binding,
-});
+typedef _SyntheticOrdinaryPair =
+    ({Map<String, dynamic> source, String binding});
 
 // Display-only repetition; this does not establish native batch admission.
 _SyntheticOrdinaryPair _syntheticOrdinaryPair() {
@@ -141,14 +140,20 @@ void main() {
     const filename = 'signing_round_schema2_review.json';
     final file = File('../fixtures/app/$filename');
     final source = file.readAsStringSync();
-    final provenance = jsonDecode(
-      File('../fixtures/app/signing_round_schema2_review.provenance.json')
-          .readAsStringSync(),
-    ) as Map<String, dynamic>;
-    final publication = jsonDecode(
-      File('../fixtures/app/wire-compaction-provenance.json')
-          .readAsStringSync(),
-    ) as Map<String, dynamic>;
+    final provenance =
+        jsonDecode(
+              File(
+                '../fixtures/app/signing_round_schema2_review.provenance.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+    final publication =
+        jsonDecode(
+              File(
+                '../fixtures/app/wire-compaction-provenance.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
     final projection = (publication['files'] as List).cast<Map>().singleWhere(
       (entry) => entry['path'] == 'app/test/fixtures/$filename',
     );
@@ -284,9 +289,11 @@ void main() {
     (
       'transparent parent',
       (jsonDecode(
-            File('../fixtures/review-display/linked-transparent-parent.json')
-                .readAsStringSync(),
-          ) as Map<String, dynamic>)['review']
+                File(
+                  '../fixtures/review-display/linked-transparent-parent.json',
+                ).readAsStringSync(),
+              )
+              as Map<String, dynamic>)['review']
           as Map<String, dynamic>,
     ),
   ]) {
@@ -705,5 +712,209 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+  }
+
+  testWidgets('internal-only batch uses the fee as the total external debit', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(390, 4000)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final service = RecordingSharedSpendService(canonicalRound: true);
+    addTearDown(service.dispose);
+    final source = internalMoveRoundMembersForDisplay(
+      service.defaultRoundReview('ab' * 32),
+      count: 2,
+    );
+    final nativeRound = NativeSigningRoundReview.fromNative(
+      source,
+      expectedBinding: source['review_binding'] as String,
+    );
+    expect(nativeRound.totalLeavingZat, nativeRound.feeZat);
+    for (final member in nativeRound.members) {
+      expect(member.review.review.payments, isEmpty);
+      expect(
+        member.review.review.outputs.every(
+          (output) => output.role == SpendOutputRole.ownedInternal,
+        ),
+        isTrue,
+      );
+    }
+    final (:round, controller: _, service: _) = await pumpProductReview(
+      tester,
+      source,
+    );
+    expect(round.totalLeavingZat, round.feeZat);
+    expect(find.text(ScreenCopy.reviewTransactions), findsOneWidget);
+    expect(
+      tester.widget<ReviewActionAmount>(find.byType(ReviewActionAmount)).action,
+      ScreenCopy.youMove,
+    );
+    expect(find.text(ScreenCopy.youSend), findsNothing);
+    expect(find.text(ScreenCopy.toRecipients), findsNothing);
+    expect(find.byType(PayeeCard), findsNothing);
+    final total = find.bySemanticsIdentifier(VaultSemanticIds.reviewTotalDebit);
+    expect(total, findsOneWidget);
+    expect(
+      find.descendant(
+        of: total,
+        matching: find.text(round.network.amount(round.feeZat)),
+      ),
+      findsOneWidget,
+    );
+    final totalRow = find.widgetWithText(DetailRow, 'Total leaving');
+    expect(totalRow, findsOneWidget);
+    expect(
+      tester.widget<DetailRow>(totalRow).value,
+      round.network.amount(round.feeZat),
+    );
+    expect(find.widgetWithText(DetailRow, 'Tx fee'), findsOneWidget);
+    expect(find.text('Total fees'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'transaction details keep the long verified amount visible at 320/200',
+    (tester) async {
+      configureCaptureViewport(tester, (
+        name: 'long-details',
+        size: const Size(320, 740),
+        textScale: 2.0,
+        brightness: Brightness.light,
+      ), safeArea: true);
+      final (:round, controller: _, :service) = await pumpProductReview(
+        tester,
+        productSpendRound('migration-full-precision'),
+      );
+      expect(
+        round.members.single.review.review.outputs.single.amountZat,
+        14222500001,
+      );
+      await openProductReviewDetails(tester);
+      final amount = find.text('142.22500001 TAZ');
+      expect(amount, findsOneWidget);
+      await tester.ensureVisible(amount);
+      await tester.pumpAndSettle();
+      expect(amount.hitTestable(), findsOneWidget);
+      final screen = tester.getRect(find.byType(Scaffold).last);
+      final value = tester.getRect(amount);
+      expect(value.left, greaterThanOrEqualTo(screen.left));
+      expect(value.right, lessThanOrEqualTo(screen.right));
+      expect(service.approvals, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets(
+      'recipient card keeps a long amount and unit inside the card at 375/$scale',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: 'recipient-card-$scale',
+          size: const Size(375, 1600),
+          textScale: scale,
+          brightness: Brightness.light,
+        ), safeArea: true);
+        final source = coinRoundCapture('send');
+        final content = source['content'] as Map<String, dynamic>;
+        final member =
+            (content['members'] as List).single as Map<String, dynamic>;
+        final review = member['review'] as Map<String, dynamic>;
+        final outputs =
+            (review['outputs'] as List).cast<Map<String, dynamic>>();
+        const longAmount = 123456789012;
+        final firstPayment = outputs.firstWhere(
+          (output) => output['role'] == 'external_payment',
+        );
+        final delta = longAmount - (firstPayment['amount_zat'] as int);
+        firstPayment['amount_zat'] = longAmount;
+        review['external_payment_zat'] =
+            (review['external_payment_zat'] as int) + delta;
+        review['external_debit_zat'] =
+            (review['external_debit_zat'] as int) + delta;
+        for (final balance
+            in (review['pool_balances'] as List).cast<Map<String, dynamic>>()) {
+          if (balance['pool'] == 'transparent') {
+            balance['input_zat'] = (balance['input_zat'] as int) + delta;
+            balance['output_zat'] = (balance['output_zat'] as int) + delta;
+          }
+        }
+        for (final pool
+            in (content['pools'] as List).cast<Map<String, dynamic>>()) {
+          if (pool['pool'] == 'transparent') {
+            pool['input_zat'] = (pool['input_zat'] as int) + delta;
+            pool['external_output_zat'] =
+                (pool['external_output_zat'] as int) + delta;
+          }
+        }
+        final presentation = content['presentation'] as Map<String, dynamic>;
+        presentation['headline_zat'] =
+            (presentation['headline_zat'] as int) + delta;
+        withSyntheticRoundAmounts(source);
+        final (:round, controller: _, :service) = await pumpProductReview(
+          tester,
+          source,
+        );
+        final payments = round.members.single.review.review.payments;
+        expect(payments.length, greaterThan(1));
+        expect(payments.first.amountZat, longAmount);
+        final cards = find.byType(PayeeCard);
+        expect(cards, findsNWidgets(payments.length));
+        final card = cards.first;
+        final amount = find.descendant(
+          of: card,
+          matching: find.text('1234.56789012 TAZ'),
+        );
+        expect(amount, findsOneWidget);
+        final label = find.descendant(
+          of: card,
+          matching: find.text(ScreenCopy.toRecipient),
+        );
+        expect(label, findsOneWidget);
+        await tester.ensureVisible(card);
+        await tester.pumpAndSettle();
+        final cardRect = tester.getRect(card);
+        final amountRect = tester.getRect(amount);
+        expect(amountRect.left, greaterThanOrEqualTo(cardRect.left + 15.5));
+        expect(amountRect.right, lessThanOrEqualTo(cardRect.right - 15.5));
+        if (scale == 1.0) {
+          expect(
+            amountRect.top,
+            lessThan(tester.getRect(label).bottom),
+            reason: 'The amount fits beside its label.',
+          );
+        } else {
+          expect(
+            amountRect.top,
+            greaterThanOrEqualTo(tester.getRect(label).bottom),
+            reason: 'At 200% the long amount stacks beneath its label.',
+          );
+        }
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: amount, matching: find.byType(RichText)),
+        );
+        final boxes = paragraph.getBoxesForSelection(
+          TextSelection(
+            baseOffset: 0,
+            extentOffset: paragraph.text.toPlainText().length,
+          ),
+        );
+        expect(boxes, isNotEmpty);
+        for (final box in boxes) {
+          final rect = box.toRect().shift(paragraph.localToGlobal(Offset.zero));
+          expect(rect.left, greaterThanOrEqualTo(cardRect.left - .5));
+          expect(rect.right, lessThanOrEqualTo(cardRect.right + .5));
+        }
+        expect(
+          tester
+              .stateList<ScrollableState>(find.byType(Scrollable))
+              .where((state) => state.position.axis == Axis.horizontal),
+          isEmpty,
+        );
+        expect(service.approvals, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 }
