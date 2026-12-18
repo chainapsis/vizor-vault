@@ -6541,9 +6541,21 @@ final class VaultTests: XCTestCase {
       onMain { coordinator.didBecomeActive() }
       if fault < 2 { sessions.phraseWriteOverride = { output in output[0] = 255; return fault == 0 ? 0 : 5 } }
       if fault == 2 { sessions.cancelStatus = 99 }
-      _ = revealPhrase(coordinator, expected: fault < 2 ? .storage : nil)
+      let words = revealPhrase(coordinator, expected: fault == 1 ? .storage : nil)
+      if fault == 0 {
+        // Rust owns the index rule. The display still refuses a word outside the dictionary.
+        let words = try XCTUnwrap(words)
+        XCTAssertEqual(words.wordIndex(at: 0), 65_280)
+        XCTAssertThrowsError(try IOSWordDisplayPacket(
+          request: .init(id: "phrase", generation: nil, revision: nil),
+          dictionary: IOSRecoveryDictionary.load(), index: { words.wordIndex(at: $0) })) {
+          XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+        }
+        closePhrase(coordinator)
+        XCTAssertNil(words.wordIndex(at: 0))
+      }
       if fault == 2 { closePhrase(coordinator, expected: .storage) }
-      XCTAssertTrue(coordinator.hasCleanupFault); XCTAssertEqual(sessions.resets, 0)
+      XCTAssertEqual(coordinator.hasCleanupFault, fault != 0); XCTAssertEqual(sessions.resets, 0)
       // Test teardown owns the fixture process owner, never a product reset fallback.
       XCTAssertTrue(IOSNativeOwner.reset())
     }
@@ -6573,15 +6585,15 @@ final class VaultTests: XCTestCase {
   func testPhraseNativeAllocationIsUntimedAndZeroedOnExplicitCloseOrMalformedWriter() throws {
     let clock = VaultTestClock()
     for mode in 0..<3 {
+      clock.set(100)
       var pointer: UnsafeMutablePointer<UInt8>?
       let result = IOSPhraseWords.reveal(deadline: 220, now: clock.now) { output in
         pointer = output.baseAddress; output[47] = mode == 2 ? 255 : 102
         if mode == 2 { output[46] = 255 }
         return 0
       }
-      if mode == 2 { XCTAssertEqual(result.failure, .storage); continue }
       let words = try result.get()
-      XCTAssertEqual(words.wordIndex(at: 23), 102)
+      XCTAssertEqual(words.wordIndex(at: 23), mode == 2 ? 65_535 : 102)
       if mode == 1 {
         clock.set(220)
         XCTAssertEqual(words.wordIndex(at: 23), 102)
