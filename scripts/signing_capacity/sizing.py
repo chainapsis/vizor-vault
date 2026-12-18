@@ -8,13 +8,14 @@ OPERATION = 64
 STATE = 8388608
 # Members and signatures equal the measured device maxima. The ordinary
 # response ceiling is the widest response those counts admit.
-CHILDREN, PCZT, SIGNATURES = 64, 65536, 817
+# One child may fill the request's whole PCZT budget.
+CHILDREN, PCZT, SIGNATURES = 64, 130843, 817
 ORDINARY_RESPONSE = 57570
 PER_CHILD = 64
 PQ_INPUTS, MOVE_INPUTS = 16, 20
 PQ_PCZT, PARENT = 8192, 57344
-RESOURCE_LIMITS = dict(facts=5120, core=2787347, member_json=131072,
-                       mobile_json=262144, metadata=4096)
+RESOURCE_LIMITS = dict(facts=5120, core=2787347, member_json=262144,
+                       mobile_json=524288, metadata=4096)
 
 
 @dataclass(frozen=True)

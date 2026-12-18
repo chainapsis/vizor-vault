@@ -191,7 +191,7 @@ final class IOSSigningRoundReviewBuffer {
   func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
     lock.lock(); defer { lock.unlock() }
     guard status == 0, let data = allocation.data, allocation.len > 0,
-          allocation.len <= NativeBridge.maximumPayloadBytes else { return nil }
+          allocation.len <= IOSSigningRoundLimits.maximumReviewBytes else { return nil }
     return body(UnsafeBufferPointer(start: data, count: allocation.len))
   }
 }

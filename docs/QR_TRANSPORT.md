@@ -157,8 +157,8 @@ Regenerate from current code, then run the owned-device verifiers:
   carrier isolates the unique limit. A 4,097-byte synthetic input exercises the
   pre-parser length boundary. Read current counts from the generated manifest;
   require exact producer review and fresh cancellation/recovery after refusal.
-- `vault-test-host byte-boundary-fixtures <fresh-directory>`: valid 65,536-byte
-  signer PCZT, 65,537-byte refusal, 131,072-byte raw-envelope semantic refusal
+- `vault-test-host byte-boundary-fixtures <fresh-directory>`: valid 130,843-byte
+  signer PCZT, 130,844-byte refusal, 131,072-byte raw-envelope semantic refusal
   and max+1 resource refusal. Keep malformed framing/trailing CBOR separate.
 - Entry points: `scripts/verify-{android,ios}-intake-budgets.py` and
   `scripts/verify-{android,ios}-byte-boundaries.py`. These inject decoded input
@@ -198,8 +198,8 @@ The Wallet uses 300-byte fragments for Mobile (76,800 bytes maximum) and
 Vault enforces the [shared signing limits](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits)
 regardless of sender profile. The profile does not establish optical capacity.
 A one-note Gift Card group of 100 cards is a 74,987- to 76,800-byte request:
-250 to 256 Mobile frames, or 125 to 128 at 600 bytes. Mobile has no room for
-a larger group or more funding notes.
+250 to 256 Mobile frames, or 125 to 128 at 600 bytes. A larger group, or
+Orchard funding from more notes, needs 600-byte fragments.
 
 Exceeding the [PQ input limit](../crates/vault-protocol/PROTOCOL.md#vv-pq-request-and-vv-pq-response)
 requires a new proposal and review.
