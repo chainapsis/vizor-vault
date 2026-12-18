@@ -262,8 +262,21 @@ impl WalletFiles {
         if self.document()?.is_some() {
             return Err(storage());
         }
-        self.directory
-            .write_atomic(JOURNAL, &Self::journal_bytes(store_id, false))
+        let bytes = Self::journal_bytes(store_id, false);
+        match self.directory.write_atomic_disposition(JOURNAL, &bytes) {
+            Ok(()) => {}
+            Err((error, replaced)) => {
+                if replaced {
+                    self.uncertain = true;
+                }
+                return Err(error);
+            }
+        }
+        if self.read_back(JOURNAL, &bytes).is_err() {
+            self.uncertain = true;
+            return Err(storage());
+        }
+        Ok(())
     }
 
     /// Marks the journal finished after native durably stored the root.
@@ -273,8 +286,21 @@ impl WalletFiles {
         if &previous[9..] != store_id {
             return Err(storage());
         }
-        self.directory
-            .write_atomic(JOURNAL, &Self::journal_bytes(store_id, true))
+        let bytes = Self::journal_bytes(store_id, true);
+        match self.directory.write_atomic_disposition(JOURNAL, &bytes) {
+            Ok(()) => {}
+            Err((error, replaced)) => {
+                if replaced {
+                    self.uncertain = true;
+                }
+                return Err(error);
+            }
+        }
+        if self.read_back(JOURNAL, &bytes).is_err() {
+            self.uncertain = true;
+            return Err(storage());
+        }
+        Ok(())
     }
 
     /// Finishes a journal left pending by an interrupted root addition.
@@ -291,8 +317,20 @@ impl WalletFiles {
             return Err(storage());
         }
         if journal[8] == 0 {
-            self.directory
-                .write_atomic(JOURNAL, &Self::journal_bytes(store_id, true))?;
+            let bytes = Self::journal_bytes(store_id, true);
+            match self.directory.write_atomic_disposition(JOURNAL, &bytes) {
+                Ok(()) => {}
+                Err((error, replaced)) => {
+                    if replaced {
+                        self.uncertain = true;
+                    }
+                    return Err(error);
+                }
+            }
+            if self.read_back(JOURNAL, &bytes).is_err() {
+                self.uncertain = true;
+                return Err(storage());
+            }
         }
         Ok(())
     }
@@ -321,7 +359,19 @@ impl WalletFiles {
         {
             return Err(storage());
         }
-        self.directory.write_atomic(DOCUMENT, bytes)?;
+        match self.directory.write_atomic_disposition(DOCUMENT, bytes) {
+            Ok(()) => {}
+            Err((error, replaced)) => {
+                if replaced {
+                    self.uncertain = true;
+                }
+                return Err(error);
+            }
+        }
+        if self.read_back(DOCUMENT, bytes).is_err() {
+            self.uncertain = true;
+            return Err(storage());
+        }
         if pending.is_some() {
             match self.directory.remove_and_sync(JOURNAL) {
                 Ok(true) => {}
