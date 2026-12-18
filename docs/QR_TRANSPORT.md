@@ -187,13 +187,14 @@ their separate possible-handoff meaning.
 
 ### Wallet request send profiles
 
-For a post-quantum payment, the online Wallet chooses MobileWide when the
-available QR square including the quiet zone is at least 320 logical pixels.
-Smaller screens and ordinary mobile requests use Mobile. Desktop always uses
-Desktop. Freeze the profile for the signing session.
+The online Wallet uses the Mobile profile on phones and the Desktop profile on
+desktop, whatever the request funds or pays. Freeze the profile for the signing
+session.
 
 The Wallet uses 300-byte fragments for Mobile (76,800 bytes maximum) and
-600-byte fragments for MobileWide and Desktop (131,072 bytes maximum).
+600-byte fragments for Desktop (131,072 bytes maximum). Every one-member request
+fits Mobile. A larger request with several members can exceed it; the Wallet
+then refuses on a phone before it shows a QR.
 Vault enforces the [shared signing limits](../crates/vault-protocol/PROTOCOL.md#encoding-and-limits)
 regardless of sender profile. The profile does not establish optical capacity.
 
