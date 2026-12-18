@@ -49,11 +49,13 @@ final class NativeSigningRoundMember {
     required this.ordinal,
     required this.reviewHashHex,
     required this.changeIndexUnusual,
+    required this.coinFunding,
     required this.review,
   });
   final int ordinal;
   final String reviewHashHex;
   final bool changeIndexUnusual;
+  final CoinFunding? coinFunding;
   final NativeSpendReview review;
 }
 
@@ -358,6 +360,14 @@ enum PaymentAction { send, move, moveIn, moveOut, shielding, texPayment }
 
 enum CoinFunding { quantumSafe, transparent, mixed }
 
+CoinFunding _coinFunding(Object? value, {bool aggregate = false}) =>
+    switch (value) {
+      'quantum_safe' => CoinFunding.quantumSafe,
+      'transparent' => CoinFunding.transparent,
+      'mixed' when aggregate => CoinFunding.mixed,
+      _ => throw const FormatException(),
+    };
+
 enum CoinWarning {
   payment,
   batchPayment,
@@ -411,13 +421,7 @@ final class PaymentPresentation {
       },
       _uint(value['headline_zat'], _maximumMoney),
       recipients,
-      switch (value['coin_funding']) {
-        'quantum_safe' => CoinFunding.quantumSafe,
-        'transparent' => CoinFunding.transparent,
-        'mixed' => CoinFunding.mixed,
-        null when !coinFunded => null,
-        _ => throw const FormatException(),
-      },
+      coinFunded ? _coinFunding(value['coin_funding'], aggregate: true) : null,
       switch (value['coin_warning']) {
         'payment' => CoinWarning.payment,
         'batch_payment' => CoinWarning.batchPayment,
@@ -497,7 +501,6 @@ _PaymentContent _payment(
   String? accountCommitment;
   for (var index = 0; index < rawMembers.length; index++) {
     final envelope = _object(rawMembers[index]);
-    _keys(envelope, const {'ordinal', 'change_index_unusual', 'review'});
     final ordinal = _uint(envelope['ordinal'], 0xffffffff);
     final terminalChangeIndexUnusual = envelope['change_index_unusual'];
     if (terminalChangeIndexUnusual is! bool) throw const FormatException();
@@ -508,6 +511,13 @@ _PaymentContent _payment(
       throw const FormatException();
     }
     final decoded = NativeSpendReview.fromRoundMember(member);
+    final coinFunded = decoded.review.isCoinFundedV7;
+    _keys(envelope, {
+      'ordinal',
+      'change_index_unusual',
+      'review',
+      if (coinFunded) 'coin_funding',
+    });
     final reviewHash = member['review_hash'] as String;
     accountCommitment ??= member['account_commitment'] as String;
     members.add(
@@ -515,6 +525,7 @@ _PaymentContent _payment(
         ordinal: ordinal,
         reviewHashHex: reviewHash,
         changeIndexUnusual: terminalChangeIndexUnusual,
+        coinFunding: coinFunded ? _coinFunding(envelope['coin_funding']) : null,
         review: decoded,
       ),
     );
@@ -552,7 +563,7 @@ _PaymentContent _payment(
   return _PaymentContent(
     presentation: PaymentPresentation._decode(
       content['presentation'],
-      coinFunded: members.any((member) => member.review.review.isCoinFundedV7),
+      coinFunded: members.any((member) => member.coinFunding != null),
     ),
     feeZat: fee,
     feeAboveStandard: feeAboveStandard,

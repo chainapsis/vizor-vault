@@ -238,6 +238,7 @@ fn round_projection_schema1_rejects_wrong_schema_and_oversized_member() {
         serde_json::to_vec(&RoundMemberEnvelope {
             ordinal,
             change_index_unusual: false,
+            coin_funding: presentation::member_coin_funding(review),
             review: RoundMemberJson::new(review, *hash.as_bytes()),
         })
         .unwrap()
@@ -374,6 +375,7 @@ fn round_projection_strict_validator_rejects_key_hex_scope_and_ordinal_mutations
     let expected = [RoundMemberEnvelope {
         ordinal: 0,
         change_index_unusual: false,
+        coin_funding: presentation::member_coin_funding(&review),
         review: RoundMemberJson::new(&review, *hash.as_bytes()),
     }];
     for mutate in [
@@ -518,6 +520,7 @@ fn round_projection_strict_validator_binds_each_opaque_count_pool_and_presence()
     let expected = [RoundMemberEnvelope {
         ordinal: 0,
         change_index_unusual: false,
+        coin_funding: presentation::member_coin_funding(&review),
         review: RoundMemberJson::new(&review, *hash.as_bytes()),
     }];
     assert_eq!(strict_round_review_json(&bytes, &expected, &facts), Ok(()));

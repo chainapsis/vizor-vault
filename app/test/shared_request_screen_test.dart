@@ -2366,6 +2366,11 @@ void main() {
       'Transparent addresses and amounts for this vault and 2 of 3 recipients are public.',
     ),
     (
+      'move_out_send',
+      'Send from mixed funds',
+      'Transparent addresses and amounts for this vault and 1 recipient are public.',
+    ),
+    (
       'batch_send',
       ScreenCopy.sendFromQuantumSafeFunds,
       'Transparent addresses and amounts for this vault and 4 recipients are public.',
@@ -2377,7 +2382,7 @@ void main() {
     ),
     (
       'mixed',
-      ScreenCopy.sendFromQuantumSafeFunds,
+      'Send from mixed funds',
       'Transparent addresses and amounts for this vault and 3 recipients are public.',
     ),
     (
@@ -2411,8 +2416,10 @@ void main() {
       ScreenCopy.shieldedRecipientPublicSourceDetail,
     ),
   ]) {
-    testWidgets('coin capture review and details $name', (tester) async {
-      final viewport = captureViewports[1];
+    Future<void> checkReview(
+      WidgetTester tester,
+      CaptureViewport viewport,
+    ) async {
       configureCaptureViewport(tester, viewport, safeArea: true);
       final boundary = GlobalKey();
       final service = RecordingSharedSpendService(
@@ -2501,6 +2508,30 @@ void main() {
         viewport: viewport,
         primaryControls: ['Review'],
       );
+      if (name == 'move_out_send') {
+        final move = vaultControl(VaultSemanticIds.reviewOutputSummary(0));
+        await tester.ensureVisible(move);
+        await tester.pumpAndSettle();
+        await tester.tap(move);
+        await tester.pumpAndSettle();
+        expect(find.text('Transaction 1 of 2'), findsOneWidget);
+        final flow = find.byType(ReviewPoolFlow);
+        expect(
+          tester
+              .widgetList<PoolBadge>(
+                find.descendant(of: flow, matching: find.byType(PoolBadge)),
+              )
+              .map((badge) => badge.label),
+          [ScreenCopy.quantumSafeAddressKind, ScreenCopy.transparent],
+        );
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'coin-$name-member',
+          viewport: viewport,
+          primaryControls: ['Back to summary'],
+        );
+      }
       final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
       await tester.ensureVisible(details);
       await tester.pump();
@@ -2509,10 +2540,13 @@ void main() {
       if (name == 'linked_tex') {
         expect(find.byType(TexPaymentRoute), findsOneWidget);
       }
+      if (name == 'move_out_send') {
+        expect(find.text('Inputs · Quantum-Safe'), findsOneWidget);
+      }
       if (round.members.length > 1) {
         final flow = find.byType(ReviewPoolFlow);
         final label = name == 'mixed'
-            ? 'Quantum-Safe + Transparent'
+            ? 'Mixed'
             : ScreenCopy.quantumSafeAddressKind;
         expect(
           find.descendant(of: flow, matching: find.text(label)),
@@ -2543,7 +2577,17 @@ void main() {
         primaryControls: ['Back to review'],
       );
       expect(tester.takeException(), isNull);
-    });
+    }
+
+    for (final viewport in [
+      captureViewports[1],
+      if (name == 'mixed' || name == 'move_out_send') captureViewports[0],
+    ]) {
+      testWidgets(
+        'coin capture review and details $name ${viewport.name}',
+        (tester) => checkReview(tester, viewport),
+      );
+    }
   }
 
   for (final kind in ['migration', 'shielding', 'internal']) {

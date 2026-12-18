@@ -12,13 +12,23 @@ pub(super) enum Action {
     TexPayment,
 }
 
-/// Root funding only. Spending a verified TEX intermediate adds no new funds.
+/// A member spends its immediate inputs. The round excludes verified transfers.
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum CoinFunding {
     QuantumSafe,
     Transparent,
     Mixed,
+}
+
+pub(super) fn member_coin_funding(review: &SpendReview) -> Option<CoinFunding> {
+    if !review.quantum_safe_inputs.is_empty() {
+        Some(CoinFunding::QuantumSafe)
+    } else if review.transaction_version == 7 && !review.transparent_inputs.is_empty() {
+        Some(CoinFunding::Transparent)
+    } else {
+        None
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -109,12 +119,12 @@ pub(super) fn presentation(
     let mut v7_transparent = false;
     for member in members {
         let r = member.review.source;
-        let bonsai = !r.quantum_safe_inputs.is_empty();
+        let bonsai = member.coin_funding == Some(CoinFunding::QuantumSafe);
         spends_coins |= bonsai;
         transparent_inputs += r.transparent_inputs.len();
-        v7_transparent |= r.transaction_version == 7 && !r.transparent_inputs.is_empty();
-        let move_in = r.transaction_version == 7
-            && !r.transparent_inputs.is_empty()
+        let transparent = member.coin_funding == Some(CoinFunding::Transparent);
+        v7_transparent |= transparent;
+        let move_in = transparent
             && r.outputs
                 .iter()
                 .any(|o| o.role == OutputRole::ClaimedOwnPayment);

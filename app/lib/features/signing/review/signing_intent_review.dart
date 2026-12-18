@@ -103,6 +103,7 @@ class SigningIntentReview extends StatelessWidget {
     this.walletName,
     this.connectionWarning,
     this.terminalChangeIndexUnusual,
+    this.memberCoinFunding,
     this.showOwnedPaymentRecipient = false,
   });
   final int amountZat;
@@ -114,6 +115,7 @@ class SigningIntentReview extends StatelessWidget {
 
   /// The frozen native member flag excludes intermediate change outputs.
   final bool? terminalChangeIndexUnusual;
+  final CoinFunding? memberCoinFunding;
 
   /// A batch member still shows its payment destination when it is owned.
   final bool showOwnedPaymentRecipient;
@@ -318,9 +320,8 @@ class SigningIntentReview extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   valueContent: ReviewPoolFlow(
                     reviews: spends.toList(),
-                    coinFunding: round?.isPayment == true
-                        ? round!.presentation.coinFunding
-                        : null,
+                    round: round,
+                    memberCoinFunding: memberCoinFunding,
                   ),
                 ),
               ReviewFactWithWarning(

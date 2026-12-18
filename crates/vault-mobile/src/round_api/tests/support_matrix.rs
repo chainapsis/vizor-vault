@@ -334,7 +334,19 @@ pub(super) fn build_coin_case(case: &str, network: NetworkId) -> SigningRoundReq
         edit(&mut payment);
         wallet.build(&payment).unwrap()
     };
+    let external_send = || {
+        let other = PqWallet::public_on(network, "other").unwrap();
+        let mut payment = wallet.move_in(2).unwrap();
+        for output in &mut payment.outputs {
+            output.to = Receiver::PqTransparent(other.commitment(0).unwrap());
+            output.origin = None;
+        }
+        wallet.build(&payment).unwrap()
+    };
     match case {
+        "move_out_send" => {
+            coin_request(network, vec![move_out(&wallet).pczt, external_send().pczt])
+        }
         "batch_send" | "batch_shielding" | "mixed" | "mixed_recipients" => {
             let mut first = if case == "batch_shielding" {
                 wallet.shield().unwrap()
@@ -363,15 +375,7 @@ pub(super) fn build_coin_case(case: &str, network: NetworkId) -> SigningRoundReq
                 "send" => paying(&|_| {}),
                 // Ordinary coins paying another wallet's Quantum-Safe key: a
                 // payment, reviewed as a send.
-                "move_in_external" => {
-                    let other = PqWallet::public_on(network, "other").unwrap();
-                    let mut payment = wallet.move_in(2).unwrap();
-                    for output in &mut payment.outputs {
-                        output.to = Receiver::PqTransparent(other.commitment(0).unwrap());
-                        output.origin = None;
-                    }
-                    wallet.build(&payment).unwrap()
-                }
+                "move_in_external" => external_send(),
                 "move_in" => move_in(&wallet),
                 "move_out" => move_out(&wallet),
                 "shielding" => shielding(&wallet),
@@ -1002,6 +1006,7 @@ fn coin_round_adapter_contract_matches_live_owner() {
     for (name, action) in [
         ("send", "send"),
         ("batch_send", "send"),
+        ("move_out_send", "send"),
         ("batch_shielding", "shielding"),
         ("mixed", "send"),
         ("mixed_recipients", "send"),
@@ -1048,7 +1053,7 @@ fn coin_round_adapter_contract_matches_live_owner() {
             "{name}"
         );
         let funding = match name {
-            "mixed" => "mixed",
+            "mixed" | "move_out_send" => "mixed",
             "move_in" | "move_in_external" => "transparent",
             _ => "quantum_safe",
         };
@@ -1056,7 +1061,13 @@ fn coin_round_adapter_contract_matches_live_owner() {
             review["content"]["presentation"]["coin_funding"], funding,
             "{name}"
         );
+        if matches!(name, "move_out_send" | "mixed" | "linked_tex") {
+            let members = review["content"]["members"].as_array().unwrap();
+            assert_eq!(members[0]["coin_funding"], "quantum_safe", "{name}");
+            assert_eq!(members[1]["coin_funding"], "transparent", "{name}");
+        }
         let counts = match name {
+            "move_out_send" => Some((1, 1)),
             "batch_send" => Some((4, 4)),
             "mixed" => Some((3, 3)),
             "mixed_recipients" => Some((3, 2)),
@@ -1070,7 +1081,7 @@ fn coin_round_adapter_contract_matches_live_owner() {
             assert!(shown.get("public_recipient_count").is_none(), "{name}");
         }
         let warning = match name {
-            "batch_send" | "mixed" | "mixed_recipients" => "batch_payment",
+            "batch_send" | "mixed" | "mixed_recipients" | "move_out_send" => "batch_payment",
             "external_ironwood" => "shielded_recipient",
             "batch_shielding" => "shielding",
             _ if action == "send" => "payment",
@@ -1086,6 +1097,7 @@ fn coin_round_adapter_contract_matches_live_owner() {
             name,
             "send"
                 | "batch_send"
+                | "move_out_send"
                 | "batch_shielding"
                 | "mixed"
                 | "mixed_recipients"
@@ -1260,6 +1272,11 @@ fn coin_round_readback_rejects_substitution() {
             serde_json::json!("mixed"),
         ),
         ("/content/presentation/coin_funding", Value::Null),
+        (
+            "/content/members/0/coin_funding",
+            serde_json::json!("transparent"),
+        ),
+        ("/content/members/0/coin_funding", Value::Null),
         (
             "/content/presentation/coin_warning",
             serde_json::json!("move"),

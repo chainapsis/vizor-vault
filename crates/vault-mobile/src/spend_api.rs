@@ -754,6 +754,8 @@ impl<'a> RoundMemberJson<'a> {
 struct RoundMemberEnvelope<'a> {
     ordinal: u32,
     change_index_unusual: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coin_funding: Option<presentation::CoinFunding>,
     review: RoundMemberJson<'a>,
 }
 
@@ -1120,6 +1122,7 @@ fn encode_round_review_json_with_cap<'a>(
         let member = RoundMemberEnvelope {
             ordinal,
             change_index_unusual: terminal_fact.unusual(),
+            coin_funding: presentation::member_coin_funding(review),
             review: RoundMemberJson::new(review, *hash.as_bytes()),
         };
         let mut counter = CountingWriter {
@@ -1230,6 +1233,8 @@ closed_json_object! {
 struct StrictRoundMemberEnvelope {
     ordinal: u32,
     change_index_unusual: bool,
+    #[serde(default, deserialize_with = "present_coin_field")]
+    coin_funding: Option<presentation::CoinFunding>,
     review: StrictRoundMember,
 }
 }
@@ -1478,6 +1483,7 @@ fn strict_round_review_json(
                 });
         if envelope.ordinal != expected_ordinal
             || envelope.change_index_unusual != expected_projection.change_index_unusual
+            || envelope.coin_funding != presentation::member_coin_funding(expected)
             || u32::try_from(index).ok() != Some(envelope.ordinal)
             || member.schema_version != vault_core::spend::SPEND_REVIEW_SCHEMA_VERSION
             || member.network

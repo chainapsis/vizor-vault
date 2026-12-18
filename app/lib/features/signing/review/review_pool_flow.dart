@@ -20,11 +20,26 @@ String reviewPoolName(SpendPool pool) => switch (pool) {
   SpendPool.ironwood => ScreenCopy.ironwood,
 };
 
+String reviewSourceName(SpendPool pool, CoinFunding? funding) =>
+    pool == SpendPool.transparent
+    ? switch (funding) {
+        CoinFunding.quantumSafe => ScreenCopy.quantumSafeAddressKind,
+        CoinFunding.mixed => ScreenCopy.mixed,
+        CoinFunding.transparent || null => ScreenCopy.transparent,
+      }
+    : reviewPoolName(pool);
+
 /// The two sides use the same native per-member pool values on both pages.
 /// Repeated pools retain each member's value; this widget computes no totals.
 class ReviewPoolFlow extends StatefulWidget {
-  const ReviewPoolFlow({super.key, required this.reviews, this.coinFunding});
-  final CoinFunding? coinFunding;
+  const ReviewPoolFlow({
+    super.key,
+    required this.reviews,
+    this.round,
+    this.memberCoinFunding,
+  });
+  final NativeSigningRoundReview? round;
+  final CoinFunding? memberCoinFunding;
   final List<SpendReview> reviews;
 
   @override
@@ -61,6 +76,19 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
         for (final pool in review.poolBalances)
           if (pool.outputZat > 0) pool.pool,
     };
+    String poolLabel(int index, SpendPool pool, bool input) {
+      final name = input
+          ? reviewSourceName(
+              pool,
+              widget.round?.members[index].coinFunding ??
+                  widget.memberCoinFunding,
+            )
+          : reviewPoolName(pool);
+      return reviews.length > 1
+          ? '${ScreenCopy.transactionOf(index + 1, reviews.length)} · $name'
+          : name;
+    }
+
     void open() async {
       if (_sheetRoute != null) return;
       await showVaultSheet<void>(
@@ -82,9 +110,7 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
                         for (final pool in review.poolBalances)
                           if ((input ? pool.inputZat : pool.outputZat) > 0)
                             DetailRow(
-                              label: reviews.length > 1
-                                  ? '${ScreenCopy.transactionOf(index + 1, reviews.length)} · ${reviewPoolName(pool.pool)}'
-                                  : reviewPoolName(pool.pool),
+                              label: poolLabel(index, pool.pool, input),
                               value: review.network.amount(
                                 input ? pool.inputZat : pool.outputZat,
                               ),
@@ -111,16 +137,11 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
       final transparent = pools.contains(SpendPool.transparent);
       final label = multiple
           ? transparent
-                ? 'Mixed'
+                ? ScreenCopy.mixed
                 : 'Shielded'
           : pools.isEmpty
           ? '—'
-          : switch (funding) {
-              CoinFunding.quantumSafe => ScreenCopy.quantumSafeAddressKind,
-              CoinFunding.mixed =>
-                '${ScreenCopy.quantumSafeAddressKind} + ${ScreenCopy.transparent}',
-              CoinFunding.transparent || null => reviewPoolName(pools.single),
-            };
+          : reviewSourceName(pools.single, funding);
       final tag = DecoratedBox(
         decoration: ShapeDecoration(
           color: transparent
@@ -168,29 +189,22 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
       );
     }
 
-    final source = side(from, 'From', funding: widget.coinFunding);
-    final destination = side(to, ScreenCopy.to);
-    const arrow = Icon(
-      key: ValueKey('review-pool-direction'),
-      VaultIcons.arrowForward,
-      size: 20,
-      semanticLabel: ScreenCopy.to,
-    );
-    if (widget.coinFunding == CoinFunding.mixed) {
-      return Row(
-        spacing: 4,
-        children: [
-          Flexible(child: source),
-          arrow,
-          Flexible(child: destination),
-        ],
-      );
-    }
+    final funding =
+        widget.round?.presentation.coinFunding ?? widget.memberCoinFunding;
     return Wrap(
       spacing: 4,
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
-      children: [source, arrow, destination],
+      children: [
+        side(from, 'From', funding: funding),
+        const Icon(
+          key: ValueKey('review-pool-direction'),
+          VaultIcons.arrowForward,
+          size: 20,
+          semanticLabel: ScreenCopy.to,
+        ),
+        side(to, ScreenCopy.to),
+      ],
     );
   }
 }

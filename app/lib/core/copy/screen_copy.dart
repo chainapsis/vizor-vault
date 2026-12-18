@@ -40,6 +40,9 @@ abstract final class ScreenCopy {
       'Withdraw from Quantum-Safe funds';
   static const sendFromQuantumSafeFunds = 'Send from Quantum-Safe funds';
   static const sendFromTransparentFunds = 'Send from transparent funds';
+  static const sendFromMixedFunds = 'Send from mixed funds';
+  static const withdrawFromMixedFunds = 'Withdraw from mixed funds';
+  static const mixed = 'Mixed';
   static const paymentToOwnAddress = 'Payment to your own address';
   static const toOwnAddress = 'To your own address';
   static const quantumSafeOwnPaymentCheckedAtSigning =

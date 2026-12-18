@@ -125,7 +125,7 @@ class PaymentCollectionReview extends StatelessWidget {
               label: pools.length == 1
                   ? _poolName(pools.single)
                   : transparent
-                  ? 'Mixed'
+                  ? ScreenCopy.mixed
                   : 'Shielded',
             ),
       onTap: () => openPage(
@@ -138,6 +138,7 @@ class PaymentCollectionReview extends StatelessWidget {
               action: move ? ScreenCopy.youMove : ScreenCopy.youSend,
               review: spend,
               terminalChangeIndexUnusual: member.changeIndexUnusual,
+              memberCoinFunding: member.coinFunding,
               showOwnedPaymentRecipient: true,
               accountName: accountName,
               walletName: walletName,
@@ -146,6 +147,7 @@ class PaymentCollectionReview extends StatelessWidget {
               onOpenDetails: (_) => openPage(
                 (back) => PaymentDetailsScreen(
                   review: spend,
+                  coinFunding: member.coinFunding,
                   account: walletName ?? ScreenCopy.walletLabel,
                   isPassphraseWallet: isPassphraseWallet,
                   moveZat: move && payments.isEmpty ? amount : null,

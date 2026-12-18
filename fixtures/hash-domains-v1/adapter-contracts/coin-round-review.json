@@ -22,6 +22,17 @@
       }
     },
     {
+      "id": "move_out_send",
+      "presentation": {
+        "action": "send",
+        "coin_funding": "mixed",
+        "coin_warning": "batch_payment",
+        "headline_zat": 2990000,
+        "public_recipient_count": 1,
+        "recipient_count": 1
+      }
+    },
+    {
       "id": "batch_shielding",
       "presentation": {
         "action": "shielding",

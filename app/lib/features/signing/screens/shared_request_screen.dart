@@ -194,14 +194,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
 
   Future<void> _openPaymentDetails(
     SharedReviewReady frozen,
-    SpendReview review, {
+    NativeSigningRoundMember member, {
     int? moveZat,
     String? kindLabel,
   }) async {
     await _openBoundReviewPage(
       frozen,
       (onBack) => PaymentDetailsScreen(
-        review: review,
+        review: member.review.review,
+        coinFunding: member.coinFunding,
         account: _reviewWalletName,
         isPassphraseWallet: widget.isPassphraseWallet,
         moveZat: moveZat,
@@ -217,10 +218,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     SpecialRequestKind kind,
   ) {
     if (round.voting == null && round.members.length == 1) {
-      final review = round.members.single.review.review;
       return _openPaymentDetails(
         frozen,
-        review,
+        round.members.single,
         moveZat: round.presentation.headlineZat,
         kindLabel: kind == SpecialRequestKind.shielding
             ? 'Shielding'
@@ -819,13 +819,18 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 : coinPayment
                 ? switch (payment!.action) {
                     PaymentAction.send
+                        when payment.coinFunding == CoinFunding.mixed =>
+                      ScreenCopy.sendFromMixedFunds,
+                    PaymentAction.send
                         when payment.coinFunding == CoinFunding.transparent =>
                       ScreenCopy.sendFromTransparentFunds,
                     PaymentAction.texPayment ||
                     PaymentAction.send => ScreenCopy.sendFromQuantumSafeFunds,
                     PaymentAction.moveIn => ScreenCopy.moveToQuantumSafeFunds,
                     PaymentAction.moveOut || PaymentAction.shielding =>
-                      ScreenCopy.withdrawFromQuantumSafeFunds,
+                      payment.coinFunding == CoinFunding.mixed
+                          ? ScreenCopy.withdrawFromMixedFunds
+                          : ScreenCopy.withdrawFromQuantumSafeFunds,
                     PaymentAction.move => ScreenCopy.reviewInternalMove,
                   }
                 : collection != null
@@ -1112,7 +1117,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   unawaited(
                                                     _openPaymentDetails(
                                                       frozen,
-                                                      singleRoundReview!,
+                                                      roundReview
+                                                          .members
+                                                          .single,
                                                     ),
                                                   );
                                                 } else {
@@ -1177,9 +1184,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                           frozen,
                                                           roundReview
                                                               .members
-                                                              .single
-                                                              .review
-                                                              .review,
+                                                              .single,
                                                           moveZat:
                                                               roundReview
                                                                   .allMembersInternalMove

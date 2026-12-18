@@ -27,6 +27,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     required this.account,
     required this.onBack,
     this.moveZat,
+    this.coinFunding,
     this.kindLabel,
     this.isPassphraseWallet = false,
   });
@@ -36,6 +37,7 @@ class PaymentDetailsScreen extends StatelessWidget {
   final bool isPassphraseWallet;
   final VoidCallback onBack;
   final int? moveZat;
+  final CoinFunding? coinFunding;
   final String? kindLabel;
 
   @override
@@ -95,9 +97,7 @@ class PaymentDetailsScreen extends StatelessWidget {
                   children: [
                     ReviewPoolFlow(
                       reviews: [review],
-                      coinFunding: review.quantumSafeInputs.isNotEmpty
-                          ? CoinFunding.quantumSafe
-                          : null,
+                      memberCoinFunding: coinFunding,
                     ),
                     const SizedBox(height: 12),
                     Row(
@@ -138,7 +138,7 @@ class PaymentDetailsScreen extends StatelessWidget {
               if (pool.inputZat != 0)
                 DetailRow(
                   label: pool.pool == SpendPool.transparent
-                      ? 'Inputs · ${_poolName(pool.pool)}'
+                      ? 'Inputs · ${reviewSourceName(pool.pool, coinFunding)}'
                       : _shieldedNoteLabel(
                           shieldedNotes[pool.pool] ?? 0,
                           pool.pool,
