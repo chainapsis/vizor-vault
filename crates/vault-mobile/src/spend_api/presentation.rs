@@ -12,9 +12,50 @@ pub(super) enum Action {
     TexPayment,
 }
 
+/// A member spends its immediate inputs. The round excludes verified transfers.
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CoinFunding {
+    QuantumSafe,
+    Transparent,
+    Mixed,
+}
+
+pub(super) fn member_coin_funding(review: &SpendReview) -> Option<CoinFunding> {
+    if !review.quantum_safe_inputs.is_empty() {
+        Some(CoinFunding::QuantumSafe)
+    } else if review.transaction_version == 7 && !review.transparent_inputs.is_empty() {
+        Some(CoinFunding::Transparent)
+    } else {
+        None
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CoinWarning {
+    Payment,
+    BatchPayment,
+    BatchPaymentCrossPool,
+    ShieldedRecipient,
+    ShieldedRecipientPublicReturn,
+    MixedRecipients,
+    TexPayment,
+    MoveIn,
+    MoveOut,
+    Shielding,
+    Move,
+}
+
 #[derive(Serialize, PartialEq, Eq)]
 pub(super) struct Presentation {
     pub(super) action: Action,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) coin_funding: Option<CoinFunding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) coin_warning: Option<CoinWarning>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) public_recipient_count: Option<usize>,
     pub(super) headline_zat: u64,
     pub(super) recipient_count: usize,
 }
@@ -61,6 +102,8 @@ pub(super) fn presentation(
     edges: &[SigningRoundVerifiedIntermediate],
 ) -> Result<Presentation, VaultNativeStatus> {
     let mut recipients = 0;
+    let mut public_recipients = 0;
+    let mut moves_between_pools = false;
     let mut paid = 0;
     let mut outgoing = 0;
     let mut has_outgoing = false;
@@ -68,15 +111,22 @@ pub(super) fn presentation(
     let mut public_return = 0;
     let mut shielded_gain = 0;
     let mut external = false;
+    let mut shielded_recipient = false;
+    let mut public_recipient = false;
+    let mut public_output = false;
     let mut shielding = true;
     let mut moving_in = true;
     let mut spends_coins = false;
+    let mut transparent_inputs = 0;
+    let mut v7_transparent = false;
     for member in members {
         let r = member.review.source;
-        let bonsai = !r.quantum_safe_inputs.is_empty();
+        let bonsai = member.coin_funding == Some(CoinFunding::QuantumSafe);
         spends_coins |= bonsai;
-        let move_in = r.transaction_version == 7
-            && !r.transparent_inputs.is_empty()
+        transparent_inputs += r.transparent_inputs.len();
+        let transparent = member.coin_funding == Some(CoinFunding::Transparent);
+        v7_transparent |= transparent;
+        let move_in = transparent
             && r.outputs
                 .iter()
                 .any(|o| o.role == OutputRole::ClaimedOwnPayment);
@@ -93,12 +143,16 @@ pub(super) fn presentation(
                         && o.role != OutputRole::OwnedInternal)
             });
         let (mut inputs, mut outputs) = (0, 0);
+        // Check each transaction before opposing flows can cancel in round totals.
+        let mut changed_pools = 0;
         for balance in &r.pool_balances {
+            changed_pools += usize::from(balance.net_zat != 0);
             if matches!(balance.pool, ReviewPool::Ironwood | ReviewPool::Orchard) {
                 add(&mut inputs, balance.input_zat)?;
                 add(&mut outputs, balance.output_zat)?;
             }
         }
+        moves_between_pools |= changed_pools > 1;
         let gain = outputs.saturating_sub(inputs);
         add(&mut shielded_gain, gain)?;
         shielding &= !self_sapling
@@ -113,6 +167,11 @@ pub(super) fn presentation(
             {
                 continue;
             }
+            public_output |= o.pool == ReviewPool::Transparent;
+            if o.role == OutputRole::ExternalPayment {
+                shielded_recipient |= o.pool != ReviewPool::Transparent;
+                public_recipient |= o.pool == ReviewPool::Transparent;
+            }
             if o.role == OutputRole::OwnedInternal
                 || (o.role == OutputRole::OwnedExternalPayment
                     && (bonsai || move_in || self_sapling))
@@ -122,7 +181,10 @@ pub(super) fn presentation(
                     add(&mut public_return, o.amount_zat)?;
                 }
             } else {
+                // Count the same final payment rows as the headline, including
+                // claimed-own destinations until signing proves ownership.
                 recipients += 1;
+                public_recipients += usize::from(o.pool == ReviewPool::Transparent);
                 external |= o.role == OutputRole::ExternalPayment;
                 if matches!(
                     o.role,
@@ -154,8 +216,43 @@ pub(super) fn presentation(
     } else {
         (Action::Move, owned)
     };
+    let transfers = edges
+        .iter()
+        .filter(|e| e.pool() == vault_protocol::PoolId::Transparent)
+        .count();
+    let coin_funding = match (spends_coins, transparent_inputs > transfers) {
+        (true, true) => Some(CoinFunding::Mixed),
+        (true, false) => Some(CoinFunding::QuantumSafe),
+        (false, true) if v7_transparent => Some(CoinFunding::Transparent),
+        _ => None,
+    };
+    let coin_warning = coin_funding.as_ref().map(|_| match action {
+        // Coin inputs expose the vault even if all recipients are shielded.
+        Action::Send if members.len() > 1 && moves_between_pools => {
+            CoinWarning::BatchPaymentCrossPool
+        }
+        Action::Send if members.len() > 1 => CoinWarning::BatchPayment,
+        Action::Send if shielded_recipient && public_recipient => CoinWarning::MixedRecipients,
+        Action::Send if shielded_recipient && public_output => {
+            CoinWarning::ShieldedRecipientPublicReturn
+        }
+        Action::Send if shielded_recipient => CoinWarning::ShieldedRecipient,
+        Action::Send => CoinWarning::Payment,
+        Action::TexPayment => CoinWarning::TexPayment,
+        Action::MoveIn => CoinWarning::MoveIn,
+        Action::MoveOut => CoinWarning::MoveOut,
+        Action::Shielding => CoinWarning::Shielding,
+        Action::Move => CoinWarning::Move,
+    });
     Ok(Presentation {
         action,
+        coin_funding,
+        public_recipient_count: matches!(
+            coin_warning,
+            Some(CoinWarning::BatchPayment | CoinWarning::BatchPaymentCrossPool)
+        )
+        .then_some(public_recipients),
+        coin_warning,
         headline_zat,
         recipient_count: recipients,
     })

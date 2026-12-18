@@ -2793,6 +2793,16 @@ fn removed_version_key_is_invalid_and_unknown_protocol_kind_keeps_status_23() {
             "public",
             VaultNativeStatus::UnsupportedVersion,
         ),
+        (
+            "vv-pq-request",
+            "not-a-body",
+            VaultNativeStatus::UnsupportedVersion,
+        ),
+        (
+            "vv-pq-response",
+            "not-a-body",
+            VaultNativeStatus::UnsupportedVersion,
+        ),
     ] {
         let begun = scan_begin(
             SpendPolicy::provisional(crate::selected_network()),

@@ -62,10 +62,11 @@ Rust's approved amounts, fees and destinations. The fee-limit case pays
 one zatoshi. A fee consuming the entire intermediate is refused.
 
 The [coin round samples](hash-domains-v1/adapter-contracts/coin-round-review.json)
-pin the action, headline and recipient count for nine Testnet payments
-produced by the synthetic wallet and reviewed by the live Rust owner.
+pin the action, member and root funding, warning, headline and recipient count
+for fifteen Testnet payments produced by the synthetic wallet and reviewed
+by the live Rust owner.
 The adjacent `coin-*.json` payment envelopes drive Flutter decode and screen
-tests. The two randomized Ironwood requests in `coin-round-inputs/` freeze
+tests. The randomized Ironwood requests in `coin-round-inputs/` freeze
 public test inputs for byte-for-byte Rust regeneration.
 
 Regenerate the [review and response samples](hash-domains-v1/adapter-contracts)

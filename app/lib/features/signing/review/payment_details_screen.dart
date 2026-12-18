@@ -3,6 +3,7 @@ import '../../../core/design/widgets/review_currency.dart';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/spend_review.dart';
 import '../../../core/review/review_format.dart' show formatBlockHeight;
 import '../../../core/copy/screen_copy.dart';
@@ -26,6 +27,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     required this.account,
     required this.onBack,
     this.moveZat,
+    this.coinFunding,
     this.kindLabel,
     this.isPassphraseWallet = false,
   });
@@ -35,6 +37,7 @@ class PaymentDetailsScreen extends StatelessWidget {
   final bool isPassphraseWallet;
   final VoidCallback onBack;
   final int? moveZat;
+  final CoinFunding? coinFunding;
   final String? kindLabel;
 
   @override
@@ -92,7 +95,10 @@ class PaymentDetailsScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ReviewPoolFlow(reviews: [review]),
+                    ReviewPoolFlow(
+                      reviews: [review],
+                      memberCoinFunding: coinFunding,
+                    ),
                     const SizedBox(height: 12),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -132,7 +138,7 @@ class PaymentDetailsScreen extends StatelessWidget {
               if (pool.inputZat != 0)
                 DetailRow(
                   label: pool.pool == SpendPool.transparent
-                      ? 'Inputs · ${_poolName(pool.pool)}'
+                      ? 'Inputs · ${reviewSourceName(pool.pool, coinFunding)}'
                       : _shieldedNoteLabel(
                           shieldedNotes[pool.pool] ?? 0,
                           pool.pool,

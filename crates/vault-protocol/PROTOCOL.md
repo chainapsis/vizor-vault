@@ -42,18 +42,16 @@ information fields confer no transaction or account identity authority.
 Account fields 23 and 24 authenticate only the PQ receiving keys as described below.
 
 Software-version metadata is never emitted. Its former key `20` is reserved
-and invalid on account and round-response bodies. Round children and
-post-quantum messages reject all information keys.
+and invalid on account and round-response bodies. Round children reject all
+information keys.
 
-Ordinary and post-quantum signing share a 128 KiB body limit in both
-directions. Each ordinary PCZT is at most 64 KiB.
+Signing rounds have a 128 KiB body limit in both directions. Each coin-funded
+version 3 PCZT is limited to 8 KiB. Other PCZTs are limited to 64 KiB.
 [`SpendPolicy::check_shape`](../vault-core/src/spend/shape.rs) applies the
 action, signature and review item limits of every payment member of a round,
 version 7 included, for Vault and for producers. `CompactSignerView` bounds a
 member's PCZT before it is built, and `CompactSignerView::fit_one_request`
-counts the round request's framing against the envelope.
-A post-quantum request
-allows 8 KiB across both PCZTs when linked, or 8 KiB for a single PCZT. A parser
+counts the round request's framing against the envelope. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
 map as depth 1. Each container inside an unknown information value has at most
 64 elements and each string or byte string is at most 1024 bytes. A UFVK is at
@@ -484,6 +482,10 @@ Vault recognizes their UR headers without decoding the body, refuses them with
 emits them. Batch signing is a multi-member `vv-round-request`. Vizor builds
 each member in its own process (request ID, network, account ID, PCZT and
 request hash) and exports only the round.
+
+The removed `vv-pq-request` and `vv-pq-response` headers follow the ordinary
+unknown `vv-*` rule. Vault refuses them with `UnsupportedVersion` (`23`)
+without reading the body.
 
 ## PCZT proprietary metadata
 

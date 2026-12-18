@@ -6,6 +6,7 @@ import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
+import 'package:vizor_vault/features/signing/review/review_pool_flow.dart';
 import 'package:vizor_vault/features/signing/review/tex_payment_route.dart';
 import 'package:vizor_vault/features/signing/review/review_details_components.dart';
 
@@ -36,6 +37,7 @@ import 'package:vizor_vault/core/review/review_memo.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/widgets/pool_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_result.dart';
@@ -2367,6 +2369,36 @@ void main() {
 
   for (final (name, title, warning) in [
     (
+      'send_and_shield',
+      ScreenCopy.sendFromQuantumSafeFunds,
+      'Transparent addresses and amounts for this vault and 2 recipients, along with amounts moving between pools, are public.',
+    ),
+    (
+      'mixed_recipients',
+      ScreenCopy.sendFromQuantumSafeFunds,
+      'Transparent addresses and amounts for this vault and 2 recipients, along with amounts moving between pools, are public.',
+    ),
+    (
+      'move_out_send',
+      'Send from mixed funds',
+      'Transparent addresses and amounts for this vault and 1 recipient are public.',
+    ),
+    (
+      'batch_send',
+      ScreenCopy.sendFromQuantumSafeFunds,
+      'Transparent addresses and amounts for this vault and 4 recipients are public.',
+    ),
+    (
+      'batch_shielding',
+      ScreenCopy.withdrawFromQuantumSafeFunds,
+      ScreenCopy.quantumSafeFundsShieldNote,
+    ),
+    (
+      'mixed',
+      'Send from mixed funds',
+      'Transparent addresses and amounts for this vault and 3 recipients are public.',
+    ),
+    (
       'send',
       ScreenCopy.sendFromQuantumSafeFunds,
       ScreenCopy.quantumSafeFundsPaymentNote,
@@ -2397,8 +2429,10 @@ void main() {
       ScreenCopy.shieldedRecipientPublicSourceDetail,
     ),
   ]) {
-    testWidgets('coin capture review and details $name', (tester) async {
-      final viewport = captureViewports[1];
+    Future<void> checkReview(
+      WidgetTester tester,
+      CaptureViewport viewport,
+    ) async {
       configureCaptureViewport(tester, viewport, safeArea: true);
       final boundary = GlobalKey();
       final service = RecordingSharedSpendService(
@@ -2440,6 +2474,28 @@ void main() {
 
       final round = (controller.review! as SharedRoundReviewReady).review;
       expect(find.text(title), findsOneWidget);
+      if (name == 'batch_send' || name == 'mixed_recipients') {
+        expect(round.members, hasLength(2));
+        for (var i = 0; i < 2; i++) {
+          final row = tester.widget<NavRow>(
+            find.ancestor(
+              of: vaultControl(VaultSemanticIds.reviewOutputSummary(i)),
+              matching: find.byType(NavRow),
+            ),
+          );
+          if (name == 'batch_send') {
+            expect(row.subtitle, contains('2 recipients'));
+          }
+          // Both transactions spend Quantum-Safe inputs. The badge follows
+          // the destination pool, including a shielded second payment.
+          expect(
+            (row.trailingBelow as PoolBadge).label,
+            name == 'mixed_recipients' && i == 1
+                ? ScreenCopy.ironwood
+                : ScreenCopy.transparent,
+          );
+        }
+      }
       if (name == 'move_out') {
         expect(find.text(ScreenCopy.quantumSafeAddressKind), findsOneWidget);
       }
@@ -2465,13 +2521,57 @@ void main() {
         viewport: viewport,
         primaryControls: ['Review'],
       );
+      if (name == 'move_out_send') {
+        final move = vaultControl(VaultSemanticIds.reviewOutputSummary(0));
+        await tester.ensureVisible(move);
+        await tester.pumpAndSettle();
+        await tester.tap(move);
+        await tester.pumpAndSettle();
+        expect(find.text('Transaction 1 of 2'), findsOneWidget);
+        final flow = find.byType(ReviewPoolFlow);
+        expect(
+          tester
+              .widgetList<PoolBadge>(
+                find.descendant(of: flow, matching: find.byType(PoolBadge)),
+              )
+              .map((badge) => badge.label),
+          [ScreenCopy.quantumSafeAddressKind, ScreenCopy.transparent],
+        );
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'coin-$name-member',
+          viewport: viewport,
+          primaryControls: ['Back to summary'],
+        );
+      }
       final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
       await tester.ensureVisible(details);
       await tester.pump();
       await tester.tap(details);
       await tester.pumpAndSettle();
+      if (name == 'mixed_recipients' || name == 'send_and_shield') {
+        expect(find.text(warning, findRichText: true), findsOneWidget);
+      }
       if (name == 'linked_tex') {
         expect(find.byType(TexPaymentRoute), findsOneWidget);
+      }
+      if (name == 'move_out_send') {
+        expect(find.text('Inputs · Quantum-Safe'), findsOneWidget);
+      }
+      if (round.members.length > 1) {
+        final flow = find.byType(ReviewPoolFlow);
+        final label = name == 'mixed'
+            ? 'Mixed'
+            : ScreenCopy.quantumSafeAddressKind;
+        expect(
+          find.descendant(of: flow, matching: find.text(label)),
+          findsOneWidget,
+        );
+        if (name == 'linked_tex') {
+          await Scrollable.ensureVisible(tester.element(flow), alignment: 0.5);
+          await tester.pumpAndSettle();
+        }
       }
       if (round.hasQuantumSafeInputs) {
         final input = find.byWidgetPredicate(
@@ -2480,8 +2580,10 @@ void main() {
               widget.kind == ReviewInputAddressKind.quantumSafe,
         );
         expect(input, findsWidgets);
-        await tester.ensureVisible(input.first);
-        await tester.pumpAndSettle();
+        if (round.members.length == 1) {
+          await tester.ensureVisible(input.first);
+          await tester.pumpAndSettle();
+        }
       }
       await captureDesignSurface(
         tester,
@@ -2491,7 +2593,23 @@ void main() {
         primaryControls: ['Back to review'],
       );
       expect(tester.takeException(), isNull);
-    });
+    }
+
+    for (final viewport in [
+      captureViewports[1],
+      if (const {
+        'mixed',
+        'move_out_send',
+        'mixed_recipients',
+        'send_and_shield',
+      }.contains(name))
+        captureViewports[0],
+    ]) {
+      testWidgets(
+        'coin capture review and details $name ${viewport.name}',
+        (tester) => checkReview(tester, viewport),
+      );
+    }
   }
 
   for (final kind in ['migration', 'shielding', 'internal']) {

@@ -334,7 +334,40 @@ pub(super) fn build_coin_case(case: &str, network: NetworkId) -> SigningRoundReq
         edit(&mut payment);
         wallet.build(&payment).unwrap()
     };
+    let external_send = || {
+        let other = PqWallet::public_on(network, "other").unwrap();
+        let mut payment = wallet.move_in(2).unwrap();
+        for output in &mut payment.outputs {
+            output.to = Receiver::PqTransparent(other.commitment(0).unwrap());
+            output.origin = None;
+        }
+        wallet.build(&payment).unwrap()
+    };
     match case {
+        "move_out_send" => {
+            coin_request(network, vec![move_out(&wallet).pczt, external_send().pczt])
+        }
+        "batch_send" | "batch_shielding" | "mixed" | "mixed_recipients" | "send_and_shield" => {
+            let mut first = if case == "batch_shielding" {
+                wallet.shield().unwrap()
+            } else {
+                wallet.payment().unwrap()
+            };
+            let first_pczt = wallet.build(&first).unwrap().pczt;
+            let second = if case == "mixed" {
+                move_in(&wallet)
+            } else {
+                if matches!(case, "mixed_recipients" | "send_and_shield") {
+                    first = wallet.shield().unwrap();
+                    if case == "mixed_recipients" {
+                        first.outputs[0].to = Receiver::Ironwood;
+                    }
+                }
+                first.inputs[0].source = 1;
+                wallet.build(&first).unwrap()
+            };
+            coin_request(network, vec![first_pczt, second.pczt])
+        }
         "linked_tex" => {
             let pair = wallet.linked_tex(false).unwrap();
             coin_request(network, vec![pair.parent.pczt, pair.child.pczt])
@@ -344,15 +377,7 @@ pub(super) fn build_coin_case(case: &str, network: NetworkId) -> SigningRoundReq
                 "send" => paying(&|_| {}),
                 // Ordinary coins paying another wallet's Quantum-Safe key: a
                 // payment, reviewed as a send.
-                "move_in_external" => {
-                    let other = PqWallet::public_on(network, "other").unwrap();
-                    let mut payment = wallet.move_in(2).unwrap();
-                    for output in &mut payment.outputs {
-                        output.to = Receiver::PqTransparent(other.commitment(0).unwrap());
-                        output.origin = None;
-                    }
-                    wallet.build(&payment).unwrap()
-                }
+                "move_in_external" => external_send(),
                 "move_in" => move_in(&wallet),
                 "move_out" => move_out(&wallet),
                 "shielding" => shielding(&wallet),
@@ -982,6 +1007,12 @@ fn coin_round_adapter_contract_matches_live_owner() {
     let mut cases = vec![];
     for (name, action) in [
         ("send", "send"),
+        ("batch_send", "send"),
+        ("send_and_shield", "send"),
+        ("move_out_send", "send"),
+        ("batch_shielding", "shielding"),
+        ("mixed", "send"),
+        ("mixed_recipients", "send"),
         ("move_in", "move_in"),
         ("move_in_external", "send"),
         ("linked_tex", "tex_payment"),
@@ -991,8 +1022,15 @@ fn coin_round_adapter_contract_matches_live_owner() {
         ("external_quantum_safe", "send"),
         ("own_quantum_safe", "send"),
     ] {
-        let request = if matches!(name, "shielding" | "external_ironwood") {
-            // Retain only the two randomized Ironwood requests.
+        let request = if matches!(
+            name,
+            "shielding"
+                | "batch_shielding"
+                | "external_ironwood"
+                | "mixed_recipients"
+                | "send_and_shield"
+        ) {
+            // Retain only randomized Ironwood requests.
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs")
                 .join(format!("{name}.cbor"));
@@ -1021,11 +1059,58 @@ fn coin_round_adapter_contract_matches_live_owner() {
             review["content"]["presentation"]["action"], action,
             "{name}"
         );
+        let funding = match name {
+            "mixed" | "move_out_send" => "mixed",
+            "move_in" | "move_in_external" => "transparent",
+            _ => "quantum_safe",
+        };
+        assert_eq!(
+            review["content"]["presentation"]["coin_funding"], funding,
+            "{name}"
+        );
+        if matches!(name, "move_out_send" | "mixed" | "linked_tex") {
+            let members = review["content"]["members"].as_array().unwrap();
+            assert_eq!(members[0]["coin_funding"], "quantum_safe", "{name}");
+            assert_eq!(members[1]["coin_funding"], "transparent", "{name}");
+        }
+        let counts = match name {
+            "move_out_send" => Some((1, 1)),
+            "batch_send" => Some((4, 4)),
+            "send_and_shield" => Some((2, 2)),
+            "mixed" => Some((3, 3)),
+            "mixed_recipients" => Some((3, 2)),
+            _ => None,
+        };
+        let shown = &review["content"]["presentation"];
+        if let Some((total, public)) = counts {
+            assert_eq!(shown["recipient_count"], total, "{name}");
+            assert_eq!(shown["public_recipient_count"], public, "{name}");
+        } else {
+            assert!(shown.get("public_recipient_count").is_none(), "{name}");
+        }
+        let warning = match name {
+            "batch_send" | "mixed" | "move_out_send" => "batch_payment",
+            "mixed_recipients" | "send_and_shield" => "batch_payment_cross_pool",
+            "external_ironwood" => "shielded_recipient",
+            "batch_shielding" => "shielding",
+            _ if action == "send" => "payment",
+            _ => action,
+        };
+        assert_eq!(
+            review["content"]["presentation"]["coin_warning"], warning,
+            "{name}"
+        );
         cases
             .push(serde_json::json!({"id":name, "presentation":review["content"]["presentation"]}));
         if matches!(
             name,
             "send"
+                | "batch_send"
+                | "send_and_shield"
+                | "move_out_send"
+                | "batch_shielding"
+                | "mixed"
+                | "mixed_recipients"
                 | "linked_tex"
                 | "shielding"
                 | "move_in"
@@ -1127,6 +1212,40 @@ fn coin_round_refuses_foreign_input_on_finish() {
 }
 
 #[test]
+fn coin_round_readback_rejects_an_omitted_pool_disclosure() {
+    let _guard = crate::lock_process_owner_for_test();
+    let network = NetworkId::Testnet;
+    let _selection = select(network);
+    let policy = SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
+    let request = build_coin_case("send_and_shield", network);
+    crate::spend_api::mutate_next_round_projection(Box::new(|actual| {
+        let warning = &mut actual["content"]["presentation"]["coin_warning"];
+        assert_eq!(warning, "batch_payment_cross_pool");
+        *warning = serde_json::json!("batch_payment");
+    }));
+    assert!(matches!(
+        prepare_request(request, policy, limits()),
+        Err(VaultNativeStatus::BindingMismatch)
+    ));
+}
+
+#[test]
+fn coin_round_readback_rejects_a_reduced_public_count() {
+    let _guard = crate::lock_process_owner_for_test();
+    let network = NetworkId::Testnet;
+    let _selection = select(network);
+    let policy = SpendPolicy::provisional_exact(network, vault_core::SupportedConsensusBranch::Nu8);
+    let request = build_coin_case("batch_send", network);
+    crate::spend_api::mutate_next_round_projection(Box::new(|actual| {
+        actual["content"]["presentation"]["public_recipient_count"] = serde_json::json!(1);
+    }));
+    assert!(matches!(
+        prepare_request(request, policy, limits()),
+        Err(VaultNativeStatus::BindingMismatch)
+    ));
+}
+
+#[test]
 fn coin_round_readback_rejects_substitution() {
     let _guard = crate::lock_process_owner_for_test();
     let network = NetworkId::Testnet;
@@ -1176,6 +1295,20 @@ fn coin_round_readback_rejects_substitution() {
     }
     for (field, replacement) in [
         ("/content/presentation/action", serde_json::json!("move_in")),
+        (
+            "/content/presentation/coin_funding",
+            serde_json::json!("mixed"),
+        ),
+        ("/content/presentation/coin_funding", Value::Null),
+        (
+            "/content/members/0/coin_funding",
+            serde_json::json!("transparent"),
+        ),
+        ("/content/members/0/coin_funding", Value::Null),
+        (
+            "/content/presentation/coin_warning",
+            serde_json::json!("move"),
+        ),
         ("/content/presentation/headline_zat", serde_json::json!(1)),
         (
             "/content/presentation/recipient_count",
