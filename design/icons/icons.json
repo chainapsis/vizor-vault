@@ -1,11 +1,5 @@
 {
-  "arrow_down": [
-    "flutter"
-  ],
   "arrow_outward": [
-    "flutter"
-  ],
-  "arrow_right": [
     "flutter"
   ],
   "back": [
@@ -35,9 +29,6 @@
   "document": [
     "flutter"
   ],
-  "eye": [
-    "flutter"
-  ],
   "flashlight": [
     "flutter"
   ],
@@ -47,16 +38,7 @@
   "globe": [
     "flutter"
   ],
-  "hourglass": [
-    "flutter"
-  ],
   "info": [
-    "flutter"
-  ],
-  "key": [
-    "flutter"
-  ],
-  "list": [
     "flutter"
   ],
   "lock": [
@@ -102,9 +84,6 @@
     "flutter"
   ],
   "timer_off": [
-    "flutter"
-  ],
-  "vote": [
     "flutter"
   ],
   "wallet": [

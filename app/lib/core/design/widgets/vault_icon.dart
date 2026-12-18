@@ -41,12 +41,6 @@ class VaultIcon extends StatelessWidget {
     final ink = color ?? theme.color ?? Colors.black;
     final opacity = theme.opacity ?? 1;
     final resolvedColor = ink.withValues(alpha: ink.a * opacity);
-    final mirror =
-        Directionality.of(context) == TextDirection.rtl &&
-        switch (glyph) {
-          VaultGlyph.back || VaultGlyph.arrowRight || VaultGlyph.list => true,
-          _ => false,
-        };
     final symbol = _headerBack ? VaultIcons.back : _symbol(glyph);
     return Semantics(
       label: semanticLabel,
@@ -69,7 +63,7 @@ class VaultIcon extends StatelessWidget {
                   )
                 : CustomPaint(
                     size: Size.square(dimension),
-                    painter: _VaultIconPainter(glyph, resolvedColor, mirror),
+                    painter: _VaultIconPainter(glyph, resolvedColor),
                   ),
           ),
         ),
@@ -80,50 +74,39 @@ class VaultIcon extends StatelessWidget {
 
 // Keep product-specific artwork and unmatched glyphs on their existing paths.
 IconData? _symbol(VaultGlyph glyph) => switch (glyph) {
-  VaultGlyph.arrowRight => VaultIcons.arrowForward,
   VaultGlyph.back => VaultIcons.backAndroid,
   VaultGlyph.blocked => VaultIcons.forbid,
   VaultGlyph.check => VaultIcons.check,
   VaultGlyph.close => VaultIcons.close,
-  VaultGlyph.eye => VaultIcons.eye,
   VaultGlyph.flask => VaultIcons.experimental,
   VaultGlyph.globe => VaultIcons.network,
   VaultGlyph.info => VaultIcons.info,
-  VaultGlyph.key => VaultIcons.key,
   VaultGlyph.lock => VaultIcons.lock,
   VaultGlyph.qr => VaultIcons.qrCode,
   VaultGlyph.qrScan => VaultIcons.scan,
   VaultGlyph.retry => VaultIcons.rotate,
   VaultGlyph.chevronRight ||
   VaultGlyph.chevronForward => VaultIcons.chevronRight,
-  VaultGlyph.vote => VaultIcons.vote,
   VaultGlyph.wallet => VaultIcons.wallet,
   VaultGlyph.warning => VaultIcons.warnFill,
   _ => null,
 };
 
 class _VaultIconPainter extends CustomPainter {
-  const _VaultIconPainter(this.glyph, this.color, this.mirror);
+  const _VaultIconPainter(this.glyph, this.color);
 
   final VaultGlyph glyph;
   final Color color;
-  final bool mirror;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.scale(size.width / 24, size.height / 24);
-    if (mirror) {
-      canvas.translate(24, 0);
-      canvas.scale(-1, 1);
-    }
     canvas.drawPath(vaultIconPath(glyph), Paint()..color = color);
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(_VaultIconPainter oldDelegate) =>
-      glyph != oldDelegate.glyph ||
-      color != oldDelegate.color ||
-      mirror != oldDelegate.mirror;
+      glyph != oldDelegate.glyph || color != oldDelegate.color;
 }
