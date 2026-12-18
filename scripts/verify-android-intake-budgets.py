@@ -20,8 +20,8 @@ run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
 INTAKE_REQUEST_SHA256 = "5a341a0ef36812d2a0d330bf28b2560de067fbfed34fdc2aee956d82d903f0ee"
-INTAKE_REVIEW_SHA256 = "091b635e6477ad1c7e194787e5aff869a7a97a1914d963cd349508f3224b19bc"
-MANIFEST_SHA256 = "6c9770da964f4883c366f5f245b8ff8ee8c932a6f13754b8531bdc309e20e798"
+INTAKE_REVIEW_SHA256 = "4dc5af47074c40de2382a38bcd794d1505b7d5bbb219a114dd1d9494084e91fa"
+MANIFEST_SHA256 = "66c14b6aab640e09048582ef9761f4f13453e0bf66726ac8a4b2fd36ed470864"
 FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit"]
 FIXTURE_MANIFEST = None
 
