@@ -919,8 +919,9 @@ effects: retire registered work, end the flows of that screen, stop the protecte
 operation and release the camera. Inactivity also resets a session that nothing
 owns; background admits no reset, so it waits for the return or a Lock. Native
 covers the screen and records the OS fact first, then runs them. Registered work
-that stays live keeps its operation, and an OS permission prompt keeps its own
-request. Background also closes the extra-word vault by itself, even during
+that stays live keeps its operation, and Rust keeps an OS permission prompt's
+own request until its OS callback ends. Background also closes the extra-word
+vault by itself, even during
 grace, and asks native to hold the process while a Lock, that close or a native
 cleanup is owed. A kept signing display and the grace period owe nothing. A
 foreground return resets a session that nothing owns on both platforms.

@@ -44,6 +44,12 @@ internal object LifecycleEvent {
     const val WORK_DONE = 38
     const val HIDDEN = 39
     const val EFFECTS_DONE = 40
+    const val PERMISSION_REQUEST = 41
+    const val PERMISSION_ARMED = 42
+    const val PERMISSION_GRANTED = 43
+    const val PERMISSION_DENIED = 44
+    const val PERMISSION_FAILED = 45
+    const val USER_LEAVE = 46
 }
 
 internal object LifecycleEffect {
@@ -69,6 +75,7 @@ internal object LifecycleEffect {
     const val FLOW_COVER = 524288
     const val FLOW_RETIRE = 1048576
     const val FLOW_CHANGED = 2097152
+    const val PERMISSION_CHANGED = 4194304
 }
 
 internal object FlowPhase {
@@ -95,6 +102,9 @@ internal object LifecycleReply {
     const val ROUND_HIDDEN = 11
     const val ROUND_REVIEW = 12
     const val ROUND_RESPONSE = 13
+    const val PERMISSION_GRANTED = 14
+    const val PERMISSION_DENIED = 15
+    const val PERMISSION_UNAVAILABLE = 16
 }
 
 internal object RoundPhase {
@@ -112,6 +122,22 @@ internal object RoundPhase {
 internal object LifecycleFlag {
     const val ADMITTED = 1
     const val DRAIN = 2
+    const val USER_LEAVE_CONSUMED = 4
+}
+
+internal object CameraOsStatus {
+    const val NOT_DETERMINED = 1
+    const val DENIED = 2
+    const val RESTRICTED = 3
+    const val AUTHORIZED = 4
+}
+
+internal object PermissionPhase {
+    const val NONE = 0
+    const val ARM = 1
+    const val PROMPT = 2
+    const val COMPLETE = 3
+    const val REVOKED = 4
 }
 
 internal object PrivacyCommand {
@@ -173,7 +199,6 @@ internal object AdmissionFact {
     const val UNCOVERED = 512
     const val DEVICE_SAFE = 1024
     const val STALE = 2048
-    const val PERMISSION_PROMPT = 4096
     const val CAMERA_RETAINED = 8192
 }
 

@@ -268,25 +268,6 @@ class MainActivityLaunchTest {
         assertTrue(ReflectionHelpers.getField<Boolean>(activity, "phraseFault"))
     }
 
-    @Test fun expectedPermissionHintStillRetiresItsExactCustodyTicketOnBackground() {
-        val storage = AndroidVaultStorageGate()
-        val permission = AndroidCameraPermissionGate(storage)
-        val ticket = permission.reserve {}
-        assertTrue(permission.arm(ticket.requestCode))
-        assertTrue(permission.markLaunched(ticket.requestCode))
-        assertTrue(permission.consumeExpectedUserLeaveHint())
-
-        permission.background()
-        try {
-            storage.reserveRemoval()
-            fail("The OS permission callback still owns its exact custody ticket")
-        } catch (failure: VaultFailure) {
-            assertEquals(VaultFailureCode.BUSY, failure.code)
-        }
-        assertTrue(permission.complete(ticket.requestCode, false))
-        storage.reserveRemoval().close()
-    }
-
     @Test fun anotherNativeOperationDropsThePendingSetupNotice() {
         val activity = launchController().get()
         TestActivityPrivateWork(activity)

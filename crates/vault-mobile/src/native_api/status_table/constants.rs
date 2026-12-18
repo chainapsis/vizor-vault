@@ -9,8 +9,8 @@ use crate::storage::{
     VAULT_STORAGE_AREA_SECURITY_LOG, VAULT_STORAGE_AREA_VAULT,
 };
 use crate::viewing_api::{
-    address_flow::*, admission::*, lifecycle::*, presentation::*, privacy, private_work::*,
-    session::*,
+    address_flow::*, admission::*, camera_permission::*, lifecycle::*, presentation::*, privacy,
+    private_work::*, session::*,
 };
 use vault_store::multi_wallet::{
     ACTIVITY_MAX_DAY, COUNTER_BYTES, DOCUMENT_BYTES, PASSWORD_MAX_BYTES, PASSWORD_MIN_BYTES,
@@ -86,7 +86,9 @@ fn groups() -> Vec<Group> {
             LIFECYCLE_ROUND_SETTLED LIFECYCLE_SCAN_START
             LIFECYCLE_CAMERA_CLOSED LIFECYCLE_ADDRESS_VERIFY LIFECYCLE_SCAN_CANCEL
             LIFECYCLE_FLOW_END LIFECYCLE_WORK_FAILED LIFECYCLE_WORK_DONE LIFECYCLE_HIDDEN
-            LIFECYCLE_EFFECTS_DONE),
+            LIFECYCLE_EFFECTS_DONE LIFECYCLE_PERMISSION_REQUEST LIFECYCLE_PERMISSION_ARMED
+            LIFECYCLE_PERMISSION_GRANTED LIFECYCLE_PERMISSION_DENIED
+            LIFECYCLE_PERMISSION_FAILED LIFECYCLE_USER_LEAVE),
         group!("LifecycleEffect", "LIFECYCLE_EFFECT_",
             LIFECYCLE_EFFECT_COVER LIFECYCLE_EFFECT_RETIRE LIFECYCLE_EFFECT_END_OWNERS
             LIFECYCLE_EFFECT_STOP LIFECYCLE_EFFECT_RELEASE_CAMERA LIFECYCLE_EFFECT_IDLE_RESET
@@ -96,7 +98,8 @@ fn groups() -> Vec<Group> {
             LIFECYCLE_EFFECT_CANCEL_APPROVAL LIFECYCLE_EFFECT_CLEANUP_DELAYED
             LIFECYCLE_EFFECT_CAMERA_REGISTER
             LIFECYCLE_EFFECT_CAMERA_CLOSE LIFECYCLE_EFFECT_ADDRESS_VERIFY
-            LIFECYCLE_EFFECT_FLOW_COVER LIFECYCLE_EFFECT_FLOW_RETIRE LIFECYCLE_EFFECT_FLOW_CHANGED),
+            LIFECYCLE_EFFECT_FLOW_COVER LIFECYCLE_EFFECT_FLOW_RETIRE LIFECYCLE_EFFECT_FLOW_CHANGED
+            LIFECYCLE_EFFECT_PERMISSION_CHANGED),
         group!("FlowPhase", "FLOW_",
             FLOW_SCANNING FLOW_STOPPING FLOW_CANDIDATE FLOW_PRESENTING FLOW_CLOSING
             FLOW_DRAINED FLOW_CLOSED),
@@ -106,13 +109,21 @@ fn groups() -> Vec<Group> {
             LIFECYCLE_REPLY_SETTLED LIFECYCLE_REPLY_ROUND_CLOSED
             LIFECYCLE_REPLY_ROUND_RETAINED LIFECYCLE_REPLY_ROUND_ABSENT
             LIFECYCLE_REPLY_ROUND_HIDDEN LIFECYCLE_REPLY_ROUND_REVIEW
-            LIFECYCLE_REPLY_ROUND_RESPONSE),
+            LIFECYCLE_REPLY_ROUND_RESPONSE LIFECYCLE_REPLY_PERMISSION_GRANTED
+            LIFECYCLE_REPLY_PERMISSION_DENIED LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE),
         group!("RoundPhase", "ROUND_PHASE_",
             ROUND_PHASE_NONE ROUND_PHASE_SCANNING ROUND_PHASE_STOPPING ROUND_PHASE_STOPPED
             ROUND_PHASE_PREPARING ROUND_PHASE_REVIEW ROUND_PHASE_APPROVAL ROUND_PHASE_RESPONSE
             ROUND_PHASE_CLOSING),
         group!("LifecycleFlag", "LIFECYCLE_FLAG_",
-            LIFECYCLE_FLAG_ADMITTED LIFECYCLE_FLAG_DRAIN),
+            LIFECYCLE_FLAG_ADMITTED LIFECYCLE_FLAG_DRAIN LIFECYCLE_FLAG_USER_LEAVE_CONSUMED),
+        group!("CameraOsStatus", "CAMERA_OS_",
+            VAULT_CAMERA_OS_NOT_DETERMINED VAULT_CAMERA_OS_DENIED
+            VAULT_CAMERA_OS_RESTRICTED VAULT_CAMERA_OS_AUTHORIZED),
+        group!("PermissionPhase", "PERMISSION_PHASE_",
+            VAULT_PERMISSION_PHASE_NONE VAULT_PERMISSION_PHASE_ARM
+            VAULT_PERMISSION_PHASE_PROMPT VAULT_PERMISSION_PHASE_COMPLETE
+            VAULT_PERMISSION_PHASE_REVOKED),
         privacy,
         group!("AdmitPurpose", "ADMIT_",
             VAULT_ADMIT_START VAULT_ADMIT_READ VAULT_ADMIT_CLOSE VAULT_ADMIT_RESUME
@@ -122,7 +133,7 @@ fn groups() -> Vec<Group> {
             VAULT_FACT_OPERATION VAULT_FACT_CAMERA_OWNER VAULT_FACT_PRESENTATION
             VAULT_FACT_ROOT_REGISTERED VAULT_FACT_EXCLUSIVE VAULT_FACT_UNREGISTERED
             VAULT_FACT_UNCOVERED VAULT_FACT_DEVICE_SAFE VAULT_FACT_STALE
-            VAULT_FACT_PERMISSION_PROMPT VAULT_FACT_CAMERA_RETAINED),
+            VAULT_FACT_CAMERA_RETAINED),
         group!("AdmissionCode", "ADMISSION_",
             VAULT_ADMISSION_OK VAULT_ADMISSION_STORAGE VAULT_ADMISSION_INACTIVE
             VAULT_ADMISSION_BUSY),
@@ -209,4 +220,21 @@ pub(super) fn c() -> String {
         }
     }
     out + END
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn lifecycle_effect_bits_are_distinct_powers_of_two() {
+        let effects = super::groups()
+            .into_iter()
+            .find(|group| group.kotlin == "LifecycleEffect")
+            .expect("lifecycle effect group");
+        let mut seen = 0_u64;
+        for (name, value) in effects.rows {
+            assert!(value.is_power_of_two(), "{name} is not one bit");
+            assert_eq!(seen & value, 0, "{name} overlaps an earlier effect");
+            seen |= value;
+        }
+    }
 }

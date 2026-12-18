@@ -16,11 +16,17 @@ transport. Apply the [evidence policy](SECURITY.md#threat-model-and-evidence).
 - The bounded JSON bridge accepts only `reset`; it cannot replace a live round
   owner or invalidate selected viewing identity. Use closed native APIs for
   round/address/unified admission and exact cancellation.
-- Permission precedes scan admission. Keep keyless exclusion through the OS
-  permission callback and active-app return; actual background cancels the
-  intent and never automatically restarts capture. On iOS, first-use permission
-  requires both callback and observed inactive-to-active return, in either order;
-  already-authorized access completes immediately.
+- Permission precedes scan admission. Rust's camera permission owner decides
+  every answer and orders the OS prompt, result and active-app return (with
+  Android's Dart arm handshake); native reads the authorization status, runs
+  the OS request and reports callbacks and lifecycle facts. Keep keyless
+  exclusion through the OS permission callback and active-app return; actual
+  background cancels the intent, answers `camera_inactive` on both platforms,
+  and never automatically restarts capture. On iOS a first-use prompt requires
+  both callback and observed inactive-to-active return, in either order, and
+  the alert's own short inactive/active pair does not end the waiting scan;
+  Android defers a callback only while the prompt paused the Activity.
+  Already-authorized access completes immediately.
 
 ## Native scan presentation handoff
 

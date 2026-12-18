@@ -73,6 +73,7 @@ internal object NativeBridge {
     external fun revealVaultPhrase(handle: ByteArray, authenticated: ByteArray): ByteArray
     external fun flowFragment(ticket: Long, fragment: ByteArray): ByteArray?
     external fun flowSnapshot(ticket: Long): Long
+    external fun permissionSnapshot(ticket: Long): ByteArray?
     external fun classifyAddressCandidate(address: ByteArray): ByteArray
     external fun addressVerify(ticket: Long): ByteArray?
     external fun cancelNativeHandle(handle: ByteArray): Int
