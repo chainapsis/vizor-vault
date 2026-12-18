@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
@@ -22,6 +24,27 @@ class WalletEntryPublicScreen extends StatelessWidget {
     this.retryFailed = false,
     this.onRetry,
   });
+
+  static const _mark = AssetImage('assets/marks/vault-lock.webp');
+
+  /// Decodes the waiting mark for its first paint. An image that cannot load
+  /// must not hold the cover, so a failure or a long wait completes as well.
+  static Future<void> prepareMark() {
+    final ready = Completer<void>();
+    final stream = _mark.resolve(ImageConfiguration.empty);
+    late final ImageStreamListener listener;
+    void finish() {
+      if (!ready.isCompleted) ready.complete();
+      stream.removeListener(listener);
+    }
+
+    listener = ImageStreamListener((image, _) {
+      image.dispose();
+      finish();
+    }, onError: (_, _) => finish());
+    stream.addListener(listener);
+    return ready.future.timeout(const Duration(seconds: 1), onTimeout: () {});
+  }
 
   final WalletEntryPublicState state;
   final bool retrying;
@@ -113,8 +136,8 @@ class WalletEntryPublicScreen extends StatelessWidget {
           child: ExcludeSemantics(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(20),
-              child: Image.asset(
-                'assets/marks/vault-lock.webp',
+              child: const Image(
+                image: _mark,
                 width: tileSize,
                 height: tileSize,
               ),
