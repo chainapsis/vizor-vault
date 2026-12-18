@@ -351,6 +351,9 @@ extension IOSUnifiedScanCoordinator {
       } else { discardRoundScan(result); finishAdopt(current, .cancelled) }
       return
     }
+    guard snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING else {
+      discardRoundScan(result); finishAdopt(current, .cancelled); return
+    }
     guard let selectedHandle = prepareRoundHandle(), let record = current.captureRecord,
           bindCapture(current, selection: .request, selectedHandle: selectedHandle, ready: ready) else {
       discardRoundScan(result)
