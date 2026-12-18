@@ -483,7 +483,7 @@ fn pq_content_keys(contract: &Value) -> std::collections::BTreeSet<&str> {
                 .collect::<std::collections::BTreeSet<_>>()
         });
     let keys = schemas.next().unwrap();
-    assert_eq!(keys.len(), 14);
+    assert_eq!(keys.len(), 15);
     for schema in schemas {
         assert_eq!(schema, keys, "PQ families disagree on content keys");
     }
