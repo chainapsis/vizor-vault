@@ -33,9 +33,12 @@ pub const LIFECYCLE_USER_LOCK: u32 = 8;
 /// Closes the extra-word vault for a user, who asks [`vault_admission`] first.
 /// `BACKGROUND` closes it by itself.
 pub const LIFECYCLE_CLOSE_HIDDEN: u32 = 9;
+/// A network switch ended. Its answer waits until no Lock or hidden close is
+/// still draining, so the caller's next request is not refused as busy.
+pub const LIFECYCLE_SETTLE: u32 = 10;
 /// The screen that private work was shown on is replaced, or, when `arg` is
 /// one, destroyed.
-pub const LIFECYCLE_DETACHED: u32 = 10;
+pub const LIFECYCLE_DETACHED: u32 = 11;
 
 /// Cover private content.
 pub const LIFECYCLE_EFFECT_COVER: u32 = 1;
@@ -72,6 +75,7 @@ pub const LIFECYCLE_REPLY_STORAGE: u32 = 3;
 pub const LIFECYCLE_REPLY_INTERRUPTED: u32 = 4;
 pub const LIFECYCLE_REPLY_CLOSED: u32 = 5;
 pub const LIFECYCLE_REPLY_NOT_OPEN: u32 = 6;
+pub const LIFECYCLE_REPLY_SETTLED: u32 = 7;
 
 /// Auto-lock admits protected work in this foreground.
 pub const LIFECYCLE_FLAG_ADMITTED: u32 = 1;
@@ -173,10 +177,15 @@ pub extern "C" fn vault_lifecycle_event(
         LIFECYCLE_DRAIN => drain(now_ms),
         LIFECYCLE_USER_LOCK => user_lock(now_ms, facts, arg != 0),
         LIFECYCLE_CLOSE_HIDDEN => close_hidden(now_ms),
+        LIFECYCLE_SETTLE => settled(now_ms),
+        // Native already covered the screen it is replacing.
         LIFECYCLE_DETACHED => VaultLifecycleResult::new(
-            LIFECYCLE_EFFECT_COVER
-                | LIFECYCLE_EFFECT_END_OWNERS
-                | if arg != 0 { LEAVE_EFFECTS } else { 0 },
+            LIFECYCLE_EFFECT_END_OWNERS
+                | if arg != 0 {
+                    LEAVE_EFFECTS & !LIFECYCLE_EFFECT_COVER
+                } else {
+                    0
+                },
             0,
         ),
         _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
@@ -203,6 +212,7 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     let owner = &mut *owner;
     owner.round.observe_clock(now_ms);
     let device_safe = facts & VAULT_FACT_DEVICE_SAFE != 0;
+    let was_foreground = owner.auto_lock.is_foreground();
     let decision = decide(owner, event, now_ms, device_safe);
     let control = &mut owner.session_control;
     let mut flags = 0;
@@ -227,12 +237,19 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     let mut result = VaultLifecycleResult::new(0, flags);
     if event == AutoLockEvent::Wake && arg != 0 {
         result.reply = control.reply(arg, owner.generation);
+        if result.reply != 0 {
+            control.answered(arg);
+        }
     }
     result.effects = effects(owner, event, facts, arg != 0, &decision);
     if matches!(event, AutoLockEvent::Active | AutoLockEvent::Wake)
         && crate::round_api::approval_expired(owner)
     {
         result.effects |= LIFECYCLE_EFFECT_EXPIRE_APPROVAL;
+    }
+    if event == AutoLockEvent::Inactive && !was_foreground {
+        // One inactive interval resets once, however often the OS reports it.
+        result.effects &= !LIFECYCLE_EFFECT_IDLE_RESET;
     }
     if decision.entered || event == AutoLockEvent::Wake || event == AutoLockEvent::Active {
         hold(owner, now_ms, facts, &mut result);
@@ -428,10 +445,32 @@ fn close_hidden(now_ms: u64) -> VaultLifecycleResult {
         }
     }
     if let Ok(mut owner) = healthy_lock() {
+        owner.session_control.close_granted(result.ticket);
         wait(&mut owner, now_ms, &mut result);
         if owner.session_control.reply(result.ticket, owner.generation) != 0 {
             // Nothing was open, so the next wake already has the answer.
             result.wake_ms = 1;
+        }
+    }
+    result
+}
+
+fn settled(now_ms: u64) -> VaultLifecycleResult {
+    let mut result = VaultLifecycleResult::new(0, 0);
+    let Ok(mut owner) = healthy_lock() else {
+        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+    };
+    match owner.session_control.await_settled() {
+        Ok(Some(ticket)) => {
+            result.ticket = ticket;
+            wait(&mut owner, now_ms, &mut result);
+            // Only an uncollected answer is left, and the next wake collects it.
+            result.wake_ms = result.wake_ms.max(1);
+        }
+        Ok(None) => result.reply = LIFECYCLE_REPLY_SETTLED,
+        Err(status) => {
+            result.status = status;
+            result.reply = LIFECYCLE_REPLY_STORAGE;
         }
     }
     result

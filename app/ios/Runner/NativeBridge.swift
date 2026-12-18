@@ -338,7 +338,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       nonmutating set { owner.multiWalletMutationEpoch = newValue }
     }
     var sessionLockPending: Bool { owner.sessionLockPending }
-    var sessionLockInFlight: Bool { owner.sessionLockInFlight }
     var backgroundRetirementTask: UIBackgroundTaskIdentifier {
       get { owner.backgroundRetirementTask }
       nonmutating set { owner.backgroundRetirementTask = newValue }
@@ -354,10 +353,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var recoveryAdmission: IOSRecoveryAdmission { owner.recoveryAdmission }
     var recoveryPresenter: IOSRecoveryOwner? { owner.recoveryPresenter }
     var setupFlow: IOSSetupFlowOwner? { owner.setupFlow }
-    var phraseAdmission: IOSRecoveryAdmission { owner.phraseAdmission }
     var phrasePresenter: IOSPhraseDisplayOwner? { owner.phrasePresenter }
     var wordDisplayBorrow: IOSWordDisplayBorrow? { owner.wordDisplayBorrow }
-    var passphraseAdmission: IOSRecoveryAdmission { owner.passphraseAdmission }
     var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
     var accountRevealObservation: (id: String, value: [String: Any], current: () -> Bool)? {
       get { owner.accountRevealObservation }
@@ -562,8 +559,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       phraseAdmission.isBusy || passphraseAdmission.isBusy || hasAccountReveal
   }
   /// Rust's one admission decision; nil admits. Native adds only facts it alone can see.
-  func admissionFailure(_ purpose: UInt32) -> IOSVaultFailure? {
-    switch vault_admission(purpose, nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil)) {
+  func admissionFailure(_ purpose: UInt32, stale: Bool = false) -> IOSVaultFailure? {
+    switch vault_admission(purpose, nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil) | (stale ? VAULT_FACT_STALE : 0)) {
     case VAULT_ADMISSION_OK: return nil
     case VAULT_ADMISSION_INACTIVE: return .inactive
     case VAULT_ADMISSION_BUSY: return .busy
@@ -589,11 +586,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       (VAULT_FACT_EXCLUSIVE, storageGate.removalPending || storageGate.hasObservations || cameraPermission.isPending),
       (VAULT_FACT_UNREGISTERED, credentialOperations.hasPrivateWork && !privateWorkEffects.hasWork),
       (VAULT_FACT_UNCOVERED, lifecycleGate.foregroundActive && !privacyCover.requiresCover),
+      (VAULT_FACT_PERMISSION_PROMPT, cameraPermission.isPending),
     ])
   }
   /// Replies with Rust's refusal and returns true, or leaves the reply to the admitted caller.
-  func refuses(_ purpose: UInt32, _ result: FlutterResult, _ message: String) -> Bool {
-    guard let failure = admissionFailure(purpose) else { return false }
+  func refuses(_ purpose: UInt32, _ result: FlutterResult, _ message: String, stale: Bool = false) -> Bool {
+    guard let failure = admissionFailure(purpose, stale: stale) else { return false }
     // Rust's storage reason keeps its own message; it is never reported as a busy owner.
     result(Self.flutterError(failure: failure, message: failure == .storage ? "Custody cleanup was not confirmed." : message))
     return true
@@ -960,13 +958,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if let display = accountDisplayId {
       cancelDisplayedAccount(PurposeCall(), id: display)
     }
-    credentialOperations.revoke(reason: "detached")
-    retireWalletCredentialWork(SessionCall())
-    if setupFlow?.isTerminal == false { setupFlow?.interrupt(.recoveryInterrupted) }
-    wordDisplayBorrow?.end("interrupted")
+    lifecycle.send(VAULT_LIFECYCLE_DETACHED)
     wordDisplayEngine = nil
     phraseAuthorizationReady = nil
-    phrasePresenter?.interrupt()
     privacyCover.detach()
     if let previous = recoveryPresentationSource(), previous !== successor, let view = previous.viewIfLoaded {
       view.endEditing(true); view.isHidden = true

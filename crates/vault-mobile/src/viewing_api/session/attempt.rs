@@ -47,6 +47,11 @@ pub(in crate::viewing_api) struct LockPolicy {
     foreground_retry: bool,
     /// The worker owes one `DRAIN`.
     drain_queued: bool,
+    /// The last ticket that waits for every drain instead of one answer.
+    settling: Option<u64>,
+    /// A hidden close whose answer native has not collected. Native is busy
+    /// until then, even when nothing was open and the close ended at once.
+    owed_close: Option<u64>,
     /// When to give up the running process hold.
     hold: Option<u64>,
 }
@@ -131,6 +136,33 @@ impl SessionControl {
                 .is_some_and(|attempt| attempt.drained.is_none())
     }
 
+    pub(in crate::viewing_api) fn close_granted(&mut self, ticket: u64) {
+        self.policy.owed_close = Some(ticket);
+    }
+
+    /// Native has the answer for `ticket`.
+    pub(in crate::viewing_api) fn answered(&mut self, ticket: u64) {
+        self.policy.owed_close.take_if(|owed| *owed == ticket);
+    }
+
+    fn unsettled(&self) -> bool {
+        self.drain_needed() || self.policy.owed_close.is_some()
+    }
+
+    /// A ticket for the end of every running drain, or `None` with none left.
+    /// It never waits for a Lock's answer, because that answer may itself wait
+    /// for the caller's cleanup.
+    pub(in crate::viewing_api) fn await_settled(
+        &mut self,
+    ) -> Result<Option<u64>, VaultNativeStatus> {
+        if !self.unsettled() {
+            return Ok(None);
+        }
+        let id = self.next_id()?;
+        self.policy.settling = Some(id);
+        Ok(Some(id))
+    }
+
     /// When to look again, or `None` with nothing to wait for. While the
     /// worker owes a step only the deadline can need an earlier answer.
     pub(in crate::viewing_api) fn next_wake(&self, now: u64) -> Option<u64> {
@@ -154,6 +186,13 @@ impl SessionControl {
     pub(in crate::viewing_api) fn reply(&self, ticket: u64, generation: u64) -> u32 {
         if let Some(attempt) = self.policy.attempt.as_ref().filter(|a| a.id == ticket) {
             return attempt.reply.unwrap_or(0);
+        }
+        if self.policy.settling == Some(ticket) {
+            return if self.unsettled() {
+                0
+            } else {
+                LIFECYCLE_REPLY_SETTLED
+            };
         }
         if self.owns_close(ticket) {
             return 0;

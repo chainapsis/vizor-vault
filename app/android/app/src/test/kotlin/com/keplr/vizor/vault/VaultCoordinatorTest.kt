@@ -876,7 +876,7 @@ class VaultCoordinatorTest {
 
     @Test fun inactiveRestoreCancelsViewingInstallWhenReservationThrows() {
         val f = fixture()
-        f.coordinator.pause()
+        f.coordinator.stop()
 
         assertFalse(f.coordinator.completeRestoredDraft(
             AndroidVaultProfile.STRONGBOX, byteArrayOf(49, 50, 51, 52, 53, 54),
@@ -891,7 +891,7 @@ class VaultCoordinatorTest {
 
     @Test fun unconfirmedViewingInstallCancellationErasesTokenAndReportsStorage() {
         val f = fixture()
-        f.coordinator.pause()
+        f.coordinator.stop()
         f.native.viewingCancelStatus = 9
 
         f.create()
@@ -1004,23 +1004,20 @@ class VaultCoordinatorTest {
 
 
 
-    @Test fun pauseRetainsHiddenIdentityAndStopStillClosesIt() {
+    /** Rust closes an extra-word vault in the background event itself. */
+    @Test fun stoppingProtectedWorkNeverClosesTheSelectedIdentity() {
         val f = fixture()
         f.sessions.passphraseKind = 2
-        f.sessions.closeReply = LifecycleReply.CLOSED
-        repeat(2) { f.coordinator.pause(); f.scheduler.drain(); f.coordinator.resume() }
+        repeat(2) { f.coordinator.stop(); f.scheduler.drain(); f.coordinator.resume() }
         assertEquals(AndroidPassphraseContextKind.PASSPHRASE, f.coordinator.passphraseContextKind())
         assertEquals(0, f.sessions.closeRequests)
         assertFalse(f.coordinator.hasCleanupFault)
-        f.coordinator.stop(); f.scheduler.drain()
-        assertEquals(1, f.sessions.closeRequests)
-        assertFalse(f.coordinator.hasCleanupFault)
     }
 
-    @Test fun pauseCancelsPendingExtraWordWorkWithoutClosingSelectedIdentity() {
+    @Test fun stopCancelsPendingExtraWordWorkWithoutClosingSelectedIdentity() {
         val f = fixture(); f.existingVault()
         f.coordinator.beginPassphrase("ab".repeat(32)) {}
-        f.coordinator.pause(); f.scheduler.drain(); f.coordinator.resume()
+        f.coordinator.stop(); f.scheduler.drain(); f.coordinator.resume()
         assertEquals(1, f.sessions.passphraseCancels)
         assertEquals(0, f.sessions.closeRequests)
         assertFalse(f.coordinator.isBusy)
@@ -1034,6 +1031,7 @@ class VaultCoordinatorTest {
         f.sessions.deliverClose = { held += it }
         f.sessions.closeReply = LifecycleReply.CLOSED
         f.coordinator.beginPassphrase(id) {}
+        f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) {}
         f.coordinator.stop()
         var acknowledged = false
         f.coordinator.cancelPassphrase(id) { assertTrue(it.isSuccess); acknowledged = true }
@@ -1071,7 +1069,7 @@ class VaultCoordinatorTest {
         val f = fixture(); f.existingVault()
         f.sessions.passphraseCancelStatus = 2
         f.coordinator.beginPassphrase("ab".repeat(32)) {}
-        f.coordinator.pause()
+        f.coordinator.stop()
         var result: Result<Unit>? = null
         f.coordinator.cancel { result = it }
         f.scheduler.drain()
@@ -1099,22 +1097,6 @@ class VaultCoordinatorTest {
         assertThrows(IllegalArgumentException::class.java) {
             WalletContext.consume(ByteBuffer.allocate(16).putInt(5).putInt(1).putLong(0).array())
         }
-    }
-
-    @Test fun backgroundRetiresPassphraseWithoutDependingOnPublicStatusDelivery() {
-        val f = fixture()
-        f.sessions.passphraseStatusThrows = true
-        f.sessions.closeReply = LifecycleReply.CLOSED
-        f.native.viewingReady = true
-
-        f.coordinator.stop()
-        assertTrue(f.coordinator.isBusy)
-        f.scheduler.drain()
-
-        assertEquals(0, f.sessions.passphraseStatusQueries)
-        assertEquals(1, f.sessions.closeRequests)
-        assertFalse(f.coordinator.hasCleanupFault)
-        assertFalse(f.coordinator.isBusy)
     }
 
     @Test fun accountChannelSerializesIndependentPairingDisplayAfterNativeRetirement() {
@@ -2620,7 +2602,7 @@ class VaultCoordinatorTest {
         val displayed = f.results.single().getOrThrow()!!
         assertTrue(displayed.any { it != 0.toByte() })
         assertTrue(f.coordinator.isBusy)
-        f.coordinator.pause()
+        f.coordinator.stop()
         assertTrue(displayed.all { it == 0.toByte() })
         f.scheduler.drain()
         assertFalse(f.coordinator.isBusy)
@@ -2663,7 +2645,7 @@ class VaultCoordinatorTest {
             f.success()
             assertTrue(f.results.isEmpty())
             val retry = f.creationRetries.single().second
-            if (expired) f.scheduler.clock += 300_000 else f.coordinator.pause()
+            if (expired) f.scheduler.clock += 300_000 else f.coordinator.stop()
             assertFalse(retry())
             f.scheduler.drain()
             assertTrue(f.results.single().isFailure)
@@ -2753,7 +2735,7 @@ class VaultCoordinatorTest {
             assertArrayEquals(ByteArray(6), checkNotNull(borrowedDigits))
             assertNull(terminal)
 
-            if (background) f.coordinator.pause() else cancel()
+            if (background) f.coordinator.stop() else cancel()
             f.scheduler.drain()
 
             assertArrayEquals(ByteArray(32) { 9 }, f.releasedSetupGrants.single())
@@ -2873,7 +2855,7 @@ class VaultCoordinatorTest {
 
     @Test fun synchronousRecoveryRefusalNeverRecordsAcceptedSaveWork() {
         val f = fixture()
-        f.coordinator.pause()
+        f.coordinator.stop()
         val submission = submission(f)
         var terminal: Result<Unit>? = null
         submission.submit(byteArrayOf(49,50,51,52,53,54)) {
@@ -2949,7 +2931,7 @@ class VaultCoordinatorTest {
         f.scheduler.workerOne()
         assertNotNull(f.keys.current)
         f.keys.cleanupNoop = true
-        f.coordinator.pause()
+        f.coordinator.stop()
         submission.cancel { terminal.add(it) }
         assertTrue(terminal.isEmpty())
         assertTrue(f.coordinator.isBusy)

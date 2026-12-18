@@ -247,6 +247,55 @@ fn lock_review_deadline_expires_while_an_old_step_is_at_its_final_fence() {
     drain_lock(retry, DRAIN_BUDGET_MS * 10 + 2);
 }
 
+/// The OS reports on the main thread, so a slow worker step must not hold it.
+#[test]
+fn lifecycle_events_return_while_the_worker_step_is_held() {
+    let _global = crate::global_c_abi_test_guard();
+    crate::install_viewing_for_test(&payload());
+    let safe = crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+    vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 0, safe, 0);
+    let (state, wake) = FINAL_FENCE.get_or_init(Default::default);
+    *state.lock().unwrap() = Pause {
+        armed: true,
+        ..Pause::default()
+    };
+    let pending = || healthy_lock().unwrap().session_control.lock_pending();
+    let worker = std::thread::spawn(move || {
+        while pending() {
+            vault_lifecycle_event(LIFECYCLE_DRAIN, 1, 0, 0);
+        }
+    });
+    let observed = state.lock().unwrap();
+    let (observed, timed) = wake
+        .wait_timeout_while(observed, Duration::from_secs(3), |state| !state.reached)
+        .unwrap();
+    assert!(!timed.timed_out());
+    drop(observed);
+    let (sent, returned) = std::sync::mpsc::channel();
+    let main = std::thread::spawn(move || {
+        for event in [
+            LIFECYCLE_LOCK_NOW,
+            LIFECYCLE_INACTIVE,
+            LIFECYCLE_BACKGROUND,
+            LIFECYCLE_ACTIVE,
+            LIFECYCLE_ADMISSION,
+            LIFECYCLE_WAKE,
+        ] {
+            vault_lifecycle_event(event, 2, safe, 0);
+            sent.send(event).unwrap();
+        }
+    });
+    let during: Vec<_> = (0..6)
+        .map_while(|_| returned.recv_timeout(Duration::from_secs(3)).ok())
+        .collect();
+    state.lock().unwrap().released = true;
+    wake.notify_all();
+    main.join().unwrap();
+    worker.join().unwrap();
+    assert_eq!(during.len(), 6, "events that returned in time: {during:?}");
+    assert!(!pending());
+}
+
 #[test]
 fn lock_review_install_commit_cannot_publish_after_a_lock_fence() {
     let _global = crate::global_c_abi_test_guard();

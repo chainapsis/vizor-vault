@@ -137,8 +137,9 @@ Flutter cannot infer that authority
 from its stored delay, an elapsed timer or public locked-storage inventory.
 Stale callbacks cannot affect a successor. Deny admission before entering the
 existing idempotent lock/drain path at expiry. On iOS, actual background holds
-one OS background task until retirement cleanup and any immediate Lock drain
-settle or the OS expires it; it does not hold the process for a grace period.
+one OS background task while retirement cleanup, the extra-word close or a Lock
+is owed, for at most 30 seconds or until the OS expires it. Waiting for the
+grace deadline does not hold the process.
 
 Observed phone/device lock overrides grace immediately. Android observes the
 dynamically registered `ACTION_SCREEN_OFF` non-interactive signal and rechecks

@@ -3616,6 +3616,8 @@ final class MultiWalletTests: XCTestCase {
     }
     wait(for: [finished], timeout: 2)
     onMain {
+      // The user's own Lock below settles too. This hook counts only the first.
+      bridge.testMultiWalletBackgroundLockDidFinish = nil
       XCTAssertEqual(backgroundAttempts, 1,
         "A never-admitted user request cannot suppress the queued lifecycle executor")
       XCTAssertFalse(bridge.testMultiWalletBackgroundLockIsPending)
