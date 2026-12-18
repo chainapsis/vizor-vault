@@ -475,7 +475,10 @@ typedef struct VaultNativeFinishResult {
  * wallet files under the installed vault area. Reserve persists and reads back the counter
  * under GATE before returning a token. Commit writes the counter, rechecks its lock
  * and selection fences, writes the changed document, and keeps the durable receipt
- * for ACK. Cancel derives the unchanged-document proof from Rust's own writer view.
+ * for ACK. Commit and cancel extra is one explicit settlement byte: 0 unchanged,
+ * 1 committed-changed, 2 uncertain. A cancel of an unknown or retired handle is
+ * uncertain and never proves the document unchanged; a non-unchanged cancel also
+ * returns storage until authenticated validation.
  * Command 8 optionally validates counter field 2 with clock field 5 before reconciliation.
  * Outcome: 0 ok,1 mismatch,2 unavailable credential,3 full,4 delay,5 storage,6 stale,
  * 7 pending (never user success),8 invalid input. Free with vault_mobile_free.

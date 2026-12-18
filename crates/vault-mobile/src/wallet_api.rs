@@ -71,7 +71,7 @@ struct Gate {
 enum Entry {
     Reserved(Reserved),
     Prepared(Prepared),
-    Cancelling(SwitchTicket),
+    Cancelling(SwitchTicket, SettlementResult),
 }
 struct Authorization {
     action: WalletAction,
@@ -118,6 +118,31 @@ struct Reserved {
 struct Receipt {
     counter: Vec<u8>,
     document: Vec<u8>,
+}
+/// Explicit settlement result carried as one extra byte by commit and cancel.
+pub(crate) const UNCHANGED: u8 = 0;
+pub(crate) const COMMITTED_CHANGED: u8 = 1;
+pub(crate) const UNCERTAIN: u8 = 2;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SettlementResult {
+    Unchanged,
+    CommittedChanged,
+    Uncertain,
+}
+impl SettlementResult {
+    pub(crate) const fn byte(self) -> u8 {
+        match self {
+            Self::Unchanged => UNCHANGED,
+            Self::CommittedChanged => COMMITTED_CHANGED,
+            Self::Uncertain => UNCERTAIN,
+        }
+    }
+    pub(crate) const fn cancel_code(self) -> u32 {
+        match self {
+            Self::Unchanged => OK,
+            Self::CommittedChanged | Self::Uncertain => STORAGE,
+        }
+    }
 }
 struct Proof {
     draft: Option<Box<VaultNativeToken>>,
@@ -505,7 +530,7 @@ fn publish(epoch: u64, token: GateToken, entry: Entry) -> Result<(), MultiWallet
         retire_claim(epoch, token, entry)?;
         return Err(MultiWalletError::StaleSelection);
     }
-    if matches!(entry, Entry::Cancelling(_)) {
+    if matches!(entry, Entry::Cancelling(..)) {
         gate.entry_deadline = None;
     }
     gate.entry = Some((token, entry));
@@ -544,20 +569,47 @@ fn clear_claim(epoch: u64) {
     }
 }
 
+fn settlement_state(prepared: &Prepared) -> SettlementResult {
+    let state = crate::storage::with_wallet(|files| Ok((files.document()?, files.is_uncertain())));
+    let (document, uncertain) = match state {
+        Ok(value) => value,
+        Err(_) => return SettlementResult::Uncertain,
+    };
+    if uncertain {
+        return SettlementResult::Uncertain;
+    }
+    let document = document.as_deref();
+    let original = Some(prepared.original_document.as_slice());
+    let matches_original = document == original && !prepared.original_document.is_empty();
+    let changes_document = prepared.document != prepared.original_document;
+    if prepared.receipt.is_some() && changes_document {
+        if document == Some(prepared.document.as_slice()) {
+            SettlementResult::CommittedChanged
+        } else {
+            SettlementResult::Uncertain
+        }
+    } else if matches_original {
+        SettlementResult::Unchanged
+    } else {
+        SettlementResult::Uncertain
+    }
+}
+
 // Retire every detached transition, including wrong-command and failed publication
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
 fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, MultiWalletError> {
+    let result = match &entry {
+        Entry::Prepared(prepared) => settlement_state(prepared),
+        Entry::Cancelling(_, result) => *result,
+        _ => SettlementResult::Unchanged,
+    };
     if let Entry::Prepared(prepared) = &entry
         && matches!(
             &prepared.publication,
             Publication::Open(..) | Publication::Changed(..) | Publication::Removal(_)
         )
     {
-        let unchanged = crate::storage::with_wallet(|files| files.document())
-            .ok()
-            .flatten()
-            .is_some_and(|document| !document.is_empty() && document == prepared.original_document);
-        if unchanged {
+        if result == SettlementResult::Unchanged {
             // Rust reads the exact current document under its writer owner. A
             // counter settlement is not refunded. The readback is bound to this
             // exact candidate before clearing the claim.
@@ -573,7 +625,7 @@ fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, Mul
         return Err(MultiWalletError::InvalidDocument);
     }
     let ticket = match entry {
-        Entry::Cancelling(ticket) => Some(ticket),
+        Entry::Cancelling(ticket, _) => Some(ticket),
         Entry::Prepared(Prepared {
             publication: Publication::Opening(ticket, _, _),
             ..
@@ -592,7 +644,7 @@ fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, Mul
                 if gate.epoch != epoch || !gate.busy {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                gate.entry = Some((handle, Entry::Cancelling(ticket)));
+                gate.entry = Some((handle, Entry::Cancelling(ticket, result)));
                 gate.entry_deadline = None;
                 gate.busy = false;
                 return Ok(true);
@@ -607,9 +659,83 @@ fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, Mul
     Ok(false)
 }
 
+// Cancel must report an explicit unchanged / committed-changed / uncertain
+// result instead of treating an absent or changed owner as unchanged.
+fn retire_cancel_claim(
+    epoch: u64,
+    handle: GateToken,
+    entry: Entry,
+) -> Result<(bool, SettlementResult), MultiWalletError> {
+    let result = match &entry {
+        Entry::Prepared(prepared) => settlement_state(prepared),
+        Entry::Cancelling(_, result) => *result,
+        _ => SettlementResult::Unchanged,
+    };
+    if let Entry::Prepared(prepared) = &entry
+        && matches!(
+            &prepared.publication,
+            Publication::Open(..) | Publication::Changed(..) | Publication::Removal(_)
+        )
+    {
+        drop(entry);
+        clear_claim(epoch);
+        if result != SettlementResult::Unchanged {
+            let _ = selection::lock();
+        }
+        return Ok((false, result));
+    }
+    let ticket = match entry {
+        Entry::Cancelling(ticket, _) => Some(ticket),
+        Entry::Prepared(Prepared {
+            publication: Publication::Opening(ticket, _, _),
+            ..
+        }) => Some(ticket),
+        Entry::Prepared(Prepared {
+            publication: Publication::RemovalDraining(removal),
+            ..
+        }) => removal.into_drain(),
+        _ => None,
+    };
+    if let Some(ticket) = ticket {
+        match selection::cancel_switch(&ticket) {
+            VaultNativeStatus::Ok => {
+                clear_claim(epoch);
+                if result != SettlementResult::Unchanged {
+                    let _ = selection::lock();
+                }
+                return Ok((false, result));
+            }
+            VaultNativeStatus::Pending => {
+                let mut gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                gate.entry = Some((handle, Entry::Cancelling(ticket, result)));
+                gate.entry_deadline = None;
+                gate.busy = false;
+                return Ok((true, result));
+            }
+            _ => {
+                clear_claim(epoch);
+                let _ = selection::lock();
+                return Ok((false, SettlementResult::Uncertain));
+            }
+        }
+    }
+    clear_claim(epoch);
+    Ok((false, result))
+}
+
 // Native owns the wall-clock deadline timer. Every ABI entry additionally expires
 // forgotten authorizations and staged secret owners before admitting another call.
 fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
+    expire_pending_for(now, None)
+}
+
+fn expire_pending_for(
+    now: Instant,
+    preserve_cancel: Option<&[u8]>,
+) -> Result<(), MultiWalletError> {
     let expired = {
         let mut gate = gate()?;
         if gate
@@ -633,9 +759,15 @@ fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
         {
             gate.read = None;
         }
+        let preserve_cancel = preserve_cancel.is_some_and(|handle| {
+            gate.entry.as_ref().is_some_and(|(token, entry)| {
+                token.bytes.as_slice() == handle && matches!(entry, Entry::Cancelling(..))
+            })
+        });
         if !gate.busy
+            && !preserve_cancel
             && (gate.entry_deadline.is_some_and(|deadline| deadline <= now)
-                || matches!(gate.entry.as_ref(), Some((_, Entry::Cancelling(_)))))
+                || matches!(gate.entry.as_ref(), Some((_, Entry::Cancelling(..)))))
         {
             gate.entry_deadline = None;
             gate.entry.take().map(|(handle, entry)| {
@@ -683,7 +815,7 @@ fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str), MultiWalletError>
 }
 
 fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
-    expire_pending(Instant::now())?;
+    expire_pending_for(Instant::now(), (command == 10).then_some(f[6]))?;
     match command {
         17 | 18 => addition::addition_entry(command, f),
         26 => addition::renew_addition(f),

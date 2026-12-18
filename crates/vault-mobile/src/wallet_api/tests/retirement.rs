@@ -588,7 +588,8 @@ fn draining_removal_cancel_or_wrong_command_cleans_exact_transition() {
         );
         drop(read);
         let cleaned = call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
-        assert_eq!(cleaned.code, OK);
+        assert_eq!(cleaned.code, STORAGE);
+        assert_eq!(cleaned.extra.as_slice(), &[COMMITTED_CHANGED]);
         assert!(
             selection::begin_setup().is_ok(),
             "discarded removal must not leave transition set"
@@ -635,7 +636,7 @@ fn next_abi_access_finishes_a_cancelled_keyless_drain_after_worker_release() {
     );
     assert!(matches!(
         gate().unwrap().entry,
-        Some((_, Entry::Cancelling(_)))
+        Some((_, Entry::Cancelling(..)))
     ));
     assert_eq!(
         call(7, [&[], &added.doc, &[], &[], &[], &[], &[], &[]]).code,
@@ -643,7 +644,7 @@ fn next_abi_access_finishes_a_cancelled_keyless_drain_after_worker_release() {
     );
     assert!(matches!(
         gate().unwrap().entry,
-        Some((_, Entry::Cancelling(_)))
+        Some((_, Entry::Cancelling(..)))
     ));
     drop(read);
     // The original cancel callback can be gone; ordinary admission polls its exact ticket.

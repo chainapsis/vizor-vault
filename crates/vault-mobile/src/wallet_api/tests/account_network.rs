@@ -615,21 +615,20 @@ fn cancelling_a_read_withdraws_its_quantum_safe_reveal() {
     let (root, mut current) = open_quantum_safe_wallet();
     let (record, token) = account_qr_read(&root, &mut current);
     // Native code releases the read's token after command 5, as on cancel before
-    // the reveal derives. That withdraws the reveal the read allowed.
-    assert_eq!(
-        call(10, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
-        OK
-    );
+    // the reveal derives. That withdraws the reveal the read allowed, while an
+    // already-consumed read handle never reports an unchanged custody proof.
+    let released = call(10, [&[], &[], &[], &[], &[], &[], &token, &[]]);
+    assert_eq!(released.code, STORAGE);
+    assert_eq!(released.extra.as_slice(), &[UNCERTAIN]);
     assert_eq!(
         reveal_account_qr(&record),
         VaultNativeStatus::BindingMismatch
     );
     // Another read's token leaves the grant alone.
     let (record, _) = account_qr_read(&root, &mut current);
-    assert_eq!(
-        call(10, [&[], &[], &[], &[], &[], &[], &[9; 32], &[]]).code,
-        OK
-    );
+    let unknown = call(10, [&[], &[], &[], &[], &[], &[], &[9; 32], &[]]);
+    assert_eq!(unknown.code, STORAGE);
+    assert_eq!(unknown.extra.as_slice(), &[UNCERTAIN]);
     assert_eq!(reveal_account_qr(&record), VaultNativeStatus::Ok);
     assert_eq!(call(6, [&[]; 8]).code, OK);
 }

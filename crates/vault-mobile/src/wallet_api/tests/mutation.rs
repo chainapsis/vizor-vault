@@ -814,10 +814,9 @@ fn exact_cancellation_and_presentation_ack_preserve_the_selected_wallet() {
     );
     assert_eq!(reserve.code, OK);
     let foreign = [1u8; 32];
-    assert_eq!(
-        call(10, [&[], &[], &[], &[], &[], &[], &foreign, &[]]).code,
-        OK
-    );
+    let unknown = call(10, [&[], &[], &[], &[], &[], &[], &foreign, &[]]);
+    assert_eq!(unknown.code, STORAGE);
+    assert_eq!(unknown.extra.as_slice(), &[UNCERTAIN]);
     assert_eq!(
         call(
             2,

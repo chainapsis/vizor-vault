@@ -187,6 +187,11 @@ fn positive_token(token: &[u8]) -> bool {
     token.len() == 32 && token.iter().any(|byte| *byte != 0)
 }
 
+fn settlement(reply: &Reply) -> u8 {
+    assert_eq!(reply.extra.len(), 1);
+    reply.extra[0]
+}
+
 fn prepare_staged(root: &[u8], empty: &[u8]) -> (Reply, Reply, Reply, Reply) {
     let reserved = reserve(root);
     assert_eq!(reserved.code, crate::wallet_api::OK);
@@ -228,13 +233,23 @@ fn reserve_commit_ack_success_persists_counter_and_document() {
     let prepared = probe(&root, &reserved);
     assert_eq!(prepared.code, crate::wallet_api::PENDING);
     assert_eq!(prepared.doc, empty);
-    assert_eq!(commit(&prepared.token).code, crate::wallet_api::OK);
+    let prepared_commit = commit(&prepared.token);
+    assert_eq!(prepared_commit.code, crate::wallet_api::OK);
+    assert_eq!(
+        settlement(&prepared_commit),
+        crate::wallet_api::UNCHANGED
+    );
     let committed = ack(&prepared.token);
     assert_eq!(committed.code, crate::wallet_api::OK);
     let staged = finish_add(&root, &empty, &prepared, &committed);
     assert_eq!(staged.code, crate::wallet_api::PENDING);
     assert_eq!(staged.doc.len(), DOCUMENT_BYTES);
-    assert_eq!(commit(&staged.token).code, crate::wallet_api::OK);
+    let staged_commit = commit(&staged.token);
+    assert_eq!(staged_commit.code, crate::wallet_api::OK);
+    assert_eq!(
+        settlement(&staged_commit),
+        crate::wallet_api::COMMITTED_CHANGED
+    );
     assert_eq!(f.read("wallets.bin"), Some(staged.doc.clone()));
     assert_eq!(f.read("attempts.bin"), Some(staged.counter.clone()));
     let done = ack(&staged.token);
@@ -282,9 +297,12 @@ fn commit_document_write_failure_keeps_original_and_allows_cancel() {
     });
     let failed = commit(&staged.token);
     assert_eq!(failed.code, crate::wallet_api::STORAGE);
+    assert_eq!(settlement(&failed), crate::wallet_api::UNCHANGED);
     assert_eq!(f.read("wallets.bin"), Some(empty.clone()));
     assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
-    assert_eq!(cancel(&staged.token).code, crate::wallet_api::OK);
+    let closed = cancel(&staged.token);
+    assert_eq!(closed.code, crate::wallet_api::OK);
+    assert_eq!(settlement(&closed), crate::wallet_api::UNCHANGED);
     assert_eq!(f.read("wallets.bin"), Some(empty));
 }
 
@@ -300,8 +318,11 @@ fn commit_document_readback_failure_latches_uncertainty_and_refuses_cancel() {
     });
     let failed = commit(&staged.token);
     assert_eq!(failed.code, crate::wallet_api::STORAGE);
+    assert_eq!(settlement(&failed), crate::wallet_api::UNCERTAIN);
     assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
-    let _ = cancel(&staged.token);
+    let closed = cancel(&staged.token);
+    assert_eq!(closed.code, crate::wallet_api::STORAGE);
+    assert_eq!(settlement(&closed), crate::wallet_api::UNCERTAIN);
     assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());
     assert_ne!(f.read("wallets.bin"), Some(empty));
 }
@@ -315,7 +336,9 @@ fn cancel_at_reserve_probe_and_before_commit_keeps_files_unchanged() {
     // and is not refunded.
     let reserved = reserve(&root);
     assert_eq!(reserved.code, crate::wallet_api::OK);
-    assert_eq!(cancel(&reserved.token).code, crate::wallet_api::OK);
+    let closed = cancel(&reserved.token);
+    assert_eq!(closed.code, crate::wallet_api::OK);
+    assert_eq!(settlement(&closed), crate::wallet_api::UNCHANGED);
     assert_eq!(f.read("attempts.bin"), Some(reserved.counter.clone()));
     assert_eq!(f.read("wallets.bin"), Some(empty.clone()));
     // Cancel after probe before commit leaves the document untouched and the
@@ -324,7 +347,9 @@ fn cancel_at_reserve_probe_and_before_commit_keeps_files_unchanged() {
     assert_eq!(reserved.code, crate::wallet_api::OK);
     let prepared = probe(&root, &reserved);
     assert_eq!(prepared.code, crate::wallet_api::PENDING);
-    assert_eq!(cancel(&prepared.token).code, crate::wallet_api::OK);
+    let closed = cancel(&prepared.token);
+    assert_eq!(closed.code, crate::wallet_api::OK);
+    assert_eq!(settlement(&closed), crate::wallet_api::UNCHANGED);
     assert_eq!(f.read("wallets.bin"), Some(empty));
 }
 
@@ -334,9 +359,58 @@ fn cancel_after_durable_commit_locks_instead_of_forgetting_document_change() {
     let f = Fixture::new();
     let (root, empty) = bootstrap(&f);
     let (_reserved, _prepared, _committed, staged) = prepare_staged(&root, &empty);
-    assert_eq!(commit(&staged.token).code, crate::wallet_api::OK);
+    let committed = commit(&staged.token);
+    assert_eq!(committed.code, crate::wallet_api::OK);
+    assert_eq!(
+        settlement(&committed),
+        crate::wallet_api::COMMITTED_CHANGED
+    );
     assert_eq!(f.read("wallets.bin"), Some(staged.doc.clone()));
-    assert_ne!(cancel(&staged.token).code, crate::wallet_api::OK);
+    let closed = cancel(&staged.token);
+    assert_eq!(closed.code, crate::wallet_api::STORAGE);
+    assert_eq!(
+        settlement(&closed),
+        crate::wallet_api::COMMITTED_CHANGED
+    );
+    assert_eq!(f.read("wallets.bin"), Some(staged.doc));
+}
+
+#[test]
+fn commit_counter_failure_is_unchanged_and_cancel_proves_unchanged() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, empty) = bootstrap(&f);
+    let (_reserved, _prepared, _committed, staged) = prepare_staged(&root, &empty);
+    arm_fault(FaultStage::BeforeRename, || {
+        Err(io::Error::other("injected counter failure"))
+    });
+    let failed = commit(&staged.token);
+    assert_eq!(failed.code, crate::wallet_api::STORAGE);
+    assert_eq!(settlement(&failed), crate::wallet_api::UNCHANGED);
+    assert_eq!(f.read("wallets.bin"), Some(empty.clone()));
+    assert!(!with_wallet(|files| Ok(files.is_uncertain())).unwrap());
+    let closed = cancel(&staged.token);
+    assert_eq!(closed.code, crate::wallet_api::OK);
+    assert_eq!(settlement(&closed), crate::wallet_api::UNCHANGED);
+    assert_eq!(f.read("wallets.bin"), Some(empty));
+}
+
+#[test]
+fn lock_retiring_a_durable_commit_makes_cancel_uncertain() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    let (root, empty) = bootstrap(&f);
+    let (_reserved, _prepared, _committed, staged) = prepare_staged(&root, &empty);
+    let committed = commit(&staged.token);
+    assert_eq!(committed.code, crate::wallet_api::OK);
+    assert_eq!(
+        settlement(&committed),
+        crate::wallet_api::COMMITTED_CHANGED
+    );
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
+    let closed = cancel(&staged.token);
+    assert_eq!(closed.code, crate::wallet_api::STORAGE);
+    assert_eq!(settlement(&closed), crate::wallet_api::UNCERTAIN);
     assert_eq!(f.read("wallets.bin"), Some(staged.doc));
 }
 
@@ -357,6 +431,19 @@ fn commit_write_stage_matrix_classifies_next_start_and_keeps_counter_forward() {
         });
         let failed = commit(&staged.token);
         assert_eq!(failed.code, crate::wallet_api::STORAGE, "{stage:?}");
+        let replaced = matches!(
+            stage,
+            FaultStage::AfterRename | FaultStage::BeforeDirectorySync
+        );
+        assert_eq!(
+            settlement(&failed),
+            if replaced {
+                crate::wallet_api::UNCERTAIN
+            } else {
+                crate::wallet_api::UNCHANGED
+            },
+            "{stage:?}"
+        );
         // The counter is written before the document and never moves back.
         assert_eq!(
             f.read("attempts.bin"),
@@ -366,10 +453,6 @@ fn commit_write_stage_matrix_classifies_next_start_and_keeps_counter_forward() {
         let classified = with_wallet(|files| files.classify(false)).unwrap();
         assert_eq!(classified, OrphanState::DocumentOnly, "{stage:?}");
         let doc = f.read("wallets.bin");
-        let replaced = matches!(
-            stage,
-            FaultStage::AfterRename | FaultStage::BeforeDirectorySync
-        );
         if replaced {
             assert_eq!(doc, Some(staged.doc.clone()), "{stage:?}");
             assert!(with_wallet(|files| Ok(files.is_uncertain())).unwrap());

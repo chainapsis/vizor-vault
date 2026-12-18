@@ -1,5 +1,9 @@
 use super::*;
 
+fn settlement_response(code: u32, result: SettlementResult) -> Vec<u8> {
+    response(code, 0, &EMPTY_TOKEN, &[], &[], &[result.byte()])
+}
+
 pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     if f.iter()
         .enumerate()
@@ -281,8 +285,13 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         return Err(MultiWalletError::InvalidAttempt);
     };
     if prepared.receipt.is_some() {
+        let result = if prepared.document != prepared.original_document {
+            SettlementResult::CommittedChanged
+        } else {
+            SettlementResult::Unchanged
+        };
         publish(epoch, handle, Entry::Prepared(prepared))?;
-        return Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]));
+        return Ok(settlement_response(OK, result));
     }
     let counter = prepared.counter.clone();
     let document = prepared.document.clone();
@@ -299,18 +308,27 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             drop(prepared);
             clear_claim(epoch);
             let _ = selection::lock();
-            return Err(MultiWalletError::StaleSelection);
+            return Ok(settlement_response(
+                STALE,
+                SettlementResult::Uncertain,
+            ));
         }
         Err(_) => {
             publish(epoch, handle, Entry::Prepared(prepared))?;
-            return Ok(response(STORAGE, 0, &EMPTY_TOKEN, &[], &[], &[]));
+            return Ok(settlement_response(
+                STORAGE,
+                SettlementResult::Uncertain,
+            ));
         }
     }
     if crate::storage::with_wallet(|files| files.persist_counter(&counter)).is_err() {
         // Counter replacement is not a document mutation. Return the same
         // staged owner so native may retry or produce the unchanged proof.
         publish(epoch, handle, Entry::Prepared(prepared))?;
-        return Ok(response(STORAGE, 0, &EMPTY_TOKEN, &[], &[], &[]));
+        return Ok(settlement_response(
+            STORAGE,
+            SettlementResult::Unchanged,
+        ));
     }
     // Between the durable counter and the optional document write, recheck
     // Rust's own lock fence and the received selected-session epoch. Storage
@@ -326,7 +344,10 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         drop(prepared);
         clear_claim(epoch);
         let _ = selection::lock();
-        return Err(MultiWalletError::StaleSelection);
+        return Ok(settlement_response(
+            STALE,
+            SettlementResult::Unchanged,
+        ));
     }
     if changes_document {
         let outcome = crate::storage::with_wallet(|files| {
@@ -337,19 +358,30 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             Ok((true, _)) => {}
             Ok((false, false)) => {
                 publish(epoch, handle, Entry::Prepared(prepared))?;
-                return Ok(response(STORAGE, 0, &EMPTY_TOKEN, &[], &[], &[]));
+                return Ok(settlement_response(
+                    STORAGE,
+                    SettlementResult::Unchanged,
+                ));
             }
             _ => {
                 drop(prepared);
                 clear_claim(epoch);
                 let _ = selection::lock();
-                return Err(MultiWalletError::InvalidDocument);
+                return Ok(settlement_response(
+                    STORAGE,
+                    SettlementResult::Uncertain,
+                ));
             }
         }
     }
     prepared.receipt = Some(Receipt { counter, document });
+    let result = if changes_document {
+        SettlementResult::CommittedChanged
+    } else {
+        SettlementResult::Unchanged
+    };
     publish(epoch, handle, Entry::Prepared(prepared))?;
-    Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
+    Ok(settlement_response(OK, result))
 }
 
 pub(super) fn cancel(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
@@ -372,12 +404,14 @@ pub(super) fn cancel(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         if gate.busy || workers_pending() {
             return Err(MultiWalletError::AttemptInProgress);
         }
+        let mut matched = false;
         if gate
             .change
             .as_ref()
             .is_some_and(|(token, _)| handle == token.bytes)
         {
             gate.change = None;
+            matched = true;
         }
         if gate
             .read
@@ -385,6 +419,7 @@ pub(super) fn cancel(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             .is_some_and(|(token, _)| handle == token.as_slice())
         {
             gate.read = None;
+            matched = true;
         }
         if gate
             .addition
@@ -392,6 +427,7 @@ pub(super) fn cancel(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             .is_some_and(|(token, _)| handle == token.bytes)
         {
             gate.addition = None;
+            matched = true;
         }
         if gate
             .entry
@@ -402,14 +438,25 @@ pub(super) fn cancel(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let (token, entry) = gate.entry.take().ok_or(MultiWalletError::InvalidAttempt)?;
             gate.busy = true;
             Some((worker, gate.epoch, token, entry))
+        } else if matched {
+            return Ok(settlement_response(OK, SettlementResult::Unchanged));
         } else {
-            None
+            // An unknown handle never proves the custody document is unchanged.
+            return Ok(settlement_response(
+                STORAGE,
+                SettlementResult::Uncertain,
+            ));
         }
     };
-    if let Some((_worker, epoch, claimed, entry)) = entry
-        && retire_claim(epoch, claimed, entry)?
-    {
-        return pending_reply(handle);
+    if let Some((_worker, epoch, claimed, entry)) = entry {
+        let (pending, result) = retire_cancel_claim(epoch, claimed, entry)?;
+        if pending {
+            return pending_reply(handle);
+        }
+        return Ok(settlement_response(result.cancel_code(), result));
     }
-    Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
+    Ok(settlement_response(
+        STORAGE,
+        SettlementResult::Uncertain,
+    ))
 }
