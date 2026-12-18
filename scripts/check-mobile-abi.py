@@ -291,7 +291,7 @@ class FinishResult(ctypes.Structure):
 def authorize_public_testnet_fixture(library):
     """Create a real selected public vault and ACK its exact Testnet credential proof.
 
-    Checkpoints use owned memory here; this is C ABI evidence, not OS storage evidence.
+    Uses the installed temporary vault area; this is C ABI evidence, not OS storage evidence.
     """
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {
@@ -319,7 +319,7 @@ def authorize_public_testnet_fixture(library):
             packet[:] = bytes(len(packet))
 
     assert library.vault_viewing_invalidate() == 0
-    root = bytearray(call(0)["extra"])
+    root = bytearray(call(0, (b"", b"", b"", b"", b"", b"", b"", b"\x00"))["extra"])
     document = bytearray(call(1, (root,))["document"])
     counter = bytearray()
     pin = bytearray(b"012345")
@@ -327,24 +327,26 @@ def authorize_public_testnet_fixture(library):
     words = (ctypes.c_uint8 * 48).from_buffer_copy(bytes(46) + b"\x00\x66")
     try:
         def prepare(kind, material=b"", session=b""):
-            reserved = call(2, (root, document, counter, b"", material, clock, session, bytes([kind])))
+            reserved = call(2, (root, b"", b"", b"", material, clock, session, bytes([kind])))
             assert reserved["outcome"] == 0
             counter[:] = reserved["counter"]
-            checked = call(3, (root, document, counter, pin, b"", clock, reserved["token"]))
+            checked = call(3, (root, b"", b"", pin, b"", clock, reserved["token"], b""))
             assert checked["outcome"] == 7
             counter[:] = checked["counter"]
             document[:] = checked["document"]
             return checked
 
         def ack(prepared):
-            value = call(4, (b"", document, counter, b"", b"", b"", prepared["token"]))
+            committed = call(33, (b"", b"", b"", b"", b"", b"", prepared["token"], b""))
+            assert committed["outcome"] == 0
+            value = call(4, (b"", b"", b"", b"", b"", b"", prepared["token"], b""))
             assert value["outcome"] == 0
             return value
 
         authorized = ack(prepare(6))
         draft = library.vault_custody_restore(words, len(words))
         assert draft.status == 0
-        staged = call(14, (root, document, counter, b"", bytes(draft.lease.bytes), b"",
+        staged = call(14, (root, b"", b"", b"", bytes(draft.lease.bytes), b"",
                            authorized["token"], b"\x022026-11"))
         assert staged["outcome"] == 7
         counter[:] = staged["counter"]
@@ -780,6 +782,19 @@ def main():
     assert (after_rejection.status, after_rejection.network, after_rejection.epoch) == (
         initial_network.status, initial_network.network, initial_network.epoch,
     )
+    wallet_storage = tempfile.mkdtemp(prefix="vault-wallet-abi-")
+    atexit.register(shutil.rmtree, wallet_storage, True)
+    storage_path = wallet_storage.encode()
+    storage_source = (ctypes.c_uint8 * len(storage_path)).from_buffer_copy(storage_path)
+    library.vault_storage_install.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_void_p,
+    ]
+    library.vault_storage_install.restype = ctypes.c_uint32
+    try:
+        assert library.vault_storage_install(1, storage_source, len(storage_path), None) == 0
+    finally:
+        ctypes.memset(storage_source, 0, len(storage_source))
+
     generation, authorization = authorize_public_testnet_fixture(library)
     assert library.vault_network_switch_begin(2, generation, 32, None, 0).status == 6
     switch = library.vault_network_switch_begin(2, generation, 32, authorization.bytes, 32)
@@ -812,19 +827,6 @@ def main():
     for operation in ("review", "scanframe", "cancel", "sign", "authorize", "seed", "recover"):
         assert call({"op": operation}) == {"ok": False, "error": "invalid_json"}
 
-    wallet_storage = tempfile.mkdtemp(prefix="vault-wallet-abi-")
-    atexit.register(shutil.rmtree, wallet_storage, True)
-    storage_path = wallet_storage.encode()
-    storage_source = (ctypes.c_uint8 * len(storage_path)).from_buffer_copy(storage_path)
-    library.vault_storage_install.argtypes = [
-        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_void_p,
-    ]
-    library.vault_storage_install.restype = ctypes.c_uint32
-    try:
-        assert library.vault_storage_install(1, storage_source, len(storage_path), None) == 0
-    finally:
-        ctypes.memset(storage_source, 0, len(storage_source))
-
     def wallet_call(command, *, root=b"", pin=b"", material=b"", clock=b"", token=b"", kind=b""):
         # Document and counter fields are Rust-owned and must stay empty.
         packet = wallet_packet((root, b"", b"", pin, material, clock, token, kind))
@@ -839,6 +841,11 @@ def main():
     # Real native selected-wallet setup, using the same public restored seed.
     # A temporary installed vault area models Rust-owned wallet files on the
     # host; document and counter fields stay empty in every command packet.
+    # The earlier public fixture used the same single installed area. Start
+    # this scenario from fresh files while keeping its live selection, so the
+    # next setup refusal is still exercised before the explicit Lock.
+    for name in ("wallets.bin", "attempts.bin", "root.bin", "root.prepare"):
+        (Path(wallet_storage) / name).unlink(missing_ok=True)
     wallet_clock = bytes([0xD1]) * 16 + bytes(8)
     wallet_pin = bytearray(b"012345")
     root_reply = wallet_call(0, kind=b"\x00")

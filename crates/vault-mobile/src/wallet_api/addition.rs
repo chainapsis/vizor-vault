@@ -126,7 +126,9 @@ pub(super) fn finish_addition(
         (gate.epoch, handle, auth)
     };
     let result = (|| {
-        if auth.deadline.is_some_and(|deadline| deadline <= Instant::now())
+        if auth
+            .deadline
+            .is_some_and(|deadline| deadline <= Instant::now())
             || (auth.deadline.is_none() && draft.is_none())
             || (!f[2].is_empty() && auth.counter != f[2])
             || !selection::setup_is_current(&auth.ticket)

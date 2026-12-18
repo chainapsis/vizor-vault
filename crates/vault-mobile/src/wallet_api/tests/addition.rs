@@ -76,19 +76,7 @@ fn draft_addition_keeps_original_until_exact_durable_ack() {
             );
         } else if disposition == "invalid-readback" {
             // ACK carries no readback bytes; an uncommitted receipt is refused.
-            let refused = raw_call(
-                4,
-                [
-                    &[],
-                    &[],
-                    &[],
-                    &[],
-                    &[],
-                    &[],
-                    &staged.token,
-                    &[],
-                ],
-            );
+            let refused = raw_call(4, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
             assert_ne!(refused.code, OK);
             let words = crate::vault_custody_words(draft.lease.clone());
             assert_eq!(
@@ -408,6 +396,8 @@ fn invalid_document_revokes_only_its_exact_addition_retry() {
     assert_eq!(done.code, OK);
     assert_eq!(call(17, [&[]; 8]).code, OK);
     let attempt = call(18, [&[]; 8]);
+    assert_eq!(attempt.code, OK);
+    crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", &[])).unwrap();
     assert_eq!(
         call(26, [&[], &[], &[], &[], &[], &[], &attempt.extra, &[]]).code,
         STORAGE
@@ -826,7 +816,9 @@ fn addition_continuation_and_commit_refuse_a_lost_counter_with_one_rule() {
     );
     assert_eq!(lost.code, STALE);
     assert_eq!(
-        crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
+        crate::storage::with_wallet(|files| files.counter())
+            .unwrap()
+            .map(|value| value.to_vec()),
         None
     );
     // Commit also refuses the same lost counter and leaves the document alone.
@@ -867,11 +859,15 @@ fn addition_continuation_and_commit_refuse_a_lost_counter_with_one_rule() {
     assert_eq!(refused.code, STALE);
     assert_eq!(refused.extra.as_slice(), &[UNCERTAIN]);
     assert_eq!(
-        crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
+        crate::storage::with_wallet(|files| files.counter())
+            .unwrap()
+            .map(|value| value.to_vec()),
         None
     );
     assert_eq!(
-        crate::storage::with_wallet(|files| files.document()).unwrap().map(|value| value.to_vec()),
+        crate::storage::with_wallet(|files| files.document())
+            .unwrap()
+            .map(|value| value.to_vec()),
         Some(empty)
     );
     call(6, [&[]; 8]);

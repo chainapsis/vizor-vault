@@ -135,20 +135,20 @@ fn invalid_journal_shape_and_document_store_id_are_refused() {
         Ok(())
     })
     .unwrap();
-    f.store("root.prepare", &vec![0u8; JOURNAL_BYTES]);
+    f.store("root.prepare", &[0u8; JOURNAL_BYTES]);
     crate::storage::with_wallet(|files| {
         assert!(files.finish_root(&id(1)).is_err());
         Ok(())
     })
     .unwrap();
-    let _ = fs::remove_file(f.directory.join("root.prepare")).unwrap();
+    fs::remove_file(f.directory.join("root.prepare")).unwrap();
     crate::storage::with_wallet(|files| {
         assert!(
             files
                 .create_document(&Fixture::document(&id(2)), &id(3))
                 .is_err()
         );
-        assert!(files.create_document(&vec![0u8; 10], &id(2)).is_err());
+        assert!(files.create_document(&[0u8; 10], &id(2)).is_err());
         Ok(())
     })
     .unwrap();
@@ -252,7 +252,7 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
     .unwrap();
     // Key alone without a pending journal is not cleanable; key + pending
     // journal is the only interrupted-setup cleanup case.
-    let f = Fixture::new();
+    let _f = Fixture::new();
     crate::storage::with_wallet(|files| {
         let observed = files.observe(RootFact::WrappedKey);
         assert_eq!(observed.state, OrphanState::Unavailable);
@@ -260,7 +260,7 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
         Ok(())
     })
     .unwrap();
-    let f = Fixture::new();
+    let _f = Fixture::new();
     crate::storage::with_wallet(|files| files.prepare_root(&id(4))).unwrap();
     crate::storage::with_wallet(|files| {
         let observed = files.observe(RootFact::WrappedKey);
@@ -270,7 +270,7 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
     })
     .unwrap();
     // A finished journal without root.bin is corrupt; a stray counter blocks cleanup.
-    let f = Fixture::new();
+    let _f = Fixture::new();
     crate::storage::with_wallet(|files| files.prepare_root(&id(4))).unwrap();
     crate::storage::with_wallet(|files| files.finish_root(&id(4))).unwrap();
     crate::storage::with_wallet(|files| {
@@ -282,7 +282,7 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
     .unwrap();
     let f = Fixture::new();
     crate::storage::with_wallet(|files| files.prepare_root(&id(4))).unwrap();
-    f.store("attempts.bin", &vec![3u8; COUNTER_BYTES]);
+    f.store("attempts.bin", &[3u8; COUNTER_BYTES]);
     crate::storage::with_wallet(|files| {
         let observed = files.observe(RootFact::WrappedKey);
         assert_eq!(observed.state, OrphanState::Unavailable);
@@ -320,7 +320,7 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
     // Malformed root record/journal are corrupt, while a vanished directory is
     // unavailable rather than corrupt.
     let f = Fixture::new();
-    f.store("root.bin", &vec![1u8; ROOT_RECORD_BYTES]);
+    f.store("root.bin", &[1u8; ROOT_RECORD_BYTES]);
     crate::storage::with_wallet(|files| {
         assert_eq!(
             files.observe(RootFact::WrappedKey).state,
@@ -331,7 +331,7 @@ fn observe_distinguishes_wrapped_setup_states_and_root_record_reads() {
     .unwrap();
     let f = Fixture::new();
     crate::storage::with_wallet(|files| files.prepare_root(&id(4))).unwrap();
-    f.store("root.prepare", &vec![0u8; JOURNAL_BYTES]);
+    f.store("root.prepare", &[0u8; JOURNAL_BYTES]);
     crate::storage::with_wallet(|files| {
         assert_eq!(files.observe(RootFact::Absent).state, OrphanState::Corrupt);
         Ok(())
@@ -482,7 +482,7 @@ fn journal_and_document_write_faults_read_back_and_latch_after_rename() {
     })
     .unwrap();
     // Document write fault after rename and bad readback latch uncertainty.
-    let f = Fixture::new();
+    let _f = Fixture::new();
     crate::storage::with_wallet(|files| files.prepare_root(&id(5))).unwrap();
     crate::storage::with_wallet(|files| files.finish_root(&id(5))).unwrap();
     arm_fault_after(FaultStage::AfterRename, 0, || {

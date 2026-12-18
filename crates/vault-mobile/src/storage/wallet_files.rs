@@ -57,6 +57,7 @@ pub(crate) enum RootFact {
 }
 
 impl RootFact {
+    #[cfg(test)]
     pub(crate) const fn code(self) -> u8 {
         match self {
             Self::Absent => 0,

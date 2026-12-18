@@ -136,11 +136,7 @@ fn account_reveal_rejects_foreign_receive_cancelled_tampered_and_late_claims() {
                 );
                 // An uncommitted ACK drops the staged export authorization.
                 assert_ne!(
-                    raw_call(
-                        4,
-                        [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]
-                    )
-                    .code,
+                    raw_call(4, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
                     OK
                 );
             }

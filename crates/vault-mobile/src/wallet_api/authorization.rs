@@ -219,7 +219,7 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         let (stored_document, stored_counter) =
             crate::storage::with_wallet(|files| Ok((files.document_required()?, files.counter()?)))
                 .map_err(|_| MultiWalletError::InvalidDocument)?;
-        if &reserved.snapshot[..] != &stored_document[..] {
+        if reserved.snapshot[..] != stored_document[..] {
             return Err(MultiWalletError::StaleSelection);
         }
         let stored_counter = stored_counter.ok_or(MultiWalletError::InvalidAttempt)?;

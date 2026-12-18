@@ -263,14 +263,22 @@ fn abandoned_temporaries_of_fixed_wallet_names_are_removed_without_following_lin
     directory
         .remove_abandoned_temporaries(&[b"wallets.bin", b"attempts.bin"])
         .unwrap();
-    assert!(!f
-        .directory
-        .join(".wallets.bin.0123456789abcdef.tmp")
-        .exists());
-    assert!(!f
-        .directory
-        .join(".attempts.bin.fedcba9876543210.tmp")
-        .exists());
-    assert_eq!(fs::read(f.directory.join(".wallets.bin.nothex.tmp")).unwrap(), vec![2; 4]);
-    assert_eq!(fs::read(f.directory.join("wallets.bin")).unwrap(), vec![3; 4]);
+    assert!(
+        !f.directory
+            .join(".wallets.bin.0123456789abcdef.tmp")
+            .exists()
+    );
+    assert!(
+        !f.directory
+            .join(".attempts.bin.fedcba9876543210.tmp")
+            .exists()
+    );
+    assert_eq!(
+        fs::read(f.directory.join(".wallets.bin.nothex.tmp")).unwrap(),
+        vec![2; 4]
+    );
+    assert_eq!(
+        fs::read(f.directory.join("wallets.bin")).unwrap(),
+        vec![3; 4]
+    );
 }

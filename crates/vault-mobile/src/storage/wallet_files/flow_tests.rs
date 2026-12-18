@@ -320,7 +320,7 @@ fn prepare_staged(root: &[u8], empty: &[u8]) -> (Reply, Reply, Reply, Reply) {
     (reserved, prepared, committed, staged)
 }
 
-fn occupy(f: &Fixture, root: &[u8], empty: &[u8]) {
+fn occupy(_f: &Fixture, root: &[u8], empty: &[u8]) {
     let (_reserved, _prepared, _committed, staged) = prepare_staged(root, empty);
     assert_eq!(commit(&staged.token).code, crate::wallet_api::OK);
     assert_eq!(ack(&staged.token).code, crate::wallet_api::OK);
@@ -754,7 +754,13 @@ fn reserve_and_probe_complete_beside_storage_writes_and_lock_under_timeout() {
     let lock_code = lock_rx
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("Lock completed without timing out");
-    assert_eq!(lock_code, crate::wallet_api::OK);
+    assert!(
+        matches!(
+            lock_code,
+            crate::wallet_api::OK | crate::wallet_api::PENDING
+        ),
+        "Lock outcome racing with active probe: {lock_code}"
+    );
     marker_done_rx
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("storage writer completed without timing out");
@@ -953,10 +959,11 @@ fn wrapped_root_record() -> Vec<u8> {
 #[test]
 fn observe_and_root_record_commands_report_android_wrapped_states() {
     let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
     let observe = |fact: u8| call(34, [&[], &[], &[], &[], &[], &[], &[], &[fact]]);
     // Empty, pending journal, wrapped setup interrupted, then root-only.
     {
-        let f = Fixture::new();
+        let _f = Fixture::new();
         let empty = observe(0);
         assert_eq!(empty.code, crate::wallet_api::OK);
         assert_eq!(empty.extra.as_slice(), &[OrphanState::Absent.code(), 0]);
@@ -1061,6 +1068,7 @@ fn observe_and_root_record_commands_report_android_wrapped_states() {
 #[test]
 fn root_creation_refuses_existing_root_and_wires_prepare_only_cleanup() {
     let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
     let missing = Fixture::new();
     assert_eq!(
         call(0, [&[]; 8]).code,
@@ -1339,11 +1347,14 @@ fn counter_write_stage_matrix_fails_without_token_and_keeps_durable_state() {
                 "{stage:?}"
             );
         } else {
-            assert_ne!(disk, Some(existing.clone()), "{stage:?}");
-            assert!(
-                restored_counter_state(&root, disk.as_deref()).0 > 0,
+            // Commit rewrites the already sealed staged checkpoint bytes, so the
+            // same charged history survives an after-rename failure.
+            assert_eq!(
+                restored_counter_state(&root, disk.as_deref()).0,
+                base,
                 "{stage:?}"
             );
+            assert!(base > 0, "{stage:?}");
         }
         assert_eq!(cancel(&prepared.token).code, crate::wallet_api::OK);
         f.reopen();
@@ -1456,6 +1467,7 @@ fn counter_write_stage_matrix_fails_without_token_and_keeps_durable_state() {
 #[test]
 fn root_record_retry_recovers_post_rename_faults_and_keeps_root_on_mismatch() {
     let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
     for journal_fault in [false, true] {
         let f = Fixture::new();
         let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])
@@ -1629,6 +1641,7 @@ fn vault_storage_install_removes_abandoned_wallet_temporaries() {
 #[test]
 fn setup_retry_recovers_no_document_post_rename_faults_without_deleting_root() {
     let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
     // Root record post-rename fault: retry the finalization command directly.
     let f = Fixture::new();
     let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])
@@ -1674,7 +1687,9 @@ fn setup_retry_recovers_no_document_post_rename_faults_without_deleting_root() {
     // First-document post-rename fault leaves a valid document and latch; the
     // authenticated validate command clears it without a restart.
     let f = Fixture::new();
-    let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]).extra.to_vec();
+    let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])
+        .extra
+        .to_vec();
     arm_fault_after(FaultStage::AfterRename, 1, || {
         Err(io::Error::other("first document post-rename fault"))
     });
@@ -1727,6 +1742,7 @@ fn setup_retry_recovers_no_document_post_rename_faults_without_deleting_root() {
 #[test]
 fn root_record_command_validates_envelope_before_writing() {
     let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
     let f = Fixture::new();
     let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])
         .extra

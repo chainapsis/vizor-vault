@@ -563,7 +563,9 @@ fn corrupt_counter_is_repaired_by_the_actual_abi_before_waiting() {
             OK
         );
         assert_eq!(
-            crate::storage::with_wallet(|files| files.counter()).unwrap().map(|value| value.to_vec()),
+            crate::storage::with_wallet(|files| files.counter())
+                .unwrap()
+                .map(|value| value.to_vec()),
             if malformed_length {
                 None
             } else {

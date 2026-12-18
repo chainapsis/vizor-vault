@@ -24,9 +24,13 @@ thread_local! {
 }
 
 const MAX_PACKET: usize = 4096;
+#[cfg(test)]
 pub(crate) const VAULT_WALLET_COMMAND_COMMIT: u32 = 33;
+#[cfg(test)]
 pub(crate) const VAULT_WALLET_COMMAND_OBSERVE: u32 = 34;
+#[cfg(test)]
 pub(crate) const VAULT_WALLET_COMMAND_ROOT_RECORD: u32 = 35;
+#[cfg(test)]
 pub(crate) const VAULT_WALLET_COMMAND_READ_ROOT_RECORD: u32 = 36;
 
 pub(crate) const OK: u32 = 0;
