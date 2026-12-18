@@ -774,6 +774,17 @@ fn round_adoption_after_retirement_is_pending_without_storage_fault() {
 }
 
 #[test]
+fn cancelled_hidden_open_scan_is_refused() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let (ticket, _) = start(false);
+    let hidden = event(ticket, LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, FRONT);
+    assert_eq!(hidden.status, VaultNativeStatus::Pending);
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_SCANNING);
+    finish_close(ticket, false, false);
+}
+
+#[test]
 fn background_retirement_closes_an_open_scan_and_drops_the_neutral_owner() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();

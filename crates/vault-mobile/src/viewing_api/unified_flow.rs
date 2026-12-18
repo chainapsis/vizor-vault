@@ -847,6 +847,10 @@ fn cancelled_hidden(
         result.status = VaultNativeStatus::InvalidHandle;
         return 0;
     };
+    if !matches!(flow.phase, UNIFIED_PHASE_CLOSING | UNIFIED_PHASE_DRAINED) {
+        result.status = VaultNativeStatus::Pending;
+        return 0;
+    }
     flow.hidden = true;
     let mut effects = 0;
     if flow.phase == UNIFIED_PHASE_DRAINED {
