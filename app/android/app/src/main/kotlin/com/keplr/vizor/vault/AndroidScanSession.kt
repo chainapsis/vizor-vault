@@ -152,7 +152,10 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             val selectedHandle = (value["result"] as? Map<*, *>)?.get("handle") as? String
             val progress = if (value["phase"] == "scanReady" && selectedId != null && selectedHandle != null)
                 activity.sharedSpends.readyProgress(selectedId, selectedHandle) else null
-            activity.rustAdmission.transition { activity.unifiedScans.observeSelectedEvent(value, progress) }
+            val outcome = activity.rustAdmission.transition { activity.unifiedScans.observeSelectedEvent(value, progress) }
+            if (outcome?.status == VaultStatusCode.INTERNAL) {
+                currentCapture?.takeIf { it.source.id == selectedId }?.failCleanup()
+            }
         }
 
         val phase = value["phase"] as? String

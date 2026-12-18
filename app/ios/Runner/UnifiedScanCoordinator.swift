@@ -512,6 +512,11 @@ final class IOSUnifiedScanCoordinator {
       }
     }
     lifecycle.apply(result)
+    if result.status == VaultStatusCode.internalError,
+       let record = selectedCaptureBinding?.record ?? operation?.captureRecord {
+      record.failCleanup()
+      _ = captureCleanupFailed(record)
+    }
   }
 
   // MARK: - Wire helpers

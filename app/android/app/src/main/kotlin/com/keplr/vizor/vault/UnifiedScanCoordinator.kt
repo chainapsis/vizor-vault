@@ -364,10 +364,12 @@ internal class AndroidUnifiedScanCoordinator(
     }
 
     /** Relays selected request facts emitted by the signing round. */
-    fun observeSelectedEvent(value: Map<String, Any?>, progress: Pair<Int, Int>? = null) {
+    fun observeSelectedEvent(
+        value: Map<String, Any?>, progress: Pair<Int, Int>? = null,
+    ): LifecycleResult? {
         scheduler.requireMain()
-        val info = selectedInfo ?: return
-        if (value["id"] as? String != info.id) return
+        val info = selectedInfo ?: return null
+        if (value["id"] as? String != info.id) return null
         val json = runCatching {
             val objectValue = JSONObject(value)
             if (progress != null && value["phase"] == "scanReady") {
@@ -376,8 +378,8 @@ internal class AndroidUnifiedScanCoordinator(
                 objectValue.put("result", result)
             }
             objectValue.toString().encodeToByteArray()
-        }.getOrNull() ?: return
-        native.selectedEvent(info.ticket, json, info.handle)
+        }.getOrNull() ?: return null
+        return native.selectedEvent(info.ticket, json, info.handle)
     }
 
     fun selectedRetired(id: String) {
