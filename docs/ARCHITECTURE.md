@@ -951,10 +951,14 @@ selected mailbox, selection handoff and retirement. Native registers and
 fences/closes the camera, binds the selected capture, alias and selected owner,
 runs cover and keep-awake effects, and relays progress, failure and hidden
 facts; it keeps no candidate copy after `vault_flow_fragment`. The selected
-request mailbox is Rust state read through `vault_unified_flow_snapshot` and
-consumed through `vault_flow_consume`; native copies those fields into the
-unchanged channel replies and relays progress, ready, failure, revocation and
-retirement facts through `vault_unified_report`. Handoff to an address check or
+request mailbox is Rust state read through `vault_unified_flow_snapshot`,
+returned for channel reads through `vault_flow_selected_read`, updated from
+selected-owner events through `vault_flow_selected_event`, and consumed through
+`vault_flow_consume`; native copies those replies into the unchanged channel
+shapes and relays progress, ready, failure, revocation and retirement facts
+through `vault_unified_report`. One Rust notice (`vault_flow_notice` on Android,
+`vault_flow_notice_ios` on iOS) carries each flow event to publish and the
+selected-mailbox hint revision; a repeated read returns no notice. Handoff to an address check or
 signing round transfers the neutral owner inside Rust without native candidate
 bytes. Capture records, consumers and OS callbacks remain native.
 

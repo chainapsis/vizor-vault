@@ -7,7 +7,6 @@
 
 use super::{admission::*, lifecycle::*, private_work::*, *};
 use crate::{address_api, native_api, unified_scan_api};
-use std::ffi::c_char;
 use vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES;
 
 pub const LIFECYCLE_UNIFIED_SCAN_START: u32 = 41;
@@ -129,12 +128,6 @@ fn flow_code_name(code: u32) -> &'static std::ffi::CStr {
     }
 }
 
-/// Static UTF-8 name for one flow code, never freed by the caller.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_flow_code_name(code: u32) -> *const c_char {
-    flow_code_name(code).as_ptr()
-}
-
 fn flow_code_for_name(name: &str) -> Option<u32> {
     Some(match name {
         "unsupported_qr" => FLOW_CODE_UNSUPPORTED_QR,
@@ -229,17 +222,6 @@ unsafe fn bounded_utf8<'a>(bytes: *const u8, len: usize, max: usize) -> Option<&
         unsafe { std::slice::from_raw_parts(bytes, len) }
     };
     std::str::from_utf8(input).ok()
-}
-
-/// Static UTF-8 network name, or null for an unknown wire id.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_flow_network_name(network: u32) -> *const c_char {
-    match network {
-        1 => c"mainnet".as_ptr(),
-        2 => c"testnet".as_ptr(),
-        3 => c"regtest".as_ptr(),
-        _ => std::ptr::null(),
-    }
 }
 
 /// Updates the selected request mailbox through `vault_unified_report`.
@@ -1591,6 +1573,9 @@ fn mailbox_error_report(result: &serde_json::Map<String, serde_json::Value>) -> 
 /// Applies one selected-owner event map serialized as JSON to the Rust mailbox.
 /// The caller already matched the event id to the selected channel identity.
 ///
+/// `progress` packs `unique << 32 | expected`, or `u64::MAX` when native has
+/// no final ready count to relay.
+///
 /// # Safety
 /// `bytes` and `handle` must remain readable for their lengths during this call.
 #[unsafe(no_mangle)]
@@ -1600,6 +1585,7 @@ pub unsafe extern "C" fn vault_flow_selected_event(
     len: usize,
     handle: *const u8,
     handle_len: usize,
+    progress: u64,
 ) -> VaultLifecycleResult {
     let _network_entry = crate::network_api::entry();
     let mut result = VaultLifecycleResult::new(0, 0);
@@ -1611,7 +1597,7 @@ pub unsafe extern "C" fn vault_flow_selected_event(
         result.status = VaultNativeStatus::InvalidInput;
         return result;
     };
-    let Ok(event) = serde_json::from_str::<serde_json::Value>(raw) else {
+    let Ok(mut event) = serde_json::from_str::<serde_json::Value>(raw) else {
         result.status = VaultNativeStatus::InvalidInput;
         return result;
     };
@@ -1633,15 +1619,35 @@ pub unsafe extern "C" fn vault_flow_selected_event(
         result.status = VaultNativeStatus::InvalidInput;
         return result;
     }
+    let phase = object
+        .get("phase")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if phase == "scanReady" && progress != u64::MAX {
+        let Some(result_value) = event
+            .as_object_mut()
+            .and_then(|value| value.get_mut("result"))
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            result.status = VaultNativeStatus::InvalidInput;
+            return result;
+        };
+        result_value.insert("uniqueFragments".into(), serde_json::json!(progress >> 32));
+        result_value.insert(
+            "expectedFragments".into(),
+            serde_json::json!(progress as u32),
+        );
+    }
+    let Some(object) = event.as_object() else {
+        result.status = VaultNativeStatus::InvalidInput;
+        return result;
+    };
     let Some(result_object) = object.get("result").and_then(serde_json::Value::as_object) else {
         result.status = VaultNativeStatus::InvalidInput;
         return result;
     };
-    let phase = object
-        .get("phase")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default();
-    let (report, value, extra) = match phase {
+    let (report, value, extra) = match phase.as_str() {
         "scanProgress" => {
             if result_object.len() != 2 {
                 (FLOW_REPORT_FAILURE, FLOW_CODE_NATIVE, 0)

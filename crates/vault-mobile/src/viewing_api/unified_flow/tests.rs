@@ -362,6 +362,7 @@ fn selected_ready_event_uses_final_fragment_count() {
             event_json.len(),
             handle.as_ptr(),
             handle.len(),
+            u64::MAX,
         )
     };
     assert_eq!(applied.status, VaultNativeStatus::Ok);

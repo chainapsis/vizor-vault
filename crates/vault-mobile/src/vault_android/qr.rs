@@ -126,40 +126,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanAdoptR
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedFlowSnapshot<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    ticket: jlong,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        let flow = vault_unified_flow_snapshot(ticket as u64);
-        let mut packet = [0u8; 40];
-        for (index, value) in [
-            flow.status,
-            flow.kind,
-            flow.phase,
-            flow.revision,
-            flow.unique_fragments,
-            flow.expected_fragments,
-            flow.guidance,
-            flow.detected_network,
-            flow.refusal,
-            flow.flags,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            packet[index * 4..index * 4 + 4].copy_from_slice(&value.to_be_bytes());
-        }
-        let Ok(output) = env.byte_array_from_slice(&packet) else {
-            return ptr::null_mut();
-        };
-        output.into_raw()
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowState<'local>(
     _env: JNIEnv<'local>,
     _object: JniObject<'local>,
@@ -206,25 +172,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedReport<'lo
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowCodeName<'local>(
-    env: JNIEnv<'local>,
-    _object: JniObject<'local>,
-    code: jint,
-) -> jstring {
-    catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: The static name stays valid for the whole JNI copy.
-        let name = unsafe { std::ffi::CStr::from_ptr(vault_flow_code_name(code as u32)) };
-        let Ok(text) = name.to_str() else {
-            return ptr::null_mut();
-        };
-        env.new_string(text)
-            .map(|value| value.into_raw())
-            .unwrap_or(ptr::null_mut())
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowCodeNamed<'local>(
     mut env: JNIEnv<'local>,
     _object: JniObject<'local>,
@@ -243,28 +190,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowCodeNamed<'lo
         (unsafe { vault_flow_code_named(bytes.as_ptr(), bytes.len()) }) as jint
     }))
     .unwrap_or(crate::viewing_api::unified_flow::FLOW_NAME_UNKNOWN as jint)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowNetworkName<'local>(
-    env: JNIEnv<'local>,
-    _object: JniObject<'local>,
-    network: jint,
-) -> jstring {
-    catch_unwind(AssertUnwindSafe(|| {
-        let pointer = vault_flow_network_name(network as u32);
-        if pointer.is_null() {
-            return ptr::null_mut();
-        }
-        // SAFETY: The static name stays valid for the whole JNI copy.
-        let Ok(text) = unsafe { std::ffi::CStr::from_ptr(pointer) }.to_str() else {
-            return ptr::null_mut();
-        };
-        env.new_string(text)
-            .map(|value| value.into_raw())
-            .unwrap_or(ptr::null_mut())
-    }))
-    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -323,6 +248,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowSelectedEvent
     ticket: jlong,
     event: JByteArray<'local>,
     handle: JString<'local>,
+    progress: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let Ok(event) = env.convert_byte_array(&event) else {
@@ -343,6 +269,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowSelectedEvent
                 event.len(),
                 handle_bytes.as_ptr(),
                 handle_bytes.len(),
+                progress as u64,
             )
         };
         session::lifecycle_packet(&env, &result)

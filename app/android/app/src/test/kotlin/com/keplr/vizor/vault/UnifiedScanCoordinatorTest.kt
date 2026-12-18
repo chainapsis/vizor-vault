@@ -252,7 +252,7 @@ private class ScriptedUnifiedNative(
         else -> -1
     }
     override fun selectedRead(ticket: Long, id: String, handle: String): String? = null
-    override fun selectedEvent(ticket: Long, event: ByteArray, handle: String) = LifecycleResult()
+    override fun selectedEvent(ticket: Long, event: ByteArray, handle: String, progress: Long) = LifecycleResult()
     override fun notice(ticket: Long): String? = when {
         phase == UnifiedPhase.SCANNING && guidance in FlowCode.UNSUPPORTED_QR..FlowCode.ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK ->
             "{\"event\":{\"phase\":\"unsupported\",\"result\":{\"code\":\"unsupported_qr\",\"detectedNetwork\":null}}}"

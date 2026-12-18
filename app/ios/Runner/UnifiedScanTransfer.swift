@@ -147,7 +147,7 @@ extension IOSUnifiedScanCoordinator {
     }
     nextGeneration += 1
     let current = Operation(id: id, alias: alias, generation: nextGeneration,
-      ticket: registration.ticket, work: registration, storageOwner: root)
+      ticket: registration.ticket, storageOwner: root)
     selectedRequest = nil; operation = current
     let started = sendEvent(VAULT_LIFECYCLE_UNIFIED_SCAN_START, current,
                             extra: purpose == .address ? VAULT_FACT_ADDRESS_ONLY : 0)
@@ -419,7 +419,7 @@ extension IOSUnifiedScanCoordinator {
     current.selectedHandle = selectedHandle
     if selection == .request {
       selectedRequest = SelectedRequestInfo(ticket: current.ticket, id: current.id,
-        handle: selectedHandle, lastHintedRevision: snapshot(current.ticket).revision)
+        handle: selectedHandle)
     }
     current.adoptRunning = false
     let facts: UInt32 = selection == .request && readyCaptureClosed ? VAULT_FACT_CAPTURE_CLOSED : 0
@@ -428,7 +428,7 @@ extension IOSUnifiedScanCoordinator {
     // The reply, not a second phase query, decides whether a pending close won.
     guard selectedResult.status == 0,
           selectedResult.effects & VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE == 0 else {
-      let failure = current.pendingFailure?.failure ?? .cancelled
+      let failure = current.pendingFailure ?? .cancelled
       let completion = current.adoptCompletion
       current.adoptCompletion = nil
       if post.phase < VAULT_UNIFIED_PHASE_CLOSING { _ = applyFlowFailure(current, failure) }
@@ -477,10 +477,6 @@ extension IOSUnifiedScanCoordinator {
     let state = snapshot(current.ticket)
     if command.selection == .address || state.flags & VAULT_FLOW_FLAG_MAILBOX_READY != 0 {
       keepAwake(current.id, false)
-    }
-    if var request = selectedRequest, request.id == current.id {
-      request.lastHintedRevision = max(request.lastHintedRevision, state.revision)
-      selectedRequest = request
     }
     current.stop = nil; current.sourceAdmission = nil; operation = nil
     return .success(["version": 1, "id": current.id, "handle": current.alias,

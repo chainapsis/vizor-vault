@@ -125,13 +125,18 @@ zeroized on every close or transfer, and native keeps no candidate copy after
 
 A request selection publishes a Rust mailbox with its revision, progress counts,
 phase (`scanning|scanReady|error|revoked`) and first terminal cause. Native
-relays progress, ready, failure, revocation and retirement facts and copies the
-Rust snapshot into the existing `readSelectedScanState` / `consumeSelectedScanState`
-and `selectedScanStateChanged` channel shapes. Only an exact revision consumes;
-consuming a scanning mailbox answers busy. Selection acknowledgement, alias
-binding and selected-owner cleanup stay exact to the operation, selected handle
-and capture record. Native capture records and presentation handoff remain until
-camera/capture consolidation.
+relays progress, ready, failure, revocation and retirement facts through
+`vault_unified_report`, updates the mailbox from selected-owner events through
+`vault_flow_selected_event`, reads it through `vault_flow_selected_read`, and
+consumes it through `vault_flow_consume`; those replies keep the existing
+`readSelectedScanState` / `consumeSelectedScanState` and
+`selectedScanStateChanged` channel shapes. Rust delivers flow changes as one
+notice (`vault_flow_notice` on Android, `vault_flow_notice_ios` on iOS) with the
+event and any new selected hint revision; repeated reads return none. Only an
+exact revision consumes; consuming a scanning mailbox answers busy. Selection
+acknowledgement, alias binding and selected-owner cleanup stay exact to the
+operation, selected handle and capture record. Native capture records and
+presentation handoff remain until camera/capture consolidation.
 
 ## Plain receive-address scan
 

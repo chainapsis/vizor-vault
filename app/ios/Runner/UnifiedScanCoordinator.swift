@@ -24,14 +24,11 @@ final class IOSUnifiedScanCoordinator {
     IOSCameraAdmission, @escaping (IOSUnifiedCaptureStop?) -> Void
   ) -> Bool
 
-  struct PendingFailure { let failure: IOSVaultFailure }
-
   final class Operation {
     let id: String
     let alias: String
     let generation: Int64
     let ticket: UInt64
-    let work: IOSPrivateWorkRegistration
     let storageOwner: IOSVaultStorageGate.Owner
     var selection: IOSUnifiedScanCommand.Selection?
     var selectedHandle: String?
@@ -43,7 +40,7 @@ final class IOSUnifiedScanCoordinator {
     var terminalSourceConsumer: IOSCaptureConsumer?
     var adoptRunning = false
     var adoptCompletion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
-    var pendingFailure: PendingFailure?
+    var pendingFailure: IOSVaultFailure?
     var userCancelled = false
     var cameraRegistrationFailed = false
     var unpublished = false
@@ -52,9 +49,9 @@ final class IOSUnifiedScanCoordinator {
     var hidden = false
 
     init(id: String, alias: String, generation: Int64, ticket: UInt64,
-         work: IOSPrivateWorkRegistration, storageOwner: IOSVaultStorageGate.Owner) {
+         storageOwner: IOSVaultStorageGate.Owner) {
       self.id = id; self.alias = alias; self.generation = generation
-      self.ticket = ticket; self.work = work; self.storageOwner = storageOwner
+      self.ticket = ticket; self.storageOwner = storageOwner
     }
   }
 
@@ -62,7 +59,6 @@ final class IOSUnifiedScanCoordinator {
     let ticket: UInt64
     let id: String
     let handle: String
-    var lastHintedRevision: UInt32
   }
 
   struct SelectedCaptureBinding {
@@ -261,18 +257,11 @@ final class IOSUnifiedScanCoordinator {
        let phase = event["phase"] as? String, let result = event["result"] as? [String: Any] {
       self.event(envelope(current, phase: phase, result: result))
     }
-    if var request = selectedRequest, request.ticket == ticket {
-      let state = snapshot(ticket)
-      if state.phase != VAULT_UNIFIED_PHASE_NONE,
-         state.flags & VAULT_FLOW_FLAG_MAILBOX_RETIRED == 0,
-         state.revision > 0, state.revision > request.lastHintedRevision {
-        request.lastHintedRevision = state.revision
-        selectedRequest = request
-        selectedStateChanged([
-          "version": 1, "id": request.id, "handle": request.handle,
-          "revision": Int64(state.revision),
-        ])
-      }
+    if let request = selectedRequest, request.ticket == ticket,
+       let hint = notice?["hint"] as? Int {
+      selectedStateChanged([
+        "version": 1, "id": request.id, "handle": request.handle, "revision": hint,
+      ])
     }
     if let current = operation, snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_CLOSED,
        current.hidden { finalizeClosed(current) }
@@ -375,7 +364,7 @@ final class IOSUnifiedScanCoordinator {
   }
 
   private func notePending(_ current: Operation, _ failure: IOSVaultFailure) {
-    if current.adoptRunning { current.pendingFailure = PendingFailure(failure: failure) }
+    if current.adoptRunning { current.pendingFailure = failure }
   }
 
   func cancelHandle(_ alias: String) {
@@ -492,22 +481,16 @@ final class IOSUnifiedScanCoordinator {
 
   func observeSelectedEvent(_ value: [String: Any], progress: IOSSelectedScanProgress? = nil) {
     precondition(Thread.isMainThread)
-    var payload = value
-    if let progress, value["phase"] as? String == "scanReady" {
-      var result = (payload["result"] as? [String: Any]) ?? [:]
-      result["uniqueFragments"] = Int(progress.unique)
-      result["expectedFragments"] = Int(progress.expected)
-      payload["result"] = result
-    }
     guard let id = value["id"] as? String, let request = selectedRequest,
-          request.id == id, JSONSerialization.isValidJSONObject(payload),
-          let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+          request.id == id, JSONSerialization.isValidJSONObject(value),
+          let data = try? JSONSerialization.data(withJSONObject: value) else { return }
     let handle = Array(request.handle.utf8)
+    let packed = progress.map { (UInt64($0.unique) << 32) | UInt64($0.expected) } ?? UInt64.max
     let result = data.withUnsafeBytes { raw in
       handle.withUnsafeBufferPointer { handleBytes in
         vault_flow_selected_event(
           request.ticket, raw.bindMemory(to: UInt8.self).baseAddress, data.count,
-          handleBytes.baseAddress, handleBytes.count)
+          handleBytes.baseAddress, handleBytes.count, packed)
       }
     }
     lifecycle.apply(result)
@@ -547,14 +530,10 @@ final class IOSUnifiedScanCoordinator {
     withUnsafeBytes(of: token) { $0.contains { $0 != 0 } }
   }
 
-  static func flowCodeNamed(_ code: String) -> UInt32? {
-    let bytes = Array(code.utf8)
-    let named = bytes.withUnsafeBufferPointer { vault_flow_code_named($0.baseAddress, $0.count) }
-    return named == UInt32.max ? nil : named
-  }
-
   static func flowCode(_ failure: IOSVaultFailure) -> UInt32 {
-    flowCodeNamed(errorCode(failure)) ?? VAULT_FLOW_CODE_NATIVE
+    let bytes = Array(errorCode(failure).utf8)
+    let named = bytes.withUnsafeBufferPointer { vault_flow_code_named($0.baseAddress, $0.count) }
+    return named == UInt32.max ? VAULT_FLOW_CODE_NATIVE : named
   }
 
   static func refusalStatus(_ failure: IOSVaultFailure) -> UInt32 {

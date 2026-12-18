@@ -159,31 +159,18 @@ enum {
 #define VAULT_FLOW_CODE_NONE 0u
 #define VAULT_FLOW_CODE_UNSUPPORTED_QR 1u
 #define VAULT_FLOW_CODE_PAYMENT_LINK 2u
-#define VAULT_FLOW_CODE_ADDRESS_MALFORMED 3u
-#define VAULT_FLOW_CODE_ADDRESS_TOO_LONG 4u
-#define VAULT_FLOW_CODE_ADDRESS_TOO_LONG_WRONG_NETWORK 5u
 #define VAULT_FLOW_CODE_ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK 6u
-#define VAULT_FLOW_CODE_INACTIVE 7u
-#define VAULT_FLOW_CODE_BUSY 8u
 #define VAULT_FLOW_CODE_CANCELLED 9u
-#define VAULT_FLOW_CODE_EXPIRED 10u
-#define VAULT_FLOW_CODE_DENIED 11u
 #define VAULT_FLOW_CODE_UNAVAILABLE 12u
-#define VAULT_FLOW_CODE_CAMERA_PERMISSION 13u
 #define VAULT_FLOW_CODE_STORAGE 14u
 #define VAULT_FLOW_CODE_NATIVE 15u
 #define VAULT_FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED 16u
-#define VAULT_FLOW_CODE_CONTEXT_CHANGED 17u
 #define VAULT_FLOW_FLAG_CONSUMED 1u
-#define VAULT_FLOW_FLAG_RETAINED 2u
-#define VAULT_FLOW_FLAG_REPLACEMENT 4u
-#define VAULT_FLOW_FLAG_REPLAY 8u
 #define VAULT_FLOW_FLAG_MAILBOX_SCANNING 16u
 #define VAULT_FLOW_FLAG_MAILBOX_READY 32u
 #define VAULT_FLOW_FLAG_MAILBOX_ERROR 64u
 #define VAULT_FLOW_FLAG_MAILBOX_REVOKED 128u
 #define VAULT_FLOW_FLAG_MAILBOX_RETIRED 256u
-#define VAULT_FLOW_FLAG_MAILBOX_FAULT 512u
 #define VAULT_FLOW_CONSUME_CONSUMED 1u
 #define VAULT_FLOW_CONSUME_CHANGED 2u
 #define VAULT_FLOW_CONSUME_BUSY 3u
@@ -876,14 +863,13 @@ VaultFlowSnapshot vault_unified_flow_snapshot(uint64_t ticket);
 uint32_t vault_unified_flow_state(uint64_t ticket);
 uint64_t vault_unified_flow_progress(uint64_t ticket);
 /* Static UTF-8 flow code and network names; never freed by the caller. */
-const char *vault_flow_code_name(uint32_t code);
 uint32_t vault_flow_code_named(const uint8_t *name, size_t len);
-const char *vault_flow_network_name(uint32_t network);
 uint32_t vault_flow_consume(uint64_t ticket, uint32_t revision);
 VaultMobileBuffer vault_flow_selected_read(uint64_t ticket,
     const uint8_t *id, size_t id_len, const uint8_t *handle, size_t handle_len);
 VaultLifecycleResult vault_flow_selected_event(uint64_t ticket,
-    const uint8_t *event, size_t len, const uint8_t *handle, size_t handle_len);
+    const uint8_t *event, size_t len, const uint8_t *handle, size_t handle_len,
+    uint64_t progress);
 VaultMobileBuffer vault_flow_notice(uint64_t ticket);
 VaultMobileBuffer vault_flow_notice_ios(uint64_t ticket);
 VaultLifecycleResult vault_unified_report(uint64_t ticket, uint32_t report,

@@ -25,6 +25,20 @@ internal class LifecycleResult(val effects: Int = 0, val reply: Int = 0, val fla
     }
 }
 
+/** Rust owns classification, mailbox, selection and retirement for one unified flow. */
+internal interface UnifiedFlowNative {
+    fun event(event: Int, ticket: Long, facts: Int): LifecycleResult
+    fun fragment(ticket: Long, bytes: ByteArray): LifecycleResult
+    fun state(ticket: Long): Int; fun progress(ticket: Long): Long
+    fun adoptAddress(ticket: Long): Int; fun adoptRound(ticket: Long): ByteArray?
+    fun consume(ticket: Long, revision: Int): Int
+    fun report(ticket: Long, report: Int, value: Int, extra: Int): LifecycleResult
+    fun flowCodeNamed(name: String): Int
+    fun selectedRead(ticket: Long, id: String, handle: String): String?
+    fun selectedEvent(ticket: Long, event: ByteArray, handle: String, progress: Long): LifecycleResult
+    fun notice(ticket: Long): String?
+}
+
 /**
  * Reports lifecycle, Lock and hidden close to their one Rust owner and runs
  * what it returns: effects from the lowest bit up, one timer, one worker step.
@@ -83,20 +97,13 @@ internal class AndroidLifecycleDriver(
     var unifiedAdmission: () -> AndroidRustAdmission? = { null }
     override fun state(ticket: Long): Int = NativeBridge.flowState(ticket)
     override fun progress(ticket: Long): Long = NativeBridge.flowProgress(ticket)
-    override fun adoptAddress(ticket: Long): Int = (unifiedAdmission() ?: AndroidRustAdmission()).transition {
-        NativeBridge.unifiedScanAdoptAddress(ticket)
-    }
-    override fun adoptRound(ticket: Long): ByteArray? = (unifiedAdmission() ?: AndroidRustAdmission()).transition {
-        NativeBridge.unifiedScanAdoptRound(ticket)
-    }
+    override fun adoptAddress(ticket: Long): Int = (unifiedAdmission() ?: AndroidRustAdmission()).transition { NativeBridge.unifiedScanAdoptAddress(ticket) }
+    override fun adoptRound(ticket: Long): ByteArray? = (unifiedAdmission() ?: AndroidRustAdmission()).transition { NativeBridge.unifiedScanAdoptRound(ticket) }
     override fun consume(ticket: Long, revision: Int): Int = NativeBridge.flowConsume(ticket, revision)
-    override fun report(ticket: Long, report: Int, value: Int, extra: Int): LifecycleResult =
-        LifecycleResult.decode(NativeBridge.unifiedReport(ticket, report, value, extra)).also { apply(it, 0) }
+    override fun report(ticket: Long, report: Int, value: Int, extra: Int): LifecycleResult = LifecycleResult.decode(NativeBridge.unifiedReport(ticket, report, value, extra)).also { apply(it, 0) }
     override fun flowCodeNamed(name: String): Int = NativeBridge.flowCodeNamed(name)
-    override fun selectedRead(ticket: Long, id: String, handle: String): String? =
-        NativeBridge.flowSelectedRead(ticket, id, handle)
-    override fun selectedEvent(ticket: Long, event: ByteArray, handle: String): LifecycleResult =
-        LifecycleResult.decode(NativeBridge.flowSelectedEvent(ticket, event, handle)).also { apply(it, 0) }
+    override fun selectedRead(ticket: Long, id: String, handle: String): String? = NativeBridge.flowSelectedRead(ticket, id, handle)
+    override fun selectedEvent(ticket: Long, event: ByteArray, handle: String, progress: Long): LifecycleResult = LifecycleResult.decode(NativeBridge.flowSelectedEvent(ticket, event, handle, progress)).also { apply(it, 0) }
     override fun notice(ticket: Long): String? = NativeBridge.flowNotice(ticket)
 
     private fun admitted(result: LifecycleResult) = result.flags and LifecycleFlag.ADMITTED != 0
