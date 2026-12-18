@@ -47,6 +47,10 @@ class MultiWalletInstrumentation : Instrumentation() {
     private var removalNamespace: String? = null
     private var retirementStage: String? = null
     private var retirementBackground = false
+    private var custodyScenario: String? = null
+    private var installPhase: String? = null
+    private var setupKillStage: String? = null
+    private var wrongPinScenario: String? = null
     private fun record(name: String, body: () -> Unit) {
         step = name
         body()
@@ -56,11 +60,17 @@ class MultiWalletInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         requestedCase = arguments?.getString("case") ?: "native-flow"
-        check(requestedCase in setOf("native-flow", "coordinator-fresh-root", "keystore-policy", "actual-keystore-flow", "actual-keystore-last-removal", "temporary-cleanup", "privacy-lock-epoch"))
+        check(requestedCase in setOf("native-flow", "coordinator-fresh-root", "keystore-policy", "actual-keystore-flow", "actual-keystore-last-removal", "actual-keystore-custody", "actual-keystore-storage-install", "actual-keystore-wrong-pin", "temporary-cleanup", "privacy-lock-epoch"))
         if (requestedCase == "actual-keystore-last-removal") {
             removalPhase = arguments?.getString("phase").also {
                 check(it in setOf("create", "remove", "reopen", "restore", "open-restored",
-                    "remove-restored", "create-again", "open-created", "setup-retirement", "duplicate-pin"))
+                    "remove-restored", "create-again", "open-created", "setup-retirement", "duplicate-pin",
+                    "setup-kill"))
+            }
+            if (removalPhase == "setup-kill") {
+                setupKillStage = arguments?.getString("stage").also {
+                    check(it in setOf("journal", "key", "root", "journal-finished", "document", "after-pin"))
+                }
             }
             if (removalPhase == "setup-retirement") {
                 retirementStage = arguments?.getString("stage").also {
@@ -72,6 +82,30 @@ class MultiWalletInstrumentation : Instrumentation() {
                     "cancel" -> false
                     else -> error("Unknown setup retirement event")
                 }
+            }
+            removalNamespace = arguments?.getString("namespace").also {
+                check(it != null && it.matches(Regex("h1-[a-z0-9-]{1,60}")))
+            }
+        }
+        if (requestedCase == "actual-keystore-custody") {
+            custodyScenario = arguments?.getString("scenario").also {
+                check(it in setOf("attempts", "root", "wallets", "key"))
+            }
+            removalNamespace = arguments?.getString("namespace").also {
+                check(it != null && it.matches(Regex("h1-[a-z0-9-]{1,60}")))
+            }
+        }
+        if (requestedCase == "actual-keystore-storage-install") {
+            installPhase = arguments?.getString("phase").also {
+                check(it in setOf("fail", "retry"))
+            }
+            removalNamespace = arguments?.getString("namespace").also {
+                check(it != null && it.matches(Regex("h1-[a-z0-9-]{1,60}")))
+            }
+        }
+        if (requestedCase == "actual-keystore-wrong-pin") {
+            wrongPinScenario = arguments?.getString("scenario").also {
+                check(it in setOf("unlock", "delete", "change-pin"))
             }
             removalNamespace = arguments?.getString("namespace").also {
                 check(it != null && it.matches(Regex("h1-[a-z0-9-]{1,60}")))
@@ -94,6 +128,9 @@ class MultiWalletInstrumentation : Instrumentation() {
                 "keystore-policy" -> realKeyStorePolicy()
                 "actual-keystore-flow" -> actualKeystoreFlow()
                 "actual-keystore-last-removal" -> actualKeystoreLastRemoval()
+                "actual-keystore-custody" -> actualKeystoreCustody()
+                "actual-keystore-storage-install" -> actualKeystoreStorageInstall()
+                "actual-keystore-wrong-pin" -> actualKeystoreWrongPin()
                 "coordinator-fresh-root" -> coordinatorFreshRoot()
                 else -> nativeFlow()
             }
@@ -127,7 +164,9 @@ class MultiWalletInstrumentation : Instrumentation() {
             result.putString("failureClass", failure.javaClass.name)
             result.putString(
                 "failureMessage",
-                if (requestedCase in setOf("actual-keystore-last-removal", "actual-keystore-flow")) {
+                if (requestedCase in setOf("actual-keystore-last-removal", "actual-keystore-flow",
+                        "actual-keystore-custody", "actual-keystore-storage-install",
+                        "actual-keystore-wrong-pin")) {
                     "withheld for protected flow"
                 } else failure.message ?: "none"
             )
@@ -609,9 +648,61 @@ class MultiWalletInstrumentation : Instrumentation() {
                 activity.clearGeneratedWords()
             }
         }
+        fun testSetupKill(target: String) {
+            val stage = setupKillStage
+            step = "setup-kill-$target-enter"
+            ordinarySetup(true)
+            SetupLockUi(this).select()
+            val ui = CredentialUi(this)
+            awaitCondition("setup-kill-$target-set-pin") { ui.hasLabel("Set a PIN") }
+            submitPasscode()
+            awaitCondition("setup-kill-$target-confirm-pin") { ui.hasLabel("Confirm PIN") }
+            if (stage == "after-pin") {
+                submitPasscode()
+                awaitCondition("setup-kill-$target-after-pin") { SetupBackupUi(this).introductionVisible() }
+                android.util.Log.i("VaultE2E", "setup-kill-$target-halt-after-pin")
+                Runtime.getRuntime().halt(72)
+                error("Process halt returned")
+            }
+            val directory = activity.testRoot.resolve("multi-wallet")
+            val watcher = Thread {
+                val deadline = android.os.SystemClock.elapsedRealtime() + 60_000L
+                while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                    val alias = if (stage == "key") runCatching { activity.actualSystemKeys.contains() }.getOrDefault(false) else false
+                    val journal = Files.isRegularFile(directory.resolve("root.prepare"))
+                    val root = Files.isRegularFile(directory.resolve("root.bin"))
+                    val document = Files.isRegularFile(directory.resolve("wallets.bin"))
+                    val finished = if (journal) runCatching {
+                        Files.readAllBytes(directory.resolve("root.prepare"))[8] == 1.toByte()
+                    }.getOrDefault(false) else false
+                    val hit = when (stage) {
+                        "journal" -> journal && !root && !document
+                        "key" -> alias && !root && !document
+                        "root" -> root && !document
+                        "journal-finished" -> finished && !document
+                        "document" -> document && !journal
+                        else -> false
+                    }
+                    if (hit) {
+                        android.util.Log.i("VaultE2E", "setup-kill-$target-halt-$stage alias=$alias journal=$journal finished=$finished root=$root document=$document")
+                        Runtime.getRuntime().halt(71)
+                    }
+                    Thread.sleep(1)
+                }
+            }
+            watcher.isDaemon = true
+            watcher.start()
+            submitPasscode()
+            android.os.SystemClock.sleep(30_000)
+            error("Setup kill watcher did not reach $stage")
+        }
         val setup = phase in setOf("create", "restore", "create-again")
         val coldPIN = phase in setOf("remove", "open-restored", "remove-restored", "open-created", "duplicate-pin")
         try {
+            if (phase == "setup-kill") {
+                val target = checkNotNull(removalNamespace)
+                testSetupKill(target)
+            }
             if (phase == "setup-retirement") {
                 val stage = checkNotNull(retirementStage)
                 testSetupRetirement(stage, retirementBackground)
@@ -710,6 +801,264 @@ class MultiWalletInstrumentation : Instrumentation() {
             // Only the opaque encrypted root record stays in the test sandbox;
             // no generated word, dictionary index or plaintext root is exported.
         }
+    }
+
+    private fun actualKeystoreCustody() {
+        val scenario = checkNotNull(custodyScenario)
+        val namespace = checkNotNull(removalNamespace)
+        val base = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery").resolve(namespace)
+        val directory = base.resolve("multi-wallet")
+        val backup = base.resolve("custody-backup")
+        val files = listOf("attempts.bin", "root.bin", "wallets.bin")
+        val keys = SystemVaultKeys("com.keplr.vizor.vault.e2e.$namespace")
+        step = "custody-$scenario-prepare"
+        Files.createDirectories(directory)
+        Files.createDirectories(backup)
+        if (files.any { !Files.isRegularFile(backup.resolve(it)) }) {
+            for (name in files) {
+                check(Files.isRegularFile(directory.resolve(name))) { "occupied store missing $name before backup" }
+                Files.copy(directory.resolve(name), backup.resolve(name),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+        // Restore the complete occupied store before removing exactly one item.
+        for (name in files) {
+            Files.copy(backup.resolve(name), directory.resolve(name),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        Files.deleteIfExists(directory.resolve("root.prepare"))
+        val keyBefore = keys.contains()
+        check(keyBefore) { "Keystore key missing before $scenario probe" }
+        when (scenario) {
+            "attempts" -> Files.delete(directory.resolve("attempts.bin"))
+            "root" -> Files.delete(directory.resolve("root.bin"))
+            "wallets" -> Files.delete(directory.resolve("wallets.bin"))
+            "key" -> {
+                keys.deleteFixed()
+                keys.requireAbsent()
+            }
+        }
+        val remaining = files.filter { Files.isRegularFile(directory.resolve(it)) }.associateWith {
+            sha256(Files.readAllBytes(directory.resolve(it)))
+        }
+        val activity = startActivitySync(
+            Intent(targetContext, E2EMainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("vaultMultiWalletStoreMode", true)
+                .putExtra("vaultActualSystemStoreMode", true)
+                .putExtra("vaultActualSystemSetupAdmission", true)
+                .putExtra("vaultWalkthroughR3", true)
+                .putExtra("vaultE2ERootNamespace", namespace),
+        ) as E2EMainActivity
+        fun flutterNode(id: String): android.view.accessibility.AccessibilityNodeInfo? {
+            fun find(node: android.view.accessibility.AccessibilityNodeInfo): android.view.accessibility.AccessibilityNodeInfo? {
+                if (node.isVisibleToUser && node.viewIdResourceName == id) return node
+                repeat(node.childCount) { index -> node.getChild(index)?.let { find(it)?.let { return it } } }
+                return null
+            }
+            return uiAutomation.rootInActiveWindow?.let(::find)
+        }
+        val expected = when (scenario) {
+            "attempts" -> VaultInventoryState.LOCKED
+            "wallets" -> VaultInventoryState.EMPTY
+            else -> VaultInventoryState.MISSING
+        }
+        try {
+            step = "custody-$scenario-observed"
+            awaitCondition("custody-$scenario-inventory-${expected.name}") {
+                activity.lastInventoryState == expected
+            }
+            val observed = runOnMainValue { activity.inspectNativeInventory().state }
+            check(observed == expected) { "Custody $scenario inventory $observed != $expected" }
+            if (scenario == "attempts") {
+                step = "custody-$scenario-unlock-prompt"
+                awaitCondition("custody-$scenario-unlock-prompt") { CredentialUi(this).isVisible() }
+                check(flutterNode("vault.setup.create") == null)
+            } else if (scenario == "wallets") {
+                step = "custody-$scenario-root-only-setup-presented"
+                awaitCondition("custody-$scenario-root-only-setup") {
+                    flutterNode("vault.setup.create") != null
+                }
+            } else {
+                step = "custody-$scenario-setup-hidden"
+                android.os.SystemClock.sleep(1_000)
+                check(flutterNode("vault.setup.create") == null) { "Setup offered for custody $scenario" }
+                check(flutterNode("vault.setup.restore") == null)
+            }
+            for ((name, digest) in remaining) {
+                check(sha256(Files.readAllBytes(directory.resolve(name))) == digest) {
+                    "Remaining file $name changed during $scenario probe"
+                }
+            }
+            val keyAfter = keys.contains()
+            if (scenario == "key") check(!keyAfter) else check(keyAfter)
+            val removedAbsent = when (scenario) {
+                "attempts" -> !Files.exists(directory.resolve("attempts.bin"))
+                "root" -> !Files.exists(directory.resolve("root.bin"))
+                "wallets" -> !Files.exists(directory.resolve("wallets.bin"))
+                "key" -> true
+                else -> false
+            }
+            check(removedAbsent) { "App restored or recreated the removed $scenario custody item" }
+            val metadata = JSONObject().put("scenario", scenario).put("namespace", namespace)
+                .put("pid", android.os.Process.myPid()).put("inventory", observed.name)
+                .put("keyPresentBefore", keyBefore).put("keyPresentAfter", keyAfter)
+                .put("remainingFilesUnchanged", true).put("removedItemStillAbsent", true)
+                .put("realAndroidKeyStore", true).put("setupShown", scenario == "wallets")
+                .put("unlockPromptShown", scenario == "attempts")
+            java.io.File(location, "custody-$scenario.json").writeText(metadata.toString(2))
+            rows.put(JSONObject().put("name", "actual-keystore-custody-$scenario")
+                .put("pass", true).put("scenario", scenario).put("inventory", observed.name))
+        } finally {
+            runOnMainSync { activity.finish() }
+            waitForIdleSync()
+            awaitCondition("custody-$scenario-activity-destroyed") { activity.isDestroyed }
+            // Restore files for the next one-at-a-time scenario; the key probe is last.
+            for (name in files) {
+                if (Files.isRegularFile(backup.resolve(name))) {
+                    Files.copy(backup.resolve(name), directory.resolve(name),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                }
+            }
+            activity.clearGeneratedWords()
+        }
+    }
+
+    private fun actualKeystoreStorageInstall() {
+        val phase = checkNotNull(installPhase)
+        val namespace = checkNotNull(removalNamespace)
+        if (phase == "fail") {
+            record("actual-keystore-storage-install-fails-once") {
+                step = "storage-install-invalid-path"
+                AndroidWalletStorage.resetForTest()
+                val blocker = location.toPath().resolve("not-a-directory")
+                Files.write(blocker, byteArrayOf(1))
+                val invalid = blocker.resolve("vault-area")
+                val failed = AndroidWalletStorage.ensureInstalled(invalid)
+                check(!failed) { "Storage install unexpectedly accepted an invalid path" }
+                rows.put(JSONObject().put("name", "storage-install-failure-observed")
+                    .put("pass", true).put("pid", android.os.Process.myPid())
+                    .put("installResult", false))
+            }
+            return
+        }
+        record("actual-keystore-storage-install-retry-after-restart") {
+            step = "storage-install-retry-activity"
+            val directory = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+                .resolve(namespace).resolve("multi-wallet")
+            val activity = startActivitySync(
+                Intent(targetContext, E2EMainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra("vaultMultiWalletStoreMode", true)
+                    .putExtra("vaultActualSystemStoreMode", true)
+                    .putExtra("vaultActualSystemSetupAdmission", true)
+                    .putExtra("vaultE2ERootNamespace", namespace),
+            ) as E2EMainActivity
+            try {
+                awaitCondition("storage-install-retry-inventory") {
+                    activity.lastInventoryState == VaultInventoryState.EMPTY
+                }
+                check(AndroidWalletStorage.ensureInstalled(directory))
+                val metadata = JSONObject().put("phase", phase)
+                    .put("pid", android.os.Process.myPid()).put("inventory", "empty")
+                    .put("installRetrySucceeded", true).put("realAndroidKeyStore", true)
+                java.io.File(location, "storage-install-$phase.json").writeText(metadata.toString(2))
+                rows.put(JSONObject().put("name", "storage-install-retry-after-restart")
+                    .put("pass", true).put("inventory", "empty"))
+            } finally {
+                runOnMainSync { activity.finish() }
+                waitForIdleSync()
+                awaitCondition("storage-install-retry-activity-destroyed") { activity.isDestroyed }
+                activity.clearGeneratedWords()
+            }
+        }
+    }
+
+    private fun actualKeystoreWrongPin() {
+        val scenario = checkNotNull(wrongPinScenario)
+        val namespace = checkNotNull(removalNamespace)
+        val directory = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+            .resolve(namespace).resolve("multi-wallet")
+        val files = listOf("attempts.bin", "root.bin", "wallets.bin")
+        fun digest(name: String): String {
+            val path = directory.resolve(name)
+            return if (Files.isRegularFile(path)) sha256(Files.readAllBytes(path)) else "absent"
+        }
+        fun tuple(): JSONObject = JSONObject()
+            .put("attempts.bin", digest("attempts.bin"))
+            .put("root.bin", digest("root.bin"))
+            .put("wallets.bin", digest("wallets.bin"))
+        val before = tuple()
+        val keys = SystemVaultKeys("com.keplr.vizor.vault.e2e.$namespace")
+        check(files.all { Files.isRegularFile(directory.resolve(it)) }) { "Occupied store incomplete" }
+        check(keys.contains()) { "Keystore key missing before wrong-pin probe" }
+        AndroidWalletStorage.resetForTest()
+        check(AndroidWalletStorage.ensureInstalled(directory))
+        check(WalletNative.lock())
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner()
+        val store = AndroidMultiWalletStore(
+            targetContext, owner, keys,
+            ensureStorage = { true },
+            selectionAdmission = SessionSelection(),
+        )
+        var outcome = -1
+        var waitMs = 0L
+        try {
+            val kind = when (scenario) {
+                "unlock" -> 1
+                "change-pin" -> 3
+                "delete" -> 5
+                else -> error("Unknown wrong-pin scenario")
+            }
+            val wrong = byteArrayOf(49, 49, 49, 49, 49, 49)
+            val prepared = store.prepareWalletAction(kind, wrong, ByteArray(0))
+            wrong.fill(0)
+            val lifetime = AndroidVaultLifetime().also { it.resume() }
+            val ticket = lifetime.reserve()
+            try {
+                val packet = prepared.finish(prepared.cipher, lifetime, ticket)
+                try {
+                    check(packet.size == 44)
+                    val source = ByteBuffer.wrap(packet)
+                    outcome = source.int
+                    waitMs = source.long
+                    val token = ByteArray(32).also(source::get)
+                    token.fill(0)
+                } finally {
+                    packet.fill(0)
+                }
+            } catch (failure: VaultFailure) {
+                when (failure.code) {
+                    VaultFailureCode.PASSCODE_MISMATCH -> { outcome = 1; waitMs = failure.waitMs }
+                    VaultFailureCode.PASSCODE_DELAYED -> { outcome = 4; waitMs = failure.waitMs }
+                    else -> throw failure
+                }
+            } finally {
+                lifetime.cancel(ticket)
+                prepared.close()
+            }
+        } finally {
+            owner.close()
+        }
+        check(outcome == 1 || outcome == 4) { "Wrong PIN unexpectedly returned outcome $outcome" }
+        val after = tuple()
+        check(after.getString("root.bin") == before.getString("root.bin")) { "Wrong PIN changed root.bin" }
+        check(after.getString("wallets.bin") == before.getString("wallets.bin")) { "Wrong PIN changed wallets.bin" }
+        check(keys.contains()) { "Wrong PIN removed the Keystore key" }
+        val metadata = JSONObject()
+            .put("scenario", scenario).put("namespace", namespace)
+            .put("pid", android.os.Process.myPid())
+            .put("outcome", outcome).put("waitMs", waitMs)
+            .put("attemptsBeforeSha256", before.getString("attempts.bin"))
+            .put("attemptsAfterSha256", after.getString("attempts.bin"))
+            .put("rootUnchanged", true).put("documentUnchanged", true)
+            .put("keyPresent", true).put("realAndroidKeyStore", true)
+        java.io.File(location, "wrong-pin-$scenario.json").writeText(metadata.toString(2))
+        rows.put(JSONObject().put("name", "actual-keystore-wrong-pin-$scenario")
+            .put("pass", true).put("outcome", outcome).put("waitMs", waitMs)
+            .put("documentUnchanged", true))
+        WalletNative.lock()
     }
 
     private fun actualKeystoreFlow() {
