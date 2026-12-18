@@ -39,7 +39,7 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun classifyAddressCandidate(address: ByteArray) = NativeBridge.classifyAddressCandidate(address)
     override fun verifyAddress(handle: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, address)
     override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
-    override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer) = NativeBridge.vaultRoundFinish(lease, terminal, payload)
+    override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer) = NativeBridge.vaultRoundFinish(lease, terminal, payload, android.os.SystemClock.elapsedRealtime())
     override fun roundConceal(requestRetire: ByteArray) = NativeBridge.roundConcealRequest(requestRetire)
     override fun roundTerminate(terminal: ByteArray) = NativeBridge.roundTerminalCancel(terminal)
     override fun roundRollback(lease: ByteArray) = NativeBridge.roundRollback(lease)

@@ -70,7 +70,7 @@ def main():
         "vault_network_switch_prepare": ([Token, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_network_switch_commit": ([Token], ctypes.c_uint32),
         "vault_native_cancel_handle": ([Token], ctypes.c_uint32),
-        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], TYPES["RoundLeaseResult"]),
+        "vault_round_approve": ([Token, pointer, ctypes.c_size_t, ctypes.c_uint64], TYPES["RoundLeaseResult"]),
         "vault_signer_network": ([], ctypes.c_uint32),
         "vault_custody_create": ([], LeaseResult),
         "vault_custody_restore": ([pointer, ctypes.c_size_t], LeaseResult),
@@ -211,7 +211,7 @@ def main():
             ctypes.memset(source, 0, len(source))
             # An address handle must never acquire spending authority.
             observed = bytes_array(bytes(32))
-            denied = library.vault_round_approve(handle, observed, len(observed))
+            denied = library.vault_round_approve(handle, observed, len(observed), 0)
             assert denied.status == 2 and not any(denied.lease.bytes)
             assert library.vault_custody_create().status == 4
             result = verify(handle, encoded)

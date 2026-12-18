@@ -754,17 +754,11 @@ extension IOSSigningRoundCoordinator {
         return
       }
       if !protectedAdmitted {
-        if case .approvalLeaseExpired = result {
-          diagnostics.fail("expired")
-          completion(.failure(.expired)); return
-        }
         if case .success = result {
           completion(.failure(.native)); self.round.terminateCurrent(.native); return
         }
       }
       switch result {
-      case .approvalLeaseExpired:
-        completion(.failure(.native)); self.round.terminateCurrent(.native)
       case .failure(let failure):
         diagnostics.fail(failure.diagnosticReason)
         if failure == .cancelled || (protectedAdmitted && failure == .expired) {

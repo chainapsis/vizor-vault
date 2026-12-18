@@ -674,7 +674,10 @@ new slide, fresh credentials and a new 120-second window. Every approval
 attempt, including one after the prompt was closed before submission, opens
 its own 120-second window; the review stays the same immutable request, and
 its request lifetime and expiry are never extended. A consumed lease
-or unconfirmed rollback cannot authorize a retry. Network-switch and hidden-passphrase tokens permit only their narrow
+or unconfirmed rollback cannot authorize a retry. Rust owns this window on the
+[sleep-inclusive clock](ARCHITECTURE.md#auto-lock-lifecycle) native reports with
+the approval, the signing call, the first display and each lifecycle event. A
+signature that ends after the window is never shown. Network-switch and hidden-passphrase tokens permit only their narrow
 reads and cannot authorize signing or phrase display.
 
 ### Signing and account-disclosure policy

@@ -44,14 +44,13 @@ internal class AndroidSigningRoundAdapter(
         current.handoff?.erase(); current.handoff = null
         val approved = runCatching { approveReview(review, current.terminal!!) }
         if (approved.isFailure) { terminate(id) { completion(Result.failure(approved.exceptionOrNull()!!)) }; return }
-        val (lease, actionDeadline) = approved.getOrThrow()
-            ?: return completion(failure(VaultFailureCode.EXPIRED))
+        val lease = approved.getOrThrow()
         current.lease = lease; current.phase = Phase.AUTH
         try { admitted() } catch (failure: Exception) {
             terminate(id) { completion(Result.failure(failure)) }
             return
         }
-        protectedAccess.finishRound(id, lease, review.retire, current.terminal!!, actionDeadline) { result ->
+        protectedAccess.finishRound(id, lease, review.retire, current.terminal!!) { result ->
             scheduler.requireMain()
             synchronized(this) {
                 if (operation !== current || current.phase != Phase.AUTH || current.review !== review) {

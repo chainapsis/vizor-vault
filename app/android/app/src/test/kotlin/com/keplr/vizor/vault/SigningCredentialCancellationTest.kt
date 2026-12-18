@@ -34,7 +34,6 @@ class SigningCredentialCancellationTest {
         var finishes = 0
         var duringFinish: () -> Unit = {}
         var releases = 0
-        val deadlines = mutableListOf<Long>()
         val outcomes = mutableListOf<Result<Map<String, Any?>>>()
         val id = "ab".repeat(32)
         val coordinator = AndroidVaultCoordinator({
@@ -89,9 +88,8 @@ class SigningCredentialCancellationTest {
             }
         }, object : SharedSpendProtectedAccess by coordinator {
             override fun finishRound(id: String, lease: ByteArray, requestRetire: ByteArray,
-                terminal: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) {
-                deadlines += deadline
-                coordinator.finishRound(id, lease, requestRetire, terminal, deadline, completion)
+                terminal: ByteArray, completion: (Result<ByteArray>) -> Unit) {
+                coordinator.finishRound(id, lease, requestRetire, terminal, completion)
             }
         }, { foreground }, { true }, {}, {}, round::decode)
         lateinit var review: Map<String, Any?>
@@ -140,7 +138,7 @@ class SigningCredentialCancellationTest {
         }
     }
 
-    @Test fun explicitCredentialCancelRestoresTheSameReviewAndOriginalDeadline() = Fixture().use { f ->
+    @Test fun explicitCredentialCancelRestoresTheSameReview() = Fixture().use { f ->
         f.finish()
         f.child.revoke {}
         f.drain()
@@ -151,12 +149,8 @@ class SigningCredentialCancellationTest {
         assertEquals(0, f.round.terminals)
         assertEquals(0, f.comparisons)
         assertEquals(1, f.releases)
-        f.scheduler.advance(1_000)
-        // Rust reports the original native deadline's remaining budget on retry.
-        f.round.actionRemaining -= 1_000
         f.retry()
         assertEquals(2, f.round.approvals)
-        assertEquals(f.deadlines.first(), f.deadlines.last())
     }
 
     @Test fun revokeBeforeFinishPreventsPublication() = Fixture().use { f ->
@@ -205,9 +199,12 @@ class SigningCredentialCancellationTest {
         assertFalse(f.adapter.hasOwner)
     }
 
-    @Test fun approvalTimerRestoresReviewWithAnOpenKeypad() = Fixture().use { f ->
+    @Test fun approvalExpiryRestoresReviewWithAnOpenKeypad() = Fixture().use { f ->
         f.finish()
-        f.scheduler.advance(f.deadlines.single() - f.scheduler.clock)
+        f.scheduler.advance(3_600_000)
+        f.drain()
+        assertTrue("Only Rust closes the window", f.outcomes.isEmpty())
+        f.coordinator.expireApproval()
         f.drain()
         assertEquals(VaultFailureCode.EXPIRED, (f.outcomes.single().exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.round.rollbacks)
@@ -230,7 +227,6 @@ class SigningCredentialCancellationTest {
         f.scheduler.advance(1_000)
         f.retry()
         assertEquals(2, f.round.approvals)
-        assertTrue(f.deadlines.last() > f.deadlines.first())
     }
 
     @Test fun nativeRevocationCannotBorrowTheExplicitCancelRollbackException() {

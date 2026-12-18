@@ -202,21 +202,12 @@ internal sealed class SigningRoundPackets(
         if (status != 0) throw statusFailure(status, failure(status))
     }
 
-    protected fun approveReview(review: Review, terminal: ByteArray): Pair<ByteArray, Long>? {
+    protected fun approveReview(review: Review, terminal: ByteArray): ByteArray {
         val packet = native.approve(review.handle, review.binding, terminal)
         try {
-            requirePacket(packet, 40)
-            val value = ByteBuffer.wrap(packet); value.position(36)
-            // Validate the bounded action deadline before creating a lease owner.
+            requirePacket(packet, 36)
             requireTokenAt(packet, 4)
-            val deadline = protectedActionDeadline(scheduler.now(), value.int.toLong())
-                ?: fail(VaultFailureCode.NATIVE)
-            val lease = packet.copyOfRange(4, 36)
-            if (scheduler.now() >= deadline) {
-                try { rollbackApproval(lease) } finally { lease.fill(0) }
-                return null
-            }
-            return lease to deadline
+            return packet.copyOfRange(4, 36)
         } finally { packet.fill(0) }
     }
 

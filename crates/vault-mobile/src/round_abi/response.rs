@@ -4,11 +4,12 @@ use crate::round_api::RoundDeliveryState;
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_round_redisplay(
     response: VaultRoundResponseHandle,
+    now_ms: u64,
 ) -> VaultRoundDisplayResult {
     let _network_entry = crate::network_api::entry();
     catch_result(
         || {
-            let snapshot = match round_api::redisplay(&response.into_typed()) {
+            let snapshot = match round_api::redisplay(&response.into_typed(), now_ms) {
                 Ok(value) => value,
                 Err(status) => return VaultRoundDisplayResult::error(status),
             };

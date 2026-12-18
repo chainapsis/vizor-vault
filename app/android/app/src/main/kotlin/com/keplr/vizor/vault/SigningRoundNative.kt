@@ -1,5 +1,7 @@
 package com.keplr.vizor.vault
 
+import android.os.SystemClock
+
 /** Private platform packets; none of these capabilities cross MethodChannel. */
 internal interface SigningRoundNative {
     fun begin(): ByteArray
@@ -36,9 +38,9 @@ internal object DirectSigningRoundNative : SigningRoundNative {
         )
     override fun preparedState(candidate: ByteArray) = NativeBridge.roundPreparedState(candidate)
     override fun abortPrepared(candidate: ByteArray) = NativeBridge.roundAbortPrepared(candidate)
-    override fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray) = NativeBridge.roundApproveObserved(review, binding, terminal)
+    override fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray) = NativeBridge.roundApproveObserved(review, binding, terminal, SystemClock.elapsedRealtime())
     override fun rollback(lease: ByteArray) = NativeBridge.roundRollback(lease)
-    override fun redisplay(display: ByteArray, acknowledgement: ByteArray) = NativeBridge.roundRedisplay(display, acknowledgement)
+    override fun redisplay(display: ByteArray, acknowledgement: ByteArray) = NativeBridge.roundRedisplay(display, acknowledgement, SystemClock.elapsedRealtime())
     override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int) = NativeBridge.roundResponseFrame(display, acknowledgement, index)
     override fun cancel(scan: ByteArray) = NativeBridge.roundCancelIntake(scan)
     override fun conceal(request: ByteArray) = NativeBridge.roundConcealRequest(request)

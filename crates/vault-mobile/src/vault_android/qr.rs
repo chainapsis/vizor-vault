@@ -97,10 +97,8 @@ fn round_hidden_outcome_packet_with(
 }
 
 fn round_lease_packet(env: &JNIEnv<'_>, result: VaultRoundLeaseResult) -> jbyteArray {
-    let mut output = Zeroizing::new(Vec::with_capacity(36));
-    output.extend_from_slice(&result.lease.bytes);
-    output.extend_from_slice(&result.action_remaining_ms.to_be_bytes());
-    native_packet(env, result.status, &output).unwrap_or(ptr::null_mut())
+    let lease = Zeroizing::new(result.lease.bytes);
+    native_packet(env, result.status, lease.as_slice()).unwrap_or(ptr::null_mut())
 }
 
 fn round_response_packet(env: &JNIEnv<'_>, result: VaultRoundResponseResult) -> jbyteArray {
@@ -341,29 +339,35 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundApproveObser
     review: JByteArray<'local>,
     observed_binding: JByteArray<'local>,
     terminal_cancel: JByteArray<'local>,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let review = match native_token(&env, &review) {
             Ok(review) => review,
             Err(status) => {
-                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 32]).unwrap_or(ptr::null_mut());
             }
         };
         let observed_binding = match fixed_bytes::<32>(&env, &observed_binding) {
             Ok(binding) => binding,
             Err(status) => {
-                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 32]).unwrap_or(ptr::null_mut());
             }
         };
         let terminal_cancel = match native_token(&env, &terminal_cancel) {
             Ok(terminal_cancel) => Zeroizing::new(terminal_cancel.bytes),
             Err(status) => {
-                return native_packet(&env, status, &[0; 36]).unwrap_or(ptr::null_mut());
+                return native_packet(&env, status, &[0; 32]).unwrap_or(ptr::null_mut());
             }
         };
         // SAFETY: The exact-size owned binding remains readable through the call.
         let result = unsafe {
-            vault_round_approve(review, observed_binding.as_ptr(), observed_binding.len())
+            vault_round_approve(
+                review,
+                observed_binding.as_ptr(),
+                observed_binding.len(),
+                now_ms as u64,
+            )
         };
         let status = result.status;
         let packet = round_lease_packet(&env, result);
@@ -399,6 +403,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultRoundFinish<
     lease: JByteArray<'local>,
     terminal_cancel: JByteArray<'local>,
     authenticated: JByteBuffer<'local>,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let lease = match native_token(&env, &lease) {
@@ -421,7 +426,12 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultRoundFinish<
         };
         // SAFETY: The direct buffer remains readable through the call.
         let result = unsafe {
-            vault_custody_round_finish(lease, protected_record.as_ptr(), protected_record.len())
+            vault_custody_round_finish(
+                lease,
+                protected_record.as_ptr(),
+                protected_record.len(),
+                now_ms as u64,
+            )
         };
         let status = result.status;
         let packet = round_response_packet(&env, result);
@@ -441,6 +451,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundRedisplay<'l
     _object: JObject<'local>,
     display: JByteArray<'local>,
     acknowledgement: JByteArray<'local>,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let display = match native_token(&env, &display) {
@@ -451,10 +462,13 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundRedisplay<'l
             Ok(acknowledgement) => acknowledgement,
             Err(status) => return native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
         };
-        let result = NativeRoundDisplayBuffer(vault_round_redisplay(VaultRoundResponseHandle {
-            display,
-            acknowledgement,
-        }));
+        let result = NativeRoundDisplayBuffer(vault_round_redisplay(
+            VaultRoundResponseHandle {
+                display,
+                acknowledgement,
+            },
+            now_ms as u64,
+        ));
         let mut output = Zeroizing::new(Vec::new());
         if result.0.status == VaultNativeStatus::Ok {
             if result.0.metadata_json.data.is_null()

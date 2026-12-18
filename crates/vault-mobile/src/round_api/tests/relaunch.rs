@@ -23,7 +23,7 @@ fn signing_authority_ends_at_process_exit() {
                 let _selection = install_base_selection();
                 let begun = begin_payment();
                 let binding = review(begun.review()).unwrap().review_binding();
-                let lease = approve(begun.review(), binding).unwrap().lease;
+                let lease = approve(begun.review(), binding, NOW_MS).unwrap().lease;
                 channel.write_all(&begun.review().0.bytes).unwrap();
                 channel.write_all(&lease.0.bytes).unwrap();
             }
@@ -88,7 +88,7 @@ fn check_reentry(channel: &mut UnixStream) {
         Err(VaultNativeStatus::ViewingUnavailable)
     ));
     assert!(matches!(
-        redisplay(&old_response),
+        redisplay(&old_response, NOW_MS),
         Err(VaultNativeStatus::ViewingStale)
     ));
     assert!(matches!(
@@ -101,29 +101,29 @@ fn check_reentry(channel: &mut UnixStream) {
     assert!(fresh.review() != &old_review);
     let binding = review(fresh.review()).unwrap().review_binding();
     assert!(matches!(
-        approve(&old_review, binding),
+        approve(&old_review, binding, NOW_MS),
         Err(VaultNativeStatus::InvalidHandle)
     ));
-    let lease = approve(fresh.review(), binding).unwrap().lease;
+    let lease = approve(fresh.review(), binding, NOW_MS).unwrap().lease;
     assert!(lease.0 != old_lease.0);
     assert!(matches!(
-        finish(old_lease, selection.payload.as_slice()),
+        finish(old_lease, selection.payload.as_slice(), NOW_MS),
         Err(VaultNativeStatus::InvalidLease)
     ));
-    let response = finish(lease, selection.payload.as_slice())
+    let response = finish(lease, selection.payload.as_slice(), NOW_MS)
         .unwrap()
         .response;
     assert!(response.handle != old_response.handle);
     assert!(response.acknowledgement != old_response.acknowledgement);
     assert!(matches!(
-        redisplay(&old_response),
+        redisplay(&old_response, NOW_MS),
         Err(VaultNativeStatus::InvalidHandle)
     ));
     assert!(matches!(
         response_frame(&old_response, 0),
         Err(VaultNativeStatus::InvalidHandle)
     ));
-    assert!(redisplay(&response).is_ok());
+    assert!(redisplay(&response, NOW_MS).is_ok());
     assert_eq!(response_frame(&response, 0).unwrap().index(), 0);
     terminal_cancel(fresh.terminal_cancel()).unwrap();
 }

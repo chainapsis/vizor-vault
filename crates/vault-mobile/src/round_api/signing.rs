@@ -750,9 +750,11 @@ pub fn review(handle: &RoundReviewHandle) -> Result<RoundReviewSnapshot, VaultNa
     })
 }
 
+/// Opens one approval window at `now_ms`, native's sleep-inclusive clock.
 pub fn approve(
     handle: &RoundReviewHandle,
     observed: RoundReviewBinding,
+    now_ms: u64,
 ) -> Result<RoundApproveResult, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
@@ -789,7 +791,7 @@ pub fn approve(
             return Err(VaultNativeStatus::ViewingStale);
         }
         let claim = arm_worker(&mut viewing, identity, None)?;
-        let action_deadline = protected_action_deadline()?;
+        let action_deadline = viewing.round.clock.window(now_ms)?;
         let replacement = RoundApproving {
             reservation: reservation.clone(),
             handle: value.handle.clone(),
@@ -825,12 +827,12 @@ pub fn approve(
     let (operation, lease) = prepared.approve(observed)?;
     #[cfg(test)]
     pause_cleanup_once_for_test(&APPROVE_FINAL_FENCE_PAUSE);
-    let remaining_ms = {
+    {
         let viewing = viewing_api::healthy_lock()?;
         if viewing.generation != marker.5 {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        not_expired(marker.4)?;
+        viewing.round.clock.check(marker.4)?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -856,7 +858,6 @@ pub fn approve(
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        let remaining_ms = positive_remaining_ms(marker.4)?;
         let expected_geometry = review.geometry;
         let mut held = VaultNativeToken::default();
         lease.copy_into(&mut held.bytes);
@@ -873,7 +874,6 @@ pub fn approve(
             lease: held,
             expected_geometry,
         }));
-        remaining_ms
     };
     let claim = phase_guard.disarm();
     drop(claim);
@@ -881,7 +881,6 @@ pub fn approve(
     lease.copy_into(&mut exported.bytes);
     Ok(RoundApproveResult {
         lease: RoundLease(exported),
-        action_remaining_ms: remaining_ms,
     })
 }
 
@@ -943,6 +942,7 @@ pub fn rollback_authorization(lease: RoundLease) -> Result<(), VaultNativeStatus
 pub(crate) fn approve_observed(
     handle: &RoundReviewHandle,
     observed: &[u8; 32],
+    now_ms: u64,
 ) -> Result<RoundApproveResult, VaultNativeStatus> {
     let snapshot = review(handle)?;
     let binding = snapshot.review_binding();
@@ -950,16 +950,19 @@ pub(crate) fn approve_observed(
         return Err(VaultNativeStatus::BindingMismatch);
     }
     drop(snapshot);
-    approve(handle, binding)
+    approve(handle, binding, now_ms)
 }
 
+/// Signs once inside the approval window. `now_ms` is native's clock at this call.
 pub fn finish(
     lease: RoundLease,
     protected_record: &[u8],
+    now_ms: u64,
 ) -> Result<RoundFinishResult, VaultNativeStatus> {
     let acknowledgement = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let (operation, marker, claim) = {
         let mut viewing = viewing_api::healthy_lock()?;
+        viewing.round.clock.observe(now_ms);
         let authorization =
             viewing_api::selected_authorization_claim(&viewing, viewing.generation)?;
         let identity = authorization.identity_arc();
@@ -983,7 +986,7 @@ pub fn finish(
             return Err(VaultNativeStatus::InvalidLease);
         }
         // Leave an expired, unusable lease available only for exact rollback.
-        not_expired(value.deadline)?;
+        viewing.round.clock.check(value.deadline)?;
         value.binding.experimental.check()?;
         if value.generation != viewing.generation {
             return Err(VaultNativeStatus::ViewingStale);
@@ -993,7 +996,6 @@ pub fn finish(
             handle: value.handle.clone(),
             request_retire: value.request_retire.clone(),
             terminal_cancel: value.terminal_cancel.clone(),
-            opened_at: value.opened_at,
             deadline: value.deadline,
             generation: value.generation,
             binding: value.binding,
@@ -1075,7 +1077,7 @@ pub fn finish(
             return Err(VaultNativeStatus::ViewingStale);
         }
         marker.5.experimental.check()?;
-        not_expired(marker.3)?;
+        viewing.round.clock.check(marker.3)?;
         let selected_identity = authorization.identity_arc();
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -1096,7 +1098,6 @@ pub fn finish(
         if current.handle != marker.0
             || current.lease != lease.0
             || current.binding != marker.5
-            || current.opened_at >= current.deadline
             || current.deadline != marker.3
             || current.generation != marker.4
             || current.expected_geometry != marker.6
@@ -1115,6 +1116,7 @@ pub fn finish(
                 generation: marker.4,
                 binding: marker.5,
                 response,
+                undisplayed: Some(marker.3),
             },
         });
         let accepted_owner = PublishedRequestOwner {

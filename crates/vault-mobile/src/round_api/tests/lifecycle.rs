@@ -16,6 +16,7 @@ fn cancelled_public_finish_drains_before_terminal_escalation_or_selection_retire
                     reviewed.review.clone(),
                     snapshot.review_binding.as_ptr(),
                     snapshot.review_binding.len(),
+                    NOW_MS,
                 )
             };
             assert_eq!(approved.status, VaultNativeStatus::Ok);
@@ -26,7 +27,7 @@ fn cancelled_public_finish_drains_before_terminal_escalation_or_selection_retire
                 reset_worker_drain_probe();
                 // SAFETY: This owned public fixture record outlives the synchronous ABI call.
                 let result = unsafe {
-                    crate::vault_custody_round_finish(lease, record.as_ptr(), record.len())
+                    crate::vault_custody_round_finish(lease, record.as_ptr(), record.len(), NOW_MS)
                 };
                 assert_worker_payloads_drained_before_claim();
                 result
@@ -76,6 +77,7 @@ fn cancelled_public_finish_drains_before_terminal_escalation_or_selection_retire
                     approved.lease,
                     setup.selection.payload.as_ptr(),
                     setup.selection.payload.len(),
+                    NOW_MS,
                 )
             };
             assert_eq!(
@@ -89,7 +91,7 @@ fn cancelled_public_finish_drains_before_terminal_escalation_or_selection_retire
             assert_eq!(stale_lease.response.display.bytes, [0; 32]);
             assert_eq!(stale_lease.response.acknowledgement.bytes, [0; 32]);
             if let Some((predecessor, _)) = setup.predecessor {
-                let old = crate::vault_round_redisplay(predecessor.into());
+                let old = crate::vault_round_redisplay(predecessor.into(), NOW_MS);
                 let bytes = Buffer(old.metadata_json);
                 assert_eq!(old.status, VaultNativeStatus::ViewingStale);
                 assert!(bytes.bytes().is_empty());

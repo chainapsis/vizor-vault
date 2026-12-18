@@ -62,6 +62,8 @@ pub const LIFECYCLE_EFFECT_REFRESH_COVER: u32 = 1024;
 pub const LIFECYCLE_EFFECT_KEEP_FRAME: u32 = 2048;
 /// Show the public retry screen. The fence stays.
 pub const LIFECYCLE_EFFECT_LOCK_FAILED: u32 = 4096;
+/// The signing approval ran out of time. End its credential work as expired.
+pub const LIFECYCLE_EFFECT_EXPIRE_APPROVAL: u32 = 8192;
 
 pub const LIFECYCLE_REPLY_LOCKED: u32 = 1;
 pub const LIFECYCLE_REPLY_BUSY: u32 = 2;
@@ -199,6 +201,7 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     };
     FAILED_REPORT_LOCK.store(false, Ordering::SeqCst);
     let owner = &mut *owner;
+    owner.round.observe_clock(now_ms);
     let device_safe = facts & VAULT_FACT_DEVICE_SAFE != 0;
     let decision = decide(owner, event, now_ms, device_safe);
     let control = &mut owner.session_control;
@@ -226,6 +229,11 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
         result.reply = control.reply(arg, owner.generation);
     }
     result.effects = effects(owner, event, facts, arg != 0, &decision);
+    if matches!(event, AutoLockEvent::Active | AutoLockEvent::Wake)
+        && crate::round_api::approval_expired(owner)
+    {
+        result.effects |= LIFECYCLE_EFFECT_EXPIRE_APPROVAL;
+    }
     if decision.entered || event == AutoLockEvent::Wake || event == AutoLockEvent::Active {
         hold(owner, now_ms, facts, &mut result);
     }
@@ -303,6 +311,7 @@ fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult
         .into_iter()
         .chain(owner.auto_lock.grace_ms(now_ms))
         .chain(owner.session_control.hold_wake())
+        .chain(crate::round_api::approval_wake(owner))
         .min()
         .unwrap_or(0);
 }

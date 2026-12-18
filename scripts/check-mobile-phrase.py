@@ -38,7 +38,7 @@ def main():
         "vault_phrase_reveal_begin": ([], PhraseBeginResult),
         "vault_custody_reveal_phrase": ([Token, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_native_cancel_handle": ([Token], ctypes.c_uint32),
-        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], TYPES["RoundLeaseResult"]),
+        "vault_round_approve": ([Token, pointer, ctypes.c_size_t, ctypes.c_uint64], TYPES["RoundLeaseResult"]),
         "vault_round_cancel_intake": ([Token], ctypes.c_uint32),
         "vault_address_scan_begin": ([], LeaseResult),
         "vault_signer_network": ([], ctypes.c_uint32),
@@ -126,7 +126,7 @@ def main():
         assert library.vault_custody_restore(words, len(words)).status == 4
         assert library.vault_address_scan_begin().status == 4
         observed = array(bytes(32))
-        denied = library.vault_round_approve(handle, observed, len(observed))
+        denied = library.vault_round_approve(handle, observed, len(observed), 0)
         assert denied.status == 2 and not any(denied.lease.bytes)
         account = (ROOT / "fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor").read_bytes().hex()
         request = library.vault_custody_round_scan_begin()

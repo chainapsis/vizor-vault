@@ -104,6 +104,7 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_REFRESH_COVER 1024u
 #define VAULT_LIFECYCLE_EFFECT_KEEP_FRAME 2048u
 #define VAULT_LIFECYCLE_EFFECT_LOCK_FAILED 4096u
+#define VAULT_LIFECYCLE_EFFECT_EXPIRE_APPROVAL 8192u
 #define VAULT_LIFECYCLE_REPLY_LOCKED 1u
 #define VAULT_LIFECYCLE_REPLY_BUSY 2u
 #define VAULT_LIFECYCLE_REPLY_STORAGE 3u
@@ -493,7 +494,6 @@ VaultRoundAbortResult vault_round_abort_prepared(VaultNativeToken candidate);
 typedef struct VaultRoundLeaseResult {
   uint32_t status;
   VaultNativeToken lease;
-  uint32_t action_remaining_ms;
 } VaultRoundLeaseResult;
 
 typedef struct VaultRoundResponseResult {
@@ -527,14 +527,18 @@ VaultRoundHiddenResult vault_round_camera_stopped(VaultNativeToken scan);
 VaultRoundHiddenAcknowledgeResult vault_round_acknowledge_hidden(VaultNativeToken hidden);
 uint32_t vault_round_cancel_intake(VaultNativeToken scan);
 VaultRoundReviewResult vault_custody_round_review(VaultNativeToken review);
+/* now_ms is the sleep-inclusive clock vault_lifecycle_event reads, sampled at
+ * each call. approve opens one window; finish and the first redisplay refuse
+ * past it, and an unused lease may still roll back. */
 VaultRoundLeaseResult vault_round_approve(VaultNativeToken review,
                                         const uint8_t *observed_binding,
-                                        size_t observed_len);
+                                        size_t observed_len, uint64_t now_ms);
 uint32_t vault_round_rollback(VaultNativeToken lease);
 VaultRoundResponseResult vault_custody_round_finish(VaultNativeToken lease,
                                                 const uint8_t *protected_record,
-                                                size_t len);
-VaultRoundDisplayResult vault_round_redisplay(VaultRoundResponseHandle response);
+                                                size_t len, uint64_t now_ms);
+VaultRoundDisplayResult vault_round_redisplay(VaultRoundResponseHandle response,
+                                              uint64_t now_ms);
 VaultRoundFrameResult vault_round_response_frame(VaultRoundResponseHandle response,
                                                 uint32_t index);
 VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle response);

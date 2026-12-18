@@ -138,8 +138,7 @@ class ContextStateResult(ctypes.Structure):
 
 
 class RoundLeaseResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("lease", Token),
-                ("action_remaining_ms", ctypes.c_uint32)]
+    _fields_ = [("status", ctypes.c_uint32), ("lease", Token)]
 
 
 class RoundScanResult(ctypes.Structure):
@@ -377,8 +376,7 @@ def main():
     ]
     library.vault_custody_export_begin.restype = LeaseResult
     assert ctypes.sizeof(LeaseResult) == 36
-    assert ctypes.sizeof(RoundLeaseResult) == 40
-    assert RoundLeaseResult.action_remaining_ms.offset == 36
+    assert ctypes.sizeof(RoundLeaseResult) == 36
     assert ctypes.sizeof(RoundScanResult) == 48
     assert RoundScanResult.frame_state.offset == 44
     library.vault_unified_scan_begin.argtypes = []
@@ -451,9 +449,9 @@ def main():
         "vault_round_abort_prepared": ([Token], RoundAbortResult),
         "vault_round_cancel_intake": ([Token], ctypes.c_uint32),
         "vault_custody_round_review": ([Token], RoundReviewResult),
-        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], RoundLeaseResult),
-        "vault_custody_round_finish": ([Token, pointer, ctypes.c_size_t], RoundResponseResult),
-        "vault_round_redisplay": ([RoundResponseHandle], DisplayResult),
+        "vault_round_approve": ([Token, pointer, ctypes.c_size_t, ctypes.c_uint64], RoundLeaseResult),
+        "vault_custody_round_finish": ([Token, pointer, ctypes.c_size_t, ctypes.c_uint64], RoundResponseResult),
+        "vault_round_redisplay": ([RoundResponseHandle, ctypes.c_uint64], DisplayResult),
         "vault_round_response_frame": ([RoundResponseHandle, ctypes.c_uint32], RoundFrameResult),
         "vault_round_terminal_cancel": ([Token], ctypes.c_uint32),
     }
@@ -493,10 +491,10 @@ def main():
         finally:
             library.vault_mobile_free(result.response)
 
-    def secret_call(function, data, *prefix):
+    def secret_call(function, data, *prefix, suffix=()):
         source = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
         try:
-            return function(*prefix, source, len(data))
+            return function(*prefix, source, len(data), *suffix)
         finally:
             ctypes.memset(source, 0, ctypes.sizeof(source))
 
@@ -1059,7 +1057,7 @@ def main():
             library.vault_mobile_free(copied.review_json)
         pending = library.vault_round_prepared_state(candidate.candidate)
         assert (pending.status, pending.state) == (0, 1) and not any(pending.review.bytes)
-        denied = library.vault_round_approve(candidate.candidate, candidate.review_binding, 32)
+        denied = library.vault_round_approve(candidate.candidate, candidate.review_binding, 32, 0)
         assert denied.status != 0 and not any(denied.lease.bytes)
         return scan, candidate
 
@@ -1114,25 +1112,24 @@ def main():
     try:
         wrong = bytearray(binding)
         wrong[0] ^= 1
-        denied = secret_call(library.vault_round_approve, wrong, active.review)
-        assert denied.status == 3 and not any(denied.lease.bytes) and denied.action_remaining_ms == 0
-        approved = secret_call(library.vault_round_approve, binding, active.review)
+        denied = secret_call(library.vault_round_approve, wrong, active.review, suffix=(0,))
+        assert denied.status == 3 and not any(denied.lease.bytes)
+        approved = secret_call(library.vault_round_approve, binding, active.review, suffix=(0,))
         assert approved.status == 0 and any(approved.lease.bytes)
-        assert 0 < approved.action_remaining_ms <= 120_000
         assert library.vault_custody_round_scan_begin().status == 4
         wrong_lease = Token.from_buffer_copy(approved.lease)
         wrong_lease.bytes[0] ^= 1
-        assert secret_call(library.vault_custody_round_finish, payload, wrong_lease).status == 6
+        assert secret_call(library.vault_custody_round_finish, payload, wrong_lease, suffix=(0,)).status == 6
         for length in (0, 79, 81):
             source = (ctypes.c_uint8 * max(80, length)).from_buffer_copy(payload + bytes(max(0, length - 80)))
             try:
-                assert library.vault_custody_round_finish(approved.lease, source, length).status == 1
+                assert library.vault_custody_round_finish(approved.lease, source, length, 0).status == 1
             finally:
                 ctypes.memset(source, 0, len(source))
-        finished = secret_call(library.vault_custody_round_finish, payload, approved.lease)
+        finished = secret_call(library.vault_custody_round_finish, payload, approved.lease, suffix=(0,))
         assert finished.status == 0
-        assert secret_call(library.vault_custody_round_finish, payload, approved.lease).status == 6
-        displayed = library.vault_round_redisplay(finished.response)
+        assert secret_call(library.vault_custody_round_finish, payload, approved.lease, suffix=(0,)).status == 6
+        displayed = library.vault_round_redisplay(finished.response, 0)
         try:
             assert displayed.status == 0 and displayed.display.data and 0 < displayed.display.len <= LIMITS["maximumMetadataBytes"]
             metadata = json.loads(ctypes.string_at(displayed.display.data, displayed.display.len))

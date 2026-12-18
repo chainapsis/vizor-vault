@@ -135,14 +135,8 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Each protected action owns a finite budget independently of presentation.
 fn protected_action_deadline() -> Result<Instant, VaultNativeStatus> {
-    #[cfg(test)]
-    let duration = Duration::from_millis(
-        PROTECTED_ACTION_TIMEOUT_MS.load(std::sync::atomic::Ordering::SeqCst),
-    );
-    #[cfg(not(test))]
-    let duration = SESSION_TIMEOUT;
     Instant::now()
-        .checked_add(duration)
+        .checked_add(SESSION_TIMEOUT)
         .ok_or(VaultNativeStatus::Internal)
 }
 
@@ -159,10 +153,6 @@ thread_local! {
     // Advance only the final publication check, without sleeping or changing other workers.
     static RELEASE_TIME: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
-
-#[cfg(test)]
-static PROTECTED_ACTION_TIMEOUT_MS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(120_000);
 
 use network_api::selected_network;
 pub use network_api::{
@@ -270,7 +260,6 @@ pub(crate) struct ProcessOwnerTestGuard {
 
 #[cfg(test)]
 fn reset_process_owner_for_test() {
-    PROTECTED_ACTION_TIMEOUT_MS.store(120_000, std::sync::atomic::Ordering::SeqCst);
     one_time_policy::POLICY.reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner

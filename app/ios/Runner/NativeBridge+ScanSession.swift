@@ -723,24 +723,12 @@ extension NativeBridge {
       guard scanPreviewPresentation.isAbsent(id: request.id) else {
         result(Self.sharedSpendError(id: request.id, failure: .busy)); return
       }
-      var protectedAdmitted = false
-      var approvalRefused = false
       signingRounds.finish(id: request.id, reviewId: request.reviewId, binding: request.binding,
-        admitted: {
-          protectedAdmitted = true
-          self.admitScanApproval()
-        }, refused: {
-          approvalRefused = true
-          self.refuseScanApproval()
-        }) { completion in
+        admitted: admitScanApproval, refused: refuseScanApproval) { completion in
         switch completion {
         case .failure(let failure):
-          if failure == .expired, !protectedAdmitted, !approvalRefused {
-            result(Self.flutterError(code: "vault_expired", message: "Approval timed out. Slide to sign again."))
-          } else {
-            result(Self.sharedSpendError(id: request.id, failure: failure,
-              diagnostic: self.signingRounds.diagnostic(id: request.id)))
-          }
+          result(Self.sharedSpendError(id: request.id, failure: failure,
+            diagnostic: self.signingRounds.diagnostic(id: request.id)))
         case .success(let response):
           self.recordScanResponse(response)
           result(response)

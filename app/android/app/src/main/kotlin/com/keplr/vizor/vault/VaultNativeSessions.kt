@@ -23,6 +23,7 @@ internal interface VaultNativeSessions {
     fun sessionTransition(command: Int, ticket: Long): SessionTransitionResult =
         RustSessionTransitionDriver.call(command, ticket)
     fun closeHidden(reply: (Int) -> Unit)
+    fun lifecycleWake() = Unit
     fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(14).putInt(0).putLong(0).array()
     fun abortDraft(token: ByteArray): Int
     fun cancelHandle(handle: ByteArray): Int
@@ -38,9 +39,9 @@ internal class ActivityVaultNativeSessions(private val activity: Activity) : Vau
     override fun sessionTransition(command: Int, ticket: Long) =
         ((activity as? MainActivity)?.sessionSelection?.driver
             ?: RustSessionTransitionDriver).call(command, ticket)
-    override fun closeHidden(reply: (Int) -> Unit) =
-        ((activity as? MainActivity)?.lifecycleDriver ?: AndroidAutoLock.process(activity))
-            .request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
+    private val lifecycle get() = (activity as? MainActivity)?.lifecycleDriver ?: AndroidAutoLock.process(activity)
+    override fun closeHidden(reply: (Int) -> Unit) = lifecycle.request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
+    override fun lifecycleWake() = lifecycle.wake()
 
     override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
     override fun beginAccountExport(kind: Int, intent: ByteArray) =

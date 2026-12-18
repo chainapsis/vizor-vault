@@ -513,7 +513,7 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
   }
   var roundApprovalOverride: ((VaultNativeToken, UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult)?
   func approveRound(_ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>) -> VaultRoundLeaseResult {
-    roundApprovalOverride?(review, binding) ?? vault_round_approve(review, binding.baseAddress, binding.count)
+    roundApprovalOverride?(review, binding) ?? vault_round_approve(review, binding.baseAddress, binding.count, IOSMonotonicClock.milliseconds())
   }
   var roundReviewOverride: ((VaultNativeToken) -> VaultRoundReviewResult)?
   var preparedRoundReviews = 0
@@ -949,55 +949,21 @@ func testSetupPrivateWork() -> IOSPrivateWorkRegistration {
 }
 
 final class VaultTests: XCTestCase {
-  func testApprovalExpiringBeforeProtectedAdmissionDoesNotFaultCustody() {
-    checkApprovalActionBoundary(actionRemainingMs: 1, expected: .expired, faulted: false)
-  }
-
-  func testMalformedSuccessfulApprovalStillFaultsBeforeProtectedRead() {
-    checkApprovalActionBoundary(actionRemainingMs: 0, expected: .storage, faulted: true)
-  }
-
-  private func checkApprovalActionBoundary(actionRemainingMs: UInt32, expected: IOSVaultFailure, faulted: Bool) {
+  func testApprovalWithoutALeaseFaultsBeforeProtectedRead() {
     onMain {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-      var approvalReturned = false, clockReads = 0, rollbacks = 0
-      sessions.roundRollbackOverride = { lease in
-        XCTAssertTrue(withUnsafeBytes(of: lease) { $0.allSatisfy { $0 == 0x34 } })
-        rollbacks += 1
-        return 0
-      }
       let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-        testExpectations: SyntheticVaultExpectations(), now: {
-          guard approvalReturned else { return 100 }
-          clockReads += 1
-          return clockReads == 1 ? 100 : 101
-        }, sessions: sessions)
-      sessions.roundApprovalOverride = { _, binding in
-        XCTAssertEqual(binding.count, 32)
-        var result = VaultRoundLeaseResult()
-        result.status = 0
-        result.action_remaining_ms = actionRemainingMs
-        withUnsafeMutableBytes(of: &result.lease) { $0.initializeMemory(as: UInt8.self, repeating: 0x34) }
-        approvalReturned = true
-        return result
-      }
+        testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+      sessions.roundApprovalOverride = { _, _ in VaultRoundLeaseResult() }
       coordinator.didBecomeActive()
       var review = VaultNativeToken()
       withUnsafeMutableBytes(of: &review) { $0.initializeMemory(as: UInt8.self, repeating: 0x23) }
       var failure: IOSVaultFailure?
-      var admissions = 0
       coordinator.finishSigningRound(review: review, binding: [UInt8](repeating: 7, count: 32),
-        admitted: { admissions += 1 },
-        diagnostics: IOSPhraseDiagnosticTrace(signing: true)) {
-          if case .failure(let value) = $0 { failure = value }
-          else if case .approvalLeaseExpired = $0 { failure = .expired }
-          else { XCTFail("An expired or malformed approval cannot sign") }
-        }
-      XCTAssertEqual(failure, expected)
-      XCTAssertEqual(rollbacks, actionRemainingMs == 0 ? 0 : 1)
-      XCTAssertEqual(admissions, 0)
-      XCTAssertEqual(coordinator.hasCleanupFault, faulted)
-      XCTAssertEqual(sessions.viewingInvalidations, faulted ? 1 : 0)
+        admitted: { XCTFail("A missing lease cannot admit credential entry") },
+        diagnostics: IOSPhraseDiagnosticTrace(signing: true)) { failure = $0.failure }
+      XCTAssertEqual(failure, .storage)
+      XCTAssertTrue(coordinator.hasCleanupFault)
       XCTAssertTrue(keychain.readPolicies.isEmpty, "No protected Keychain read or prompt may start")
     }
   }
@@ -1060,36 +1026,20 @@ final class VaultTests: XCTestCase {
     return (bridge, { sessions.passphraseCloseBegins })
   }
 
-  /// Runs the real approval/deadline mapping while keeping custody synthetic.
+  /// Runs the real approval refusal mapping while keeping custody synthetic.
   static func signingApprovalFixture(status: UInt32) -> (IOSVaultCoordinator, () -> Void) {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    var returned = false, clockReads = 0, rollbacks = 0
-    sessions.roundRollbackOverride = { lease in
-      XCTAssertTrue(withUnsafeBytes(of: lease) { $0.allSatisfy { $0 == 0x34 } })
-      rollbacks += 1
-      return 0
-    }
     let vault = IOSVaultCoordinator(testKeychain: keychain,
-      testExpectations: SyntheticVaultExpectations(), now: {
-        guard returned else { return 100 }
-        clockReads += 1
-        return clockReads == 1 ? 100 : 101
-      }, sessions: sessions)
+      testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     sessions.roundApprovalOverride = { _, _ in
       var result = VaultRoundLeaseResult()
       result.status = status
-      if status == 0 {
-        result.action_remaining_ms = 1
-        withUnsafeMutableBytes(of: &result.lease) { $0.initializeMemory(as: UInt8.self, repeating: 0x34) }
-      }
-      returned = true
       return result
     }
     vault.didBecomeActive()
     return (vault, {
       XCTAssertFalse(vault.hasCleanupFault)
-      XCTAssertEqual(rollbacks, status == 0 ? 1 : 0)
-      XCTAssertTrue(keychain.readPolicies.isEmpty, "Approval refusal/elapsed lease cannot read custody")
+      XCTAssertTrue(keychain.readPolicies.isEmpty, "Approval refusal cannot read custody")
     })
   }
 
@@ -3935,7 +3885,7 @@ final class VaultTests: XCTestCase {
         XCTAssertFalse(root.isCurrent)
         XCTAssertFalse(rounds.hasCleanupFault)
       }
-      let actual = vault_round_redisplay(pair)
+      let actual = vault_round_redisplay(pair, IOSMonotonicClock.milliseconds())
       XCTAssertNotEqual(actual.status, 0)
       XCTAssertNil(actual.metadata_json.data)
       vault_mobile_free(actual.metadata_json)
@@ -3943,7 +3893,7 @@ final class VaultTests: XCTestCase {
     }
     let aborted = vault_round_prepared_state(try XCTUnwrap(candidate))
     XCTAssertEqual(aborted.status, 0); XCTAssertEqual(aborted.state, 4)
-    let actual = vault_round_redisplay(pair)
+    let actual = vault_round_redisplay(pair, IOSMonotonicClock.milliseconds())
     XCTAssertEqual(actual.status, 0)
     if let bytes = actual.metadata_json.data {
       let metadata = IOSSigningRoundMetadata(bytes: UnsafeBufferPointer(start: bytes, count: actual.metadata_json.len))

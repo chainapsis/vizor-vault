@@ -46,6 +46,7 @@ internal object LifecycleEffect {
     const val REFRESH_COVER = 1024
     const val KEEP_FRAME = 2048
     const val LOCK_FAILED = 4096
+    const val EXPIRE_APPROVAL = 8192
 }
 
 internal object LifecycleReply {

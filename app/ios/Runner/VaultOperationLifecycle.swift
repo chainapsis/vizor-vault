@@ -557,6 +557,15 @@ extension IOSVaultCoordinator {
     }
   }
 
+  /// Rust closed the approval window. Only its credential work ends here.
+  func expireSigningApproval() {
+    precondition(Thread.isMainThread)
+    guard let operation = operationState.operation,
+      case .read(.signingRoundFinish) = operation.intent
+    else { return }
+    retire(operation, failure: .expired)
+  }
+
   fileprivate func start(_ operation: Operation) {
     self.operationState.operation = operation
     guard let deadline = operation.ticket.deadline else { return }

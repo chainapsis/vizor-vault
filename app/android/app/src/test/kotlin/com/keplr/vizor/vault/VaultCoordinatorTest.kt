@@ -1830,7 +1830,7 @@ class VaultCoordinatorTest {
             f.biometricPresenter.policy = policy
             val results = mutableListOf<Result<ByteArray>>()
             f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-                ByteArray(32) { 9 }, f.scheduler.now() + 120_000, completion = results::add)
+                ByteArray(32) { 9 }, completion = results::add)
             f.scheduler.drain()
             assertTrue(f.passcodePresenter.pending)
             assertEquals(0, commits)
@@ -1900,7 +1900,7 @@ class VaultCoordinatorTest {
         f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS
         val results = mutableListOf<Result<ByteArray>>()
         fun start() = f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-            ByteArray(32) { 9 }, f.scheduler.now() + 120_000, completion = results::add)
+            ByteArray(32) { 9 }, completion = results::add)
         start(); f.scheduler.drain(); f.passcodePresenter.submit(); f.scheduler.drain()
         f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.INVALIDATED); f.scheduler.drain()
         assertEquals(VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
@@ -1929,7 +1929,7 @@ class VaultCoordinatorTest {
             }
             val results = mutableListOf<Result<ByteArray>>()
             f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-                ByteArray(32) { 9 }, f.scheduler.now() + 120_000, completion = results::add)
+                ByteArray(32) { 9 }, completion = results::add)
             f.scheduler.drain(); f.passcodePresenter.submit(); f.scheduler.drain()
             assertEquals(VaultFailureCode.BINDING_MISMATCH,
                 (results.single().exceptionOrNull() as VaultFailure).code)
@@ -1944,7 +1944,7 @@ class VaultCoordinatorTest {
         f.existingVault()
         val results = mutableListOf<Result<ByteArray>>()
         f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-            ByteArray(32) { 9 }, f.scheduler.now() + 120_000, completion = results::add)
+            ByteArray(32) { 9 }, completion = results::add)
         f.scheduler.drain()
         f.success()
         assertEquals(64, results.single().getOrThrow().size)
@@ -1959,25 +1959,16 @@ class VaultCoordinatorTest {
 
 
     @Test fun backgroundDuringRoundFinishClosesPublishedNativeTerminal() {
-        roundFinishLifetimeRace(background = true)
-    }
-
-
-    private fun roundFinishLifetimeRace(background: Boolean) {
         val f = fixture()
         f.existingVault()
         val results = mutableListOf<Result<ByteArray>>()
-        val deadline = f.scheduler.now() + 120_000
-        f.native.afterRoundFinish = {
-            if (background) f.scheduler.mainNow { f.coordinator.stop() }
-            else f.scheduler.clock = deadline
-        }
+        f.native.afterRoundFinish = { f.scheduler.mainNow { f.coordinator.stop() } }
         f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-            ByteArray(32) { 9 }, deadline, completion = results::add)
+            ByteArray(32) { 9 }, completion = results::add)
         f.scheduler.drain()
         f.success()
         assertTrue(results.single().isFailure)
-        assertEquals(if (background) VaultFailureCode.CANCELLED else VaultFailureCode.EXPIRED,
+        assertEquals(VaultFailureCode.CANCELLED,
             (results.single().exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.native.roundFinishes)
         assertArrayEquals(ByteArray(32) { 9 }, f.native.roundTerminations.single())

@@ -1286,7 +1286,7 @@ class AndroidMultiWalletStoreTest {
                 val results = mutableListOf<Result<ByteArray>>()
                 val invalidationsAtReply = mutableListOf<Int>()
                 coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
-                    ByteArray(32) { 9 }, scheduler.now() + 120_000) {
+                    ByteArray(32) { 9 }) {
                     invalidationsAtReply += fixture.native.viewingInvalidates
                     results += it
                 }

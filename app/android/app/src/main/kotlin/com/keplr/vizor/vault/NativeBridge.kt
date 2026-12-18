@@ -55,14 +55,16 @@ internal object NativeBridge {
         review: ByteArray,
         observedBinding: ByteArray,
         terminalCancel: ByteArray,
+        nowMs: Long,
     ): ByteArray
     external fun roundRollback(lease: ByteArray): ByteArray
     external fun vaultRoundFinish(
         lease: ByteArray,
         terminalCancel: ByteArray,
         authenticated: ByteBuffer,
+        nowMs: Long,
     ): ByteArray
-    external fun roundRedisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray
+    external fun roundRedisplay(display: ByteArray, acknowledgement: ByteArray, nowMs: Long): ByteArray
     external fun roundResponseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray
     external fun roundCancelIntake(scan: ByteArray): Int
     external fun roundConcealRequest(requestRetire: ByteArray): Int

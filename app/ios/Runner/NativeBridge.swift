@@ -534,6 +534,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   func admitScanApproval() { credentialOperations.didAdmitSecurityOwner() }
   func refuseScanApproval() { credentialOperations.requireTerminalStartReply() }
   func protectScanRetirement() { privacyCover.require() }
+  func expireSigningApproval() {
+    selectedAuthorizationPresenter.expireSigningApproval()
+    vault.expireSigningApproval()
+  }
 
   enum ScanEvent: String {
     case privacyRevoked, selectedScanStateChanged, unifiedScanEvent, sharedSpendEvent

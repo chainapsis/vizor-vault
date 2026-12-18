@@ -439,9 +439,4 @@ final class IOSSigningRoundFrameBuffer {
   }
 }
 
-enum IOSSigningRoundFinishOutcome {
-  case success(VaultRoundResponseHandle)
-  case failure(IOSVaultFailure)
-  /// A successful, well-formed approval lease elapsed before protected admission.
-  case approvalLeaseExpired
-}
+typealias IOSSigningRoundFinishOutcome = Result<VaultRoundResponseHandle, IOSVaultFailure>

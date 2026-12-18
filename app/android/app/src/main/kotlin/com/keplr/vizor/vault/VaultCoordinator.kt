@@ -74,7 +74,7 @@ internal class AndroidVaultCoordinator(
     }
 
     override fun finishRound(
-        id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray, deadline: Long,
+        id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray,
         completion: (Result<ByteArray>) -> Unit,
     ) {
         scheduler.requireMain()
@@ -86,7 +86,14 @@ internal class AndroidVaultCoordinator(
         }
         start(Intent.RoundSign(id, lease.copyOf(), requestRetire.copyOf(), terminal.copyOf()), { result ->
             completion(result.mapCatching { it ?: throw VaultFailure(VaultFailureCode.NATIVE) })
-        }, deadline = deadline)
+        }, deadline = AndroidVaultLifetime.NO_DEADLINE)
+        sessions.lifecycleWake()
+    }
+
+    /** Rust closed the approval window. Only its credential work ends here. */
+    fun expireApproval() {
+        scheduler.requireMain()
+        operation?.takeIf { it.intent is Intent.RoundSign }?.let(::expire)
     }
 
     fun verifyAddress(handle: ByteArray, address: ByteArray, expectedNetwork: Int, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {

@@ -67,7 +67,7 @@ internal sealed class VaultOperationExecution(
         }
         val current = Operation(reservation, intent, completion, signingAuthorization = signingAuthorization)
         operation = current
-        current.timer = scheduler.timeout(maxOf(0, ticket.deadline - scheduler.now())) {
+        if (ticket.deadline != AndroidVaultLifetime.NO_DEADLINE) current.timer = scheduler.timeout(maxOf(0, ticket.deadline - scheduler.now())) {
             expire(current)
         }
         if (intent is Intent.AccountExport && intent.kind != AndroidAccountExportKind.ACCOUNT)
@@ -212,7 +212,7 @@ internal sealed class VaultOperationExecution(
                 else -> throw VaultFailure(VaultFailureCode.NATIVE)
             }
             current.prompt = passcodePresenter.present(authorizationDetail,
-                WalletPasscodePresentationOwner(current.ticket.deadline, current.reservation.credential,
+                WalletPasscodePresentationOwner(current.ticket.deadline.takeIf { it != AndroidVaultLifetime.NO_DEADLINE }, current.reservation.credential,
                     cancel = { done ->
                         if (operation === current) {
                             val preserveFrozenReview = current.intent is Intent.RoundSign &&

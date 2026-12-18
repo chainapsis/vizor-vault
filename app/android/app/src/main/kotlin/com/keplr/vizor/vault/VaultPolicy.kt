@@ -103,6 +103,8 @@ internal class AndroidRustAdmission {
 /// Background always cancels. No success callback alone can grant key access.
 internal class AndroidVaultLifetime(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
     class Ticket internal constructor(val generation: Long, val deadline: Long)
+    /** Rust owns the window of a signing approval. */
+    companion object { const val NO_DEADLINE = Long.MAX_VALUE }
 
     private val lock = Any()
     private var generation = 0L
@@ -115,7 +117,7 @@ internal class AndroidVaultLifetime(private val now: () -> Long = { System.nanoT
     }
     // Resuming never revives a key-access ticket from an inactive Activity.
     fun pause() = background()
-    fun reserve(deadline: Long = Long.MAX_VALUE): Ticket = synchronized(lock) {
+    fun reserve(deadline: Long = NO_DEADLINE): Ticket = synchronized(lock) {
         if (!active) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (pending != null) throw VaultFailure(VaultFailureCode.BUSY)
         if (now() >= deadline) throw VaultFailure(VaultFailureCode.EXPIRED)

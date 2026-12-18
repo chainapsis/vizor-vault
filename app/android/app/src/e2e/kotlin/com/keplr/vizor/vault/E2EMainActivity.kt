@@ -1553,7 +1553,7 @@ class E2EMainActivity : MainActivity() {
             ): ByteArray {
                 appFaultCounters.signProtectedReads.incrementAndGet()
                 appFaultCounters.finishCalls.incrementAndGet()
-                return NativeBridge.vaultRoundFinish(lease, terminal, payload)
+                return NativeBridge.vaultRoundFinish(lease, terminal, payload, android.os.SystemClock.elapsedRealtime())
             }
             override fun roundConceal(requestRetire: ByteArray) =
                 NativeBridge.roundConcealRequest(requestRetire)

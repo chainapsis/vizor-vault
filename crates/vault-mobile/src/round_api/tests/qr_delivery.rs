@@ -98,8 +98,9 @@ fn setup(case: PublicCase) -> Setup {
             let binding = snapshot.review_binding();
             drop(snapshot);
             let response = finish(
-                approve(zero.review(), binding).unwrap().lease,
+                approve(zero.review(), binding, NOW_MS).unwrap().lease,
                 selection.payload.as_slice(),
+                NOW_MS,
             )
             .unwrap()
             .response;
@@ -292,6 +293,7 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
                     reviewed.review.clone(),
                     review.review_binding.as_ptr(),
                     review.review_binding.len(),
+                    NOW_MS,
                 )
             };
             assert_eq!(approved.status, VaultNativeStatus::Ok);
@@ -301,6 +303,7 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
                     approved.lease.clone(),
                     setup.selection.payload.as_ptr(),
                     setup.selection.payload.len(),
+                    NOW_MS,
                 )
             };
             assert_eq!(finished.status, VaultNativeStatus::Ok);
@@ -310,12 +313,13 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
                     approved.lease,
                     setup.selection.payload.as_ptr(),
                     setup.selection.payload.len(),
+                    NOW_MS,
                 )
             };
             assert_eq!(duplicate.status, VaultNativeStatus::InvalidLease);
             assert_eq!(duplicate.response.display.bytes, [0; 32]);
             assert_eq!(duplicate.response.acknowledgement.bytes, [0; 32]);
-            let metadata = crate::vault_round_redisplay(finished.response.clone());
+            let metadata = crate::vault_round_redisplay(finished.response.clone(), NOW_MS);
             let json = Buffer(metadata.metadata_json);
             assert_eq!(metadata.status, VaultNativeStatus::Ok);
             let value: Value = serde_json::from_slice(json.bytes()).unwrap();
@@ -451,7 +455,7 @@ fn truncated_and_mixed_public_qr_streams_retire_only_their_intake() {
                 VaultNativeStatus::InvalidHandle,
             );
             if let Some((response, terminal)) = setup.predecessor {
-                assert!(redisplay(&response).is_ok());
+                assert!(redisplay(&response, NOW_MS).is_ok());
                 terminal_cancel(&terminal).unwrap();
             }
             assert_fresh_neutral_admission();

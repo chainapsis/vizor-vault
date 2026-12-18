@@ -932,7 +932,7 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
     .unwrap();
     let first = complete_intake(first_scan.scan, &request);
     let response = sign_response(&first, &selection);
-    let metadata = Zeroizing::new(redisplay(&response).unwrap().metadata().to_vec());
+    let metadata = Zeroizing::new(redisplay(&response, NOW_MS).unwrap().metadata().to_vec());
     let (published, payload, identity, generation, origin, delivery) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
@@ -1027,7 +1027,7 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
     let binding = snapshot.review_binding();
     drop(snapshot);
     let uncommitted = uncommitted_review_handle();
-    assert!(approve(&uncommitted, binding).is_err());
+    assert!(approve(&uncommitted, binding, NOW_MS).is_err());
     assert!(matches!(
         prepared_state(&good.candidate),
         Ok(RoundPreparedState::Prepared)
@@ -1073,7 +1073,10 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
         // No successful preparation/candidate or commit receipt escaped. Even
         // the internally allocated review handle cannot read or approve.
         assert!(review(&attempted).is_err(), "row {row} {label}");
-        assert!(approve(&attempted, binding).is_err(), "row {row} {label}");
+        assert!(
+            approve(&attempted, binding, NOW_MS).is_err(),
+            "row {row} {label}"
+        );
         assert!(scan_status(&scan.scan).is_err());
         {
             let viewing = viewing_api::owner().lock().unwrap();
@@ -1100,7 +1103,7 @@ fn prove_control(row: u8, voting: bool, successor: bool, control: PaymentControl
             assert_eq!(viewing.round.worker_count(), 0);
         }
         assert_eq!(
-            redisplay(&response).unwrap().metadata(),
+            redisplay(&response, NOW_MS).unwrap().metadata(),
             metadata.as_slice()
         );
         assert_eq!(
@@ -1275,7 +1278,7 @@ fn prove_source_rejection(
     .unwrap();
     let first = complete_intake(initial.scan, &predecessor);
     let response = sign_response(&first, &selection);
-    let metadata = redisplay(&response).unwrap().metadata().to_vec();
+    let metadata = redisplay(&response, NOW_MS).unwrap().metadata().to_vec();
     let (published, identity, generation, origin, delivery) = {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();
@@ -1306,7 +1309,7 @@ fn prove_source_rejection(
     assert_eq!(prepare_hidden(&hidden).err(), Some(expected));
     assert!(scan_status(&scan.scan).is_err());
     assert_eq!(test_activity::counts(), activity);
-    assert_eq!(redisplay(&response).unwrap().metadata(), metadata);
+    assert_eq!(redisplay(&response, NOW_MS).unwrap().metadata(), metadata);
     {
         let viewing = viewing_api::owner().lock().unwrap();
         let accepted = viewing.round.accepted.as_ref().unwrap();

@@ -1,5 +1,6 @@
 package com.keplr.vizor.vault
 
+import android.os.SystemClock
 import android.content.Context
 import android.graphics.Bitmap
 import org.json.JSONArray
@@ -16,9 +17,9 @@ internal class NativeRoundFixture private constructor(
     val terminal: ByteArray,
 ) : AutoCloseable {
     fun approve(): ByteArray {
-        val packet = NativeBridge.roundApproveObserved(review, binding, terminal)
+        val packet = NativeBridge.roundApproveObserved(review, binding, terminal, SystemClock.elapsedRealtime())
         return try {
-            check(packet.size == 40 && ByteBuffer.wrap(packet).int == 0)
+            check(packet.size == 36 && ByteBuffer.wrap(packet).int == 0)
             packet.copyOfRange(4, 36)
         } finally { packet.fill(0) }
     }
@@ -95,7 +96,7 @@ internal class NativeRoundFixture private constructor(
             val display = response.copyOfRange(0, 32)
             val acknowledgement = response.copyOfRange(32, 64)
             try {
-                val metadata = NativeBridge.roundRedisplay(display, acknowledgement)
+                val metadata = NativeBridge.roundRedisplay(display, acknowledgement, SystemClock.elapsedRealtime())
                 val count = try {
                     check(metadata.size in 5..(4 + ResponseLimits.maximumMetadataBytes) && ByteBuffer.wrap(metadata).int == 0)
                     JSONObject(metadata.copyOfRange(4, metadata.size).toString(Charsets.UTF_8))

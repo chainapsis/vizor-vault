@@ -154,7 +154,7 @@ extension IOSVaultCoordinator {
   }
 
   /// Validate the returned approval lease before credential admission and the
-  /// one and only protected read, all on main.
+  /// one and only protected read, all on main. Rust owns its window.
   func finishSigningRound(review: VaultNativeToken, binding: [UInt8],
                           admitted: () -> Void,
                           diagnostics: IOSPhraseDiagnosticTrace,
@@ -180,14 +180,13 @@ extension IOSVaultCoordinator {
     }
     var retained = false
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
-    var approvalLeaseExpired = false
     let failure: IOSVaultFailure? = requests.admission.transitionWithTicket { admissionTicket in
       diagnostics.mark("signing-round-approve")
       var begun = binding.withUnsafeBufferPointer { requests.sessions.approveRound(review, $0) }
       defer { withUnsafeMutableBytes(of: &begun.lease) { IOSSharedSpendBytes.erase($0) } }
       let nonzero = withUnsafeBytes(of: begun.lease) { $0.contains { $0 != 0 } }
       guard begun.status == 0, nonzero else {
-        if begun.status != 0, nonzero || begun.action_remaining_ms != 0 {
+        if begun.status != 0, nonzero {
           diagnostics.fail("storage", nativeStatus: begun.status)
           requests.latchCleanupFault(custody); return .storage
         }
@@ -197,18 +196,7 @@ extension IOSVaultCoordinator {
         return mapped
       }
       diagnostics.mark("signing-lifetime")
-      guard let actionDeadline = IOSProtectedAction.deadline(
-        now: requests.now(), budget: TimeInterval(begun.action_remaining_ms) / 1_000) else {
-        diagnostics.fail("storage", nativeStatus: 0)
-        requests.latchCleanupFault(custody); return .storage
-      }
-      guard requests.now() < actionDeadline else {
-        diagnostics.fail("expired", nativeStatus: 0)
-        guard requests.sessions.rollbackRound(begun.lease) == 0 else { return .native }
-        approvalLeaseExpired = true
-        return .expired
-      }
-      guard let ticket = requests.lifetime.reserve(deadline: actionDeadline) else {
+      guard let ticket = requests.lifetime.reserve() else {
         // The terminal owner retained by IOSSigningRoundCoordinator performs
         // exact cleanup; this lease is never exposed or reused here.
         diagnostics.mark("signing-lifetime")
@@ -234,8 +222,9 @@ extension IOSVaultCoordinator {
     }
     if let failure {
       diagnostics.fail(failure.diagnosticReason)
-      completion(approvalLeaseExpired ? .approvalLeaseExpired : .failure(failure))
+      completion(.failure(failure))
     }
+    lifecycleDriver.send(VAULT_LIFECYCLE_WAKE)
   }
 
   /// Acquires the original counted use before enqueueing on the existing

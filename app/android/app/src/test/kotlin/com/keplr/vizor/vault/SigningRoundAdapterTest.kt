@@ -66,7 +66,6 @@ internal class RoundNativeFake : SigningRoundNative {
     var rollbacks = 0
     var displays = 0
     val redisplayArguments = mutableListOf<Pair<ByteArray, ByteArray>>()
-    var actionRemaining = 120_000
     var beginDelay: () -> Unit = {}
     var begins = 0
     var intakeFrames = 0
@@ -193,7 +192,7 @@ internal class RoundNativeFake : SigningRoundNative {
     override fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray): ByteArray {
         approvalArguments.add(Triple(review.copyOf(), binding.copyOf(), terminal.copyOf()))
         approvals++; assertArrayEquals(this.binding, binding); assertArrayEquals(this.terminal, terminal)
-        return packet(ByteArray(32) { 8 }, number(actionRemaining)).also { approvalPacket = it }
+        return packet(ByteArray(32) { 8 }).also { approvalPacket = it }
     }
     override fun rollback(lease: ByteArray): ByteArray {
         rollbacks++
@@ -269,19 +268,17 @@ internal class RoundProtectedFake(private val native: RoundNativeFake) : SharedS
     var deferCancellation = false
     var pendingCancellation: ((Result<Unit>) -> Unit)? = null
     var failure: VaultFailureCode? = null
-    var lastDeadline: Long? = null
     var observedLease: ByteArray? = null
     var observedRetire: ByteArray? = null
     var observedTerminal: ByteArray? = null
     override fun finishRound(id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray,
-        deadline: Long, completion: (Result<ByteArray>) -> Unit) {
+        completion: (Result<ByteArray>) -> Unit) {
         arguments.add(Call(id, lease.copyOf(), requestRetire.copyOf(), terminal.copyOf()))
         reads++
         observedLease = lease
         observedRetire = requestRetire
         observedTerminal = terminal
         failure?.let { completion(Result.failure(VaultFailure(it))); return }
-        lastDeadline = deadline
         completion(Result.success(native.pair.copyOf()))
     }
     override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
@@ -1280,45 +1277,6 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun invalidActionDeadlinesEraseThePacketBeforeReplyWithoutAdmitting() {
-        for (invalidBudget in listOf(0, 120_001)) {
-            val f = Fixture()
-            val review = f.reviewed()
-            // Presentation is untimed; the approval-to-read action budget is finite.
-            f.native.actionRemaining = invalidBudget
-            var code: VaultFailureCode? = null
-            f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String,
-                admitted = { fail("unexpected credential admission") }) {
-                assertTrue(f.native.approvalPacket!!.all { byte -> byte == 0.toByte() })
-                code = (it.exceptionOrNull() as VaultFailure).code
-            }
-            f.scheduler.drain()
-            assertEquals(VaultFailureCode.NATIVE, code)
-            assertEquals(0, f.protected.reads)
-            assertEquals(1, f.native.terminals)
-        }
-    }
-
-    @Test fun validElapsedActionDeadlineRefusesWithoutAdmissionOrTermination() {
-        val f = Fixture()
-        val review = f.reviewed()
-        // A valid protected-action budget reaches its deadline on the next read.
-        f.scheduler.tick = 1
-        f.native.actionRemaining = 1
-        var code: VaultFailureCode? = null
-        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String,
-            admitted = { fail("unexpected credential admission") }) {
-            assertTrue(f.native.approvalPacket!!.all { byte -> byte == 0.toByte() })
-            code = (it.exceptionOrNull() as VaultFailure).code
-        }
-        f.scheduler.drain()
-        assertEquals(VaultFailureCode.EXPIRED, code)
-        assertEquals(1, f.native.rollbacks)
-        assertEquals(0, f.protected.reads)
-        assertEquals(0, f.native.terminals)
-        assertFalse(f.events.any { it["phase"] in listOf("revoked", "error") })
-    }
-
     @Test fun roundObservationReadsOnlyTheBoundReviewAndErasesBorrowedCopies() {
         val f = Fixture()
         assertNull(f.coordinator.observationForTest())
@@ -1841,14 +1799,6 @@ class SigningRoundAdapterTest {
             assertFalse(f.awake)
             f.scheduler.drain()
         }
-    }
-
-    @Test fun `untimed round presentation keeps signing action finite`() {
-        val f = Fixture()
-        val response = f.response()
-
-        assertEquals(f.scheduler.clock + 120_000, f.protected.lastDeadline)
-        assertTrue(f.scheduler.timers.isEmpty())
     }
 
     @Test fun `redisplay rejects another request digest or operation without another approval`() {

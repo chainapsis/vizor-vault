@@ -499,9 +499,11 @@ fn spend_from_qr_keys(selection: &InstalledSelection, passphrase: &str) {
         )
         .unwrap();
         let binding = super::review(begun.review()).unwrap().review_binding();
-        let lease = super::approve(begun.review(), binding).unwrap().lease;
-        let result = super::finish(lease, selection.payload.as_slice()).unwrap();
-        assert!(super::redisplay(&result.response).is_ok());
+        let lease = super::approve(begun.review(), binding, NOW_MS)
+            .unwrap()
+            .lease;
+        let result = super::finish(lease, selection.payload.as_slice(), NOW_MS).unwrap();
+        assert!(super::redisplay(&result.response, NOW_MS).is_ok());
         super::terminal_cancel(begun.terminal_cancel()).unwrap();
         assert_retired();
     }

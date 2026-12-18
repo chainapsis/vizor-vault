@@ -166,7 +166,6 @@ impl VaultRoundCommitResult {
 pub struct VaultRoundLeaseResult {
     pub status: VaultNativeStatus,
     pub lease: VaultNativeToken,
-    pub action_remaining_ms: u32,
 }
 
 #[repr(C)]
@@ -276,7 +275,6 @@ impl VaultRoundLeaseResult {
         Self {
             status,
             lease: empty_token(),
-            action_remaining_ms: 0,
         }
     }
 }

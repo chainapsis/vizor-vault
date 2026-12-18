@@ -26,7 +26,6 @@ internal interface SharedSpendProtectedAccess {
         lease: ByteArray,
         requestRetire: ByteArray,
         terminal: ByteArray,
-        deadline: Long,
         completion: (Result<ByteArray>) -> Unit,
     ) {
         completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))

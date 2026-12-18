@@ -2645,14 +2645,6 @@ final class SharedSpendTests: XCTestCase {
     checkSigningRoundFinishFailure(.cancelled, hasPrior: true)
   }
 
-  func testExpiredApprovalBeforeAdmissionKeepsPriorRoundUntilReviewCancellation() {
-    checkSigningRoundFinishFailure(.expired, hasPrior: true, approvalStatus: 0)
-  }
-
-  func testExpiredApprovalBeforeAdmissionCancelsCleanlyWithoutAPriorRound() {
-    checkSigningRoundFinishFailure(.expired, hasPrior: false, approvalStatus: 0)
-  }
-
   func testNativeExpiredApprovalRefusalTerminatesPriorRound() {
     checkSigningRoundFinishFailure(.expired, hasPrior: true, approvalStatus: 5)
   }
@@ -2702,7 +2694,7 @@ final class SharedSpendTests: XCTestCase {
               admitted: admit, diagnostics: diagnostics, completion: completion)
             return
           }
-          if failure != .expired || firstPrior { admit() }
+          admit()
           finishCompletion = completion
         },
         redisplay: { _, _, _, _, completion in
@@ -2786,29 +2778,24 @@ final class SharedSpendTests: XCTestCase {
         var reply: Any?
         peer.call("finishSharedSpend", arguments: ["version": 1, "id": id,
           "reviewId": reviewed!["reviewId"]!, "binding": reviewed!["binding"]!]) { reply = $0 }
-        if status == 0 {
-          XCTAssertEqual((reply as? FlutterError)?.code, "vault_expired")
-          XCTAssertFalse(events.contains { ["error", "revoked"].contains($0["phase"] as? String ?? "") })
-        } else {
-          XCTAssertEqual((reply as? FlutterError)?.code, status == 4 ? "vault_busy" : "vault_expired")
-          let terminal = rawReply as? [String: Any] ?? [:]
-          XCTAssertEqual(terminal["version"] as? Int, 1)
-          XCTAssertNotNil(terminal["operation"] as? String)
-          XCTAssertEqual(terminal["next"] as? String, "failed")
-          XCTAssertEqual(terminal["code"] as? String, status == 4 ? "busy" : "expired")
-          XCTAssertNil(terminal["phase"], "A purpose error dictionary changes the Dart error code")
-          XCTAssertNil(terminal["result"])
-          XCTAssertTrue(events.contains { $0["phase"] as? String == "error" })
-        }
+        XCTAssertEqual((reply as? FlutterError)?.code, status == 4 ? "vault_busy" : "vault_expired")
+        let terminal = rawReply as? [String: Any] ?? [:]
+        XCTAssertEqual(terminal["version"] as? Int, 1)
+        XCTAssertNotNil(terminal["operation"] as? String)
+        XCTAssertEqual(terminal["next"] as? String, "failed")
+        XCTAssertEqual(terminal["code"] as? String, status == 4 ? "busy" : "expired")
+        XCTAssertNil(terminal["phase"], "A purpose error dictionary changes the Dart error code")
+        XCTAssertNil(terminal["result"])
+        XCTAssertTrue(events.contains { $0["phase"] as? String == "error" })
         XCTAssertNil(peer.credentialChallenge)
         var cancelReply: Any?
         peer.call("cancelSharedSpendReview", arguments: ["version": 1, "id": id,
           "reviewId": reviewed!["reviewId"]!]) { cancelReply = $0 }
         let cancelled = cancelReply as? [String: Any] ?? [:]
-        XCTAssertEqual(cancelled["status"] as? String, status == 0 ? "cancelled" : "absent")
+        XCTAssertEqual(cancelled["status"] as? String, "absent")
         XCTAssertEqual(cancelled["retained"] as? Bool, false)
-        XCTAssertEqual(requestRetireCount, status == 0 ? 1 : 0)
-        XCTAssertEqual(terminalCount, status == 0 ? 0 : 1)
+        XCTAssertEqual(requestRetireCount, 0)
+        XCTAssertEqual(terminalCount, 1)
         XCTAssertEqual(admissions, hasPrior ? 1 : 0)
         XCTAssertTrue(coordinator.canStart(id: id))
         approvalFixture?.1()
@@ -2825,31 +2812,6 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertEqual(finishFailure, failure)
       XCTAssertEqual(requestRetireCount, 0)
       XCTAssertEqual(terminalCount, 0)
-      if failure == .expired {
-        XCTAssertEqual(admissions, hasPrior ? 1 : 0, "Late approval expiry must precede credential admission")
-        XCTAssertFalse(coordinator.hasCleanupFault)
-        XCTAssertFalse(events.contains { ["error", "revoked"].contains($0["phase"] as? String ?? "") })
-        let bridge = VaultTests.signingBridgeFixture(coordinator, ownerID: id)
-        let peer = NativeBridgeTestMessenger()
-        peer.configure(bridge, presenter: nil); bridge.didBecomeActive()
-        var expiredReply: Any?
-        peer.call("finishSharedSpend", arguments: ["version": 1, "id": id,
-          "reviewId": reviewed!["reviewId"]!, "binding": reviewed!["binding"]!]) { expiredReply = $0 }
-        finishCompletion?(.failure(.expired))
-        XCTAssertEqual((expiredReply as? FlutterError)?.code, "vault_expired",
-          "The real bridge must return an ordinary pre-admission error")
-        XCTAssertNil(peer.credentialChallenge)
-        var cancelReply: Any?
-        peer.call("cancelSharedSpendReview", arguments: ["version": 1, "id": id,
-          "reviewId": reviewed!["reviewId"]!]) { cancelReply = $0 }
-        let cancelled = cancelReply as? [String: Any] ?? [:]
-        XCTAssertEqual(cancelled["status"] as? String, "cancelled")
-        XCTAssertEqual(cancelled["retained"] as? Bool, false)
-        XCTAssertEqual(requestRetireCount, 1)
-        XCTAssertEqual(terminalCount, 0)
-        XCTAssertTrue(coordinator.canStart(id: id))
-        return
-      }
       XCTAssertFalse(coordinator.canStart(id: id))
       var redisplayFailure: IOSVaultFailure?
       coordinator.redisplayResponse(id: id) { redisplayFailure = $0.failure }
