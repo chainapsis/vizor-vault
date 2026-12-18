@@ -1322,10 +1322,21 @@ shapes until the selected hidden context is adopted. Use the ordinary
 finishing page or completed-open claim.
 Remaining native content reveals over an opaque cover with a 200 ms, 24-point rise.
 Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
-Only the shuffled digits settle on entry, over 340 ms with VaultMotion.easeOut,
-from alternating horizontal offsets of 4pt and 68% opacity. Keep hit areas
-fixed and active. Finish on the first touch, key or accessibility action.
-Reduce Motion shows the final layout immediately.
+Show the shuffled digits at once when a PIN prompt first appears or resumes.
+Only a new order that replaces a visible keypad after a wrong PIN settles into
+place, over 340 ms with VaultMotion.easeOut, from alternating horizontal offsets
+of 4pt and 68% opacity. Keep hit areas fixed and active. Finish on the first
+touch, key or accessibility action. Reduce Motion shows the final layout
+immediately.
+The Vault keyboard enters from the bottom edge of the window and leaves through
+it, like the system keyboard: 250 ms on iOS and 285 ms on Android. One position
+drives the panel and the form, so the dock rests on the panel on every frame
+above the bottom safe area. Lower the keyboard on submit, on cancel and on a
+switch to PIN. A retry raises it from wherever it is. PIN still takes its final
+layout on its first frame while the keyboard leaves above it. **System
+keyboard** lowers the Vault keyboard before the system one opens. A leaving
+keyboard is paint only, with no input or semantics, and cleanup never waits for
+it. Concealment, inactivity and Reduce Motion end its travel at once.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.
 
