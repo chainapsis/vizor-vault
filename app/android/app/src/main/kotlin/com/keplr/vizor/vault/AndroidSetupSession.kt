@@ -245,6 +245,7 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
         val profile = launch.profile
         val scope = try { host.reserveScope(ScopeKind.RECOVERY, java.util.UUID.randomUUID().toString()) }
             catch (error: Exception) { setupCallFailure(result, error); return }
+        val admissionTicket = activity.rustAdmission.ticket()
         host.recoveryStarting = true
         var session: AndroidRecoverySession? = null
         var presented: AndroidRecoveryOwner? = null
@@ -300,9 +301,14 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
                 }
             }
         }
-        scope.committed = true
         fun performAdmission(inventoryResult: Result<AndroidVaultInventory>) {
         try {
+            if (host.credentialFlutterEngine !== engine || !host.isForeground ||
+                host.nativeScope !== scope || !scope.owner.isCurrent ||
+                !activity.rustAdmission.isCurrent(admissionTicket) || activity.isDestroyed) {
+                throw VaultFailure(VaultFailureCode.INACTIVE)
+            }
+            scope.committed = true
             val inventory = inventoryResult.getOrThrow()
             activity.rustAdmission.transition {
                 activity.cameraAdmissions.invalidate()?.invoke()

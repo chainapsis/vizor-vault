@@ -312,8 +312,12 @@ internal class AndroidMultiWalletStore(
                             setupBiometric?.commit()
                             setupBiometricBound = false
                         } finally {
-                            if (!acknowledged && !cancelPreparedMutation(prepared.token)) {
-                                throw VaultFailure(VaultFailureCode.STORAGE)
+                            if (!acknowledged) {
+                                val unchanged = runCatching { cancelPreparedMutation(prepared.token) }.getOrDefault(false)
+                                if (!unchanged) {
+                                    published.set(true)
+                                    throw VaultFailure(VaultFailureCode.STORAGE)
+                                }
                             }
                         }
                     }

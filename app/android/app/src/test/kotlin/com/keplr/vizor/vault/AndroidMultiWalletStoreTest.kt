@@ -1162,6 +1162,117 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun deleteUncertainCommitDoesNotRetireBiometricEnrollmentAndBlocksCustody() {
+        data class Case(val result: Int?, val omit: Boolean)
+        val cases = listOf(
+            Case(WalletSettlementResult.UNCERTAIN, false),
+            Case(WalletSettlementResult.UNKNOWN_HANDLE, false),
+            Case(null, true),
+        )
+        for (case in cases) {
+            fixture().use { f ->
+                f.installRootAndDocument()
+                f.wallet.commitOutcome = 5
+                f.wallet.commitResult = case.result
+                f.wallet.omitCommitByte = case.omit
+                f.onRetireBiometricEnrollment = { fail("A failed delete must not retire biometrics") }
+                expect(VaultFailureCode.STORAGE) { f.finishAction(kind = 5) }
+                assertEquals(0, f.wallet.acknowledgeCalls)
+                assertTrue(f.wallet.lockCount > 0)
+            }
+        }
+    }
+
+    @Test
+    fun setupCommitCallFailureWithNonUnchangedSettlementRetainsBoundBiometricFactor() {
+        val cases = listOf(
+            WalletSettlementResult.COMMITTED_CHANGED,
+            WalletSettlementResult.UNCERTAIN,
+            WalletSettlementResult.UNKNOWN_HANDLE,
+            null,
+        )
+        for (result in cases) {
+            fixture().use { f ->
+                f.installRootAndDocument()
+                val lifetime = activeLifetime()
+                val ticket = lifetime.reserve()
+                val authorization = f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
+                    it.authorizeSetupPIN(lifetime, ticket)
+                }
+                val acksBefore = f.wallet.acknowledgeCalls
+                f.wallet.commitThrows = VaultFailure(VaultFailureCode.NATIVE)
+                f.wallet.cancelChangeResult = result
+                var cleanupCalled = false
+                val pending = AndroidVaultBiometrics.PendingEnrollment(
+                    activity, WalletCredentialMethod.PIN,
+                    ByteArray(16) { 24 }, ByteArray(12), ByteArray(48),
+                    cleanupMaterial = { _, _ -> cleanupCalled = true },
+                    writeBinding = { _, _, _, _ -> },
+                )
+                val creation = f.store.prepareAuthorizedCreation(authorization)
+                authorization.fill(0)
+                creation.attachSetupBiometric(pending)
+                try {
+                    expect(VaultFailureCode.STORAGE) {
+                        creation.confirmAndPersist(
+                            creation.cipher, ByteArray(32) { 9 }, ByteArray(0), lifetime, ticket,
+                        )
+                    }
+                    assertFalse(cleanupCalled)
+                    assertEquals(acksBefore, f.wallet.acknowledgeCalls)
+                    assertTrue(f.wallet.lockCount > 0)
+                } finally {
+                    lifetime.cancel(ticket)
+                    creation.close()
+                }
+                assertFalse(cleanupCalled)
+                assertEquals(acksBefore, f.wallet.acknowledgeCalls)
+                assertTrue(f.wallet.lockCount > 0)
+                assertTrue(f.hasCleanupFault)
+            }
+        }
+    }
+
+    @Test
+    fun setupCommitCallFailureWithUnchangedSettlementAllowsBiometricCleanup() {
+        fixture().use { f ->
+            f.installRootAndDocument()
+            val lifetime = activeLifetime()
+            val ticket = lifetime.reserve()
+            val authorization = f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
+                it.authorizeSetupPIN(lifetime, ticket)
+            }
+            val acksBefore = f.wallet.acknowledgeCalls
+            f.wallet.commitThrows = VaultFailure(VaultFailureCode.NATIVE)
+            f.wallet.cancelChangeResult = WalletSettlementResult.UNCHANGED
+            var cleanupCalled = false
+            val pending = AndroidVaultBiometrics.PendingEnrollment(
+                activity, WalletCredentialMethod.PIN,
+                ByteArray(16) { 25 }, ByteArray(12), ByteArray(48),
+                cleanupMaterial = { _, _ -> cleanupCalled = true },
+                writeBinding = { _, _, _, _ -> },
+            )
+            val creation = f.store.prepareAuthorizedCreation(authorization)
+            authorization.fill(0)
+            creation.attachSetupBiometric(pending)
+            try {
+                expectAnyFailure {
+                    creation.confirmAndPersist(
+                        creation.cipher, ByteArray(32) { 9 }, ByteArray(0), lifetime, ticket,
+                    )
+                }
+                assertEquals(acksBefore, f.wallet.acknowledgeCalls)
+                assertEquals(1, f.wallet.cancelChangeCount)
+            } finally {
+                lifetime.cancel(ticket)
+                creation.close()
+            }
+            assertTrue(cleanupCalled)
+            assertEquals(acksBefore, f.wallet.acknowledgeCalls)
+        }
+    }
+
+    @Test
     fun commitUnchangedFailureCancelsExactHandleWithoutLock() {
         fixture().use { f ->
             f.installRootAndDocument()
@@ -1700,6 +1811,7 @@ class AndroidMultiWalletStoreTest {
         private var currentChangesDocument = false
         var commitOutcome = 0
         var commitResult: Int? = null
+        var commitThrows: Throwable? = null
         var omitCommitByte = false
         var commitCalls = 0
         val ackHandles = mutableListOf<ByteArray>()
@@ -1860,6 +1972,7 @@ class AndroidMultiWalletStoreTest {
                 }
                 33 -> {
                     commitCalls++
+                    commitThrows?.let { throw it }
                     val result = commitResult ?: if (changeDocument || currentChangesDocument)
                         WalletSettlementResult.COMMITTED_CHANGED else WalletSettlementResult.UNCHANGED
                     reply(outcome = commitOutcome,
