@@ -579,6 +579,18 @@ class MultiWalletInstrumentation : Instrumentation() {
             step = "$case-retire-owner"
             if (background) {
                 check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
+                step = "$case-background-result"
+                awaitCondition(step) { result != null }
+                step = "$case-foreground-return"
+                targetContext.startActivity(
+                    Intent(targetContext, E2EMainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                        .putExtra("vaultMultiWalletStoreMode", true)
+                        .putExtra("vaultActualSystemStoreMode", true)
+                        .putExtra("vaultActualSystemSetupAdmission", true)
+                        .putExtra("vaultE2ERootNamespace", namespace),
+                )
+                awaitCondition(step) { activity.hasWindowFocus() }
             } else {
                 val backup = SetupBackupUi(this)
                 if (backup.introductionVisible() || backup.confirmedVisible() || backup.exhaustedVisible()) backup.exit()
@@ -587,7 +599,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 }
             }
             step = "$case-drain-owner"
-            awaitCondition(step) { result != null && activity.admissionRefusal(Admit.START) == null }
+            awaitCondition(step) { result != null && activity.hasWindowFocus() && activity.admissionRefusal(Admit.START) == null }
             val expected = if (background) VaultFailureCode.RECOVERY_INTERRUPTED else VaultFailureCode.CANCELLED
             check((result!!.exceptionOrNull() as? VaultFailure)?.code == expected)
             check(activity.inspectNativeInventory().state == VaultInventoryState.EMPTY)
