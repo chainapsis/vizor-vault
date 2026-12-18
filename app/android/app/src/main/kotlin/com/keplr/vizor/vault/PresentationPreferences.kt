@@ -114,10 +114,10 @@ internal object AndroidPolicySettings {
     }
 
     /** Runs on the existing Rust worker, never the main thread. */
-    fun callHere(setting: Int, op: Int, value: Int, path: ByteArray): Pair<Int, Int> {
+    fun callHere(setting: Int, op: Int, value: Int, facts: Int, path: ByteArray): Pair<Int, Int> {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Policy storage must run on the worker" }
         if (!ensureInstalled(path)) return VaultStatusCode.UNAVAILABLE to 0
-        val packed = NativeBridge.policySetting(setting, op, value)
+        val packed = NativeBridge.policySetting(setting, op, value, facts)
         return (packed ushr 32).toInt() to packed.toInt()
     }
 
@@ -125,22 +125,23 @@ internal object AndroidPolicySettings {
         setting: Int,
         op: Int,
         value: Int,
+        facts: Int,
         path: ByteArray,
         worker: Executor,
         main: Executor,
         completion: (Int, Int) -> Unit,
     ) {
         worker.execute {
-            val answer = runCatching { callHere(setting, op, value, path) }
+            val answer = runCatching { callHere(setting, op, value, facts, path) }
                 .getOrDefault(VaultStatusCode.UNAVAILABLE to 0)
             main.execute { completion(answer.first, answer.second) }
         }
     }
 
-    /** Memory-cached read for a native observer already on the main thread. */
+    /** Memory-only cached read for a main-thread observer; no file I/O. */
     fun readCached(setting: Int): Pair<Int, Int> {
         if (!installed) return VaultStatusCode.UNAVAILABLE to 0
-        val packed = NativeBridge.policySetting(setting, PolicyOp.READ, 0)
+        val packed = NativeBridge.policySetting(setting, PolicyOp.READ_CACHED, 0, 0)
         return (packed ushr 32).toInt() to packed.toInt()
     }
 }

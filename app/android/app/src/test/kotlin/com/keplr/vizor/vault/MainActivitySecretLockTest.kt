@@ -1123,7 +1123,7 @@ class MainActivitySecretLockTest {
                 attempt = { _, _ -> error("A setting failure cannot authenticate") },
                 cancel = { done -> cancellations++; done(Result.success(Unit)) },
                 completed = { record.completed("cancelled") }))
-            val settings = AndroidAutoLockSettings({ true },
+            val settings = AndroidAutoLockSettings(
                 { f.activity.lifecycleDriver.lockImmediately() }) { _, _, done ->
                 done(VaultStatusCode.UNAVAILABLE, 0)
             }

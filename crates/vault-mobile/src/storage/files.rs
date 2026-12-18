@@ -14,7 +14,7 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::{
             ffi::OsStrExt,
-            fs::{FileExt, MetadataExt},
+            fs::{DirBuilderExt, FileExt, MetadataExt},
         },
     },
     path::Path,
@@ -163,6 +163,23 @@ pub(crate) struct Directory {
     protection: Option<Protection>,
 }
 
+fn create_parent_directories(path: &CStr) -> io::Result<()> {
+    let item = Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
+    let Some(parent) = item
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    else {
+        return Ok(());
+    };
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700).recursive(true);
+    builder.create(parent)?;
+    if !std::fs::metadata(parent)?.is_dir() {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 fn open_descriptor(path: &CStr) -> io::Result<File> {
     // SAFETY: `path` is a live NUL terminated absolute path. O_NOFOLLOW refuses
     // a final symlink; File takes this fresh descriptor.
@@ -188,20 +205,18 @@ impl Directory {
             return Err(invalid());
         }
         let path = CString::new(path).map_err(|_| invalid())?;
-        let mut created = false;
         let fd = match open_descriptor(&path) {
             Ok(fd) => fd,
             Err(failure) if failure.raw_os_error() == Some(libc::ENOENT) => {
-                // SAFETY: `path` is a live NUL terminated absolute path; parent
-                // directories belong to the application storage root.
+                create_parent_directories(&path)?;
+                // SAFETY: `path` is a live NUL terminated absolute path whose
+                // parent directories now exist.
                 let status = unsafe { libc::mkdir(path.as_ptr(), 0o700) };
                 if status != 0 {
                     let failure = io::Error::last_os_error();
                     if failure.raw_os_error() != Some(libc::EEXIST) {
                         return Err(failure);
                     }
-                } else {
-                    created = true;
                 }
                 let fd = open_descriptor(&path)?;
                 // SAFETY: fd is a fresh live descriptor owned by `fd`.
@@ -226,9 +241,9 @@ impl Directory {
             uid: meta.uid(),
             protection,
         };
-        if created && let Some(protection) = value.protection {
-            // SAFETY: the directory path is the live creation path.
+        if let Some(protection) = value.protection {
             protection.call(true, &value.path, true)?;
+            protection.call(false, &value.path, true)?;
         }
         Ok(value)
     }

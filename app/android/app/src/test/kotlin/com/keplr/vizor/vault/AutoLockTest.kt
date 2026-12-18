@@ -178,10 +178,10 @@ class AutoLockTest {
     }
 
     @Test fun settingsWireRejectsInvalidRequestsAndRelaysRustValues() {
-        var foreground = true; var failures = 0
+        var failures = 0
         val asked = mutableListOf<Pair<Int, Int>>()
         var answer: Pair<Int, Int> = VaultStatusCode.OK to 30
-        val settings = AndroidAutoLockSettings({ foreground }, { failures++ }) { op, value, done ->
+        val settings = AndroidAutoLockSettings({ failures++ }) { op, value, done ->
             asked += op to value; done(answer.first, answer.second)
         }
         fun call(method: String, fields: Any?) = Reply().also { assertTrue(settings.handle(MethodCall(method, fields), it)) }
@@ -203,7 +203,7 @@ class AutoLockTest {
 
     @Test fun relayFailuresRequestImmediateLockAndNeverReportADefault() {
         var locks = 0; var called = 7
-        val settings = AndroidAutoLockSettings({ true }, { locks++ }) { _, _, done ->
+        val settings = AndroidAutoLockSettings({ locks++ }) { _, _, done ->
             called = 0; done(VaultStatusCode.UNAVAILABLE, 0)
         }
         val read = Reply(); settings.handle(MethodCall("autoLockRead", mapOf("version" to 1)), read)
@@ -212,15 +212,17 @@ class AutoLockTest {
         assertEquals("auto_lock_unavailable", write.error); assertNull(write.value); assertEquals(2, locks)
     }
 
-    @Test fun inactiveWritesLockWithoutRelayingAndReadsStillRelay() {
-        var writes = 0; var locks = 0; val asked = mutableListOf<Int>()
-        val settings = AndroidAutoLockSettings({ false }, { locks++ }) { op, _, done ->
-            asked += op; done(VaultStatusCode.OK, 30)
+    @Test fun inactiveSetRefusalIsRelayedToRustAndLocks() {
+        var locks = 0; val asked = mutableListOf<Int>()
+        val settings = AndroidAutoLockSettings({ locks++ }) { op, _, done ->
+            asked += op
+            if (op == PolicyOp.SET) done(VaultStatusCode.UNAVAILABLE, 0)
+            else done(VaultStatusCode.OK, 30)
         }
         val read = Reply(); settings.handle(MethodCall("autoLockRead", mapOf("version" to 1)), read)
         assertEquals(mapOf("version" to 1, "delaySeconds" to 30), read.value)
         val write = Reply(); settings.handle(MethodCall("autoLockSet", mapOf("version" to 1, "delaySeconds" to 60)), write)
-        assertEquals("auto_lock_unavailable", write.error); assertEquals(0, writes); assertEquals(1, locks)
-        assertEquals(listOf(PolicyOp.READ), asked)
+        assertEquals("auto_lock_unavailable", write.error); assertEquals(1, locks)
+        assertEquals(listOf(PolicyOp.READ, PolicyOp.SET), asked)
     }
 }

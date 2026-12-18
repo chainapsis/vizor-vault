@@ -217,6 +217,7 @@ enum {
 #define VAULT_POLICY_OP_BOOTSTRAP 1u
 #define VAULT_POLICY_OP_READ 2u
 #define VAULT_POLICY_OP_SET 3u
+#define VAULT_POLICY_OP_READ_CACHED 4u
 #define VAULT_QR_ACCOUNT 1u
 #define VAULT_QR_RESPONSE 2u
 #define VAULT_QR_BOOST 4u
@@ -333,15 +334,19 @@ uint32_t vault_storage_install(uint32_t area, const uint8_t *path, size_t len,
 
 /* Settings policy owned by Rust, storing versioned records under the policy
  * area: setting 1 is one-time address verification (0/1), setting 2 is the
- * Auto-lock delay (0/30/60 seconds). op 1 bootstraps, 2 reads, 3 sets. *out may
- * be NULL and otherwise receives the resulting value on success.
+ * Auto-lock delay (0/30/60 seconds). op 1 bootstraps, 2 reads, 3 sets, 4 reads
+ * only the in-memory cached value without file I/O (unavailable when not
+ * loaded or failed). facts carries native admission facts; one-time SET
+ * checks START admission before publishing OFF and Auto-lock SET requires
+ * FOREGROUND. *out may be NULL and otherwise receives the resulting value on
+ * success.
  * One-time SET publishes OFF before the pending marker and value, then ON,
  * then removes the marker; a busy refusal leaves policy, files and tickets
  * unchanged, and a failed change republishes OFF and latches unavailable.
  * Auto-lock SET writes atomically and reads back before the Auto-lock owner
  * uses it; an unreadable preference is an immediate lock (0 seconds). */
 uint32_t vault_policy_setting(uint32_t setting, uint32_t op, uint32_t value,
-    uint32_t *out);
+    uint32_t facts, uint32_t *out);
 
 /* Process registry of admitted private work and its sticky cleanup-fault
  * latch. Kind 1 is receive-address verification. Begin returns a nonzero

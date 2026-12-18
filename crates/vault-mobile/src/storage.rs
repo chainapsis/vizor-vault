@@ -26,6 +26,9 @@ pub const VAULT_POLICY_SETTING_AUTO_LOCK: u32 = 2;
 pub const VAULT_POLICY_OP_BOOTSTRAP: u32 = 1;
 pub const VAULT_POLICY_OP_READ: u32 = 2;
 pub const VAULT_POLICY_OP_SET: u32 = 3;
+/// Reads only the in-memory cached value without file I/O; unavailable when
+/// not loaded or failed.
+pub const VAULT_POLICY_OP_READ_CACHED: u32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -139,6 +142,9 @@ pub unsafe extern "C" fn vault_storage_install(
 }
 
 /// Applies one settings policy operation in Rust's process owner.
+/// `facts` are the native admission facts checked before a one-time setting
+/// publishes OFF and for the Auto-lock foreground write gate. Read, bootstrap
+/// and cached-read operations ignore them.
 ///
 /// # Safety
 /// When `out` is non-null it must be a valid writable `uint32_t` for this call.
@@ -147,10 +153,11 @@ pub unsafe extern "C" fn vault_policy_setting(
     setting: u32,
     op: u32,
     value: u32,
+    facts: u32,
     out: *mut u32,
 ) -> VaultNativeStatus {
     catch_unwind(AssertUnwindSafe(|| {
-        let (status, result) = policy_setting(setting, op, value);
+        let (status, result) = policy_setting(setting, op, value, facts);
         if !out.is_null() {
             // SAFETY: the caller provides a writable u32 output location.
             unsafe {
