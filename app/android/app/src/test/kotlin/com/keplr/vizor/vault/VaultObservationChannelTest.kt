@@ -30,9 +30,9 @@ class VaultObservationChannelTest {
 
         private val channel = VaultObservationChannel(
             admission, storage, worker, ui,
-            refusal = {
+            refusal = { facts ->
                 if (storage.hasCleanupFault) VaultFailureCode.STORAGE
-                else if (!foreground) VaultFailureCode.INACTIVE
+                else if (!foreground || facts == AdmissionFact.STALE) VaultFailureCode.INACTIVE
                 else if (busy) VaultFailureCode.BUSY else null
             },
             inventory = { events += "inspect"; AndroidVaultInventory(state) },
@@ -98,6 +98,8 @@ class VaultObservationChannelTest {
             "vault_inactive" to { it.storage.reserveOwner().close() },
             "vault_inactive" to { it.foreground = false },
             "vault_busy" to { it.busy = true },
+            // A Lock that drained meanwhile interrupted the read; what is busy after it did not.
+            "vault_inactive" to { it.admission.transition {}; it.busy = true },
         )
         for (method in observations) for ((code, change) in invalidate) {
             val f = Fixture()

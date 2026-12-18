@@ -906,8 +906,9 @@ process, so a Lock finishes after the last Activity is gone.
 One Rust decision admits protected work on both platforms. Native names what it
 is about to do (start, read, close, resume, camera or owned) and reports only
 the facts it alone can see: foreground safety, a native cleanup fault, a
-reserved storage root, unregistered native work, a camera owner and an
-outstanding preview or hidden acknowledgement. Rust adds its session, Auto-lock
+reserved storage root, unregistered native work, a camera owner, an outstanding
+preview or hidden acknowledgement, and whether the read being answered was
+interrupted after it began. That read is inactive, not busy. Rust adds its session, Auto-lock
 and registered work, and answers in one order: storage fault, then inactive,
 then busy. A wallet switch, addition or user close is busy while a signing
 round or unified scan is registered. Background retirement closes the hidden

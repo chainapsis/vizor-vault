@@ -1374,7 +1374,7 @@ open class MainActivity : FlutterActivity() {
         storage = AndroidVaultStorageGate.process,
         worker = probeExecutor,
         ui = java.util.concurrent.Executor { runOnUiThread(it) },
-        refusal = { admissionRefusal(Admit.READ) },
+        refusal = { admissionRefusal(Admit.READ, it) },
         inventory = ::inspectNativeInventory,
         capacity = ::inspectNativeCapacityReached,
         capabilities = ::inspectCapabilities,

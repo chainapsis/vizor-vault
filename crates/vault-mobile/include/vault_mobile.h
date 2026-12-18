@@ -157,6 +157,7 @@ enum {
 #define VAULT_FACT_UNREGISTERED 256u
 #define VAULT_FACT_UNCOVERED 512u
 #define VAULT_FACT_DEVICE_SAFE 1024u
+#define VAULT_FACT_STALE 2048u
 #define VAULT_ADMISSION_OK 0u
 #define VAULT_ADMISSION_STORAGE 1u
 #define VAULT_ADMISSION_INACTIVE 2u
@@ -260,7 +261,8 @@ uint32_t vault_work_pending(void);
 
 /* The one admission decision for protected work. Native reports the facts only
  * it can see; Rust adds its session, Auto-lock and registered work. The order is
- * storage, inactive, busy. Unknown input reads as storage. */
+ * storage, inactive, busy. VAULT_FACT_STALE marks an interrupted read, which is
+ * inactive. Unknown input reads as storage. */
 uint32_t vault_admission(uint32_t purpose, uint32_t facts);
 
 /* One while the registered round or scan may keep its display and continue.

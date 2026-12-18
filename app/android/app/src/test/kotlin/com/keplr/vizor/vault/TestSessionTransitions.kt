@@ -21,7 +21,7 @@ internal fun scriptedAdmission(purpose: Int, facts: Int, state: SessionTransitio
     val pending = SessionCommand.LOCK_PENDING or SessionCommand.CLOSE_PENDING or SessionCommand.SWITCH_PENDING
     return when {
         facts and AdmissionFact.CLEANUP_FAULT != 0 || state.faulted -> 1
-        facts and AdmissionFact.FOREGROUND == 0 -> 2
+        facts and AdmissionFact.FOREGROUND == 0 || facts and AdmissionFact.STALE != 0 -> 2
         state.flags and pending != 0 || facts and blocking != 0 || kinds and (allowed or (1 shl PrivateWorkCode.CREDENTIAL)).inv() != 0 -> 3
         else -> 0
     }

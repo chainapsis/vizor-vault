@@ -1772,7 +1772,8 @@ final class VaultTests: XCTestCase {
                               "resume": VAULT_ADMIT_RESUME, "camera": VAULT_ADMIT_CAMERA, "owned": VAULT_ADMIT_OWNED])
     XCTAssertEqual(try numbers("facts"), [
       "foreground": VAULT_FACT_FOREGROUND, "cleanupFault": VAULT_FACT_CLEANUP_FAULT, "root": VAULT_FACT_ROOT,
-      "operation": VAULT_FACT_OPERATION, "cameraOwner": VAULT_FACT_CAMERA_OWNER, "presentation": VAULT_FACT_PRESENTATION])
+      "operation": VAULT_FACT_OPERATION, "cameraOwner": VAULT_FACT_CAMERA_OWNER, "presentation": VAULT_FACT_PRESENTATION,
+      "stale": VAULT_FACT_STALE])
     XCTAssertEqual(decisions, ["ok": VAULT_ADMISSION_OK, "storage": VAULT_ADMISSION_STORAGE,
                                "inactive": VAULT_ADMISSION_INACTIVE, "busy": VAULT_ADMISSION_BUSY])
     for row in try XCTUnwrap(contract["cases"] as? [[String: Any]]) {
@@ -13403,7 +13404,11 @@ final class VaultTests: XCTestCase {
     wait(for: [biometricCheck, resumed, terminal], timeout: 8)
     if interruption != nil {
       XCTAssertEqual(vault_network_state().network, 1)
-      XCTAssertFalse(coordinator.isBusy)
+      // Background also closes any extra-word vault, and that answer may follow this reply.
+      let idle = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        self.onMainValue { !coordinator.isBusy }
+      }, object: nil)
+      wait(for: [idle], timeout: 2)
       XCTAssertEqual(try store.files.snapshot().document, document)
       XCTAssertTrue(reply is FlutterError || (reply as? [String: Any])?["status"] as? String == "cancelled")
       return

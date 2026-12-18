@@ -114,6 +114,7 @@ internal object AdmissionFact {
     const val UNREGISTERED = 256
     const val UNCOVERED = 512
     const val DEVICE_SAFE = 1024
+    const val STALE = 2048
 }
 
 internal object AdmissionCode {
