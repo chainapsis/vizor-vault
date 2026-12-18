@@ -846,13 +846,17 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     return answer
   }
   func testSetAutoLockDelay(_ seconds: Int) {
-    let answer = testAutoLockPolicy(VAULT_POLICY_OP_SET, UInt32(seconds))
-    precondition(answer?.0 == VAULT_STATUS_OK, "Test auto-lock delay must be stored")
+    guard let answer = testAutoLockPolicy(VAULT_POLICY_OP_SET, UInt32(seconds)) else {
+      preconditionFailure("Test auto-lock delay must be stored")
+    }
+    precondition(answer.0 == VAULT_STATUS_OK, "Test auto-lock delay must be stored")
   }
   func testAutoLockDelay() -> Int {
-    let answer = testAutoLockPolicy(VAULT_POLICY_OP_READ, 0)
-    precondition(answer?.0 == VAULT_STATUS_OK, "Test auto-lock delay must be readable")
-    return Int(answer?.1 ?? 0)
+    guard let answer = testAutoLockPolicy(VAULT_POLICY_OP_READ, 0) else {
+      preconditionFailure("Test auto-lock delay must be readable")
+    }
+    precondition(answer.0 == VAULT_STATUS_OK, "Test auto-lock delay must be readable")
+    return Int(answer.1)
   }
   init(testPrivateWorkEffects: IOSPrivateWorkEffects? = nil, testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
