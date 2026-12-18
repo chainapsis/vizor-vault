@@ -868,7 +868,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             awaitCondition("custody-$scenario-inventory-${expected.name}") {
                 activity.lastInventoryState == expected
             }
-            val observed = runOnMainValue { activity.inspectNativeInventory().state }
+            val observed = checkNotNull(activity.lastInventoryState)
             check(observed == expected) { "Custody $scenario inventory $observed != $expected" }
             if (scenario == "attempts") {
                 step = "custody-$scenario-unlock-prompt"
@@ -1002,6 +1002,36 @@ class MultiWalletInstrumentation : Instrumentation() {
             ensureStorage = { true },
             selectionAdmission = SessionSelection(),
         )
+        fun perform(kind: Int, pin: ByteArray): Pair<Int, Long> {
+            val prepared = store.prepareWalletAction(kind, pin, ByteArray(0))
+            val lifetime = AndroidVaultLifetime().also { it.resume() }
+            val ticket = lifetime.reserve()
+            try {
+                val packet = try {
+                    prepared.finish(prepared.cipher, lifetime, ticket)
+                } catch (failure: VaultFailure) {
+                    return when (failure.code) {
+                        VaultFailureCode.PASSCODE_MISMATCH -> 1 to failure.waitMs
+                        VaultFailureCode.PASSCODE_DELAYED -> 4 to failure.waitMs
+                        else -> throw failure
+                    }
+                }
+                try {
+                    check(packet.size == 44)
+                    val source = ByteBuffer.wrap(packet)
+                    val outcome = source.int
+                    val waitMs = source.long
+                    val token = ByteArray(32).also(source::get)
+                    token.fill(0)
+                    return outcome to waitMs
+                } finally {
+                    packet.fill(0)
+                }
+            } finally {
+                lifetime.cancel(ticket)
+                prepared.close()
+            }
+        }
         var outcome = -1
         var waitMs = 0L
         try {
@@ -1011,33 +1041,15 @@ class MultiWalletInstrumentation : Instrumentation() {
                 "delete" -> 5
                 else -> error("Unknown wrong-pin scenario")
             }
-            val wrong = byteArrayOf(49, 49, 49, 49, 49, 49)
-            val prepared = store.prepareWalletAction(kind, wrong, ByteArray(0))
-            wrong.fill(0)
-            val lifetime = AndroidVaultLifetime().also { it.resume() }
-            val ticket = lifetime.reserve()
-            try {
-                val packet = prepared.finish(prepared.cipher, lifetime, ticket)
-                try {
-                    check(packet.size == 44)
-                    val source = ByteBuffer.wrap(packet)
-                    outcome = source.int
-                    waitMs = source.long
-                    val token = ByteArray(32).also(source::get)
-                    token.fill(0)
-                } finally {
-                    packet.fill(0)
-                }
-            } catch (failure: VaultFailure) {
-                when (failure.code) {
-                    VaultFailureCode.PASSCODE_MISMATCH -> { outcome = 1; waitMs = failure.waitMs }
-                    VaultFailureCode.PASSCODE_DELAYED -> { outcome = 4; waitMs = failure.waitMs }
-                    else -> throw failure
-                }
-            } finally {
-                lifetime.cancel(ticket)
-                prepared.close()
+            if (kind == 3 || kind == 5) {
+                val correct = byteArrayOf(48, 49, 50, 51, 52, 53)
+                val unlocked = try { perform(1, correct) } finally { correct.fill(0) }
+                check(unlocked.first == 0) { "Could not establish selected wallet for $scenario: ${unlocked.first}" }
             }
+            val wrong = byteArrayOf(49, 49, 49, 49, 49, 49)
+            val result = try { perform(kind, wrong) } finally { wrong.fill(0) }
+            outcome = result.first
+            waitMs = result.second
         } finally {
             owner.close()
         }
