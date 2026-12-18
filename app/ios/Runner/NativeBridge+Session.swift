@@ -276,22 +276,27 @@ extension NativeBridge {
     _ = session.publishSessionState()
   }
 
-  func lockMultiWalletAfterBackground(_: SessionCall) {
+  /// Runs one effect of a lifecycle result. Rust chose it and its order.
+  func applyLifecycleEffect(_: SessionCall, _ effect: UInt32) {
     precondition(Thread.isMainThread)
-    // Rust has already fenced. Start behind work queued before this request,
-    // so its callbacks cannot make a user Lock refuse to join this one.
-    rustQueue.async {
-      DispatchQueue.main.async {
-        // The fence is new, so an earlier user Lock has drained. A user Lock
-        // already claimed on this fence keeps its own retry policy.
-        if !self.session.sessionLockInFlight, !self.session.sessionLockFailed {
-          self.session.sessionLockNeedsExplicitRetry = false
-        }
-        self.session.privateWorkEffects.applyRetirements()
-        self.publishMultiWalletRetirement(self.session.call)
-        self.startMultiWalletBackgroundLockAttemptIfIdle()
-      }
+    switch effect {
+    case VAULT_LIFECYCLE_EFFECT_RETIRE:
+      revokeQrKeepAwake()
+      session.privateWorkEffects.applyRetirements()
+    case VAULT_LIFECYCLE_EFFECT_PUBLISH: publishMultiWalletRetirement(session.call)
+    case VAULT_LIFECYCLE_EFFECT_RESUME: resumeCustodyIfReady(session.call)
+    case VAULT_LIFECYCLE_EFFECT_REFRESH_COVER:
+      session.privacyCover.require(republish: true)
+      notifyPrivacyCoverMayBeRemovedIfSafe()
+    case VAULT_LIFECYCLE_EFFECT_KEEP_FRAME: session.privacyCover.observeOperationSettlement()
+    case VAULT_LIFECYCLE_EFFECT_LOCK_FAILED:
+      session.privacyCover.require(republish: true)
+      NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+    default: session.privacyCover.require(republish: true) // VAULT_LIFECYCLE_EFFECT_COVER
     }
+    #if DEBUG
+    if effect >= VAULT_LIFECYCLE_EFFECT_REFRESH_COVER { testMultiWalletBackgroundLockDidFinish?() }
+    #endif
   }
 
   func retireWalletCredentialWork(_: SessionCall) {
@@ -310,201 +315,15 @@ extension NativeBridge {
   }
 
   func lockVaultWallet(_: SessionCall, publicFramePainted: Bool = false, result: @escaping FlutterResult) {
-    // Lock is terminal cleanup, not protected-work admission. A prior Lock may
-    // still block admission precisely until this fresh exact receipt settles.
-    guard lifecycleGate.foregroundActive else {
-      result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
-    }
-    let root = storageGate.currentOwner
-    let registeredRoot = root.map(session.privateWorkEffects.ownsRoot) ?? false
-    // The existing Rust Lock fence is joinable/retryable; unrelated native
-    // resources still need their own registered root before Lock can join them.
-    let needsRoot = vault.isBusy || scanPreviewPresentation.hasWork ||
-      session.recoveryAdmission.isBusy || session.phraseAdmission.isBusy || session.passphraseAdmission.isBusy ||
-      hasAccountReveal || signingRounds.hasOwner || addressScans.hasOwner || unifiedScans.hasOwner ||
-      session.walletAttempt != nil || session.walletPasscodeChange != nil || session.responseDisplayId != nil
-    guard !storageGate.removalPending, !storageGate.hasObservations, !cameraPermission.isPending,
-          root == nil || registeredRoot, !cameraAdmissions.hasOwner || registeredRoot,
-          !needsRoot || registeredRoot,
-          !session.credentialOperations.hasPrivateWork || session.privateWorkEffects.hasWork else {
-      let fault = session.sessionNativeCleanupFault
-      if fault { session.privacyCover.require(republish: true) }
-      result(Self.flutterError(code: fault ? "vault_storage" : "vault_busy",
-        message: fault ? "Wallet lock did not complete." : "Wallet lock is unavailable now.")); return
-    }
-    let skipPlate = publicFramePainted && lifecycleGate.foregroundActive && !session.privacyCover.requiresCover &&
-      !session.privateWorkEffects.hasWork
-    let lease: UInt64
-    do {
-      // A completed Rust receipt can outlive its native cleanup. Newly admitted
-      // work needs a new Rust fence rather than joining that earlier receipt.
-      let existing = session.privateWorkEffects.hasLiveWork ? nil : session.sessionLockTask
-      guard let claimed = try (existing ?? session.sessionTransitions.claim()) else {
-        result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
-      }
-      lease = claimed
-    } catch {
-      session.privateWorkEffects.applyRetirements()
-      session.privacyCover.require(republish: true)
-      result(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete.")); return
-    }
-    // Only an admitted explicit request owns retry policy.
-    session.sessionLockNeedsExplicitRetry = true
-    session.sessionLockForegroundRetryPending = false
-    session.sessionLockTask = lease
-    if !skipPlate { session.privacyCover.require(republish: true) }
-    revokeQrKeepAwake()
-    var reply: FlutterResult? = result
-    var cleanup: Bool?
-    var receipt: VaultSessionTransitionResult?
-    var deadline: DispatchWorkItem?
-    var expireJoin: (() -> Void)?
-    func finish() {
-      guard let closed = receipt, reply != nil, closed.status != 0 || cleanup != nil else { return }
-      if closed.status == VaultStatusCode.expired, cleanup == nil {
-        // Either deadline must settle the same exact native cleanup facts.
-        // Expiry retains and faults outstanding debts; it is no drain receipt.
-        let expire = expireJoin; expireJoin = nil
-        expire?()
-        guard reply != nil else { return } // Cleanup may synchronously finish.
-      }
-      let callback = reply; reply = nil
-      deadline?.cancel(); deadline = nil; expireJoin = nil
-      let replaced = self.session.sessionLockTask != nil && self.session.sessionLockTask != lease
-      if self.session.sessionLockTask == lease { self.session.sessionLockTask = nil }
-      guard !replaced,
-            closed.status != VaultStatusCode.viewingStale,
-            closed.status != 0 || self.session.sessionTransitions.isCurrent(lease) else {
-        callback?(Self.flutterError(code: "vault_inactive", message: "Wallet lock was interrupted.")); return
-      }
-      if closed.status == 0, cleanup == true, !self.session.sessionNativeCleanupFault {
-        if skipPlate && self.lifecycleGate.foregroundActive && !self.session.privacyCover.requiresCover {
-          self.session.privacyCover.observeOperationSettlement()
-        } else { self.session.privacyCover.require(republish: true) }
-        self.resumeCustodyIfReady(self.session.call)
-        callback?(["version": 1, "status": "locked"])
-      } else {
-        self.session.privacyCover.require(republish: true)
-        let expiredCleanly = closed.status == VaultStatusCode.expired && cleanup == true && !self.session.sessionNativeCleanupFault
-        callback?(Self.flutterError(code: expiredCleanly ? "vault_busy" : "vault_storage",
-          message: "Wallet lock did not complete."))
-      }
-    }
-    expireJoin = session.privateWorkEffects.applyRetirementsAndJoin { clean in cleanup = clean; finish() }
-    let timeout = DispatchWorkItem { [weak self] in
-      guard let self, reply != nil else { return }
-      let expire = expireJoin; expireJoin = nil
-      expire?()
-      guard let callback = reply else { return }
-      reply = nil; deadline = nil
-      if self.session.sessionLockTask == lease { self.session.sessionLockTask = nil }
-      _ = self.session.sessionTransitions.call(VAULT_SESSION_LOCK_FAILED, ticket: lease)
-      self.session.privacyCover.require(republish: true)
-      callback(Self.flutterError(code: cleanup == true && !self.session.sessionNativeCleanupFault ? "vault_busy" : "vault_storage",
-        message: "Wallet lock did not complete."))
-    }
-    deadline = timeout
-    DispatchQueue.main.asyncAfter(deadline: .now() + IOSProtectedAction.seconds, execute: timeout)
-    #if DEBUG
-    testExplicitLockDeadlineCreated?(timeout)
-    #endif
-    driveSessionLock(lease) { closed in receipt = closed; finish() }
-  }
-
-  /// Drives an exact Rust executor. Only scheduling and the existing DEBUG
-  /// hold/failure hook are native; neither can attest successful retirement.
-  private func driveSessionLock(
-    _ lease: UInt64, beforeStep: (() throws -> Void)? = nil,
-    completion: @escaping (VaultSessionTransitionResult) -> Void
-  ) {
-    #if DEBUG
-    if let deferStep = testDeferSessionLockStep {
-      testDeferSessionLockStep = nil
-      deferStep {
-        precondition(Thread.isMainThread)
-        self.driveSessionLock(lease, beforeStep: beforeStep, completion: completion)
-      }
-      return
-    }
-    #endif
-    if let (ticket, reply) = session.sessionLockReply, ticket == lease { completion(reply); return }
-    if session.sessionLockWaiters[lease] != nil { session.sessionLockWaiters[lease]?.append(completion); return }
-    session.sessionLockWaiters[lease] = [completion]
-    let transitions = session.sessionTransitions
-    rustQueue.async {
-      let closed: VaultSessionTransitionResult
-      do {
-        try beforeStep?()
-        var next = transitions.call(VAULT_SESSION_LOCK_STEP, ticket: lease)
-        while next.status == VaultStatusCode.pending {
-          Thread.sleep(forTimeInterval: 0.01)
-          next = transitions.call(VAULT_SESSION_LOCK_STEP, ticket: lease)
-        }
-        if !VaultNativeStatusTable.lockTerminalStatuses.contains(next.status) {
-          _ = transitions.call(VAULT_SESSION_LOCK_FAILED, ticket: lease)
-        }
-        closed = next
-      } catch {
-        _ = transitions.call(VAULT_SESSION_LOCK_FAILED, ticket: lease)
-        var failure = transitions.state()
-        failure.status = 9
-        failure.ticket = lease
-        closed = failure
-      }
-      #if DEBUG
-      self.testSessionLockDidStep?(closed)
-      #endif
-      DispatchQueue.main.async {
-        self.session.sessionLockReply = (lease, closed)
-        let callbacks = self.session.sessionLockWaiters.removeValue(forKey: lease) ?? []
-        callbacks.forEach { $0(closed) }
-      }
-    }
-  }
-
-  /// Rust retains the admission fence after a failed or expired attempt.
-  /// Foreground readiness may schedule a fresh exact executor to retry it.
-  private func startMultiWalletBackgroundLockAttemptIfIdle() {
-    precondition(Thread.isMainThread)
-    guard session.sessionLockPending, !session.userLockRetryIsRequired() else { return }
-    let lease: UInt64
-    do {
-      guard let claimed = try session.sessionTransitions.claim() else { return }
-      lease = claimed
-      #if DEBUG
-      testSessionLockDidClaim?(lease)
-      #endif
-    } catch {
-      session.privacyCover.require(republish: true)
-      return
-    }
-    session.sessionLockTask = lease
-    session.sessionLockForegroundRetryPending = false
-    #if DEBUG
-    let beforeStep = testMultiWalletBackgroundLock
-    #else
-    let beforeStep: (() throws -> Void)? = nil
-    #endif
-    driveSessionLock(lease, beforeStep: beforeStep) { closed in
-      guard self.session.sessionLockTask == lease else { return }
-      self.session.sessionLockTask = nil
-      let current = closed.status != 0 || self.session.sessionTransitions.isCurrent(lease)
-      if closed.status == 0, current {
-        self.session.privacyCover.require(republish: true)
-        self.resumeCustodyIfReady(self.session.call)
-        self.notifyPrivacyCoverMayBeRemovedIfSafe()
-      } else if closed.status != VaultStatusCode.viewingStale, current {
-        self.session.privacyCover.require(republish: true)
-        if closed.status != VaultStatusCode.expired {
-          NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-        }
-      }
-      #if DEBUG
-      self.testMultiWalletBackgroundLockDidFinish?()
-      #endif
-      if closed.status == VaultStatusCode.expired, self.session.sessionLockForegroundRetryPending,
-         self.lifecycleGate.foregroundActive {
-        self.startMultiWalletBackgroundLockAttemptIfIdle()
+    let lock = session.lifecycle.send(VAULT_LIFECYCLE_USER_LOCK, publicFramePainted ? 1 : 0)
+    session.lifecycle.answer(lock) { reply in
+      switch reply {
+      case VAULT_LIFECYCLE_REPLY_LOCKED: result(["version": 1, "status": "locked"])
+      case VAULT_LIFECYCLE_REPLY_BUSY:
+        result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now."))
+      case VAULT_LIFECYCLE_REPLY_INTERRUPTED:
+        result(Self.flutterError(code: "vault_inactive", message: "Wallet lock was interrupted."))
+      default: result(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete."))
       }
     }
   }
@@ -522,8 +341,8 @@ extension NativeBridge {
     signingRounds.reportBackgroundDisplay()
     // Failure is strict immediate lock, never a silently restored grace default.
     let delay = Result { try session.readAutoLockDelay() }
-    session.autoLock.didEnterBackground(delaySeconds: try? delay.get()) { self.retireSensitiveState() }
-    if case .failure = delay { session.autoLock.lockImmediately() }
+    if session.lifecycle.didEnterBackground(delaySeconds: try? delay.get()) { retireSensitiveState() }
+    if case .failure = delay { session.lifecycle.lockImmediately() }
     // Retirement has enqueued its cleanup; the drain check queues behind it.
     holdBackgroundRetirement()
   }
@@ -548,7 +367,7 @@ extension NativeBridge {
 
   /// Every owner retired above stays pending until its exact cleanup receipt.
   private var backgroundRetirementPending: Bool {
-    session.sessionLockTask != nil || session.sessionLockInFlight || session.walletAttempt != nil ||
+    session.lifecycle.draining || session.sessionLockInFlight || session.walletAttempt != nil ||
       session.walletPasscodeChange != nil || session.biometricSettings != nil || vault.isBusy ||
       session.recoveryAdmission.isBusy || session.setupFlow?.isTerminal == false ||
       session.phraseAdmission.isBusy || session.passphraseAdmission.isBusy ||
@@ -590,7 +409,7 @@ extension NativeBridge {
 
   func resetSensitiveState() {
     installCredentialCover(self.session.call)
-    session.autoLock.lockImmediately()
+    session.lifecycle.lockImmediately()
     retireSensitiveState()
   }
 
@@ -609,7 +428,6 @@ extension NativeBridge {
     lifecycleGate.didBecomeInactive()
     session.interruptNativeReset()
     session.multiWalletForegroundResumePending = false
-    session.sessionLockForegroundRetryPending = false
     let qrRevoked = session.qrPresentation?.revokeAll() == true
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "background") }
@@ -653,7 +471,7 @@ extension NativeBridge {
     session.interruptWordDisplay(session.wordCoverReason!)
     session.recoveryPresenter?.suspendRestoreWakeHold()
     session.privacyCover.require(republish: lifecycleGate.foregroundActive)
-    session.autoLock.didResignActive()
+    session.lifecycle.send(VAULT_LIFECYCLE_INACTIVE)
     session.privateWorkEffects.applyRetirements()
     addressScans.applyRetirements()
     revokeQrKeepAwake()
@@ -663,7 +481,6 @@ extension NativeBridge {
     session.credentialOperations.suspend()
     lifecycleGate.didBecomeInactive()
     session.multiWalletForegroundResumePending = false
-    session.sessionLockForegroundRetryPending = false
     let qrRevoked = session.qrPresentation?.revokeAll() == true
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if qrRevoked { IOSAppE2E.recordPresentationSnapshot(action: "inactive") }
@@ -678,14 +495,12 @@ extension NativeBridge {
 
   func didBecomeActive() {
     bindPrivacyWindow(self.session.call)
-    session.autoLock.didBecomeActive()
+    session.lifecycle.send(VAULT_LIFECYCLE_ACTIVE)
     session.connectionPath.didBecomeActive()
     lifecycleGate.didBecomeActive()
     session.credentialOperations.resume()
     session.recoveryPresenter?.resume()
     session.multiWalletForegroundResumePending = true
-    session.sessionLockForegroundRetryPending = session.sessionLockPending && !session.userLockRetryIsRequired()
-    startMultiWalletBackgroundLockAttemptIfIdle()
     resumeCustodyIfReady(self.session.call)
   }
 

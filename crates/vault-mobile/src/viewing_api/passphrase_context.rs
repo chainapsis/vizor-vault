@@ -303,8 +303,12 @@ pub extern "C" fn vault_passphrase_context_cancel(context: VaultNativeToken) -> 
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
         if let Some(closing) = owner.closing_hidden.as_ref() {
-            if closing.kind != ClosingKind::ContextCancel || *closing.token != context.bytes {
+            if *closing.token != context.bytes {
                 return Err(VaultNativeStatus::InvalidHandle);
+            }
+            // A close or Lock already took this context and owes its cleanup.
+            if closing.kind != ClosingKind::ContextCancel {
+                return Err(VaultNativeStatus::ViewingStale);
             }
             if closing.has_claims() {
                 return Err(VaultNativeStatus::Pending);

@@ -458,8 +458,9 @@ class MainActivityUnifiedClosureTest {
         // native/actual-store lane, and Robolectric cannot load device JNI.
         f.activity.lifecycleWalletLock = { true }
         val sessions = object : VaultNativeSessions {
-            override fun sessionTransition(command: Int, nowMs: Long, ticket: Long) =
-                testSessionReply(arrayOf<Any?>(command, nowMs, ticket))
+            override fun sessionTransition(command: Int, ticket: Long) =
+                testSessionReply(arrayOf<Any?>(command, ticket)) as SessionTransitionResult
+            override fun closeHidden(reply: (Int) -> Unit) = reply(LifecycleReply.NOT_OPEN)
             override fun beginPhrase(): ByteArray = error("No phrase access")
             override fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray = error("No account access")
             override fun cancelAccountExport(token: ByteArray) = 0

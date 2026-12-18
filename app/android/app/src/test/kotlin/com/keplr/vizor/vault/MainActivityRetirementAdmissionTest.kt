@@ -48,7 +48,7 @@ class MainActivityRetirementAdmissionTest {
             VaultNativeSessions::class.java.classLoader,
             arrayOf(VaultNativeSessions::class.java),
         ) { _, method, arguments ->
-            if (method.name == "sessionTransition") testSessionReply(arguments)
+            if (method.name in sessionMethods) testSessionReply(arguments)
             else error("A refused removal must not read native payloads")
         } as VaultNativeSessions
         val vault = AndroidVaultCoordinator(

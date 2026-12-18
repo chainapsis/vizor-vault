@@ -1264,7 +1264,7 @@ class AndroidMultiWalletStoreTest {
                     VaultNativeSessions::class.java.classLoader,
                     arrayOf(VaultNativeSessions::class.java),
                 ) { _, method, arguments ->
-                    if (method.name == "sessionTransition") testSessionReply(arguments)
+                    if (method.name in sessionMethods) testSessionReply(arguments)
                     else error("No native session command expected at refused round finish")
                 } as VaultNativeSessions
                 val coordinator = AndroidVaultCoordinator(

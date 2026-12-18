@@ -1,0 +1,343 @@
+//! The one entry for OS lifecycle, Lock and hidden-close waiting.
+//!
+//! Native reports an event with the facts it sees and runs the effects this
+//! returns, from the lowest bit up. It keeps one timer and the replies it owes;
+//! order, waiting, retry and every answer are decided here. `WAKE` and
+//! `USER_LOCK` read every fact; the others read only the device. Events come from
+//! the main thread, except `ADMISSION`, which any thread may ask, and `DRAIN`,
+//! which the native worker runs because it may erase secrets.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::{
+    admission::*,
+    auto_lock::{AutoLockDecision, AutoLockEvent},
+    *,
+};
+
+pub const LIFECYCLE_ACTIVE: u32 = 1;
+pub const LIFECYCLE_INACTIVE: u32 = 2;
+/// `arg` is the Auto-lock delay in seconds. A value other than 0, 30 or 60
+/// means the preference is unreadable.
+pub const LIFECYCLE_BACKGROUND: u32 = 3;
+pub const LIFECYCLE_LOCK_NOW: u32 = 4;
+/// The timer fired. `arg` is a ticket native still owes a reply, or zero.
+pub const LIFECYCLE_WAKE: u32 = 5;
+/// Only `VAULT_FACT_DEVICE_SAFE` is read.
+pub const LIFECYCLE_ADMISSION: u32 = 6;
+/// One bounded worker step. No fact is read.
+pub const LIFECYCLE_DRAIN: u32 = 7;
+/// `arg` is one when the public frame already replaced the wallet on screen.
+pub const LIFECYCLE_USER_LOCK: u32 = 8;
+/// Closes the extra-word vault. A user asks [`vault_admission`] first;
+/// background retirement does not.
+pub const LIFECYCLE_CLOSE_HIDDEN: u32 = 9;
+
+/// Cover private content.
+pub const LIFECYCLE_EFFECT_COVER: u32 = 1;
+/// Release the response QR and keep-awake, and retire registered work.
+pub const LIFECYCLE_EFFECT_RETIRE: u32 = 2;
+/// Publish the retired session.
+pub const LIFECYCLE_EFFECT_PUBLISH: u32 = 4;
+/// Resume owners that waited for the Lock, if the app is in the foreground.
+pub const LIFECYCLE_EFFECT_RESUME: u32 = 8;
+/// Ask for a fresh public frame behind the cover.
+pub const LIFECYCLE_EFFECT_REFRESH_COVER: u32 = 16;
+/// The painted public frame stays. The cover only observes that Lock settled.
+pub const LIFECYCLE_EFFECT_KEEP_FRAME: u32 = 32;
+/// Show the public retry screen. The fence stays.
+pub const LIFECYCLE_EFFECT_LOCK_FAILED: u32 = 64;
+
+pub const LIFECYCLE_REPLY_LOCKED: u32 = 1;
+pub const LIFECYCLE_REPLY_BUSY: u32 = 2;
+pub const LIFECYCLE_REPLY_STORAGE: u32 = 3;
+/// A newer Lock or selection replaced the ticket.
+pub const LIFECYCLE_REPLY_INTERRUPTED: u32 = 4;
+pub const LIFECYCLE_REPLY_CLOSED: u32 = 5;
+pub const LIFECYCLE_REPLY_NOT_OPEN: u32 = 6;
+
+/// Auto-lock admits protected work in this foreground.
+pub const LIFECYCLE_FLAG_ADMITTED: u32 = 1;
+/// This event began a new background epoch.
+pub const LIFECYCLE_FLAG_ENTERED: u32 = 2;
+/// Run one `DRAIN` on the native worker now.
+pub const LIFECYCLE_FLAG_DRAIN: u32 = 4;
+
+const LOCK_EFFECTS: u32 =
+    LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_PUBLISH;
+
+/// A failed report cannot reach the owner's request state. Native still locks
+/// only once until a report succeeds again.
+static FAILED_REPORT_LOCK: AtomicBool = AtomicBool::new(false);
+
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct VaultLifecycleResult {
+    pub status: VaultNativeStatus,
+    pub effects: u32,
+    /// The answer for the asked ticket, or zero while it waits.
+    pub reply: u32,
+    pub flags: u32,
+    /// A `USER_LOCK` or `CLOSE_HIDDEN` that waits. Zero when refused.
+    pub ticket: u64,
+    /// Zero leaves the timer alone. Otherwise replace it: `WAKE` in this many ms.
+    pub wake_ms: u64,
+}
+
+impl VaultLifecycleResult {
+    fn new(effects: u32, flags: u32) -> Self {
+        Self {
+            status: VaultNativeStatus::Ok,
+            effects,
+            reply: 0,
+            flags,
+            ticket: 0,
+            wake_ms: 0,
+        }
+    }
+
+    /// A failure admits nothing, begins a new epoch and locks once. The worker
+    /// step still erases what a poisoned owner holds.
+    pub(crate) fn fail_closed(status: VaultNativeStatus) -> Self {
+        let first = !FAILED_REPORT_LOCK.swap(true, Ordering::SeqCst);
+        Self {
+            status,
+            reply: LIFECYCLE_REPLY_STORAGE,
+            ..Self::new(
+                if first { LOCK_EFFECTS } else { 0 },
+                LIFECYCLE_FLAG_ENTERED | if first { LIFECYCLE_FLAG_DRAIN } else { 0 },
+            )
+        }
+    }
+}
+
+/// Reports one event. `now_ms` is the native sleep-inclusive monotonic clock.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_lifecycle_event(
+    event: u32,
+    now_ms: u64,
+    facts: u32,
+    arg: u64,
+) -> VaultLifecycleResult {
+    if facts & !KNOWN_FACTS != 0 {
+        return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
+    }
+    catch_unwind(|| match event {
+        LIFECYCLE_ACTIVE => report(AutoLockEvent::Active, now_ms, facts, 0),
+        LIFECYCLE_INACTIVE => report(AutoLockEvent::Inactive, now_ms, facts, 0),
+        LIFECYCLE_BACKGROUND => {
+            let delay_seconds = Some(arg).filter(|delay| matches!(delay, 0 | 30 | 60));
+            report(
+                AutoLockEvent::Background { delay_seconds },
+                now_ms,
+                facts,
+                0,
+            )
+        }
+        LIFECYCLE_LOCK_NOW => report(AutoLockEvent::LockNow, now_ms, facts, 0),
+        LIFECYCLE_ADMISSION => report(AutoLockEvent::Admission, now_ms, facts, 0),
+        LIFECYCLE_WAKE => {
+            let _network_entry = crate::network_api::entry();
+            let settled = session::settle(now_ms, facts);
+            let mut result = report(AutoLockEvent::Wake, now_ms, facts, arg);
+            result.effects |= settled;
+            result
+        }
+        LIFECYCLE_DRAIN => drain(now_ms),
+        LIFECYCLE_USER_LOCK => user_lock(now_ms, facts, arg != 0),
+        LIFECYCLE_CLOSE_HIDDEN => close_hidden(now_ms),
+        _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
+    })
+    .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal))
+}
+
+fn report(event: AutoLockEvent, now_ms: u64, facts: u32, ticket: u64) -> VaultLifecycleResult {
+    if crate::ensure_custody_healthy().is_err() {
+        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+    }
+    let Ok(mut owner) = owner().lock() else {
+        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+    };
+    FAILED_REPORT_LOCK.store(false, Ordering::SeqCst);
+    let owner = &mut *owner;
+    let device_safe = facts & VAULT_FACT_DEVICE_SAFE != 0;
+    let decision = decide(owner, event, now_ms, device_safe);
+    let control = &mut owner.session_control;
+    let mut flags = 0;
+    if decision.admitted {
+        flags |= LIFECYCLE_FLAG_ADMITTED;
+    }
+    if decision.entered {
+        flags |= LIFECYCLE_FLAG_ENTERED;
+    }
+    let mut waits = decision.request || decision.entered;
+    match event {
+        AutoLockEvent::Active if device_safe => {
+            control.foreground_returned();
+            waits = true;
+        }
+        // A failed lifecycle Lock is idle behind its fence. Ask again.
+        AutoLockEvent::LockNow => {
+            control.retry_idle_lock();
+            waits = true;
+        }
+        AutoLockEvent::Inactive | AutoLockEvent::Background { .. } => control.foreground_left(),
+        AutoLockEvent::Wake => waits = true,
+        _ => {}
+    }
+    let mut result =
+        VaultLifecycleResult::new(if decision.request { LOCK_EFFECTS } else { 0 }, flags);
+    if ticket != 0 {
+        result.reply = control.reply(ticket, owner.generation);
+    }
+    if waits {
+        wait(owner, now_ms, &mut result);
+    }
+    result
+}
+
+/// Asks for a worker step when one is due, and for the next wake.
+fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult) {
+    if owner.session_control.queue_drain() {
+        result.flags |= LIFECYCLE_FLAG_DRAIN;
+    }
+    result.wake_ms = owner
+        .session_control
+        .next_wake(now_ms)
+        .into_iter()
+        .chain(owner.auto_lock.grace_ms(now_ms))
+        .min()
+        .unwrap_or(0);
+}
+
+fn decide(
+    owner: &mut ViewingOwner,
+    event: AutoLockEvent,
+    now_ms: u64,
+    device_safe: bool,
+) -> AutoLockDecision {
+    let lock_pending = owner.session_control.lock_pending();
+    let decision = owner
+        .auto_lock
+        .apply(event, now_ms, device_safe, lock_pending);
+    match event {
+        AutoLockEvent::Active if !decision.lock && !lock_pending => owner.private_work.active(),
+        AutoLockEvent::Inactive => owner.private_work.inactive(),
+        AutoLockEvent::Background { .. } => {
+            let keep_display = !decision.lock
+                && decision.background
+                && !owner.session_control.admission_blocked()
+                && crate::round_api::can_retain_display(owner);
+            owner.private_work.background(keep_display);
+        }
+        _ => {}
+    }
+    if decision.request {
+        // Publish the session fence in the same viewing critical section as
+        // expiry. The drain runs later on the worker.
+        owner.session_control.request_lock();
+    }
+    if decision.lock {
+        owner
+            .private_work
+            .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
+    }
+    decision
+}
+
+fn drain(now_ms: u64) -> VaultLifecycleResult {
+    let _network_entry = crate::network_api::entry();
+    if cleanup_if_poisoned() {
+        crate::wallet_api::invalidate_pending();
+        return VaultLifecycleResult {
+            status: VaultNativeStatus::Internal,
+            reply: LIFECYCLE_REPLY_STORAGE,
+            // `WAKE` fails closed too and answers what native still owes.
+            wake_ms: 1,
+            ..VaultLifecycleResult::new(LIFECYCLE_EFFECT_LOCK_FAILED, 0)
+        };
+    }
+    let mut result = VaultLifecycleResult::new(
+        if session::drain(now_ms) {
+            0
+        } else {
+            LIFECYCLE_EFFECT_LOCK_FAILED
+        },
+        0,
+    );
+    // The step may have finished something, and `WAKE` gives the answer.
+    result.wake_ms = healthy_lock()
+        .ok()
+        .and_then(|owner| owner.session_control.next_wake(now_ms))
+        .unwrap_or(1);
+    result
+}
+
+fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
+    let _network_entry = crate::network_api::entry();
+    if cleanup_if_poisoned() {
+        crate::wallet_api::invalidate_pending();
+        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+    }
+    let ticket = match session::user_lock(now_ms, facts, painted) {
+        Ok(ticket) => ticket,
+        Err(reply) => {
+            // A cleanup that is not confirmed keeps the wallet covered.
+            let effects = if reply == LIFECYCLE_REPLY_STORAGE {
+                LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE
+            } else {
+                0
+            };
+            return VaultLifecycleResult {
+                reply,
+                ..VaultLifecycleResult::new(effects, 0)
+            };
+        }
+    };
+    let mut result = VaultLifecycleResult {
+        ticket,
+        ..VaultLifecycleResult::new(LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE, 0)
+    };
+    if let Ok(mut owner) = healthy_lock() {
+        if owner.session_control.keeps_frame() {
+            result.effects = LIFECYCLE_EFFECT_RETIRE;
+        }
+        wait(&mut owner, now_ms, &mut result);
+    }
+    result
+}
+
+fn close_hidden(now_ms: u64) -> VaultLifecycleResult {
+    let _network_entry = crate::network_api::entry();
+    if cleanup_if_poisoned() {
+        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+    }
+    let mut result = VaultLifecycleResult::new(0, 0);
+    match session::request_close(now_ms) {
+        Ok((ticket, _)) => result.ticket = ticket,
+        Err(status) => {
+            result.status = status;
+            result.reply = LIFECYCLE_REPLY_STORAGE;
+            return result;
+        }
+    }
+    if let Ok(mut owner) = healthy_lock() {
+        wait(&mut owner, now_ms, &mut result);
+        if owner.session_control.reply(result.ticket, owner.generation) != 0 {
+            // Nothing was open, so the next wake already has the answer.
+            result.wake_ms = 1;
+        }
+    }
+    result
+}
+
+/// A result JNI could not deliver leaves its worker step to the next event.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn lifecycle_delivery_failed() {
+    if let Ok(mut owner) = owner().lock() {
+        owner.session_control.drain_undelivered();
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

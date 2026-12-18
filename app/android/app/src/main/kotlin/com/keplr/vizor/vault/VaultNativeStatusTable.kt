@@ -177,7 +177,7 @@ internal val unifiedRefusalStatuses = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23,
 
 internal val roundInvalidatingRefusals = setOf(3, 11)
 
-internal val sessionTransitionStatuses = setOf(0, 1, 2, 4, 5, 9, 15)
+internal val sessionTransitionStatuses = setOf(0, 1, 2, 4, 9)
 
 internal val sessionContextErrors = setOf(1, 9, 15)
 
@@ -188,8 +188,6 @@ internal val releasedStatuses = setOf(0, 2, 5)
 internal val detachedStatuses = setOf(0, 2)
 
 internal val staleRoundStatuses = setOf(2, 5, 15)
-
-internal val lockTerminalStatuses = setOf(0, 5, 15)
 
 internal val exportCancelStatuses = setOf(0, 5, 6)
 

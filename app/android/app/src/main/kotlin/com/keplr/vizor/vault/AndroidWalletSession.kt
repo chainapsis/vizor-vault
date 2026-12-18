@@ -8,14 +8,12 @@ import io.flutter.plugin.common.MethodChannel
  * Coordinates shared scopes, session delivery, network changes and lock settlement.
  * Rust owns session transitions. The Activity keeps its live scopes and presenters.
  */
-internal sealed class AndroidWalletSession(protected val activity: MainActivity) {
+internal sealed class AndroidWalletSession(protected val activity: MainActivity) : AndroidLifecycleDriver.Host {
     protected abstract var nativeScope: NativeScope?
     protected abstract var pendingSetupInterruption: RecoverySetupInterruption?
     protected abstract val setupScope: NativeScope?
     protected abstract val accountChannel: MethodChannel?
     protected abstract val probeExecutor: java.util.concurrent.ExecutorService
-    protected abstract var sessionLockTask: SessionSelection.Lease?
-    protected abstract var lifecycleLockForegroundRetryPending: Boolean
     protected abstract val requestKeepAwake: AndroidRequestKeepAwakeController
     protected abstract val qrPresentation: QrPresentationController
     protected abstract val privateWorkEffects: PrivateWorkEffects
@@ -43,10 +41,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract fun coverReviewDisplay(): Unit
     protected abstract fun cancelBiometricConfigurationForLifecycle(): Unit
 
-    private var lifecycleFenceAfterTaskPending = false
-    // Exact executor reply fan-out only; Rust still owns admission and success.
-    private val sessionLockWaiters = mutableMapOf<Long, MutableList<(SessionTransitionResult) -> Unit>>()
-    private var sessionLockReply: Pair<Long, SessionTransitionResult>? = null
     private var sessionDeliveryFailed = false
 
     fun reserveScope(kind: ScopeKind, id: String, purpose: Admit = Admit.START,
@@ -169,7 +163,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         runCatching { appPrivacyCover.protectForOsTransition() }
         runCatching { credentialOperations?.transportFailed() }
         runCatching { retirePrivateForInactivity(preserveNativeVault = false, stopped = true) }
-        runCatching { lockWalletForLifecycle() }
+        runCatching { activity.lifecycleDriver.lockImmediately() }
     }
     fun publishSessionState(): Boolean {
         if (sessionDeliveryFailed) return false
@@ -185,179 +179,44 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         if (credentialOperationChannel != null) publishSessionState()
     }
 
-    fun retryWalletLockOnForeground() {
-        lifecycleLockForegroundRetryPending = activity.sessionSelection.isDraining() && !activity.sessionSelection.requiresExplicitLockRetry()
-        if (lifecycleLockForegroundRetryPending) lockWalletForLifecycle()
-    }
-
-    fun shutdownLifecycleLockOwner() {
-        lifecycleLockForegroundRetryPending = false
-        lifecycleFenceAfterTaskPending = false
-        sessionLockTask?.let(activity.sessionSelection::abandon)
-        sessionLockTask = null
-        probeExecutor.shutdownNow()
-    }
-
-    private fun settleSessionLockTask(lease: SessionSelection.Lease): Boolean {
-        if (sessionLockTask?.id != lease.id) return false
-        sessionLockTask = null
-        if (lifecycleFenceAfterTaskPending) {
-            lifecycleFenceAfterTaskPending = false
-            accountHandler.post {
-                if (!probeExecutor.isShutdown && activity.sessionSelection.isDraining()) lockWalletForLifecycle()
-            }
-        }
-        return true
-    }
-
-    /** One scheduled executor drives exact Rust steps. Deadline and completion
-     * are Rust facts; no guard or native authority flag survives between polls. */
-    private fun driveSessionLock(
-        lease: SessionSelection.Lease,
-        completion: (SessionTransitionResult) -> Unit,
-    ) {
-        sessionLockReply?.takeIf { it.first == lease.id }?.let { completion(it.second); return }
-        sessionLockWaiters[lease.id]?.let { it.add(completion); return }
-        sessionLockWaiters[lease.id] = mutableListOf(completion)
-        fun terminal(result: SessionTransitionResult) {
-            if (result.status !in lockTerminalStatuses) activity.sessionSelection.failed(lease)
-            activity.runOnUiThread {
-                sessionLockReply = lease.id to result
-                val callbacks = sessionLockWaiters.remove(lease.id).orEmpty()
-                callbacks.forEach { runCatching { it(result) } }
-            }
-        }
-        try {
-            probeExecutor.execute {
-                try {
-                    var next = activity.sessionSelection.step(lease, ::terminal)
-                    while (next.status == VaultStatusCode.PENDING) {
-                        activity.sessionSelection.pause(10)
-                        next = activity.sessionSelection.step(lease, ::terminal)
-                    }
-                } catch (_: Exception) {
-                    terminal(SessionTransitionResult.unavailable())
-                }
-            }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
-            terminal(SessionTransitionResult.unavailable())
-        }
-    }
-
-    fun lockWalletForLifecycle() {
-        requestKeepAwake.revokeAll()
-        qrPresentation.revokeAll()
-        // Native completion may precede its main-thread terminal callback.
-        // Join that still-owned task instead of claiming a second Lock in the gap.
-        if (activity.sessionSelection.requiresExplicitLockRetry()) return
-        if (sessionLockTask != null) {
-            // Rust can finish this task before its main-thread callback or native
-            // cleanup settles. Preserve a distinct new fence until then.
-            if (activity.sessionSelection.needsLockExecutor()) lifecycleFenceAfterTaskPending = true
-            return
-        }
-        val lease = try { activity.sessionSelection.begin() } catch (_: Exception) {
-            activity.runOnUiThread(::showWalletLockFailureGuidance); return
-        } ?: return
-        sessionLockTask = lease
-        lifecycleLockForegroundRetryPending = false
-        activity.runOnUiThread { privateWorkEffects.applyRetirements(); publishSessionRetirement() }
-        driveSessionLock(lease) { result ->
-            activity.runOnUiThread {
-                if (!settleSessionLockTask(lease)) return@runOnUiThread
-                if (result.status == 0) {
-                    if (activity.sessionSelection.current(lease)) {
-                        activity.resumeAfterLifecycleLock()
-                        appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
-                    }
-                } else if (result.status != VaultStatusCode.VIEWING_STALE) {
-                    showWalletLockFailureGuidance()
-                }
-                if (result.status == VaultStatusCode.EXPIRED && lifecycleLockForegroundRetryPending && isForeground) {
-                    lockWalletForLifecycle()
-                }
-            }
-        }
-    }
-
-    fun registeredLockResources(): Boolean {
+    /** What a user Lock may join. It needs the OS foreground, not an admission. */
+    override fun lifecycleFacts(): Int {
         val gate = AndroidVaultStorageGate.process
-        val root = gate.currentOwner
-        if (gate.removalPending || gate.hasObservations || cameraPermission.isPending) return false
-        if (root != null && !privateWorkEffects.ownsRoot(root)) return false
-        if (activity.cameraAdmissions.hasOwner && root == null) return false
-        val needsRoot = activity.nativeOperationActive || activity.previewPending || activity.sharedSpends.hasOwner ||
-            activity.addressScans.hasOwner || activity.unifiedScans.hasOwner
-        if (needsRoot && root == null) return false
-        return credentialOperations?.hasPrivateWork != true || privateWorkEffects.hasWork
+        fun bit(fact: Int, set: Boolean) = if (set) fact else 0
+        return activity.admissionFacts() or bit(AdmissionFact.FOREGROUND, activity.userCanLock()) or
+            bit(AdmissionFact.ROOT_REGISTERED, gate.currentOwner?.let(privateWorkEffects::ownsRoot) == true) or
+            bit(AdmissionFact.EXCLUSIVE, gate.removalPending || gate.hasObservations || cameraPermission.isPending) or
+            bit(AdmissionFact.UNREGISTERED, credentialOperations?.hasPrivateWork == true && !privateWorkEffects.hasWork) or
+            bit(AdmissionFact.UNCOVERED, isForeground && !appPrivacyCover.held)
     }
 
-    /** Explicit Lock joins Rust's executor and each exact native cleanup receipt. */
-    fun lockWalletExplicitly(result: MethodChannel.Result, publicFramePainted: Boolean = false) {
-        // A completed Rust receipt can outlive its native cleanup. Newly admitted
-        // work needs a new Rust fence rather than joining that earlier receipt.
-        val lease = try { activity.sessionSelection.beginExplicit(sessionLockTask?.takeUnless { privateWorkEffects.hasLiveWork }) } catch (_: Exception) {
-            privateWorkEffects.applyRetirements()
-            result.error("vault_storage", "Wallet lock did not complete.", null); return
-        }
-        if (lease == null) {
-            result.error("vault_busy", "Wallet lock is unavailable now.", null); return
-        }
-        lifecycleLockForegroundRetryPending = false
-        sessionLockTask = lease
-        val skipPlate = publicFramePainted && isForeground && !appPrivacyCover.held && !privateWorkEffects.hasWork
-        if (!skipPlate) appPrivacyCover.selectionTransition(selectionRetired = true)
-        var cleanup: Boolean? = null
-        var receipt: SessionTransitionResult? = null
-        var replied = false
-        var deadline: Runnable? = null
-        var expireJoin: (() -> Unit)? = null
-        fun finish() {
-            val closed = receipt ?: return
-            if (replied || closed.status == 0 && cleanup == null) return
-            if (closed.status == VaultStatusCode.EXPIRED && cleanup == null) {
-                // Either deadline settles the same exact native cleanup facts.
-                // Clear before invoking: the cleanup callback may finish synchronously.
-                val expire = expireJoin; expireJoin = null
-                expire?.invoke()
-                if (replied) return
+    /** Runs one effect of a lifecycle result. Rust chose it and its order. */
+    override fun lifecycleEffect(effect: Int) {
+        when (effect) {
+            LifecycleEffect.COVER -> appPrivacyCover.selectionTransition(selectionRetired = true)
+            LifecycleEffect.RETIRE -> {
+                requestKeepAwake.revokeAll()
+                qrPresentation.revokeAll()
+                privateWorkEffects.applyRetirements()
+                walletFlow?.close()
             }
-            replied = true
-            deadline?.let(accountHandler::removeCallbacks)
-            val replaced = sessionLockTask != null && sessionLockTask?.id != lease.id
-            settleSessionLockTask(lease)
-            if (replaced || closed.status == VaultStatusCode.VIEWING_STALE ||
-                closed.status == 0 && !activity.sessionSelection.current(lease)) {
-                result.error("vault_inactive", "Wallet lock was interrupted.", null); return
-            }
-            if (closed.status == 0 && cleanup == true && !custodyFault) {
-                activity.resumeAfterLifecycleLock()
-                if (skipPlate && isForeground && !appPrivacyCover.held) appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
-                else appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
-                result.success(mapOf("version" to 1, "status" to "locked"))
-            } else {
-                showWalletLockFailureGuidance()
-                val expiredCleanly = closed.status == VaultStatusCode.EXPIRED && cleanup == true && !custodyFault
-                result.error(if (expiredCleanly) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
-            }
+            LifecycleEffect.PUBLISH -> if (credentialOperationChannel != null) publishSessionState()
+            LifecycleEffect.RESUME -> activity.resumeAfterLifecycleLock()
+            LifecycleEffect.REFRESH_COVER -> appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
+            LifecycleEffect.KEEP_FRAME -> appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
+            LifecycleEffect.LOCK_FAILED -> showWalletLockFailureGuidance()
         }
-        expireJoin = privateWorkEffects.applyRetirementsAndJoin { clean -> cleanup = clean; finish() }
-        deadline = Runnable {
-            if (!replied) {
-                val expire = expireJoin; expireJoin = null
-                expire?.invoke()
-                if (!replied) {
-                    replied = true
-                    settleSessionLockTask(lease)
-                    activity.sessionSelection.failed(lease)
-                    showWalletLockFailureGuidance()
-                    result.error(if (cleanup == true && !custodyFault) "vault_busy" else "vault_storage", "Wallet lock did not complete.", null)
-                }
-            }
-        }
-        if (!replied) accountHandler.postDelayed(checkNotNull(deadline), VaultLimits.PROTECTED_ACTION_MS)
-        driveSessionLock(lease) { closed -> receipt = closed; finish() }
     }
+
+    fun lockWallet(result: MethodChannel.Result, publicFramePainted: Boolean) =
+        activity.lifecycleDriver.request(LifecycleEvent.USER_LOCK, if (publicFramePainted) 1 else 0) { reply ->
+            when (reply) {
+                LifecycleReply.LOCKED -> result.success(mapOf("version" to 1, "status" to "locked"))
+                LifecycleReply.BUSY -> result.error("vault_busy", "Wallet lock is unavailable now.", null)
+                LifecycleReply.INTERRUPTED -> result.error("vault_inactive", "Wallet lock was interrupted.", null)
+                else -> result.error("vault_storage", "Wallet lock did not complete.", null)
+            }
+        }
 
     fun runtimeNetworkState(): Map<String, Any> {
         val bytes = NativeBridge.networkState()

@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn request_close(now: u64) -> Result<(u64, bool), VaultNativeStatus> {
+pub(in crate::viewing_api) fn request_close(now: u64) -> Result<(u64, bool), VaultNativeStatus> {
     let _gate = crate::wallet_api::transition_gate()?;
     let mut owner = healthy_lock()?;
     if owner.session_control.cleanup_faulted() {

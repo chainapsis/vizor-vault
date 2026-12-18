@@ -615,8 +615,7 @@ internal class E2EPublicBackupQuiz {
 class E2EMainActivity : MainActivity() {
     private val privacyTransitions = mutableListOf<org.json.JSONObject>()
     internal fun privacyRuntimeDiagnostic(): org.json.JSONObject {
-        val session = sessionSelection.driver.call(SessionCommand.STATE,
-            android.os.SystemClock.elapsedRealtime(), 0)
+        val session = sessionSelection.driver.call(SessionCommand.STATE, 0)
         return org.json.JSONObject().put("syntheticOnly", true)
             .put("sessionStatus", session.status).put("sessionFlags", session.flags)
             .put("storageFault", AndroidVaultStorageGate.process.hasCleanupFault)
@@ -1572,6 +1571,8 @@ class E2EMainActivity : MainActivity() {
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
         }
         val sessions = object : VaultNativeSessions {
+            override fun closeHidden(reply: (Int) -> Unit) =
+                this@E2EMainActivity.lifecycleDriver.request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
             override fun beginPhrase() = consumeNativeBeginPacket(NativeBridge.beginPhraseReveal())
             override fun renderAccount(account: ByteArray): ByteArray = try {
                 NativeBridge.vaultRenderAccount(account).also(pairingBoundaryDiagnostic::renderPacket)

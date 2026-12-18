@@ -103,39 +103,39 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workFaults(
     vault_work_faults() as jint
 }
 
+/// Packet: status, effects, reply, flags, ticket, wake milliseconds. A null
+/// packet fails closed in Kotlin.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_autoLockEvent<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_lifecycleEvent<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     event: jint,
     now_ms: jlong,
-    device_safe: jint,
-    delay_seconds: jint,
-    timer_epoch: jlong,
+    facts: jint,
+    arg: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let result = match (
             u32::try_from(event),
             u64::try_from(now_ms),
-            u32::try_from(device_safe),
+            u32::try_from(facts),
         ) {
-            // A negative delay is the unreadable sentinel; the epoch is opaque bits.
-            (Ok(event), Ok(now_ms), Ok(device_safe)) => vault_auto_lock_event(
-                event,
-                now_ms,
-                device_safe,
-                delay_seconds as u32,
-                timer_epoch as u64,
-            ),
-            _ => VaultAutoLockResult::fail_closed(VaultNativeStatus::InvalidInput),
+            // A negative delay is the unreadable sentinel; tickets stay opaque.
+            (Ok(event), Ok(now_ms), Ok(facts)) => {
+                vault_lifecycle_event(event, now_ms, facts, arg as u64)
+            }
+            _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
         };
         let mut payload = [0_u8; 28];
-        payload[..4].copy_from_slice(&result.lock.to_be_bytes());
-        payload[4..8].copy_from_slice(&result.admitted.to_be_bytes());
-        payload[8..12].copy_from_slice(&result.entered.to_be_bytes());
-        payload[12..20].copy_from_slice(&result.timer_epoch.to_be_bytes());
-        payload[20..].copy_from_slice(&result.timer_ms.to_be_bytes());
-        native_packet(&env, result.status, &payload).unwrap_or(ptr::null_mut())
+        payload[..4].copy_from_slice(&result.effects.to_be_bytes());
+        payload[4..8].copy_from_slice(&result.reply.to_be_bytes());
+        payload[8..12].copy_from_slice(&result.flags.to_be_bytes());
+        payload[12..20].copy_from_slice(&result.ticket.to_be_bytes());
+        payload[20..].copy_from_slice(&result.wake_ms.to_be_bytes());
+        native_packet(&env, result.status, &payload).unwrap_or_else(|_| {
+            crate::viewing_api::lifecycle_delivery_failed();
+            ptr::null_mut()
+        })
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -145,38 +145,31 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_sessionTransition
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     event: jint,
-    now_ms: jlong,
     ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         // Allocate before granting any id. A later copy failure releases only
-        // an exact new executor/permit that was never delivered to Kotlin.
-        let output = match env.new_byte_array(48) {
+        // an exact new permit that was never delivered to Kotlin.
+        let output = match env.new_byte_array(40) {
             Ok(output) => output,
             Err(_) => return ptr::null_mut(),
         };
-        let (event, now_ms, ticket) = match (
-            u32::try_from(event),
-            u64::try_from(now_ms),
-            u64::try_from(ticket),
-        ) {
-            (Ok(event), Ok(now_ms), Ok(ticket)) => (event, now_ms, ticket),
-            _ => (0, 0, 0),
+        let (event, ticket) = match (u32::try_from(event), u64::try_from(ticket)) {
+            (Ok(event), Ok(ticket)) => (event, ticket),
+            _ => (0, 0),
         };
-        let value = vault_session_transition(event, now_ms, ticket);
-        let mut packet = [0_u8; 48];
+        let value = vault_session_transition(event, ticket);
+        let mut packet = [0_u8; 40];
         packet[..4].copy_from_slice(&(value.status as u32).to_be_bytes());
         packet[4..8].copy_from_slice(&value.flags.to_be_bytes());
         packet[8..16].copy_from_slice(&value.ticket.to_be_bytes());
         packet[16..24].copy_from_slice(&value.revision.to_be_bytes());
         packet[24..32].copy_from_slice(&value.generation.to_be_bytes());
-        packet[32..40].copy_from_slice(&value.wallet_epoch.to_be_bytes());
-        packet[40..44].copy_from_slice(&value.changed.to_be_bytes());
-        packet[44..].copy_from_slice(&value.reserved.to_be_bytes());
+        packet[32..].copy_from_slice(&value.wallet_epoch.to_be_bytes());
         match env.set_byte_array_region(&output, 0, &packet.map(|byte| byte as i8)) {
             Ok(()) => output.into_raw(),
             Err(_) => {
-                crate::viewing_api::session_delivery_failed(event, now_ms, &value);
+                crate::viewing_api::session_delivery_failed(event, &value);
                 ptr::null_mut()
             }
         }

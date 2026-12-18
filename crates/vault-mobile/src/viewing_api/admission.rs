@@ -35,7 +35,18 @@ pub const VAULT_FACT_OPERATION: u32 = 8;
 pub const VAULT_FACT_CAMERA_OWNER: u32 = 16;
 /// A preview image or a hidden acknowledgement is still outstanding.
 pub const VAULT_FACT_PRESENTATION: u32 = 32;
-const KNOWN_FACTS: u32 = 63;
+/// The reserved root belongs to registered work, so a user Lock can join it.
+pub const VAULT_FACT_ROOT_REGISTERED: u32 = 64;
+/// A removal, storage observation or camera permission request holds custody.
+/// No Lock can join it.
+pub const VAULT_FACT_EXCLUSIVE: u32 = 128;
+/// Credential work that holds no registration.
+pub const VAULT_FACT_UNREGISTERED: u32 = 256;
+/// The app shows its frame in the foreground without the privacy cover.
+pub const VAULT_FACT_UNCOVERED: u32 = 512;
+/// The OS reports the device unlocked and its protected data available.
+pub const VAULT_FACT_DEVICE_SAFE: u32 = 1024;
+pub(super) const KNOWN_FACTS: u32 = 2047;
 
 pub const VAULT_ADMISSION_OK: u32 = 0;
 pub const VAULT_ADMISSION_STORAGE: u32 = 1;

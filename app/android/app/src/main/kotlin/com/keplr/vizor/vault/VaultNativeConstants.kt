@@ -2,17 +2,10 @@
 package com.keplr.vizor.vault
 
 internal object SessionCommand {
-    const val LOCK_CLAIM = 2
-    const val LOCK_STEP = 3
-    const val LOCK_ABANDON = 4
-    const val LOCK_FAILED = 5
-    const val CLOSE_REQUEST = 6
-    const val CLOSE_STEP = 7
     const val STATE = 8
     const val ADMISSION_BEGIN = 9
     const val ADMISSION_END = 10
     const val CLEANUP_FAILED = 11
-    const val LOCK_RECEIPT = 12
     const val LOCK_PENDING = 1
     const val LOCK_IN_FLIGHT = 2
     const val LOCK_FAILURE = 4
@@ -26,13 +19,41 @@ internal object SnapshotFlag {
     const val ADDITION = 2
 }
 
-internal object AutoLockEvent {
+internal object LifecycleEvent {
     const val ACTIVE = 1
     const val INACTIVE = 2
     const val BACKGROUND = 3
     const val LOCK_NOW = 4
-    const val TIMER = 5
+    const val WAKE = 5
     const val ADMISSION = 6
+    const val DRAIN = 7
+    const val USER_LOCK = 8
+    const val CLOSE_HIDDEN = 9
+}
+
+internal object LifecycleEffect {
+    const val COVER = 1
+    const val RETIRE = 2
+    const val PUBLISH = 4
+    const val RESUME = 8
+    const val REFRESH_COVER = 16
+    const val KEEP_FRAME = 32
+    const val LOCK_FAILED = 64
+}
+
+internal object LifecycleReply {
+    const val LOCKED = 1
+    const val BUSY = 2
+    const val STORAGE = 3
+    const val INTERRUPTED = 4
+    const val CLOSED = 5
+    const val NOT_OPEN = 6
+}
+
+internal object LifecycleFlag {
+    const val ADMITTED = 1
+    const val ENTERED = 2
+    const val DRAIN = 4
 }
 
 internal object PrivacyCommand {
@@ -88,6 +109,11 @@ internal object AdmissionFact {
     const val OPERATION = 8
     const val CAMERA_OWNER = 16
     const val PRESENTATION = 32
+    const val ROOT_REGISTERED = 64
+    const val EXCLUSIVE = 128
+    const val UNREGISTERED = 256
+    const val UNCOVERED = 512
+    const val DEVICE_SAFE = 1024
 }
 
 internal object AdmissionCode {

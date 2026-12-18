@@ -4365,15 +4365,21 @@ class RecoveryInstrumentation : Instrumentation() {
                 lifecycle += "lifecycle:${event.name}"
             }
         }
-        val productionSelection = mainValue { activity.sessionSelection }
+        val productionHost = MainActivity::class.java.getDeclaredField("walletSession")
+            .apply { isAccessible = true }.get(activity) as AndroidLifecycleDriver.Host
+        val lockObserver = object : AndroidLifecycleDriver.Host {
+            override fun lifecycleFacts() = productionHost.lifecycleFacts()
+            override fun lifecycleEffect(effect: Int) {
+                when (effect) {
+                    LifecycleEffect.COVER -> lifecycle += "nativeLock:start"
+                    LifecycleEffect.REFRESH_COVER -> lifecycle += "nativeLock:result:true"
+                    LifecycleEffect.LOCK_FAILED -> lifecycle += "nativeLock:result:false"
+                }
+            }
+        }
         mainNow {
             activity.lifecycle.addObserver(observer)
-            activity.sessionSelection = SessionSelection(SessionTransitionDriver { command, now, ticket ->
-                if (command == SessionCommand.LOCK_STEP) lifecycle += "nativeLock:start"
-                productionSelection.driver.call(command, now, ticket).also {
-                    if (command == SessionCommand.LOCK_STEP) lifecycle += "nativeLock:result:${it.status == 0}"
-                }
-            }, productionSelection::now, productionSelection.pause)
+            activity.lifecycleDriver.attach(lockObserver)
         }
 
         val globalKeys = listOf("airplane_mode_on", "bluetooth_on", "wifi_on")
@@ -4508,7 +4514,7 @@ class RecoveryInstrumentation : Instrumentation() {
         } finally {
             removeMonitor(activityMonitor)
             mainNow {
-                activity.sessionSelection = productionSelection
+                activity.lifecycleDriver.detach(lockObserver)
                 activity.lifecycle.removeObserver(observer)
             }
             executePublicShell("cmd location set-location-enabled $originalLocation")

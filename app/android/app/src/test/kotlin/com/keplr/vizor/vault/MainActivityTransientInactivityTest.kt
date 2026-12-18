@@ -48,7 +48,7 @@ class MainActivityTransientInactivityTest {
         val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(), scheduler,
             Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader, arrayOf(VaultNativeSessions::class.java)) { _, method, sessionArguments ->
                 // No hidden passphrase context is open in this fixture.
-                if (method.name == "sessionTransition") testSessionReply(sessionArguments)
+                if (method.name in sessionMethods) testSessionReply(sessionArguments)
                 else error("No native session")
             } as VaultNativeSessions, { owner }, {})
 
@@ -93,7 +93,7 @@ class MainActivityTransientInactivityTest {
         }
     }
 
-    @Test fun expiredReturnKeepsThePlateAndRefusesApprovalRedisplayAndFramesBeforeFenceDelivery() {
+    @Test fun expiredReturnKeepsThePlateAndRefusesApprovalRedisplayAndFramesBeforeTheLockDrains() {
         for (published in listOf(false, true)) {
             val f = Fixture()
             val review = f.reviewed()
@@ -109,35 +109,32 @@ class MainActivityTransientInactivityTest {
             privacy.bind(engine, events::add)
             privacy.attach(engine) { }
             shadowOf(android.os.Looper.getMainLooper()).idle()
-            val queue = RoundScheduler()
             var expired = false
             val selection = f.activity.sessionSelection
-            val lock = testAutoLockOwner(queue, selection) { event ->
-                (expired && event == AutoLockEvent.ACTIVE).also {
+            (selection.driver as TestSessionDriver).expires = { event ->
+                (expired && event == LifecycleEvent.ACTIVE).also {
                     if (it) { expired = false; f.work.retire(PrivateWorkRetirement.LOCK) }
                 }
             }
-            lock.attach(f.activity) { fail("Delivery must still be queued") }
-            lock.start(f.activity)
-            f.set("autoLockOwner", lock)
+            f.activity.lifecycleWalletLock = { false }
+            val lock = f.activity.lifecycleDriver
+            lock.start(f.activity.lifecycleHost)
             f.lifecycle("onPause")
             // Keep the live display during grace. Only the return expires it.
             ReflectionHelpers.callInstanceMethod<Void>(f.activity, "onStop")
             assertTrue(f.rounds.hasSigningDisplay(f.id))
             expired = true
-            lock.start(f.activity)
             // onStart reports the expiry before onResume can run its cleanup.
-            assertEquals(1, queue.mains.size)
+            lock.start(f.activity.lifecycleHost)
             assertFalse(lock.checkBeforeAdmission())
             assertTrue(privacy.held)
             assertNotEquals("released", privacy.ready(engine, events.last()).fields()["status"])
             assertTrue(privacy.held)
-            assertTrue(f.rounds.hasOwner)
-            assertFalse(f.rounds.hasSigningDisplay(f.id))
+            assertFalse("The return retires the display before anything else runs", f.rounds.hasSigningDisplay(f.id))
             // A late foreground observation cannot revive the retired ticket.
             f.set("isForeground", true)
             if (display == null) {
-                assertEquals(VaultFailureCode.INACTIVE, (approve().exceptionOrNull() as VaultFailure).code)
+                assertTrue(approve().isFailure)
                 assertEquals(0, f.native.approvals)
             } else {
                 assertTrue(f.rounds.redisplay(f.id).isFailure)
@@ -147,17 +144,15 @@ class MainActivityTransientInactivityTest {
                 assertEquals(0, f.native.frameCalls)
             }
             f.set("isForeground", false)
-            // The return itself starts the Lock and retires the display. Hold
-            // the drain to show that neither waits for the queued delivery.
-            f.activity.lifecycleWalletLock = { false }
+            // The return itself starts the Lock and retires the display. The
+            // held drain shows that neither waits for it.
             f.lifecycle("onResume")
             assertEquals(false, f.get("isForeground"))
             assertFalse(lock.checkBeforeAdmission())
             assertTrue(privacy.held)
             assertFalse(f.rounds.hasOwner)
-            assertEquals(1, queue.mains.size)
             f.activity.lifecycleWalletLock = { true }
-            awaitActivityLockWorker(f.activity)
+            settleLock()
             assertFalse(selection.isDraining())
             privacy.destroy()
         }

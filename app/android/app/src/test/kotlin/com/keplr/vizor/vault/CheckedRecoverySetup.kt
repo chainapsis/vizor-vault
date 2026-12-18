@@ -55,7 +55,7 @@ internal class CheckedRecoverySetup : AutoCloseable {
         AndroidRustAdmission(), scheduler,
         Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
             arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
-                if (method.name == "sessionTransition") testSessionReply(arguments) else error("No protected read in component fixture") } as VaultNativeSessions,
+                if (method.name in sessionMethods) testSessionReply(arguments) else error("No protected read in component fixture") } as VaultNativeSessions,
         { owner }, {}, nativeAccess = nativeAccess, walletAuthorizationCancel = { token ->
             assertArrayEquals(grant, token)
             releases++

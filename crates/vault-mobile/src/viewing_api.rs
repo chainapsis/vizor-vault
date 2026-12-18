@@ -9,9 +9,10 @@ use vault_store::{
 };
 
 pub(super) mod admission;
-pub(super) mod auto_lock;
+mod auto_lock;
 mod installation;
 mod invalidation;
+pub(super) mod lifecycle;
 pub(super) mod network;
 mod passphrase_context;
 pub(super) mod presentation;
@@ -20,7 +21,6 @@ pub(super) mod private_work;
 pub(super) mod session;
 pub(crate) use session::pay_retirement_owed;
 
-pub use auto_lock::{VaultAutoLockResult, vault_auto_lock_event};
 #[cfg(test)]
 use installation::stage_base_identity;
 pub use installation::{
@@ -31,6 +31,9 @@ pub use invalidation::vault_viewing_invalidate;
 use invalidation::{
     begin_invalidation, finish_invalidation, finish_invalidation_inner, invalidate_viewing,
 };
+#[cfg(target_os = "android")]
+pub(crate) use lifecycle::lifecycle_delivery_failed;
+pub use lifecycle::{VaultLifecycleResult, vault_lifecycle_event};
 pub use passphrase_context::{
     vault_custody_passphrase_context_prepare, vault_passphrase_context_begin,
     vault_passphrase_context_cancel, vault_passphrase_context_close_begin,

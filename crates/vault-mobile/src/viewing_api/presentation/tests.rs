@@ -83,7 +83,11 @@ fn actual_context_projection_is_monotone_through_hidden_close_and_lock() {
     assert!(hidden.revision > base.revision && hidden.generation > base.generation);
     let stale_read = metadata("revealAccount", &hidden, 1);
     assert_eq!(call(1, &stale_read).status, VaultNativeStatus::Ok);
-    let close = vault_session_transition(session::SESSION_CLOSE_REQUEST, 100, 0);
+    let close = crate::viewing_api::session::test_commands::session_command(
+        session::test_commands::SESSION_CLOSE_REQUEST,
+        100,
+        0,
+    );
     assert_eq!(close.status, VaultNativeStatus::Ok);
     let closing = vault_session_snapshot(0);
     assert_eq!(
@@ -93,7 +97,11 @@ fn actual_context_projection_is_monotone_through_hidden_close_and_lock() {
     assert!(closing.revision > hidden.revision);
     assert_eq!(call(2, &stale_read).status, VaultNativeStatus::ViewingStale);
     for _ in 0..4 {
-        let step = vault_session_transition(session::SESSION_CLOSE_STEP, 101, close.ticket);
+        let step = crate::viewing_api::session::test_commands::session_command(
+            session::test_commands::SESSION_CLOSE_STEP,
+            101,
+            close.ticket,
+        );
         if step.status == VaultNativeStatus::Ok {
             break;
         }
@@ -102,7 +110,12 @@ fn actual_context_projection_is_monotone_through_hidden_close_and_lock() {
     let returned = vault_session_snapshot(0);
     assert_eq!((returned.hidden, returned.kind), (0, 1));
     assert!(returned.revision > closing.revision && returned.generation > hidden.generation);
-    let fence = crate::vault_auto_lock_event(auto_lock::AUTO_LOCK_LOCK_NOW, 102, 1, 0, 0);
+    let fence = crate::viewing_api::lifecycle::tests::auto_lock_event(
+        lifecycle::LIFECYCLE_LOCK_NOW,
+        102,
+        1,
+        0,
+    );
     assert_eq!(fence.lock, 1);
     let locking = vault_session_snapshot(0);
     assert_eq!((locking.selection, locking.kind), (4, 0));

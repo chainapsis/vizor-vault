@@ -151,7 +151,9 @@ class MultiWalletInstrumentation : Instrumentation() {
         for (background in listOf(false, true)) for (painted in listOf(false, true)) {
             step = "privacy-lock-epoch-background-$background-painted-$painted"
             var clock = 0L
-            val selection = SessionSelection(clock = { clock })
+            fun report(event: Int, facts: Int = 0, arg: Long = 0) = LifecycleResult.decode(
+                NativeBridge.lifecycleEvent(event, clock, facts or AdmissionFact.DEVICE_SAFE, arg))
+            val front = AdmissionFact.FOREGROUND or if (painted) AdmissionFact.UNCOVERED else 0
             val privacy = AppPrivacyCoverGate(RustPrivacyTransitionDriver, { false }, {}, {}, {})
             privacy.attach()
             privacy.observeInventory(PrivacyInventory.OCCUPIED)
@@ -160,16 +162,19 @@ class MultiWalletInstrumentation : Instrumentation() {
             repeat(2) { attempt ->
                 clock = 0
                 val before = checkNotNull(privacy.current)
-                if (background) {
-                    val report = ByteBuffer.wrap(checkNotNull(NativeBridge.autoLockEvent(AutoLockEvent.LOCK_NOW, 0, 1, 0, 0)))
-                    check(report.int == 0 && report.int == 1)
-                    privacy.selectionTransition(selectionRetired = true)
-                }
-                val lease = checkNotNull(selection.begin())
-                if (!painted) privacy.selectionTransition(selectionRetired = true)
+                val lock = if (background) report(LifecycleEvent.LOCK_NOW)
+                    else report(LifecycleEvent.USER_LOCK, front, if (painted) 1 else 0)
+                check(lock.flags and LifecycleFlag.DRAIN != 0)
+                if (lock.effects and LifecycleEffect.COVER != 0) privacy.selectionTransition(selectionRetired = true)
                 clock = 50
-                check(selection.step(lease).status == 0 && selection.current(lease))
-                if (painted && !background) privacy.observeOperationSettlement(PrivacyInventory.OCCUPIED, true)
+                val settledEffects = LifecycleEffect.REFRESH_COVER or LifecycleEffect.KEEP_FRAME
+                val settledLock = generateSequence {
+                    report(LifecycleEvent.DRAIN)
+                    report(LifecycleEvent.WAKE, front, lock.ticket)
+                }.take(4).first { it.effects and settledEffects != 0 }
+                check(background || settledLock.reply == LifecycleReply.LOCKED)
+                if (settledLock.effects and LifecycleEffect.KEEP_FRAME != 0)
+                    privacy.observeOperationSettlement(PrivacyInventory.OCCUPIED, true)
                 else privacy.observeInventory(PrivacyInventory.OCCUPIED)
                 val settled = checkNotNull(privacy.current)
                 if (settled.selectionEpoch != before.selectionEpoch + 1) {
@@ -1427,6 +1432,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                     } finally { token.fill(0) }
 
                     val sessions = object : VaultNativeSessions {
+                        override fun closeHidden(reply: (Int) -> Unit) =
+                            AndroidAutoLock.process(targetContext).request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
                         override fun beginPhrase(): ByteArray = error("Unexpected protected reveal")
                         override fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray {
                             check(kind == 3)

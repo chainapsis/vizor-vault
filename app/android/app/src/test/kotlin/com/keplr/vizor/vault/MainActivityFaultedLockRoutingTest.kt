@@ -1,13 +1,9 @@
 package com.keplr.vizor.vault
 
-import android.os.Looper
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.StandardMethodCodec
 import java.lang.reflect.Proxy
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.TimeUnit
-import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -26,7 +22,6 @@ class MainActivityFaultedLockRoutingTest {
     private lateinit var activity: MainActivity
     private lateinit var driver: TestSessionDriver
     private lateinit var vault: AndroidVaultCoordinator
-    private lateinit var executor: ExecutorService
     private var steps = 0
 
     @Before fun installRealRouteWithSessionBoundary() {
@@ -39,8 +34,8 @@ class MainActivityFaultedLockRoutingTest {
         TestActivityPrivateWork(activity)
         val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
             arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
-            check(method.name == "sessionTransition")
-            driver.call(arguments!![0] as Int, arguments[1] as Long, arguments[2] as Long)
+            check(method.name in sessionMethods)
+            driver.reply(arguments)
         } as VaultNativeSessions
         vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(),
             RoundScheduler(), sessions, { error("No new custody") }, {})
@@ -50,15 +45,9 @@ class MainActivityFaultedLockRoutingTest {
         shadowOf(activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
         shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
         activity.configureFlutterEngine(uninitialized(FlutterEngine::class.java))
-        executor = ReflectionHelpers.getField(activity, "probeExecutor")
-        val fault = driver.call(SessionCommand.CLEANUP_FAILED, 0, 0)
+        val fault = driver.call(SessionCommand.CLEANUP_FAILED, 0)
         assertTrue(fault.faulted)
         assertTrue(vault.hasCleanupFault)
-    }
-
-    @After fun closeExecutor() {
-        MainActivity::class.java.getDeclaredMethod("shutdownLifecycleLockOwner")
-            .apply { isAccessible = true }.invoke(activity)
     }
 
     private fun lock(arguments: Any? = mapOf("version" to 1)): MutableList<Any?> {
@@ -71,8 +60,7 @@ class MainActivityFaultedLockRoutingTest {
             replies += try { codec.decodeEnvelope(packet) }
                 catch (error: io.flutter.plugin.common.FlutterException) { error.code }
         }
-        executor.submit {}.get(2, TimeUnit.SECONDS)
-        shadowOf(Looper.getMainLooper()).idle()
+        settleLock()
         return replies
     }
 
@@ -98,7 +86,7 @@ class MainActivityFaultedLockRoutingTest {
         assertTrue(vault.hasCleanupFault)
     }
 
-    @Test fun aBusyUserLockWithoutAPendingAttemptCannotSuppressTheNextAutoLock() {
+    @Test fun aRefusedUserLockCannotSuppressTheNextAutoLock() {
         // Use a fresh scripted Rust owner; the installed real channel still
         // resolves this field through its session boundary.
         driver = TestSessionDriver().also { it.lockStep = { steps++; true } }
@@ -110,7 +98,8 @@ class MainActivityFaultedLockRoutingTest {
             assertEquals(0, steps)
             assertFalse(activity.sessionSelection.isDraining())
         } finally { unregistered.close() }
-        exerciseProductionAutoLockDelivery(activity)
+        activity.lifecycleDriver.lockImmediately()
+        settleLock()
         assertEquals(1, steps)
         assertNull(activity.sessionSelection.refusal(Admit.START, AdmissionFact.FOREGROUND))
     }

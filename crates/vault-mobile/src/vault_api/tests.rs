@@ -28,7 +28,7 @@ fn managed_lock_retires_generated_restored_and_confirming_recovery_leases() {
             drop(draft);
         }
         assert!(has_draft(Instant::now()));
-        let transition = viewing_api::vault_session_transition;
+        let transition = crate::viewing_api::session::test_commands::session_command;
         let claim = transition(2, 0, 0);
         assert_eq!(claim.status, VaultNativeStatus::Ok);
         assert_eq!(transition(3, 1, claim.ticket).status, VaultNativeStatus::Ok);
@@ -75,7 +75,7 @@ fn managed_lock_retires_generated_restored_and_confirming_recovery_leases() {
 fn managed_lock_fence_blocks_empty_recovery_admission_until_completion() {
     let _global = crate::global_c_abi_test_guard();
     reset_draft();
-    let transition = viewing_api::vault_session_transition;
+    let transition = crate::viewing_api::session::test_commands::session_command;
     let claim = transition(2, 0, 0);
     assert_eq!(claim.status, VaultNativeStatus::Ok);
     assert_eq!(vault_custody_create().status, VaultNativeStatus::Pending);

@@ -620,15 +620,7 @@ pub(super) fn status_sets(
         ),
         (
             "sessionTransitionStatuses",
-            vec![
-                Ok,
-                InvalidInput,
-                InvalidHandle,
-                Pending,
-                Expired,
-                Internal,
-                ViewingStale,
-            ],
+            vec![Ok, InvalidInput, InvalidHandle, Pending, Internal],
         ),
         (
             "sessionContextErrors",
@@ -644,7 +636,6 @@ pub(super) fn status_sets(
             "staleRoundStatuses",
             vec![InvalidHandle, Expired, ViewingStale],
         ),
-        ("lockTerminalStatuses", vec![Ok, Expired, ViewingStale]),
         ("exportCancelStatuses", vec![Ok, Expired, InvalidLease]),
         (
             "passphraseCancelStatuses",

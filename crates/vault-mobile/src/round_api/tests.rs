@@ -3549,14 +3549,14 @@ fn faulted_one_shot_lock_retires_a_published_prefix_without_a_later_poll() {
 
 fn fail_managed_lock(now: u64, expected: VaultNativeStatus) {
     // Public ABI event values are pinned in vault_mobile.h.
-    let lock = crate::vault_session_transition(2, 0, 0);
+    let lock = crate::viewing_api::session::test_commands::session_command(2, 0, 0);
     assert_eq!(lock.status, VaultNativeStatus::Ok);
     assert_eq!(
-        crate::vault_session_transition(3, now, lock.ticket).status,
+        crate::viewing_api::session::test_commands::session_command(3, now, lock.ticket).status,
         expected
     );
     assert_eq!(
-        crate::vault_session_transition(12, 0, lock.ticket).status,
+        crate::viewing_api::session::test_commands::session_command(12, 0, lock.ticket).status,
         VaultNativeStatus::ViewingStale
     );
 }
@@ -5098,20 +5098,29 @@ fn signing_display_grace_preserves_review_and_response_only_until_lock() {
             crate::vault_work_phase(ticket, crate::VAULT_WORK_PHASE_SIGNING_DISPLAY),
             VaultNativeStatus::Ok
         );
-        let decision = crate::vault_auto_lock_event(3, now, 1, 30, 0);
+        let decision = crate::viewing_api::lifecycle::tests::auto_lock_event(3, now, 1, 30);
         assert_eq!(decision.lock, 0);
         assert_eq!(crate::vault_work_retirement(ticket), 0);
     };
     let binding = review(begun.review()).unwrap().review_binding();
     background(100);
-    assert_eq!(crate::vault_auto_lock_event(1, 200, 1, 0, 0).lock, 0);
+    assert_eq!(
+        crate::viewing_api::lifecycle::tests::auto_lock_event(1, 200, 1, 0).lock,
+        0
+    );
     let approval = approve(begun.review(), binding).unwrap();
     let signed = finish(approval.lease, &selection.payload).unwrap();
     background(300);
-    assert_eq!(crate::vault_auto_lock_event(1, 400, 1, 0, 0).lock, 0);
+    assert_eq!(
+        crate::viewing_api::lifecycle::tests::auto_lock_event(1, 400, 1, 0).lock,
+        0
+    );
     drop(redisplay(&signed.response).unwrap());
     background(500);
-    assert_eq!(crate::vault_auto_lock_event(1, 30_500, 1, 0, 0).lock, 1);
+    assert_eq!(
+        crate::viewing_api::lifecycle::tests::auto_lock_event(1, 30_500, 1, 0).lock,
+        1
+    );
     assert_eq!(
         crate::vault_work_retirement(ticket),
         crate::VAULT_WORK_RETIRE_LOCK
@@ -5144,7 +5153,7 @@ fn signing_display_grace_excludes_hidden_review_and_response() {
             crate::vault_work_phase(ticket, crate::VAULT_WORK_PHASE_SIGNING_DISPLAY),
             VaultNativeStatus::Ok
         );
-        let background = crate::vault_auto_lock_event(3, 100, 1, 30, 0);
+        let background = crate::viewing_api::lifecycle::tests::auto_lock_event(3, 100, 1, 30);
         assert_eq!(background.lock, 0);
         assert_eq!(background.timer_ms, 30_000);
         assert_eq!(
@@ -5171,7 +5180,10 @@ fn signing_display_grace_excludes_actual_sapling_proof_keys() {
         crate::vault_work_phase(ticket, crate::VAULT_WORK_PHASE_SIGNING_DISPLAY),
         VaultNativeStatus::Ok
     );
-    assert_eq!(crate::vault_auto_lock_event(3, 100, 1, 60, 0).lock, 0);
+    assert_eq!(
+        crate::viewing_api::lifecycle::tests::auto_lock_event(3, 100, 1, 60).lock,
+        0
+    );
     assert_eq!(
         crate::vault_work_retirement(ticket),
         crate::VAULT_WORK_RETIRE_BACKGROUND
