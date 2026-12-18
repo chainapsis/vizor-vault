@@ -109,7 +109,7 @@ final class UnifiedScanTests: XCTestCase {
     let flags = try XCTUnwrap(root["flags"] as? [String: Int])
     XCTAssertEqual(flags["mailboxReady"], Int(VAULT_FLOW_FLAG_MAILBOX_READY))
     XCTAssertEqual(flags["mailboxRetired"], Int(VAULT_FLOW_FLAG_MAILBOX_RETIRED))
-    XCTAssertEqual((root["cases"] as? [[String: Any]])?.count, 6)
+    XCTAssertEqual((root["cases"] as? [[String: Any]])?.count ?? 0, 6)
   }
 
   func testUnifiedSinglePartRequestThroughBridgeReachesCameraStop() throws {
