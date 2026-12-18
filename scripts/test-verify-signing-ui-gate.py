@@ -126,7 +126,7 @@ class SigningUiGateTest(unittest.TestCase):
         ):
             with self.subTest(reason=reason), mock.patch("subprocess.run") as run:
                 run.side_effect = [
-                    argparse.Namespace(returncode=0, stdout="package:" + remote),
+                    argparse.Namespace(returncode=0, stdout="package:" + remote, stderr=""),
                     argparse.Namespace(returncode=17, stderr=stderr, stdout=b"private output"),
                 ]
                 with self.assertRaises(android["AdapterError"]) as failure:
@@ -143,8 +143,8 @@ class SigningUiGateTest(unittest.TestCase):
             dest = Path(temporary) / "installed.apk"
             dest.write_bytes(b"synthetic")
             run.side_effect = [
-                argparse.Namespace(returncode=0, stdout="package:/data/app/sample/base.apk"),
-                argparse.Namespace(returncode=0),
+                argparse.Namespace(returncode=0, stdout="package:/data/app/sample/base.apk", stderr=""),
+                argparse.Namespace(returncode=0, stdout="", stderr=""),
             ] * 2
             capture = android["installed_apk"]
             expected = hashlib.sha256(dest.read_bytes()).hexdigest()
@@ -192,13 +192,15 @@ class SigningUiGateTest(unittest.TestCase):
                 installed = {android["PACKAGE"]: initially_installed,
                              android["TEST_PACKAGE"]: initially_installed}
 
-                def command(arguments, **kwargs):
-                    self.assertEqual(arguments[:-1], target + ["shell", "pm", "path"])
-                    package = arguments[-1]
-                    events.append(("pm-path", package))
-                    return "package:/data/app/old/base.apk" if installed[package] else ""
-
                 def process(arguments, **kwargs):
+                    arguments = [str(item) for item in arguments]
+                    if arguments[3:6] == ["shell", "pm", "path"]:
+                        package = arguments[6]
+                        events.append(("pm-path", package))
+                        if installed[package]:
+                            return argparse.Namespace(
+                                returncode=0, stdout="package:/data/app/old/base.apk\n", stderr="")
+                        return argparse.Namespace(returncode=1, stdout="", stderr="")
                     events.append(("run", arguments))
                     if arguments[3] == "uninstall":
                         package = arguments[4]
@@ -211,7 +213,6 @@ class SigningUiGateTest(unittest.TestCase):
                 run.side_effect = process
                 globals_ = android["install_build"].__globals__
                 with mock.patch.dict(globals_, {
-                    "command": command,
                     "verify_apk_package": lambda *_: None,
                     "digest": lambda path: "a" * 64 if str(path) == "/app.apk" else "b" * 64,
                     "installed_apk": lambda target, package, destination, sha: {
@@ -242,34 +243,61 @@ class SigningUiGateTest(unittest.TestCase):
                 ])
                 self.assertEqual(events, expected)
 
+    def test_android_package_paths_distinguishes_missing_from_device_errors(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        target = ["adb", "-s", "emulator-5584"]
+        package = android["PACKAGE"]
+        with mock.patch("subprocess.run") as run:
+            run.return_value = argparse.Namespace(
+                returncode=0, stdout="package:/data/app/sample/base.apk\n", stderr="")
+            self.assertEqual(android["package_paths"](target, package),
+                             ["package:/data/app/sample/base.apk"])
+            self.assertEqual(run.call_args.args[0],
+                             target + ["shell", "pm", "path", package])
+        with mock.patch("subprocess.run") as run:
+            run.return_value = argparse.Namespace(returncode=1, stdout="", stderr="")
+            self.assertEqual(android["package_paths"](target, package), [])
+        for code, stdout, stderr, expected in (
+            (1, "", "adb: device offline\n", "adb: device offline"),
+            (2, "", "", "adb pm path exit 2"),
+            (0, "", "unexpected warning\n", "unexpected warning"),
+            (1, "package:/unexpected/base.apk\n", "", "package:/unexpected/base.apk"),
+        ):
+            with self.subTest(code=code, stderr=stderr), mock.patch("subprocess.run") as run:
+                run.return_value = argparse.Namespace(
+                    returncode=code, stdout=stdout, stderr=stderr)
+                with self.assertRaises(android["AdapterError"]) as failure:
+                    android["package_paths"](target, package)
+                self.assertIn(expected, str(failure.exception))
+
     def test_android_package_manager_waits_for_pm_path_before_first_case(self):
         android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
         target = ["adb", "-s", "emulator-5584"]
         sleeps = []
         calls = []
         responses = [
-            android["AdapterError"]("device offline"), "",
-            "package:/system/framework/framework-res.apk\n",
+            android["AdapterError"]("device offline"), [],
+            ["package:/system/framework/framework-res.apk"],
         ]
 
-        def command(arguments, **kwargs):
-            calls.append(arguments)
+        def package_paths(source, package):
+            calls.append((source, package))
             item = responses.pop(0)
             if isinstance(item, Exception):
                 raise item
             return item
 
         with mock.patch.dict(android["wait_for_package_manager"].__globals__, {
-            "command": command,
+            "package_paths": package_paths,
             "time": argparse.Namespace(sleep=sleeps.append),
         }):
             android["wait_for_package_manager"](target, attempts=5)
-        self.assertEqual(calls, [target + ["shell", "pm", "path", "android"]] * 3)
+        self.assertEqual(calls, [(target, "android")] * 3)
         self.assertEqual(sleeps, [1, 1])
 
         sleeps = []
         with mock.patch.dict(android["wait_for_package_manager"].__globals__, {
-            "command": lambda *a, **k: "",
+            "package_paths": lambda *a: [],
             "time": argparse.Namespace(sleep=sleeps.append),
         }):
             with self.assertRaisesRegex(

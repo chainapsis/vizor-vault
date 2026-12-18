@@ -316,15 +316,32 @@ def adb_failure_context(stdout: str, stderr: str) -> str:
             return match.group(0)
     for line in reversed(combined.splitlines()):
         line = line.strip()
-        if line and any(token in line.lower() for token in ("failed", "error", "failure")):
+        if line:
             return line[:200]
-    return "no install error text"
+    return "no adb error text"
+
+
+def package_paths(target: list[object], package: str) -> list[str]:
+    result = subprocess.run(
+        [str(item) for item in target + ["shell", "pm", "path", package]],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    stdout = (result.stdout or "").strip()
+    stderr = (result.stderr or "").strip()
+    if result.returncode == 0 and not stderr:
+        return stdout.splitlines() if stdout else []
+    if result.returncode == 1 and not stdout and not stderr:
+        return []
+    raise AdapterError(
+        f"failed to inspect {package} package path "
+        f"(adb pm path exit {result.returncode}, {adb_failure_context(stdout, stderr)})"
+    )
 
 
 def wait_for_package_manager(target: list[object], *, attempts: int = 120) -> None:
     for attempt in range(attempts):
         try:
-            paths = command(target + ["shell", "pm", "path", "android"], timeout=15).splitlines()
+            paths = package_paths(target, "android")
         except AdapterError:
             paths = []
         if any(line.startswith("package:") for line in paths):
@@ -347,25 +364,25 @@ def install_e2e_package(target: list[object], package: str, apk: Path) -> None:
 
 
 def remove_existing_e2e_package(target: list[object], package: str) -> bool:
-    if not command(target + ["shell", "pm", "path", package]).splitlines():
+    if not package_paths(target, package):
         return False
     result = subprocess.run(
         [str(item) for item in target + ["uninstall", package]],
         cwd=ROOT, capture_output=True, text=True, timeout=180,
     )
-    if result.returncode or result.stdout.strip() != "Success":
+    if result.returncode or (result.stdout or "").strip() != "Success":
         raise AdapterError(
             f"failed to remove existing E2E package {package} "
             f"(adb uninstall exit {result.returncode}, {adb_failure_context(result.stdout, result.stderr)})"
         )
-    if command(target + ["shell", "pm", "path", package]).splitlines():
+    if package_paths(target, package):
         raise AdapterError(f"existing E2E package {package} remains installed after removal")
     return True
 
 
 def installed_apk(target: list[object], package: str, destination: Path,
                   expected_sha: str) -> dict:
-    paths = command(target + ["shell", "pm", "path", package]).splitlines()
+    paths = package_paths(target, package)
     if len(paths) != 1 or re.fullmatch(
             r"package:/data/app/[A-Za-z0-9_./=+~\-]+/base\.apk", paths[0]) is None:
         raise AdapterError(f"{package} does not have one bounded installed base APK")
