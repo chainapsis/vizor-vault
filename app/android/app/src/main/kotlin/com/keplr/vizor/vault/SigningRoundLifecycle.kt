@@ -20,6 +20,7 @@ internal sealed class SigningRoundLifecycle(
     private val beginKeepAwake: (String) -> Boolean,
     private val endKeepAwake: (String) -> Unit,
     private val preparationAdmission: () -> Unit,
+    private val ownerLive: (String) -> Boolean,
 ) : SigningRoundPackets(scheduler, native, jsonDecoder) {
     protected class Response(
         val pair: ByteArray, val requestDigest: String, val reviewBinding: String,
@@ -88,7 +89,7 @@ internal sealed class SigningRoundLifecycle(
     // Only a settled review or published display can request grace. Rust
     // checks the selection, deadline and actual response proof-key set.
     @Synchronized fun hasSigningDisplay(id: String): Boolean = operation?.let {
-        !fault && it.id == id && !it.terminating && it.stage == null &&
+        !fault && it.id == id && !it.terminating && it.stage == null && retained(it) &&
             (it.phase == Phase.REVIEW && it.review != null ||
                 it.phase == Phase.IDLE && it.response?.displayId != null)
     } == true
@@ -892,7 +893,8 @@ internal sealed class SigningRoundLifecycle(
         if (operation !== current || !cleanupPending(current)) current.cleanupWatch?.settle()
     }
     protected fun live(current: Operation) = retained(current) && foreground()
-    protected fun retained(current: Operation) = operation === current && current.phase != Phase.CLOSING
+    protected fun retained(current: Operation) =
+        operation === current && current.phase != Phase.CLOSING && ownerLive(current.id)
     private fun erase(current: Operation) {
         current.cleanupWatch?.settle()
         current.abortedScan = null

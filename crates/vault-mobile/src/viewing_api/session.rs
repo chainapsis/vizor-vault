@@ -227,7 +227,7 @@ impl SessionControl {
         self.lock_pending || self.cleanup_faulted()
     }
 
-    fn fence(&mut self) {
+    pub(super) fn fence(&mut self) {
         if !self.lock_pending {
             self.lock_pending = true;
             self.lock_bumped_epoch = false;

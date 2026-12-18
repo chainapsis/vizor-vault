@@ -172,6 +172,7 @@ fn device_lock_overrides_grace_and_invalidates_its_timer() {
     assert!(machine.apply(AutoLockEvent::Admission, 120_001, false).lock);
     assert!(machine.apply(AutoLockEvent::Admission, 120_002, false).lock);
     assert!(machine.apply(AutoLockEvent::Active, 120_003, false).lock);
+    assert!(!machine.is_foreground());
 }
 
 #[test]
@@ -269,6 +270,46 @@ fn c_abi_rejects_unknown_input_and_fails_closed() {
     assert_eq!((fired.status, fired.lock), (VaultNativeStatus::Ok, 1));
     let active = vault_auto_lock_event(AUTO_LOCK_ACTIVE, 31_001, 1, 0, 0);
     assert_eq!((active.lock, active.background), (0, 0));
+}
+
+#[test]
+fn expiry_fences_work_before_native_delivery_and_only_the_receipt_reopens_it() {
+    use super::super::{private_work::*, session::*};
+    let _global = crate::global_c_abi_test_guard();
+    let started = vault_auto_lock_event(AUTO_LOCK_BACKGROUND, 1_000, 1, 30, 0);
+    assert_eq!(started.timer_ms, 30_000);
+    assert_eq!(
+        vault_auto_lock_event(AUTO_LOCK_ACTIVE, 31_000, 1, 0, 0).lock,
+        1
+    );
+    // Android reports Active at both start and resume. Neither the second
+    // event nor an admission check may clear the first event's fence.
+    for event in [AUTO_LOCK_ACTIVE, AUTO_LOCK_ADMISSION] {
+        vault_auto_lock_event(event, 31_001, 1, 0, 0);
+        assert!(owner().lock().unwrap().session_control.lock_pending());
+        assert_eq!(vault_work_begin(VAULT_WORK_SIGNING_ROUND), 0);
+        assert_eq!(
+            crate::vault_session_transition(SESSION_ADMISSION_BEGIN, 31_001, 0).status,
+            VaultNativeStatus::Pending
+        );
+    }
+    let claim = crate::vault_session_transition(SESSION_LOCK_CLAIM, 31_002, 0);
+    assert_eq!(claim.status, VaultNativeStatus::Ok);
+    assert_eq!(vault_work_begin(VAULT_WORK_SIGNING_ROUND), 0);
+    for _ in 0..4 {
+        let step = crate::vault_session_transition(SESSION_LOCK_STEP, 31_003, claim.ticket);
+        if step.status == VaultNativeStatus::Ok {
+            break;
+        }
+        assert_eq!(step.status, VaultNativeStatus::Pending);
+    }
+    assert_eq!(
+        crate::vault_session_transition(SESSION_LOCK_RECEIPT, 31_004, claim.ticket).status,
+        VaultNativeStatus::Ok
+    );
+    let fresh = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
+    assert_ne!(fresh, 0);
+    assert_eq!(vault_work_end(fresh), VaultNativeStatus::Ok);
 }
 
 #[test]
