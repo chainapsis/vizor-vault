@@ -862,7 +862,7 @@ VaultFlowSnapshot vault_flow_snapshot(uint64_t ticket);
 VaultFlowSnapshot vault_unified_flow_snapshot(uint64_t ticket);
 uint32_t vault_unified_flow_state(uint64_t ticket);
 uint64_t vault_unified_flow_progress(uint64_t ticket);
-/* Static UTF-8 flow code and network names; never freed by the caller. */
+/* Static UTF-8 flow code names; never freed by the caller. */
 uint32_t vault_flow_code_named(const uint8_t *name, size_t len);
 uint32_t vault_flow_consume(uint64_t ticket, uint32_t revision);
 VaultMobileBuffer vault_flow_selected_read(uint64_t ticket,

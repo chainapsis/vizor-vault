@@ -225,8 +225,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             LifecycleEffect.EXPIRE_APPROVAL -> activity.nativeVault.endApproval(VaultFailureCode.EXPIRED)
             LifecycleEffect.CANCEL_APPROVAL -> activity.nativeVault.endApproval(VaultFailureCode.CANCELLED)
             LifecycleEffect.CLEANUP_DELAYED -> activity.sharedSpends.reportDelayedCleanup()
-            LifecycleEffect.UNIFIED_CAMERA_FENCE, LifecycleEffect.UNIFIED_CAMERA_CLOSE, LifecycleEffect.UNIFIED_COVER,
-            LifecycleEffect.UNIFIED_RETIRE, LifecycleEffect.UNIFIED_CHANGED, LifecycleEffect.UNIFIED_CAMERA_REGISTER -> activity.unifiedScans.effect(effect)
+            LifecycleEffect.UNIFIED_CAMERA_FENCE, LifecycleEffect.UNIFIED_CAMERA_CLOSE,
+            LifecycleEffect.UNIFIED_COVER, LifecycleEffect.UNIFIED_RETIRE,
+            LifecycleEffect.UNIFIED_CHANGED, LifecycleEffect.UNIFIED_CAMERA_REGISTER ->
+                activity.unifiedScans.effect(effect)
             else -> activity.addressScans.effect(effect)
         }
     }

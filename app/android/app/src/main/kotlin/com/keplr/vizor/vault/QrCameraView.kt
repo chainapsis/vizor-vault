@@ -467,7 +467,9 @@ internal class QrCameraView(
             else -> VaultFailureCode.NATIVE
         }
         record.noteFailure(reason)
-        record.selectedBinding?.let { activity.unifiedScans.selectedCaptureFailed(record.source.id, it.handle, reason) }
+        record.selectedBinding?.let { binding ->
+            activity.unifiedScans.selectedCaptureFailed(record.source.id, binding.handle, reason)
+        }
         if (Looper.myLooper() == Looper.getMainLooper()) receiveFatal(error, source)
         else postFrame(CameraDeliveryKind.FATAL, source, error = error)
     }

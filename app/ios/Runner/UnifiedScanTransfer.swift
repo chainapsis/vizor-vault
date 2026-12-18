@@ -329,6 +329,8 @@ extension IOSUnifiedScanCoordinator {
       finishAdopt(current, .cancelled); return
     }
     guard let result else { finishAdopt(current, .cancelled, flowFailure: true); return }
+    // A canonical failure never owns a scan or selected capture. Leave
+    // nonzero tokens to the exact cancellation path in adoptUnified.
     if !Self.nonzero(result.scan) {
       let valid = VaultNativeStatusTable.unifiedPacketStatuses.contains(result.status) &&
         result.status != 0 && result.unique_fragments == 0 &&
@@ -363,7 +365,7 @@ extension IOSUnifiedScanCoordinator {
     let adopt: (IOSUnifiedCaptureStop?) -> Void = { [weak self] stop in
       guard let self else { _ = vault_round_cancel_intake(result.scan); return }
       guard self.operation === current, current.adoptRunning else {
-        self.discardRoundScan(result); return
+        self.discardRoundScan(result); self.finishAdopt(current, .cancelled); return
       }
       guard self.snapshot(current.ticket).phase == VAULT_UNIFIED_PHASE_TRANSFERRING else {
         self.discardRoundScan(result); self.finishAdopt(current, .cancelled); return
@@ -384,7 +386,7 @@ extension IOSUnifiedScanCoordinator {
       self?.onMain {
         guard let self else { _ = vault_round_cancel_intake(result.scan); return }
         guard self.operation === current, current.adoptRunning else {
-          self.discardRoundScan(result); return
+          self.discardRoundScan(result); self.finishAdopt(current, .cancelled); return
         }
         guard let stop else {
           self.discardRoundScan(result); self.finishAdopt(current, .storage, flowFailure: true); return

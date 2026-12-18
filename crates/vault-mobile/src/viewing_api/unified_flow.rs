@@ -305,6 +305,12 @@ impl Mailbox {
         if self.phase == FLOW_FLAG_MAILBOX_READY && self.unique == unique {
             return true;
         }
+        if matches!(
+            self.phase,
+            FLOW_FLAG_MAILBOX_ERROR | FLOW_FLAG_MAILBOX_REVOKED
+        ) {
+            return false;
+        }
         if self.phase != FLOW_FLAG_MAILBOX_SCANNING {
             self.contract_fault = true;
             return false;

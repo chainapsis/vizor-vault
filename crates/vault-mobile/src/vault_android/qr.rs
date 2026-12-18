@@ -186,7 +186,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowCodeNamed<'lo
         };
         let bytes = text.as_bytes();
         // SAFETY: The converted JNI string bytes remain readable for this call.
-        // SAFETY: The converted JNI string bytes remain readable for this call.
         (unsafe { vault_flow_code_named(bytes.as_ptr(), bytes.len()) }) as jint
     }))
     .unwrap_or(crate::viewing_api::unified_flow::FLOW_NAME_UNKNOWN as jint)
