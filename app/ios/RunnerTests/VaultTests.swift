@@ -1450,10 +1450,15 @@ final class VaultTests: XCTestCase {
           do {
             let pin = IOSWalletPIN()
             [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
+            // Rust owns a signing approval's window, so its native request has no deadline.
+            let deadline: TimeInterval
+            if let value = request.deadline { deadline = value }
+            else if request.purpose == .signingRoundFinish { deadline = .infinity }
+            else { throw IOSVaultFailure.expired }
             let result = try store.reauthorizeSelected(
               pin: pin, intent: request.intent,
               selectedSession: try store.selectionSession(), policy: .credential,
-              deadline: try XCTUnwrap(request.deadline), current: { true })
+              deadline: deadline, current: { true })
             outcome = result.outcome == .ok
               ? .success(result.continuation)
               : .failure(IOSMultiWalletStore.failure(for: result.outcome))
