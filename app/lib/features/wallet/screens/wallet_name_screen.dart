@@ -266,7 +266,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
         else
           Center(
             child: BalancedText(
-              'Shown only on this phone.',
+              ScreenCopy.walletNameVisibility,
               textAlign: TextAlign.center,
               style: t.callout.copyWith(color: c.inkSecondary),
             ),

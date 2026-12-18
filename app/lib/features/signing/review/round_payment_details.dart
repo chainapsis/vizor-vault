@@ -41,6 +41,8 @@ class _RoundPaymentDetails extends StatelessWidget {
                   IntentSummaryRow(
                     label: !output.role.paysRecipient
                         ? ScreenCopy.backToYou
+                        : output.role == SpendOutputRole.claimedOwnPayment
+                        ? ScreenCopy.toOwnAddress
                         : ScreenCopy.intentTo(_addressType(output.addressKind)),
                     amountZat: output.amountZat,
                   ),
