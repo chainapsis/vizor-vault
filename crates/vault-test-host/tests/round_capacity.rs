@@ -10,7 +10,7 @@ use vault_core::{
     signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError},
     spend::{
         CompactSignerView, OutputRole, ReviewItemRule, SpendError, SpendPolicy, SpendScope,
-        SpendShape,
+        SpendShape, VarintBytes,
     },
 };
 use vault_protocol::{
@@ -25,8 +25,10 @@ use vault_test_host::{
         SYNTHETIC_SENDER_SEED, build_multiple_recipient_vault_fixture_for_seed_and_network,
         signer_view_bytes, synthetic_nu7_target_height,
     },
-    payment_fixture::{BuiltPayment, Payment, build_payment, build_tex_payment},
-    pq_wallet::{Output, PqWallet, Receiver},
+    payment_fixture::{
+        BuiltPayment, Payment, attach_spend_derivations, build_payment, build_tex_payment,
+    },
+    pq_wallet::{COIN_VALUE, Output, Payment as QuantumSafePayment, PqWallet, Receiver},
     round_fixture,
     sapling_signing_measurement::{Destination, build_public_nu7_notes},
 };
@@ -273,24 +275,29 @@ fn transparent_actions(inputs: usize, scripts: impl Iterator<Item = usize>) -> u
     inputs.max(outputs.div_ceil(34))
 }
 
+/// What a version 5 or 6 producer chose for a payment, beyond its counts.
+#[derive(Clone, Copy, Default)]
+struct Plan {
+    /// Orchard, Ironwood and Sapling notes spent.
+    notes: usize,
+    /// The value of each.
+    note_zat: u64,
+    /// Those of the external Orchard scope.
+    orchard_notes: usize,
+    memo_bytes: usize,
+    /// Transparent outputs with a key derivation of the account.
+    own_transparent_outputs: usize,
+    /// Every signed spend carries its ZIP 32 key path.
+    key_paths: bool,
+}
+
 /// The shape and compact view a version 5 or 6 producer knows once it has
-/// built `pczt`: its counts, padding included, and the user addresses it
-/// attached. `signatures` and `memos` come from its plan.
-fn planned_v6(
-    name: String,
-    network: NetworkId,
-    pczt: Vec<u8>,
-    signatures: usize,
-    memos: usize,
-) -> Planned {
+/// built `pczt`: its counts, padding included, the amounts, coins and user
+/// addresses it put there, and its plan.
+fn planned_v6(name: String, network: NetworkId, pczt: Vec<u8>, plan: Plan) -> Planned {
     let parsed = pczt::Pczt::parse(&pczt).unwrap();
-    let actions: Vec<_> = parsed
-        .orchard()
-        .actions()
-        .iter()
-        .chain(parsed.ironwood().actions())
-        .collect();
-    let addresses = |address: &Option<String>| address.as_ref().map_or(0, String::len);
+    let orchard = parsed.orchard().actions().iter();
+    let actions: Vec<_> = orchard.chain(parsed.ironwood().actions()).collect();
     let transparent = parsed.transparent();
     let sapling = parsed.sapling();
     let shape = SpendShape {
@@ -307,36 +314,41 @@ fn planned_v6(
                 .iter()
                 .map(|o| o.script_pubkey().len()),
         ),
-        required_signatures: signatures,
+        required_signatures: plan.notes + transparent.inputs().len(),
         ..SpendShape::default()
     };
+    let addresses = actions
+        .iter()
+        .map(|action| action.output().user_address())
+        .chain(sapling.outputs().iter().map(|o| o.user_address()))
+        .chain(transparent.outputs().iter().map(|o| o.user_address()));
+    // Every other spend is a dummy of no value.
+    let dummies = actions.len() + sapling.spends().len() - plan.notes;
+    let amounts = std::iter::repeat_n(plan.note_zat, plan.notes)
+        .chain(std::iter::repeat_n(0, dummies))
+        .chain(actions.iter().map(|a| a.output().value().unwrap()))
+        .chain(sapling.outputs().iter().map(|o| o.value().unwrap()))
+        .chain(transparent.inputs().iter().map(|i| *i.value()))
+        .chain(transparent.outputs().iter().map(|o| *o.value()));
     let view = CompactSignerView {
         actions: actions.len(),
-        paying_outputs: actions
-            .iter()
-            .filter(|action| action.output().value().is_some_and(|value| value > 0))
-            .count(),
-        user_address_bytes: actions
-            .iter()
-            .map(|action| addresses(action.output().user_address()))
-            .chain(
-                sapling
-                    .outputs()
-                    .iter()
-                    .map(|o| addresses(o.user_address())),
-            )
-            .chain(
-                transparent
-                    .outputs()
-                    .iter()
-                    .map(|o| addresses(o.user_address())),
-            )
-            .sum(),
-        memos,
+        recoverable_outputs: actions.len() - plan.orchard_notes,
+        signed_spends: plan.notes,
+        spend_key_paths_cleared: !plan.key_paths,
+        user_address_bytes: addresses.flatten().map(String::len).sum(),
+        memo_bytes: plan.memo_bytes,
         sapling_spends: sapling.spends().len(),
         sapling_outputs: sapling.outputs().len(),
         transparent_inputs: transparent.inputs().len(),
         transparent_outputs: transparent.outputs().len(),
+        external_outputs: transparent.outputs().len() - plan.own_transparent_outputs,
+        amounts: VarintBytes::of(amounts),
+        coin_output_indices: VarintBytes::of(
+            transparent
+                .inputs()
+                .iter()
+                .map(|i| u64::from(*i.prevout_index())),
+        ),
         ..CompactSignerView::default()
     };
     Planned {
@@ -349,29 +361,43 @@ fn planned_v6(
     }
 }
 
+/// Builds a payment and what its producer plans.
+fn planned_payment(network: NetworkId, name: String, shape: Payment) -> (Planned, BuiltPayment) {
+    let target = synthetic_nu7_target_height(network).unwrap();
+    let built = build_payment(network, target, shape).unwrap();
+    let plan = Plan {
+        notes: shape.orchard_notes + shape.ironwood_notes,
+        note_zat: shape.input_zat,
+        orchard_notes: shape.orchard_notes,
+        own_transparent_outputs: usize::from(shape.transparent_change)
+            + usize::from(shape.ephemeral.is_some()),
+        memo_bytes: shape.recipients * shape.recipient_memo_bytes,
+        key_paths: shape.spend_derivations,
+    };
+    let planned = planned_v6(name, network, built.signer_pczt.clone(), plan);
+    (planned, built)
+}
+
 /// Every kind of version 5 and 6 member: shielded sends from either pool or
 /// both, many recipients and memos, P2PKH payments, shielding, migration,
 /// both steps of a TEX payment and Sapling-funded sends with their padding.
-fn ordinary_members(network: NetworkId) -> Vec<Planned> {
+/// `widest` gives each the widest amounts and coin output indices, and the key
+/// path of every spend, which leaves room for fewer Orchard and Sapling notes.
+fn ordinary_members(network: NetworkId, widest: bool) -> Vec<Planned> {
     let target = synthetic_nu7_target_height(network).unwrap();
+    let (most_notes, most_sapling) = if widest { (54, 46) } else { (56, 48) };
     let mut planned = Vec::new();
     let mut add = |name: String, shape: Payment| {
-        let built = build_payment(network, target, shape.funded()).unwrap();
-        let memos = if shape.recipient_memo_bytes > 0 {
-            shape.recipients
+        let shape = if widest {
+            shape.widest()
         } else {
-            0
+            shape.funded()
         };
-        planned.push(planned_v6(
-            name,
-            network,
-            built.signer_pczt.clone(),
-            shape.orchard_notes + shape.ironwood_notes + shape.coins,
-            memos,
-        ));
+        let (member, built) = planned_payment(network, name, shape);
+        planned.push(member);
         built
     };
-    for notes in [1usize, 8, 32, 56] {
+    for notes in [1usize, 8, 32, most_notes] {
         for (orchard, ironwood) in [
             (notes, 0),
             (0, notes),
@@ -396,6 +422,7 @@ fn ordinary_members(network: NetworkId) -> Vec<Planned> {
         (60, 4, 0),
         (1, 1, 512),
         (50, 1, 512),
+        (50, 1, 20),
     ] {
         add(
             format!("send to {recipients} + {change} change, memo {memo}"),
@@ -422,7 +449,7 @@ fn ordinary_members(network: NetworkId) -> Vec<Planned> {
             },
         );
     }
-    for notes in [1, 17, 56] {
+    for notes in [1, 17, most_notes] {
         add(
             format!("migrate {notes} Orchard notes"),
             Payment {
@@ -447,8 +474,7 @@ fn ordinary_members(network: NetworkId) -> Vec<Planned> {
         "TEX payment step".into(),
         network,
         child.signer_pczt,
-        1,
-        0,
+        Plan::default(),
     ));
     for destination in [
         Destination::ExternalIronwood,
@@ -457,21 +483,101 @@ fn ordinary_members(network: NetworkId) -> Vec<Planned> {
         Destination::OwnedTransparent,
         Destination::Sapling,
     ] {
-        for spends in [1, 2, 16, 48] {
-            let pczt = build_public_nu7_notes(network, 0..spends, destination)
-                .unwrap()
-                .serialize()
-                .unwrap();
+        for spends in [1, 2, 16, most_sapling] {
+            let mut pczt = build_public_nu7_notes(network, 0..spends, destination).unwrap();
+            if widest {
+                pczt = attach_spend_derivations(network, pczt).unwrap();
+            }
+            let pczt = pczt.serialize().unwrap();
             planned.push(planned_v6(
                 format!("Sapling {spends} notes to {destination:?}"),
                 network,
                 signer_view_bytes(&pczt).unwrap(),
-                spends,
-                0,
+                Plan {
+                    notes: spends,
+                    note_zat: 1_000_000,
+                    own_transparent_outputs: usize::from(
+                        destination == Destination::OwnedTransparent,
+                    ),
+                    key_paths: widest,
+                    ..Plan::default()
+                },
             ));
         }
     }
     planned
+}
+
+/// The shape and view of a version 7 payment, from what its wallet chose and
+/// the fee. The fixture attaches no user address and no spend key path.
+fn planned_v7(payment: &QuantumSafePayment, fee: u64) -> (SpendShape, CompactSignerView) {
+    let (coins, quantum_safe) = (payment.coins.len(), payment.inputs.len());
+    let notes = usize::from(payment.note.is_some());
+    let spent: Vec<u64> = (payment
+        .coins
+        .iter()
+        .map(|c| c.claimed_value.unwrap_or(c.value)))
+    .chain(
+        payment
+            .inputs
+            .iter()
+            .map(|i| i.claimed_value.unwrap_or(COIN_VALUE)),
+    )
+    .chain(payment.note)
+    .collect();
+    let paid: u64 = payment.outputs.iter().filter_map(|o| o.value).sum();
+    let rest = spent.iter().sum::<u64>() - paid - fee;
+    let values = payment.outputs.iter().map(|o| o.value.unwrap_or(rest));
+    let count = |is: fn(&Receiver) -> bool| payment.outputs.iter().filter(|o| is(&o.to)).count();
+    let shielded = count(|to| matches!(to, Receiver::Ironwood | Receiver::IronwoodAddress(_)));
+    let quantum_safe_outputs = count(|to| matches!(to, Receiver::PqTransparent(_)));
+    let transparent_outputs = payment.outputs.len() - shielded - quantum_safe_outputs;
+    let outputs = transparent_outputs + quantum_safe_outputs;
+    // One bundle of two actions, whose other spends and outputs are zero.
+    let ironwood_actions = if notes + shielded > 0 { 2 } else { 0 };
+    let padding = 2 * ironwood_actions - notes - shielded;
+    let shape = SpendShape {
+        ironwood_actions,
+        transparent_inputs: coins,
+        quantum_safe_inputs: quantum_safe,
+        transparent_outputs,
+        quantum_safe_outputs,
+        transparent_actions: (coins + quantum_safe).max(outputs),
+        required_signatures: coins + quantum_safe + notes,
+        review_items: ReviewItemRule::Version7 {
+            valued_ironwood_outputs: shielded,
+        },
+        ..SpendShape::default()
+    };
+    let view = CompactSignerView {
+        version_7_actions: ironwood_actions,
+        signed_spends: notes,
+        spend_key_paths_cleared: true,
+        transparent_inputs: coins,
+        quantum_safe_inputs: quantum_safe,
+        transparent_outputs,
+        quantum_safe_outputs,
+        external_outputs: outputs
+            - payment
+                .outputs
+                .iter()
+                .filter(|o| o.origin.is_some())
+                .count(),
+        amounts: VarintBytes::of(
+            (spent.iter().copied())
+                .chain(values)
+                .chain(std::iter::repeat_n(0, padding)),
+        ),
+        // The funding transactions are small, so an index the wallet did not
+        // claim takes one byte.
+        coin_output_indices: VarintBytes::of(
+            (payment.coins.iter().map(|c| c.claimed_outpoint))
+                .chain(payment.inputs.iter().map(|i| i.claimed_outpoint))
+                .map(|outpoint| outpoint.map_or(1, |(_, index)| index.into())),
+        ),
+        ..CompactSignerView::default()
+    };
+    (shape, view)
 }
 
 /// Version 7 members the Quantum-Safe wallet builds: payments of its coins,
@@ -481,9 +587,6 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
     let wallet = PqWallet::public_on(network, "").unwrap();
     let other = PqWallet::public_on(network, "other").unwrap();
     let mut planned = Vec::new();
-    // P2PKH and Quantum-Safe address lengths, as Vault reviews them.
-    const P2PKH_ADDRESS: usize = 35;
-    const QUANTUM_SAFE_ADDRESS: usize = 128;
     let v7 = |name: String, pczt: Vec<u8>, shape: SpendShape, view: CompactSignerView| Planned {
         name,
         network,
@@ -492,30 +595,23 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
         shape,
         view,
     };
+    let built = |name: String, payment: &QuantumSafePayment| {
+        let unsigned = if payment.note.is_some() {
+            wallet.build_spending_own_note(payment)
+        } else {
+            wallet.build(payment)
+        }
+        .unwrap();
+        let (shape, view) = planned_v7(payment, unsigned.fee);
+        v7(name, unsigned.pczt, shape, view)
+    };
     for coins in [1, 4, 16] {
         let mut payment = wallet.payment().unwrap();
         payment.inputs = vec![wallet.input(0).unwrap(); coins];
         // To a P2PKH address, change to the spent Quantum-Safe key.
-        planned.push(v7(
+        planned.push(built(
             format!("Quantum-Safe payment of {coins} coins"),
-            wallet.build(&payment).unwrap().pczt,
-            SpendShape {
-                quantum_safe_inputs: coins,
-                transparent_outputs: 1,
-                quantum_safe_outputs: 1,
-                transparent_actions: coins.max(2),
-                required_signatures: coins,
-                review_items: ReviewItemRule::Version7 {
-                    valued_ironwood_outputs: 0,
-                },
-                ..SpendShape::default()
-            },
-            CompactSignerView {
-                quantum_safe_inputs: coins,
-                transparent_outputs: 2,
-                user_address_bytes: P2PKH_ADDRESS + QUANTUM_SAFE_ADDRESS,
-                ..CompactSignerView::default()
-            },
+            &payment,
         ));
         for external in [false, true] {
             let mut payment = wallet.move_in(coins as u32).unwrap();
@@ -526,29 +622,13 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
                     origin: None,
                 }];
             }
-            planned.push(v7(
+            planned.push(built(
                 format!("move-in of {coins} coins, external {external}"),
-                wallet.build(&payment).unwrap().pczt,
-                SpendShape {
-                    transparent_inputs: coins,
-                    quantum_safe_outputs: 1,
-                    transparent_actions: coins.max(1),
-                    required_signatures: coins,
-                    review_items: ReviewItemRule::Version7 {
-                        valued_ironwood_outputs: 0,
-                    },
-                    ..SpendShape::default()
-                },
-                CompactSignerView {
-                    transparent_inputs: coins,
-                    transparent_outputs: 1,
-                    user_address_bytes: QUANTUM_SAFE_ADDRESS,
-                    ..CompactSignerView::default()
-                },
+                &payment,
             ));
         }
     }
-    // Coins shielded to the wallet, alone or beside one other output. The wide
+    // Coins shielded to the wallet, alone or beside other outputs. The wide
     // coins take the longest amounts and output indices.
     let shielded = || wallet.shield().unwrap().outputs.remove(0);
     let own_quantum_safe = Output {
@@ -570,7 +650,7 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
     let wide: Vec<_> = (0..16u8)
         .map(|index| {
             let mut coin = coin.clone();
-            coin.claimed_outpoint = Some(([index + 1; 32], (1 << 21) - 1));
+            coin.claimed_outpoint = Some(([index + 1; 32], u32::MAX - 1));
             coin.claimed_value = Some(if index < 3 { 1 << 49 } else { 1 << 44 });
             coin
         })
@@ -585,49 +665,25 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
             vec![own_quantum_safe.clone(), external.clone()],
         ),
         (
-            "16 wide coins to Ironwood, Quantum-Safe change",
-            wide,
-            vec![own_quantum_safe, external],
+            "15 wide coins to Ironwood, Quantum-Safe change",
+            wide[..15].to_vec(),
+            vec![own_quantum_safe.clone(), external],
         ),
         (
             "16 coins to P2PKH, Ironwood change",
+            vec![coin.clone(); 16],
+            vec![p2pkh.clone(), shielded()],
+        ),
+        (
+            "16 coins to P2PKH, Quantum-Safe and Ironwood change",
             vec![coin; 16],
-            vec![p2pkh, shielded()],
+            vec![p2pkh, own_quantum_safe, shielded()],
         ),
     ] {
-        let coins = inputs.len();
-        let of = |quantum_safe: bool| {
-            outputs[..outputs.len() - 1]
-                .iter()
-                .filter(|output| matches!(output.to, Receiver::PqTransparent(_)) == quantum_safe)
-                .count()
-        };
-        let (quantum_safe_outputs, transparent_outputs) = (of(true), of(false));
         let mut payment = wallet.shield().unwrap();
         payment.inputs = inputs;
         payment.outputs = outputs;
-        planned.push(v7(
-            name.into(),
-            wallet.build(&payment).unwrap().pczt,
-            SpendShape {
-                ironwood_actions: 2,
-                quantum_safe_inputs: coins,
-                quantum_safe_outputs,
-                transparent_outputs,
-                transparent_actions: coins,
-                required_signatures: coins,
-                review_items: ReviewItemRule::Version7 {
-                    valued_ironwood_outputs: 1,
-                },
-                ..SpendShape::default()
-            },
-            CompactSignerView {
-                version_7_actions: 2,
-                quantum_safe_inputs: coins,
-                transparent_outputs: quantum_safe_outputs + transparent_outputs,
-                ..CompactSignerView::default()
-            },
-        ));
+        planned.push(built(name.into(), &payment));
     }
     // One Ironwood note to a Quantum-Safe address, change back to Ironwood.
     let mut payment = wallet.payment().unwrap();
@@ -641,26 +697,13 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
         },
         wallet.shield().unwrap().outputs.remove(0),
     ];
-    planned.push(v7(
+    planned.push(built(
         "Ironwood note to a Quantum-Safe address".into(),
-        wallet.build_spending_own_note(&payment).unwrap().pczt,
-        SpendShape {
-            ironwood_actions: 2,
-            quantum_safe_outputs: 1,
-            transparent_actions: 1,
-            required_signatures: 1,
-            review_items: ReviewItemRule::Version7 {
-                valued_ironwood_outputs: 1,
-            },
-            ..SpendShape::default()
-        },
-        CompactSignerView {
-            version_7_actions: 2,
-            transparent_outputs: 1,
-            user_address_bytes: QUANTUM_SAFE_ADDRESS,
-            ..CompactSignerView::default()
-        },
+        &payment,
     ));
+    // P2PKH and TEX address lengths.
+    const P2PKH_ADDRESS: usize = 35;
+    const TEX_ADDRESS: usize = 44;
     let pair = wallet.linked_tex(false).unwrap();
     planned.push(v7(
         "Quantum-Safe TEX funding step".into(),
@@ -698,7 +741,7 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
         CompactSignerView {
             transparent_inputs: 1,
             transparent_outputs: 1,
-            user_address_bytes: P2PKH_ADDRESS + 40,
+            user_address_bytes: TEX_ADDRESS,
             ..CompactSignerView::default()
         },
     ));
@@ -711,8 +754,9 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
 fn every_member_kind_meets_its_producer_shape_and_view_bound() {
     for network in [NetworkId::Testnet, NetworkId::Mainnet] {
         let account = account_on(network);
-        let members = ordinary_members(network)
+        let members = ordinary_members(network, false)
             .into_iter()
+            .chain(ordinary_members(network, true))
             .chain(quantum_safe_members(network));
         for planned in members {
             let Planned {
@@ -751,24 +795,23 @@ fn every_member_kind_meets_its_producer_shape_and_view_bound() {
                 kept <= planned_facts,
                 "{network:?} {name}: {kept} > {planned_facts}"
             );
-            // The request planner refuses no kind Vault accepts, except where
-            // the conservative view bound passes the PCZT limit. No
-            // coin-funded kind has that exception.
-            let bound = view.upper_bound_bytes().unwrap();
-            let coin_funded = shape.review_items != ReviewItemRule::Ordinary
-                && shape.transparent_inputs + shape.quantum_safe_inputs > 0;
-            assert_eq!(
-                CompactSignerView::fit_one_request(&policy, &[(shape, view)]),
-                coin_funded || bound <= policy.max_signer_pczt_bytes,
-                "{network:?} {name}: bound {bound}, PCZT {}",
-                pczt.len()
-            );
-            let actual = pczt.len();
+            // The planner holds every member and refuses none of them.
+            let (actual, bound) = (pczt.len(), view.upper_bound_bytes().unwrap());
             println!(
-                "{network:?} {name}: PCZT {actual}, bound {bound} ({:.2}x)",
-                bound as f64 / actual as f64
+                "{network:?} {name}: PCZT {actual}, bound {bound}, slack {}",
+                bound as i64 - actual as i64
             );
             assert!(actual <= bound, "{network:?} {name}: {actual} > {bound}");
+            // What is left is fixed fields at their widest, and for many
+            // Sapling notes or coins their witness positions and key indices.
+            assert!(bound - actual <= 512, "{network:?} {name}");
+            if shape.quantum_safe_inputs > 0 {
+                assert!(bound - actual <= 48, "{network:?} {name}");
+            }
+            assert!(
+                CompactSignerView::fit_one_request(&policy, &[(shape, view)]),
+                "{network:?} {name}: bound {bound}, PCZT {actual}"
+            );
         }
     }
     // Text and binary memos, and a change output without a user address.
@@ -781,9 +824,10 @@ fn every_member_kind_meets_its_producer_shape_and_view_bound() {
         .unwrap();
         let view = CompactSignerView {
             actions: 5,
-            paying_outputs: 5,
+            recoverable_outputs: 5,
+            signed_spends: 1,
             user_address_bytes: fixture.recipient_addresses.iter().map(String::len).sum(),
-            memos: 3,
+            memo_bytes: 3 * 512,
             ..CompactSignerView::default()
         };
         assert!(fixture.signer_pczt.len() <= view.upper_bound_bytes().unwrap());
@@ -794,7 +838,7 @@ fn every_member_kind_meets_its_producer_shape_and_view_bound() {
 fn producer_view(built: &BuiltPayment, recipients: usize) -> CompactSignerView {
     CompactSignerView {
         actions: built.orchard_actions + built.ironwood_actions,
-        paying_outputs: recipients + CHANGE,
+        recoverable_outputs: recipients + CHANGE,
         user_address_bytes: built.recipient_addresses.iter().map(String::len).sum(),
         ..CompactSignerView::default()
     }
@@ -853,23 +897,150 @@ fn a_producer_sees_the_same_limits_vault_enforces() {
     );
     // Shielding one coin more than Vault signs.
     let coins = vault_protocol::MAX_ACTION_SIGNATURES + 1;
-    let over_signatures = build_payment(
+    let (over_signatures, _) = planned_payment(
         NETWORK,
-        synthetic_nu7_target_height(NETWORK).unwrap(),
+        "shield 65 coins".into(),
         Payment {
             coins,
             change: 1,
             ..Payment::default()
         }
         .funded(),
-    )
-    .unwrap();
-    let parsed = planned_v6(
-        "shield 65 coins".into(),
-        NETWORK,
-        over_signatures.signer_pczt,
-        coins,
-        0,
     );
-    refused(parsed.pczt, parsed.shape, SpendError::ResourceSignatures);
+    refused(
+        over_signatures.pczt,
+        over_signatures.shape,
+        SpendError::ResourceSignatures,
+    );
+}
+
+/// A send of this many Orchard notes to one Ironwood recipient with change.
+fn orchard_send(notes: usize, key_paths: bool) -> Payment {
+    Payment {
+        orchard_notes: notes,
+        recipients: 1,
+        change: 1,
+        spend_derivations: key_paths,
+        ..Payment::default()
+    }
+    .funded()
+}
+
+/// Whether the planner and Vault each take this member as one request.
+fn taken(account: &SigningAccountContext, planned: &Planned) -> (bool, bool) {
+    let policy = SpendPolicy::provisional_exact(NETWORK, planned.branch);
+    let bound = planned.view.upper_bound_bytes().unwrap();
+    assert!(planned.pczt.len() <= bound, "{}", planned.name);
+    println!(
+        "{}: PCZT {}, bound {bound}",
+        planned.name,
+        planned.pczt.len()
+    );
+    let vault = request(account, planned.pczt.clone()).is_ok_and(|request| {
+        account
+            .validate_member(policy, request.children()[0].request(), SpendScope::Single)
+            .is_ok()
+    });
+    let plans = CompactSignerView::fit_one_request(&policy, &[(planned.shape, planned.view)]);
+    (plans, vault)
+}
+
+/// The notes one send can spend, as the planner and Vault both limit them.
+const MOST_ORCHARD_NOTES: usize = 56;
+const MOST_ORCHARD_NOTES_WITH_KEY_PATHS: usize = 54;
+
+#[test]
+fn the_planner_and_vault_stop_at_the_same_note_count() {
+    let account = account();
+    for (key_paths, most) in [
+        (false, MOST_ORCHARD_NOTES),
+        (true, MOST_ORCHARD_NOTES_WITH_KEY_PATHS),
+    ] {
+        for widest in [false, true] {
+            for (notes, fits) in [(most, true), (most + 1, false)] {
+                let shape = orchard_send(notes, key_paths);
+                let shape = if widest {
+                    Payment {
+                        spend_derivations: key_paths,
+                        ..shape.widest()
+                    }
+                } else {
+                    shape
+                };
+                let name = format!("{notes} Orchard notes, {key_paths} paths, {widest} widest");
+                let (planned, _) = planned_payment(NETWORK, name, shape);
+                assert_eq!(taken(&account, &planned), (fits, fits), "{}", planned.name);
+            }
+        }
+    }
+    // Ironwood outputs keep no ciphertext, so the signature and action limits
+    // stop a send of Ironwood notes, not its bytes.
+    let most = signing_limits::MAX_ACTIONS_PER_POOL;
+    for (notes, fits) in [(most, true), (most + 1, false)] {
+        let shape = Payment {
+            ironwood_notes: notes,
+            recipients: 1,
+            change: 1,
+            ..Payment::default()
+        };
+        let name = format!("{notes} Ironwood notes");
+        let (planned, _) = planned_payment(NETWORK, name, shape.widest());
+        assert_eq!(taken(&account, &planned), (fits, fits), "{}", planned.name);
+    }
+}
+
+/// The most Orchard notes that sends of one request spend within each Wallet
+/// transport profile, with and without spend key paths.
+#[test]
+fn the_most_orchard_notes_of_one_request_per_transport_profile() {
+    let account = account();
+    let commitment = account.account_export().account_commitment;
+    let policy = SpendPolicy::provisional_exact(NETWORK, SupportedConsensusBranch::Nu7);
+    let send = |notes, key_paths, first_input| {
+        let shape = Payment {
+            first_input,
+            ..orchard_send(notes, key_paths)
+        };
+        planned_payment(NETWORK, format!("{notes} notes"), shape).0
+    };
+    let encoded = |members: &[&Planned], piece: usize| {
+        let children = members
+            .iter()
+            .enumerate()
+            .map(|(index, member)| {
+                let id = RequestId::new([0xb0 + index as u8; 32]);
+                let pczt = member.pczt.clone();
+                let child = SigningRequest::new(id, NETWORK, commitment, pczt)?;
+                Ok(SigningRoundRequestChild::new(index as u32, child))
+            })
+            .collect::<Result<_, Error>>()
+            .ok()?;
+        let operation = LogicalOperationId::new([0xbf; 32]);
+        let request = SigningRoundRequest::new(operation, NETWORK, commitment, children).ok()?;
+        let bytes = request.encode_sensitive().ok()?.len();
+        frames(&request, piece).map(|_| bytes)
+    };
+    for (key_paths, most, mobile) in [
+        (false, MOST_ORCHARD_NOTES, 9),
+        (true, MOST_ORCHARD_NOTES_WITH_KEY_PATHS, 8),
+    ] {
+        let first = send(most, key_paths, 0);
+        for (profile, piece, second) in [
+            ("Mobile", MOBILE_FRAGMENT_BYTES, mobile),
+            ("Desktop", WIDE_FRAGMENT_BYTES, most),
+        ] {
+            let next = send(second, key_paths, most);
+            let members = [&first, &next];
+            let bytes = encoded(&members, piece).unwrap();
+            let planned = members.map(|member| (member.shape, member.view));
+            assert!(CompactSignerView::fit_one_request(&policy, &planned));
+            println!(
+                "{profile}, key paths {key_paths}: {most} + {second} notes, {bytes} request bytes"
+            );
+            // One more note passes the Mobile profile, or the PCZT limit of
+            // the second send.
+            let over = send(second + 1, key_paths, most);
+            assert_eq!(encoded(&[&first, &over], piece), None);
+        }
+    }
 }
