@@ -182,10 +182,7 @@ pub extern "C" fn vault_lifecycle_event(
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
         }
         if event == LIFECYCLE_EFFECTS_DONE {
-            let permission = healthy_lock()
-                .ok()
-                .is_some_and(|owner| owner.camera_permission.awaits_effect(arg));
-            if permission {
+            if camera_permission::is_effect_ack(arg) {
                 return camera_permission::event(event, now_ms, facts, arg);
             }
             return address_flow::event(event, now_ms, facts, arg);

@@ -79,7 +79,11 @@ class AndroidCameraPermissionBridgeTest {
                     } else LifecycleResult(status = VaultStatusCode.INVALID_HANDLE)
                 }
                 LifecycleEvent.EFFECTS_DONE -> {
-                    if (phase == PermissionPhase.COMPLETE) { phase = 0; outcome = 0 }
+                    val marker = arg and (1L shl 63) != 0L
+                    val claimed = ((arg ushr 60) and 0x7L).toInt()
+                    if (marker && claimed == phase && phase == PermissionPhase.COMPLETE) {
+                        phase = 0; outcome = 0
+                    }
                     LifecycleResult()
                 }
                 LifecycleEvent.USER_LEAVE -> {

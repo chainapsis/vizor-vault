@@ -46,6 +46,36 @@ const REQUEST_CODE_START: u32 = 0x5e00;
 const REQUEST_CODE_END: u32 = 0xffff;
 /// Permission tickets are separate from work and camera ids.
 const TICKET_BASE: u64 = 1 << 32;
+/// The permission ack marker sits above work tickets (below 2^63), with the
+/// acknowledged snapshot phase in bits 60..62.
+const ACK_MARKER: u64 = 1 << 63;
+const ACK_SHIFT: u32 = 60;
+const ACK_PHASE_MASK: u64 = 0x7 << ACK_SHIFT;
+const TICKET_LIMIT: u64 = 1 << ACK_SHIFT;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Platform {
+    Android,
+    Ios,
+}
+
+/// The platform rule lives in Rust: iOS never uses the Android arm handshake.
+fn default_platform() -> Platform {
+    if cfg!(target_os = "ios") {
+        Platform::Ios
+    } else {
+        Platform::Android
+    }
+}
+
+pub(super) fn is_effect_ack(arg: u64) -> bool {
+    arg & ACK_MARKER != 0
+}
+
+#[cfg(test)]
+pub(super) fn ack_arg(ticket: u64, phase: u32) -> u64 {
+    ACK_MARKER | (u64::from(phase & 0x7) << ACK_SHIFT) | ticket
+}
 
 #[repr(C)]
 #[derive(Debug, PartialEq, Eq)]
@@ -68,9 +98,10 @@ fn zero_snapshot() -> VaultPermissionSnapshot {
 struct PermissionRequest {
     ticket: u64,
     request_code: u32,
+    platform: Platform,
     phase: u32,
     outcome: u32,
-    /// Inclusive deadline for the Dart arm handshake and first leave hint.
+    /// Inclusive deadline for the Android arm handshake, leave hint and prompt.
     deadline: u64,
     clear_on_ack: bool,
     saw_inactive: bool,
@@ -79,13 +110,28 @@ struct PermissionRequest {
     user_leave_consumed: bool,
 }
 
-#[derive(Default)]
 pub(super) struct CameraPermission {
     current: Option<PermissionRequest>,
     next_ticket: u64,
     next_request_code: u32,
     effect_pending: bool,
     effect_ticket: u64,
+    effect_phase: u32,
+    platform: Platform,
+}
+
+impl Default for CameraPermission {
+    fn default() -> Self {
+        Self {
+            current: None,
+            next_ticket: 0,
+            next_request_code: 0,
+            effect_pending: false,
+            effect_ticket: 0,
+            effect_phase: 0,
+            platform: default_platform(),
+        }
+    }
 }
 
 impl CameraPermission {
@@ -106,14 +152,13 @@ impl CameraPermission {
     }
 
     pub(super) fn wake(&self, now_ms: u64) -> Option<u64> {
-        self.current
-            .as_ref()
-            .filter(|request| request.phase == VAULT_PERMISSION_PHASE_ARM)
-            .map(|request| request.deadline.saturating_sub(now_ms).max(1))
-    }
-
-    pub(super) fn awaits_effect(&self, ticket: u64) -> bool {
-        self.effect_pending && self.effect_ticket == ticket
+        let request = self.current.as_ref()?;
+        if request.platform != Platform::Android {
+            return None;
+        }
+        let waiting = request.phase == VAULT_PERMISSION_PHASE_ARM
+            || request.phase == VAULT_PERMISSION_PHASE_PROMPT && !request.saw_inactive;
+        waiting.then(|| request.deadline.saturating_sub(now_ms).max(1))
     }
 
     pub(super) fn has_pending_effect(&self) -> bool {
@@ -123,6 +168,11 @@ impl CameraPermission {
     fn require_effect(&mut self, ticket: u64) {
         self.effect_pending = true;
         self.effect_ticket = ticket;
+        self.effect_phase = self
+            .current
+            .as_ref()
+            .filter(|request| request.ticket == ticket)
+            .map_or(0, |request| request.phase);
     }
 
     pub(super) fn snapshot(&self, ticket: u64) -> VaultPermissionSnapshot {
@@ -146,10 +196,9 @@ impl CameraPermission {
 
     fn next_ticket_and_code(&mut self) -> Option<(u64, u32)> {
         let base = self.next_ticket.max(TICKET_BASE);
-        let ticket = base.checked_add(1)?;
-        if ticket == 0 {
-            return None;
-        }
+        let ticket = base
+            .checked_add(1)
+            .filter(|ticket| *ticket < TICKET_LIMIT)?;
         let code = if self.next_request_code == 0 {
             REQUEST_CODE_START
         } else if self.next_request_code > REQUEST_CODE_END {
@@ -168,7 +217,10 @@ impl CameraPermission {
         let Some(request) = self.current.as_mut() else {
             return false;
         };
-        if request.phase == VAULT_PERMISSION_PHASE_REVOKED {
+        if matches!(
+            request.phase,
+            VAULT_PERMISSION_PHASE_COMPLETE | VAULT_PERMISSION_PHASE_REVOKED
+        ) {
             return false;
         }
         let callback_outstanding =
@@ -220,13 +272,24 @@ impl CameraPermission {
         self.complete(ticket, outcome)
     }
 
-    fn expire_arm(&mut self, now_ms: u64) -> bool {
-        let Some(ticket) = self.current.as_ref().and_then(|request| {
-            (request.phase == VAULT_PERMISSION_PHASE_ARM && now_ms >= request.deadline)
-                .then_some(request.ticket)
-        }) else {
+    fn expire_due(&mut self, now_ms: u64) -> bool {
+        let Some(request) = self.current.as_ref() else {
             return false;
         };
+        if request.platform != Platform::Android {
+            return false;
+        }
+        let expired = match request.phase {
+            VAULT_PERMISSION_PHASE_ARM => now_ms >= request.deadline,
+            VAULT_PERMISSION_PHASE_PROMPT => {
+                !request.saw_inactive && request.os_outcome.is_none() && now_ms >= request.deadline
+            }
+            _ => false,
+        };
+        if !expired {
+            return false;
+        }
+        let ticket = request.ticket;
         self.complete(ticket, LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE)
     }
 
@@ -237,6 +300,7 @@ impl CameraPermission {
             AutoLockEvent::Active => {
                 if let Some(request) = self.current.as_mut()
                     && !lock
+                    && request.phase == VAULT_PERMISSION_PHASE_PROMPT
                     && request.saw_inactive
                 {
                     request.returned_to_foreground = true;
@@ -248,16 +312,40 @@ impl CameraPermission {
             AutoLockEvent::Inactive => {
                 if lock {
                     let _ = self.revoke(LIFECYCLE_REPLY_INTERRUPTED);
-                } else if let Some(request) = self.current.as_mut() {
-                    request.saw_inactive = true;
-                    request.returned_to_foreground = false;
+                } else {
+                    let expire = if let Some(request) = self.current.as_mut()
+                        && request.phase == VAULT_PERMISSION_PHASE_PROMPT
+                    {
+                        match request.platform {
+                            Platform::Ios => {
+                                request.saw_inactive = true;
+                                request.returned_to_foreground = false;
+                                false
+                            }
+                            Platform::Android if request.saw_inactive => {
+                                request.returned_to_foreground = false;
+                                false
+                            }
+                            Platform::Android if now_ms < request.deadline => {
+                                request.saw_inactive = true;
+                                request.returned_to_foreground = false;
+                                false
+                            }
+                            Platform::Android => true,
+                        }
+                    } else {
+                        false
+                    };
+                    if expire {
+                        let _ = self.expire_due(now_ms);
+                    }
                 }
             }
             AutoLockEvent::Background | AutoLockEvent::LockNow => {
                 let _ = self.revoke(LIFECYCLE_REPLY_INTERRUPTED);
             }
             AutoLockEvent::Wake => {
-                let _ = self.expire_arm(now_ms);
+                let _ = self.expire_due(now_ms);
             }
             AutoLockEvent::Admission => {}
         }
@@ -284,7 +372,7 @@ impl CameraPermission {
         result
     }
 
-    fn os_result(&mut self, ticket: u64, outcome: u32) -> VaultLifecycleResult {
+    fn os_result(&mut self, now_ms: u64, ticket: u64, outcome: u32) -> VaultLifecycleResult {
         let mut result = VaultLifecycleResult::new(0, 0);
         let Some(request) = self
             .current
@@ -294,15 +382,27 @@ impl CameraPermission {
             result.status = VaultNativeStatus::InvalidHandle;
             return result;
         };
+        if request.platform == Platform::Android
+            && request.phase == VAULT_PERMISSION_PHASE_PROMPT
+            && !request.saw_inactive
+            && now_ms >= request.deadline
+        {
+            self.complete(ticket, LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE);
+            return result;
+        }
         match request.phase {
-            // The first OS callback while paused (or before the alert's
-            // inactive/active pair) waits for the return to foreground.
+            // iOS waits for the first-use foreground return in either order.
+            // Android defers only while the prompt itself paused the Activity.
             VAULT_PERMISSION_PHASE_PROMPT => {
                 if request.os_outcome.is_some() {
                     return result;
                 }
                 request.os_outcome = Some(outcome);
-                if request.returned_to_foreground {
+                let ready = match request.platform {
+                    Platform::Android => !request.saw_inactive || request.returned_to_foreground,
+                    Platform::Ios => request.returned_to_foreground,
+                };
+                if ready {
                     self.complete(ticket, outcome);
                 }
             }
@@ -357,7 +457,8 @@ impl CameraPermission {
         let Some(request) = self.current.as_mut() else {
             return;
         };
-        let expected = request.phase == VAULT_PERMISSION_PHASE_PROMPT
+        let expected = request.platform == Platform::Android
+            && request.phase == VAULT_PERMISSION_PHASE_PROMPT
             && !request.user_leave_consumed
             && !request.saw_inactive
             && now_ms < request.deadline;
@@ -369,11 +470,12 @@ impl CameraPermission {
         }
     }
 
-    fn effects_done(&mut self, ticket: u64) -> VaultLifecycleResult {
+    fn effects_done(&mut self, ticket: u64, phase: u32) -> VaultLifecycleResult {
         let mut result = VaultLifecycleResult::new(0, 0);
-        if self.effect_pending && self.effect_ticket == ticket {
+        if self.effect_pending && self.effect_ticket == ticket && self.effect_phase == phase {
             self.effect_pending = false;
             self.effect_ticket = 0;
+            self.effect_phase = 0;
             if self.current.as_ref().is_some_and(|request| {
                 request.ticket == ticket
                     && request.phase == VAULT_PERMISSION_PHASE_COMPLETE
@@ -381,7 +483,7 @@ impl CameraPermission {
             }) {
                 self.current = None;
             }
-        } else {
+        } else if self.effect_pending && self.effect_ticket != ticket {
             result.status = VaultNativeStatus::InvalidHandle;
         }
         result
@@ -395,28 +497,40 @@ fn request(
     os_status: u64,
 ) -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
-    match decide_start(owner, facts) {
-        VAULT_ADMISSION_STORAGE => {
-            result.reply = LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE;
-        }
-        VAULT_ADMISSION_INACTIVE => result.reply = LIFECYCLE_REPLY_INTERRUPTED,
+    let admission = decide_start(owner, facts);
+    if admission == VAULT_ADMISSION_INACTIVE {
+        result.reply = LIFECYCLE_REPLY_INTERRUPTED;
+        return result;
+    }
+    if os_status == VAULT_CAMERA_OS_AUTHORIZED {
+        result.reply = LIFECYCLE_REPLY_PERMISSION_GRANTED;
+        return result;
+    }
+    match admission {
+        VAULT_ADMISSION_STORAGE => result.reply = LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE,
         VAULT_ADMISSION_BUSY => result.reply = LIFECYCLE_REPLY_BUSY,
         _ => match os_status {
-            VAULT_CAMERA_OS_AUTHORIZED => {
-                result.reply = LIFECYCLE_REPLY_PERMISSION_GRANTED;
-            }
             VAULT_CAMERA_OS_DENIED | VAULT_CAMERA_OS_RESTRICTED => {
                 result.reply = LIFECYCLE_REPLY_PERMISSION_DENIED;
             }
             VAULT_CAMERA_OS_NOT_DETERMINED => {
                 if let Some((ticket, request_code)) = owner.camera_permission.next_ticket_and_code()
                 {
+                    let platform = owner.camera_permission.platform;
+                    let (phase, deadline) = match platform {
+                        Platform::Android => (
+                            VAULT_PERMISSION_PHASE_ARM,
+                            now_ms.saturating_add(PERMISSION_ARM_WINDOW_MS),
+                        ),
+                        Platform::Ios => (VAULT_PERMISSION_PHASE_PROMPT, 0),
+                    };
                     owner.camera_permission.current = Some(PermissionRequest {
                         ticket,
                         request_code,
-                        phase: VAULT_PERMISSION_PHASE_ARM,
+                        platform,
+                        phase,
                         outcome: 0,
-                        deadline: now_ms.saturating_add(PERMISSION_ARM_WINDOW_MS),
+                        deadline,
                         clear_on_ack: false,
                         saw_inactive: false,
                         returned_to_foreground: false,
@@ -428,9 +542,7 @@ fn request(
                     result.reply = LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE;
                 }
             }
-            _ => {
-                result.status = VaultNativeStatus::InvalidInput;
-            }
+            _ => result.status = VaultNativeStatus::InvalidInput,
         },
     }
     result
@@ -461,19 +573,34 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     let mut result = match event {
         LIFECYCLE_PERMISSION_REQUEST => request(&mut owner, now_ms, facts, arg),
         LIFECYCLE_PERMISSION_ARMED => owner.camera_permission.armed(now_ms, arg),
-        LIFECYCLE_PERMISSION_GRANTED => owner
-            .camera_permission
-            .os_result(arg, LIFECYCLE_REPLY_PERMISSION_GRANTED),
-        LIFECYCLE_PERMISSION_DENIED => owner
-            .camera_permission
-            .os_result(arg, LIFECYCLE_REPLY_PERMISSION_DENIED),
+        LIFECYCLE_PERMISSION_GRANTED => {
+            owner
+                .camera_permission
+                .os_result(now_ms, arg, LIFECYCLE_REPLY_PERMISSION_GRANTED)
+        }
+        LIFECYCLE_PERMISSION_DENIED => {
+            owner
+                .camera_permission
+                .os_result(now_ms, arg, LIFECYCLE_REPLY_PERMISSION_DENIED)
+        }
         LIFECYCLE_PERMISSION_FAILED => owner.camera_permission.failed(arg),
         LIFECYCLE_USER_LEAVE => {
             let mut value = VaultLifecycleResult::new(0, 0);
             owner.camera_permission.user_leave(now_ms, &mut value);
             value
         }
-        LIFECYCLE_EFFECTS_DONE => owner.camera_permission.effects_done(arg),
+        LIFECYCLE_EFFECTS_DONE => {
+            let phase = ((arg & ACK_PHASE_MASK) >> ACK_SHIFT) as u32;
+            if phase == 0 {
+                let mut value = VaultLifecycleResult::new(0, 0);
+                value.status = VaultNativeStatus::InvalidInput;
+                value
+            } else {
+                owner
+                    .camera_permission
+                    .effects_done(arg & (TICKET_LIMIT - 1), phase)
+            }
+        }
         _ => {
             let mut value = VaultLifecycleResult::new(0, 0);
             value.status = VaultNativeStatus::InvalidInput;

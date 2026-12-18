@@ -858,13 +858,14 @@ fn temporary_inactivity_resets_only_a_session_nothing_owns() {
         VAULT_CAMERA_OS_NOT_DETERMINED,
     );
     assert_eq!(request.reply, 0);
-    let ticket = vault_permission_snapshot(0).ticket;
+    let snapshot = vault_permission_snapshot(0);
+    let ticket = snapshot.ticket;
     assert_ne!(ticket, 0);
     vault_lifecycle_event(
         LIFECYCLE_EFFECTS_DONE,
         0,
         safe | VAULT_FACT_FOREGROUND,
-        ticket,
+        camera_permission::ack_arg(ticket, snapshot.phase),
     );
     let prompt = safe | VAULT_FACT_ROOT;
     assert_eq!(
@@ -877,9 +878,15 @@ fn temporary_inactivity_resets_only_a_session_nothing_owns() {
         left.effects & !(LIFECYCLE_EFFECT_HOLD | LIFECYCLE_EFFECT_PERMISSION_CHANGED),
         IDLE_LEAVE
     );
-    let ticket = vault_permission_snapshot(0).ticket;
+    let snapshot = vault_permission_snapshot(0);
     assert_eq!(
-        vault_lifecycle_event(LIFECYCLE_EFFECTS_DONE, 1, prompt, ticket).status,
+        vault_lifecycle_event(
+            LIFECYCLE_EFFECTS_DONE,
+            1,
+            prompt,
+            camera_permission::ack_arg(snapshot.ticket, snapshot.phase)
+        )
+        .status,
         VaultNativeStatus::Ok
     );
     // Background admits no root, so its reset waits for the return or a Lock.

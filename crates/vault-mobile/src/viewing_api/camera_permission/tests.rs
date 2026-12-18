@@ -3,21 +3,38 @@ use crate::viewing_api::{auto_lock::AutoLock, owner};
 
 const FRONT: u32 = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
 
-fn clean() {
+fn clean_for(platform: Platform) {
     let mut state = owner().lock().unwrap();
-    state.camera_permission = CameraPermission::default();
+    state.camera_permission = CameraPermission {
+        platform,
+        ..CameraPermission::default()
+    };
     state.auto_lock = AutoLock::default();
     drop(state);
     let result = vault_lifecycle_event(LIFECYCLE_ACTIVE, 0, FRONT, 0);
     assert_eq!(result.status, VaultNativeStatus::Ok);
 }
 
+fn clean() {
+    clean_for(default_platform());
+}
+
 fn at(event: u32, now: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
     vault_lifecycle_event(event, now, facts, arg)
 }
 
+fn ack_phase(ticket: u64, phase: u32, now: u64) -> VaultLifecycleResult {
+    at(LIFECYCLE_EFFECTS_DONE, now, FRONT, ack_arg(ticket, phase))
+}
+
 fn ack(ticket: u64, now: u64) -> VaultLifecycleResult {
-    at(LIFECYCLE_EFFECTS_DONE, now, FRONT, ticket)
+    let snapshot = vault_permission_snapshot(0);
+    let phase = if snapshot.ticket == ticket {
+        snapshot.phase
+    } else {
+        0
+    };
+    ack_phase(ticket, phase, now)
 }
 
 fn begin(now: u64) -> (u64, VaultLifecycleResult) {
@@ -32,7 +49,12 @@ fn begin(now: u64) -> (u64, VaultLifecycleResult) {
     assert_ne!(result.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
     let snapshot = vault_permission_snapshot(0);
     assert_ne!(snapshot.ticket, 0);
-    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_ARM);
+    let expected_phase = if owner().lock().unwrap().camera_permission.platform == Platform::Ios {
+        VAULT_PERMISSION_PHASE_PROMPT
+    } else {
+        VAULT_PERMISSION_PHASE_ARM
+    };
+    assert_eq!(snapshot.phase, expected_phase);
     assert_eq!(snapshot.outcome, 0);
     assert!((REQUEST_CODE_START..=REQUEST_CODE_END).contains(&snapshot.request_code));
     (snapshot.ticket, result)
@@ -54,6 +76,15 @@ fn prompt(now: u64) -> u64 {
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_PROMPT);
     assert_eq!(snapshot.outcome, 0);
     assert_eq!(ack(ticket, now).status, VaultNativeStatus::Ok);
+    ticket
+}
+
+fn ios_prompt(now: u64) -> u64 {
+    let ticket = begin_acked(now);
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.ticket, ticket);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_PROMPT);
+    assert_eq!(snapshot.outcome, 0);
     ticket
 }
 
@@ -109,11 +140,138 @@ fn os_statuses_answer_without_a_prompt_and_respect_preflight() {
 }
 
 #[test]
-fn first_use_waits_for_both_os_answer_and_foreground_return_in_either_order() {
+fn authorized_camera_answers_before_busy_admission_and_keeps_pending_request() {
+    let _guard = crate::global_c_abi_test_guard();
+    clean();
+    let granted = at(
+        LIFECYCLE_PERMISSION_REQUEST,
+        0,
+        FRONT | VAULT_FACT_ROOT,
+        VAULT_CAMERA_OS_AUTHORIZED,
+    );
+    assert_eq!(granted.reply, LIFECYCLE_REPLY_PERMISSION_GRANTED);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+    let inactive = at(
+        LIFECYCLE_PERMISSION_REQUEST,
+        0,
+        VAULT_FACT_DEVICE_SAFE,
+        VAULT_CAMERA_OS_AUTHORIZED,
+    );
+    assert_eq!(inactive.reply, LIFECYCLE_REPLY_INTERRUPTED);
+
+    clean();
+    let ticket = prompt(0);
+    let before = vault_permission_snapshot(0);
+    let granted = at(
+        LIFECYCLE_PERMISSION_REQUEST,
+        1,
+        FRONT | VAULT_FACT_ROOT,
+        VAULT_CAMERA_OS_AUTHORIZED,
+    );
+    assert_eq!(granted.reply, LIFECYCLE_REPLY_PERMISSION_GRANTED);
+    assert_eq!(vault_permission_snapshot(0), before);
+    assert_eq!(before.ticket, ticket);
+}
+
+#[test]
+fn android_prompt_answers_without_pause_and_expires_unpaused_by_deadline() {
+    let _guard = crate::global_c_abi_test_guard();
+    clean();
+    let ticket = prompt(0);
+    let granted = at(LIFECYCLE_PERMISSION_GRANTED, 1, FRONT, ticket);
+    assert_ne!(granted.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
+    assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_GRANTED);
+    assert_eq!(ack(ticket, 1).status, VaultNativeStatus::Ok);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+
+    clean();
+    let ticket = prompt(0);
+    let expired = at(LIFECYCLE_WAKE, PERMISSION_ARM_WINDOW_MS, FRONT, 0);
+    assert_ne!(expired.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
+    assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE);
+    assert_eq!(
+        ack(ticket, PERMISSION_ARM_WINDOW_MS).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+
+    clean();
+    let ticket = prompt(0);
+    let late_pause = at(LIFECYCLE_INACTIVE, PERMISSION_ARM_WINDOW_MS, FRONT, 0);
+    assert_ne!(late_pause.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
+    assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE);
+    assert_eq!(
+        ack(ticket, PERMISSION_ARM_WINDOW_MS).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+
+    clean();
+    let ticket = prompt(0);
+    assert_eq!(
+        at(LIFECYCLE_INACTIVE, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        0
+    );
+    let at_deadline = at(LIFECYCLE_WAKE, PERMISSION_ARM_WINDOW_MS, FRONT, 0);
+    assert_eq!(at_deadline.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(
+        vault_permission_snapshot(0).phase,
+        VAULT_PERMISSION_PHASE_PROMPT
+    );
+    let denied = at(
+        LIFECYCLE_PERMISSION_DENIED,
+        PERMISSION_ARM_WINDOW_MS + 1,
+        FRONT,
+        ticket,
+    );
+    assert_eq!(denied.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(
+        vault_permission_snapshot(0).phase,
+        VAULT_PERMISSION_PHASE_PROMPT
+    );
+    let resumed = at(LIFECYCLE_ACTIVE, PERMISSION_ARM_WINDOW_MS + 2, FRONT, 0);
+    assert_ne!(resumed.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let snapshot = vault_permission_snapshot(0);
+    assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
+    assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_DENIED);
+    assert_eq!(
+        ack(ticket, PERMISSION_ARM_WINDOW_MS + 2).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+
+    clean();
+    let ticket = prompt(0);
+    assert_eq!(
+        at(LIFECYCLE_INACTIVE, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        0
+    );
+    assert_eq!(
+        at(LIFECYCLE_ACTIVE, 2, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        0
+    );
+    let denied = at(LIFECYCLE_PERMISSION_DENIED, 3, FRONT, ticket);
+    assert_ne!(denied.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(
+        vault_permission_snapshot(0).outcome,
+        LIFECYCLE_REPLY_PERMISSION_DENIED
+    );
+    assert_eq!(ack(ticket, 3).status, VaultNativeStatus::Ok);
+    assert_eq!(vault_permission_snapshot(0).ticket, 0);
+}
+
+#[test]
+fn ios_first_use_waits_for_os_answer_and_foreground_return_in_both_orders() {
     let _guard = crate::global_c_abi_test_guard();
     for order in ["callback-first", "pair-first", "callback-during-inactive"] {
-        clean();
-        let ticket = prompt(0);
+        clean_for(Platform::Ios);
+        let ticket = ios_prompt(0);
         if order == "callback-first" {
             let granted = at(LIFECYCLE_PERMISSION_GRANTED, 1, FRONT, ticket);
             assert_eq!(granted.status, VaultNativeStatus::Ok);
@@ -315,11 +473,50 @@ fn background_answers_inactive_keeps_exclusion_until_callback_and_repeats_unacke
 }
 
 #[test]
-fn background_after_os_answer_replaces_it_with_inactive_and_duplicates_cannot_rewrite() {
+fn stale_permission_ack_phase_cannot_clear_a_newer_effect() {
     let _guard = crate::global_c_abi_test_guard();
     clean();
+    let (ticket, _) = begin(0);
+    assert_eq!(
+        ack_phase(ticket, VAULT_PERMISSION_PHASE_PROMPT, 0).status,
+        VaultNativeStatus::Ok
+    );
+    assert_ne!(
+        at(LIFECYCLE_ACTIVE, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        0
+    );
+    assert_eq!(
+        ack_phase(ticket, VAULT_PERMISSION_PHASE_ARM, 1).status,
+        VaultNativeStatus::Ok
+    );
+    let quiet = at(LIFECYCLE_ACTIVE, 2, FRONT, 0);
+    assert_eq!(quiet.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    let armed = at(LIFECYCLE_PERMISSION_ARMED, 2, FRONT, ticket);
+    assert_ne!(armed.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(
+        ack_phase(ticket, VAULT_PERMISSION_PHASE_ARM, 2).status,
+        VaultNativeStatus::Ok
+    );
+    let repeated = at(LIFECYCLE_ACTIVE, 3, FRONT, 0);
+    assert_ne!(repeated.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(
+        vault_permission_snapshot(0).phase,
+        VAULT_PERMISSION_PHASE_PROMPT
+    );
+    assert_eq!(
+        ack_phase(ticket, VAULT_PERMISSION_PHASE_PROMPT, 3).status,
+        VaultNativeStatus::Ok
+    );
+    let settled = at(LIFECYCLE_ACTIVE, 4, FRONT, 0);
+    assert_eq!(settled.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+}
+
+#[test]
+fn background_after_os_answer_replaces_it_with_inactive_and_duplicates_cannot_rewrite() {
+    let _guard = crate::global_c_abi_test_guard();
+    clean_for(Platform::Ios);
     crate::viewing_api::set_auto_lock_delay_seconds(30);
-    let ticket = prompt(0);
+    let ticket = ios_prompt(0);
     assert_eq!(
         at(LIFECYCLE_USER_LOCK, 1, FRONT, 0).reply,
         LIFECYCLE_REPLY_BUSY
@@ -341,9 +538,9 @@ fn background_after_os_answer_replaces_it_with_inactive_and_duplicates_cannot_re
     assert_eq!(late.status, VaultNativeStatus::InvalidHandle);
     assert_eq!(vault_permission_snapshot(0).ticket, 0);
 
-    clean();
+    clean_for(Platform::Ios);
     crate::viewing_api::set_auto_lock_delay_seconds(30);
-    let ticket = prompt(0);
+    let ticket = ios_prompt(0);
     assert_eq!(
         at(LIFECYCLE_PERMISSION_GRANTED, 1, FRONT, ticket).effects
             & LIFECYCLE_EFFECT_PERMISSION_CHANGED,

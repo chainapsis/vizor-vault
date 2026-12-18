@@ -181,8 +181,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var multiWalletCleanupFault = false
   var storageGate: IOSVaultStorageGate { vault.storageGate }
   private(set) lazy var cameraPermission = IOSCameraPermissionBridge(
-    sendEvent: { [weak self] event, arg in self?.lifecycle.send(event, arg) },
-    channel: { [weak self] in self?.channel })
+    sendEvent: { [weak self] event, arg in self?.lifecycle.send(event, arg) })
   private let recoveryAdmission = IOSRecoveryAdmission()
   private var recoveryPresenter: IOSRecoveryOwner?
   private var setupFlow: IOSSetupFlowOwner?

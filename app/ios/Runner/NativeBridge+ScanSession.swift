@@ -277,7 +277,7 @@ extension NativeBridge {
     return cameraAuthorized ? lifecycleGate.ticketIfActive() != nil : admissionFailure(VAULT_ADMIT_START) == nil
   }
 
-  func requestCameraPermission(reply: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
+  func requestCameraPermission(reply: @escaping (UInt32) -> Void) {
     precondition(Thread.isMainThread)
     let osStatus: UInt32
     switch cameraAuthorizationStatus {

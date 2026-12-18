@@ -805,12 +805,15 @@ VaultLifecycleResult vault_lifecycle_event(uint32_t event, uint64_t now_ms,
     uint32_t facts, uint64_t arg);
 
 /* Camera permission. Native reports the OS authorization status on
- * PERMISSION_REQUEST, arms the Dart handshake and launches the OS prompt in the
- * order the snapshot names, then reports the OS result or launch failure with
- * the permission ticket. Rust answers immediate statuses in REPLY_PERMISSION_*
- * (busy and inactive keep BUSY and INTERRUPTED). PERMISSION_CHANGED asks native
- * to read the snapshot, run its arm/prompt/completion step, and acknowledge with
- * EFFECTS_DONE carrying the snapshot ticket; Rust repeats it until acknowledged.
+ * PERMISSION_REQUEST, then runs the OS prompt phase the snapshot names; Android
+ * arms the Dart handshake first, while iOS launches PROMPT directly. Native
+ * reports the OS result or launch failure with the permission ticket. Rust
+ * answers immediate statuses in REPLY_PERMISSION_* (busy and inactive keep BUSY
+ * and INTERRUPTED), and an already authorized camera answers before busy
+ * admission. PERMISSION_CHANGED asks native to read the snapshot, run its
+ * arm/prompt/completion step, and acknowledge with EFFECTS_DONE whose arg sets
+ * bit 63, carries the acknowledged snapshot phase in bits 60..62 and the ticket
+ * below; Rust repeats the effect until that exact phase is acknowledged.
  * Pending permission blocks storage admissions and Lock until its OS callback
  * ends, and answers interrupted prompts with INTERRUPTED. */
 typedef struct VaultPermissionSnapshot {

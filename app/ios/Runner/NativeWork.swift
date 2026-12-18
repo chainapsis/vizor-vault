@@ -1,39 +1,30 @@
-import Flutter
 import Foundation
 import UIKit
 
-/// Relays the Rust camera permission snapshot to the OS prompt and Dart arm
-/// handshake. It owns no storage root or decision.
+/// Relays the Rust camera permission snapshot to the OS prompt.
 final class IOSCameraPermissionBridge {
   private let sendEvent: (UInt32, UInt64) -> VaultLifecycleResult?
-  private let methodChannel: () -> FlutterMethodChannel?
-  private var reply: ((Result<Bool, IOSVaultFailure>) -> Void)?
+  private var reply: ((UInt32) -> Void)?
   private var prompt: ((@escaping (Bool) -> Void) -> Void)?
-  private var appliedTicket: UInt64 = 0
-  private var appliedPhase: UInt32 = 0
-  private var replied = false
 
-  init(sendEvent: @escaping (UInt32, UInt64) -> VaultLifecycleResult?,
-       channel: @escaping () -> FlutterMethodChannel?) {
-    self.sendEvent = sendEvent; self.methodChannel = channel
+  init(sendEvent: @escaping (UInt32, UInt64) -> VaultLifecycleResult?) {
+    self.sendEvent = sendEvent
   }
 
   func request(osStatus: UInt32, prompt: @escaping (@escaping (Bool) -> Void) -> Void,
-               reply: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
+               reply: @escaping (UInt32) -> Void) {
     precondition(Thread.isMainThread)
     if self.reply != nil {
-      // Rust answers a second request while the first is pending; leave the
-      // first caller's reply and prompt untouched.
+      // Rust answers a second request while the first is pending.
       let result = sendEvent(VAULT_LIFECYCLE_PERMISSION_REQUEST, UInt64(osStatus))
       let code: UInt32
       if let result, result.status == 0 {
         code = result.reply != 0 ? result.reply : VAULT_LIFECYCLE_REPLY_BUSY
       } else { code = VAULT_LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE }
-      deliver(code: code, reply: reply)
+      reply(code)
       return
     }
     self.reply = reply; self.prompt = prompt
-    replied = false; appliedTicket = 0; appliedPhase = 0
     guard let result = sendEvent(VAULT_LIFECYCLE_PERMISSION_REQUEST, UInt64(osStatus)) else {
       finish(code: VAULT_LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE); return
     }
@@ -45,73 +36,30 @@ final class IOSCameraPermissionBridge {
     precondition(Thread.isMainThread)
     let snapshot = vault_permission_snapshot(0)
     guard snapshot.ticket != 0 else { return }
-    let fresh = appliedTicket != snapshot.ticket || appliedPhase != snapshot.phase
-    if fresh { appliedTicket = snapshot.ticket; appliedPhase = snapshot.phase }
     switch snapshot.phase {
-    case VAULT_PERMISSION_PHASE_ARM:
-      if fresh {
-        let ticket = snapshot.ticket
-        let completed: (Bool) -> Void = { [weak self] accepted in
-          let deliver: () -> Void = { self?.armCompleted(accepted, ticket: ticket) }
+    case VAULT_PERMISSION_PHASE_PROMPT:
+      let ticket = snapshot.ticket
+      if let prompt {
+        prompt { [weak self] granted in
+          let deliver: () -> Void = {
+            _ = self?.sendEvent(granted ? VAULT_LIFECYCLE_PERMISSION_GRANTED
+                                        : VAULT_LIFECYCLE_PERMISSION_DENIED, ticket)
+          }
           if Thread.isMainThread { deliver() } else { DispatchQueue.main.async(execute: deliver) }
         }
-        if let channel = methodChannel() {
-          channel.invokeMethod("cameraPermissionTicketArmed", arguments: ["version": 1]) { value in
-            var accepted = false
-            if let map = value as? [String: Any], Set(map.keys) == ["version", "accepted"],
-               let version = map["version"] as? Int, version == 1,
-               let flag = map["accepted"] as? Bool { accepted = flag }
-            completed(accepted)
-          }
-        } else { completed(false) }
-      }
-    case VAULT_PERMISSION_PHASE_PROMPT:
-      if fresh {
-        let ticket = snapshot.ticket
-        if let prompt {
-          prompt { [weak self] granted in
-            let deliver: () -> Void = { self?.osCompleted(granted, ticket: ticket) }
-            if Thread.isMainThread { deliver() } else { DispatchQueue.main.async(execute: deliver) }
-          }
-        } else { _ = sendEvent(VAULT_LIFECYCLE_PERMISSION_FAILED, ticket) }
-      }
+      } else { _ = sendEvent(VAULT_LIFECYCLE_PERMISSION_FAILED, ticket) }
     case VAULT_PERMISSION_PHASE_COMPLETE, VAULT_PERMISSION_PHASE_REVOKED:
       if snapshot.outcome != 0 { finish(code: snapshot.outcome) }
     default: break
     }
-    let after = vault_permission_snapshot(0)
-    if after.ticket == snapshot.ticket && after.phase == snapshot.phase
-        && after.outcome == snapshot.outcome {
-      _ = sendEvent(VAULT_LIFECYCLE_EFFECTS_DONE, snapshot.ticket)
-    }
-  }
-
-  private func armCompleted(_ accepted: Bool, ticket: UInt64) {
-    precondition(Thread.isMainThread)
-    _ = sendEvent(accepted ? VAULT_LIFECYCLE_PERMISSION_ARMED
-                           : VAULT_LIFECYCLE_PERMISSION_FAILED, ticket)
-  }
-
-  private func osCompleted(_ granted: Bool, ticket: UInt64) {
-    precondition(Thread.isMainThread)
-    _ = sendEvent(granted ? VAULT_LIFECYCLE_PERMISSION_GRANTED
-                          : VAULT_LIFECYCLE_PERMISSION_DENIED, ticket)
+    let ack = snapshot.ticket | (UInt64(1) << 63) | (UInt64(snapshot.phase & 0x7) << 60)
+    _ = sendEvent(VAULT_LIFECYCLE_EFFECTS_DONE, ack)
   }
 
   private func finish(code: UInt32) {
-    guard !replied, let completion = reply else { return }
-    replied = true; reply = nil; prompt = nil
-    deliver(code: code, reply: completion)
-  }
-
-  private func deliver(code: UInt32, reply completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
-    switch code {
-    case VAULT_LIFECYCLE_REPLY_PERMISSION_GRANTED: completion(.success(true))
-    case VAULT_LIFECYCLE_REPLY_PERMISSION_DENIED: completion(.success(false))
-    case VAULT_LIFECYCLE_REPLY_BUSY: completion(.failure(.busy))
-    case VAULT_LIFECYCLE_REPLY_INTERRUPTED: completion(.failure(.inactive))
-    default: completion(.failure(.unavailable))
-    }
+    guard let completion = reply else { return }
+    reply = nil; prompt = nil
+    completion(code)
   }
 }
 

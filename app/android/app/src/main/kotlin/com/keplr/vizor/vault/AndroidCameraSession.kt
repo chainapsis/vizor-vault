@@ -21,8 +21,6 @@ internal sealed class AndroidCameraSession(
     @Volatile var currentCapture: ScanCaptureRecord? = null
         private set
     private var permissionResult: MethodChannel.Result? = null
-    private var permissionCompleted = false
-    private var permissionAction: Pair<Long, Int>? = null
 
     fun handlePermission(call: MethodCall, result: MethodChannel.Result) {
         if (call.method != "permission") {
@@ -36,8 +34,6 @@ internal sealed class AndroidCameraSession(
         val pending = permissionResult != null
         if (!pending) {
             permissionResult = result
-            permissionCompleted = false
-            permissionAction = null
         }
         val status = if (
             ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) ==
@@ -74,24 +70,16 @@ internal sealed class AndroidCameraSession(
     fun permissionChanged() {
         val snapshot = activity.lifecycleDriver.permissionSnapshot(0)
         if (snapshot.ticket == 0L) return
-        val action = snapshot.ticket to snapshot.phase
         when (snapshot.phase) {
-            PermissionPhase.ARM -> if (permissionAction != action) {
-                permissionAction = action
-                sendPermissionArmed(snapshot.ticket)
-            }
-            PermissionPhase.PROMPT -> if (permissionAction != action) {
-                permissionAction = action
-                launchPermission(snapshot.ticket, snapshot.requestCode)
-            }
+            PermissionPhase.ARM -> sendPermissionArmed(snapshot.ticket)
+            PermissionPhase.PROMPT -> launchPermission(snapshot.ticket, snapshot.requestCode)
             PermissionPhase.COMPLETE, PermissionPhase.REVOKED ->
                 if (snapshot.outcome != 0) completePermissionReply(snapshot.outcome)
         }
-        val after = activity.lifecycleDriver.permissionSnapshot(0)
-        if (after.ticket == snapshot.ticket && after.phase == snapshot.phase &&
-            after.outcome == snapshot.outcome) {
-            activity.lifecycleDriver.permissionEvent(LifecycleEvent.EFFECTS_DONE, snapshot.ticket)
-        }
+        // High-bit marker plus phase in bits 60..62: Rust verifies this ack.
+        val ack = snapshot.ticket or (1L shl 63) or
+            ((snapshot.phase.toLong() and 0x7L) shl 60)
+        activity.lifecycleDriver.permissionEvent(LifecycleEvent.EFFECTS_DONE, ack)
     }
 
     private fun sendPermissionArmed(ticket: Long) {
@@ -131,9 +119,7 @@ internal sealed class AndroidCameraSession(
     }
 
     private fun completePermissionReply(code: Int) {
-        if (permissionCompleted) return
         val result = permissionResult ?: return
-        permissionCompleted = true
         permissionResult = null
         deliverPermissionCode(code, result)
     }
