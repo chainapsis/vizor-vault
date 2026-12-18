@@ -698,6 +698,59 @@ fn typed_native_failure_keeps_refusal_without_work_fault() {
 }
 
 #[test]
+fn camera_fence_and_close_keep_candidate_without_foreground_facts() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let fragments = abi_unified_fragments(80);
+    let (ticket, started) = start(false);
+    assert_eq!(started.status, VaultNativeStatus::Ok);
+    let scanned = fragment(ticket, &fragments[0]);
+    assert_eq!(scanned.effects, LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE);
+    let quiet = event(ticket, LIFECYCLE_UNIFIED_CAMERA_QUIET, VAULT_FACT_DEVICE_SAFE);
+    assert_eq!(quiet.status, VaultNativeStatus::Ok);
+    assert_eq!(quiet.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
+    let state = snapshot(ticket);
+    assert_eq!(state.phase, UNIFIED_PHASE_CANDIDATE);
+    assert_eq!(state.kind, UNIFIED_KIND_REQUEST);
+    finish_close(ticket, false, false);
+
+    let address = own_address();
+    let (ticket, _) = start(false);
+    assert_eq!(
+        fragment(ticket, &address).effects,
+        LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE
+    );
+    let closed = event(ticket, LIFECYCLE_UNIFIED_CAMERA_CLOSED, VAULT_FACT_DEVICE_SAFE);
+    assert_eq!(closed.status, VaultNativeStatus::Ok);
+    assert_eq!(closed.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
+    let state = snapshot(ticket);
+    assert_eq!(state.phase, UNIFIED_PHASE_CANDIDATE);
+    assert_eq!(state.kind, UNIFIED_KIND_ADDRESS);
+    finish_close(ticket, false, false);
+}
+
+#[test]
+fn camera_fence_cleanup_fault_closes_with_one_terminal_failure() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let fragments = abi_unified_fragments(80);
+    let (ticket, _) = start(false);
+    assert_eq!(
+        fragment(ticket, &fragments[0]).effects,
+        LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE
+    );
+    let quiet = event(ticket, LIFECYCLE_UNIFIED_CAMERA_QUIET, FRONT | VAULT_FACT_CLEANUP_FAULT);
+    assert_eq!(quiet.status, VaultNativeStatus::Ok);
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSING);
+    assert_eq!(snapshot(ticket).refusal, VaultNativeStatus::Internal as u32);
+    let notice = crate::vault_flow_notice(ticket);
+    let text = unsafe { std::slice::from_raw_parts(notice.data, notice.len) };
+    assert!(std::str::from_utf8(text).unwrap().contains("\"phase\":\"error\""));
+    unsafe { crate::vault_mobile_free(notice) };
+    finish_close(ticket, false, false);
+}
+
+#[test]
 fn background_retirement_closes_an_open_scan_and_drops_the_neutral_owner() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();

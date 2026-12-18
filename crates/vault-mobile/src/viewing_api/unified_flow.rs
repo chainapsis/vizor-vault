@@ -680,6 +680,15 @@ fn step(
 ) {
     let fault = facts & VAULT_FACT_CLEANUP_FAULT != 0;
     let interrupt = interruption(owner, ticket, facts);
+    // A fenced or closed capture keeps its accepted candidate through transient
+    // inactivity; only a real cleanup fault or lost ticket ends the flow.
+    let camera_refusal = if fault || owner.session_control.cleanup_faulted() {
+        Some(VaultNativeStatus::Internal)
+    } else if !owner.private_work.live(ticket) {
+        Some(VaultNativeStatus::ViewingStale)
+    } else {
+        None
+    };
     let Some(flow_phase) = owner
         .unified_flows
         .exact_ref(ticket)
@@ -694,11 +703,7 @@ fn step(
                 result.status = VaultNativeStatus::Pending;
                 return;
             }
-            match if fault {
-                Some(VaultNativeStatus::Internal)
-            } else {
-                interrupt
-            } {
+            match camera_refusal {
                 Some(refusal) => {
                     result.effects |= close_flow(owner, refusal, false, FLOW_CODE_NONE);
                 }
@@ -717,11 +722,7 @@ fn step(
                 result.status = VaultNativeStatus::Pending;
                 return;
             }
-            match if fault {
-                Some(VaultNativeStatus::Internal)
-            } else {
-                interrupt
-            } {
+            match camera_refusal {
                 Some(refusal) => {
                     result.effects |= close_flow(owner, refusal, false, FLOW_CODE_NONE);
                 }
