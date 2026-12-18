@@ -1766,3 +1766,42 @@ fn expired_durable_add_remembers_committed_changed_for_cancel() {
     assert_eq!(remembered.extra.as_slice(), &[COMMITTED_CHANGED]);
     call(6, [&[]; 8]);
 }
+
+#[test]
+fn commit_publish_failure_after_durable_document_returns_result_byte() {
+    use std::time::Duration;
+    let _serial = crate::global_c_abi_test_guard();
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    let staged = call(
+        12,
+        [
+            &root,
+            &added.doc,
+            &added.counter,
+            &[],
+            b"Publish fence",
+            &clock(),
+            &call(15, [&[]; 8]).extra,
+            &[2],
+        ],
+    );
+    assert_eq!(staged.code, PENDING);
+    gate().unwrap().entry_deadline = Some(Instant::now() - Duration::from_secs(1));
+    let committed = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+    assert_eq!(committed.code, STORAGE);
+    assert_eq!(committed.extra.as_slice(), &[COMMITTED_CHANGED]);
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.document())
+            .unwrap()
+            .map(|value| value.to_vec()),
+        Some(staged.doc)
+    );
+    let remembered = call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+    assert_eq!(remembered.code, OK);
+    assert_eq!(remembered.extra.as_slice(), &[COMMITTED_CHANGED]);
+    call(6, [&[]; 8]);
+}

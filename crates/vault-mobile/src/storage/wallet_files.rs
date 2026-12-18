@@ -642,7 +642,14 @@ impl WalletFiles {
             return Err(storage_error());
         }
         if journal[8] == 0 {
-            self.finish_root(store_id)?;
+            // Finish the journal through the normal readback path; the latch is
+            // temporarily bypassed only for this exact reread recovery and stays
+            // set if finishing fails.
+            self.uncertain = false;
+            if let Err(error) = self.finish_root(store_id) {
+                self.uncertain = true;
+                return Err(error);
+            }
         }
         self.uncertain = false;
         Ok(())

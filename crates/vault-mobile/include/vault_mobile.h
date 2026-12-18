@@ -493,7 +493,7 @@ typedef struct VaultNativeFinishResult {
  * every command's documented fields, all others empty. No field/result may enter
  * Flutter/JSON/logs. Return packet: outcome u32 BE, wait u64 BE, token[32], then
  * counter/document/extra as u32-BE-length fields.
- * Commands: 0 root (optional root fact field 7 byte; refuses existing root),
+ * Commands: 0 root (mandatory root fact field 7 byte; refuses existing root),
  * 1 empty,2 reserve,3 probe,4 durable ACK,5 fresh read,6 lock,7 hint,
  * 8 validate root/document,9 reserved (production rejects it),10 cancel exact authority,
  * 11 selected presentation cache,12 fresh-root presentation write,13 selection binding,
