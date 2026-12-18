@@ -3,7 +3,7 @@ package com.keplr.vizor.vault
 import android.app.Activity
 
 /** An action budget is independent of the retained QR presentation owner. */
-internal const val PROTECTED_ACTION_MILLIS = 120_000L
+internal const val PROTECTED_ACTION_MILLIS = ProtectedActionLimits.MAXIMUM_MILLIS
 internal fun protectedActionDeadline(now: Long, budgetMs: Long = PROTECTED_ACTION_MILLIS): Long? =
     if (now < 0 || budgetMs !in 1..PROTECTED_ACTION_MILLIS || now > Long.MAX_VALUE - budgetMs) null
     else now + budgetMs

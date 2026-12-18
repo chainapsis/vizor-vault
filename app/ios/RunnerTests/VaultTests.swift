@@ -1052,6 +1052,14 @@ final class VaultTests: XCTestCase {
       testSessionSnapshot: syntheticSessionSnapshot())
   }
 
+  /// A bridge with its own production signing coordinator and synthetic custody.
+  static func signingBridgeFixture(admission: IOSRustAdmission, storageGate: IOSVaultStorageGate) -> NativeBridge {
+    let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate)
+    return NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: vault, admission: admission, testPresentationSafe: { true })
+  }
+
   /// Runs the real approval/deadline mapping while keeping custody synthetic.
   static func signingApprovalFixture(status: UInt32) -> (IOSVaultCoordinator, () -> Void) {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
@@ -3946,12 +3954,12 @@ final class VaultTests: XCTestCase {
         if commits == 2 && coverBeforeCommit {
           covered = true; bridge.willResignActive(); release.signal()
         }
-      }, state: { token, deadline, done in nativeHandoff.state(token, deadline, done) },
-      abort: { token, deadline, done in
+      }, state: { token, done in nativeHandoff.state(token, done) },
+      abort: { token, done in
         aborts += 1
         XCTAssertTrue(candidate.map { IOSSharedSpendBytes.sameToken($0, token) } == true)
-        nativeHandoff.abort(token, deadline, done)
-      }, retire: { token, previous, deadline, done in nativeHandoff.retire(token, previous, deadline, done) })
+        nativeHandoff.abort(token, done)
+      }, retire: { token, previous, done in nativeHandoff.retire(token, previous, done) })
     onMain {
       rounds = IOSSigningRoundCoordinator(
         workEffects: workEffects, retireRoot: { _ in },
@@ -8447,9 +8455,9 @@ final class VaultTests: XCTestCase {
         receipt.terminal_cancel = prepared.terminal_cancel
         done(receipt)
       },
-      state: { _, _, _ in XCTFail("Unexpected receipt query") },
-      abort: { _, _, done in XCTFail("Unexpected review rollback"); done(VaultRoundAbortResult()) },
-      retire: { _, _, _, done in done(0) })
+      state: { _, _ in XCTFail("Unexpected receipt query") },
+      abort: { _, done in XCTFail("Unexpected review rollback"); done(VaultRoundAbortResult()) },
+      retire: { _, _, done in done(0) })
     let rounds = IOSSigningRoundCoordinator(
       workEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, retireRoot: { _ in },
       foreground: { true }, acknowledge: { _, _ in XCTFail() }, review: { _, _, _, _ in XCTFail() },

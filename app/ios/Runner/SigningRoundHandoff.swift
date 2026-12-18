@@ -493,6 +493,7 @@ extension IOSSigningRoundCoordinator {
             current.pendingTermination = nil
             if pending.requestedId != current.id {
               pending.completion(.success(["version": 1, "id": pending.requestedId, "status": "absent"]))
+              self.round.settleCleanupWatchIfIdle()
             } else {
               let outcome = self.round.terminateNow(current)
               pending.completion(outcome)
@@ -539,9 +540,8 @@ extension IOSSigningRoundCoordinator {
         guard self.round.operation === current, current.stage === stage, stage.phase == .preparing else {
           if prepared.status == 0, Self.nonzero(prepared.candidate) {
             stage.nativeCallbacks += 1
-            if stage.cleanupDeadline == nil { stage.cleanupDeadline = self.round.now() + IOSProtectedAction.seconds }
             var abortPending = true
-            handoff.abort(prepared.candidate, stage.cleanupDeadline!) { result in
+            handoff.abort(prepared.candidate) { result in
               guard abortPending else { return }; abortPending = false
               // A late candidate still owns cleanup. Do not discard its receipt
               // while a camera/refusal cancellation is waiting for the worker.
@@ -673,10 +673,9 @@ extension IOSSigningRoundCoordinator {
       } else if !queried {
         // A malformed/lost result does not establish whether commit happened.
         // Query the exact candidate once; never resubmit commit.
-        if stage.cleanupDeadline == nil { stage.cleanupDeadline = self.round.now() + IOSProtectedAction.seconds }
         stage.nativeCallbacks += 1
         var statePending = true
-        handoff.state(candidate.candidate, stage.cleanupDeadline!) {
+        handoff.state(candidate.candidate) {
           guard statePending else { return }; statePending = false
           defer { self.round.finishPreparedCallback(stage) }
           resolve($0, queried: true)

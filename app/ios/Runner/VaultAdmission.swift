@@ -5,11 +5,13 @@ import Foundation
 final class IOSRustAdmission {
   struct Ticket: Equatable { fileprivate let generation: UInt64 }
   private let lock = NSLock()
+  /// Guards only the counter, never a native call.
+  private let generationLock = NSLock()
   private var generation: UInt64 = 0
 
   func ticket() -> Ticket {
-    lock.lock()
-    defer { lock.unlock() }
+    generationLock.lock()
+    defer { generationLock.unlock() }
     return Ticket(generation: generation)
   }
 
@@ -18,7 +20,7 @@ final class IOSRustAdmission {
   func dispatch<T>(_ ticket: Ticket, _ body: () -> T) -> T? {
     lock.lock()
     defer { lock.unlock() }
-    guard ticket.generation == generation else { return nil }
+    guard isCurrent(ticket) else { return nil }
     return body()
   }
 
@@ -37,8 +39,18 @@ final class IOSRustAdmission {
   func transitionWithTicket<T>(_ body: (Ticket) -> T) -> T {
     lock.lock()
     defer { lock.unlock() }
+    return body(advance())
+  }
+
+  /// Invalidates queued calls and results without waiting for a native call
+  /// that is already running. Use it when there is no native state to change.
+  func revoke() { _ = advance() }
+
+  private func advance() -> Ticket {
+    generationLock.lock()
+    defer { generationLock.unlock() }
     generation &+= 1
-    return body(Ticket(generation: generation))
+    return Ticket(generation: generation)
   }
 }
 

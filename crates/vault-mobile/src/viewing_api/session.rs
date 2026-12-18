@@ -30,7 +30,7 @@ pub const SESSION_LOCK_FAILURE: u32 = 4;
 pub const SESSION_CLOSE_PENDING: u32 = 8;
 pub const SESSION_SWITCH_PENDING: u32 = 16;
 pub const SESSION_CLEANUP_FAULT: u32 = 32;
-const DRAIN_BUDGET_MS: u64 = 120_000;
+const DRAIN_BUDGET_MS: u64 = crate::SESSION_TIMEOUT.as_millis() as u64;
 const MAX_ADMISSIONS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
