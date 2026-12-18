@@ -460,6 +460,19 @@ class UnifiedScanCoordinatorTest {
         assertEquals(0, f.stops)
     }
 
+    @Test fun secondAdoptIsBusyWithoutClearingFirstCompletion() {
+        val f = Fixture(ready = true); f.start(); assertTrue(f.frame())
+        var first: Result<Map<String, Any?>>? = null
+        var second: Result<Map<String, Any?>>? = null
+        f.adopt { first = it }
+        f.adopt { second = it }
+        assertEquals(VaultFailureCode.BUSY, (checkNotNull(second).exceptionOrNull() as VaultFailure).code)
+        assertNull(first)
+        f.stopped()
+        f.scheduler.drain()
+        assertEquals("scanReady", checkNotNull(first).getOrThrow()["requestState"])
+    }
+
     @Test fun adoptionResourceLimitKeepsTypedRefusalWithoutCleanupFault() {
         val f = Fixture(); f.start(); assertTrue(f.frame())
         f.roundFailure = VaultFailure(VaultFailureCode.RESOURCE_LIMIT)

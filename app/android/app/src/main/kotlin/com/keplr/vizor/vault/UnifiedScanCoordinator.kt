@@ -142,7 +142,7 @@ internal class AndroidUnifiedScanCoordinator(
         scheduler.requireMain()
         var current: Operation? = null
         try {
-            val active = exact(command); current = active; live(active)
+            val active = exact(command); live(active)
             need(active.adoptCompletion == null && !active.adoptRunning, VaultFailureCode.BUSY)
             val state = native.state(active.ticket)
             need(phaseOf(state) == UnifiedPhase.CANDIDATE, VaultFailureCode.BUSY)
@@ -150,6 +150,7 @@ internal class AndroidUnifiedScanCoordinator(
                 FlowKind.ADDRESS -> "address"; FlowKind.REQUEST -> "request"; else -> fail(VaultFailureCode.STORAGE)
             }
             val capture = active.capture ?: fail(VaultFailureCode.STORAGE)
+            current = active
             active.selection = selection; active.adoptCompletion = completion; active.adoptRunning = true
             if (selection == "address") {
                 need(capture.closedAndDrained, VaultFailureCode.STORAGE)
