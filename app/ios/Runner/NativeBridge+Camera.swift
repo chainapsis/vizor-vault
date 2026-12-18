@@ -32,7 +32,7 @@ extension NativeBridge {
       guard cameraAdmissions.isActive(admission), cameraCanStart(handle) else {
         completion(IOSQrCameraResponse.error("camera_inactive")); return
       }
-      let accepted = addressScans.acceptCandidate(handle, text: fragment) { cameraAdmissions.complete(admission) }
+      let accepted = addressScans.acceptCandidate(handle, text: fragment) { self.cameraAdmissions.complete(admission) }
       if !accepted, !cameraAdmissions.isActive(admission) {
         completion(IOSQrCameraResponse.error("camera_inactive")); return
       }

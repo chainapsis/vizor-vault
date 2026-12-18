@@ -746,48 +746,4 @@ extension IOSVaultCoordinator {
       completion(.failure(failure))
     }
   }
-
-  func verifyAddress(handle: VaultNativeToken, candidate: IOSAddressBytes, network: IOSVaultNetwork,
-                     deadline: TimeInterval, completion: @escaping AddressCompletion) {
-    precondition(Thread.isMainThread)
-    if let failure = requests.lifetime.admissionFailure { completion(.failure(failure)); return }
-    guard deadline.isFinite, deadline > requests.now(), deadline - requests.now() <= IOSProtectedAction.seconds else { completion(.failure(.expired)); return }
-    let custody: Custody
-    do { custody = try requests.captureCustody() }
-    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
-    var retained = false
-    defer { if !retained { custody.close(released: !hasCleanupFault) } }
-    guard withUnsafeBytes(of: handle, { $0.contains(where: { $0 != 0 }) }),
-          let input = candidate.withBytes({
-            IOSAddressVerificationInput(handle, $0, expectedNetwork: network.rawValue)
-          }) else { completion(.failure(.native)); return }
-    let accepted = requests.admission.transitionWithTicket { admissionTicket in
-      guard let ticket = requests.lifetime.reserve(deadline: deadline) else { return false }
-      let operation = Operation(ticket: ticket, intent: .read(.addressVerify(input)), custody: custody) { result in
-        switch result {
-        case .failure(let failure): completion(.failure(failure))
-        case .success(.address(let verified)): completion(.success(verified))
-        case .success:
-          self.requests.latchCleanupFault(); completion(.failure(.storage))
-        }
-      }
-      requests.start(operation)
-      requests.worker.async {
-        let result = self.requests.store.verifyAddress(
-          input: input, admission: self.requests.admission, admissionTicket: admissionTicket,
-          isCurrent: { self.requests.lifetime.isCurrent(ticket) && custody.isCurrent })
-        #if DEBUG
-        self.requests.beforeAddressDelivery?()
-        #endif
-        DispatchQueue.main.async {
-          guard self.requests.operation === operation else { (try? result.get())?.closePresentation(Self.storeAccess); return }
-          operation.ready = result
-          self.requests.deliver(operation, result)
-        }
-      }
-      retained = true
-      return true
-    }
-    if !accepted { input.close(); completion(.failure(.inactive)) }
-  }
 }

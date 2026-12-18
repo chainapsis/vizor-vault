@@ -276,11 +276,6 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var enforceViewingForReviews = false
     var spendBuffersWereDirect = true
     val spendBuffers = mutableListOf<ByteBuffer>()
-    var addressVerifications = 0
-    var addressVerdict = 1
-    var addressPacketOverride: ByteArray? = null
-    var afterAddress: (() -> Unit)? = null
-    val addressReferences = mutableListOf<ByteArray>()
     var signResponseOverride: ByteArray? = null
     val signPackets = mutableListOf<ByteArray>()
     var spendResponseOverride: ByteArray? = null
@@ -331,15 +326,6 @@ internal class SyntheticVaultNative : VaultNativeAccess {
         exports++
         return packet(if (exportStatus == 0) byteArrayOf(0xa1.toByte(), 0x01) else byteArrayOf(), exportStatus)
             .also(exportPackets::add)
-    }
-    override fun classifyAddressCandidate(address: ByteArray) = if (address.contentEquals(syntheticReceiveAddress()))
-        addressClassification() else addressClassification(category = 4)
-    override fun verifyAddress(handle: ByteArray, address: ByteArray): ByteArray {
-        addressVerifications++
-        addressReferences.add(handle); addressReferences.add(address)
-        afterAddress?.invoke()
-        val state = when (addressVerdict) { 2 -> 2; 4 -> 3; else -> 1 }
-        return addressPacketOverride?.copyOf() ?: addressVerificationPacket(address, addressVerdict, state)
     }
     override fun cancelHandle(handle: ByteArray): Int {
         cancelledHandles.add(handle.copyOf())
@@ -532,7 +518,6 @@ class VaultStoreTest {
             assertEquals(0, f.native.signatures)
             assertEquals(0, f.native.scans)
             assertEquals(0, f.native.phraseReveals)
-            assertEquals(0, f.native.addressVerifications)
             assertEquals(0, f.keys.deleted)
         }
     }
@@ -555,7 +540,6 @@ class VaultStoreTest {
             assertEquals(0, f.native.signatures)
             assertEquals(0, f.native.signatures)
             assertEquals(0, f.native.scans)
-            assertEquals(0, f.native.addressVerifications)
             // Phrase viewing validates integrity only and remains available.
             f.store.preparePhraseReveal(ByteArray(32) { 7 }).use { read ->
                 read.finish(read.cipher, f.lifetime, f.ticket).fill(0)
@@ -713,7 +697,6 @@ class VaultStoreTest {
             fails(VaultFailureCode.INVALID_INPUT) { read.finish(read.cipher, f.lifetime, f.ticket) }
         }
         assertEquals(2, f.native.signatures)
-        assertEquals(0, f.native.addressVerifications)
         assertEquals(0, f.keys.deleted)
         assertTrue(f.native.secretReferences.all { it.all { byte -> byte == 0.toByte() } })
     }

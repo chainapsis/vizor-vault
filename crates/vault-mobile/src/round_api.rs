@@ -1360,6 +1360,9 @@ fn map_prepare(
         SigningRoundPrepareError::MultipleExternalRecipients => {
             VaultNativeStatus::MultipleExternalRecipients
         }
+        SigningRoundPrepareError::UnsupportedConsensusBranch => {
+            VaultNativeStatus::UnsupportedVersion
+        }
         SigningRoundPrepareError::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
         SigningRoundPrepareError::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,
         SigningRoundPrepareError::ResourceLimit | SigningRoundPrepareError::Arithmetic => {

@@ -198,7 +198,7 @@ fn public_header_matches_all_round_result_fields_and_prototypes() {
         "uint32_t vault_round_conceal_request(VaultNativeToken request_retire);",
         "uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);",
         "VaultNativeLeaseResult vault_unified_scan_begin(void);",
-        "VaultNativeLeaseResult vault_unified_scan_adopt_address( VaultNativeToken neutral, const uint8_t *address, size_t len);",
+        "uint32_t vault_unified_scan_adopt_address(VaultNativeToken neutral, uint64_t ticket, const uint8_t *address, size_t len);",
         "VaultRoundScanResult vault_unified_scan_adopt_round( VaultNativeToken neutral, const uint8_t *fragment, size_t len);",
     ] {
         assert!(
@@ -358,6 +358,11 @@ fn unified_round_pretransfer_rejections_preserve_neutral_and_cancellation_retire
     for rejected in ["not-a-ur", "UR:BYTES/TEST"] {
         let result = adopt_first(neutral.lease.clone(), rejected);
         assert_eq!(result.status, VaultNativeStatus::UnsupportedRequest);
+        assert_eq!(result.scan.bytes, [0; 32]);
+    }
+    for retired in ["ur:vv-sign-request/public", "UR:VV-BATCH-REQUEST/PUBLIC"] {
+        let result = adopt_first(neutral.lease.clone(), retired);
+        assert_eq!(result.status, VaultNativeStatus::RetiredRequest);
         assert_eq!(result.scan.bytes, [0; 32]);
     }
     // SAFETY: Pointer validation rejects these shapes before reading bytes.
@@ -662,6 +667,28 @@ fn c_scan_status_maps_all_five_native_phases_with_committed_progress() {
     assert_eq!(begin.status, VaultNativeStatus::Ok);
     assert_eq!(
         vault_round_terminal_cancel(begin.terminal_cancel),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn an_address_check_never_acquires_spending_authority() {
+    let _guard = crate::global_c_abi_test_guard();
+    let (existing, _) = round_api::intake_tests::abi_begin_and_fragments();
+    assert_eq!(
+        vault_round_cancel_intake(token_from_scan(existing.scan)),
+        VaultNativeStatus::Ok
+    );
+    let address = crate::address_api::address_scan_begin();
+    assert_eq!(address.status, VaultNativeStatus::Ok);
+    let binding = [0; 32];
+    // SAFETY: the binding stays readable for its exact length during the call.
+    let denied =
+        unsafe { vault_round_approve(address.lease.clone(), binding.as_ptr(), 32, NOW_MS) };
+    assert_eq!(denied.status, VaultNativeStatus::InvalidHandle);
+    assert_eq!(denied.lease.bytes, [0; 32]);
+    assert_eq!(
+        crate::vault_native_cancel_handle(address.lease),
         VaultNativeStatus::Ok
     );
 }

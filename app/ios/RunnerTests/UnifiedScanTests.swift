@@ -42,7 +42,7 @@ final class UnifiedScanTests: XCTestCase {
     var cancelStatus: UInt32 = 0
     var adoptedOwner: IOSVaultStorageGate.Owner?
     var roundAdoptedOwner: IOSVaultStorageGate.Owner?
-    var addressNative: ((VaultNativeLeaseResult?) -> Void)?
+    var addressNative: ((UInt32?) -> Void)?
     var roundNative: VaultRoundScanResult?
     var roundSelected: (session: [String: Any], requestState: String)?
     var prepareRoundCalls = 0
@@ -67,11 +67,9 @@ final class UnifiedScanTests: XCTestCase {
       retireRoot: { [unowned self] _ in self.coordinator.interrupt() },
       storageGate: gate,
       beginNative: { self.begin },
-      adoptAddressNative: { _, _, completion in
+      adoptAddressNative: { _, _, _, completion in
         if self.addressNative != nil { self.addressNative = completion }
-        else {
-          completion(VaultNativeLeaseResult(status: 0, lease: self.token(3)))
-        }
+        else { completion(0) }
       },
       adoptRoundNative: { _, _, completion in completion(self.roundNative) },
       prepareRoundHandle: {
@@ -116,7 +114,7 @@ final class UnifiedScanTests: XCTestCase {
         self.releaseCaptureCalls += 1
         return self.releaseCaptureSucceeds && self.captureRecord === record
       },
-      adoptAddress: { _, _, owner, _, _, _, bindCapture in
+      adoptAddress: { _, _, owner, _, bindCapture in
         self.adoptedOwner = owner
         guard bindCapture(String(repeating: "3", count: 64)) else {
           return .failure(.storage)
@@ -259,8 +257,8 @@ final class UnifiedScanTests: XCTestCase {
     rig.coordinator.acknowledgeCancelledHidden(close) { _ in }
   }
 
-  func testRetiredRequestHeadersUseUnsupportedQrForEveryAsciiCaseAndPurpose() throws {
-    for kind in ["vv-sign-request", "vv-batch-request"] {
+  func testRetiredRequestHeadersAskForAWalletUpdateForEveryAsciiCaseAndPurpose() throws {
+    for kind in ["vv-sign-request", "vv-sign-response", "vv-batch-request", "vv-batch-response"] {
       let header = "ur:" + kind
       let variants = Set([header, header.uppercased()] + header.indices.compactMap { index in
         guard header[index].isLetter else { return nil }
@@ -277,7 +275,7 @@ final class UnifiedScanTests: XCTestCase {
           XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: variant + "/PuBlIc"), .inactive)
           XCTAssertEqual(rig.events.last?["phase"] as? String, "error", variant)
           XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
-                         "unsupported_qr", variant)
+                         "retired_request", variant)
           XCTAssertEqual(rig.neutralCancels, 1)
           XCTAssertEqual(rig.prepareRoundCalls, 0)
           XCTAssertEqual(rig.roundAdoptCalls, 0)
@@ -302,26 +300,8 @@ final class UnifiedScanTests: XCTestCase {
     }
   }
 
-  func testTypedSingleAndBatchAreRefusedBeforeSpendAdoption() throws {
-    for family in [VaultUrMessageType.signRequest.rawValue, VaultUrMessageType.batchRequest.rawValue] {
-      let rig = Rig(begin: begin())
-      rig.requestMessageType = family
-      let started = try rig.coordinator.start(id: id, purpose: .any).get()
-      let alias = started["handle"] as! String
-      _ = rig.installCapture(started)
-      XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .inactive)
-      XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
-                     "unsupported_qr")
-      XCTAssertEqual(rig.neutralCancels, 1)
-      XCTAssertEqual(rig.prepareRoundCalls, 0)
-      XCTAssertEqual(rig.roundAdoptCalls, 0)
-      retireNewAdmission(rig, response: started)
-    }
-  }
-
   func testTypedAccountResponsesAndUnknownUrNeverPrepareSigningReview() throws {
-    for family in [VaultUrMessageType.account.rawValue, VaultUrMessageType.signResponse.rawValue,
-                   VaultUrMessageType.roundResponse.rawValue, VaultUrMessageType.batchResponse.rawValue,
+    for family in [VaultUrMessageType.account.rawValue, VaultUrMessageType.roundResponse.rawValue,
                    VaultUrMessageType.unknown.rawValue] {
       let rig = Rig(begin: begin())
       rig.requestMessageType = family
@@ -809,8 +789,7 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testAddressPurposeRejectsEveryRequestFamilyBeforeAdoptionAndAllowsFreshScanAfterAck() throws {
-    for family in [VaultUrMessageType.signRequest.rawValue, VaultUrMessageType.roundRequest.rawValue,
-                   VaultUrMessageType.batchRequest.rawValue] {
+    for family in [VaultUrMessageType.retiredProtocol.rawValue, VaultUrMessageType.roundRequest.rawValue] {
       let rig = Rig(begin: begin())
       rig.requestMessageType = family
       let response = try rig.coordinator.start(id: id, purpose: .address).get()
@@ -828,7 +807,7 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertEqual(rig.events.last?["phase"] as? String, "error")
       XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
         family == VaultUrMessageType.roundRequest.rawValue
-          ? "scan_purpose_request_not_allowed" : "unsupported_qr")
+          ? "scan_purpose_request_not_allowed" : "retired_request")
       XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:late"), .inactive)
       XCTAssertEqual(rig.neutralCancels, 1)
       XCTAssertEqual(rig.events.count, 1)
@@ -1010,7 +989,7 @@ final class UnifiedScanTests: XCTestCase {
     wait(for: [elapsed], timeout: 1)
     XCTAssertFalse(completed)
     XCTAssertEqual(rig.neutralCancels, 0)
-    rig.addressNative?(VaultNativeLeaseResult(status: 0, lease: token(3)))
+    rig.addressNative?(0)
     wait(for: [adopted], timeout: 1)
     XCTAssertEqual(rig.events.last?["phase"] as? String, "candidate")
 
@@ -1116,11 +1095,11 @@ final class UnifiedScanTests: XCTestCase {
           result.search_limit = mask == 2 && !wrong ? 256 : 0
           result.address_len = UInt32(candidate.count)
           withUnsafeMutableBytes(of: &result.original_address) { $0.copyBytes(from: candidate) }
-          try IOSAddressVerificationResult.accept(
-            &result, expected: candidate, expectedNetwork: 2).get().close()
-          result.active_network = 1
-          XCTAssertThrowsError(try IOSAddressVerificationResult.accept(
-            &result, expected: candidate, expectedNetwork: 2).get())
+          try IOSAddressVerificationResult.accept(&result).get().close()
+          for length in [UInt32(0), 513] {
+            result.address_len = length
+            XCTAssertThrowsError(try IOSAddressVerificationResult.accept(&result).get())
+          }
         }
       }
     }
@@ -1138,18 +1117,16 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testAddressVerificationDistinguishesInternalAndRecoverableFailures() {
-    Array("candidate".utf8).withUnsafeBufferPointer { candidate in
-      let cases: [(UInt32, IOSVaultFailure)] = [
-        (1, .native), (4, .busy), (5, .expired), (7, .unavailable),
-        (9, .storage), (14, .unavailable), (15, .unavailable),
-      ]
-      for (status, failure) in cases {
-        var result = VaultAddressVerificationResult()
-        result.status = status
-        switch IOSAddressVerificationResult.accept(&result, expected: candidate, expectedNetwork: 2) {
-        case .success: XCTFail("Unexpected verification success for status \(status)")
-        case .failure(let observed): XCTAssertEqual(observed, failure)
-        }
+    let cases: [(UInt32, IOSVaultFailure)] = [
+      (1, .native), (4, .busy), (5, .expired), (7, .unavailable),
+      (9, .storage), (14, .unavailable), (15, .unavailable),
+    ]
+    for (status, failure) in cases {
+      var result = VaultAddressVerificationResult()
+      result.status = status
+      switch IOSAddressVerificationResult.accept(&result) {
+      case .success: XCTFail("Unexpected verification success for status \(status)")
+      case .failure(let observed): XCTAssertEqual(observed, failure)
       }
     }
   }

@@ -236,10 +236,8 @@ extension IOSUnifiedScanCoordinator {
     let boundedAscii = !bytes.isEmpty && bytes.count <= IOSQrFrameValidator.maximumFragmentBytes &&
       bytes.allSatisfy { $0 < 128 }
     let messageType = boundedAscii ? scan.classifyRequestType(bytes) : VaultUrMessageType.unknown.rawValue
-    let header = boundedAscii ? fragment.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first?.lowercased() : nil
-    if boundedAscii && (header == "ur:vv-sign-request" || header == "ur:vv-batch-request" ||
-      messageType == VaultUrMessageType.signRequest.rawValue || messageType == VaultUrMessageType.batchRequest.rawValue) {
-      scan.retireNeutral(current, failure: .unsupportedRequest, terminalCode: "unsupported_qr")
+    if messageType == VaultUrMessageType.retiredProtocol.rawValue {
+      scan.retireNeutral(current, failure: .retiredRequest)
       return .inactive
     }
     if messageType == VaultUrMessageType.unsupportedProtocol.rawValue {
@@ -421,14 +419,13 @@ extension IOSUnifiedScanCoordinator {
     }
     switch selection {
     case .address:
-      scan.adoptAddressNative(current.handle, frame) { result in
+      scan.adoptAddressNative(current.handle, current.storageOwner.privateWork?.ticket ?? 0, frame) { status in
         guard self.scan.operation === current, current.phase == .transferring,
-              let result, let stop = current.stop else {
+              let status, let stop = current.stop else {
           fail(self.scan.operation === current ? .storage : .cancelled); return
         }
         switch self.scan.adoptAddress(
-          current.id, result, current.storageOwner, frame, stop,
-          current.network, { self.bindAddressCapture($0, on: current) }) {
+          current.id, status, current.storageOwner, stop, { self.bindAddressCapture($0, on: current) }) {
         case .failure(let failure): fail(failure)
         case .success(let session):
           guard let selected = IOSUnifiedScanCommand.identity(session["handle"]) else {

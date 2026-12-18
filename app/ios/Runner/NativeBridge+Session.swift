@@ -280,6 +280,7 @@ extension NativeBridge {
   func applyLifecycleEffect(_: SessionCall, _ effect: UInt32) {
     precondition(Thread.isMainThread)
     switch effect {
+    case VAULT_LIFECYCLE_EFFECT_CAMERA_REGISTER...VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED: addressScans.effect(effect); return
     case VAULT_LIFECYCLE_EFFECT_RETIRE:
       revokeQrKeepAwake()
       scanPreviewPresentation.clearAll()
@@ -290,7 +291,6 @@ extension NativeBridge {
       _ = qrRevoked
       #endif
       session.privateWorkEffects.applyRetirements()
-      addressScans.applyRetirements()
     case VAULT_LIFECYCLE_EFFECT_END_OWNERS:
       session.credentialOperations.revoke(reason: "detached")
       retireWalletCredentialWork(session.call)

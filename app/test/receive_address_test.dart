@@ -17,10 +17,6 @@ import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
     show AddressBlock;
-import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultChunkedValue;
-import 'package:vizor_vault/features/signing/review/review_presentation.dart'
-    show reviewAddressGroups;
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -291,11 +287,7 @@ void main() {
           await tester.pumpAndSettle();
           expectAddressLayout(
             tester,
-            find.descendant(
-              of: revealed,
-              matching: find.byType(VaultChunkedValue),
-            ),
-            groups: reviewAddressGroups(oldDisplay.receiveAddress!),
+            find.descendant(of: revealed, matching: find.byType(AddressBlock)),
           );
         } finally {
           semantics.dispose();

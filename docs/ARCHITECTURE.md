@@ -329,7 +329,7 @@ authority. The secret channel continues to reject every error envelope.
 | Shared admission/storage | `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty`, `vault_wallet_full` |
 | Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_screenshot_taken`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
 | Biometric policy | All exact entries of `biometricPolicyChangeCodes` in `biometric_policy_change.dart` |
-| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled` |
+| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_retired_request`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `unsupported_request`, `unsupported_version`, `retired_request`, `one_time_address_verification_disabled` |
 
 `finishSharedSpend` also retains its exact pre-admission sharedSpend error map
 in a success envelope; its existing closed purpose error decoder runs before
@@ -827,7 +827,7 @@ intake admits `vv-round-request` on
 [both networks](SECURITY.md#experimental-post-quantum-transparent-signing).
 Ordinary TEX and [linked Bonsai payments](SECURITY.md#linked-bonsai-payment-to-tex)
 use the same two-member round, transparent edge check and approval.
-Account export uses `vv-account`. Plain address verification has its own native
+Account export uses `vv-account`. Plain address verification has its own camera
 purpose and preserves complete receiver coverage.
 
 `revealReceiveAddress` returns both receive addresses in one display. Follow the
@@ -928,6 +928,19 @@ A finished network switch asks the same entry before it replies. Rust answers
 once no Lock or hidden close is still draining, so the caller's next request is
 not refused as busy. It does not wait for a Lock's own answer, which may be
 waiting for the switch's cleanup.
+
+A receive-address check uses the same entry, from its scan to the hidden
+acknowledgement.
+[`address_flow`](../crates/vault-mobile/src/viewing_api/address_flow.rs) keeps
+its one phase, its accepted candidate, its 120-second verification deadline and
+what its close still waits for. The work ticket names the check; an address from
+a unified scan takes that scan's ticket. Native registers and closes the camera,
+runs the verify worker, covers and revokes the screen, and reports each as done.
+A lifecycle event that retires the ticket closes the check in the same step and
+erases the candidate before native runs an effect. The check closes fully only
+after the worker returned, the close effects ran and Flutter acknowledged the
+hidden screen, whichever comes last. Native then releases the storage root, and
+only native ends the ticket. An event with a stale ticket changes nothing.
 
 One Rust decision admits protected work on both platforms. Native names what it
 is about to do (start, read, close, resume, camera or owned) and reports only

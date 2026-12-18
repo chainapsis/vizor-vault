@@ -6,6 +6,8 @@ use vault_core::address_check::{
     MAX_SCANNED_ADDRESS_BYTES, recognize_address, verify_address_with_prepared_pq,
 };
 
+pub(super) const MAX_CANDIDATE_BYTES: usize = MAX_SCANNED_ADDRESS_BYTES;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AddressStage {
     Scanning,
@@ -17,6 +19,8 @@ pub(super) struct AddressSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) stage: AddressStage,
     unified_selection: Option<unified_scan_api::UnifiedSelection>,
+    /// The accepted address, erased with this session or by the one check.
+    candidate: Option<Zeroizing<Vec<u8>>>,
 }
 
 impl Drop for AddressSession {
@@ -160,11 +164,11 @@ impl VaultAddressVerificationResult {
 }
 
 #[cfg(any(target_os = "android", test))]
-pub(super) fn deliver_address_result<T>(
+pub(super) fn deliver_address_result<T, H>(
     result: VaultAddressVerificationResult,
-    handle: VaultNativeToken,
+    handle: H,
     deliver: impl FnOnce(VaultNativeStatus, &[u8]) -> Result<T, VaultNativeStatus>,
-    cancel: impl FnOnce(VaultNativeToken) -> VaultNativeStatus,
+    cancel: impl FnOnce(H) -> VaultNativeStatus,
 ) -> Result<T, VaultNativeStatus> {
     let mut packet = Zeroizing::new([0u8; 556]);
     for (index, value) in [
@@ -204,7 +208,10 @@ pub(super) fn deliver_address_result<T>(
 }
 
 impl SessionOwner {
-    fn address_begin(&mut self, now: Instant) -> Result<VaultNativeToken, VaultNativeStatus> {
+    pub(super) fn address_begin(
+        &mut self,
+        now: Instant,
+    ) -> Result<VaultNativeToken, VaultNativeStatus> {
         self.clear_expired(now);
         if !self.is_idle() || vault_api::has_draft(now) {
             return Err(VaultNativeStatus::Pending);
@@ -214,8 +221,39 @@ impl SessionOwner {
             handle: handle.bytes,
             stage: AddressStage::Scanning,
             unified_selection: None,
+            candidate: None,
         });
         Ok(handle)
+    }
+
+    fn exact_address(
+        &mut self,
+        handle: &VaultNativeToken,
+    ) -> Result<&mut AddressSession, VaultNativeStatus> {
+        match &mut self.state {
+            SessionState::Address(current) if current.handle == handle.bytes => Ok(current),
+            _ => Err(VaultNativeStatus::InvalidHandle),
+        }
+    }
+
+    /// Keeps the accepted address with the exact scanning session.
+    pub(super) fn address_candidate(
+        &mut self,
+        handle: &VaultNativeToken,
+        candidate: Zeroizing<Vec<u8>>,
+    ) -> Result<(), VaultNativeStatus> {
+        self.exact_address(handle)?.candidate = Some(candidate);
+        Ok(())
+    }
+
+    pub(super) fn address_take_candidate(
+        &mut self,
+        handle: &VaultNativeToken,
+    ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+        self.exact_address(handle)?
+            .candidate
+            .take()
+            .ok_or(VaultNativeStatus::InvalidHandle)
     }
 
     fn address_claim(
@@ -323,6 +361,7 @@ pub(super) fn adopt_unified_locked(
     session: &mut SessionOwner,
     neutral: VaultNativeToken,
     handle: VaultNativeToken,
+    candidate: Zeroizing<Vec<u8>>,
 ) -> Result<VaultNativeToken, VaultNativeStatus> {
     unified_scan_api::validate_transfer_locked(viewing, session, &neutral)?;
     let unified = unified_scan_api::take_transfer_locked(session, neutral);
@@ -330,6 +369,7 @@ pub(super) fn adopt_unified_locked(
         handle: handle.bytes,
         stage: AddressStage::Scanning,
         unified_selection: Some(unified.selection),
+        candidate: Some(candidate),
     });
     Ok(handle)
 }
@@ -361,14 +401,12 @@ fn compute(
     .map_err(map_check_error)
 }
 
-/// Reserves the shared owner before camera capture, without retrieving a key.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_address_scan_begin() -> VaultNativeLeaseResult {
-    let _network_entry = crate::network_api::entry();
-    let result =
-        catch_unwind(|| native_api::with_owner(|owner| owner.address_begin(Instant::now()))?)
-            .unwrap_or(Err(VaultNativeStatus::Internal));
-    match result {
+/// A bare session without a flow, for tests of the shared owner.
+#[cfg(test)]
+pub(super) fn address_scan_begin() -> VaultNativeLeaseResult {
+    match native_api::with_owner(|owner| owner.address_begin(Instant::now()))
+        .and_then(|begun| begun)
+    {
         Ok(lease) => VaultNativeLeaseResult::success(lease),
         Err(status) => VaultNativeLeaseResult::failure(status),
     }
@@ -404,46 +442,31 @@ pub unsafe extern "C" fn vault_address_classify_candidate(
 
 /// Uses the process viewing identity for the frozen camera candidate.
 /// Verification runs outside the owner mutex; cancellation suppresses late output.
-/// # Safety
-/// `address` must remain readable and unchanged for `address_len` bytes during
-/// the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_custody_verify_address(
-    handle: VaultNativeToken,
-    address: *const u8,
-    address_len: usize,
-) -> VaultAddressVerificationResult {
+pub(super) fn verify(handle: &VaultNativeToken, address: &[u8]) -> VaultAddressVerificationResult {
     let _network_entry = crate::network_api::entry();
     let mut admitted = false;
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if address_len > MAX_SCANNED_ADDRESS_BYTES {
-            return Err(VaultNativeStatus::ResourceLimit);
-        }
-        if address.is_null() || address_len == 0 {
-            return Err(VaultNativeStatus::InvalidInput);
-        }
-        // SAFETY: The native caller owns both immutable borrowed input regions.
-        let address = candidate(unsafe { std::slice::from_raw_parts(address, address_len) })?;
+        let address = candidate(address)?;
         let _retirement = viewing_api::RetirementOnDrop;
         let unified_selection = native_api::with_owner(|owner| {
-            owner.address_claim(&handle, Instant::now())?;
-            owner.address_unified_selection(&handle)
+            owner.address_claim(handle, Instant::now())?;
+            owner.address_unified_selection(handle)
         })??;
         admitted = true;
         if let Some(selection) = unified_selection {
             let result = compute(&selection.identity, address, |_| {
-                unified_scan_api::address_compute_is_current(&selection, &handle)
+                unified_scan_api::address_compute_is_current(&selection, handle)
             });
             unified_scan_api::with_address_publication_fence(&selection, |owner, current| {
-                owner.address_publish(&handle, result, current, Instant::now())
+                owner.address_publish(handle, result, current, Instant::now())
             })?
         } else {
             let viewing = viewing_api::snapshot()?;
             let result = compute(&viewing.identity, address, |_| {
-                viewing_api::address_compute_is_current(&viewing, &handle)
+                viewing_api::address_compute_is_current(&viewing, handle)
             });
             viewing_api::with_address_publication_fence(viewing.generation, |owner, current| {
-                owner.address_publish(&handle, result, current, Instant::now())
+                owner.address_publish(handle, result, current, Instant::now())
             })?
         }
     }))
@@ -452,7 +475,7 @@ pub unsafe extern "C" fn vault_custody_verify_address(
         Ok(result) => result,
         Err(status) => {
             if admitted {
-                let _ = vault_native_cancel_handle(handle);
+                let _ = vault_native_cancel_handle(handle.clone());
             }
             VaultAddressVerificationResult::failure(status)
         }

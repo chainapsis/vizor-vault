@@ -241,7 +241,7 @@ void main() {
   String headline(WidgetTester tester) =>
       tester.widget<AmountHero>(find.byType(AmountHero)).amount;
   Finder fullAddress(String address) => find.byWidgetPredicate(
-    (widget) => widget is VaultChunkedValue && widget.value == address,
+    (widget) => widget is AddressBlock && widget.address == address,
   );
 
   for (final scale in [1.0, 2.0]) {

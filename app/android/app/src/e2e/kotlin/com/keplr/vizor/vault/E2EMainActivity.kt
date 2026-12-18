@@ -1543,9 +1543,6 @@ class E2EMainActivity : MainActivity() {
             override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
             override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
             override fun networkPrepare(token: ByteArray, payload: ByteArray) = NativeBridge.networkSwitchPrepare(token, payload)
-            override fun classifyAddressCandidate(address: ByteArray) = NativeBridge.classifyAddressCandidate(address)
-            override fun verifyAddress(handle: ByteArray, address: ByteArray) =
-                NativeBridge.verifyVaultAddress(handle, address)
             override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
             override fun roundFinish(
                 lease: ByteArray,

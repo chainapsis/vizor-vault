@@ -48,7 +48,7 @@ class UnifiedScanContractTest {
             .exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, failure.code)
         assertTrue(packet.all { it == 0.toByte() })
-        for (status in listOf(-1, 12, 17, 18, 24, 25, 32, 33, 35)) {
+        for (status in listOf(-1, 12, 17, 18, 24, 25, 32, 33, 36)) {
             val leasePacket = ByteBuffer.allocate(36).putInt(status).array()
             assertEquals(VaultFailureCode.STORAGE, (runCatching {
                 consumeUnifiedLease(leasePacket)

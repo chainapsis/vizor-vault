@@ -192,9 +192,9 @@ class UnifiedScanCoordinatorTest {
             override fun selectedNetwork() = 2
             override fun classifyAddress(address: ByteArray) = if (classifications.isNotEmpty()) classifications.removeAt(0)
                 else addressClassification(category = if (validAddress) 1 else 4)
-            override fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray? {
+            override fun adoptAddress(neutral: ByteArray, id: String, address: ByteArray): Int {
                 adopted++; input = address; observedInput = address.copyOf(); afterNativeAdopt?.invoke()
-                return if (nullAdoption) null else lease(0x44)
+                return if (nullAdoption) VaultStatusCode.INTERNAL else 0
             }
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray? {
                 adopted++; input = fragment; observedInput = fragment.copyOf(); afterNativeAdopt?.invoke()
@@ -216,8 +216,7 @@ class UnifiedScanCoordinatorTest {
             }.onFailure { rejectedSelected++ }
             override fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord,
                 activate: Boolean) = request(id, first.unique, first.expected, true, capture, activate)
-            override fun address(id: String, lease: NativeLease, address: ByteArray,
-                stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = runCatching {
+            override fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>> = runCatching {
                 stop.claim(selectedAlias); targetOwned = true
                 addressAdoptionFailure?.let { throw VaultFailure(it) }
                 mapOf("version" to 1, "id" to id, "handle" to selectedAlias)
@@ -461,21 +460,16 @@ class UnifiedScanCoordinatorTest {
         assertTrue(record.acknowledgeHidden(f.id, f.selectedAlias, "address"))
         assertTrue(f.root.isCurrent); assertEquals(0, f.rootReleases)
     }
-    @Test fun retiredRequestHeadersUseUnsupportedQrForEveryAsciiCaseAndPurpose() {
-        for ((kind, type) in listOf("vv-sign-request" to VaultUrMessageType.SIGN_REQUEST,
-                                   "vv-batch-request" to VaultUrMessageType.BATCH_REQUEST)) {
+    @Test fun retiredRequestHeadersAskForAWalletUpdateForEveryPurpose() {
+        for (kind in listOf("vv-sign-request", "vv-sign-response", "vv-batch-request", "vv-batch-response")) {
             val header = "ur:$kind"
-            val variants = (listOf(header, header.uppercase(java.util.Locale.ROOT)) +
-                header.indices.filter { header[it].isLetter() }.map { index ->
-                    header.replaceRange(index, index + 1, header[index].uppercaseChar().toString())
-                }).distinct()
-            for (purpose in UnifiedScanPurpose.entries) for (variant in variants) {
+            for (purpose in UnifiedScanPurpose.entries) for (variant in listOf(header, header.uppercase(java.util.Locale.ROOT))) {
                 val f = Fixture()
-                f.urMessageType = if (variant == header) type.nativeValue else 0
+                f.urMessageType = VaultUrMessageType.RETIRED_PROTOCOL.nativeValue
                 f.start(purpose)
                 assertTrue(f.frame("$variant/PuBlIc"))
                 assertEquals("error", f.events.single()["phase"])
-                assertEquals("unsupported_qr", (f.events.single()["result"] as Map<*, *>)["code"])
+                assertEquals("retired_request", (f.events.single()["result"] as Map<*, *>)["code"])
                 assertEquals(0, f.adopted)
                 assertEquals(0, f.requestTargetEntries)
                 assertNull(f.observedInput)
@@ -502,19 +496,15 @@ class UnifiedScanCoordinatorTest {
         listOf(
             0,
             VaultUrMessageType.ACCOUNT.nativeValue,
-            VaultUrMessageType.SIGN_REQUEST.nativeValue,
-            VaultUrMessageType.SIGN_RESPONSE.nativeValue,
             VaultUrMessageType.ROUND_RESPONSE.nativeValue,
-            VaultUrMessageType.BATCH_REQUEST.nativeValue,
-            VaultUrMessageType.BATCH_RESPONSE.nativeValue,
+            VaultUrMessageType.RETIRED_PROTOCOL.nativeValue,
         ).forEach { type ->
             val f = Fixture(); f.urMessageType = type; f.start()
             assertTrue(f.frame())
             assertEquals("error", f.events.single()["phase"])
             @Suppress("UNCHECKED_CAST")
             assertEquals(
-                if (type == VaultUrMessageType.SIGN_REQUEST.nativeValue || type == VaultUrMessageType.BATCH_REQUEST.nativeValue)
-                    "unsupported_qr" else "unsupported_request",
+                if (type == VaultUrMessageType.RETIRED_PROTOCOL.nativeValue) "retired_request" else "unsupported_request",
                 (f.events.single()["result"] as Map<String, Any?>)["code"],
             )
             assertEquals(0, f.adopted)
@@ -551,7 +541,7 @@ class UnifiedScanCoordinatorTest {
         assertFalse(f.coordinator.hasOwner)
     }
     @Test fun addressPurposeRejectsAllSigningFamiliesBeforeAdoptionAndWaitsForExactClosure() {
-        for (type in listOf(VaultUrMessageType.SIGN_REQUEST, VaultUrMessageType.BATCH_REQUEST, VaultUrMessageType.ROUND_REQUEST)) {
+        for (type in listOf(VaultUrMessageType.RETIRED_PROTOCOL, VaultUrMessageType.ROUND_REQUEST)) {
             val f = Fixture(); f.urMessageType = type.nativeValue
             val session = f.start(UnifiedScanPurpose.ADDRESS)
             assertEquals(1, session["version"])
@@ -562,7 +552,7 @@ class UnifiedScanCoordinatorTest {
             assertTrue(bytes.all { it == 0.toByte() })
             assertEquals("error", f.events.single()["phase"])
             assertEquals(
-                if (type == VaultUrMessageType.ROUND_REQUEST) "scan_purpose_request_not_allowed" else "unsupported_qr",
+                if (type == VaultUrMessageType.ROUND_REQUEST) "scan_purpose_request_not_allowed" else "retired_request",
                 (f.events.single()["result"] as Map<*, *>)["code"],
             )
             assertEquals(0, f.adopted); assertEquals(0, f.requestTargetEntries)

@@ -208,7 +208,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 requestKeepAwake.revokeAll()
                 qrPresentation.revokeAll()
                 privateWorkEffects.applyRetirements()
-                activity.addressScans.applyRetirements()
             }
             LifecycleEffect.END_OWNERS -> {
                 walletFlow?.close()
@@ -229,6 +228,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             LifecycleEffect.EXPIRE_APPROVAL -> activity.nativeVault.endApproval(VaultFailureCode.EXPIRED)
             LifecycleEffect.CANCEL_APPROVAL -> activity.nativeVault.endApproval(VaultFailureCode.CANCELLED)
             LifecycleEffect.CLEANUP_DELAYED -> activity.sharedSpends.reportDelayedCleanup()
+            else -> activity.addressScans.effect(effect)
         }
     }
 

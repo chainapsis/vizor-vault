@@ -640,13 +640,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func spokenAddress(_ raw: String) -> String {
-    // Match ScreenCopy.fullAddress without treating the network prefix separately.
-    let chars = Array(raw.trimmingCharacters(in: .whitespacesAndNewlines))
-    var groups: [String] = []
-    for start in stride(from: 0, to: chars.count, by: 4) {
-      groups.append(String(chars[start..<min(start + 4, chars.count)]))
-    }
-    return "Full address, " + groups.joined(separator: " ")
+    "Full address, " + raw.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private func reviewBlockHeight(_ height: Int) -> String {

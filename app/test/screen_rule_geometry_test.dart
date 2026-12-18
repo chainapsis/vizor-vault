@@ -250,18 +250,12 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final ios = platform == TargetPlatform.iOS;
-          final source = find.text(
-            ios
-                ? ScreenCopy.iosOfflineUpdateSource
-                : ScreenCopy.androidOfflineUpdateSource,
+          final copy = ScreenCopy.updateCopy(
+            ios: platform == TargetPlatform.iOS,
           );
+          final source = find.text(copy.source);
           final title = find.text(ScreenCopy.offlineUpdate);
-          final summary = find.text(
-            ios
-                ? ScreenCopy.iosOfflineUpdateSummary
-                : ScreenCopy.androidOfflineUpdateSummary,
-          );
+          final summary = find.text(copy.summary);
           expect(
             tester.getRect(source).top -
                 tester.getRect(find.byType(VaultAppIcon)).bottom,
@@ -283,15 +277,7 @@ void main() {
           expect(tester.widget<Text>(one).style!.fontSize, 16);
           final done = find.widgetWithText(VaultButton, ScreenCopy.done);
           final dock = tester.getRect(done);
-          await tester.ensureVisible(
-            find.text(
-              (ios
-                      ? ScreenCopy.iosOfflineUpdateSteps
-                      : ScreenCopy.androidOfflineUpdateSteps)
-                  .last
-                  .detail,
-            ),
-          );
+          await tester.ensureVisible(find.text(copy.steps.last.detail));
           await tester.pumpAndSettle();
           expect(tester.getRect(done), dock);
           expect(done.hitTestable(), findsOneWidget);

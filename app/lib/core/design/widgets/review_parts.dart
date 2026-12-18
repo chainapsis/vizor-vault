@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../copy/screen_copy.dart';
 import '../accessibility/vault_identified_semantics.dart';
 import '../theme/design_tokens.dart';
-import 'vault_components.dart' show VaultChunkedValue;
 import '../theme/theme.dart';
 import '../theme/typography.dart' as typography;
 import '../theme/tokens.dart';
@@ -15,8 +14,6 @@ import 'balanced_text.dart';
 import 'pool_badge.dart';
 import 'pressable.dart';
 import 'vault_icon.dart';
-import '../../../features/signing/review/review_presentation.dart'
-    show reviewAddressGroups;
 
 enum ChipTone { neutral, warn }
 
@@ -303,8 +300,8 @@ class PayeeCard extends StatelessWidget {
   );
 }
 
-/// A whole address, in groups of four in a fixed-width face, alternating
-/// shade, so it can be checked group by group against Vizor's screen.
+/// A whole address as one wrapping string in a fixed-width face. It is never
+/// grouped, shaded or shortened. No selection or clipboard.
 class AddressBlock extends StatelessWidget {
   const AddressBlock(this.address, {super.key, this.semanticsLabel});
 
@@ -312,25 +309,25 @@ class AddressBlock extends StatelessWidget {
   final String? semanticsLabel;
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return VaultChunkedValue(
+  Widget build(BuildContext context) => Directionality(
+    textDirection: TextDirection.ltr,
+    child: Text(
       address,
-      groupBuilder: reviewAddressGroups,
+      textAlign: TextAlign.start,
+      softWrap: true,
+      overflow: TextOverflow.visible,
       semanticsLabel: semanticsLabel ?? ScreenCopy.fullAddress(address),
-      color: c.ink,
-      alternateColor: c.inkSecondary,
-      alignedColumns: true,
-      style: const TextStyle(
+      style: TextStyle(
+        color: context.colors.ink,
         fontFamily: 'Menlo',
-        fontFamilyFallback: ['Courier', 'monospace'],
+        fontFamilyFallback: const ['Courier', 'monospace'],
         fontSize: 17,
         height: 24 / 17,
         fontWeight: FontWeight.w700,
         letterSpacing: .2,
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// A row that opens a detail screen.

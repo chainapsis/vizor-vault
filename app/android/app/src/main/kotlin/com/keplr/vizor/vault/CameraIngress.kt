@@ -37,7 +37,7 @@ internal fun MainActivity.observeSelectedPreview(admission: CameraAdmission, pre
 internal fun MainActivity.ownsCamera(admission: CameraAdmission): Boolean = when (admission.purpose) {
     CameraPurpose.UNIFIED -> unifiedScans.ownsCamera(admission.handle)
     CameraPurpose.SHARED_SPEND -> sharedSpends.ownsCamera(admission.handle)
-    CameraPurpose.RECEIVE_ADDRESS -> addressScans.ownsCamera(admission.handle)
+    CameraPurpose.RECEIVE_ADDRESS -> addressScans.ownsHandle(admission.handle)
 }
 
 internal fun MainActivity.acceptUnifiedCamera(admission: CameraAdmission, bytes: ByteArray): Boolean = rustAdmission.transition {

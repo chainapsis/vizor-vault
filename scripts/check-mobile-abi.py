@@ -129,6 +129,72 @@ class Token(ctypes.Structure):
     _fields_ = [("bytes", ctypes.c_uint8 * 32)]
 
 
+class LifecycleResult(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_uint32) for name in ("status", "effects", "reply", "flags")] + [
+        ("ticket", ctypes.c_uint64), ("wake_ms", ctypes.c_uint64)]
+
+
+class FlowSnapshot(ctypes.Structure):
+    _fields_ = [("phase", ctypes.c_uint32), ("refusal", ctypes.c_uint32)]
+
+
+class AddressFlow:
+    """Drives one address check the way native does: events, then effects."""
+
+    SCAN_START, CAMERA_CLOSED, VERIFY, CANCEL = 32, 33, 34, 35
+    WORK_DONE, HIDDEN, EFFECTS_DONE = 38, 39, 40
+    CAMERA_CLOSE = 1 << 17
+    SCANNING, CANDIDATE, VERIFYING, PRESENTING, CLOSING, CLOSED = 1, 3, 4, 5, 6, 8
+
+    def __init__(self, library, kind=1):
+        assert ctypes.sizeof(LifecycleResult) == 32 and ctypes.sizeof(FlowSnapshot) == 8
+        pointer = ctypes.POINTER(ctypes.c_uint8)
+        for name, arguments, result in (
+            ("vault_work_begin", [ctypes.c_uint32], ctypes.c_uint64),
+            ("vault_work_end", [ctypes.c_uint64], ctypes.c_uint32),
+            ("vault_lifecycle_event", [ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64], LifecycleResult),
+            ("vault_flow_fragment", [ctypes.c_uint64, pointer, ctypes.c_size_t], LifecycleResult),
+            ("vault_flow_snapshot", [ctypes.c_uint64], FlowSnapshot),
+        ):
+            function = getattr(library, name)
+            function.argtypes, function.restype = arguments, result
+        self.library = library
+        self.ticket = library.vault_work_begin(kind)
+        assert self.ticket != 0
+
+    def event(self, event):
+        # The only fact is the foreground.
+        return self.library.vault_lifecycle_event(event, 1, 1, self.ticket)
+
+    def start(self):
+        """The refusal status, or zero. A refused flow owns nothing."""
+        status = self.event(self.SCAN_START).status
+        if status:
+            assert self.state() == (0, 0)
+            self.end()
+        return status
+
+    def state(self):
+        value = self.library.vault_flow_snapshot(self.ticket)
+        return value.phase, value.refusal
+
+    def scan(self, text):
+        source = (ctypes.c_uint8 * len(text)).from_buffer_copy(text)
+        try:
+            return self.library.vault_flow_fragment(self.ticket, source, len(source)).effects
+        finally:
+            ctypes.memset(source, 0, len(source))
+
+    def end(self):
+        assert self.library.vault_work_end(self.ticket) == 0
+
+    def close(self):
+        for event in (self.CANCEL, self.EFFECTS_DONE, self.HIDDEN):
+            assert self.event(event).status == 0
+        assert self.state()[0] == self.CLOSED
+        self.end()
+
+
 class LeaseResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("lease", Token)]
 
@@ -382,9 +448,9 @@ def main():
     library.vault_unified_scan_begin.argtypes = []
     library.vault_unified_scan_begin.restype = LeaseResult
     library.vault_unified_scan_adopt_address.argtypes = [
-        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+        Token, ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
-    library.vault_unified_scan_adopt_address.restype = LeaseResult
+    library.vault_unified_scan_adopt_address.restype = ctypes.c_uint32
     library.vault_unified_scan_adopt_round.argtypes = [
         Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
@@ -434,8 +500,6 @@ def main():
     assert NetworkStateResult.epoch.offset == 8
     assert ctypes.sizeof(NetworkSwitchResult) == 40
     assert NetworkSwitchResult.requires_read.offset == 36
-    library.vault_address_scan_begin.argtypes = []
-    library.vault_address_scan_begin.restype = LeaseResult
     pointer = ctypes.POINTER(ctypes.c_uint8)
     round_functions = {
         "vault_custody_round_scan_begin": ([], RoundScanResult),
@@ -564,8 +628,7 @@ def main():
         assert result.status == 0
         token = result.lease
         assert library.vault_custody_create().status == 4
-        pending_scan = library.vault_address_scan_begin()
-        assert pending_scan.status == 4 and not any(pending_scan.lease.bytes)
+        assert AddressFlow(library).start() == 4
         status, words = take(library.vault_custody_words(token))
         assert status == 0 and len(words) == 48
         if not generate:

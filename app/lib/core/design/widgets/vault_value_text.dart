@@ -1,115 +1,41 @@
 part of 'vault_components.dart';
 
-/// A complete address or identifier in four-character groups after its
-/// known human-readable address prefix. Lines break only between groups;
-/// semantics read the original value. No selection or clipboard.
+/// Raw memo bytes in four-character groups with alternating shade. Lines break
+/// only between groups; semantics read the original value. No selection or
+/// clipboard. Addresses use AddressBlock, which never groups.
 class VaultChunkedValue extends StatelessWidget {
-  const VaultChunkedValue(
-    this.value, {
-    this.style,
-    this.color,
-    this.alternateColor,
-    this.semanticsLabel,
-    this.alignedColumns = false,
-    this.groupBuilder,
-    super.key,
-  });
-  final String value;
-  final TextStyle? style;
-  final Color? color;
-  final Color? alternateColor;
-  final String? semanticsLabel;
-  final bool alignedColumns;
-  final List<String> Function(String)? groupBuilder;
+  const VaultChunkedValue(this.value, {super.key});
 
-  static List<String> groups(String value) => currentReviewAddressGroups(value);
+  final String value;
+
+  static List<String> groups(String value) => [
+    for (var index = 0; index < value.length; index += 4)
+      value.substring(index, math.min(index + 4, value.length)),
+  ];
 
   @override
   Widget build(BuildContext context) {
-    final parts = (groupBuilder ?? groups)(value);
-    final primary = color ?? Theme.of(context).colorScheme.onSurface;
-    final alternate = alternateColor ?? context.secondaryText;
-    if (alignedColumns) {
-      final face = style ?? VaultType.value;
-      return Semantics(
-        label: semanticsLabel ?? value,
-        excludeSemantics: true,
-        child: Directionality(
-          textDirection: TextDirection.ltr,
-          child: ColoredBox(
-            color: Colors.transparent,
-            child: LayoutBuilder(
-              builder: (context, bounds) {
-                final measure = TextPainter(
-                  textDirection: TextDirection.ltr,
-                  textScaler: MediaQuery.textScalerOf(context),
-                  maxLines: 1,
-                );
-                var widest = 0.0;
-                for (final group in parts) {
-                  measure.text = TextSpan(text: group, style: face);
-                  measure.layout();
-                  widest = math.max(widest, measure.width.ceilToDouble());
-                }
-                measure.dispose();
-                const gap = 8.0;
-                final cell = math.min(bounds.maxWidth, widest);
-                final columns = math.min(
-                  parts.length,
-                  ((bounds.maxWidth + gap) / (cell + gap)).floor().clamp(1, 6),
-                );
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var start = 0; start < parts.length; start += columns)
-                      Padding(
-                        padding: EdgeInsets.only(top: start == 0 ? 0 : 2),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            for (var column = 0; column < columns; column++)
-                              SizedBox(
-                                width: cell,
-                                child: start + column >= parts.length
-                                    ? null
-                                    : Text(
-                                        parts[start + column],
-                                        style: face.copyWith(
-                                          color:
-                                              (start ~/ columns + column).isEven
-                                              ? primary
-                                              : alternate,
-                                        ),
-                                      ),
-                              ),
-                          ],
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ),
-      );
-    }
+    final parts = groups(value);
+    final primary = Theme.of(context).colorScheme.onSurface;
     return Directionality(
       textDirection: TextDirection.ltr,
       child: Text.rich(
         TextSpan(
-          style: (style ?? VaultType.value),
+          style: VaultType.value,
           children: [
             for (var i = 0; i < parts.length; i++)
               TextSpan(
                 text: i == parts.length - 1 ? parts[i] : '${parts[i]} ',
-                style: TextStyle(color: i.isOdd ? alternate : primary),
+                style: TextStyle(
+                  color: i.isOdd ? context.secondaryText : primary,
+                ),
               ),
           ],
         ),
         textAlign: TextAlign.start,
         softWrap: true,
         overflow: TextOverflow.visible,
-        semanticsLabel: semanticsLabel ?? value,
+        semanticsLabel: value,
       ),
     );
   }

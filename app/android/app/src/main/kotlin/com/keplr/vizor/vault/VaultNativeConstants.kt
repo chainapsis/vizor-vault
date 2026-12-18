@@ -35,6 +35,15 @@ internal object LifecycleEvent {
     const val ROUND_END = 13
     const val ROUND_HIDE = 14
     const val ROUND_SETTLED = 15
+    const val SCAN_START = 32
+    const val CAMERA_CLOSED = 33
+    const val ADDRESS_VERIFY = 34
+    const val SCAN_CANCEL = 35
+    const val FLOW_END = 36
+    const val WORK_FAILED = 37
+    const val WORK_DONE = 38
+    const val HIDDEN = 39
+    const val EFFECTS_DONE = 40
 }
 
 internal object LifecycleEffect {
@@ -54,6 +63,22 @@ internal object LifecycleEffect {
     const val EXPIRE_APPROVAL = 8192
     const val CANCEL_APPROVAL = 16384
     const val CLEANUP_DELAYED = 32768
+    const val CAMERA_REGISTER = 65536
+    const val CAMERA_CLOSE = 131072
+    const val ADDRESS_VERIFY = 262144
+    const val FLOW_COVER = 524288
+    const val FLOW_RETIRE = 1048576
+    const val FLOW_CHANGED = 2097152
+}
+
+internal object FlowPhase {
+    const val SCANNING = 1
+    const val STOPPING = 2
+    const val CANDIDATE = 3
+    const val PRESENTING = 5
+    const val CLOSING = 6
+    const val DRAINED = 7
+    const val CLOSED = 8
 }
 
 internal object LifecycleReply {
@@ -210,7 +235,6 @@ internal object VaultLimits {
     const val PASSWORD_MAX_BYTES = 64
     const val PASSPHRASE_BYTES = 256
     const val UR_FRAGMENT_BYTES = 4096
-    const val SCANNED_ADDRESS_BYTES = 512
 }
 
 internal val VAULT_MARKER_HEAD = byteArrayOf(83, 69, 65, 76, 69, 88, 80, 0, 0, 2)
@@ -219,13 +243,10 @@ internal val AUTO_LOCK_DELAYS = setOf(0, 30, 60)
 internal enum class VaultUrMessageType(val nativeValue: Int) {
     UNKNOWN(0),
     ACCOUNT(1),
-    SIGN_REQUEST(2),
-    SIGN_RESPONSE(3),
     ROUND_REQUEST(4),
     ROUND_RESPONSE(5),
-    BATCH_REQUEST(6),
-    BATCH_RESPONSE(7),
     UNSUPPORTED_PROTOCOL(8),
+    RETIRED_PROTOCOL(9),
     ;
     companion object
 }

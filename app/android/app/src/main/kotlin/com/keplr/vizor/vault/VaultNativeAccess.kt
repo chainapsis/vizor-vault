@@ -7,8 +7,6 @@ internal interface VaultNativeAccess {
     fun completeRestore(token: ByteArray): ByteArray
     fun validate(payload: ByteArray): Int
     fun networkStatus(payload: ByteArray): Int
-    fun classifyAddressCandidate(address: ByteArray): ByteArray
-    fun verifyAddress(handle: ByteArray, address: ByteArray): ByteArray
     fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray
     fun roundFinish(lease: ByteArray, payload: ByteBuffer): ByteArray =
         throw VaultFailure(VaultFailureCode.NATIVE)
@@ -33,8 +31,6 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun completeRestore(token: ByteArray) = NativeBridge.vaultCompleteRestore(token)
     override fun validate(payload: ByteArray) = NativeBridge.vaultValidate(payload)
     override fun networkStatus(payload: ByteArray) = NativeBridge.vaultNetworkStatus(payload)
-    override fun classifyAddressCandidate(address: ByteArray) = NativeBridge.classifyAddressCandidate(address)
-    override fun verifyAddress(handle: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, address)
     override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
     override fun roundFinish(lease: ByteArray, payload: ByteBuffer) = NativeBridge.vaultRoundFinish(lease, payload, android.os.SystemClock.elapsedRealtime())
     override fun networkPrepare(token: ByteArray, payload: ByteArray) = NativeBridge.networkSwitchPrepare(token, payload)

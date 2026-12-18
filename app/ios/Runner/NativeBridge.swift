@@ -409,8 +409,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
   private let accountCleanup = IOSAccountCleanup()
   private(set) lazy var signingRounds = makeSigningRounds(privateWorkEffects: privateWorkEffects)
-  private var addressWork: IOSPrivateWork = IOSRustPrivateWork(kind: VAULT_WORK_ADDRESS_SCAN)
-  private(set) lazy var addressScans = makeAddressScans(addressWork: addressWork, privateWorkEffects: privateWorkEffects)
+  private(set) lazy var addressScans = makeAddressScans(lifecycle: lifecycle, privateWorkEffects: privateWorkEffects)
   let scanPreviewPresentation = IOSScanPreviewPresentation()
 
   private(set) lazy var unifiedScans: IOSUnifiedScanCoordinator = makeUnifiedScans(
@@ -830,7 +829,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
        testInventoryObservation: (() -> IOSVaultInventoryObservation)? = nil,
        testCapacityReached: (() throws -> Bool)? = nil,
        testSelectedWalletReady: (() -> Bool)? = nil,
-       testSigningRounds: IOSSigningRoundCoordinator? = nil, testAddressWork: IOSPrivateWork? = nil,
+       testSigningRounds: IOSSigningRoundCoordinator? = nil,
        testSessionSnapshot: IOSSessionSnapshot? = nil,
        testMultiWallet: IOSMultiWalletStore = IOSMultiWalletStore()) {
     vault = testVault
@@ -845,7 +844,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testSelectedWalletReady = testSelectedWalletReady
     self.testCapabilities = testCapabilities
     if let testSigningRounds { signingRounds = testSigningRounds }
-    if let testAddressWork { addressWork = testAddressWork }
     if let testSessionSnapshot { sessionSnapshot = testSessionSnapshot }
     installAutoLockProtection()
   }
