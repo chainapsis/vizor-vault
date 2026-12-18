@@ -1275,44 +1275,47 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
             let root = RootRecord::from_protected_record(f[0])?;
             let _exclusive = storage_writer_exclusion()?;
-            let document = crate::storage::with_wallet(|files| files.document())
-                .map_err(|_| MultiWalletError::InvalidDocument)?;
-            // Without a custody document there is nothing to authenticate; do
-            // not discard an auxiliary checkpoint or clear the uncertainty latch.
-            let Some(document) = document else {
-                return Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]));
-            };
-            let occupied = VaultDocument::open(&root, &document)?.occupied() != 0;
-            let stored_counter = crate::storage::with_wallet(|files| {
-                Ok(match files.counter_or_lost() {
-                    Ok(value) => Ok(value),
-                    Err(error) => Err(error),
-                })
-            })
-            .map_err(|_| MultiWalletError::InvalidDocument)?;
-            match stored_counter {
-                Ok(Some(counter)) if !counter.is_empty() => {
-                    // Validation never publishes the locally advanced budget. The actual
-                    // reserve still returns the checkpoint that native must durably store.
-                    if AttemptBudget::restore(&root, Some(&counter), occupied, clock(f[5])?)
-                        .is_err()
+            let outcome = crate::storage::with_wallet(
+                |files| -> std::io::Result<Result<Vec<u8>, MultiWalletError>> {
+                    let document = match files.document() {
+                        Ok(value) => value,
+                        Err(_) => return Ok(Err(MultiWalletError::InvalidDocument)),
+                    };
+                    // Without a custody document there is nothing to authenticate;
+                    // do not discard a counter or clear the uncertainty latch.
+                    let Some(document) = document else {
+                        return Ok(Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[])));
+                    };
+                    let occupied = match VaultDocument::open(&root, &document) {
+                        Ok(document) => document.occupied() != 0,
+                        Err(error) => return Ok(Err(error)),
+                    };
+                    let stored_counter = match files.counter_or_lost() {
+                        Ok(value) => value,
+                        Err(_) => return Ok(Err(MultiWalletError::InvalidDocument)),
+                    };
+                    if let Some(counter) = stored_counter.as_deref()
+                        && !counter.is_empty()
                     {
-                        crate::storage::with_wallet(|files| files.discard_counter())
-                            .map_err(|_| MultiWalletError::InvalidDocument)?;
+                        let now = match clock(f[5]) {
+                            Ok(now) => now,
+                            Err(error) => return Ok(Err(error)),
+                        };
+                        if AttemptBudget::restore(&root, Some(counter), occupied, now).is_err()
+                            && files.discard_counter().is_err()
+                        {
+                            return Ok(Err(MultiWalletError::InvalidDocument));
+                        }
                     }
-                }
-                Ok(_) => {}
-                Err(_) => {
-                    crate::storage::with_wallet(|files| files.discard_counter())
-                        .map_err(|_| MultiWalletError::InvalidDocument)?;
-                }
+                    files.reconcile_authenticated();
+                    Ok(Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[])))
+                },
+            );
+            match outcome {
+                Ok(Ok(reply)) => Ok(reply),
+                Ok(Err(error)) => Err(error),
+                Err(_) => Err(MultiWalletError::InvalidDocument),
             }
-            crate::storage::with_wallet(|files| {
-                files.reconcile_authenticated();
-                Ok(())
-            })
-            .map_err(|_| MultiWalletError::InvalidDocument)?;
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
         }
         _ => Err(MultiWalletError::InvalidInput),
     }
