@@ -1537,8 +1537,9 @@ is needed. Missing or different addresses, mixed receivers and metadata retain
 their existing verdicts. Apply the same cancellation and publication checks.
 Dart cannot select purpose or replace the frozen candidate. Recheck owner
 and viewing generation after verification. Rust alone derives the verdict and
-component states; native checks the packet framing, network, receiver kind and
-exact address echo before Flutter displays the result. Only a fully supported owned address is verified;
+component states, keeps the only copy of the frozen candidate and binds the
+result to it and to the network the check started on. Native checks the packet
+framing and receiver kind before Flutter displays the result. Only a fully supported owned address is verified;
 a bounded transparent miss is inconclusive. Address verification neither
 authorizes spending nor authenticates Vizor or the QR source. Revoke, hide and
 ACK the exact presentation on every terminal path; unknown cancellation faults

@@ -8,14 +8,13 @@ internal interface UnifiedScanNative {
     fun messageType(fragment: ByteArray): Int
     fun classifyAddress(address: ByteArray): ByteArray
     fun selectedNetwork(): Int
-    fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray?
+    fun adoptAddress(neutral: ByteArray, id: String, address: ByteArray): Int
     fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray?
     fun cancel(neutral: ByteArray): Int
 }
 
 internal interface UnifiedScanTarget {
-    fun address(id: String, lease: NativeLease, address: ByteArray, stop: UnifiedStoppedTransfer,
-        network: Int): Result<Map<String, Any?>>
+    fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>>
     fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>>
     fun cameraStopped(id: String, handle: String): Boolean
     fun current(id: String, selection: String, handle: String): Boolean
@@ -241,11 +240,13 @@ internal class AndroidUnifiedScanCoordinator(
                         finally { active.selectedHandle = capture.selectedBinding?.handle }
                     }
                     else -> fail(VaultFailureCode.UNSUPPORTED_REQUEST)
-                } else consumeUnifiedLease(native.adoptAddress(active.token, bytes)).use { lease ->
-                    if (lease.lease.contentEquals(active.token) || !capture.closedAndDrained) fail(VaultFailureCode.STORAGE)
+                } else {
+                    if (!capture.closedAndDrained) fail(VaultFailureCode.STORAGE)
+                    val status = native.adoptAddress(active.token, active.key.id, bytes)
+                    if (status != 0) fail(vaultBeginRejectionFailure(status) ?: VaultFailureCode.STORAGE)
                     active.selection = selection
                     val stopped = UnifiedCaptureStop(active.key.handle, capture.source.admission).transfer(capture.source.admission)
-                    try { target.address(active.key.id, lease, bytes, stopped, active.network).getOrThrow() }
+                    try { target.address(active.key.id, stopped).getOrThrow() }
                     finally { active.selectedHandle = stopped.selectedHandle }
                 }
             } finally { bytes.fill(0); active.frame = null }

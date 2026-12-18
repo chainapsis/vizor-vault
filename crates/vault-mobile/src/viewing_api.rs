@@ -8,6 +8,7 @@ use vault_store::{
     passphrase::NativePassphrase,
 };
 
+pub(super) mod address_flow;
 pub(super) mod admission;
 mod auto_lock;
 mod installation;
@@ -19,6 +20,9 @@ pub(super) mod presentation;
 pub(super) mod privacy;
 pub(super) mod private_work;
 pub(super) mod session;
+pub use address_flow::{
+    VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
+};
 pub(crate) use session::pay_retirement_owed;
 
 #[cfg(test)]
@@ -201,6 +205,7 @@ pub(super) struct ViewingOwner {
     pub(super) round: round_api::RoundRuntime,
     auto_lock: auto_lock::AutoLock,
     private_work: private_work::Registry,
+    address_flows: address_flow::AddressFlows,
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,
     presentation: presentation::Presentation,

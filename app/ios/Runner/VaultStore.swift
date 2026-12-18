@@ -19,7 +19,6 @@ final class IOSVaultCoordinator {
   ) -> Void
   typealias Completion = (Result<IOSVaultDisplayBuffer?, IOSVaultFailure>) -> Void
   typealias PhraseCompletion = (Result<IOSPhraseWords, IOSVaultFailure>) -> Void
-  typealias AddressCompletion = (Result<IOSAddressVerificationResult, IOSVaultFailure>) -> Void
   typealias SigningRoundReviewCompletion = (Result<IOSSigningRoundReview, IOSVaultFailure>) -> Void
   typealias SigningRoundFinishCompletion = (IOSSigningRoundFinishOutcome) -> Void
   typealias SigningRoundRedisplayCompletion = (Result<IOSSigningRoundMetadata, IOSVaultFailure>) -> Void
@@ -71,7 +70,6 @@ final class IOSVaultCoordinator {
       nonmutating set { owner.creationReconciled = newValue }
     }
     var beforeCreateCommit: (() -> Void)? { owner.beforeCreateCommit }
-    var beforeAddressDelivery: (() -> Void)? { owner.beforeAddressDelivery }
     var capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? {
       owner.capturePassphraseAttemptDelivery
     }
@@ -100,7 +98,6 @@ final class IOSVaultCoordinator {
   private var creationReconciled = true
   private var beforeCreateCommit: (() -> Void)?
   private var beforeReviewScanAdoption: (() -> Void)?
-  private var beforeAddressDelivery: (() -> Void)?
   private var capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)?
 
   init(testKeychain: IOSVaultKeychain, testExpectations: IOSVaultExpectations,
@@ -109,7 +106,6 @@ final class IOSVaultCoordinator {
        now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        sessions: IOSVaultNativeSessions? = nil, beforeCreateCommit: (() -> Void)? = nil,
        beforeReviewScanAdoption: (() -> Void)? = nil,
-       beforeAddressDelivery: (() -> Void)? = nil,
        capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil,
        testMultiWallet: IOSMultiWalletStore? = nil) {
     self.admission = admission
@@ -120,7 +116,6 @@ final class IOSVaultCoordinator {
     self.sessions = nativeSessions
     self.beforeCreateCommit = beforeCreateCommit
     self.beforeReviewScanAdoption = beforeReviewScanAdoption
-    self.beforeAddressDelivery = beforeAddressDelivery
     self.capturePassphraseAttemptDelivery = capturePassphraseAttemptDelivery
     store = IOSVaultStore(
       StoreAccess(),

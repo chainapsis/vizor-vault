@@ -205,6 +205,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             LifecycleEffect.REFRESH_COVER -> appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
             LifecycleEffect.KEEP_FRAME -> appPrivacyCover.observeOperationSettlement(PrivacyInventory.OCCUPIED)
             LifecycleEffect.LOCK_FAILED -> showWalletLockFailureGuidance()
+            else -> activity.addressScans.effect(effect)
         }
     }
 

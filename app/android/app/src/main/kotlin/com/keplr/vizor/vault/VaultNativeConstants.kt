@@ -29,6 +29,15 @@ internal object LifecycleEvent {
     const val DRAIN = 7
     const val USER_LOCK = 8
     const val CLOSE_HIDDEN = 9
+    const val SCAN_START = 32
+    const val CAMERA_CLOSED = 33
+    const val ADDRESS_VERIFY = 34
+    const val SCAN_CANCEL = 35
+    const val FLOW_END = 36
+    const val WORK_FAILED = 37
+    const val WORK_DONE = 38
+    const val HIDDEN = 39
+    const val EFFECTS_DONE = 40
 }
 
 internal object LifecycleEffect {
@@ -39,6 +48,22 @@ internal object LifecycleEffect {
     const val REFRESH_COVER = 16
     const val KEEP_FRAME = 32
     const val LOCK_FAILED = 64
+    const val CAMERA_REGISTER = 65536
+    const val CAMERA_CLOSE = 131072
+    const val ADDRESS_VERIFY = 262144
+    const val FLOW_COVER = 524288
+    const val FLOW_RETIRE = 1048576
+    const val FLOW_CHANGED = 2097152
+}
+
+internal object FlowPhase {
+    const val SCANNING = 1
+    const val STOPPING = 2
+    const val CANDIDATE = 3
+    const val PRESENTING = 5
+    const val CLOSING = 6
+    const val DRAINED = 7
+    const val CLOSED = 8
 }
 
 internal object LifecycleReply {

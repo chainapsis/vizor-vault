@@ -90,6 +90,15 @@ enum {
 #define VAULT_LIFECYCLE_DRAIN 7u
 #define VAULT_LIFECYCLE_USER_LOCK 8u
 #define VAULT_LIFECYCLE_CLOSE_HIDDEN 9u
+#define VAULT_LIFECYCLE_SCAN_START 32u
+#define VAULT_LIFECYCLE_CAMERA_CLOSED 33u
+#define VAULT_LIFECYCLE_ADDRESS_VERIFY 34u
+#define VAULT_LIFECYCLE_SCAN_CANCEL 35u
+#define VAULT_LIFECYCLE_FLOW_END 36u
+#define VAULT_LIFECYCLE_WORK_FAILED 37u
+#define VAULT_LIFECYCLE_WORK_DONE 38u
+#define VAULT_LIFECYCLE_HIDDEN 39u
+#define VAULT_LIFECYCLE_EFFECTS_DONE 40u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_PUBLISH 4u
@@ -97,6 +106,19 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_REFRESH_COVER 16u
 #define VAULT_LIFECYCLE_EFFECT_KEEP_FRAME 32u
 #define VAULT_LIFECYCLE_EFFECT_LOCK_FAILED 64u
+#define VAULT_LIFECYCLE_EFFECT_CAMERA_REGISTER 65536u
+#define VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE 131072u
+#define VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY 262144u
+#define VAULT_LIFECYCLE_EFFECT_FLOW_COVER 524288u
+#define VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE 1048576u
+#define VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED 2097152u
+#define VAULT_FLOW_SCANNING 1u
+#define VAULT_FLOW_STOPPING 2u
+#define VAULT_FLOW_CANDIDATE 3u
+#define VAULT_FLOW_PRESENTING 5u
+#define VAULT_FLOW_CLOSING 6u
+#define VAULT_FLOW_DRAINED 7u
+#define VAULT_FLOW_CLOSED 8u
 #define VAULT_LIFECYCLE_REPLY_LOCKED 1u
 #define VAULT_LIFECYCLE_REPLY_BUSY 2u
 #define VAULT_LIFECYCLE_REPLY_STORAGE 3u
@@ -534,14 +556,15 @@ uint32_t vault_round_conceal_request(VaultNativeToken request_retire);
 uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);
 
 /* One neutral camera owner transferred exactly once into address verification
- * or round-zero request intake. Adoption returns a fresh selected token and
- * invalidates the neutral token.
+ * or round-zero request intake. Adoption invalidates the neutral token. Round
+ * adoption returns a fresh selected token. Address adoption returns a status
+ * and starts an address check on the unified scan's own live work ticket.
  * Invalid coarse input leaves neutral ownership live. Round adoption replays
  * the supplied first fragment once and returns post-replay frame_state 1, 2 or
  * 3; it does not acknowledge camera stop or hidden presentation. */
 VaultNativeLeaseResult vault_unified_scan_begin(void);
-VaultNativeLeaseResult vault_unified_scan_adopt_address(
-    VaultNativeToken neutral, const uint8_t *address, size_t len);
+uint32_t vault_unified_scan_adopt_address(VaultNativeToken neutral,
+    uint64_t ticket, const uint8_t *address, size_t len);
 VaultRoundScanResult vault_unified_scan_adopt_round(
     VaultNativeToken neutral, const uint8_t *fragment, size_t len);
 
@@ -663,6 +686,22 @@ typedef struct VaultLifecycleResult {
 VaultLifecycleResult vault_lifecycle_event(uint32_t event, uint64_t now_ms,
     uint32_t facts, uint64_t arg);
 
+/* The receive-address check uses the same entry, from SCAN_START to
+ * EFFECTS_DONE. arg is the live work ticket native registered for the check,
+ * and the facts read are FOREGROUND and CLEANUP_FAULT. A nonzero status refuses
+ * the event and locks nothing. FLOW_CHANGED asks native to read the snapshot;
+ * refusal is the status the check closes with, 0 for a plain cancel. Native
+ * ends the ticket after the phase reads CLOSED. */
+typedef struct VaultFlowSnapshot {
+  uint32_t phase; /* VAULT_FLOW_* */
+  uint32_t refusal;
+} VaultFlowSnapshot;
+VaultFlowSnapshot vault_flow_snapshot(uint64_t ticket);
+/* One decoded QR text. Anything but an exact address keeps scanning. Rust
+ * copies the first address; native keeps none. */
+VaultLifecycleResult vault_flow_fragment(uint64_t ticket, const uint8_t *bytes,
+    size_t len);
+
 /* Native-only ephemeral BIP39 passphrase viewing context. The two UTF-8
  * entries are NFKD-normalized and compared inside Rust. Prepare consumes the
  * authenticated custody material before staging only viewing identity.
@@ -691,7 +730,6 @@ VaultPassphraseContextStateResult vault_passphrase_context_status(void);
  * accepts at most 4096 bytes and is network-independent. Verification retains
  * at most 512 exact printable ASCII bytes and uses the installed paired viewing
  * signing-account context without authentication or seed access. */
-VaultNativeLeaseResult vault_address_scan_begin(void);
 typedef struct VaultAddressClassificationResult {
   uint32_t status;
   uint32_t category;
@@ -718,13 +756,11 @@ typedef struct VaultAddressVerificationResult {
 } VaultAddressVerificationResult;
 /* Failure fields and the address tail are zero. Wrong-network and unsupported
  * address options are successful domain verdicts, not operational failures.
- * Invalid inputs rejected before claim leave the owner intact. Every platform
- * terminal path must cancel this exact handle and confirm status 0, 2 or 5;
- * unknown cleanup is a sticky custody fault, never a generic reset fallback.
- * The borrowed address remains unchanged for this call; erase owned result
+ * Call it on a worker for VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY, then report
+ * WORK_DONE on the main thread. It checks the address this ticket's scan kept.
+ * Only the FLOW_PRESENTING phase permits showing the result. Erase owned result
  * copies after use. No UFVK/diversifier index is returned. */
-VaultAddressVerificationResult vault_custody_verify_address(VaultNativeToken handle,
-    const uint8_t *address, size_t address_len);
+VaultAddressVerificationResult vault_address_verify(uint64_t ticket);
 
 #ifdef __cplusplus
 }

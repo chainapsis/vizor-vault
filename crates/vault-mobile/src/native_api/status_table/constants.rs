@@ -1,7 +1,8 @@
 //! The numbers Rust owns and native relays. One table writes the C definitions
 //! Swift reads and the Kotlin objects, so neither platform spells a number.
 use crate::viewing_api::{
-    admission::*, lifecycle::*, presentation::*, privacy, private_work::*, session::*,
+    address_flow::*, admission::*, lifecycle::*, presentation::*, privacy, private_work::*,
+    session::*,
 };
 use vault_store::multi_wallet::{COUNTER_BYTES, DOCUMENT_BYTES};
 use vault_store::native_vault::BackupQuizOutcome;
@@ -69,11 +70,18 @@ fn groups() -> Vec<Group> {
         group!("LifecycleEvent", "LIFECYCLE_",
             LIFECYCLE_ACTIVE LIFECYCLE_INACTIVE LIFECYCLE_BACKGROUND LIFECYCLE_LOCK_NOW
             LIFECYCLE_WAKE LIFECYCLE_ADMISSION LIFECYCLE_DRAIN LIFECYCLE_USER_LOCK
-            LIFECYCLE_CLOSE_HIDDEN),
+            LIFECYCLE_CLOSE_HIDDEN LIFECYCLE_SCAN_START LIFECYCLE_CAMERA_CLOSED
+            LIFECYCLE_ADDRESS_VERIFY LIFECYCLE_SCAN_CANCEL LIFECYCLE_FLOW_END
+            LIFECYCLE_WORK_FAILED LIFECYCLE_WORK_DONE LIFECYCLE_HIDDEN LIFECYCLE_EFFECTS_DONE),
         group!("LifecycleEffect", "LIFECYCLE_EFFECT_",
             LIFECYCLE_EFFECT_COVER LIFECYCLE_EFFECT_RETIRE LIFECYCLE_EFFECT_PUBLISH
             LIFECYCLE_EFFECT_RESUME LIFECYCLE_EFFECT_REFRESH_COVER LIFECYCLE_EFFECT_KEEP_FRAME
-            LIFECYCLE_EFFECT_LOCK_FAILED),
+            LIFECYCLE_EFFECT_LOCK_FAILED LIFECYCLE_EFFECT_CAMERA_REGISTER
+            LIFECYCLE_EFFECT_CAMERA_CLOSE LIFECYCLE_EFFECT_ADDRESS_VERIFY
+            LIFECYCLE_EFFECT_FLOW_COVER LIFECYCLE_EFFECT_FLOW_RETIRE LIFECYCLE_EFFECT_FLOW_CHANGED),
+        group!("FlowPhase", "FLOW_",
+            FLOW_SCANNING FLOW_STOPPING FLOW_CANDIDATE FLOW_PRESENTING FLOW_CLOSING
+            FLOW_DRAINED FLOW_CLOSED),
         group!("LifecycleReply", "LIFECYCLE_REPLY_",
             LIFECYCLE_REPLY_LOCKED LIFECYCLE_REPLY_BUSY LIFECYCLE_REPLY_STORAGE
             LIFECYCLE_REPLY_INTERRUPTED LIFECYCLE_REPLY_CLOSED LIFECYCLE_REPLY_NOT_OPEN),

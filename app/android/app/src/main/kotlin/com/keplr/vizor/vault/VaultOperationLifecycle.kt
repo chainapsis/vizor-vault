@@ -152,9 +152,6 @@ internal sealed class VaultOperationLifecycle(
     protected var phraseDisplay: PhraseDisplay? = null
         private set
     protected var pendingReviewScan: ByteArray? = null
-    protected var keylessWork = false
-        private set
-    private var keylessGeneration = 0L
     // Hidden closes whose answer has not arrived yet.
     private var closeReplies = 0
     @Volatile protected var cleanupFault = false
@@ -165,7 +162,7 @@ internal sealed class VaultOperationLifecycle(
     private val unverifiedCleanup = mutableListOf<Any>()
     val hasCleanupFault: Boolean get() = cleanupFault || sessionState().faulted
     val isBusy: Boolean get() = passphraseOwner != null || phraseDisplay != null ||
-        lifetime.hasPending() || cleanupsPending != 0 || keylessWork ||
+        lifetime.hasPending() || cleanupsPending != 0 ||
         closeReplies != 0 || sessionState().closePending || pendingReviewScan != null
 
     fun resume() { scheduler.requireMain(); lifetime.resume() }
@@ -217,7 +214,7 @@ internal sealed class VaultOperationLifecycle(
     final override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
         scheduler.requireMain()
         completion?.let(cleanupWaiters::add)
-        if (keylessWork || pendingReviewScan != null) cancelKeyless()
+        if (pendingReviewScan != null) cancelKeyless()
         val current = operation
         when {
             current != null -> retire(current, VaultFailure(VaultFailureCode.CANCELLED))
@@ -396,56 +393,7 @@ internal sealed class VaultOperationLifecycle(
         completion(Result.success(begun))
     }
 
-    protected fun startKeyless(
-        deadline: Long,
-        maximumBudgetMs: Long,
-        body: () -> ByteArray,
-        cleanup: () -> Unit,
-        completion: (Result<ByteArray>) -> Unit,
-    ) {
-        val now = scheduler.now()
-        if (hasCleanupFault || isBusy || deadline <= now || deadline - now > maximumBudgetMs) {
-            cleanup()
-            completion(Result.failure(VaultFailure(when {
-                hasCleanupFault -> VaultFailureCode.STORAGE
-                isBusy -> VaultFailureCode.BUSY
-                else -> VaultFailureCode.EXPIRED
-            })))
-            return
-        }
-        keylessWork = true
-        val generation = ++keylessGeneration
-        try { scheduler.worker {
-            val result = runCatching(body)
-            cleanup()
-            scheduler.main {
-                if (generation != keylessGeneration) {
-                    result.getOrNull()?.fill(0)
-                    keylessWork = false
-                    try { completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))) }
-                    finally { notifyCleanupWaiters() }
-                    return@main
-                }
-                keylessWork = false
-                try {
-                    completion(if (result.isFailure) {
-                        Result.failure(keylessFailure(result.exceptionOrNull()!!))
-                    } else if (scheduler.now() >= deadline) {
-                        result.getOrNull()?.fill(0)
-                        Result.failure(VaultFailure(VaultFailureCode.EXPIRED))
-                    } else Result.success(result.getOrThrow()))
-                } finally { notifyCleanupWaiters() }
-            }
-        } } catch (_: Exception) {
-            cleanup()
-            keylessWork = false
-            try { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
-            finally { notifyCleanupWaiters() }
-        }
-    }
-
     private fun cancelKeyless() {
-        keylessGeneration++
         pendingReviewScan?.let { handle ->
             if (runCatching { nativeAccess.cancelHandle(handle) }.getOrNull() !in releasedStatuses) {
                 cleanupFault = true
@@ -666,7 +614,7 @@ internal sealed class VaultOperationLifecycle(
     }
 
     protected fun notifyCleanupWaiters() {
-        if (cleanupsPending != 0 || keylessWork) return
+        if (cleanupsPending != 0) return
         if (closeReplies != 0 || sessionState().closePending) return
         if (cleanupWaiters.isEmpty()) return
         val callbacks = cleanupWaiters.toList()

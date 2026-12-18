@@ -17,36 +17,6 @@ final class IOSAddressBytes {
   deinit { close() }
 }
 
-final class IOSAddressVerificationInput {
-  private let lock = NSLock()
-  private var handle: VaultNativeToken
-  private var closed = false
-  private let candidate: IOSAddressBytes
-  let expectedNetwork: UInt32
-  init(_ handle: VaultNativeToken, _ candidate: UnsafeBufferPointer<UInt8>, expectedNetwork: UInt32) {
-    self.handle = handle; self.candidate = IOSAddressBytes(candidate); self.expectedNetwork = expectedNetwork
-  }
-  func withToken<T>(_ body: (VaultNativeToken) -> T) -> T? {
-    lock.lock()
-    if closed { lock.unlock(); return nil }
-    var copy = handle
-    lock.unlock()
-    defer { withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    return body(copy)
-  }
-  func withInputs<T>(_ body: (VaultNativeToken, UnsafeBufferPointer<UInt8>) -> T) -> T? {
-    withToken { token in candidate.withBytes { body(token, $0) } } ?? nil
-  }
-  // Call only after the protected serial worker has drained.
-  func close() {
-    lock.lock(); closed = true
-    withUnsafeMutableBytes(of: &handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-    lock.unlock()
-    candidate.close()
-  }
-  deinit { close() }
-}
-
 struct IOSAddressClassification: Equatable {
   let status: UInt32
   let category: UInt32
@@ -114,8 +84,8 @@ final class IOSAddressVerificationResult {
     unsupportedMask = values[8]; searchLimit = values[9]
     self.address = IOSAddressBytes(address)
   }
-  static func accept(_ result: inout VaultAddressVerificationResult,
-                     expected: UnsafeBufferPointer<UInt8>, expectedNetwork: UInt32) -> Result<IOSAddressVerificationResult, IOSVaultFailure> {
+  /// Rust binds the address and network to the check; this checks the shape.
+  static func accept(_ result: inout VaultAddressVerificationResult) -> Result<IOSAddressVerificationResult, IOSVaultFailure> {
     let values = [result.verdict, result.address_kind, result.active_network, result.detected_network,
                   result.receiver_mask, result.orchard_state, result.sapling_state, result.transparent_state,
                   result.unsupported_mask, result.search_limit]
@@ -126,18 +96,11 @@ final class IOSAddressVerificationResult {
               bytes.allSatisfy({ $0 == 0 }) else { return .failure(.storage) }
         return .failure(VaultNativeStatusTable.addressVerificationFailure(status))
       }
-      guard validateVerification(values, expectedNetwork: expectedNetwork), (1...512).contains(count),
-            Int(count) == expected.count,
-            expected.allSatisfy({ (0x21...0x7e).contains($0) }),
-            bytes.prefix(expected.count).elementsEqual(expected),
-            bytes.dropFirst(expected.count).allSatisfy({ $0 == 0 }) else { return .failure(.storage) }
-      return .success(IOSAddressVerificationResult(values, expected))
+      guard validateVerification(values), (1...512).contains(count),
+            bytes.prefix(Int(count)).allSatisfy({ (0x21...0x7e).contains($0) }),
+            bytes.dropFirst(Int(count)).allSatisfy({ $0 == 0 }) else { return .failure(.storage) }
+      return .success(IOSAddressVerificationResult(values, UnsafeBufferPointer(rebasing: bytes.bindMemory(to: UInt8.self).prefix(Int(count)))))
     }
-  }
-  func copy() -> IOSAddressVerificationResult? {
-    let values = [verdict, addressKind, activeNetwork, detectedNetwork, receiverMask,
-                  orchardState, saplingState, transparentState, unsupportedMask, searchLimit]
-    return address.withBytes { IOSAddressVerificationResult(values, $0) }
   }
   func presentation(handle: String) -> [String: Any]? {
     guard let verdictName = VaultNativeStatusTable.addressVerdictLabels[verdict],
@@ -172,13 +135,13 @@ private func legalAddressKindMask(_ kind: UInt32, _ mask: UInt32) -> Bool {
   }
 }
 
-private func validateVerification(_ values: [UInt32], expectedNetwork: UInt32) -> Bool {
+private func validateVerification(_ values: [UInt32]) -> Bool {
   guard values.count == 10 else { return false }
   let verdict = values[0], kind = values[1], active = values[2], detected = values[3]
   let receivers = values[4], orchard = values[5], sapling = values[6], transparent = values[7]
-  // Rust owns the verdict; this keeps every label lookup and the selected network exact.
+  // Rust owns the verdict; this keeps every label lookup exact.
   guard (1...10).contains(verdict), (1...6).contains(kind), (1...2).contains(active),
-        (1...3).contains(detected), active == expectedNetwork,
+        (1...3).contains(detected),
         orchard <= 5, sapling <= 5, transparent <= 5 else { return false }
   // Only verification can identify the selected account's prepared PQ receiver.
   return legalAddressKindMask(kind, receivers) || (kind == 1 && receivers == 0x20)

@@ -13,14 +13,14 @@ internal object AutoLockDelay {
 }
 
 internal class LifecycleResult(val effects: Int = 0, val reply: Int = 0, val flags: Int = 0,
-    val ticket: Long = 0, val wakeMs: Long = 0) {
+    val ticket: Long = 0, val wakeMs: Long = 0, val status: Int = 0) {
     companion object {
         /** A lost result admits nothing, covers, and asks again. */
         val lost = LifecycleResult(LifecycleEffect.COVER or LifecycleEffect.RETIRE or LifecycleEffect.PUBLISH,
-            LifecycleReply.STORAGE, LifecycleFlag.ENTERED, wakeMs = 1_000)
+            LifecycleReply.STORAGE, LifecycleFlag.ENTERED, wakeMs = 1_000, status = VaultStatusCode.INTERNAL)
         /** Packet: status, effects, reply, flags, ticket, wake milliseconds. */
         fun decode(packet: ByteArray?) = packet?.takeIf { it.size == 32 }?.let(ByteBuffer::wrap)
-            ?.let { it.int; LifecycleResult(it.int, it.int, it.int, it.long, it.long) } ?: lost
+            ?.let { val status = it.int; LifecycleResult(it.int, it.int, it.int, it.long, it.long, status) } ?: lost
     }
 }
 
@@ -35,7 +35,7 @@ internal class AndroidLifecycleDriver(
     private val deviceSafe: () -> Boolean,
     private val scheduler: VaultScheduler,
     private val rust: (event: Int, nowMs: Long, facts: Int, arg: Long) -> LifecycleResult,
-) {
+) : AddressFlowNative {
     interface Host { fun lifecycleFacts(): Int; fun lifecycleEffect(effect: Int) }
     private val hosts = linkedSetOf<Host>()
     private val started = mutableSetOf<Host>()
@@ -70,10 +70,16 @@ internal class AndroidLifecycleDriver(
         if (result.reply != 0) reply(result.reply) else replies.getOrPut(result.ticket) { mutableListOf() }.add(reply)
     }
 
+    override fun event(event: Int, ticket: Long, facts: Int) = send(event, ticket, facts)
+    override fun fragment(ticket: Long, text: ByteArray) =
+        LifecycleResult.decode(NativeBridge.flowFragment(ticket, text)).also { apply(it, 0) }
+    override fun snapshot(ticket: Long) = NativeBridge.flowSnapshot(ticket)
+    override fun verify(ticket: Long) = NativeBridge.addressVerify(ticket)
+
     private fun admitted(result: LifecycleResult) = result.flags and LifecycleFlag.ADMITTED != 0
 
-    private fun send(event: Int, arg: Long = 0): LifecycleResult {
-        val facts = if (event in setOf(LifecycleEvent.WAKE, LifecycleEvent.USER_LOCK)) hosts.lastOrNull()?.lifecycleFacts() ?: 0 else 0
+    private fun send(event: Int, arg: Long = 0, own: Int = 0): LifecycleResult {
+        val facts = if (event in setOf(LifecycleEvent.WAKE, LifecycleEvent.USER_LOCK)) hosts.lastOrNull()?.lifecycleFacts() ?: 0 else own
         val safe = if (runCatching(deviceSafe).getOrDefault(false)) AdmissionFact.DEVICE_SAFE else 0
         val result = report(event, facts or safe, arg)
         val ticket = if (event == LifecycleEvent.WAKE) arg else 0

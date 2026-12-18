@@ -28,7 +28,7 @@ internal sealed class VaultOperationExecution(
         reserved: Reservation? = null,
         deadline: Long = scheduler.now() + VaultLimits.PROTECTED_ACTION_MS,
     ): Boolean {
-        if (hasCleanupFault || cleanupsPending != 0 || keylessWork || passphraseOwner != null ||
+        if (hasCleanupFault || cleanupsPending != 0 || passphraseOwner != null ||
             phraseDisplay != null || sessionState().closePending) {
             reserved?.let { lifetime.cancel(it.ticket) }
             if (reserved != null && !releaseNative(intent)) cleanupFault = true

@@ -1,0 +1,572 @@
+//! The one receive-address check: scan, camera stop, verification and close.
+//!
+//! Native reports what happened to its camera, worker and screen, and runs the
+//! effects this returns. The flow is named by the work ticket native already
+//! registered, and native alone ends that ticket. The session keeps the lease
+//! and the candidate bytes; this keeps the one phase, its deadline and what
+//! the close still waits for.
+
+use super::{admission::*, lifecycle::*, private_work::*, *};
+use crate::{SessionState, address_api, native_api};
+
+/// A scan begins. The ticket is live `VAULT_WORK_ADDRESS_SCAN` work.
+pub const LIFECYCLE_SCAN_START: u32 = 32;
+/// The capture closed and drained.
+pub const LIFECYCLE_CAMERA_CLOSED: u32 = 33;
+pub const LIFECYCLE_ADDRESS_VERIFY: u32 = 34;
+/// The user leaves. Every other way out is `FLOW_END`.
+pub const LIFECYCLE_SCAN_CANCEL: u32 = 35;
+pub const LIFECYCLE_FLOW_END: u32 = 36;
+/// A camera effect could not run.
+pub const LIFECYCLE_WORK_FAILED: u32 = 37;
+/// The verify worker returned, with or without a result. The cleanup-fault
+/// fact says native could not decode it.
+pub const LIFECYCLE_WORK_DONE: u32 = 38;
+/// Dart confirmed that the closed check is off screen.
+pub const LIFECYCLE_HIDDEN: u32 = 39;
+/// `FLOW_RETIRE` ran. The cleanup-fault fact says it did not confirm.
+pub const LIFECYCLE_EFFECTS_DONE: u32 = 40;
+
+/// Register the camera alias for this flow.
+pub const LIFECYCLE_EFFECT_CAMERA_REGISTER: u32 = 1 << 16;
+/// Close the capture, then report `CAMERA_CLOSED`.
+pub const LIFECYCLE_EFFECT_CAMERA_CLOSE: u32 = 1 << 17;
+/// Call [`vault_address_verify`] on a worker, then report `WORK_DONE`.
+pub const LIFECYCLE_EFFECT_ADDRESS_VERIFY: u32 = 1 << 18;
+/// Cover the scene. A deliberate cancel of a healthy check omits this.
+pub const LIFECYCLE_EFFECT_FLOW_COVER: u32 = 1 << 19;
+/// Drop the result, revoke the screen and clear the camera, then report
+/// `EFFECTS_DONE`.
+pub const LIFECYCLE_EFFECT_FLOW_RETIRE: u32 = 1 << 20;
+/// Read the snapshot and answer whoever it settles.
+pub const LIFECYCLE_EFFECT_FLOW_CHANGED: u32 = 1 << 21;
+
+/// No such flow.
+pub const FLOW_NONE: u32 = 0;
+pub const FLOW_SCANNING: u32 = 1;
+pub const FLOW_STOPPING: u32 = 2;
+pub const FLOW_CANDIDATE: u32 = 3;
+pub const FLOW_VERIFYING: u32 = 4;
+pub const FLOW_PRESENTING: u32 = 5;
+/// Native still owes its effects or its worker.
+pub const FLOW_CLOSING: u32 = 6;
+/// Only the hidden acknowledgement is missing.
+pub const FLOW_DRAINED: u32 = 7;
+/// Native may release the storage root. Ending the ticket removes the flow.
+pub const FLOW_CLOSED: u32 = 8;
+
+pub(super) const CLOSE_EFFECTS: u32 = LIFECYCLE_EFFECT_FLOW_COVER | LIFECYCLE_EFFECT_FLOW_RETIRE;
+
+/// `refusal` is why the flow closes, or zero for a plain cancel.
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct VaultFlowSnapshot {
+    pub phase: u32,
+    pub refusal: u32,
+}
+
+struct AddressFlow {
+    ticket: u64,
+    handle: VaultNativeToken,
+    network: NetworkId,
+    phase: u32,
+    /// `Ok` closes as a plain cancel.
+    refusal: VaultNativeStatus,
+    expires: u64,
+    /// Native owes `WORK_DONE`.
+    worker: bool,
+    claimed: bool,
+    outcome: Option<VaultNativeStatus>,
+    covered: bool,
+    /// Native confirmed `FLOW_RETIRE`.
+    retired: bool,
+    hidden: bool,
+}
+
+impl AddressFlow {
+    fn open(&self) -> bool {
+        self.phase < FLOW_CLOSING
+    }
+}
+
+#[derive(Default)]
+pub(super) struct AddressFlows {
+    current: Option<AddressFlow>,
+    /// A result never reached native, so its effects are due again.
+    resend: bool,
+}
+
+impl AddressFlows {
+    fn exact(&mut self, ticket: u64) -> Option<&mut AddressFlow> {
+        self.current.as_mut().filter(|flow| flow.ticket == ticket)
+    }
+
+    /// Milliseconds until a running verification expires.
+    pub(super) fn wake(&self, now_ms: u64) -> Option<u64> {
+        self.current
+            .as_ref()
+            .filter(|flow| flow.phase == FLOW_VERIFYING)
+            .map(|flow| flow.expires.saturating_sub(now_ms).max(1))
+    }
+}
+
+/// Whether `ticket` may carry a new flow of this kind.
+pub(crate) fn admits(owner: &ViewingOwner, ticket: u64, kind: u32) -> bool {
+    owner
+        .address_flows
+        .current
+        .as_ref()
+        .is_none_or(|flow| flow.phase == FLOW_CLOSED)
+        && owner.private_work.live(ticket)
+        && owner.private_work.kinds_of(&[ticket]) == 1 << kind
+}
+
+/// Installs the flow that owns `handle` from now on.
+pub(crate) fn install(owner: &mut ViewingOwner, ticket: u64, handle: VaultNativeToken, phase: u32) {
+    owner.address_flows.current = Some(AddressFlow {
+        ticket,
+        handle,
+        network: selected_network(),
+        phase,
+        refusal: VaultNativeStatus::Ok,
+        expires: 0,
+        worker: false,
+        claimed: false,
+        outcome: None,
+        covered: false,
+        retired: false,
+        hidden: false,
+    });
+}
+
+/// Takes the exact session, so its candidate is erased after the locks.
+fn take_session(handle: &VaultNativeToken) -> Result<SessionState, VaultNativeStatus> {
+    native_api::with_owner(|session| match &session.state {
+        SessionState::Address(current) if current.handle == handle.bytes => {
+            std::mem::take(&mut session.state)
+        }
+        _ => SessionState::Idle,
+    })
+}
+
+/// Refusals that mean a broken contract rather than an ordinary failure.
+fn faults(refusal: VaultNativeStatus) -> bool {
+    !matches!(
+        refusal,
+        VaultNativeStatus::Ok
+            | VaultNativeStatus::InvalidInput
+            | VaultNativeStatus::InvalidHandle
+            | VaultNativeStatus::Pending
+            | VaultNativeStatus::Expired
+            | VaultNativeStatus::Unavailable
+            | VaultNativeStatus::ViewingUnavailable
+            | VaultNativeStatus::ViewingStale
+    )
+}
+
+/// Closes an open flow at once and returns its effects. Nothing here waits for
+/// native: the caller drops the returned session after the locks.
+fn close(owner: &mut ViewingOwner, refusal: VaultNativeStatus, cover: bool) -> (u32, SessionState) {
+    let Some(flow) = owner.address_flows.current.as_mut() else {
+        return (0, SessionState::Idle);
+    };
+    let (refusal, session) = match take_session(&flow.handle) {
+        Ok(session) => (refusal, session),
+        Err(status) => (status, SessionState::Idle),
+    };
+    flow.phase = FLOW_CLOSING;
+    flow.refusal = refusal;
+    flow.covered = cover || faults(refusal);
+    let covered = flow.covered;
+    if faults(refusal) {
+        owner
+            .session_control
+            .report_work_fault(1 << VAULT_WORK_ADDRESS_SCAN);
+    }
+    let effects = if covered {
+        CLOSE_EFFECTS
+    } else {
+        LIFECYCLE_EFFECT_FLOW_RETIRE
+    };
+    (effects, session)
+}
+
+/// Why an open flow may not go on, if anything. `Ok` is a plain cancel.
+fn interruption(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<VaultNativeStatus> {
+    if owner.session_control.cleanup_faulted() {
+        Some(VaultNativeStatus::Internal)
+    } else if !owner.private_work.live(ticket) || facts & VAULT_FACT_FOREGROUND == 0 {
+        Some(VaultNativeStatus::Ok)
+    } else {
+        None
+    }
+}
+
+fn start(owner: &mut ViewingOwner, facts: u32, ticket: u64) -> Result<(), VaultNativeStatus> {
+    match interruption(owner, ticket, facts) {
+        Some(VaultNativeStatus::Ok) => return Err(VaultNativeStatus::ViewingStale),
+        Some(status) => return Err(status),
+        None => {}
+    }
+    if !admits(owner, ticket, VAULT_WORK_ADDRESS_SCAN) {
+        return Err(VaultNativeStatus::Pending);
+    }
+    let handle = native_api::with_owner(|session| session.address_begin(Instant::now()))??;
+    install(owner, ticket, handle, FLOW_SCANNING);
+    Ok(())
+}
+
+/// One flow event. A stale or foreign ticket changes nothing and locks nothing.
+pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLifecycleResult {
+    let _network_entry = crate::network_api::entry();
+    let mut result = VaultLifecycleResult::new(0, 0);
+    let Ok(mut owner) = healthy_lock() else {
+        // Native must still conceal what it shows. Its report asks for no more.
+        result.status = VaultNativeStatus::Internal;
+        result.effects = LIFECYCLE_EFFECT_FLOW_CHANGED;
+        if event != LIFECYCLE_EFFECTS_DONE {
+            result.effects |= CLOSE_EFFECTS;
+        }
+        return result;
+    };
+    if event == LIFECYCLE_SCAN_START {
+        match start(&mut owner, facts, ticket) {
+            Ok(()) => result.effects = LIFECYCLE_EFFECT_CAMERA_REGISTER,
+            Err(status) => result.status = status,
+        }
+        return result;
+    }
+    let session = step(&mut owner, event, now_ms, facts, ticket, &mut result);
+    if result.effects & LIFECYCLE_EFFECT_ADDRESS_VERIFY != 0 {
+        wait(&mut owner, now_ms, &mut result);
+    }
+    drop(owner);
+    drop(session);
+    result
+}
+
+fn step(
+    owner: &mut ViewingOwner,
+    event: u32,
+    now_ms: u64,
+    facts: u32,
+    ticket: u64,
+    result: &mut VaultLifecycleResult,
+) -> SessionState {
+    let interruption = interruption(owner, ticket, facts);
+    let native_fault = facts & VAULT_FACT_CLEANUP_FAULT != 0;
+    let Some(flow) = owner.address_flows.exact(ticket) else {
+        result.status = VaultNativeStatus::InvalidHandle;
+        return SessionState::Idle;
+    };
+    // The refusal to close with, and whether the close covers the scene.
+    let mut ends = None;
+    match event {
+        LIFECYCLE_CAMERA_CLOSED if flow.phase == FLOW_STOPPING => match interruption {
+            Some(refusal) => ends = Some((refusal, true)),
+            None => flow.phase = FLOW_CANDIDATE,
+        },
+        LIFECYCLE_ADDRESS_VERIFY if flow.phase == FLOW_CANDIDATE => match interruption {
+            Some(refusal) => ends = Some((refusal, true)),
+            None => {
+                flow.phase = FLOW_VERIFYING;
+                flow.expires = now_ms.saturating_add(crate::SESSION_TIMEOUT.as_millis() as u64);
+                flow.worker = true;
+                result.effects |= LIFECYCLE_EFFECT_ADDRESS_VERIFY;
+            }
+        },
+        LIFECYCLE_SCAN_CANCEL if flow.open() => {
+            ends = Some((VaultNativeStatus::Ok, interruption.is_some()));
+        }
+        LIFECYCLE_FLOW_END if flow.open() => ends = Some((VaultNativeStatus::Ok, true)),
+        LIFECYCLE_FLOW_END if !flow.covered => {
+            flow.covered = true;
+            result.effects |= LIFECYCLE_EFFECT_FLOW_COVER;
+        }
+        LIFECYCLE_WORK_FAILED if flow.open() => {
+            ends = Some((VaultNativeStatus::InvalidHandle, true));
+        }
+        LIFECYCLE_WORK_DONE if flow.worker => {
+            flow.worker = false;
+            if flow.phase == FLOW_VERIFYING {
+                let refusal = if native_fault {
+                    Some(VaultNativeStatus::Internal)
+                } else if interruption.is_some() {
+                    interruption
+                } else if now_ms >= flow.expires {
+                    Some(VaultNativeStatus::Expired)
+                } else {
+                    match flow.outcome {
+                        Some(VaultNativeStatus::Ok) => None,
+                        Some(status) => Some(status),
+                        // The worker never reached the check.
+                        None => Some(VaultNativeStatus::InvalidHandle),
+                    }
+                };
+                match refusal {
+                    Some(refusal) => ends = Some((refusal, true)),
+                    None => {
+                        flow.phase = FLOW_PRESENTING;
+                        result.effects |= LIFECYCLE_EFFECT_FLOW_CHANGED;
+                    }
+                }
+            }
+        }
+        LIFECYCLE_EFFECTS_DONE if !flow.open() => flow.retired = true,
+        LIFECYCLE_HIDDEN if !flow.open() => flow.hidden = true,
+        LIFECYCLE_SCAN_CANCEL | LIFECYCLE_FLOW_END | LIFECYCLE_WORK_FAILED => {}
+        _ => result.status = VaultNativeStatus::Pending,
+    }
+    let session = match ends {
+        Some((refusal, cover)) => {
+            let (effects, session) = close(owner, refusal, cover);
+            result.effects |= effects;
+            session
+        }
+        None => SessionState::Idle,
+    };
+    let fault = native_fault || owner.session_control.cleanup_faulted();
+    settle(owner, fault, result);
+    session
+}
+
+/// Moves a closing flow on once native owes nothing more. A fault seen on the
+/// way covers a check whose deliberate cancel had skipped the plate.
+fn settle(owner: &mut ViewingOwner, fault: bool, result: &mut VaultLifecycleResult) {
+    let Some(flow) = owner
+        .address_flows
+        .current
+        .as_mut()
+        .filter(|flow| !flow.open())
+    else {
+        return;
+    };
+    if fault {
+        flow.refusal = VaultNativeStatus::Internal;
+        if !std::mem::replace(&mut flow.covered, true) {
+            result.effects |= LIFECYCLE_EFFECT_FLOW_COVER;
+        }
+        owner
+            .session_control
+            .report_work_fault(1 << VAULT_WORK_ADDRESS_SCAN);
+    }
+    if flow.phase == FLOW_CLOSING && flow.retired && !flow.worker {
+        flow.phase = FLOW_DRAINED;
+        result.effects |= LIFECYCLE_EFFECT_FLOW_CHANGED;
+    }
+    if flow.phase == FLOW_DRAINED && flow.hidden {
+        flow.phase = FLOW_CLOSED;
+        result.effects |= LIFECYCLE_EFFECT_FLOW_CHANGED;
+    }
+}
+
+/// Every other lifecycle event ends with this. It closes a flow whose ticket
+/// that event retired or whose deadline passed, and repeats lost effects.
+pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
+    let Ok(mut owner) = healthy_lock() else {
+        if result.effects != 0 {
+            result.effects |= CLOSE_EFFECTS | LIFECYCLE_EFFECT_FLOW_CHANGED;
+        }
+        return;
+    };
+    let resend = std::mem::take(&mut owner.address_flows.resend);
+    if resend {
+        result.effects |= LIFECYCLE_EFFECT_FLOW_CHANGED;
+    }
+    let Some(flow) = owner.address_flows.current.as_ref() else {
+        return;
+    };
+    let refusal = if !owner.private_work.live(flow.ticket) {
+        Some(VaultNativeStatus::Ok)
+    } else if flow.phase == FLOW_VERIFYING && now_ms >= flow.expires {
+        Some(VaultNativeStatus::Expired)
+    } else {
+        None
+    };
+    let session = match refusal {
+        // Lost effects leave native in an unknown place, so start over.
+        _ if resend && flow.open() => close(&mut owner, VaultNativeStatus::Internal, true),
+        _ if resend => (CLOSE_EFFECTS, SessionState::Idle),
+        Some(refusal) if flow.open() => close(&mut owner, refusal, true),
+        _ => return,
+    };
+    result.effects |= session.0;
+    drop(owner);
+    drop(session);
+}
+
+/// The ticket's every resource drained, so no flow can outlive it.
+pub(super) fn ended(owner: &mut ViewingOwner, ticket: u64) -> SessionState {
+    if owner.address_flows.exact(ticket).is_none() {
+        return SessionState::Idle;
+    }
+    owner
+        .address_flows
+        .current
+        .take()
+        .and_then(|flow| take_session(&flow.handle).ok())
+        .unwrap_or_default()
+}
+
+/// Leaves the session of the current flow on its own.
+#[cfg(test)]
+pub(crate) fn detach_for_test() -> Option<VaultNativeToken> {
+    let mut owner = owner().lock().unwrap();
+    owner.address_flows.current.take().map(|flow| flow.handle)
+}
+
+/// JNI could not deliver a result. The next event repeats what it asked for.
+#[cfg(any(test, target_os = "android"))]
+pub(super) fn undelivered(owner: &mut ViewingOwner) {
+    let flows = &mut owner.address_flows;
+    flows.resend = true;
+    if let Some(flow) = flows.current.as_mut().filter(|flow| !flow.claimed) {
+        flow.worker = false;
+    }
+}
+
+/// JNI could not deliver a verified result, so it can no longer be shown.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn result_undelivered(ticket: u64) -> VaultNativeStatus {
+    let session = healthy_lock().and_then(|mut owner| {
+        let flow = owner
+            .address_flows
+            .exact(ticket)
+            .ok_or(VaultNativeStatus::InvalidHandle)?;
+        flow.outcome = Some(VaultNativeStatus::Internal);
+        take_session(&flow.handle)
+    });
+    session.err().unwrap_or(VaultNativeStatus::Ok)
+}
+
+/// Reads one flow. A poisoned owner reads as drained, so every waiter hears
+/// the storage failure.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_flow_snapshot(ticket: u64) -> VaultFlowSnapshot {
+    let Ok(mut owner) = healthy_lock() else {
+        return VaultFlowSnapshot {
+            phase: FLOW_DRAINED,
+            refusal: VaultNativeStatus::Internal as u32,
+        };
+    };
+    owner.address_flows.exact(ticket).map_or(
+        VaultFlowSnapshot {
+            phase: FLOW_NONE,
+            refusal: 0,
+        },
+        |flow| VaultFlowSnapshot {
+            phase: flow.phase,
+            refusal: flow.refusal as u32,
+        },
+    )
+}
+
+/// One decoded QR text for a scanning flow. Anything that is not an exact
+/// address leaves it scanning. The first address is copied here, closes the
+/// camera and is never asked for again.
+/// # Safety
+/// `bytes` must be readable and unchanged for `len` bytes during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_flow_fragment(
+    ticket: u64,
+    bytes: *const u8,
+    len: usize,
+) -> VaultLifecycleResult {
+    let mut result = VaultLifecycleResult::new(0, 0);
+    if bytes.is_null() || len == 0 || len > address_api::MAX_CANDIDATE_BYTES {
+        return result;
+    }
+    // SAFETY: The bounded caller-owned bytes satisfy this function's contract.
+    let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
+    if !bytes.iter().all(u8::is_ascii_graphic) {
+        return result;
+    }
+    let recognized = catch_unwind(|| address_api::candidate(bytes).map(|_| ()))
+        .unwrap_or(Err(VaultNativeStatus::Internal));
+    if recognized == Err(VaultNativeStatus::InvalidInput) {
+        return result;
+    }
+    let candidate = Zeroizing::new(bytes.to_vec());
+    let _network_entry = crate::network_api::entry();
+    let Ok(mut owner) = healthy_lock() else {
+        result.status = VaultNativeStatus::Internal;
+        result.effects = CLOSE_EFFECTS | LIFECYCLE_EFFECT_FLOW_CHANGED;
+        return result;
+    };
+    // The camera admission this frame passed already read the foreground.
+    let interruption = interruption(&owner, ticket, VAULT_FACT_FOREGROUND);
+    let Some(flow) = owner
+        .address_flows
+        .exact(ticket)
+        .filter(|flow| flow.phase == FLOW_SCANNING)
+    else {
+        result.status = VaultNativeStatus::InvalidHandle;
+        return result;
+    };
+    let refusal = match (interruption, recognized) {
+        (Some(refusal), _) => Err(refusal),
+        (None, Err(VaultNativeStatus::Internal)) => Err(VaultNativeStatus::Internal),
+        (None, Err(_)) => Err(VaultNativeStatus::InvalidHandle),
+        (None, Ok(())) => {
+            native_api::with_owner(|session| session.address_candidate(&flow.handle, candidate))
+                .and_then(|kept| kept)
+        }
+    };
+    let session = match refusal {
+        Ok(()) => {
+            flow.phase = FLOW_STOPPING;
+            result.effects = LIFECYCLE_EFFECT_CAMERA_CLOSE;
+            SessionState::Idle
+        }
+        Err(refusal) => {
+            let (effects, session) = close(&mut owner, refusal, true);
+            result.effects = effects;
+            session
+        }
+    };
+    drop(owner);
+    drop(session);
+    result
+}
+
+/// Runs `ADDRESS_VERIFY` on a native worker against the candidate this flow
+/// keeps. Derivation holds no lock; a flow that closes meanwhile stops it and
+/// refuses its late result.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_address_verify(ticket: u64) -> address_api::VaultAddressVerificationResult {
+    let claimed = healthy_lock().and_then(|mut owner| {
+        let flow = owner
+            .address_flows
+            .exact(ticket)
+            .filter(|flow| flow.phase == FLOW_VERIFYING && !flow.claimed)
+            .ok_or(VaultNativeStatus::InvalidHandle)?;
+        flow.claimed = true;
+        let candidate =
+            native_api::with_owner(|session| session.address_take_candidate(&flow.handle))??;
+        Ok((flow.handle.clone(), flow.network, candidate))
+    });
+    let (handle, network, candidate) = match claimed {
+        Ok(claimed) => claimed,
+        Err(status) => return address_api::VaultAddressVerificationResult::failure(status),
+    };
+    let mut result = address_api::verify(&handle, &candidate);
+    drop(candidate);
+    let expected = match network {
+        NetworkId::Mainnet => 1,
+        NetworkId::Testnet => 2,
+    };
+    if result.status == VaultNativeStatus::Ok && result.active_network != expected {
+        result = address_api::VaultAddressVerificationResult::failure(
+            VaultNativeStatus::NetworkMismatch,
+        );
+    }
+    if let Ok(mut owner) = healthy_lock()
+        && let Some(flow) = owner.address_flows.exact(ticket)
+    {
+        flow.outcome = Some(result.status);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests;

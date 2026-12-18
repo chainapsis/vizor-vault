@@ -6,10 +6,12 @@
 //! `USER_LOCK` read every fact; the others read only the device. Events come from
 //! the main thread, except `ADMISSION`, which any thread may ask, and `DRAIN`,
 //! which the native worker runs because it may erase secrets.
+//! Events of an address check belong to `address_flow` and use this same shape.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{
+    address_flow::{self, LIFECYCLE_EFFECTS_DONE, LIFECYCLE_SCAN_START},
     admission::*,
     auto_lock::{AutoLockDecision, AutoLockEvent},
     *,
@@ -85,7 +87,7 @@ pub struct VaultLifecycleResult {
 }
 
 impl VaultLifecycleResult {
-    fn new(effects: u32, flags: u32) -> Self {
+    pub(super) fn new(effects: u32, flags: u32) -> Self {
         Self {
             status: VaultNativeStatus::Ok,
             effects,
@@ -122,7 +124,19 @@ pub extern "C" fn vault_lifecycle_event(
     if facts & !KNOWN_FACTS != 0 {
         return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
     }
-    catch_unwind(|| match event {
+    catch_unwind(|| {
+        if (LIFECYCLE_SCAN_START..=LIFECYCLE_EFFECTS_DONE).contains(&event) {
+            return address_flow::event(event, now_ms, facts, arg);
+        }
+        let mut result = lifecycle_event(event, now_ms, facts, arg);
+        address_flow::follow(now_ms, &mut result);
+        result
+    })
+    .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal))
+}
+
+fn lifecycle_event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
+    match event {
         LIFECYCLE_ACTIVE => report(AutoLockEvent::Active, now_ms, facts, 0),
         LIFECYCLE_INACTIVE => report(AutoLockEvent::Inactive, now_ms, facts, 0),
         LIFECYCLE_BACKGROUND => {
@@ -147,8 +161,7 @@ pub extern "C" fn vault_lifecycle_event(
         LIFECYCLE_USER_LOCK => user_lock(now_ms, facts, arg != 0),
         LIFECYCLE_CLOSE_HIDDEN => close_hidden(now_ms),
         _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
-    })
-    .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal))
+    }
 }
 
 fn report(event: AutoLockEvent, now_ms: u64, facts: u32, ticket: u64) -> VaultLifecycleResult {
@@ -197,7 +210,7 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
 }
 
 /// Asks for a worker step when one is due, and for the next wake.
-fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult) {
+pub(super) fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult) {
     if owner.session_control.queue_drain() {
         result.flags |= LIFECYCLE_FLAG_DRAIN;
     }
@@ -206,6 +219,7 @@ fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult
         .next_wake(now_ms)
         .into_iter()
         .chain(owner.auto_lock.grace_ms(now_ms))
+        .chain(owner.address_flows.wake(now_ms))
         .min()
         .unwrap_or(0);
 }
@@ -336,6 +350,7 @@ fn close_hidden(now_ms: u64) -> VaultLifecycleResult {
 pub(crate) fn lifecycle_delivery_failed() {
     if let Ok(mut owner) = owner().lock() {
         owner.session_control.drain_undelivered();
+        address_flow::undelivered(&mut owner);
     }
 }
 

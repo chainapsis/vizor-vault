@@ -38,7 +38,7 @@ internal object NativeBridge {
     // Closed signing-round custody. All capabilities remain in Kotlin/native
     // memory and must never be serialized over a Flutter channel.
     external fun unifiedScanBegin(): ByteArray?
-    external fun unifiedScanAdoptAddress(neutral: ByteArray, address: ByteArray): ByteArray?
+    external fun unifiedScanAdoptAddress(neutral: ByteArray, ticket: Long, address: ByteArray): Int
     external fun unifiedScanAdoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray?
     external fun roundScanBegin(): ByteArray
     external fun roundScanFrame(scan: ByteArray, fragment: ByteArray): ByteArray
@@ -85,9 +85,10 @@ internal object NativeBridge {
     external fun beginPhraseReveal(): ByteArray
     // Fixed status + 48 secret bytes, native-only; the caller must clear it.
     external fun revealVaultPhrase(handle: ByteArray, authenticated: ByteArray): ByteArray
-    external fun beginAddressScan(): ByteArray
+    external fun flowFragment(ticket: Long, fragment: ByteArray): ByteArray?
+    external fun flowSnapshot(ticket: Long): Long
     external fun classifyAddressCandidate(address: ByteArray): ByteArray
-    external fun verifyVaultAddress(handle: ByteArray, address: ByteArray): ByteArray
+    external fun addressVerify(ticket: Long): ByteArray?
     external fun cancelNativeHandle(handle: ByteArray): Int
     // Process registry of private work and its sticky cleanup-fault latch.
     external fun workBegin(kind: Int): Long

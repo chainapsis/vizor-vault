@@ -280,6 +280,7 @@ extension NativeBridge {
   func applyLifecycleEffect(_: SessionCall, _ effect: UInt32) {
     precondition(Thread.isMainThread)
     switch effect {
+    case VAULT_LIFECYCLE_EFFECT_CAMERA_REGISTER...VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED: addressScans.effect(effect); return
     case VAULT_LIFECYCLE_EFFECT_RETIRE:
       revokeQrKeepAwake()
       session.privateWorkEffects.applyRetirements()
@@ -416,7 +417,6 @@ extension NativeBridge {
   private func retireSensitiveState() {
     installCredentialCover(self.session.call)
     session.privateWorkEffects.applyRetirements()
-    addressScans.applyRetirements()
     session.multiWalletMutationLock.lock()
     session.credentialBackgroundEpoch &+= 1
     session.multiWalletMutationLock.unlock()
@@ -473,7 +473,6 @@ extension NativeBridge {
     session.privacyCover.require(republish: lifecycleGate.foregroundActive)
     session.lifecycle.send(VAULT_LIFECYCLE_INACTIVE)
     session.privateWorkEffects.applyRetirements()
-    addressScans.applyRetirements()
     revokeQrKeepAwake()
     session.connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()

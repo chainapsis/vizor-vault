@@ -46,9 +46,9 @@ final class IOSLifecycleDriver {
   }
 
   @discardableResult
-  func send(_ event: UInt32, _ arg: UInt64 = 0,
+  func send(_ event: UInt32, _ arg: UInt64 = 0, facts own: UInt32 = 0,
             within barrier: (() -> VaultLifecycleResult) -> VaultLifecycleResult = { $0() }) -> VaultLifecycleResult {
-    let seen = (deviceSafe() ? VAULT_FACT_DEVICE_SAFE : 0) | ([VAULT_LIFECYCLE_WAKE, VAULT_LIFECYCLE_USER_LOCK].contains(event) ? facts() : 0)
+    let seen = (deviceSafe() ? VAULT_FACT_DEVICE_SAFE : 0) | ([VAULT_LIFECYCLE_WAKE, VAULT_LIFECYCLE_USER_LOCK].contains(event) ? facts() : own)
     let result = barrier { report(event, now(), seen, arg) }
     let ticket = event == VAULT_LIFECYCLE_WAKE ? arg : 0
     if Thread.isMainThread { apply(result, ticket) } else { DispatchQueue.main.async { self.apply(result, ticket) } }
@@ -60,7 +60,7 @@ final class IOSLifecycleDriver {
     if result.reply != 0 { callback(result.reply) } else { replies[result.ticket, default: []].append(callback) }
   }
 
-  private func apply(_ result: VaultLifecycleResult, _ ticket: UInt64) {
+  func apply(_ result: VaultLifecycleResult, _ ticket: UInt64 = 0) {
     // First, because an effect may report again and its timer is the newer one.
     if result.wake_ms > 0 {
       cancelTimer?()

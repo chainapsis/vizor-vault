@@ -154,33 +154,28 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanAdoptA
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     neutral: JByteArray<'local>,
+    ticket: jlong,
     address: JByteArray<'local>,
-) -> jbyteArray {
+) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
-        let neutral = match native_token(&env, &neutral) {
-            Ok(value) => value,
-            Err(status) => {
-                return owned_lease_packet(&env, VaultNativeLeaseResult::failure(status), |_| {
-                    VaultNativeStatus::InvalidHandle
-                });
-            }
-        };
-        let result = match address_bytes(
+        let neutral = native_token(&env, &neutral)?;
+        let address = address_bytes(
             &env,
             &address,
             vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES,
-        ) {
-            // SAFETY: The bounded zeroizing copy remains immutable through return.
-            Ok(address) => unsafe {
-                vault_unified_scan_adopt_address(neutral, address.as_ptr(), address.len())
-            },
-            Err(status) => VaultNativeLeaseResult::failure(status),
-        };
-        owned_lease_packet(&env, result, |selected| {
-            vault_native_cancel_handle(selected)
+        )?;
+        // SAFETY: The bounded zeroizing copy remains immutable through return.
+        Ok(unsafe {
+            vault_unified_scan_adopt_address(
+                neutral,
+                ticket as u64,
+                address.as_ptr(),
+                address.len(),
+            )
         })
     }))
-    .unwrap_or(ptr::null_mut())
+    .unwrap_or(Err(VaultNativeStatus::Internal))
+    .unwrap_or_else(|status| status) as jint
 }
 
 #[unsafe(no_mangle)]

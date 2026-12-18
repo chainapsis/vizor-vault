@@ -817,7 +817,7 @@ intake admits `vv-round-request` on
 [both networks](SECURITY.md#experimental-post-quantum-transparent-signing).
 Ordinary TEX and [linked Bonsai payments](SECURITY.md#linked-bonsai-payment-to-tex)
 use the same two-member round, transparent edge check and approval.
-Account export uses `vv-account`. Plain address verification has its own native
+Account export uses `vv-account`. Plain address verification has its own camera
 purpose and preserves complete receiver coverage.
 
 `revealReceiveAddress` returns both receive addresses in one display. Follow the
@@ -902,6 +902,19 @@ each answer. A wake only asks Rust to look again, so an early, late or repeated
 timer changes nothing. The worker step may erase secrets, so it never runs on the
 main thread; it reads no native fact. Android keeps this driver for the whole
 process, so a Lock finishes after the last Activity is gone.
+
+A receive-address check uses the same entry, from its scan to the hidden
+acknowledgement.
+[`address_flow`](../crates/vault-mobile/src/viewing_api/address_flow.rs) keeps
+its one phase, its accepted candidate, its 120-second verification deadline and
+what its close still waits for. The work ticket names the check; an address from
+a unified scan takes that scan's ticket. Native registers and closes the camera,
+runs the verify worker, covers and revokes the screen, and reports each as done.
+A lifecycle event that retires the ticket closes the check in the same step and
+erases the candidate before native runs an effect. The check closes fully only
+after the worker returned, the close effects ran and Flutter acknowledged the
+hidden screen, whichever comes last. Native then releases the storage root, and
+only native ends the ticket. An event with a stale ticket changes nothing.
 
 One Rust decision admits protected work on both platforms. Native names what it
 is about to do (start, read, close, resume, camera or owned) and reports only

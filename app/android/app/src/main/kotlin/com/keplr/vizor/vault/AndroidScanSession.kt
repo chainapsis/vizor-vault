@@ -36,16 +36,12 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         private set
 
     fun createAddressScans() = AndroidVaultAddressScan(
-        activity.nativeVault, SystemVaultScheduler(), { host.isForeground }, { activity.cameraAdmissions.hasOwner },
-        { activity.rustAdmission.transition { NativeBridge.beginAddressScan() } },
-        { address -> NativeBridge.classifyAddressCandidate(address) },
+        SystemVaultScheduler(), activity.lifecycleDriver, { host.isForeground },
         { handle -> activity.rustAdmission.transition { activity.cameraAdmissions.beginScan(handle, CameraPurpose.RECEIVE_ADDRESS) } },
         { handle -> activity.rustAdmission.transition { activity.cameraAdmissions.clearHandle(handle)?.invoke() } },
-        { handle -> activity.rustAdmission.transition { NativeBridge.cancelNativeHandle(handle) } },
-        { id, userCancelled -> addressPrivacyId = id; revokeScan("addressScan", id, userCancelled) },
-        { coverReviewDisplay() },
-        { NativeBridge.signerNetwork() }, RustPrivateWork(PrivateWorkCode.ADDRESS_SCAN),
-        { id -> checkNotNull(host.nativeScope?.takeIf { it.kind == ScopeKind.ADDRESS && it.id == id }?.owner?.privateWork) },
+        { id -> addressPrivacyId = id; revokeScan("addressScan", id, userCancelled = true) },
+        { coverReviewDisplay() }, RustPrivateWork(PrivateWorkCode.ADDRESS_SCAN),
+        { id -> host.nativeScope?.takeIf { it.id == id }?.owner },
     )
 
     fun createSharedSpends() = AndroidSharedSpendCoordinator(
@@ -67,7 +63,9 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             override fun messageType(fragment: ByteArray) = NativeBridge.urMessageType(fragment)
             override fun classifyAddress(address: ByteArray) = activity.rustAdmission.transition { NativeBridge.classifyAddressCandidate(address) }
             override fun selectedNetwork() = activity.rustAdmission.transition { NativeBridge.signerNetwork() }
-            override fun adoptAddress(neutral: ByteArray, address: ByteArray) = activity.rustAdmission.transition { NativeBridge.unifiedScanAdoptAddress(neutral, address) }
+            override fun adoptAddress(neutral: ByteArray, id: String, address: ByteArray) = activity.rustAdmission.transition {
+                NativeBridge.unifiedScanAdoptAddress(neutral, host.nativeScope?.takeIf { it.id == id }?.owner?.privateWork?.ticket ?: 0, address)
+            }
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray) = activity.rustAdmission.transition { NativeBridge.unifiedScanAdoptRound(neutral, fragment) }
             override fun cancel(neutral: ByteArray) = activity.rustAdmission.transition { NativeBridge.cancelNativeHandle(neutral) }
         },
@@ -79,11 +77,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                         "replacementCandidate" to false, "signingRound" to true)
                 }
             }
-            override fun address(id: String, lease: NativeLease, address: ByteArray,
-                stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = activity.rustAdmission.transition {
-                val parentWork = host.nativeScope?.takeIf { it.id == id }?.owner?.privateWork
-                    ?: throw VaultFailure(VaultFailureCode.STORAGE)
-                activity.addressScans.adoptCandidate(id, lease, address, stop, network, parentWork).map { adopted ->
+            override fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>> = activity.rustAdmission.transition {
+                activity.addressScans.adoptCandidate(id, stop).map { adopted ->
                     mapOf("version" to 1, "id" to id, "handle" to adopted.handle)
                 }
             }

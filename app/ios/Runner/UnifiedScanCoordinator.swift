@@ -14,17 +14,15 @@ final class IOSUnifiedScanCoordinator {
   }
 
   typealias AddressNative = (
-    VaultNativeToken, IOSUnifiedFrozenFrame,
-    @escaping (VaultNativeLeaseResult?) -> Void
+    VaultNativeToken, UInt64, IOSUnifiedFrozenFrame,
+    @escaping (UInt32?) -> Void
   ) -> Void
   typealias RoundNative = (
     VaultNativeToken, IOSUnifiedFrozenFrame,
     @escaping (VaultRoundScanResult?) -> Void
   ) -> Void
   typealias AdoptAddress = (
-    String, VaultNativeLeaseResult,
-    IOSVaultStorageGate.Owner, IOSUnifiedFrozenFrame, IOSUnifiedCaptureStop, IOSVaultNetwork,
-    (String) -> Bool
+    String, UInt32, IOSVaultStorageGate.Owner, IOSUnifiedCaptureStop, (String) -> Bool
   ) -> Result<[String: Any], IOSVaultFailure>
   typealias AdoptRound = (
     String, VaultRoundScanResult,

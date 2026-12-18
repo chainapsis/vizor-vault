@@ -280,7 +280,6 @@ open class MainActivity : FlutterActivity() {
         frozenPreview.clearAll()
         qrPresentation.revokeAll()
         privateWorkEffects.applyRetirements()
-        addressScans.applyRetirements()
         val capture = scanSession.currentCapture
         val scope = nativeScope
         // Retirement posted the exact stop; preserve its closed/never-started
@@ -949,7 +948,6 @@ open class MainActivity : FlutterActivity() {
         qrPresentation.revokeAll()
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
         privateWorkEffects.applyRetirements()
-        addressScans.applyRetirements()
         // Rust reports which exact owners remain live. Native only pauses their
         // OS resources and keeps their original cleanup owners.
         val liveWork = privateWorkEffects.hasLiveWork
