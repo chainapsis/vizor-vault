@@ -2582,6 +2582,38 @@ fn attempt_order_requires_matching_counter_readback_and_checkpoints_before_biome
 }
 
 #[test]
+fn probe_clears_the_unwrapped_root_before_policy_and_biometric_prompt() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    assert!(
+        crate::viewing_api::operation::flow_root_present_for_test(ticket),
+        "the root is present for the probe"
+    );
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert!(
+        !crate::viewing_api::operation::flow_root_present_for_test(ticket),
+        "the unwrapped root is cleared right after the probe"
+    );
+    assert_eq!(
+        complete_checkpoint(ticket, NOW).action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    assert_eq!(
+        complete_policy(ticket, &policy(true, 1), NOW).action,
+        VAULT_CREDENTIAL_ACTION_BIOMETRIC
+    );
+    assert!(!crate::viewing_api::operation::flow_root_present_for_test(ticket));
+    let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    end_ticket(ticket);
+}
+
+#[test]
 fn work_and_biometric_results_with_a_stale_action_revision_change_nothing() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _session, ticket) = selected_phrase_flow();

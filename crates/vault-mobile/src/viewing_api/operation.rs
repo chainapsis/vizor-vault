@@ -1693,6 +1693,7 @@ unsafe fn credential_probe_impl(
             {
                 let token = Arc::new(Zeroizing::new(reserved.token.to_vec()));
                 flow.wallet_token = Some(Arc::clone(&token));
+                flow.root = None;
                 let generation = flow.generation;
                 (token, generation)
             }
@@ -1736,6 +1737,7 @@ unsafe fn credential_probe_impl(
         now_ms,
         &clock_boot,
     );
+    drop(root);
     #[cfg(test)]
     test_hooks::pause_after_probe();
     let Ok(mut owner) = healthy_lock() else {
@@ -2785,6 +2787,16 @@ fn credential_step_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     } else {
         credential_commit_impl(ticket, now_ms)
     }
+}
+
+#[cfg(test)]
+pub(crate) fn flow_root_present_for_test(ticket: u64) -> bool {
+    healthy_lock().ok().is_some_and(|owner| {
+        owner
+            .operation
+            .current(ticket)
+            .is_some_and(|flow| flow.root.is_some())
+    })
 }
 
 #[cfg(test)]
