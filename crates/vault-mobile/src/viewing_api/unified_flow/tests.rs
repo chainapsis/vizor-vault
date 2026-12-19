@@ -1511,17 +1511,10 @@ fn background_retirement_closes_an_open_scan_and_drops_the_neutral_owner() {
 fn credential_result_carries_pending_unified_and_camera_effects() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
-    let (ticket, started) = start(false);
+    let ticket = crate::vault_work_begin(VAULT_WORK_UNIFIED_SCAN);
+    assert_ne!(ticket, 0);
+    let started = crate::vault_lifecycle_event(LIFECYCLE_UNIFIED_SCAN_START, 1, FRONT, ticket);
     assert_eq!(started.status, VaultNativeStatus::Ok);
-    {
-        let mut owner = crate::viewing_api::healthy_lock().unwrap();
-        super::super::camera::register(
-            &mut owner,
-            ticket,
-            crate::viewing_api::camera::VAULT_CAMERA_PURPOSE_UNIFIED,
-        )
-        .unwrap();
-    }
     let reserved = crate::vault_camera_reserve(ticket, 7, 0, FRONT);
     assert_eq!(reserved.status, VaultNativeStatus::Ok);
     assert_ne!(reserved.ticket, 0);
