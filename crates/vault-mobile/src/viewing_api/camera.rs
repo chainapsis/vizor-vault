@@ -1244,6 +1244,10 @@ pub extern "C" fn vault_camera_reserve(
         };
         return result;
     }
+    if !owner.private_work.live(ticket) {
+        result.status = VaultNativeStatus::InvalidHandle;
+        return result;
+    }
     result = owner.camera.reserve_registered(ticket, view_id);
     if result.status == VaultNativeStatus::Ok && result.reply == 0 && result.ticket != 0 {
         result.effects = owner.camera.pending_effects();

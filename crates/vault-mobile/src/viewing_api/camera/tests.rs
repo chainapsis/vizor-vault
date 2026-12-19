@@ -21,6 +21,24 @@ fn reset_slot() {
     foreground_at(0);
 }
 
+fn work_kind(purpose: u32) -> u32 {
+    use crate::viewing_api::private_work::{
+        VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_SIGNING_ROUND, VAULT_WORK_UNIFIED_SCAN,
+    };
+    match purpose {
+        VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS => VAULT_WORK_ADDRESS_SCAN,
+        VAULT_CAMERA_PURPOSE_UNIFIED => VAULT_WORK_UNIFIED_SCAN,
+        VAULT_CAMERA_PURPOSE_REQUEST_REVIEW => VAULT_WORK_SIGNING_ROUND,
+        _ => panic!("unknown camera purpose"),
+    }
+}
+
+fn live_work(purpose: u32) -> u64 {
+    let ticket = crate::vault_work_begin(work_kind(purpose));
+    assert_ne!(ticket, 0);
+    ticket
+}
+
 fn register_slot(ticket: u64, purpose: u32) {
     with_owner(|owner| {
         assert_eq!(register(owner, ticket, purpose), Ok(()));
@@ -134,7 +152,8 @@ fn reserve_register_and_start_budget_order() {
     assert_eq!(missing.status, VaultNativeStatus::InvalidHandle);
     assert_eq!(missing.ticket, 0);
 
-    register_slot(7, VAULT_CAMERA_PURPOSE_UNIFIED);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    register_slot(work, VAULT_CAMERA_PURPOSE_UNIFIED);
     let registered = crate::vault_camera_snapshot(0);
     assert_eq!(registered.phase, VAULT_CAMERA_PHASE_REGISTERED);
     assert_eq!(registered.ticket, 0);
@@ -144,7 +163,7 @@ fn reserve_register_and_start_budget_order() {
     let wrong = reserve_at(8, 101, 0);
     assert_eq!(wrong.status, VaultNativeStatus::InvalidHandle);
 
-    let reserved = reserve_at(7, 101, 0);
+    let reserved = reserve_at(work, 101, 0);
     assert_eq!(reserved.status, VaultNativeStatus::Ok);
     assert_eq!(reserved.reply, 0);
     assert_eq!(reserved.ticket, 1);
@@ -158,13 +177,13 @@ fn reserve_register_and_start_budget_order() {
     assert_eq!(snap.fault, VAULT_CAMERA_FAULT_NONE);
 
     // Lost reserve result: the same ticket/view returns the same camera id.
-    let retry = reserve_at(7, 101, 1);
+    let retry = reserve_at(work, 101, 1);
     assert_eq!(
         (retry.status, retry.ticket, retry.reply),
         (VaultNativeStatus::Ok, 1, 0)
     );
     // Another view cannot take the reserved slot.
-    let other_view = reserve_at(7, 102, 1);
+    let other_view = reserve_at(work, 102, 1);
     assert_eq!(
         (other_view.status, other_view.reply, other_view.ticket),
         (VaultNativeStatus::Ok, LIFECYCLE_REPLY_BUSY, 0)
@@ -202,10 +221,42 @@ fn reserve_register_and_start_budget_order() {
 }
 
 #[test]
+fn reserve_requires_a_live_work_ticket_and_issues_no_camera_id_otherwise() {
+    let _guard = crate::global_c_abi_test_guard();
+    foreground_at(0);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    register_slot(work, VAULT_CAMERA_PURPOSE_UNIFIED);
+    assert_eq!(crate::vault_work_end(work), VaultNativeStatus::Ok);
+    let refused = reserve_at(work, 7, 0);
+    assert_eq!(
+        (refused.status, refused.ticket, refused.reply),
+        (VaultNativeStatus::InvalidHandle, 0, 0)
+    );
+    let snap = crate::vault_camera_snapshot(0);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_REGISTERED);
+    assert_eq!(snap.ticket, 0);
+
+    assert!(close_owned_at(work, 0, VaultNativeStatus::Ok));
+    assert_eq!(
+        crate::vault_camera_snapshot(0),
+        VaultCameraSnapshot::default()
+    );
+    let next_work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    register_slot(next_work, VAULT_CAMERA_PURPOSE_UNIFIED);
+    let reserved = reserve_at(next_work, 7, 0);
+    assert_eq!(reserved.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        reserved.ticket, 1,
+        "the refused reserve consumed no camera id"
+    );
+}
+
+#[test]
 fn opened_streaming_first_frame_and_old_ack_after_newer_action() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = started(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = started(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     assert_eq!(ack_at(camera, 0).status, VaultNativeStatus::Ok);
     let old_revision = crate::vault_camera_snapshot(camera).revision;
 
@@ -250,7 +301,8 @@ fn opened_streaming_first_frame_and_old_ack_after_newer_action() {
 fn pause_resume_refuses_frames_and_reopens_only_current_epoch() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     with_owner(|owner| {
         assert!(frame_admitted(owner, 1, VAULT_CAMERA_PURPOSE_UNIFIED, None));
         assert!(frame_admitted(
@@ -340,7 +392,8 @@ fn pause_resume_refuses_frames_and_reopens_only_current_epoch() {
 fn lock_closes_frames_repeats_close_and_orders_hidden_release() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
 
     let locked = at(LIFECYCLE_LOCK_NOW, 50, FRONT, 0);
     assert_eq!(locked.status, VaultNativeStatus::Ok);
@@ -409,7 +462,8 @@ fn lock_closes_frames_repeats_close_and_orders_hidden_release() {
 fn start_timeout_is_expired_ordinary_close_and_rearms_after_resume() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = started(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = started(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     assert_eq!(ack_at(camera, 0).status, VaultNativeStatus::Ok);
     assert_eq!(
         at(LIFECYCLE_CAMERA_START, 0, FRONT, camera).wake_ms,
@@ -434,12 +488,14 @@ fn start_timeout_is_expired_ordinary_close_and_rearms_after_resume() {
     complete_close(camera, 10_001, false, true);
 
     // A fresh scan reserves after the ordinary close released the slot.
-    let next = reserve_ok(2, VAULT_CAMERA_PURPOSE_UNIFIED, 8);
+    let next_work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let next = reserve_ok(next_work, VAULT_CAMERA_PURPOSE_UNIFIED, 8);
     assert_eq!(next, 2);
     reset_slot();
 
     // A transient pause before OPENED cancels the deadline; resume re-arms it.
-    let camera = started(11, VAULT_CAMERA_PURPOSE_UNIFIED, 71);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = started(work, VAULT_CAMERA_PURPOSE_UNIFIED, 71);
     assert_eq!(ack_at(camera, 0).status, VaultNativeStatus::Ok);
     let paused = at(LIFECYCLE_INACTIVE, 100, FRONT, 0);
     assert_eq!(paused.status, VaultNativeStatus::Ok);
@@ -477,7 +533,8 @@ fn start_timeout_is_expired_ordinary_close_and_rearms_after_resume() {
 fn pause_drops_unacknowledged_run_and_never_resumes_before_run_ack() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = reserve_ok(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = reserve_ok(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     let start = at(LIFECYCLE_CAMERA_START, 5, FRONT, camera);
     assert_eq!(start.status, VaultNativeStatus::Ok);
     assert_eq!(
@@ -510,7 +567,8 @@ fn pause_drops_unacknowledged_run_and_never_resumes_before_run_ack() {
 
     // After an acknowledged run, resume sends resume and never run again.
     reset_slot();
-    let camera = reserve_ok(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = reserve_ok(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     assert_eq!(
         at(LIFECYCLE_CAMERA_START, 5, FRONT, camera).status,
         VaultNativeStatus::Ok
@@ -539,7 +597,8 @@ fn ordinary_failures_and_cancels_release_for_the_next_reserve() {
     foreground_at(0);
 
     // Work failure without the cleanup-fault fact is an ordinary close.
-    let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     let failed = at(LIFECYCLE_CAMERA_WORK_FAILED, 10, FRONT, camera);
     assert_eq!(failed.status, VaultNativeStatus::Ok);
     assert_ne!(failed.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
@@ -548,15 +607,17 @@ fn ordinary_failures_and_cancels_release_for_the_next_reserve() {
     assert_eq!(snap.refusal, VaultNativeStatus::Unavailable as u32);
     assert_eq!(snap.fault, VAULT_CAMERA_FAULT_NONE);
     complete_close(camera, 11, true, true);
-    let next = reserve_ok(2, VAULT_CAMERA_PURPOSE_UNIFIED, 8);
+    let next_work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let next = reserve_ok(next_work, VAULT_CAMERA_PURPOSE_UNIFIED, 8);
     assert_eq!(next, 2);
 
     // Cancelling while reserved (before START) is ordinary and releases.
     reset_slot();
-    let camera = reserve_ok(11, VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, 71);
+    let work = live_work(VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS);
+    let camera = reserve_ok(work, VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, 71);
     let snap = crate::vault_camera_snapshot(camera);
     assert!(close_owned_at(
-        11,
+        work,
         snap.consumer_epoch,
         VaultNativeStatus::Ok
     ));
@@ -565,15 +626,17 @@ fn ordinary_failures_and_cancels_release_for_the_next_reserve() {
         VAULT_CAMERA_PHASE_CLOSING
     );
     complete_close(camera, 20, false, true);
-    let next = reserve_ok(12, VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, 72);
+    let next_work = live_work(VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS);
+    let next = reserve_ok(next_work, VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, 72);
     assert_eq!(next, 2);
 
     // Cancelling during STARTING also releases; a late OPENED/STREAMING stays ignored.
     reset_slot();
-    let camera = started(21, VAULT_CAMERA_PURPOSE_UNIFIED, 81);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = started(work, VAULT_CAMERA_PURPOSE_UNIFIED, 81);
     let snap = crate::vault_camera_snapshot(camera);
     assert!(close_owned_at(
-        21,
+        work,
         snap.consumer_epoch,
         VaultNativeStatus::Ok
     ));
@@ -589,7 +652,8 @@ fn ordinary_failures_and_cancels_release_for_the_next_reserve() {
         );
     }
     complete_close(camera, 30, true, true);
-    let next = reserve_ok(22, VAULT_CAMERA_PURPOSE_UNIFIED, 82);
+    let next_work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let next = reserve_ok(next_work, VAULT_CAMERA_PURPOSE_UNIFIED, 82);
     assert_eq!(next, 2);
 }
 
@@ -597,7 +661,8 @@ fn ordinary_failures_and_cancels_release_for_the_next_reserve() {
 fn cleanup_fault_is_sticky_against_reset_lock_background_and_new_scan() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
 
     let faulted = at(
         LIFECYCLE_CAMERA_WORK_FAILED,
@@ -732,10 +797,11 @@ fn cleanup_fault_reports_the_slot_purpose_work_fault() {
 fn handoff_fault_needs_full_proof_and_handoff_keeps_two_purposes_closed() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     let snap = crate::vault_camera_snapshot(camera);
     let epoch = snap.consumer_epoch;
-    assert!(with_owner(|owner| fence(owner, 1, epoch)));
+    assert!(with_owner(|owner| fence(owner, work, epoch)));
     let snap = crate::vault_camera_snapshot(camera);
     assert_eq!(snap.phase, VAULT_CAMERA_PHASE_FENCING);
     assert_eq!(snap.actions, VAULT_CAMERA_ACTION_FENCE);
@@ -751,7 +817,7 @@ fn handoff_fault_needs_full_proof_and_handoff_keeps_two_purposes_closed() {
     // ingress during HANDOFF.
     assert!(with_owner(|owner| handoff(
         owner,
-        1,
+        work,
         epoch,
         VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
     )));
@@ -763,25 +829,25 @@ fn handoff_fault_needs_full_proof_and_handoff_keeps_two_purposes_closed() {
     with_owner(|owner| {
         assert!(!frame_admitted(
             owner,
-            1,
+            work,
             VAULT_CAMERA_PURPOSE_UNIFIED,
             None
         ));
         assert!(!frame_admitted(
             owner,
-            1,
+            work,
             VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
             None
         ));
         assert!(!frame_admitted(
             owner,
-            1,
+            work,
             VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
             Some(epoch)
         ));
         assert!(!frame_admitted(
             owner,
-            1,
+            work,
             VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
             Some(epoch + 1)
         ));
@@ -795,25 +861,25 @@ fn handoff_fault_needs_full_proof_and_handoff_keeps_two_purposes_closed() {
     );
 
     // Selection seen opens only the new purpose/epoch.
-    assert!(with_owner(|owner| selection_seen(owner, 1, epoch + 1)));
+    assert!(with_owner(|owner| selection_seen(owner, work, epoch + 1)));
     let snap = crate::vault_camera_snapshot(camera);
     assert_eq!(snap.phase, VAULT_CAMERA_PHASE_ACTIVE);
     with_owner(|owner| {
         assert!(!frame_admitted(
             owner,
-            1,
+            work,
             VAULT_CAMERA_PURPOSE_UNIFIED,
             None
         ));
         assert!(!frame_admitted(
             owner,
-            1,
+            work,
             VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
             Some(epoch)
         ));
         assert!(frame_admitted(
             owner,
-            1,
+            work,
             VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
             Some(epoch + 1)
         ));
@@ -826,7 +892,7 @@ fn handoff_fault_needs_full_proof_and_handoff_keeps_two_purposes_closed() {
     });
     // A former owner epoch cannot close the selected capture.
     let snap = crate::vault_camera_snapshot(camera);
-    assert!(!close_owned_at(1, epoch, VaultNativeStatus::Ok));
+    assert!(!close_owned_at(work, epoch, VaultNativeStatus::Ok));
     assert!(!close_owned_at(
         2,
         snap.consumer_epoch,
@@ -838,16 +904,17 @@ fn handoff_fault_needs_full_proof_and_handoff_keeps_two_purposes_closed() {
     );
 
     reset_slot();
-    let camera = streaming(11, VAULT_CAMERA_PURPOSE_UNIFIED, 71);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 71);
     let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
-    assert!(with_owner(|owner| fence(owner, 11, epoch)));
+    assert!(with_owner(|owner| fence(owner, work, epoch)));
     assert_eq!(
         at(LIFECYCLE_CAMERA_FENCED, 3, FRONT, camera).status,
         VaultNativeStatus::Ok
     );
     assert!(with_owner(|owner| handoff(
         owner,
-        11,
+        work,
         epoch,
         VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
     )));
@@ -886,7 +953,8 @@ fn handoff_fault_needs_full_proof_and_handoff_keeps_two_purposes_closed() {
         crate::vault_camera_snapshot(0),
         VaultCameraSnapshot::default()
     );
-    let next = reserve_ok(12, VAULT_CAMERA_PURPOSE_UNIFIED, 72);
+    let next_work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let next = reserve_ok(next_work, VAULT_CAMERA_PURPOSE_UNIFIED, 72);
     assert_eq!(next, 2);
 }
 
@@ -895,7 +963,8 @@ fn close_cancels_pending_actions_and_disposed_counts_as_hidden() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
     // Pending actions exist before the close.
-    let camera = started(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = started(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     assert_eq!(ack_at(camera, 0).status, VaultNativeStatus::Ok);
     assert_eq!(
         at(LIFECYCLE_CAMERA_OPENED, 1, FRONT, camera).status,
@@ -908,7 +977,7 @@ fn close_cancels_pending_actions_and_disposed_counts_as_hidden() {
 
     let snap = crate::vault_camera_snapshot(camera);
     assert!(close_owned_at(
-        1,
+        work,
         snap.consumer_epoch,
         VaultNativeStatus::Ok
     ));
@@ -1003,8 +1072,8 @@ fn registered_no_view_and_foreign_events_and_equal_ids() {
     // are a separate namespace from the lifecycle/flow events.
     let work = crate::vault_work_begin(VAULT_WORK_UNIFIED_SCAN);
     assert_ne!(work, 0);
-    register_slot(1, VAULT_CAMERA_PURPOSE_UNIFIED);
-    let reserved = reserve_at(1, 71, 0);
+    register_slot(work, VAULT_CAMERA_PURPOSE_UNIFIED);
+    let reserved = reserve_at(work, 71, 0);
     assert_eq!(reserved.status, VaultNativeStatus::Ok);
     let camera = reserved.ticket;
     assert_eq!(camera, 1);
@@ -1045,14 +1114,15 @@ fn registered_no_view_and_foreign_events_and_equal_ids() {
     assert_eq!(crate::vault_camera_snapshot(camera), before);
     // A stale duplicate after release cannot affect the next camera id.
     assert!(close_owned_at(
-        1,
+        work,
         before.consumer_epoch,
         VaultNativeStatus::Ok
     ));
     complete_close(camera, 10, true, true);
     assert_eq!(crate::vault_work_end(work), VaultNativeStatus::Ok);
     foreground_at(20);
-    let next = reserve_ok(14, VAULT_CAMERA_PURPOSE_UNIFIED, 72);
+    let next_work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let next = reserve_ok(next_work, VAULT_CAMERA_PURPOSE_UNIFIED, 72);
     assert_eq!(next, 2);
     let stale = at(LIFECYCLE_CAMERA_CAPTURE_CLOSED, 21, FRONT, camera);
     assert_eq!(stale.status, VaultNativeStatus::InvalidHandle);
@@ -1066,8 +1136,9 @@ fn registered_no_view_and_foreign_events_and_equal_ids() {
 fn lost_reserve_delivery_resends_and_undelivered_close_survives_unrelated_event() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    register_slot(5, VAULT_CAMERA_PURPOSE_UNIFIED);
-    let reserved = reserve_at(5, 51, 0);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    register_slot(work, VAULT_CAMERA_PURPOSE_UNIFIED);
+    let reserved = reserve_at(work, 51, 0);
     assert_eq!(reserved.ticket, 1);
     // The reserve reply was lost on the native side.
     with_owner(undelivered);
@@ -1085,7 +1156,8 @@ fn lost_reserve_delivery_resends_and_undelivered_close_survives_unrelated_event(
 fn start_then_background_before_first_frame_has_no_first_frame_and_waits_for_close() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = started(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = started(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     assert_eq!(ack_at(camera, 0).status, VaultNativeStatus::Ok);
     let background = at(LIFECYCLE_BACKGROUND, 1, FRONT, 0);
     assert_eq!(background.status, VaultNativeStatus::Ok);
@@ -1114,9 +1186,10 @@ fn start_then_background_before_first_frame_has_no_first_frame_and_waits_for_clo
 fn pause_during_fence_resumes_to_fenced_and_reject_former_owner_epoch() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
-    assert!(with_owner(|owner| fence(owner, 1, epoch)));
+    assert!(with_owner(|owner| fence(owner, work, epoch)));
     assert_eq!(ack_at(camera, 3).status, VaultNativeStatus::Ok);
     let paused = at(LIFECYCLE_INACTIVE, 4, FRONT, 0);
     assert_eq!(paused.status, VaultNativeStatus::Ok);
@@ -1139,7 +1212,7 @@ fn pause_during_fence_resumes_to_fenced_and_reject_former_owner_epoch() {
     );
     assert!(with_owner(|owner| handoff(
         owner,
-        1,
+        work,
         epoch,
         VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
     )));
@@ -1159,9 +1232,10 @@ fn pause_during_fence_resumes_to_fenced_and_reject_former_owner_epoch() {
 fn handoff_and_selection_seen_survive_pause_and_require_rebound() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
-    assert!(with_owner(|owner| fence(owner, 1, epoch)));
+    assert!(with_owner(|owner| fence(owner, work, epoch)));
     assert_eq!(
         at(LIFECYCLE_CAMERA_FENCED, 1, FRONT, camera).status,
         VaultNativeStatus::Ok
@@ -1170,16 +1244,16 @@ fn handoff_and_selection_seen_survive_pause_and_require_rebound() {
     assert_eq!(paused.status, VaultNativeStatus::Ok);
     assert!(with_owner(|owner| handoff(
         owner,
-        1,
+        work,
         epoch,
         VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
     )));
     // Ingress stays closed until the rebound completion arrives, even when the
     // acknowledgement itself arrives during the pause.
-    assert!(!with_owner(|owner| selection_seen(owner, 1, epoch + 1)));
+    assert!(!with_owner(|owner| selection_seen(owner, work, epoch + 1)));
     let rebound = at(LIFECYCLE_CAMERA_REBOUND, 3, FRONT, camera);
     assert_eq!(rebound.status, VaultNativeStatus::Ok);
-    assert!(with_owner(|owner| selection_seen(owner, 1, epoch + 1)));
+    assert!(with_owner(|owner| selection_seen(owner, work, epoch + 1)));
     let resumed = at(LIFECYCLE_ACTIVE, 4, FRONT, 0);
     assert_eq!(resumed.status, VaultNativeStatus::Ok);
     let snap = crate::vault_camera_snapshot(camera);
@@ -1189,13 +1263,13 @@ fn handoff_and_selection_seen_survive_pause_and_require_rebound() {
     with_owner(|owner| {
         assert!(frame_admitted(
             owner,
-            1,
+            work,
             VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
             Some(epoch + 1)
         ));
         assert!(!frame_admitted(
             owner,
-            1,
+            work,
             VAULT_CAMERA_PURPOSE_UNIFIED,
             Some(epoch)
         ));
@@ -1206,7 +1280,8 @@ fn handoff_and_selection_seen_survive_pause_and_require_rebound() {
 fn start_while_inactive_is_refused_without_run_action_or_budget() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = reserve_ok(7, VAULT_CAMERA_PURPOSE_UNIFIED, 71);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = reserve_ok(work, VAULT_CAMERA_PURPOSE_UNIFIED, 71);
     let inactive = at(LIFECYCLE_INACTIVE, 1, FRONT, 0);
     assert_eq!(inactive.status, VaultNativeStatus::Ok);
     let refused = at(LIFECYCLE_CAMERA_START, 2, VAULT_FACT_DEVICE_SAFE, camera);
@@ -1231,7 +1306,8 @@ fn start_while_inactive_is_refused_without_run_action_or_budget() {
 fn destroy_during_start_closes_and_ignores_late_physical_callbacks() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = started(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = started(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     let disposed = at(LIFECYCLE_CAMERA_DISPOSED, 1, FRONT, camera);
     assert_eq!(disposed.status, VaultNativeStatus::Ok);
     assert_ne!(disposed.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
@@ -1271,7 +1347,8 @@ fn destroy_during_start_closes_and_ignores_late_physical_callbacks() {
 fn close_wake_steps_up_and_acknowledgement_ends_the_timer() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     let locked = at(LIFECYCLE_LOCK_NOW, 50, FRONT, 0);
     assert_eq!(locked.status, VaultNativeStatus::Ok);
     assert_eq!(locked.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
@@ -1302,7 +1379,8 @@ fn close_wake_steps_up_and_acknowledgement_ends_the_timer() {
 fn user_lock_and_detached_close_a_held_camera() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     let locked = at(LIFECYCLE_USER_LOCK, 10, FRONT, 0);
     assert_eq!(locked.status, VaultNativeStatus::Ok);
     assert_ne!(locked.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
@@ -1312,7 +1390,7 @@ fn user_lock_and_detached_close_a_held_camera() {
     with_owner(|owner| {
         assert!(!frame_admitted(
             owner,
-            1,
+            work,
             VAULT_CAMERA_PURPOSE_UNIFIED,
             Some(1)
         ));
@@ -1328,7 +1406,8 @@ fn user_lock_and_detached_close_a_held_camera() {
 
     for destroyed in [0, 1] {
         reset_slot();
-        let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+        let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+        let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
         let detached = at(LIFECYCLE_DETACHED, 5, FRONT, destroyed);
         assert_eq!(detached.status, VaultNativeStatus::Ok);
         assert_ne!(detached.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
@@ -1338,7 +1417,7 @@ fn user_lock_and_detached_close_a_held_camera() {
         with_owner(|owner| {
             assert!(!frame_admitted(
                 owner,
-                1,
+                work,
                 VAULT_CAMERA_PURPOSE_UNIFIED,
                 Some(1)
             ));
@@ -1350,7 +1429,8 @@ fn user_lock_and_detached_close_a_held_camera() {
 fn lock_prevents_resume_and_frames_after_unsafe_device_state() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
-    let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     let paused = at(LIFECYCLE_INACTIVE, 100, FRONT, 0);
     assert_eq!(paused.status, VaultNativeStatus::Ok);
     assert_eq!(
@@ -1374,7 +1454,7 @@ fn lock_prevents_resume_and_frames_after_unsafe_device_state() {
     with_owner(|owner| {
         assert!(!frame_admitted(
             owner,
-            1,
+            work,
             VAULT_CAMERA_PURPOSE_UNIFIED,
             Some(1)
         ));
