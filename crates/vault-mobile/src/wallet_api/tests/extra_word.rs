@@ -1,0 +1,110 @@
+use super::*;
+use crate::viewing_api::admission::{
+    VAULT_FACT_DEVICE_SAFE, VAULT_FACT_FOREGROUND, VAULT_FACT_UNCOVERED,
+};
+use crate::viewing_api::lifecycle::{LIFECYCLE_ACTIVE, vault_lifecycle_event};
+
+const FRONT: u32 = VAULT_FACT_FOREGROUND | VAULT_FACT_DEVICE_SAFE | VAULT_FACT_UNCOVERED;
+
+#[test]
+fn extra_word_prepare_uses_the_payload_read_through_the_real_wallet() {
+    let _global = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra.to_vec();
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (mut current, done) = round(
+        &root,
+        &empty,
+        &[],
+        b"012345",
+        material().as_slice(),
+        6,
+        &[],
+    );
+    assert_eq!(done.code, OK);
+    // The 80-byte prepare record comes from the real command 5 protected read,
+    // after a fresh passcode authorization, rather than a hand-built payload.
+    let session = call(15, [&[]; 8]).extra;
+    let mut intent = [42u8; 33];
+    intent[0] = 6;
+    let (next, granted) = reauthorize(
+        &root,
+        &current.doc,
+        &current.counter,
+        b"012345",
+        &intent,
+        &session,
+    );
+    assert_eq!(granted.code, OK);
+    let read = call(
+        5,
+        [
+            &root,
+            &next.doc,
+            &[],
+            &[],
+            &intent,
+            &[],
+            &[],
+            &granted.token,
+        ],
+    );
+    assert_eq!(read.code, OK);
+    assert_eq!(read.extra.len(), 80);
+    let payload = Zeroizing::new(read.extra.to_vec());
+    current.doc = next.doc;
+    current.counter = next.counter;
+
+    crate::install_viewing_for_test(&payload);
+    assert_eq!(
+        vault_lifecycle_event(LIFECYCLE_ACTIVE, 1_000, FRONT, 0).status,
+        VaultNativeStatus::Ok
+    );
+    let ticket = crate::vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_ne!(ticket, 0);
+    assert_eq!(crate::vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let mut token = [0u8; 32];
+    // SAFETY: `token` owns 32 writable bytes.
+    assert_eq!(
+        unsafe { crate::vault_extra_word_token(ticket, token.as_mut_ptr()) },
+        VaultNativeStatus::Ok
+    );
+    let first = b"public extra phrase";
+    let submitted = unsafe {
+        crate::vault_extra_word_submit(
+            ticket,
+            token.as_ptr(),
+            token.len(),
+            first.as_ptr(),
+            first.len(),
+            first.as_ptr(),
+            first.len(),
+            1_001,
+            FRONT,
+        )
+    };
+    assert_eq!(submitted.reply, 0);
+    let prepare_rev = crate::vault_extra_word_snapshot(ticket).revision;
+    // SAFETY: The read payload remains readable for this exact call.
+    let prepared = unsafe {
+        crate::vault_extra_word_prepare(
+            ticket,
+            prepare_rev,
+            payload.as_ptr(),
+            payload.len(),
+            1_002,
+        )
+    };
+    assert_eq!(prepared.reply, 0);
+    let commit_rev = crate::vault_extra_word_snapshot(ticket).revision;
+    let committed = crate::vault_extra_word_commit(ticket, commit_rev, 1_003);
+    assert_eq!(
+        committed.reply,
+        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_OPENED
+    );
+    assert_eq!(crate::vault_passphrase_context_status().kind, 2);
+    assert_eq!(vault_work_faults(), 0);
+    let terminal_rev = crate::vault_extra_word_snapshot(ticket).revision;
+    crate::vault_extra_word_effects_done(ticket, terminal_rev, 0, 1_004);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+}
