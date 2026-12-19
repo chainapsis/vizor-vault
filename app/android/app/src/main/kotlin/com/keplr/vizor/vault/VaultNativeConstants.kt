@@ -50,13 +50,6 @@ internal object LifecycleEvent {
     const val PERMISSION_DENIED = 44
     const val PERMISSION_FAILED = 45
     const val USER_LEAVE = 46
-    const val CREDENTIAL_BEGIN = 68
-    const val CREDENTIAL_SUBMIT = 69
-    const val CREDENTIAL_PROMPT_DONE = 70
-    const val CREDENTIAL_WORK_DONE = 71
-    const val CREDENTIAL_CANCEL = 72
-    const val CREDENTIAL_REVOKE = 73
-    const val CREDENTIAL_BIOMETRIC_DONE = 74
 }
 
 internal object LifecycleEffect {
@@ -93,6 +86,7 @@ internal object CredentialKind {
     const val SIGNING_APPROVAL = 4
     const val ACCOUNT_REVEAL = 5
     const val PHRASE_VIEW = 6
+    const val NETWORK_SWITCH = 7
 }
 
 internal object CredentialPurpose {
@@ -126,23 +120,22 @@ internal object CredentialAction {
     const val PROMPT = 1
     const val ROOT_READ = 2
     const val POLICY_READ = 4
-    const val COUNTER_WRITE = 8
     const val PROBE = 16
-    const val SETTLEMENT_CHECKPOINT = 32
     const val BIOMETRIC = 64
     const val RETIRE_BIOMETRIC = 128
-    const val COMMIT = 256
-    const val ACK = 512
+    const val STEP = 256
     const val CANCEL = 1024
+    const val RETIRE_LOG = 2048
+    const val REMOVE_ENROLLMENT = 4096
 }
 
 internal object CredentialWork {
     const val NONE = 0
     const val ROOT_READ = 1
     const val POLICY_READ = 2
-    const val COUNTER_WRITE = 3
-    const val SETTLEMENT_CHECKPOINT = 4
     const val BIOMETRIC_RETIRE = 5
+    const val LOG_RETIRE = 6
+    const val ENROLLMENT_REMOVE = 7
 }
 
 internal object CredentialWorkResult {

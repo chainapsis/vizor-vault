@@ -257,6 +257,7 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
             let session = super::address_flow::ended(&mut viewing, ticket);
             drop(viewing);
             drop(session);
+            super::operation::parent_work_ended(ticket);
             VaultNativeStatus::Ok
         }
         None => {

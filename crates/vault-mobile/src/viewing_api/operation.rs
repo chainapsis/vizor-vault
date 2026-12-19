@@ -2,8 +2,8 @@
 //!
 //! Rust owns the one credential state machine: admission, the one-use token,
 //! prompt/retry/rewind state, the original 120-second deadline on the
-//! sleep-inclusive clock, the durable reservation order (reserve, counter
-//! readback, probe, settlement checkpoint, optional biometric, commit, ACK),
+//! sleep-inclusive clock, the durable reservation order (probe, policy read,
+//! optional biometric, commit, wallet ACK, and any log/enrollment cleanup),
 //! explicit outcomes and the terminal receipt. Native keeps only input buffers,
 //! the OS biometric prompt, the Keychain/Keystore policy read, and the file
 //! work it reports back. A secret never enters a snapshot, effect, reply or
@@ -12,8 +12,9 @@
 //!
 //! The additive ABI uses one effect bit, `CREDENTIAL_CHANGED` (bit 30), and a
 //! `VaultCredentialSnapshot` whose ordered action bits and revision are
-//! acknowledged by `vault_credential_ack`. Until that acknowledgement Rust
-//! repeats the effect. Events are fresh numbers 68..=74; old events 15 and
+//! acknowledged by `vault_credential_ack_action`. Until that acknowledgement
+//! Rust repeats the effect. One worker call, `vault_credential_step`, performs
+//! the commit and wallet ACK steps for the current STEP action. Events 15 and
 //! 35..=40 keep their existing meanings.
 
 use super::{
@@ -34,14 +35,6 @@ use zeroize::{Zeroize, Zeroizing};
 
 /// Native reads the snapshot and executes the ordered action bits.
 pub const LIFECYCLE_EFFECT_CREDENTIAL_CHANGED: u32 = 1 << 30;
-
-pub const LIFECYCLE_CREDENTIAL_BEGIN: u32 = 68;
-pub const LIFECYCLE_CREDENTIAL_SUBMIT: u32 = 69;
-pub const LIFECYCLE_CREDENTIAL_PROMPT_DONE: u32 = 70;
-pub const LIFECYCLE_CREDENTIAL_WORK_DONE: u32 = 71;
-pub const LIFECYCLE_CREDENTIAL_CANCEL: u32 = 72;
-pub const LIFECYCLE_CREDENTIAL_REVOKE: u32 = 73;
-pub const LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE: u32 = 74;
 
 /// Credential flow kind. The native work ticket names one flow; `parent`
 /// names a setup or signing-approval parent when nonzero.
@@ -88,8 +81,7 @@ pub const VAULT_CREDENTIAL_ACTION_POLICY_READ: u32 = 1 << 2;
 pub const VAULT_CREDENTIAL_ACTION_PROBE: u32 = 1 << 4;
 pub const VAULT_CREDENTIAL_ACTION_BIOMETRIC: u32 = 1 << 6;
 pub const VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC: u32 = 1 << 7;
-pub const VAULT_CREDENTIAL_ACTION_COMMIT: u32 = 1 << 8;
-pub const VAULT_CREDENTIAL_ACTION_ACK: u32 = 1 << 9;
+pub const VAULT_CREDENTIAL_ACTION_STEP: u32 = 1 << 8;
 pub const VAULT_CREDENTIAL_ACTION_CANCEL: u32 = 1 << 10;
 pub const VAULT_CREDENTIAL_ACTION_RETIRE_LOG: u32 = 1 << 11;
 pub const VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT: u32 = 1 << 12;
@@ -728,7 +720,7 @@ impl CredentialFlow {
                 self.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             }
         } else {
-            self.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+            self.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
         }
     }
 
@@ -858,7 +850,7 @@ impl CredentialOperations {
                     flow.ack_timeout_dispatched = true;
                     flow.cancel_reason
                         .get_or_insert(VAULT_CREDENTIAL_REASON_EXPIRED);
-                    flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);
+                    flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
                 }
             } else {
                 flow.revoke(VAULT_CREDENTIAL_REASON_EXPIRED);
@@ -1785,7 +1777,7 @@ unsafe fn credential_probe_impl(
         if kind_needs_policy(flow.kind) {
             flow.advance(Phase::Policy, VAULT_CREDENTIAL_ACTION_POLICY_READ);
         } else {
-            flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+            flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
         }
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     }
@@ -1916,7 +1908,7 @@ unsafe fn credential_work_done_impl(
                     cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_EXPIRED;
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 } else {
-                    flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+                    flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 }
             }
@@ -1925,7 +1917,7 @@ unsafe fn credential_work_done_impl(
                     return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
                 }
                 if status == VAULT_CREDENTIAL_WORK_RESULT_OK {
-                    flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);
+                    flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 } else {
                     let outcome = VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN;
@@ -2440,7 +2432,7 @@ fn credential_commit_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT,
             );
         } else {
-            flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);
+            flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
         }
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     }
@@ -2448,7 +2440,7 @@ fn credential_commit_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         match reply.code {
             steps::STEP_OK => {
                 flow.settlement_changed = false;
-                flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);
+                flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
                 return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
             }
             steps::STEP_STORAGE | steps::STEP_PENDING => {
@@ -2461,7 +2453,7 @@ fn credential_commit_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     }
                     return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
                 }
-                flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+                flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
                 return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
             }
             steps::STEP_STALE => {
@@ -2493,7 +2485,7 @@ fn credential_commit_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             }
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
-        flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+        flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     }
     let outcome = match (reply.code, settlement) {
@@ -2577,7 +2569,7 @@ fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult
             finish_ack_timeout(ticket, now_ms)
         }
         steps::STEP_PENDING => {
-            flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);
+            flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
             result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
         }
         steps::STEP_MISMATCH | steps::STEP_DUPLICATE | steps::STEP_DELAYED => {
@@ -2696,39 +2688,6 @@ fn credential_cancel_impl(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecyc
     cancel_flow_inner(ticket, reason, now_ms)
 }
 
-/// Cancels the child started for the exact parent ticket. Unknown parents are
-/// absent, never proof that a child existed or was unchanged.
-fn credential_cancel_parent_impl(parent: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
-    if parent == 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
-        return invalid_input_result();
-    }
-    if !matches!(
-        reason,
-        VAULT_CREDENTIAL_REASON_USER
-            | VAULT_CREDENTIAL_REASON_BACKGROUND
-            | VAULT_CREDENTIAL_REASON_LOCK
-            | VAULT_CREDENTIAL_REASON_EXPIRED
-            | VAULT_CREDENTIAL_REASON_SELECTION_REPLACED
-            | VAULT_CREDENTIAL_REASON_DETACHED
-            | VAULT_CREDENTIAL_REASON_CAPTURE
-    ) {
-        return invalid_input_result();
-    }
-    let ticket = {
-        let Ok(owner) = healthy_lock() else {
-            return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-        };
-        match owner.operation.flow.as_ref() {
-            Some(flow) if flow.parent == parent && flow.active() => Some(flow.ticket),
-            _ => None,
-        }
-    };
-    match ticket {
-        Some(ticket) => cancel_flow_inner(ticket, reason, now_ms),
-        None => refused_result(VAULT_CREDENTIAL_OUTCOME_ABSENT),
-    }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_credential_snapshot(ticket: u64) -> VaultCredentialSnapshot {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -2757,10 +2716,45 @@ pub extern "C" fn vault_credential_prompt(ticket: u64) -> VaultCredentialPrompt 
     })
 }
 
+fn credential_step_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    if crate::round_api::validate_now_ms(now_ms).is_err() {
+        return invalid_input_result();
+    }
+    let acknowledge = {
+        let Ok(owner) = healthy_lock() else {
+            return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+        };
+        owner
+            .operation
+            .current(ticket)
+            .is_some_and(|flow| flow.active() && flow.phase == Phase::Ack)
+    };
+    if acknowledge {
+        credential_acknowledge_impl(ticket, now_ms)
+    } else {
+        credential_commit_impl(ticket, now_ms)
+    }
+}
+
+/// Ends the active credential child of a parent work ticket that is finishing.
+pub(super) fn parent_work_ended(parent: u64) {
+    let child = {
+        let Ok(owner) = healthy_lock() else {
+            return;
+        };
+        owner.operation.flow.as_ref().and_then(|flow| {
+            (flow.parent == parent && flow.active()).then_some((flow.ticket, flow.now_ms))
+        })
+    };
+    if let Some((ticket, now_ms)) = child {
+        let _ = cancel_flow_inner(ticket, VAULT_CREDENTIAL_REASON_USER, now_ms);
+    }
+}
+
 /// Acknowledges the exact ticket and action revision. An old or foreign
 /// acknowledgement is ignored, never an error. A matching one clears the
 /// current action (and the pending effect) without bumping the revision.
-fn credential_ack_impl(ticket: u64, revision: u32, now_ms: u64) -> VaultLifecycleResult {
+fn credential_ack_action_impl(ticket: u64, revision: u32, now_ms: u64) -> VaultLifecycleResult {
     let Ok(mut owner) = healthy_lock() else {
         let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
@@ -2780,126 +2774,6 @@ fn credential_ack_impl(ticket: u64, revision: u32, now_ms: u64) -> VaultLifecycl
         flow.outcome
     };
     result_for(flow, reply, now_ms.max(flow.now_ms))
-}
-
-/// One credential lifecycle event (68..=74). The event carries only bounded
-/// status codes; bytes and secrets use the dedicated `vault_credential_*`
-/// function that owns them.
-pub(super) fn credential_event(
-    event: u32,
-    now_ms: u64,
-    facts: u32,
-    arg: u64,
-) -> VaultLifecycleResult {
-    if crate::round_api::validate_now_ms(now_ms).is_err() {
-        return invalid_input_result();
-    }
-    match event {
-        LIFECYCLE_CREDENTIAL_BEGIN => {
-            let encoded = facts & !KNOWN_FACTS;
-            let mask = (0xFF_u32 << 16) | (0x07_u32 << 24) | (0x03_u32 << 27);
-            if encoded & !mask != 0 {
-                return invalid_input_result();
-            }
-            let kind = (facts >> 16) & 0xFF;
-            let purpose = (facts >> 24) & 0x07;
-            let method = (facts >> 27) & 0x03;
-            begin_inner(
-                arg,
-                kind,
-                purpose,
-                0,
-                method,
-                &[],
-                &[],
-                now_ms,
-                facts & KNOWN_FACTS,
-                0,
-                [1u8; 16],
-            )
-        }
-        LIFECYCLE_CREDENTIAL_SUBMIT => {
-            if facts & !KNOWN_FACTS != 0 {
-                return invalid_input_result();
-            }
-            // The token is a capability and never fits in an event scalar;
-            // callers must use `vault_credential_submit` with the token.
-            let Ok(owner) = healthy_lock() else {
-                return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-            };
-            owner.operation.current(arg).map_or(
-                refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION),
-                |flow| result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms),
-            )
-        }
-        LIFECYCLE_CREDENTIAL_PROMPT_DONE => {
-            if facts & !KNOWN_FACTS != 0 {
-                return invalid_input_result();
-            }
-            vault_credential_prompt_done(arg, VAULT_CREDENTIAL_PROMPT_DONE_CANCEL, now_ms)
-        }
-        LIFECYCLE_CREDENTIAL_WORK_DONE => {
-            let work = facts & 0xFF;
-            let status = (facts >> 8) & 0xFF;
-            if facts & !0xFFFF != 0 {
-                return invalid_input_result();
-            }
-            // No bytes fit an event scalar: byte-bearing work (root, policy,
-            // counter readback/checkpoint) uses `vault_credential_work_done`;
-            // this event carries a status-only failure or biometric retirement.
-            let revision = vault_credential_snapshot(arg).revision;
-            // SAFETY: null with zero length is accepted by the callee.
-            unsafe {
-                vault_credential_work_done(arg, work, status, revision, std::ptr::null(), 0, now_ms)
-            }
-        }
-        LIFECYCLE_CREDENTIAL_CANCEL => cancel_flow_inner(arg, VAULT_CREDENTIAL_REASON_USER, now_ms),
-        LIFECYCLE_CREDENTIAL_REVOKE => {
-            let reason = facts & 0xFF;
-            if facts & !0xFF != 0
-                || !matches!(
-                    reason,
-                    VAULT_CREDENTIAL_REASON_USER
-                        | VAULT_CREDENTIAL_REASON_BACKGROUND
-                        | VAULT_CREDENTIAL_REASON_LOCK
-                        | VAULT_CREDENTIAL_REASON_EXPIRED
-                        | VAULT_CREDENTIAL_REASON_SELECTION_REPLACED
-                        | VAULT_CREDENTIAL_REASON_DETACHED
-                        | VAULT_CREDENTIAL_REASON_CAPTURE
-                )
-            {
-                return invalid_input_result();
-            }
-            let ticket = {
-                let Ok(owner) = healthy_lock() else {
-                    return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-                };
-                owner.operation.flow.as_ref().and_then(|flow| {
-                    (flow.active() && (flow.ticket == arg || flow.parent == arg))
-                        .then_some(flow.ticket)
-                })
-            };
-            match ticket {
-                Some(ticket) => cancel_flow_inner(ticket, reason, now_ms),
-                None => refused_result(VAULT_CREDENTIAL_OUTCOME_ABSENT),
-            }
-        }
-        LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE => {
-            let outcome = facts & 0xFF;
-            if facts & !0xFF != 0 {
-                return invalid_input_result();
-            }
-            let revision = vault_credential_snapshot(arg).revision;
-            if let Ok(owner) = healthy_lock()
-                && let Some(flow) = owner.operation.current(arg)
-                && flow.revision != revision
-            {
-                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
-            }
-            biometric_done_inner(arg, outcome, now_ms)
-        }
-        _ => invalid_input_result(),
-    }
 }
 
 /// Repeats the pending credential effect after any ordinary lifecycle event
@@ -3060,13 +2934,8 @@ pub extern "C" fn vault_credential_biometric_done(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
-    guarded_lifecycle(now_ms, || credential_commit_impl(ticket, now_ms))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
-    guarded_lifecycle(now_ms, || credential_acknowledge_impl(ticket, now_ms))
+pub extern "C" fn vault_credential_step(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    guarded_lifecycle(now_ms, || credential_step_impl(ticket, now_ms))
 }
 
 #[unsafe(no_mangle)]
@@ -3079,21 +2948,12 @@ pub extern "C" fn vault_credential_cancel(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_cancel_parent(
-    parent: u64,
-    reason: u32,
-    now_ms: u64,
-) -> VaultLifecycleResult {
-    guarded_lifecycle(now_ms, || {
-        credential_cancel_parent_impl(parent, reason, now_ms)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_ack(
+pub extern "C" fn vault_credential_ack_action(
     ticket: u64,
     revision: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    guarded_lifecycle(now_ms, || credential_ack_impl(ticket, revision, now_ms))
+    guarded_lifecycle(now_ms, || {
+        credential_ack_action_impl(ticket, revision, now_ms)
+    })
 }

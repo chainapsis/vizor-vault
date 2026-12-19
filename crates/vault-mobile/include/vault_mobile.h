@@ -104,13 +104,6 @@ enum {
 #define VAULT_LIFECYCLE_PERMISSION_DENIED 44u
 #define VAULT_LIFECYCLE_PERMISSION_FAILED 45u
 #define VAULT_LIFECYCLE_USER_LEAVE 46u
-#define VAULT_LIFECYCLE_CREDENTIAL_BEGIN 68u
-#define VAULT_LIFECYCLE_CREDENTIAL_SUBMIT 69u
-#define VAULT_LIFECYCLE_CREDENTIAL_PROMPT_DONE 70u
-#define VAULT_LIFECYCLE_CREDENTIAL_WORK_DONE 71u
-#define VAULT_LIFECYCLE_CREDENTIAL_CANCEL 72u
-#define VAULT_LIFECYCLE_CREDENTIAL_REVOKE 73u
-#define VAULT_LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE 74u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_END_OWNERS 4u
@@ -163,20 +156,19 @@ enum {
 #define VAULT_CREDENTIAL_ACTION_PROMPT 1u
 #define VAULT_CREDENTIAL_ACTION_ROOT_READ 2u
 #define VAULT_CREDENTIAL_ACTION_POLICY_READ 4u
-#define VAULT_CREDENTIAL_ACTION_COUNTER_WRITE 8u
 #define VAULT_CREDENTIAL_ACTION_PROBE 16u
-#define VAULT_CREDENTIAL_ACTION_SETTLEMENT_CHECKPOINT 32u
 #define VAULT_CREDENTIAL_ACTION_BIOMETRIC 64u
 #define VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC 128u
-#define VAULT_CREDENTIAL_ACTION_COMMIT 256u
-#define VAULT_CREDENTIAL_ACTION_ACK 512u
+#define VAULT_CREDENTIAL_ACTION_STEP 256u
 #define VAULT_CREDENTIAL_ACTION_CANCEL 1024u
+#define VAULT_CREDENTIAL_ACTION_RETIRE_LOG 2048u
+#define VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT 4096u
 #define VAULT_CREDENTIAL_WORK_NONE 0u
 #define VAULT_CREDENTIAL_WORK_ROOT_READ 1u
 #define VAULT_CREDENTIAL_WORK_POLICY_READ 2u
-#define VAULT_CREDENTIAL_WORK_COUNTER_WRITE 3u
-#define VAULT_CREDENTIAL_WORK_SETTLEMENT_CHECKPOINT 4u
 #define VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE 5u
+#define VAULT_CREDENTIAL_WORK_LOG_RETIRE 6u
+#define VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE 7u
 #define VAULT_CREDENTIAL_WORK_RESULT_OK 0u
 #define VAULT_CREDENTIAL_WORK_RESULT_FAILED 1u
 #define VAULT_CREDENTIAL_WORK_RESULT_UNREADABLE 2u
@@ -990,24 +982,28 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
 /* Credential operation owner. The additive surface keeps VaultFlowSnapshot
  * unchanged and owns one effect bit, CREDENTIAL_CHANGED (bit 30). Native reads
  * VaultCredentialSnapshot, executes the ordered VAULT_CREDENTIAL_ACTION_* bits,
- * reports the event/work result, and acknowledges the exact ticket and action
- * revision with vault_credential_ack; an old or foreign acknowledgement is
- * ignored. Rust repeats the effect until that acknowledgement. The original
- * 120-second deadline uses now_ms (the sleep-inclusive clock) and is never
- * renewed by a retry or rewind. Secrets (PIN, password, unwrapped root) enter
- * only through one bounded call, live in zeroizing storage, and are consumed
- * once; no secret appears in a snapshot, effect, reply, log or debug output.
+ * reports the work result, and acknowledges the exact ticket and action
+ * revision with vault_credential_ack_action; an old or foreign acknowledgement
+ * is ignored. Rust repeats the effect until that acknowledgement. One worker
+ * call, vault_credential_step, performs the wallet commit and ACK steps for
+ * the current STEP action. The original 120-second deadline uses now_ms (the
+ * sleep-inclusive clock) and is never renewed by a retry or rewind. Secrets
+ * (PIN, password, unwrapped root) enter only through one bounded call, live in
+ * zeroizing storage, and are consumed once; no secret appears in a snapshot,
+ * effect, reply, log or debug output.
  *
- * Events 68..=74 are fresh credential lifecycle events; events 15 and 35..=40
- * keep their existing meanings. vault_credential_submit carries a one-use
- * token only; vault_credential_probe is the one credential/candidate borrow.
- * vault_credential_work returns bounded work bytes from the exact live flow.
- * Every call replies with an explicit VAULT_CREDENTIAL_OUTCOME_* code; native
- * never derives an answer from effect bits or a later phase read. */
+ * vault_credential_submit carries a one-use token only; vault_credential_probe
+ * is the one credential/candidate borrow. vault_credential_work returns
+ * bounded work bytes from the exact live flow; vault_credential_work_done and
+ * vault_credential_biometric_done accept only the current action revision.
+ * Ending a setup or signing parent with vault_work_end cancels its active
+ * credential child inside Rust. Every call replies with an explicit
+ * VAULT_CREDENTIAL_OUTCOME_* code; native never derives an answer from effect
+ * bits or a later phase read. */
 typedef struct VaultCredentialSnapshot {
   uint64_t ticket; /* credential flow ticket; zero for an unknown ticket */
   uint32_t action; /* ordered VAULT_CREDENTIAL_ACTION_* bits */
-  uint32_t revision; /* action revision acknowledged by vault_credential_ack */
+  uint32_t revision; /* action revision acknowledged by vault_credential_ack_action */
   uint32_t outcome; /* VAULT_CREDENTIAL_OUTCOME_*; 0 while active */
 } VaultCredentialSnapshot;
 typedef struct VaultCredentialPrompt {
@@ -1047,15 +1043,12 @@ VaultLifecycleResult vault_credential_prompt_done(uint64_t ticket,
     uint32_t reason, uint64_t now_ms);
 VaultLifecycleResult vault_credential_biometric_done(uint64_t ticket,
     uint32_t revision, uint32_t outcome, uint64_t now_ms);
-VaultLifecycleResult vault_credential_commit(uint64_t ticket, uint64_t now_ms);
-VaultLifecycleResult vault_credential_acknowledge(uint64_t ticket, uint64_t now_ms);
-VaultLifecycleResult vault_credential_ack(uint64_t ticket, uint32_t revision,
+VaultLifecycleResult vault_credential_step(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_credential_ack_action(uint64_t ticket, uint32_t revision,
     uint64_t now_ms);
 VaultLifecycleResult vault_credential_cancel(uint64_t ticket, uint32_t reason,
     uint64_t now_ms);
-VaultLifecycleResult vault_credential_cancel_parent(uint64_t parent,
-    uint32_t reason, uint64_t now_ms);
-/* Takes the one-use grant/continuation after a completed ACK exactly once. */
+/* Takes the one-use grant/continuation after a completed step exactly once. */
 uint32_t vault_credential_take_grant(uint64_t ticket, uint8_t *out, uint64_t now_ms);
 
 /* The receive-address check uses the same entry, from SCAN_START to

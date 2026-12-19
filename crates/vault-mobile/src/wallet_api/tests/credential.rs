@@ -202,7 +202,7 @@ fn probe(ticket: u64, credential: &[u8], candidate: &[u8], now_ms: u64) -> Vault
 
 fn ack(ticket: u64) -> VaultLifecycleResult {
     let value = snapshot(ticket);
-    crate::vault_credential_ack(ticket, value.revision, NOW)
+    crate::vault_credential_ack_action(ticket, value.revision, NOW)
 }
 
 fn work_bytes(ticket: u64) -> (u32, Vec<u8>) {
@@ -319,7 +319,7 @@ fn complete_delete_proof(ticket: u64, root: &[u8], now_ms: u64) {
         .reply,
         VAULT_CREDENTIAL_OUTCOME_NONE
     );
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
 }
 
 fn complete_delete_cleanup(ticket: u64, now_ms: u64) {
@@ -341,7 +341,7 @@ fn complete_delete_cleanup(ticket: u64, now_ms: u64) {
         .reply,
         VAULT_CREDENTIAL_OUTCOME_NONE
     );
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
 }
 
 fn complete_policy(ticket: u64, policy_bytes: &[u8], now_ms: u64) -> VaultCredentialSnapshot {
@@ -365,10 +365,10 @@ fn complete_policy(ticket: u64, policy_bytes: &[u8], now_ms: u64) -> VaultCreden
 }
 
 fn finish_commit_ack(ticket: u64, now_ms: u64) -> (VaultLifecycleResult, VaultLifecycleResult) {
-    let committed = crate::vault_credential_commit(ticket, now_ms);
+    let committed = crate::vault_credential_step(ticket, now_ms);
     assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
-    let acknowledged = crate::vault_credential_acknowledge(ticket, now_ms);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    let acknowledged = crate::vault_credential_step(ticket, now_ms);
     (committed, acknowledged)
 }
 
@@ -402,13 +402,6 @@ fn credential_numbers_are_additive_and_keep_old_events_bits() {
     assert_eq!(LIFECYCLE_WORK_DONE, 38);
     assert_eq!(LIFECYCLE_HIDDEN, 39);
     assert_eq!(LIFECYCLE_EFFECTS_DONE, 40);
-    assert_eq!(LIFECYCLE_CREDENTIAL_BEGIN, 68);
-    assert_eq!(LIFECYCLE_CREDENTIAL_SUBMIT, 69);
-    assert_eq!(LIFECYCLE_CREDENTIAL_PROMPT_DONE, 70);
-    assert_eq!(LIFECYCLE_CREDENTIAL_WORK_DONE, 71);
-    assert_eq!(LIFECYCLE_CREDENTIAL_CANCEL, 72);
-    assert_eq!(LIFECYCLE_CREDENTIAL_REVOKE, 73);
-    assert_eq!(LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE, 74);
     // Geometry stays fixed for native decoders.
     assert_eq!(std::mem::size_of::<VaultCredentialSnapshot>(), 24);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, ticket), 0);
@@ -717,11 +710,11 @@ fn cancel_during_commit_keeps_the_durable_byte_and_acks_the_delete() {
     assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     complete_delete_proof(ticket, &root, NOW);
     crate::viewing_api::operation::test_hooks::arm_after_commit();
-    let worker = std::thread::spawn(move || crate::vault_credential_commit(ticket, NOW));
+    let worker = std::thread::spawn(move || crate::vault_credential_step(ticket, NOW));
     crate::viewing_api::operation::test_hooks::wait_commit_reached();
     let cancel = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
     assert_eq!(cancel.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
     crate::viewing_api::operation::test_hooks::release_after_commit();
     let committed = worker.join().unwrap();
     assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
@@ -730,7 +723,7 @@ fn cancel_during_commit_keeps_the_durable_byte_and_acks_the_delete() {
         VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT
     );
     complete_delete_cleanup(ticket, NOW);
-    let acknowledged = crate::vault_credential_acknowledge(ticket, NOW);
+    let acknowledged = crate::vault_credential_step(ticket, NOW);
     assert_eq!(
         acknowledged.reply,
         VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
@@ -762,7 +755,7 @@ fn reach_phrase_commit(ticket: u64, root: &[u8]) {
         biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, NOW).reply,
         VAULT_CREDENTIAL_OUTCOME_NONE
     );
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
 }
 
 #[test]
@@ -786,16 +779,16 @@ fn repeated_commit_and_pending_ack_reissue_with_a_new_revision_and_short_wake() 
         0,
         &[0],
     );
-    let retried = crate::vault_credential_commit(ticket, NOW);
+    let retried = crate::vault_credential_step(ticket, NOW);
     assert_eq!(retried.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     assert_ne!(retried.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
     assert!(retried.wake_ms > 0 && retried.wake_ms <= 10);
     let after_commit = snapshot(ticket);
-    assert_eq!(after_commit.action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    assert_eq!(after_commit.action, VAULT_CREDENTIAL_ACTION_STEP);
     assert!(after_commit.revision > before_commit.revision);
-    let committed = crate::vault_credential_commit(ticket, NOW);
+    let committed = crate::vault_credential_step(ticket, NOW);
     assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
 
     let before_ack = snapshot(ticket);
     crate::wallet_api::steps::set_next_reply(
@@ -804,14 +797,14 @@ fn repeated_commit_and_pending_ack_reissue_with_a_new_revision_and_short_wake() 
         0,
         &[],
     );
-    let pending = crate::vault_credential_acknowledge(ticket, NOW);
+    let pending = crate::vault_credential_step(ticket, NOW);
     assert_eq!(pending.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     assert_ne!(pending.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
     assert!(pending.wake_ms > 0 && pending.wake_ms <= 10);
     let after_ack = snapshot(ticket);
-    assert_eq!(after_ack.action, VAULT_CREDENTIAL_ACTION_ACK);
+    assert_eq!(after_ack.action, VAULT_CREDENTIAL_ACTION_STEP);
     assert!(after_ack.revision > before_ack.revision);
-    let acknowledged = crate::vault_credential_acknowledge(ticket, NOW);
+    let acknowledged = crate::vault_credential_step(ticket, NOW);
     assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
     end_ticket(ticket);
 }
@@ -831,10 +824,10 @@ fn ack_phase_expires_with_cleanup_uncertain_and_wallet_lock() {
     );
     reach_phrase_commit(ticket, &root);
     assert_eq!(
-        crate::vault_credential_commit(ticket, NOW).reply,
+        crate::vault_credential_step(ticket, NOW).reply,
         VAULT_CREDENTIAL_OUTCOME_NONE
     );
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
     let acked_action = ack(ticket);
     assert_eq!(
         acked_action.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
@@ -842,14 +835,14 @@ fn ack_phase_expires_with_cleanup_uncertain_and_wallet_lock() {
     );
     let timed_out = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, 0, 0);
     assert_ne!(timed_out.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
     crate::wallet_api::steps::set_next_reply(
         crate::wallet_api::steps::TestStep::Acknowledge,
         crate::wallet_api::steps::STEP_PENDING,
         0,
         &[],
     );
-    let finished = crate::vault_credential_acknowledge(ticket, DEADLINE);
+    let finished = crate::vault_credential_step(ticket, DEADLINE);
     assert_eq!(finished.reply, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
     assert_eq!(
         snapshot(ticket).outcome,
@@ -1038,7 +1031,7 @@ fn delete_retires_log_before_commit_and_enrollment_only_after_changed() {
     assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     complete_delete_proof(ticket, &root, NOW);
     assert_eq!(
-        crate::vault_credential_commit(ticket, NOW).reply,
+        crate::vault_credential_step(ticket, NOW).reply,
         VAULT_CREDENTIAL_OUTCOME_NONE
     );
     assert_eq!(
@@ -1099,7 +1092,7 @@ fn account_reveal_verification_uses_kind_8_and_issues_no_grant() {
     );
     assert_eq!(
         complete_policy(ticket, &policy(false, 1), NOW).action,
-        VAULT_CREDENTIAL_ACTION_COMMIT
+        VAULT_CREDENTIAL_ACTION_STEP
     );
     let (_, acknowledged) = finish_commit_ack(ticket, NOW);
     assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
@@ -1155,7 +1148,7 @@ fn network_switch_verification_uses_kind_9_and_issues_no_grant() {
     );
     assert_eq!(
         complete_policy(ticket, &policy(false, 1), NOW).action,
-        VAULT_CREDENTIAL_ACTION_COMMIT
+        VAULT_CREDENTIAL_ACTION_STEP
     );
     let (_, acknowledged) = finish_commit_ack(ticket, NOW);
     assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
@@ -1235,10 +1228,10 @@ fn setup_begins_with_interactive_kind_and_recovers_the_charged_check() {
         probe(ticket, PIN, PIN, NOW).reply,
         VAULT_CREDENTIAL_OUTCOME_NONE
     );
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
-    let committed = crate::vault_credential_commit(ticket, NOW);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    let committed = crate::vault_credential_step(ticket, NOW);
     assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    let acknowledged = crate::vault_credential_acknowledge(ticket, NOW);
+    let acknowledged = crate::vault_credential_step(ticket, NOW);
     assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
     assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
     end_ticket(ticket);
@@ -1272,14 +1265,267 @@ fn panic_in_a_credential_export_locks_and_returns_internal() {
     );
     assert_eq!(
         complete_policy(ticket, &policy(false, 1), NOW).action,
-        VAULT_CREDENTIAL_ACTION_COMMIT
+        VAULT_CREDENTIAL_ACTION_STEP
     );
     crate::wallet_api::steps::panic_next_commit();
-    let panicked = crate::vault_credential_commit(ticket, NOW);
+    let panicked = crate::vault_credential_step(ticket, NOW);
     assert_eq!(panicked.status, VaultNativeStatus::Internal);
     assert_eq!(panicked.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
     assert!(!crate::wallet_api::gate_entry_present_for_test());
     end_ticket(ticket);
+}
+
+fn recorded_flow_step(call: &str, result: VaultLifecycleResult, ticket: u64) -> serde_json::Value {
+    use serde_json::json;
+    let unexpected = result.effects & !LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+    assert_eq!(unexpected, 0, "unexpected effect bits on {call}");
+    let snap = snapshot(ticket);
+    let work = crate::vault_credential_work(ticket);
+    let work_kind = work.work;
+    if !work.bytes.data.is_null() {
+        // SAFETY: the work call returned this owned allocation once.
+        unsafe { crate::vault_mobile_free(work.bytes) };
+    }
+    let effects = if result.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED != 0 {
+        vec!["CREDENTIAL_CHANGED"]
+    } else {
+        Vec::new()
+    };
+    let normalized_ticket = if snap.ticket == 0 { 0 } else { 1 };
+    json!({
+        "call": call,
+        "facts": 1,
+        "effects": effects,
+        "snapshot": {
+            "ticket": normalized_ticket,
+            "action": snap.action,
+            "revision": snap.revision,
+            "outcome": snap.outcome,
+        },
+        "work": work_kind,
+    })
+}
+
+fn record_phrase_flow() -> serde_json::Value {
+    use serde_json::json;
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = credential_ticket();
+    let mut steps = Vec::new();
+    let result = begin_with(
+        ticket,
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &phrase_intent(),
+        &session,
+        NOW,
+    );
+    steps.push(recorded_flow_step("begin", result, ticket));
+    let issued = token(ticket);
+    let result = submit(ticket, &issued, NOW);
+    steps.push(recorded_flow_step("submit", result, ticket));
+    let result = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_ROOT_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &root,
+        NOW,
+    );
+    steps.push(recorded_flow_step("work_done", result, ticket));
+    let result = probe(ticket, PIN, &[], NOW);
+    steps.push(recorded_flow_step("probe", result, ticket));
+    let result = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_POLICY_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &policy(false, 1),
+        NOW,
+    );
+    steps.push(recorded_flow_step("work_done", result, ticket));
+    let result = crate::vault_credential_step(ticket, NOW);
+    steps.push(recorded_flow_step("step", result, ticket));
+    let result = crate::vault_credential_step(ticket, NOW);
+    steps.push(recorded_flow_step("step", result, ticket));
+    let result = crate::vault_credential_ack_action(ticket, snapshot(ticket).revision, NOW);
+    steps.push(recorded_flow_step("ack_action", result, ticket));
+    end_ticket(ticket);
+    json!({
+        "name": "credential.phrase",
+        "kind": VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        "purpose": VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        "steps": steps,
+    })
+}
+
+fn record_delete_flow() -> serde_json::Value {
+    use serde_json::json;
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let ticket = credential_ticket();
+    let mut steps = Vec::new();
+    let result = begin_with(
+        ticket,
+        VAULT_CREDENTIAL_KIND_DELETE,
+        VAULT_CREDENTIAL_PURPOSE_DELETE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+        NOW,
+    );
+    steps.push(recorded_flow_step("begin", result, ticket));
+    let issued = token(ticket);
+    let result = submit(ticket, &issued, NOW);
+    steps.push(recorded_flow_step("submit", result, ticket));
+    let result = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_ROOT_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &root,
+        NOW,
+    );
+    steps.push(recorded_flow_step("work_done", result, ticket));
+    let result = probe(ticket, PIN, &[], NOW);
+    steps.push(recorded_flow_step("probe", result, ticket));
+    let result = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_POLICY_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &policy(false, 1),
+        NOW,
+    );
+    steps.push(recorded_flow_step("work_done", result, ticket));
+    let (work, identity) = work_bytes(ticket);
+    assert_eq!(work, VAULT_CREDENTIAL_WORK_LOG_RETIRE);
+    let result = work_done(
+        ticket,
+        work,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &identity,
+        NOW,
+    );
+    steps.push(recorded_flow_step("work_done", result, ticket));
+    let result = crate::vault_credential_step(ticket, NOW);
+    steps.push(recorded_flow_step("step", result, ticket));
+    let (work, identity) = work_bytes(ticket);
+    assert_eq!(work, VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE);
+    let result = work_done(
+        ticket,
+        work,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &identity,
+        NOW,
+    );
+    steps.push(recorded_flow_step("work_done", result, ticket));
+    let result = crate::vault_credential_step(ticket, NOW);
+    steps.push(recorded_flow_step("step", result, ticket));
+    let result = crate::vault_credential_ack_action(ticket, snapshot(ticket).revision, NOW);
+    steps.push(recorded_flow_step("ack_action", result, ticket));
+    end_ticket(ticket);
+    json!({
+        "name": "credential.delete",
+        "kind": VAULT_CREDENTIAL_KIND_DELETE,
+        "purpose": VAULT_CREDENTIAL_PURPOSE_DELETE,
+        "steps": steps,
+    })
+}
+
+fn record_setup_flow() -> serde_json::Value {
+    use serde_json::json;
+    let _guard = crate::lock_process_owner_for_test();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra.to_vec();
+    let _doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let parent = setup_parent();
+    let ticket = credential_ticket();
+    let mut steps = Vec::new();
+    let result = begin_with(
+        ticket,
+        VAULT_CREDENTIAL_KIND_SETUP,
+        VAULT_CREDENTIAL_PURPOSE_SET,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+        NOW,
+    );
+    steps.push(recorded_flow_step("begin", result, ticket));
+    let first = token(ticket);
+    let result = submit(ticket, &first, NOW);
+    steps.push(recorded_flow_step("submit", result, ticket));
+    let second = token(ticket);
+    let result = submit(ticket, &second, NOW);
+    steps.push(recorded_flow_step("submit", result, ticket));
+    let result = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_ROOT_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &root,
+        NOW,
+    );
+    steps.push(recorded_flow_step("work_done", result, ticket));
+    let result = probe(ticket, PIN, PIN, NOW);
+    steps.push(recorded_flow_step("probe", result, ticket));
+    let result = crate::vault_credential_step(ticket, NOW);
+    steps.push(recorded_flow_step("step", result, ticket));
+    let result = crate::vault_credential_step(ticket, NOW);
+    steps.push(recorded_flow_step("step", result, ticket));
+    let result = crate::vault_credential_ack_action(ticket, snapshot(ticket).revision, NOW);
+    steps.push(recorded_flow_step("ack_action", result, ticket));
+    end_ticket(ticket);
+    end_ticket(parent);
+    json!({
+        "name": "credential.setup",
+        "kind": VAULT_CREDENTIAL_KIND_SETUP,
+        "purpose": VAULT_CREDENTIAL_PURPOSE_SET,
+        "steps": steps,
+    })
+}
+
+#[test]
+fn flow_steps_fixture_is_recorded_from_the_state_machine() {
+    use serde_json::json;
+    let actions = vec![
+        json!({"name": "PROMPT", "bit": 0, "value": VAULT_CREDENTIAL_ACTION_PROMPT}),
+        json!({"name": "ROOT_READ", "bit": 1, "value": VAULT_CREDENTIAL_ACTION_ROOT_READ}),
+        json!({"name": "POLICY_READ", "bit": 2, "value": VAULT_CREDENTIAL_ACTION_POLICY_READ}),
+        json!({"name": "PROBE", "bit": 4, "value": VAULT_CREDENTIAL_ACTION_PROBE}),
+        json!({"name": "BIOMETRIC", "bit": 6, "value": VAULT_CREDENTIAL_ACTION_BIOMETRIC}),
+        json!({"name": "RETIRE_BIOMETRIC", "bit": 7, "value": VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC}),
+        json!({"name": "STEP", "bit": 8, "value": VAULT_CREDENTIAL_ACTION_STEP}),
+        json!({"name": "CANCEL", "bit": 10, "value": VAULT_CREDENTIAL_ACTION_CANCEL}),
+        json!({"name": "RETIRE_LOG", "bit": 11, "value": VAULT_CREDENTIAL_ACTION_RETIRE_LOG}),
+        json!({"name": "REMOVE_ENROLLMENT", "bit": 12, "value": VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT}),
+    ];
+    let work = vec![
+        json!({"name": "NONE", "value": VAULT_CREDENTIAL_WORK_NONE, "bytes": 0}),
+        json!({"name": "ROOT_READ", "value": VAULT_CREDENTIAL_WORK_ROOT_READ, "bytes": 64}),
+        json!({"name": "POLICY_READ", "value": VAULT_CREDENTIAL_WORK_POLICY_READ, "bytes": 2}),
+        json!({"name": "BIOMETRIC_RETIRE", "value": VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE, "bytes": 0}),
+        json!({"name": "LOG_RETIRE", "value": VAULT_CREDENTIAL_WORK_LOG_RETIRE, "bytes": 17}),
+        json!({"name": "ENROLLMENT_REMOVE", "value": VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE, "bytes": 17}),
+    ];
+    let value = json!({
+        "schema": "vault.flow-steps.v1",
+        "syntheticOnly": true,
+        "effectBits": [
+            {"name": "CREDENTIAL_CHANGED", "bit": 30, "value": LIFECYCLE_EFFECT_CREDENTIAL_CHANGED},
+        ],
+        "actions": actions,
+        "work": work,
+        "flows": [
+            record_phrase_flow(),
+            record_delete_flow(),
+            record_setup_flow(),
+        ],
+    });
+    let bytes = format!("{}\n", serde_json::to_string_pretty(&value).unwrap()).into_bytes();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/app/flow_steps_v1.json");
+    crate::adapter_contracts::check_file(&path, &bytes);
 }
 
 #[test]
@@ -1571,17 +1817,17 @@ fn attempt_order_requires_matching_counter_readback_and_checkpoints_before_biome
     );
     let success = biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, NOW);
     assert_eq!(success.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
     // Grant is issued only after ACK, never after commit or before ACK.
-    let committed = crate::vault_credential_commit(ticket, NOW);
+    let committed = crate::vault_credential_step(ticket, NOW);
     assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
     let mut before = [0u8; 32];
     assert_eq!(
         unsafe { crate::vault_credential_take_grant(ticket, before.as_mut_ptr(), NOW) },
         VaultNativeStatus::Pending
     );
-    let acknowledged = crate::vault_credential_acknowledge(ticket, NOW);
+    let acknowledged = crate::vault_credential_step(ticket, NOW);
     assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
     let final_snap = snapshot(ticket);
     assert_eq!(final_snap.outcome, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
@@ -1652,7 +1898,7 @@ fn work_and_biometric_results_with_a_stale_action_revision_change_nothing() {
         NOW,
     );
     assert_eq!(accepted.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
     let _ = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
     end_ticket(ticket);
 }
@@ -1708,7 +1954,7 @@ fn late_ack_after_cancel_reports_completed_changed_and_cancel_after_ack_keeps_su
     );
     assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     complete_delete_proof(ticket, &root, NOW);
-    let committed = crate::vault_credential_commit(ticket, NOW);
+    let committed = crate::vault_credential_step(ticket, NOW);
     assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     assert_eq!(
         snapshot(ticket).action,
@@ -1723,7 +1969,7 @@ fn late_ack_after_cancel_reports_completed_changed_and_cancel_after_ack_keeps_su
         VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT
     );
     complete_delete_cleanup(ticket, NOW);
-    let acknowledged = crate::vault_credential_acknowledge(ticket, DEADLINE);
+    let acknowledged = crate::vault_credential_step(ticket, DEADLINE);
     assert_eq!(
         acknowledged.reply,
         VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
@@ -1878,7 +2124,7 @@ fn setup_child_set_confirm_rewind_back_and_confirmation_mismatch() {
     let matched = probe(ticket, PIN, PIN, NOW + 5_000);
     assert_eq!(matched.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     let checkpoint = complete_checkpoint(ticket, NOW + 5_000);
-    assert_eq!(checkpoint.action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    assert_eq!(checkpoint.action, VAULT_CREDENTIAL_ACTION_STEP);
     let (_, acknowledged) = finish_commit_ack(ticket, NOW + 5_000);
     assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
     let mut grant = [0u8; 32];
@@ -1918,8 +2164,7 @@ fn signing_approval_child_close_and_expiries_keep_parent_result_and_consume_pare
         let (ticket, parent) = parent;
         let _ = _session;
         drive_to_prompt(ticket, &root, &policy(false, 1));
-        let closed =
-            crate::vault_credential_cancel_parent(parent, VAULT_CREDENTIAL_REASON_USER, NOW);
+        let closed = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
         assert_eq!(closed.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
         assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
         end_ticket(ticket);
@@ -1939,6 +2184,28 @@ fn signing_approval_child_close_and_expiries_keep_parent_result_and_consume_pare
         assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_CONSUMED);
         end_ticket(next);
         end_ticket(parent);
+    }
+    // Ending the parent ends its active credential child inside Rust.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let session = selected_session();
+        let intent = signing_intent();
+        let parent = signing_parent();
+        let (ticket, result) = begin(
+            VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            parent,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &intent,
+            &session,
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        drive_to_prompt(ticket, &root, &policy(false, 1));
+        end_ticket(parent);
+        assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        assert_eq!(snapshot(ticket).action, 0);
+        end_ticket(ticket);
     }
     // Pre-entry expiry at the original deadline and mid-entry expiry after
     // the reservation readback both end expired and consume their own parent.
@@ -1963,11 +2230,8 @@ fn signing_approval_child_close_and_expiries_keep_parent_result_and_consume_pare
             let expired = probe(ticket, PIN, &[], DEADLINE);
             assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
         } else {
-            let expired = crate::vault_credential_cancel_parent(
-                parent,
-                VAULT_CREDENTIAL_REASON_EXPIRED,
-                DEADLINE,
-            );
+            let expired =
+                crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_EXPIRED, DEADLINE);
             assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
         }
         assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
@@ -2018,7 +2282,7 @@ fn signing_approval_child_consumed_lease_and_one_use_grant() {
     );
     assert_eq!(
         complete_policy(ticket, &policy(false, 1), NOW).action,
-        VAULT_CREDENTIAL_ACTION_COMMIT
+        VAULT_CREDENTIAL_ACTION_STEP
     );
     let (_, acknowledged) = finish_commit_ack(ticket, NOW);
     assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
@@ -2071,13 +2335,13 @@ fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
     let first = snapshot(ticket);
     assert_ne!(first.revision, 0);
     // Unknown acknowledgement is ignored without an error.
-    let unknown = crate::vault_credential_ack(ticket, 0, NOW);
+    let unknown = crate::vault_credential_ack_action(ticket, 0, NOW);
     assert_eq!(unknown.status, VaultNativeStatus::Ok);
     assert_ne!(snapshot(ticket).action, 0);
     // Old revision after a newer action is ignored and the effect still repeats.
     let repeat = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW, 0, 0);
     assert_ne!(repeat.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
-    let cleared = crate::vault_credential_ack(ticket, first.revision, NOW);
+    let cleared = crate::vault_credential_ack_action(ticket, first.revision, NOW);
     assert_eq!(cleared.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
     assert_eq!(snapshot(ticket).action, 0);
     let issued = token(ticket);
@@ -2096,33 +2360,11 @@ fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
     assert_eq!(moved.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
     let current = snapshot(ticket);
     assert!(current.revision > first.revision);
-    let old = crate::vault_credential_ack(ticket, first.revision, NOW);
+    let old = crate::vault_credential_ack_action(ticket, first.revision, NOW);
     assert_eq!(old.status, VaultNativeStatus::Ok);
     assert_ne!(old.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
-    let final_ack = crate::vault_credential_ack(ticket, current.revision, NOW);
+    let final_ack = crate::vault_credential_ack_action(ticket, current.revision, NOW);
     assert_eq!(final_ack.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
-    end_ticket(ticket);
-}
-
-#[test]
-fn lifecycle_events_accept_secret_free_paths_and_refuse_tokenless_submit() {
-    let _guard = crate::lock_process_owner_for_test();
-    let ticket = credential_ticket();
-    let facts = FOREGROUND
-        | (VAULT_CREDENTIAL_KIND_UNLOCK << 16)
-        | (VAULT_CREDENTIAL_PURPOSE_UNLOCK << 24)
-        | (VAULT_CREDENTIAL_METHOD_PIN << 27);
-    let started = crate::vault_lifecycle_event(LIFECYCLE_CREDENTIAL_BEGIN, NOW, facts, ticket);
-    assert_eq!(started.status, VaultNativeStatus::Ok);
-    assert_eq!(started.ticket, ticket);
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
-    let tokenless = crate::vault_lifecycle_event(LIFECYCLE_CREDENTIAL_SUBMIT, NOW, 0, ticket);
-    assert_eq!(tokenless.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
-    let cancelled = crate::vault_lifecycle_event(LIFECYCLE_CREDENTIAL_CANCEL, NOW, 0, ticket);
-    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
-    let old_ack = crate::vault_credential_ack(ticket, 9999, NOW);
-    assert_eq!(old_ack.status, VaultNativeStatus::Ok);
     end_ticket(ticket);
 }
 
@@ -2162,7 +2404,7 @@ fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected
             NOW,
         );
         assert_eq!(retired.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
+        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
         let (_, acknowledged) = finish_commit_ack(ticket, NOW);
         assert_eq!(
             acknowledged.reply,

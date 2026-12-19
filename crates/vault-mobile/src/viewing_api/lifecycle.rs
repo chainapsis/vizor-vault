@@ -178,11 +178,6 @@ pub extern "C" fn vault_lifecycle_event(
     arg: u64,
 ) -> VaultLifecycleResult {
     let mut result = catch_unwind(|| {
-        if (operation::LIFECYCLE_CREDENTIAL_BEGIN..=operation::LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE)
-            .contains(&event)
-        {
-            return operation::credential_event(event, now_ms, facts, arg);
-        }
         if facts & !KNOWN_FACTS != 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
         }
