@@ -1399,7 +1399,8 @@ final class AppFlowUITests: XCTestCase {
   }
 
   func testCanonicalSigningRoundOrdinaryDone() throws {
-    prepareCanonicalSigningRoundWallet()
+    // Keep the real key-by-key system keyboard path covered in one gate case.
+    prepareCanonicalSigningRoundWallet(useSystemKeyboardKeys: true)
 
     if firstScanProbeFile != nil { firstScanStartedNs = DispatchTime.now().uptimeNanoseconds }
     tap(identifier: "vault.action.scan_request")
@@ -1972,10 +1973,10 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [ownerZero.expectation], timeout: 10)
   }
 
-  private func prepareCanonicalSigningRoundWallet() {
+  private func prepareCanonicalSigningRoundWallet(useSystemKeyboardKeys: Bool = false) {
     // Restore through the current welcome action. The 23-abandon + art public
     // vector is shared by the signing-round corpus and Android isolated lane.
-    restoreFixture()
+    restoreFixture(useSystemKeyboardKeys: useSystemKeyboardKeys)
   }
 
   @discardableResult
@@ -6678,7 +6679,8 @@ final class AppFlowUITests: XCTestCase {
     exerciseChecksumRestart: Bool = false,
     deferFixtureNetworkSelection: Bool = false,
     readinessCaptureName: String? = nil,
-    setupPassword: String? = nil
+    setupPassword: String? = nil,
+    useSystemKeyboardKeys: Bool = false
   ) {
     openSetupPreparation(entryIdentifier: "vault.setup.restore")
     if captureDesign { recordDesignScreen("restore-prepare") }
@@ -6692,7 +6694,7 @@ final class AppFlowUITests: XCTestCase {
     if captureDesign { recordDesignScreen("vault-flutter-restore.png") }
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
     if exerciseChecksumRestart {
-      for _ in 0..<24 { enterRecoveryWord("abandon") }
+      for _ in 0..<24 { enterRecoveryWord("abandon", useSystemKeyboardKeys: useSystemKeyboardKeys) }
       wait("All 24 words entered.")
       tap(identifier: "vault.recovery.input.continue")
       wait("These words don't form a valid secret passphrase.")
@@ -6707,7 +6709,7 @@ final class AppFlowUITests: XCTestCase {
     }
     for position in 0..<24 {
       if position == 23 { XCTAssertTrue(app.keyboards.firstMatch.exists, "The actual keyboard was visible before word 24") }
-      enterRecoveryWord(position == 23 ? "art" : "abandon")
+      enterRecoveryWord(position == 23 ? "art" : "abandon", useSystemKeyboardKeys: useSystemKeyboardKeys)
     }
     wait("All 24 words entered.")
     XCTAssertFalse(element(identifier: "vault.recovery.input.word").exists)
@@ -6830,7 +6832,7 @@ final class AppFlowUITests: XCTestCase {
     }
   }
 
-  private func enterRecoveryWord(_ word: String) {
+  private func enterRecoveryWord(_ word: String, useSystemKeyboardKeys: Bool = false) {
     let input = element(identifier: "vault.recovery.input.word")
     XCTAssertTrue(input.exists || input.waitForExistence(timeout: 10))
     let position = app.descendants(matching: .any).matching(NSPredicate(
@@ -6842,7 +6844,14 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     input.tap()
-    tapPublicFixtureKeyboardText(word + "\n")
+    if useSystemKeyboardKeys {
+      tapPublicFixtureKeyboardText(word + "\n")
+    } else {
+      let keyboard = app.keyboards.firstMatch
+      XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10),
+        "Protected fixture input must use the actual system keyboard")
+      app.typeText(word + "\n")
+    }
     wait(ordinal == 24 ? "All 24 words entered." : "Word \(ordinal + 1) of 24")
   }
   private func authenticate(_ action: String, timeout: TimeInterval = 15) {
