@@ -677,6 +677,7 @@ final class UnifiedScanController extends ChangeNotifier {
     binding.periodic = Timer.periodic(const Duration(milliseconds: 500), (_) {
       if (_active) unawaited(_queueSelectedRead(binding));
     });
+    if (_active) unawaited(_queueSelectedRead(binding));
   }
 
   void _acceptSelectedHint(SelectedScanStateHint hint) {
