@@ -201,7 +201,9 @@ final class AppThemePreferencesTests: XCTestCase {
     preference.bind(messenger: messenger)
     XCTAssertEqual(messenger.call("appAppearanceWrite", arguments: ["version": 1, "theme": "dark"])?.first, 1)
     XCTAssertEqual(try store.readAppTheme(), .dark)
-    XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
+    // Rust vault_appearance_finish returns apply = 0 on a failed write, so the
+    // visible window palette is never replaced from an unconfirmed write.
+    XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
   }
 
   func testDedicatedChannelValidatesOnlyThePublicEnum() throws {

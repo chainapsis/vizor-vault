@@ -251,15 +251,4 @@ final class ScreenshotShieldTests: XCTestCase {
     XCTAssertEqual(blocked, 1)
     XCTAssertEqual(bridge.requiresPrivacyCover, coverBefore, "Informing changes no cover requirement")
   }
-
-  func testCredentialScreenshotRevocationNamesScreenshotCause() throws {
-    var result: Result<IOSWalletPIN, IOSVaultFailure>?
-    let prompt = IOSCredentialPrompt(purpose: .unlock) { result = $0 }
-    let client = try CredentialProtocolTestClient.forPrompt(prompt)
-    client.owner.revoke(reason: "screenshot")
-    guard case .failure(let failure)? = result else { return XCTFail("PIN entry was not interrupted") }
-    XCTAssertEqual(failure, .screenshotTaken)
-    XCTAssertEqual(failure.channelCode, "vault_screenshot_taken")
-    XCTAssertFalse(prompt.isCurrent)
-  }
 }
