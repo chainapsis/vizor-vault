@@ -588,27 +588,42 @@ fn fallback_allowed(outcome: u32) -> bool {
     )
 }
 
-fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> (bool, bool) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CancelOutcome {
+    NoToken,
+    Unchanged,
+    Changed,
+    Uncertain,
+    Unknown,
+}
+
+fn clean_before_commit(cancel: CancelOutcome, commit_sent: bool) -> bool {
+    matches!(cancel, CancelOutcome::NoToken | CancelOutcome::Unchanged)
+        || (cancel == CancelOutcome::Unknown && !commit_sent)
+}
+
+fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     let Some(token) = token else {
-        return (true, false);
+        return CancelOutcome::NoToken;
     };
     let started = std::time::Instant::now();
     let mut delay_ms = 10u64;
     loop {
         let reply = steps::cancel(token.as_slice());
         if reply.code == steps::STEP_OK {
-            let settlement = reply.extra.first().copied().unwrap_or(0);
-            return match settlement {
-                0 => (true, false),
-                1 => (false, true),
-                _ => (false, false),
+            return match reply.extra.first().copied().filter(|_| reply.extra.len() == 1) {
+                Some(0) => CancelOutcome::Unchanged,
+                Some(1) => CancelOutcome::Changed,
+                Some(2) => CancelOutcome::Uncertain,
+                Some(3) => CancelOutcome::Unknown,
+                _ => CancelOutcome::Uncertain,
             };
         }
         if reply.code != steps::STEP_PENDING {
-            return (false, false);
+            return CancelOutcome::Uncertain;
         }
         if started.elapsed() >= crate::SESSION_TIMEOUT {
-            return (false, false);
+            return CancelOutcome::Uncertain;
         }
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
         delay_ms = (delay_ms * 2).min(100);
@@ -620,8 +635,7 @@ fn release_continuation(token: &[u8]) -> bool {
         return false;
     }
     let completed = std::sync::Arc::new(Zeroizing::new(token.to_vec()));
-    let (clean, changed) = cancel_wallet(Some(completed));
-    clean && !changed
+    clean_before_commit(cancel_wallet(Some(completed)), true)
 }
 
 // `cancel_wallet` reports a clean release only for an explicit unchanged
@@ -2218,7 +2232,7 @@ pub extern "C" fn vault_settings_step(ticket: u64, now_ms: u64) -> VaultLifecycl
 }
 
 fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
-    let token = {
+    let (token, commit_sent) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
@@ -2247,11 +2261,12 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
             flow.action = VAULT_SETTINGS_ACTION_CANCEL;
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
+        let commit_sent = flow.commit_sent;
         flow.generation = flow.generation.wrapping_add(1);
-        flow.wallet_token.take()
+        (flow.wallet_token.take(), commit_sent)
     };
-    let (clean, changed) = cancel_wallet(token);
-    if changed {
+    let canceled = cancel_wallet(token);
+    if canceled == CancelOutcome::Changed {
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
@@ -2277,7 +2292,7 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
     if flow.phase == Phase::RetireEnrollment && flow.prepared_outcome.is_some() {
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
     }
-    if !clean {
+    if !clean_before_commit(canceled, commit_sent) {
         flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
         return result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms);
     }

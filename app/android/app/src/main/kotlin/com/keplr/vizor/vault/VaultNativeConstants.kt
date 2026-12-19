@@ -361,6 +361,7 @@ internal object PresentationWriteOutcome {
     const val INACTIVE = 8
     const val EXPIRED = 9
     const val CLEANUP_UNCERTAIN = 10
+    const val CHANGED = 11
 }
 
 internal object PresentationWriteReason {

@@ -636,6 +636,66 @@ fn cancelled_prepare_releases_its_late_staged_token_off_the_viewing_lock() {
 }
 
 #[test]
+fn lock_after_known_commit_change_reports_changed_not_cleanup_uncertain() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let session = selected_session();
+    let before = document_bytes();
+    let ticket = new_ticket();
+    let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    let root_snap = p_snapshot(ticket);
+    let (work, revision, _) = p_work(ticket);
+    assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
+    assert_eq!(revision, root_snap.revision);
+    assert_eq!(
+        p_work_done(
+            ticket,
+            work,
+            VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+            revision,
+            &root,
+            NOW,
+        )
+        .reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    assert_eq!(
+        p_step(ticket, NOW).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+        "command 12 stages the rewrite"
+    );
+    assert_eq!(
+        p_step(ticket, NOW + 1).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+        "command 33 commits the rewrite with settlement 1"
+    );
+    assert_ne!(before, document_bytes(), "the commit is durable");
+    crate::wallet_api::steps::reset_cancel_records();
+    let locked = lock_now(NOW + 2);
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let finished = p_step(ticket, NOW + 3);
+    assert_eq!(
+        finished.reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED,
+        "a durable commit that cannot be read back is changed, not cleanup doubt"
+    );
+    let terminal = p_snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert!(
+        !records.is_empty() && records.iter().all(|(token, free)| token.iter().any(|b| *b != 0) && *free),
+        "the remaining staged token is released outside the Viewing lock"
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed() {
     let _guard = crate::lock_process_owner_for_test();
     assert_eq!(std::mem::size_of::<VaultPresentationWriteSnapshot>(), 24);

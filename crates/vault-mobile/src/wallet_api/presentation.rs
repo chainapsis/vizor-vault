@@ -54,6 +54,9 @@ pub const VAULT_PRESENTATION_WRITE_OUTCOME_BUSY: u32 = 7;
 pub const VAULT_PRESENTATION_WRITE_OUTCOME_INACTIVE: u32 = 8;
 pub const VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED: u32 = 9;
 pub const VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN: u32 = 10;
+/// Commit settlement proved the wallet document changed, but authoritative
+/// readback could not verify the new presentation.
+pub const VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED: u32 = 11;
 
 /// Presentation write cancellation reasons.
 pub const VAULT_PRESENTATION_WRITE_REASON_USER: u32 = 1;
@@ -686,26 +689,45 @@ fn wallet_call(command: u32, fields: [&[u8]; 8]) -> WalletReply {
     }
 }
 
-fn release_presentation_token(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> (bool, bool) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CancelOutcome {
+    NoToken,
+    Unchanged,
+    Changed,
+    Uncertain,
+    Unknown,
+}
+
+fn clean_before_commit(cancel: CancelOutcome, commit_sent: bool) -> bool {
+    matches!(cancel, CancelOutcome::NoToken | CancelOutcome::Unchanged)
+        || (cancel == CancelOutcome::Unknown && !commit_sent)
+}
+
+fn release_presentation_token(
+    token: Option<Arc<Zeroizing<Vec<u8>>>>,
+    _commit_sent: bool,
+) -> CancelOutcome {
     let Some(token) = token else {
-        return (true, false);
+        return CancelOutcome::NoToken;
     };
     let started = std::time::Instant::now();
     let mut delay_ms = 10u64;
     loop {
         let reply = steps::cancel(token.as_slice());
         if reply.code == steps::STEP_OK {
-            return match reply.extra.first().copied().unwrap_or(3) {
-                0 | 3 => (true, false),
-                1 => (false, true),
-                _ => (false, false),
+            return match reply.extra.first().copied().filter(|_| reply.extra.len() == 1) {
+                Some(0) => CancelOutcome::Unchanged,
+                Some(1) => CancelOutcome::Changed,
+                Some(2) => CancelOutcome::Uncertain,
+                Some(3) => CancelOutcome::Unknown,
+                _ => CancelOutcome::Uncertain,
             };
         }
         if reply.code != steps::STEP_PENDING {
-            return (false, false);
+            return CancelOutcome::Uncertain;
         }
         if started.elapsed() >= std::time::Duration::from_millis(ACK_DEADLINE_MS) {
-            return (false, false);
+            return CancelOutcome::Uncertain;
         }
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
         delay_ms = (delay_ms * 2).min(100);
@@ -719,8 +741,9 @@ fn finish_presentation_with_cancel(
     desired: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    let _ = commit_sent;
-    let (clean, changed) = release_presentation_token(token);
+    let canceled = release_presentation_token(token, commit_sent);
+    let clean = clean_before_commit(canceled, commit_sent);
+    let changed = canceled == CancelOutcome::Changed;
     let Ok(mut owner) = healthy_lock() else {
         return refused(
             VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
@@ -1082,12 +1105,15 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         }
         if !live {
             if flow.commit_changed {
-                flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN);
-                return result_for(
-                    flow,
-                    VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN,
-                    now_ms,
-                );
+                let token = flow.token.take();
+                let commit_sent = flow.commit_sent;
+                let result = {
+                    flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
+                    result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED, now_ms)
+                };
+                drop(owner);
+                let _ = release_presentation_token(token, commit_sent);
+                return result;
             }
             flow.revoke(VAULT_PRESENTATION_WRITE_REASON_LOCK);
             return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
@@ -1105,12 +1131,15 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         }
         if !binding_current {
             if flow.commit_changed {
-                flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN);
-                return result_for(
-                    flow,
-                    VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN,
-                    now_ms,
-                );
+                let token = flow.token.take();
+                let commit_sent = flow.commit_sent;
+                let result = {
+                    flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
+                    result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED, now_ms)
+                };
+                drop(owner);
+                let _ = release_presentation_token(token, commit_sent);
+                return result;
             }
             flow.revoke(VAULT_PRESENTATION_WRITE_REASON_SELECTION_REPLACED);
             return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
@@ -1309,7 +1338,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                         result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE, now_ms)
                     };
                     drop(owner);
-                    let _ = release_presentation_token(token);
+                    let _ = release_presentation_token(token, false);
                     return result;
                 }
                 flow.token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
@@ -1389,12 +1418,13 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                         }
                     };
                     let token = flow.token.take();
+                    let commit_sent = flow.commit_sent;
                     let result = {
                         flow.complete(outcome);
                         result_for(flow, outcome, now_ms)
                     };
                     drop(owner);
-                    let _ = release_presentation_token(token);
+                    let _ = release_presentation_token(token, commit_sent);
                     return result;
                 }
             }
@@ -1412,12 +1442,13 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             _ => {
                 let outcome = VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE;
                 let token = flow.token.take();
+                let commit_sent = flow.commit_sent;
                 let result = {
                     flow.complete(outcome);
                     result_for(flow, outcome, now_ms)
                 };
                 drop(owner);
-                let _ = release_presentation_token(token);
+                let _ = release_presentation_token(token, commit_sent);
                 return result;
             }
         },
@@ -1522,7 +1553,7 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
             desired,
         } => finish_presentation_with_cancel(ticket, token, commit_sent, desired, now_ms),
         Start::Changed { token } => {
-            let _ = release_presentation_token(token);
+            let _ = release_presentation_token(token, true);
             let Ok(mut owner) = healthy_lock() else {
                 return refused(
                     VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
