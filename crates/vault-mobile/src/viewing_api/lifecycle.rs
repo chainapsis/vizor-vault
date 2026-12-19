@@ -186,7 +186,9 @@ pub extern "C" fn vault_lifecycle_event(
         if (setup_flow::LIFECYCLE_SETUP_FLOW_END..=setup_flow::LIFECYCLE_SETUP_RESUME)
             .contains(&event)
         {
-            return setup_flow::event(event, now_ms, facts, arg);
+            let mut result = setup_flow::event(event, now_ms, facts, arg);
+            merge_setup_result(now_ms, &mut result);
+            return result;
         }
         if facts & !KNOWN_FACTS != 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
@@ -425,6 +427,32 @@ pub(super) fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLife
     result.wake_ms = next_wake(owner, now_ms).unwrap_or(0);
 }
 
+/// Direct setup results carry every other owner's pending effect and the
+/// single earliest wake, because native keeps one timer across all owners.
+pub(super) fn merge_setup_result(now_ms: u64, result: &mut VaultLifecycleResult) {
+    address_flow::follow(now_ms, result);
+    camera_permission::follow(u32::MAX, result);
+    let Ok(owner) = healthy_lock() else {
+        return;
+    };
+    if owner.operation.pending_effect() {
+        result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+    }
+    if owner.setup.pending_effect() {
+        result.effects |= setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED;
+    }
+    if owner.camera_permission.has_pending_effect() {
+        result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
+    }
+    if let Some(wake) = next_wake(&owner, now_ms) {
+        result.wake_ms = if result.wake_ms == 0 {
+            wake
+        } else {
+            result.wake_ms.min(wake)
+        };
+    }
+}
+
 /// The earliest of everything that waits, because native keeps one timer.
 fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
     owner
@@ -558,6 +586,9 @@ fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
             result.effects = LIFECYCLE_EFFECT_RETIRE;
         }
         setup_flow::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
+        if owner.setup.pending_effect() {
+            result.effects |= setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED;
+        }
         wait(&mut owner, now_ms, &mut result);
     }
     result

@@ -1720,6 +1720,83 @@ fn lock_erases_an_open_word_borrow_first_and_cleans_after_report() {
 }
 
 #[test]
+fn terminal_setup_effects_repeat_until_acknowledged_and_foreign_results_carry_them() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    ack(ticket);
+    let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    // The unacknowledged terminal RETIRE repeats on later lifecycle events.
+    let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 1, FOREGROUND, 0);
+    assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    // A foreign direct call still carries this owner's pending effect and wake.
+    let foreign = crate::vault_setup_ack(ticket + 500, 1);
+    assert_eq!(foreign.reply, VAULT_SETUP_OUTCOME_NONE);
+    assert_ne!(
+        foreign.effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        0,
+        "direct result carries the setup pending effect"
+    );
+    // A wrong revision keeps the effect; the exact revision clears it.
+    assert_ne!(
+        crate::vault_setup_ack(ticket, snap.revision.saturating_sub(1)).effects
+            & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        0
+    );
+    let acknowledged = crate::vault_setup_ack(ticket, snap.revision);
+    assert_eq!(acknowledged.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 2, FOREGROUND, 0);
+    assert_eq!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+}
+
+#[test]
+fn user_lock_with_open_words_ends_setup_and_reports_the_setup_effect() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let (_, _words) = drive_to_words(ticket, NOW);
+    let locked = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_USER_LOCK,
+        NOW + 1,
+        FOREGROUND,
+        0,
+    );
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_SECRET_ERASE);
+    assert_eq!(
+        erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW + 2).status,
+        VaultNativeStatus::Ok
+    );
+    let seen = drive_terminal_releases(ticket, NOW + 3);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+    assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+}
+
+#[test]
+fn direct_setup_result_carries_the_shorter_wake_of_another_owner() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    drive_save_to_stage(ticket, NOW);
+    let lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
+    assert_eq!(lock.status, VaultNativeStatus::Ok);
+    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_SAVING);
+    // The setup save deadline is still 300 seconds away; the pending Lock
+    // owner has a shorter wake that the direct setup result must carry.
+    let direct = crate::vault_setup_ack(ticket, 0);
+    assert!(
+        direct.wake_ms > 0 && direct.wake_ms < 300_000,
+        "direct wake was {}",
+        direct.wake_ms
+    );
+}
+
+#[test]
 fn lock_decided_on_active_or_admission_also_ends_the_setup_flow() {
     // Active on an unsafe device decides a Lock; the open words are erased first.
     {
@@ -2002,7 +2079,7 @@ fn cancel_or_lock_while_save_is_pending_keeps_the_retry_and_completes_or_ends_at
             assert_eq!(snap.cleanup, 2);
             assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
             let ack = crate::vault_setup_ack(ticket, 0);
-            assert_eq!(ack.wake_ms, 0);
+            assert_ne!(ack.wake_ms, 1, "no 1 ms wake after the deadline");
             let seen = drive_terminal_releases(ticket, deadline + 1);
             assert_eq!(seen.len(), 1);
             assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);

@@ -721,7 +721,7 @@ impl SetupFlows {
         let Some(flow) = self.flow.as_mut() else {
             return;
         };
-        if flow.active() {
+        if flow.active() || flow.action != 0 {
             flow.resend = true;
         }
     }
@@ -731,7 +731,8 @@ impl SetupFlows {
             return false;
         };
         if !flow.active() {
-            return false;
+            let resend = std::mem::take(&mut flow.resend);
+            return resend || flow.pending_effect();
         }
         flow.now_ms = now_ms;
         let mut terminal_now = false;
@@ -1184,14 +1185,20 @@ fn poll_child() {
 // Lifecycle events.
 // ---------------------------------------------------------------------------
 
-/// Reports that native retired the setup owners. `facts` carries the known
-/// facts, including `VAULT_FACT_CLEANUP_FAULT` when the retire did not confirm.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_setup_effects_done(
     ticket: u64,
     facts: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
+    let mut result = setup_effects_done_inner(ticket, facts, now_ms);
+    crate::viewing_api::lifecycle::merge_setup_result(now_ms, &mut result);
+    result
+}
+
+/// Reports that native retired the setup owners. `facts` carries the known
+/// facts, including `VAULT_FACT_CLEANUP_FAULT` when the retire did not confirm.
+fn setup_effects_done_inner(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err() || facts & !KNOWN_FACTS != 0 {
         return invalid_input_result();
     }
@@ -1390,8 +1397,6 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
 // C ABI.
 // ---------------------------------------------------------------------------
 
-/// Starts one setup parent on a live, native-registered `VAULT_WORK_SETUP`
-/// ticket. `facts` carries the admission facts plus foreground.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_setup_begin(
     ticket: u64,
@@ -1399,6 +1404,14 @@ pub extern "C" fn vault_setup_begin(
     now_ms: u64,
     facts: u32,
 ) -> VaultLifecycleResult {
+    let mut result = setup_begin_inner(ticket, mode, now_ms, facts);
+    crate::viewing_api::lifecycle::merge_setup_result(now_ms, &mut result);
+    result
+}
+
+/// Starts one setup parent on a live, native-registered `VAULT_WORK_SETUP`
+/// ticket. `facts` carries the admission facts plus foreground.
+fn setup_begin_inner(ticket: u64, mode: u32, now_ms: u64, facts: u32) -> VaultLifecycleResult {
     if ticket == 0
         || !matches!(mode, VAULT_SETUP_MODE_CREATE | VAULT_SETUP_MODE_RESTORE)
         || facts & !KNOWN_FACTS != 0
@@ -1474,17 +1487,26 @@ pub extern "C" fn vault_setup_snapshot(ticket: u64) -> VaultSetupSnapshot {
 /// without bumping the revision.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_setup_ack(ticket: u64, revision: u32) -> VaultLifecycleResult {
+    let (mut result, now) = setup_ack_inner(ticket, revision);
+    if let Some(now_ms) = now {
+        crate::viewing_api::lifecycle::merge_setup_result(now_ms, &mut result);
+    }
+    result
+}
+
+fn setup_ack_inner(ticket: u64, revision: u32) -> (VaultLifecycleResult, Option<u64>) {
     poll_child();
     let Ok(mut owner) = healthy_lock() else {
         let mut result = refused_result(VAULT_SETUP_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
-        return result;
+        return (result, None);
     };
     let Some(flow) = owner.setup.flow.as_mut() else {
-        return refused_result(VAULT_SETUP_OUTCOME_NONE);
+        return (refused_result(VAULT_SETUP_OUTCOME_NONE), None);
     };
+    let flow_now = flow.now_ms;
     if flow.ticket != ticket {
-        return refused_result(VAULT_SETUP_OUTCOME_NONE);
+        return (refused_result(VAULT_SETUP_OUTCOME_NONE), Some(flow_now));
     }
     if revision != 0 && flow.revision == revision {
         flow.action = 0;
@@ -1497,13 +1519,26 @@ pub extern "C" fn vault_setup_ack(ticket: u64, revision: u32) -> VaultLifecycleR
         flow.outcome
     };
     let now = flow.now_ms;
-    result_for(flow, reply, now)
+    (result_for(flow, reply, now), Some(now))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_setup_action(
+    ticket: u64,
+    action: u32,
+    revision: u32,
+    value: u64,
+    now_ms: u64,
+    facts: u32,
+) -> VaultLifecycleResult {
+    let mut result = setup_action_inner(ticket, action, revision, value, now_ms, facts);
+    crate::viewing_api::lifecycle::merge_setup_result(now_ms, &mut result);
+    result
 }
 
 /// One public setup action. `revision` must match the snapshot revision, or
 /// the suspended revision range for `RESUME_DISPLAY`.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_setup_action(
+fn setup_action_inner(
     ticket: u64,
     action: u32,
     revision: u32,
@@ -2220,6 +2255,19 @@ pub unsafe extern "C" fn vault_setup_submit(
     indices_len: usize,
     now_ms: u64,
 ) -> VaultLifecycleResult {
+    let mut result = setup_submit_inner(ticket, token, token_len, indices, indices_len, now_ms);
+    crate::viewing_api::lifecycle::merge_setup_result(now_ms, &mut result);
+    result
+}
+
+fn setup_submit_inner(
+    ticket: u64,
+    token: *const u8,
+    token_len: usize,
+    indices: *const u8,
+    indices_len: usize,
+    now_ms: u64,
+) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
@@ -2316,11 +2364,23 @@ pub unsafe extern "C" fn vault_setup_submit(
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_setup_erased(
+    ticket: u64,
+    revision: u32,
+    cause: u32,
+    clean: u8,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let mut result = setup_erased_inner(ticket, revision, cause, clean, now_ms);
+    crate::viewing_api::lifecycle::merge_setup_result(now_ms, &mut result);
+    result
+}
+
 /// Reports the actual erasure of a word or quiz display. A clean report opens
 /// the pending next borrow or terminal continuation; an unclean one latches
 /// the process fence and ends storage-uncertain with the cause preserved.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_setup_erased(
+fn setup_erased_inner(
     ticket: u64,
     revision: u32,
     cause: u32,
@@ -2765,6 +2825,20 @@ fn settlement_byte(bytes: &[u8]) -> Option<u8> {
 /// `bytes` must be null or readable for `len` bytes during this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_setup_work_done(
+    ticket: u64,
+    work: u32,
+    status: u32,
+    revision: u32,
+    bytes: *const u8,
+    len: usize,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let mut result = setup_work_done_inner(ticket, work, status, revision, bytes, len, now_ms);
+    crate::viewing_api::lifecycle::merge_setup_result(now_ms, &mut result);
+    result
+}
+
+fn setup_work_done_inner(
     ticket: u64,
     work: u32,
     status: u32,
