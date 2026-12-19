@@ -34,6 +34,18 @@ final class IOSLifecycleDriver {
   #if DEBUG
   /// Runs on the worker before the first step of a Lock.
   var testBeforeLock: (() -> Void)?
+  private var testSuspended = false
+  /// Unit-test host isolation: stop this bridge's lifecycle reports and timers.
+  func testSuspend() {
+    precondition(Thread.isMainThread)
+    testSuspended = true
+    cancelTimer?()
+    cancelTimer = nil
+  }
+  func testResume() {
+    precondition(Thread.isMainThread)
+    testSuspended = false
+  }
   #endif
 
   init(worker: DispatchQueue, now: @escaping () -> UInt64 = IOSMonotonicClock.milliseconds,
@@ -55,6 +67,9 @@ final class IOSLifecycleDriver {
   @discardableResult
   func send(_ event: UInt32, _ arg: UInt64 = 0, facts own: UInt32? = nil,
             within barrier: (() -> VaultLifecycleResult) -> VaultLifecycleResult = { $0() }) -> VaultLifecycleResult {
+    #if DEBUG
+    if testSuspended { return VaultLifecycleResult() }
+    #endif
     // Any thread may ask for an admission, so it reads only the device.
     let seen = (deviceSafe() ? VAULT_FACT_DEVICE_SAFE : 0) | (own ?? (event == VAULT_LIFECYCLE_ADMISSION ? 0 : facts()))
     let result = barrier { report(event, now(), seen, arg) }

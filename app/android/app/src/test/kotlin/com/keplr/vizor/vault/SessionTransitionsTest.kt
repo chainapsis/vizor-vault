@@ -39,6 +39,25 @@ class SessionTransitionsTest {
             assertSame(LifecycleResult.lost, LifecycleResult.decode(packet))
     }
 
+    @Test fun selectedMailboxFlagSurvivesTheLifecyclePacketDecoder() {
+        val packet = ByteBuffer.allocate(32)
+            .putInt(0)
+            .putInt(LifecycleEffect.UNIFIED_CHANGED)
+            .putInt(0)
+            .putInt(LifecycleFlag.SELECTED_MAILBOX)
+            .putLong(7L)
+            .putLong(0L)
+            .array()
+        val result = LifecycleResult.decode(packet)
+        assertEquals(0, result.status)
+        assertEquals(LifecycleEffect.UNIFIED_CHANGED, result.effects)
+        assertEquals(0, result.reply)
+        assertEquals(8, LifecycleFlag.SELECTED_MAILBOX)
+        assertEquals(LifecycleFlag.SELECTED_MAILBOX, result.flags)
+        assertEquals(7L, result.ticket)
+        assertEquals(0L, result.wakeMs)
+    }
+
     @Test fun admissionNamesAndRepliesMatchTheSharedRustContract() {
         val contract = JSONObject(File("../../../fixtures/app/admission_v1.json").readText())
         fun numbers(table: String) = contract.getJSONObject(table).let { rows -> rows.keys().asSequence().associateWith(rows::getInt) }

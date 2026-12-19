@@ -428,6 +428,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   /// so a confirmed shield keeps their flow.
   var screenshotShieldConfirmed: () -> Bool = { false }
   func recoveryInputScreenshotTaken() {
+    #if DEBUG
+    if testHostObservationSuspended { return }
+    #endif
     guard hasRecoveryInput else { return }
     privacyCover.require(republish: true)
     if let setupFlow, !setupFlow.isTerminal { setupFlow.interrupt(.screenshotTaken) }
@@ -532,7 +535,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   static let accountDisplayRevoked = Notification.Name("com.keplr.vizor.vault.accountDisplayRevoked")
   func admitScanApproval() { credentialOperations.didAdmitSecurityOwner() }
   func refuseScanApproval() { credentialOperations.requireTerminalStartReply() }
-  func protectScanRetirement() { privacyCover.require() }
+  func protectScanRetirement() {
+    #if DEBUG
+    if testHostObservationSuspended { return }
+    #endif
+    privacyCover.require()
+  }
   func endSigningApproval(expired: Bool) {
     if expired { selectedAuthorizationPresenter.expireSigningApproval() }
     vault.endSigningApproval(expired ? .expired : .cancelled)
@@ -734,6 +742,28 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     walletPasscodeChange = flow
     walletPasscodeChangeRequestId = requestId
   }
+
+  /// Unit-test host isolation: the shared host bridge must not observe the
+  /// temporary process-global Rust vault area or report privacy/lifecycle
+  /// state while RunnerTests own it. Restored when the test bundle finishes.
+  #if DEBUG
+  var testHostObservationSuspended = false
+  func testSuspendHostObservation() {
+    precondition(Thread.isMainThread)
+    guard !testHostObservationSuspended else { return }
+    testHostObservationSuspended = true
+    privacyCover.testSuspend()
+    lifecycle.send(VAULT_LIFECYCLE_DETACHED)
+    lifecycle.testSuspend()
+  }
+  func testRestoreHostObservation() {
+    precondition(Thread.isMainThread)
+    guard testHostObservationSuspended else { return }
+    lifecycle.testResume()
+    privacyCover.testResume()
+    testHostObservationSuspended = false
+  }
+  #endif
 
   func testLockMultiWalletForRecoveryEntry() throws {
     try lockMultiWalletForRecoveryEntry()
@@ -961,7 +991,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
   }
 
-  func retryPrivacyCoverIfSafe() { privacyCover.retryIfSafe() }
+  func retryPrivacyCoverIfSafe() {
+    #if DEBUG
+    if testHostObservationSuspended { return }
+    #endif
+    privacyCover.retryIfSafe()
+  }
 
   func selectedAuthorizationCanStart() -> Bool {
     walletAttempt == nil && walletPasscodeChange == nil &&
@@ -1025,6 +1060,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         guard let self, !self.sessionDeliveryFailed else {
           reply(IOSCredentialOperationOwner.failure(String(repeating: "0", count: 64), "unavailable")); return
         }
+        #if DEBUG
+        if self.testHostObservationSuspended {
+          reply(IOSCredentialOperationOwner.failure(String(repeating: "0", count: 64), "unavailable")); return
+        }
+        #endif
         if method.hasPrefix("extraWord.") {
           self.handleExtraWord(SetupCall(), method, fields: fields, packet: packet, reply: reply)
         } else if method == "privacyAttach" {
@@ -1097,6 +1137,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       guard let self, let channel, self.channel === channel else {
         result(Self.flutterError(code: "vault_storage", message: "Session state is unavailable.")); return
       }
+      #if DEBUG
+      if self.testHostObservationSuspended {
+        result(Self.flutterError(code: "vault_inactive", message: "Host observation is suspended for tests.")); return
+      }
+      #endif
       self.handle(PurposeCall(), call) { [weak self, weak channel] value in
         guard let self, let channel, self.channel === channel else {
           result(Self.flutterError(code: "vault_inactive", message: "The host engine changed.")); return

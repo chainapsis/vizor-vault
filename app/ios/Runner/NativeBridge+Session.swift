@@ -360,6 +360,9 @@ extension NativeBridge {
 
   func didEnterBackground() {
     precondition(Thread.isMainThread)
+    #if DEBUG
+    if testHostObservationSuspended { return }
+    #endif
     let allScenesBackground: Bool
     #if DEBUG
     if let testAllScenesBackground { allScenesBackground = testAllScenesBackground() }
@@ -454,6 +457,9 @@ extension NativeBridge {
   #endif
 
   func willResignActive() {
+    #if DEBUG
+    if testHostObservationSuspended { return }
+    #endif
     let priorCoverReason = session.wordCoverReason
     if session.wordCoverReason == nil { session.wordCoverReason = "suspended" }
     defer { session.wordCoverReason = priorCoverReason }
@@ -467,6 +473,9 @@ extension NativeBridge {
   }
 
   func didBecomeActive() {
+    #if DEBUG
+    if testHostObservationSuspended { return }
+    #endif
     bindPrivacyWindow(self.session.call)
     lifecycleGate.didBecomeActive()
     session.lifecycle.send(VAULT_LIFECYCLE_ACTIVE)
@@ -525,6 +534,9 @@ extension NativeBridge {
   /// Screenshot termination names its own cause so Flutter never describes a
   /// screenshot as recording or mirroring.
   func revokePrivatePresentation(cause: PrivacyRevocationCause = .capture) {
+    #if DEBUG
+    if testHostObservationSuspended { return }
+    #endif
     // Delivered words take the scene's exposure path first; an undelivered
     // word owner retired here was not recorded or mirrored.
     session.wordCoverReason = cause == .screenshot ? "interrupted" : "capture"
@@ -544,6 +556,9 @@ extension NativeBridge {
   /// A capture-trait transition may arrive during the exact phrase OS handoff.
   /// Every other private owner retains its existing strict interruption policy.
   func captureProtectionChanged() {
+    #if DEBUG
+    if testHostObservationSuspended { return }
+    #endif
     session.wordCoverReason = "capture"
     defer { session.wordCoverReason = nil }
     let unsafe = !accountDisplayIsSafe
@@ -567,6 +582,9 @@ extension NativeBridge {
 
   func resumeCredentialVisualProtectionIfSafe() {
     precondition(Thread.isMainThread)
+    #if DEBUG
+    if testHostObservationSuspended { return }
+    #endif
     guard accountDisplayIsSafe, lifecycleGate.ticketIfActive() != nil else { return }
     session.privacyCover.require(republish: true)
   }

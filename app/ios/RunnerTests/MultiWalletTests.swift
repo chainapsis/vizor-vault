@@ -180,6 +180,35 @@ private final class MultiWalletSystemRootKeychain: IOSVaultKeychain {
   }
 }
 
+/// Keeps the host app's shared bridge from observing the temporary global Rust
+/// vault area while RunnerTests own it, then restores it when the bundle ends.
+private final class TestWalletFilesHostObserver: NSObject, XCTestObservation {
+  private var active = false
+  private var registered = false
+
+  func activate() {
+    let work = {
+      if !self.registered {
+        self.registered = true
+        XCTestObservationCenter.shared.addTestObserver(self)
+      }
+      guard !self.active else { return }
+      self.active = true
+      NativeBridge.shared.testSuspendHostObservation()
+    }
+    if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work) }
+  }
+
+  func testBundleDidFinish(_ testBundle: Bundle) {
+    let work = {
+      guard self.active else { return }
+      self.active = false
+      NativeBridge.shared.testRestoreHostObservation()
+    }
+    if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work) }
+  }
+}
+
 /// Test-only observer of one installed temporary Rust vault area.
 final class TestWalletFiles {
   struct Snapshot: Equatable {
@@ -188,10 +217,12 @@ final class TestWalletFiles {
   }
   static let documentBytes = Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES)
   static let counterBytes = Int(VAULT_LIMIT_WALLET_COUNTER_BYTES)
+  private static let hostObserver = TestWalletFilesHostObserver()
   let directory: URL
 
   init(directory: URL) {
     self.directory = directory
+    Self.hostObserver.activate()
     _ = vault_test_reset_vault_storage()
     var path = Array(directory.path.utf8)
     var protection = VaultStorageProtection(

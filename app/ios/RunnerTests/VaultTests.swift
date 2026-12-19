@@ -2935,7 +2935,9 @@ final class VaultTests: XCTestCase {
       var response: Any?
       var nextWindow: UIWindow?
       var nextRoot: UIViewController?
+      var lockDrainRelease: DispatchSemaphore?
       defer {
+        lockDrainRelease?.signal()
         onMain {
           nextWindow?.isHidden = true
           nextWindow?.rootViewController = nil
@@ -2957,6 +2959,11 @@ final class VaultTests: XCTestCase {
         ]) { value in response = value; replied.fulfill() }
         switch scenario {
         case "lock":
+          let drainBlocked = DispatchSemaphore(value: 0)
+          lockDrainRelease = drainBlocked
+          bridge.testEnqueueRustWork {
+            XCTAssertEqual(drainBlocked.wait(timeout: .now() + 8), .success)
+          }
           bridge.testRequestLifecycleLock()
         case "background":
           bridge.testAllScenesBackground = { true }
@@ -2977,6 +2984,8 @@ final class VaultTests: XCTestCase {
       }
       release.signal()
       wait(for: [replied], timeout: 8)
+      lockDrainRelease?.signal()
+      lockDrainRelease = nil
       let error = response as? FlutterError
       XCTAssertNotNil(error, scenario)
       XCTAssertEqual(error?.code, "vault_inactive", scenario)
@@ -4188,13 +4197,14 @@ final class VaultTests: XCTestCase {
   private func revealPhrase(_ coordinator: IOSVaultCoordinator, id: String = "phrase",
                             expected: IOSVaultFailure? = nil,
                             conceal: @escaping (IOSVaultFailure) -> Void = { _ in },
-                            diagnostics: IOSPhraseDiagnosticTrace? = nil) -> IOSPhraseWords? {
+                            diagnostics: IOSPhraseDiagnosticTrace? = nil,
+                            label: String = "") -> IOSPhraseWords? {
     let done = expectation(description: "protected native phrase read")
     var words: IOSPhraseWords?
     onMain { coordinator.revealTestPhrase(
       id: id, conceal: conceal, diagnostics: diagnostics
     ) { result in
-      XCTAssertEqual(result.failure, expected); words = try? result.get(); done.fulfill()
+      XCTAssertEqual(result.failure, expected, label); words = try? result.get(); done.fulfill()
     } }
     wait(for: [done], timeout: 8)
     return words
@@ -6845,8 +6855,11 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keys.readPolicies.count, reads)
 
     let freshId = String(repeating: "e", count: 64)
-    let fresh = try XCTUnwrap(bridgeCall(messenger, "startUnifiedScan",
-      ["version": 2, "id": freshId, "purpose": "any"]) as? [String: Any])
+    let freshReply = bridgeCall(messenger, "startUnifiedScan",
+      ["version": 2, "id": freshId, "purpose": "any"])
+    let freshError = freshReply as? FlutterError
+    let fresh = try XCTUnwrap(freshReply as? [String: Any],
+      "\(String(describing: freshError?.code)): \(String(describing: freshError?.message))")
     let freshHandle = try XCTUnwrap(fresh["handle"] as? String)
     XCTAssertNotEqual(freshHandle, sourceHandle)
     let freshCommand: [String: Any] = ["version": 1, "id": freshId,
@@ -12069,7 +12082,7 @@ final class VaultTests: XCTestCase {
 
   func testMissingAndCorruptRootItemsFailWithoutDisclosure() {
     func verify(
-      _ expected: IOSVaultFailure,
+      _ label: String, _ expected: IOSVaultFailure,
       mutate: (SyntheticWalletRootKeychain) -> Void
     ) {
       let fixture: (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL)
@@ -12082,23 +12095,23 @@ final class VaultTests: XCTestCase {
       }
       onMain { coordinator.didBecomeActive() }
       mutate(keychain)
-      XCTAssertNil(revealPhrase(coordinator, expected: expected))
+      XCTAssertNil(revealPhrase(coordinator, expected: expected, label: label))
       XCTAssertTrue(keychain.readPolicies.suffix(1).allSatisfy {
         $0.hasAuthenticationContext && $0.noninteractive && !$0.hasAccessControl
       })
     }
 
-    verify(.custodyMissing) { $0.replaceSyntheticRecord(nil) }
+    verify("missing-record", .custodyMissing) { $0.replaceSyntheticRecord(nil) }
     for (status, failure): (OSStatus, IOSVaultFailure) in [
       (errSecUserCanceled, .custodyCorrupt),
       (errSecAuthFailed, .custodyCorrupt),
       (errSecInteractionNotAllowed, .custodyCorrupt),
       (errSecDecode, .custodyCorrupt),
     ] {
-      verify(failure) { $0.protectedCopyFailure = status }
+      verify("status-\(status)", failure) { $0.protectedCopyFailure = status }
     }
     for length in [0, 63, 64, 65, 4096] {
-      verify(.custodyCorrupt) {
+      verify("length-\(length)", .custodyCorrupt) {
         $0.replaceSyntheticRecord(Data(repeating: 255, count: length))
       }
     }
