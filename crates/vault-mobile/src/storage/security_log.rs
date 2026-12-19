@@ -563,8 +563,7 @@ fn flush_pending_jobs() -> Result<(), VaultNativeStatus> {
                     && job.event.kind == ActivityKind::FailedUnlock as u8
                     && let Ok(mut state) = LOG_STATE.lock()
                 {
-                    state.waiting_failures =
-                        state.waiting_failures.saturating_add(job.event.count);
+                    state.waiting_failures = state.waiting_failures.saturating_add(job.event.count);
                 }
             }
         }
@@ -799,7 +798,8 @@ pub unsafe extern "C" fn vault_security_signal(
         }
         // SAFETY: the caller guarantees 8 readable bytes at `session` for this call.
         let session_bytes = unsafe { slice::from_raw_parts(session, 8) };
-        let expected_session = u64::from_le_bytes(session_bytes.try_into().expect("8-byte session"));
+        let expected_session =
+            u64::from_le_bytes(session_bytes.try_into().expect("8-byte session"));
         if expected_session == 0 {
             return result(VaultNativeStatus::InvalidInput, 0, 0);
         }
@@ -897,7 +897,8 @@ pub unsafe extern "C" fn vault_security_log_read(
         }
         // SAFETY: the caller guarantees 8 readable bytes at `session` for this call.
         let session_bytes = unsafe { slice::from_raw_parts(session, 8) };
-        let expected_session = u64::from_le_bytes(session_bytes.try_into().expect("8-byte session"));
+        let expected_session =
+            u64::from_le_bytes(session_bytes.try_into().expect("8-byte session"));
         if expected_session == 0 {
             return empty_finish(VaultNativeStatus::InvalidInput);
         }
@@ -1018,9 +1019,7 @@ pub unsafe extern "C" fn vault_security_log_read(
 
 #[cfg(test)]
 pub(crate) fn waiting_failures_for_test() -> u8 {
-    LOG_STATE
-        .lock()
-        .map_or(0, |state| state.waiting_failures)
+    LOG_STATE.lock().map_or(0, |state| state.waiting_failures)
 }
 
 #[cfg(test)]

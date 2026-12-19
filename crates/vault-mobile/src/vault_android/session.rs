@@ -479,7 +479,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_securitySignal<'l
             (Ok(source), Ok(session), Ok(facts)) => {
                 let day = u32::try_from(local_day).unwrap_or(u32::MAX);
                 // SAFETY: `session` is an owned 8-byte buffer live for this call.
-                unsafe { vault_security_signal(source, session.as_ptr(), session.len(), day, facts) }
+                unsafe {
+                    vault_security_signal(source, session.as_ptr(), session.len(), day, facts)
+                }
             }
             _ => VaultLifecycleResult {
                 status: VaultNativeStatus::InvalidInput,

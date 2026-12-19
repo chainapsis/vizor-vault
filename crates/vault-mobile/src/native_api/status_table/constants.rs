@@ -171,7 +171,11 @@ fn groups() -> Vec<Group> {
             VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED
             VAULT_SECURITY_SOURCE_PHRASE_PUBLISHED VAULT_SECURITY_SOURCE_NETWORK
             VAULT_SECURITY_SOURCE_IGNORED),
-        group!("SecurityFlag", "SECURITY_FLAG_", VAULT_SECURITY_FLAG_LOG_FLUSH),
+        group!(
+            "SecurityFlag",
+            "SECURITY_FLAG_",
+            VAULT_SECURITY_FLAG_LOG_FLUSH
+        ),
         group!("QrDisplay", "QR_",
             VAULT_QR_ACCOUNT VAULT_QR_RESPONSE VAULT_QR_BOOST VAULT_QR_HELD
             VAULT_QR_SHOW VAULT_QR_BRIGHT),

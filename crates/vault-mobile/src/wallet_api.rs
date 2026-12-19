@@ -67,6 +67,12 @@ static WORKERS: AtomicUsize = AtomicUsize::new(0);
 // The allocation stays with the claim through retries and is wiped at final drop.
 type GateToken = Box<VaultNativeToken>;
 
+struct RetiredEntry {
+    handle: [u8; 32],
+    result: SettlementResult,
+    retired_log_wallet: Option<Zeroizing<[u8; 16]>>,
+}
+
 #[derive(Default)]
 struct Gate {
     epoch: u64,
@@ -76,7 +82,7 @@ struct Gate {
     change: Option<(GateToken, Authorization)>,
     addition: Option<(GateToken, AdditionAuthorization)>,
     read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
-    last_retired: Option<([u8; 32], SettlementResult, Option<Zeroizing<[u8; 16]>>)>,
+    last_retired: Option<RetiredEntry>,
 }
 enum Entry {
     Reserved(Reserved),
@@ -298,13 +304,17 @@ impl WalletTransitionGate {
         gate.entry_deadline = None;
         let remembered = gate.entry.as_ref().map(|(token, entry)| {
             let result = entry_disposition(entry);
-            let retired_log = match entry {
+            let retired_log_wallet = match entry {
                 Entry::Prepared(prepared) if result == SettlementResult::Unchanged => {
                     prepared.retired_log_wallet.clone()
                 }
                 _ => None,
             };
-            (token.bytes, result, retired_log)
+            RetiredEntry {
+                handle: token.bytes,
+                result,
+                retired_log_wallet,
+            }
         });
         if let Some(value) = remembered {
             gate.last_retired = Some(value);
@@ -652,7 +662,11 @@ fn remember_retired(handle: &[u8], result: SettlementResult) {
     let mut bytes = [0u8; 32];
     bytes.copy_from_slice(handle);
     if let Ok(mut gate) = gate() {
-        gate.last_retired = Some((bytes, result, None));
+        gate.last_retired = Some(RetiredEntry {
+            handle: bytes,
+            result,
+            retired_log_wallet: None,
+        });
     }
 }
 

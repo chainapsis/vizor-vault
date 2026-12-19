@@ -544,16 +544,20 @@ pub(super) fn cancel(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         } else if matched {
             let mut bytes = [0u8; 32];
             bytes.copy_from_slice(handle);
-            gate.last_retired = Some((bytes, SettlementResult::Unchanged, None));
+            gate.last_retired = Some(RetiredEntry {
+                handle: bytes,
+                result: SettlementResult::Unchanged,
+                retired_log_wallet: None,
+            });
             return Ok(settlement_response(OK, SettlementResult::Unchanged));
         } else {
             // An unknown handle has its own answer and never proves unchanged.
-            if let Some((bytes, result, retired_log)) = gate.last_retired.as_mut()
-                && bytes.as_slice() == handle
+            if let Some(retired) = gate.last_retired.as_mut()
+                && retired.handle.as_slice() == handle
             {
-                let result = *result;
+                let result = retired.result;
                 let release = if result == SettlementResult::Unchanged {
-                    retired_log.take()
+                    retired.retired_log_wallet.take()
                 } else {
                     None
                 };
