@@ -2231,6 +2231,7 @@ fn set_work(flow: &mut SetupFlow, phase: Phase, work: u32) {
     flow.phase = phase;
     flow.pending_work = work;
     flow.action = VAULT_SETUP_ACTION_WORK;
+    flow.work_issued = false;
 }
 
 fn reveal_words(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> VaultLifecycleResult {
@@ -2361,6 +2362,7 @@ fn apply_quiz_issue(
         flow.quiz_packet = Some(issue.packet);
         flow.pending_work = VAULT_SETUP_WORK_QUIZ_CHOICES;
         flow.action = VAULT_SETUP_ACTION_WORK;
+        flow.work_issued = false;
         flow.revision = flow.revision.saturating_add(1).max(1);
         flow.unacked = true;
         owner.words.open(
@@ -2577,6 +2579,7 @@ fn save_action(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> VaultLifec
     flow.unacked = true;
     flow.saving_revision = flow.revision;
     flow.action = VAULT_SETUP_ACTION_WORK;
+    flow.work_issued = false;
     flow.pending_work = VAULT_SETUP_WORK_SAVE_PREPARE;
     flow.save = Some(SaveState::new(deadline, authorization));
     result_for(flow, VAULT_SETUP_OUTCOME_NONE, now_ms)
@@ -2690,6 +2693,7 @@ fn resume_display(
                 flow.released_words_revision = None;
                 flow.pending_work = VAULT_SETUP_WORK_DRAFT_WORDS;
                 flow.action = VAULT_SETUP_ACTION_WORK;
+                flow.work_issued = false;
                 flow.revision = flow.revision.saturating_add(1).max(1);
                 flow.unacked = true;
                 owner
@@ -2756,6 +2760,7 @@ fn resume_display(
                             flow.feedback = VAULT_SETUP_FEEDBACK_NONE;
                             flow.pending_work = VAULT_SETUP_WORK_QUIZ_CHOICES;
                             flow.action = VAULT_SETUP_ACTION_WORK;
+                            flow.work_issued = false;
                             flow.revision = flow.revision.saturating_add(1).max(1);
                             flow.unacked = true;
                             owner.words.open(
@@ -2814,6 +2819,7 @@ fn resume_display(
                         flow.quiz_tries_left = issue.remaining;
                         flow.pending_work = VAULT_SETUP_WORK_QUIZ_CHOICES;
                         flow.action = VAULT_SETUP_ACTION_WORK;
+                        flow.work_issued = false;
                         flow.revision = flow.revision.saturating_add(1).max(1);
                         flow.unacked = true;
                         owner.words.open(
@@ -3012,6 +3018,7 @@ fn setup_submit_inner(
             flow.unacked = true;
             flow.saving_revision = flow.revision;
             flow.action = VAULT_SETUP_ACTION_WORK;
+            flow.work_issued = false;
             flow.pending_work = VAULT_SETUP_WORK_SAVE_PREPARE;
             flow.save = Some(SaveState::new(deadline, authorization));
             flow.feedback = VAULT_SETUP_FEEDBACK_NONE;
@@ -3342,6 +3349,7 @@ fn setup_erased_inner(
                     flow.quiz_packet = Some(pending.packet);
                     flow.pending_work = VAULT_SETUP_WORK_QUIZ_CHOICES;
                     flow.action = VAULT_SETUP_ACTION_WORK;
+                    flow.work_issued = false;
                     flow.quiz_chosen = false;
                     flow.quiz_generation = pending.generation;
                     flow.quiz_round = pending.index + 1;
