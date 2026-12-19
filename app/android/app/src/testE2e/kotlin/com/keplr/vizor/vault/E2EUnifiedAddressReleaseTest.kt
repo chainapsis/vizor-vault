@@ -14,7 +14,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class E2EUnifiedAddressReleaseTest {
-    private class Fixture(val observer: E2EUnifiedCaptures = E2EUnifiedCaptures()) {
+    private companion object {
+        // JVM Robolectric has no Android JNI library. Supply the mailbox
+        // observation the fake native flow leaves after selection was seen.
+        fun fakeMailboxRead(ticket: Long, id: String, handle: String): Map<String, Any?> = linkedMapOf(
+            "version" to 1, "id" to id, "handle" to handle,
+            "status" to "absent", "flowPhase" to UnifiedPhase.PASSIVE,
+            "flowKind" to FlowKind.ADDRESS, "revision" to 0,
+            "phase" to "scanning", "consumed" to false, "retired" to false,
+        )
+    }
+    private class Fixture(
+        val observer: E2EUnifiedCaptures = E2EUnifiedCaptures(::fakeMailboxRead),
+    ) {
         val id = "11".repeat(32)
         val sourceHandle = "22".repeat(32)
         val selectedHandle = "33".repeat(32)
@@ -176,7 +188,7 @@ class E2EUnifiedAddressReleaseTest {
     }
 
     @Test fun consecutiveReleasedCapturesRetainTheirOwnEvidenceBeyondEightOperations() {
-        val observer = E2EUnifiedCaptures()
+        val observer = E2EUnifiedCaptures(::fakeMailboxRead)
         repeat(64) { index ->
             val f = Fixture(observer)
             assertTrue(f.release())

@@ -5,25 +5,9 @@ import org.json.JSONObject
 /** Excluded-lane formatting over the product unified snapshot JNI calls. */
 internal object E2ESelectedMailbox {
     fun read(ticket: Long, id: String, handle: String): Map<String, Any?> {
-        val rawText: String?
-        val state: Int
-        val progress: Long
-        try {
-            rawText = NativeBridge.flowSelectedRead(ticket, id, handle)
-            state = NativeBridge.flowState(ticket)
-            progress = NativeBridge.flowProgress(ticket)
-        } catch (_: LinkageError) {
-            // JVM E2E unit tests run without the Android JNI library (the
-            // first call fails class initialization and later calls report a
-            // missing class); the instrumented app takes the native path above.
-            return linkedMapOf(
-                "version" to 1, "id" to id, "handle" to handle,
-                "status" to "absent", "flowPhase" to UnifiedPhase.PASSIVE,
-                "flowKind" to FlowKind.ADDRESS, "revision" to 0,
-                "phase" to "scanning", "consumed" to false, "retired" to false,
-            )
-        }
-        val raw = JSONObject(rawText ?: "{}")
+        val raw = JSONObject(NativeBridge.flowSelectedRead(ticket, id, handle) ?: "{}")
+        val state = NativeBridge.flowState(ticket)
+        val progress = NativeBridge.flowProgress(ticket)
         val flowPhase = state and 0xff
         val flowKind = (state ushr 8) and 0xff
         val flags = state ushr 16
