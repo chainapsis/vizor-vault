@@ -366,7 +366,7 @@ pub(in crate::viewing_api) fn drain(now: u64) -> bool {
 /// of that answer. The deadline faults cleanup that is still owed; it never
 /// attests it.
 pub(in crate::viewing_api) fn settle(now: u64, facts: u32) -> u32 {
-    let effects = {
+    {
         let Ok(mut owner) = healthy_lock() else {
             return 0;
         };
@@ -441,6 +441,5 @@ pub(in crate::viewing_api) fn settle(now: u64, facts: u32) -> u32 {
             LIFECYCLE_REPLY_LOCKED => LIFECYCLE_EFFECT_RESUME | LIFECYCLE_EFFECT_REFRESH_COVER,
             _ => LIFECYCLE_EFFECT_LOCK_FAILED,
         }
-    };
-    effects
+    }
 }
