@@ -1207,6 +1207,196 @@ fn pending_release_retries_with_backoff_and_one_grace_budget_after_a_sleep_gap()
 }
 
 #[test]
+fn cleanup_wake_at_deadline_while_retry_is_ahead_announces_attempt_and_ends() {
+    for &(grace, offset) in &[(false, 0u64), (false, 3), (true, 0), (true, 5)] {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
+        );
+        let (kind, revision, token) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(token.as_slice(), &AUTH);
+        let deadline;
+        let wake_at;
+        let expected_revision;
+        if !grace {
+            deadline = NOW + 120_000;
+            wake_at = deadline + offset;
+            expected_revision = revision;
+            let pending = work_done_with_revision(
+                ticket,
+                kind,
+                VAULT_SETUP_WORK_RESULT_PENDING,
+                revision,
+                &[],
+                NOW + 119_995,
+            );
+            assert_eq!(pending.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+            assert_eq!(pending.wake_ms, 5, "wake is the approaching deadline");
+        } else {
+            // Reach the one 10 s grace budget after a sleep gap.
+            let pending = work_done_with_revision(
+                ticket,
+                kind,
+                VAULT_SETUP_WORK_RESULT_PENDING,
+                revision,
+                &[],
+                NOW + 1,
+            );
+            assert_eq!(pending.wake_ms, 10);
+            let late = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 200_000, FOREGROUND, 0);
+            assert_eq!(late.wake_ms, 0);
+            let (kind, revision, token) = work(ticket);
+            assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+            assert_eq!(token.as_slice(), &AUTH);
+            let pending = work_done_with_revision(
+                ticket,
+                kind,
+                VAULT_SETUP_WORK_RESULT_PENDING,
+                revision,
+                &[],
+                NOW + 200_000,
+            );
+            assert_eq!(pending.wake_ms, 20, "grace budget starts");
+            // A retry near the end lands after the grace deadline.
+            let near_end =
+                crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 209_999, FOREGROUND, 0);
+            assert_ne!(near_end.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+            let (kind, revision, token) = work(ticket);
+            assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+            assert_eq!(token.as_slice(), &AUTH);
+            let pending = work_done_with_revision(
+                ticket,
+                kind,
+                VAULT_SETUP_WORK_RESULT_PENDING,
+                revision,
+                &[],
+                NOW + 209_999,
+            );
+            assert_eq!(pending.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+            deadline = NOW + 210_000;
+            wake_at = deadline + offset;
+            expected_revision = revision;
+        }
+        let attempted = crate::vault_lifecycle_event(LIFECYCLE_WAKE, wake_at, FOREGROUND, 0);
+        assert_ne!(
+            attempted.effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+            0,
+            "grace={grace} offset={offset}: the retry or deadline due enters follow"
+        );
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK, "grace={grace}");
+        assert_eq!(
+            snap.revision, expected_revision,
+            "grace={grace} offset={offset}"
+        );
+        let (kind, revision, token) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(token.as_slice(), &AUTH);
+        assert_eq!(revision, expected_revision);
+        let ended = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_PENDING,
+            revision,
+            &[],
+            wake_at,
+        );
+        assert_eq!(
+            ended.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN,
+            "grace={grace} offset={offset}"
+        );
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+        assert_eq!(snap.cleanup, 2);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+        assert_ne!(
+            crate::vault_work_faults() & (1 << crate::VAULT_WORK_SETUP),
+            0
+        );
+        let _ = (deadline, wake_at);
+    }
+}
+
+#[test]
+fn commit_byte_zero_keeps_its_own_not_written_proof_after_unknown_release() {
+    // COMMIT itself answers byte 0: proved not written, so an unknown handle
+    // on the following release is a clean ending.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        let commit_revision = drive_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+        let unchanged = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            commit_revision,
+            &[0],
+            NOW + 1,
+        );
+        assert_eq!(unchanged.reply, VAULT_SETUP_OUTCOME_STORAGE);
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_RELEASE);
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[3],
+            NOW + 2,
+        );
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_STORAGE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.cleanup, 0);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    }
+    // COMMIT PENDING proved nothing written; cancel then unknown release is clean.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        let commit_revision = drive_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+        let pending = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_PENDING,
+            commit_revision,
+            &[],
+            NOW + 1,
+        );
+        assert_eq!(pending.reply, VAULT_SETUP_OUTCOME_NONE);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 2).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
+        );
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_RELEASE);
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[3],
+            NOW + 3,
+        );
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.cleanup, 0);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    }
+}
+
+#[test]
 fn unknown_release_handle_after_commit_taken_is_not_proof_of_not_written() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();

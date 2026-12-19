@@ -945,15 +945,15 @@ impl SetupFlows {
             return false;
         };
         if !flow.active() {
+            let deadline_due = flow
+                .terminal_deadline
+                .as_ref()
+                .is_some_and(|deadline| deadline.due(now_ms));
             if flow.action == 0
                 && flow.pending_work != VAULT_SETUP_WORK_NONE
                 && flow.terminal_retry_at_ms > 0
-                && now_ms >= flow.terminal_retry_at_ms
+                && (now_ms >= flow.terminal_retry_at_ms || deadline_due)
             {
-                let deadline_due = flow
-                    .terminal_deadline
-                    .as_ref()
-                    .is_some_and(|deadline| deadline.due(now_ms));
                 if deadline_due && flow.terminal_late_announced && flow.terminal_final_announced {
                     terminal_uncertain_flow(flow, now_ms);
                     self.fault_owed = true;
@@ -4246,11 +4246,18 @@ fn save_work_done(
         SaveDecision::Pending => {
             let flow = owner.setup.flow.as_mut().expect("flow exists");
             flow.work_issued = false;
+            if flow
+                .save
+                .as_ref()
+                .is_some_and(|save| save.step == VAULT_SETUP_WORK_SAVE_COMMIT)
+            {
+                // PENDING means the commit could not claim the entry and
+                // nothing was written; a later cancel or Lock ends it.
+                flow.commit_taken = false;
+            }
             let (step, delay) = {
                 let save = flow.save.as_mut().expect("save exists");
                 if save.step == VAULT_SETUP_WORK_SAVE_COMMIT {
-                    // PENDING means the commit could not claim the entry and
-                    // nothing was written; a later cancel or Lock ends it.
                     save.commit_started = false;
                 }
                 let delay = save.retry_delay_ms.clamp(RETRY_FIRST_MS, RETRY_MAX_MS);
@@ -4327,6 +4334,12 @@ fn save_work_done(
         SaveDecision::Fail { outcome, refusal } => {
             let flow = owner.setup.flow.as_mut().expect("flow exists");
             flow.work_issued = false;
+            if work == VAULT_SETUP_WORK_SAVE_COMMIT
+                && status == VAULT_SETUP_WORK_RESULT_OK
+                && settlement_byte(bytes) == Some(0)
+            {
+                flow.commit_taken = false;
+            }
             let cleanup_uncertain = outcome == VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN;
             if work == VAULT_SETUP_WORK_SAVE_STAGE
                 && status == VAULT_SETUP_WORK_RESULT_OK
