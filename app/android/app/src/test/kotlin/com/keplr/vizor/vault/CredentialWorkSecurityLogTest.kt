@@ -169,6 +169,7 @@ class CredentialWorkSecurityLogTest {
     private val driver = CredentialWorkCompletionTest()
     private lateinit var log: WalletSecurityLog
     private lateinit var state: StrictFakeSecurityLogOwner
+    private lateinit var logWorker: java.util.concurrent.ExecutorService
     private var previous: WalletSecurityLog? = null
 
     @Before fun installRelay() {
@@ -178,10 +179,11 @@ class CredentialWorkSecurityLogTest {
         WorkNativeBridge.recordedEvents.clear()
         state = StrictFakeSecurityLogOwner()
         WorkNativeBridge.securityLogState = state
+        logWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
         log = WalletSecurityLog(
             directory = "/tmp/fake-log".toByteArray(Charsets.UTF_8),
             today = { 20_000 },
-            schedule = { it() },
+            schedule = { work -> logWorker.submit(work).get() },
             installStorage = { VaultStatusCode.OK },
             flushNative = { state.flush() },
             readNative = { session, day, facts ->
@@ -195,6 +197,7 @@ class CredentialWorkSecurityLogTest {
 
     @After fun restoreLog() {
         ReflectionHelpers.setStaticField(WalletSecurityLog::class.java, "instance", previous)
+        logWorker.shutdownNow()
         ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(driver.activity, "probeExecutor").shutdown()
     }
 
@@ -326,7 +329,7 @@ class CredentialWorkSecurityLogTest {
     }
 
     @Test fun sharedSecurityLogFixtureMatchesStrictFake() {
-        val fixture = File("../../fixtures/app/security_log_v1.json").takeIf(File::exists)
+        val fixture = File("../../../fixtures/app/security_log_v1.json").takeIf(File::exists)
             ?: File("fixtures/app/security_log_v1.json")
         assertTrue("missing fixtures/app/security_log_v1.json", fixture.exists())
         val text = fixture.readText()

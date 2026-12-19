@@ -173,14 +173,9 @@ internal sealed class MultiWalletOperations(
             if (reply.outcome == 0) {
                 var transferred = false
                 try {
-                    if (reply.extra.size == 1) reply.extra.fill(0)
                     onClearedFailures()
-                    return if (reply.extra.size == 1) {
-                        WalletReply(reply.outcome, reply.waitMs, reply.token, reply.counter, reply.document, ByteArray(0))
-                            .also { transferred = true }
-                    } else {
-                        reply.also { transferred = true }
-                    }
+                    transferred = true
+                    return reply
                 } finally {
                     if (!transferred) reply.close()
                 }

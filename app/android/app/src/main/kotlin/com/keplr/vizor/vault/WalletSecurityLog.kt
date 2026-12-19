@@ -71,21 +71,25 @@ internal class WalletSecurityLog(
                         Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
                     } else {
                         val packet = readNative(copy, today(), facts)
-                        if (packet == null || packet.size < 4) {
-                            Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
-                        } else {
-                            val status = ByteBuffer.wrap(packet, 0, 4).int
-                            when (status) {
-                                VaultStatusCode.OK -> {
-                                    val plain = packet.copyOfRange(4, packet.size)
-                                    runCatching { decode(plain) }
-                                        .recoverCatching { throw VaultFailure(VaultFailureCode.UNAVAILABLE) }
+                        try {
+                            if (packet == null || packet.size < 4) {
+                                Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
+                            } else {
+                                val status = ByteBuffer.wrap(packet, 0, 4).int
+                                when (status) {
+                                    VaultStatusCode.OK -> {
+                                        val plain = packet.copyOfRange(4, packet.size)
+                                        runCatching { decode(plain) }
+                                            .recoverCatching { throw VaultFailure(VaultFailureCode.UNAVAILABLE) }
+                                    }
+                                    VaultStatusCode.VIEWING_STALE ->
+                                        Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
+                                    else ->
+                                        Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
                                 }
-                                VaultStatusCode.VIEWING_STALE ->
-                                    Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
-                                else ->
-                                    Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
                             }
+                        } finally {
+                            packet?.fill(0)
                         }
                     }
                 } finally {

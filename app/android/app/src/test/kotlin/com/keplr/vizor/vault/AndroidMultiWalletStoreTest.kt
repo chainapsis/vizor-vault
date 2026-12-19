@@ -605,20 +605,17 @@ class AndroidMultiWalletStoreTest {
             fixture.close()
         }
 
-        @Test fun aSuccessfulCheckNotifiesClearedFailuresAndErasesAnyOneByteExtra() {
-            for (extra in listOf(ByteArray(0), byteArrayOf(5), byteArrayOf(-1))) {
-                val fixture = fixture(); fixture.installRootAndDocument()
-                fixture.wallet.ackExtra = extra
-                val lifetime = activeLifetime(); val ticket = lifetime.reserve()
-                fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x45 }).use { authorization ->
-                    authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                        assertTrue(attempt.commit(lifetime, ticket).isEmpty())
-                    }
+        @Test fun aSuccessfulCheckNotifiesClearedFailuresWithoutAnExtraByte() {
+            val fixture = fixture(); fixture.installRootAndDocument()
+            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+            fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x45 }).use { authorization ->
+                authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                    assertTrue(attempt.commit(lifetime, ticket).isEmpty())
                 }
-                assertEquals(1, fixture.clearedFailureSignals)
-                assertTrue(checkNotNull(fixture.wallet.ackReply).extra.all { it == 0.toByte() })
-                fixture.close()
             }
+            assertEquals(1, fixture.clearedFailureSignals)
+            assertTrue(checkNotNull(fixture.wallet.ackReply).extra.isEmpty())
+            fixture.close()
         }
 
         @Test fun accountVerificationRejectsAnUnexpectedGrantInsteadOfCallingProtectedRead() {
@@ -1185,6 +1182,29 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun deleteInstallFailureRefusesBeforeCommitAndRetriesAfterInstall() {
+        fixture().use { f ->
+            f.installRootAndDocument()
+            var calls = 0
+            f.ensureSecurityLog = {
+                calls++
+                calls > 1
+            }
+            expect(VaultFailureCode.STORAGE) { f.finishAction(kind = 5) }
+            assertEquals(1, calls)
+            assertEquals(0, f.wallet.commitCalls)
+            assertEquals(0, f.wallet.acknowledgeCalls)
+            assertEquals(1, f.wallet.cancelChangeCount)
+            assertEquals(0, f.wallet.lockCount)
+            val packet = f.finishAction(kind = 5)
+            assertEquals(2, calls)
+            assertEquals(1, f.wallet.commitCalls)
+            assertEquals(0, ByteBuffer.wrap(packet).int)
+            packet.fill(0)
+        }
+    }
+
+    @Test
     fun deleteUncertainCommitDoesNotRetireBiometricEnrollmentAndBlocksCustody() {
         data class Case(val result: Int?, val omit: Boolean)
         val cases = listOf(
@@ -1590,6 +1610,7 @@ class AndroidMultiWalletStoreTest {
         val clearedFailures = mutableListOf<Int>()
         var clearedFailureSignals = 0
         var onClearedFailures: () -> Unit = { clearedFailureSignals++ }
+        var ensureSecurityLog: () -> Boolean = { true }
         var store = createStore()
             private set
 
@@ -1727,7 +1748,7 @@ class AndroidMultiWalletStoreTest {
             selectionAdmission = TestSessionDriver().selection(),
             retireBiometricEnrollment = { onRetireBiometricEnrollment(it) },
             onClearedFailures = { onClearedFailures() },
-            ensureSecurityLog = { true },
+            ensureSecurityLog = { ensureSecurityLog() },
         )
 
         override fun close() {
