@@ -664,13 +664,33 @@ final class SecurityLogTests: XCTestCase {
   private let session = "0100000000000000"
   private var sessionBytes: Data { Data([1, 0, 0, 0, 0, 0, 0, 0]) }
   private let worker = DispatchQueue(label: "security-log-tests-worker")
-  private func onWorker<T>(_ body: @escaping () -> T) -> T { worker.sync(execute: body) }
+  private func onWorker<T>(_ body: @escaping () -> T) throws -> T {
+    let done = DispatchSemaphore(value: 0)
+    var result: T?
+    worker.async {
+      result = body()
+      done.signal()
+    }
+    done.wait()
+    return try XCTUnwrap(result)
+  }
+  private func scheduleOnWorker(_ work: @escaping () -> Void) throws {
+    let done = DispatchSemaphore(value: 0)
+    worker.async {
+      work()
+      done.signal()
+    }
+    done.wait()
+  }
   private func testLog(install: @escaping (URL) -> UInt32 = { _ in UInt32(VAULT_STATUS_OK) },
                        flush: @escaping () -> UInt32 = { UInt32(VAULT_STATUS_OK) },
                        read: @escaping IOSWalletSecurityLog.Read = { _, _, _ in (0, Data([1, 0])) })
     -> IOSWalletSecurityLog {
     IOSWalletSecurityLog(directory: URL(fileURLWithPath: "/tmp/fake-security-log"),
-      today: { 20_000 }, schedule: { [worker] in worker.sync(execute: $0) }, installStorage: install,
+      today: { 20_000 }, schedule: { [weak self] work in
+        guard let self else { throw IOSVaultFailure.unavailable }
+        try self.scheduleOnWorker(work)
+      }, installStorage: install,
       flushNative: flush, readNative: read)
   }
 
@@ -714,7 +734,7 @@ final class SecurityLogTests: XCTestCase {
     }
     let before1970 = Date(timeIntervalSince1970: -86_400)
     XCTAssertEqual(IOSWalletSecurityLog.localEpochDayU32(at: before1970), UInt32.max)
-    let afterMax = Date(timeIntervalSince1970: 6_000_000_000)
+    let afterMax = Date(timeIntervalSince1970: Double(VAULT_LIMIT_SECURITY_LOG_MAX_DAY + 2) * 86_400)
     XCTAssertEqual(IOSWalletSecurityLog.localEpochDayU32(at: afterMax), UInt32.max)
   }
 
@@ -750,7 +770,8 @@ final class SecurityLogTests: XCTestCase {
   func testRelayWrapCapturesBeginAndEndsOrCancelsExactlyOnce() {
     var calls: [(UInt32, UInt32, UInt64, UInt32)] = []
     var ticket: UInt64 = 0
-    let observer = IOSWalletSecurityLogObserver(bridge: TestSecurityLogHost(), log: testLog(),
+    let host = TestSecurityLogHost()
+    let observer = IOSWalletSecurityLogObserver(bridge: host, log: testLog(),
       event: { event, facts, arg, day in
         calls.append((event, facts, arg, day))
         if event == VAULT_SECURITY_EVENT_BEGIN { ticket += 1; return securityLifecycle(ticket: ticket) }
@@ -763,6 +784,7 @@ final class SecurityLogTests: XCTestCase {
     result(["phase": "response"]); result(["phase": "response"])
     XCTAssertEqual(originals.count, 2)
     XCTAssertEqual(calls.count, 2)
+    guard calls.count == 2 else { return }
     XCTAssertEqual(calls[0].0, VAULT_SECURITY_EVENT_BEGIN)
     XCTAssertEqual(calls[0].2, UInt64(VAULT_SECURITY_SOURCE_ROUND_RESPONSE))
     XCTAssertEqual(calls[1].0, VAULT_SECURITY_EVENT_END)
@@ -773,14 +795,16 @@ final class SecurityLogTests: XCTestCase {
     let cancelled = observer.wrap(FlutterMethodCall(methodName: "launchVaultPasscodeChange", arguments: nil)) { _ in }
     cancelled(["status": "cancelled"])
     XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL])
+    guard calls.count == 2 else { return }
     XCTAssertEqual(calls[1].1, 0)
 
     calls.removeAll()
     let configured = observer.wrap(FlutterMethodCall(methodName: "configureVaultBiometrics", arguments: nil)) { _ in }
     configured(["status": "configured"])
     XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_END])
+    guard calls.count == 2 else { return }
     XCTAssertEqual(calls[0].2, UInt64(VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED))
-    XCTAssertEqual(calls[1].2, 2)
+    XCTAssertEqual(calls[1].2, 3)
   }
 
   func testRelaySetupFlushAndPhraseHooksUseFactsAndLocalDay() {
@@ -804,13 +828,17 @@ final class SecurityLogTests: XCTestCase {
     XCTAssertEqual(calls.map(\.0), [VAULT_SECURITY_EVENT_RECORD, VAULT_SECURITY_EVENT_RECORD,
       VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_END,
       VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL])
+    guard calls.count == 7 else { return }
     XCTAssertEqual(calls[0].2, UInt64(VAULT_SECURITY_SOURCE_SETUP_CREATED))
     XCTAssertEqual(calls[1].2, UInt64(VAULT_SECURITY_SOURCE_SETUP_RESTORED))
     XCTAssertEqual(calls[0].3, 20_000)
     XCTAssertEqual(calls[2].2, 0)
+    XCTAssertEqual(calls[2].3, 20_000)
     XCTAssertEqual(calls[4].2, started)
+    XCTAssertEqual(calls[4].3, 20_000)
     XCTAssertEqual(calls[6].2, other)
     XCTAssertEqual(calls[6].1, 0)
+    XCTAssertEqual(calls[6].3, 0)
   }
 
   func testRelaySignalMapsKindsSchedulesFlushAndRejectsBadArguments() {
@@ -894,7 +922,7 @@ final class SecurityLogTests: XCTestCase {
     XCTAssertEqual(cancelled.code, "vault_cancelled")
   }
 
-  func testReaderInstallsOnceRetriesFailureFlushesAndMapsReads() {
+  func testReaderInstallsOnceRetriesFailureFlushesAndMapsReads() throws {
     var installCalls = 0
     var installStatus = UInt32(VAULT_STATUS_UNAVAILABLE)
     var flushes = 0
@@ -902,7 +930,10 @@ final class SecurityLogTests: XCTestCase {
     var readPlain = Data([1, 2, 3, 0, 0, 0x4e, 0x20, 1, 6, 0, 0, 0x4e, 0x20, 2])
     var seen: [(Data, UInt32, UInt32)] = []
     let log = IOSWalletSecurityLog(directory: URL(fileURLWithPath: "/tmp/fake-security-log"),
-      today: { 20_000 }, schedule: { [worker] in worker.sync(execute: $0) },
+      today: { 20_000 }, schedule: { [weak self] work in
+        guard let self else { throw IOSVaultFailure.unavailable }
+        try self.scheduleOnWorker(work)
+      },
       installStorage: { _ in installCalls += 1; return installStatus },
       flushNative: { flushes += 1; return UInt32(VAULT_STATUS_OK) },
       readNative: { session, day, facts in
@@ -910,39 +941,45 @@ final class SecurityLogTests: XCTestCase {
       })
     log.scheduleFlush()
     XCTAssertEqual(installCalls, 1); XCTAssertEqual(flushes, 0)
-    XCTAssertFalse(onWorker { log.ensureInstalled() })
+    XCTAssertFalse(try onWorker { log.ensureInstalled() })
+    XCTAssertEqual(installCalls, 2)
     installStatus = UInt32(VAULT_STATUS_OK)
     log.scheduleFlush()
-    XCTAssertEqual(installCalls, 2); XCTAssertEqual(flushes, 1)
-    XCTAssertTrue(onWorker { log.ensureInstalled() })
+    XCTAssertEqual(installCalls, 3); XCTAssertEqual(flushes, 1)
+    XCTAssertTrue(try onWorker { log.ensureInstalled() })
+    XCTAssertEqual(installCalls, 3)
     log.scheduleFlush()
-    XCTAssertEqual(installCalls, 2); XCTAssertEqual(flushes, 2)
+    XCTAssertEqual(installCalls, 3); XCTAssertEqual(flushes, 2)
 
-    func read(_ session: Data = Data([1, 0, 0, 0, 0, 0, 0, 0])) -> Result<[IOSSecurityLogEvent], Error> {
+    func read(_ session: Data = Data([1, 0, 0, 0, 0, 0, 0, 0])) throws -> Result<[IOSSecurityLogEvent], Error> {
       var value: Result<[IOSSecurityLogEvent], Error>?
       log.read(session: session, facts: VAULT_FACT_FOREGROUND) { value = $0 }
-      return value!
+      return try XCTUnwrap(value)
     }
-    let events = try! read().get()
+    let events = try read().get()
     XCTAssertEqual(events, [IOSSecurityLogEvent(kind: .signed, day: 20_000, count: 1),
                             IOSSecurityLogEvent(kind: .settings, day: 20_000, count: 2)])
     XCTAssertEqual(seen.first?.1, 20_000)
     XCTAssertEqual(seen.first?.2, VAULT_FACT_FOREGROUND)
     // Invalid session length is refused before touching Rust.
-    if case .failure(let error) = read(Data([1])) {
+    let short = try read(Data([1]))
+    if case .failure(let error) = short {
       XCTAssertEqual(error as? IOSVaultFailure, .invalidInput)
     } else { XCTFail("Short session must fail") }
     readStatus = UInt32(VAULT_STATUS_VIEWING_STALE)
-    if case .failure(let error) = read() { XCTAssertEqual(error as? IOSVaultFailure, .cancelled) }
+    let stale = try read()
+    if case .failure(let error) = stale { XCTAssertEqual(error as? IOSVaultFailure, .cancelled) }
     else { XCTFail("Stale read must fail") }
     readStatus = UInt32(VAULT_STATUS_UNAVAILABLE)
-    if case .failure(let error) = read() { XCTAssertEqual(error as? IOSVaultFailure, .unavailable) }
+    let unavailable = try read()
+    if case .failure(let error) = unavailable { XCTAssertEqual(error as? IOSVaultFailure, .unavailable) }
     else { XCTFail("Unavailable read must fail") }
     readStatus = 0; readPlain = Data([1, 1, 9, 0, 0, 0, 1, 1])
-    if case .failure(let error) = read() { XCTAssertEqual(error as? IOSVaultFailure, .unavailable) }
+    let corrupt = try read()
+    if case .failure(let error) = corrupt { XCTAssertEqual(error as? IOSVaultFailure, .unavailable) }
     else { XCTFail("Corrupt rows must fail closed") }
     log.scheduleFlush()
-    XCTAssertEqual(installCalls, 2)
+    XCTAssertEqual(installCalls, 3)
   }
 
   func testFixtureConstantsAndAllCasesMatchRustOwnedRules() throws {
