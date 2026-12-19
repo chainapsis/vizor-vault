@@ -216,7 +216,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn("fun sourcePartsSnapshot()", view)
         rebound = view.split("private fun sourcePartRebound", 1)[1].split("fun sourcePartFrameResult", 1)[0]
         self.assertIn("check(record === activeRecord)", rebound)
-        self.assertIn("record.selectedMailbox).read(binding", rebound)
+        self.assertIn("E2ESelectedMailbox.read(ticket, binding.id, binding.handle)", rebound)
         self.assertIn('snapshot["revision"] == 1', rebound)
         self.assertIn('progress["uniqueFragments"] == 1', rebound)
         self.assertIn("binding.captureGeneration == record.source.admission.generation", rebound)

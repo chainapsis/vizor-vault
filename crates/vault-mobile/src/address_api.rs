@@ -356,15 +356,15 @@ pub(super) fn candidate(input: &[u8]) -> Result<&str, VaultNativeStatus> {
     Ok(address)
 }
 
-pub(super) fn adopt_unified_locked(
+pub(super) fn adopt_unified_ticket_locked(
     viewing: &mut viewing_api::ViewingOwner,
     session: &mut SessionOwner,
-    neutral: VaultNativeToken,
+    ticket: u64,
     handle: VaultNativeToken,
     candidate: Zeroizing<Vec<u8>>,
 ) -> Result<VaultNativeToken, VaultNativeStatus> {
-    unified_scan_api::validate_transfer_locked(viewing, session, &neutral)?;
-    let unified = unified_scan_api::take_transfer_locked(session, neutral);
+    unified_scan_api::validate_ticket_transfer_locked(viewing, session, ticket)?;
+    let unified = unified_scan_api::take_ticket_transfer_locked(session, ticket);
     session.state = SessionState::Address(AddressSession {
         handle: handle.bytes,
         stage: AddressStage::Scanning,
@@ -412,6 +412,22 @@ pub(super) fn address_scan_begin() -> VaultNativeLeaseResult {
     }
 }
 
+pub(super) fn classify_bytes(input: &[u8]) -> VaultAddressClassificationResult {
+    if input.is_empty() {
+        return VaultAddressClassificationResult::failure(VaultNativeStatus::InvalidInput);
+    }
+    if input.len() > MAX_ADDRESS_RECOGNITION_BYTES {
+        return VaultAddressClassificationResult::failure(VaultNativeStatus::ResourceLimit);
+    }
+    let Ok(address) = std::str::from_utf8(input) else {
+        return VaultAddressClassificationResult::failure(VaultNativeStatus::InvalidInput);
+    };
+    match recognize_address(address) {
+        Ok(value) => VaultAddressClassificationResult::completed(value),
+        Err(error) => VaultAddressClassificationResult::failure(map_check_error(error)),
+    }
+}
+
 /// Stateless, network-independent classification; performs no protected retrieval.
 /// # Safety
 /// `input` must be readable and unchanged for `len` bytes during this call.
@@ -429,13 +445,7 @@ pub unsafe extern "C" fn vault_address_classify_candidate(
         }
         // SAFETY: Native camera caller supplies the bounded immutable candidate.
         let input = unsafe { std::slice::from_raw_parts(input, len) };
-        let Ok(address) = std::str::from_utf8(input) else {
-            return VaultAddressClassificationResult::failure(VaultNativeStatus::InvalidInput);
-        };
-        match recognize_address(address) {
-            Ok(value) => VaultAddressClassificationResult::completed(value),
-            Err(error) => VaultAddressClassificationResult::failure(map_check_error(error)),
-        }
+        classify_bytes(input)
     }))
     .unwrap_or_else(|_| VaultAddressClassificationResult::failure(VaultNativeStatus::Internal))
 }

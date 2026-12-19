@@ -665,10 +665,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     lifecycle.facts = { [weak self] in self?.lifecycleFacts ?? 0 }
     lifecycle.effect = { [weak self] in self?.applyLifecycleEffect(SessionCall(), $0) }
     rustQueue.async { [weak self] in
-      let answer = IOSPolicySettings.shared.ensureInstalled()
+      let storage = IOSWalletStorage.shared.ensureInstalled()
+      let policy = IOSPolicySettings.shared.ensureInstalled()
+      let policyAnswer: (UInt32, UInt32) = policy
         ? IOSPolicySettings.shared.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_BOOTSTRAP, 0,
                                         facts: 0)
         : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
+      let answer = storage ? policyAnswer : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
       if answer.0 != VAULT_STATUS_OK { DispatchQueue.main.async { self?.lifecycle.lockImmediately() } }
     }
     wordCoverObserver = NotificationCenter.default.addObserver(
@@ -963,6 +966,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     multiWalletMutationLock.lock()
     defer { multiWalletMutationLock.unlock() }
     return multiWalletMutationEpoch
+  }
+
+  func selectedAuthorizationMutationIsCurrent(_ ticket: UInt64) -> Bool {
+    multiWalletMutationLock.lock()
+    defer { multiWalletMutationLock.unlock() }
+    return multiWalletMutationEpoch == ticket
   }
 
   func selectedAuthorizationIsCurrent(

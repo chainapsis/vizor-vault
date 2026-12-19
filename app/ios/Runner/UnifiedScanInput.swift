@@ -69,28 +69,3 @@ struct IOSUnifiedScanCommand: Equatable {
     return number.int64Value
   }
 }
-
-final class IOSUnifiedFrozenFrame {
-  private let lock = NSLock()
-  private var bytes: [UInt8]
-
-  init(_ bytes: [UInt8]) { self.bytes = bytes }
-
-  func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T? {
-    lock.lock()
-    defer { lock.unlock() }
-    guard !bytes.isEmpty else { return nil }
-    return bytes.withUnsafeBufferPointer(body)
-  }
-
-  func copy() -> [UInt8]? { withBytes(Array.init) }
-
-  func close() {
-    lock.lock()
-    bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-    bytes.removeAll(keepingCapacity: false)
-    lock.unlock()
-  }
-
-  deinit { close() }
-}

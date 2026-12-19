@@ -46,7 +46,7 @@ final class IOSSigningRoundCoordinator {
     let alias: String
     let token: IOSNativeHandle<VaultNativeToken>
     let replacementCandidate: Bool
-    var progress: IOSSelectedScanMailbox.Progress?
+    var progress: IOSSelectedScanProgress?
     var completion: Completion?
     var failure: IOSVaultFailure?
     /// Preparation continues here after transient inactivity.

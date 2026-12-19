@@ -354,7 +354,7 @@ final class IOSWalletPasscodeChangeFlow {
         kind: .newPasscode, pin: pin, continuation: authorization,
         current: current)
     }
-    release = { try store.releasePending($0) }
+    release = { try store.release($0) }
   }
 
   #if DEBUG

@@ -218,18 +218,18 @@ impl Device {
         let (work, r) = match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => {
                 let work = Work::start(VAULT_WORK_UNIFIED_SCAN)?;
-                let begin = vault_unified_scan_begin();
-                check(begin.status)?;
+                let ticket = work.ticket();
+                let facts = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
+                let started =
+                    vault_lifecycle_event(LIFECYCLE_UNIFIED_SCAN_START, now_ms(), facts, ticket);
+                check(started.status)?;
                 // SAFETY: The bounded ASCII fragment is borrowed for this call.
-                let adopted = unsafe {
-                    vault_unified_scan_adopt_round(begin.lease.clone(), ur.as_ptr(), ur.len())
-                };
-                if !matches!(
-                    adopted.status,
-                    VaultNativeStatus::Ok | VaultNativeStatus::Pending
-                ) {
-                    vault_native_cancel_handle(begin.lease);
-                }
+                let scanned = unsafe { vault_flow_fragment(ticket, ur.as_ptr(), ur.len()) };
+                check(scanned.status)?;
+                let quiet =
+                    vault_lifecycle_event(LIFECYCLE_UNIFIED_CAMERA_QUIET, now_ms(), facts, ticket);
+                check(quiet.status)?;
+                let adopted = vault_unified_scan_adopt_round(ticket);
                 (work, adopted)
             }
             State::Scan(work, scan) => {

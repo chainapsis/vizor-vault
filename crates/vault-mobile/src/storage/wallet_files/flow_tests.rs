@@ -1076,6 +1076,188 @@ fn observe_and_root_record_commands_report_android_wrapped_states() {
 }
 
 #[test]
+fn empty_document_after_last_wallet_deletion_stays_setup_eligible_both() {
+    let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
+    let f = Fixture::new();
+    let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])
+        .extra
+        .to_vec();
+    let store_id = vault_store::multi_wallet::RootRecord::from_protected_record(&root)
+        .unwrap()
+        .store_id();
+    let record = wrapped_root_record();
+    assert_eq!(
+        call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]).code,
+        crate::wallet_api::OK
+    );
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(empty.code, crate::wallet_api::OK);
+    // Deleting the last wallet leaves this empty document present beside a
+    // surviving attempts counter; it must remain Both and setup-eligible, not
+    // become CustodyMissing merely because no wallets occupy the document.
+    f.store("attempts.bin", &[3u8; COUNTER_BYTES]);
+    let observed = call(34, [&[], &[], &[], &[], &[], &[], &[], &[2]]);
+    assert_eq!(observed.code, crate::wallet_api::OK);
+    assert_eq!(
+        observed.extra.as_slice(),
+        &[
+            OrphanState::Both.code(),
+            OBSERVE_ROOT_RECORD | OBSERVE_DOCUMENT | OBSERVE_COUNTER
+        ]
+    );
+    let hint = call(7, [&[]; 8]);
+    assert_eq!(hint.code, crate::wallet_api::OK);
+    assert_eq!(hint.extra.as_slice(), &[0]);
+}
+
+#[test]
+fn observe_maps_protection_mismatch_to_corrupt_and_unreadable_to_unavailable() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static STATUS: AtomicU32 = AtomicU32::new(0);
+    static TARGET: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    unsafe extern "C" fn apply(
+        _: *mut std::ffi::c_void,
+        _: *const std::ffi::c_char,
+        _: u32,
+    ) -> u32 {
+        0
+    }
+    unsafe extern "C" fn verify(
+        context: *mut std::ffi::c_void,
+        path: *const std::ffi::c_char,
+        directory: u32,
+    ) -> u32 {
+        if directory != 0 {
+            return 0;
+        }
+        // SAFETY: installed descriptor keeps this C string live for the call.
+        let Ok(path) = (unsafe { std::ffi::CStr::from_ptr(path) }).to_str() else {
+            return 0;
+        };
+        let target = TARGET.lock().unwrap();
+        if path.ends_with(&format!("/{target}")) {
+            // SAFETY: the test passes the address of STATUS as context.
+            return unsafe { &*(context as *const AtomicU32) }.load(Ordering::SeqCst);
+        }
+        0
+    }
+    for file in ["root.prepare", "wallets.bin"] {
+        for (code, expected) in [(1, OrphanState::Unavailable), (2, OrphanState::Corrupt)] {
+            let _guard = crate::global_c_abi_test_guard();
+            STATUS.store(0, Ordering::SeqCst);
+            *TARGET.lock().unwrap() = file.to_string();
+            let protection = crate::storage::VaultStorageProtection {
+                context: std::ptr::addr_of!(STATUS) as *mut std::ffi::c_void,
+                apply: Some(apply),
+                verify: Some(verify),
+            };
+            let f = Fixture::with_protection(&protection);
+            if file == "wallets.bin" {
+                bootstrap(&f);
+            } else {
+                assert_eq!(
+                    call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]).code,
+                    crate::wallet_api::OK
+                );
+            }
+            let before = f.read(file).expect("target file exists");
+            STATUS.store(code, Ordering::SeqCst);
+            let observed = call(34, [&[], &[], &[], &[], &[], &[], &[], &[0]]);
+            assert_eq!(observed.code, crate::wallet_api::OK, "{file} code {code}");
+            assert_eq!(
+                observed.extra.as_slice(),
+                &[expected.code(), 0],
+                "{file} code {code}"
+            );
+            assert_eq!(f.read(file), Some(before), "{file} code {code}");
+        }
+    }
+}
+
+#[test]
+fn finished_journal_without_root_or_counter_still_allows_setup() {
+    let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
+    let f = Fixture::new();
+    let store_id = [7u8; 16];
+    with_wallet(|files| {
+        files.prepare_root(&store_id)?;
+        files.finish_root(&store_id)
+    })
+    .unwrap();
+    let finished = f.read("root.prepare").expect("finished journal");
+    assert_eq!(finished[8], 1);
+    let observed = call(34, [&[], &[], &[], &[], &[], &[], &[], &[0]]);
+    assert_eq!(
+        observed.extra.as_slice(),
+        &[OrphanState::PrepareOnly.code(), OBSERVE_JOURNAL_FINISHED]
+    );
+    // Command 0 clears the finished journal and starts a new setup journal.
+    let created = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]]);
+    assert_eq!(created.code, crate::wallet_api::OK);
+    let restarted = f.read("root.prepare").expect("new pending journal");
+    assert_eq!(restarted[8], 0);
+    assert_ne!(restarted, finished);
+    assert_eq!(f.read("wallets.bin"), None);
+}
+
+#[test]
+fn lost_document_refuses_setup_and_preserves_root_record_and_counter() {
+    let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
+    let mut f = Fixture::new();
+    let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])
+        .extra
+        .to_vec();
+    let store_id = vault_store::multi_wallet::RootRecord::from_protected_record(&root)
+        .unwrap()
+        .store_id();
+    let record = wrapped_root_record();
+    assert_eq!(
+        call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]).code,
+        crate::wallet_api::OK
+    );
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(empty.code, crate::wallet_api::OK);
+    let counter = vec![4u8; COUNTER_BYTES];
+    f.store("attempts.bin", &counter);
+    fs::remove_file(f.path("wallets.bin")).unwrap();
+    let lost = call(34, [&[], &[], &[], &[], &[], &[], &[], &[2]]);
+    assert_eq!(lost.code, crate::wallet_api::OK);
+    assert_eq!(
+        lost.extra.as_slice(),
+        &[
+            OrphanState::CustodyMissing.code(),
+            OBSERVE_ROOT_RECORD | OBSERVE_COUNTER
+        ]
+    );
+    // Both the Android setup command (Absent or WrappedKey fact) and the
+    // keyless path refuse without touching root.bin, counter or creating a document.
+    for fact in [0u8, 1, 2] {
+        let refused = call(0, [&[], &[], &[], &[], &[], &[], &[], &[fact]]);
+        assert_eq!(refused.code, crate::wallet_api::STORAGE, "fact {fact}");
+        assert_eq!(f.read("root.bin"), Some(record.clone()), "fact {fact}");
+        assert_eq!(f.read("attempts.bin"), Some(counter.clone()), "fact {fact}");
+        assert_eq!(f.read("wallets.bin"), None, "fact {fact}");
+        assert_eq!(f.read("root.prepare"), None, "fact {fact}");
+    }
+    // A process restart reports the same lost custody state without mutation.
+    f.reopen();
+    let restarted = call(34, [&[], &[], &[], &[], &[], &[], &[], &[2]]);
+    assert_eq!(
+        restarted.extra.as_slice(),
+        &[
+            OrphanState::CustodyMissing.code(),
+            OBSERVE_ROOT_RECORD | OBSERVE_COUNTER
+        ]
+    );
+    assert_eq!(f.read("root.bin"), Some(record));
+    assert_eq!(f.read("attempts.bin"), Some(counter));
+    assert_eq!(f.read("wallets.bin"), None);
+}
+
+#[test]
 fn root_creation_refuses_existing_root_and_wires_prepare_only_cleanup() {
     let _guard = crate::global_c_abi_test_guard();
     assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);

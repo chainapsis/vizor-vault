@@ -19,6 +19,9 @@ impl Work {
         }
         Ok(Self(id))
     }
+    pub fn ticket(&self) -> u64 {
+        self.0
+    }
     pub fn phase(&self, phase: u32) -> Result<()> {
         check(vault_work_phase(self.0, phase))
     }

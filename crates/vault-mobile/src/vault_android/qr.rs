@@ -1,6 +1,8 @@
 //! QR scan handoff, signing rounds, address verification and account display over JNI.
 
 use super::*;
+use jni::objects::{JObject as JniObject, JString};
+use jni::sys::jstring;
 
 mod account;
 mod address;
@@ -97,77 +99,206 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundScanBegin<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanBegin<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        owned_lease_packet(&env, vault_unified_scan_begin(), |neutral| {
-            vault_native_cancel_handle(neutral)
-        })
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanAdoptAddress<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
-    neutral: JByteArray<'local>,
     ticket: jlong,
-    address: JByteArray<'local>,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
-        let neutral = native_token(&env, &neutral)?;
-        let address = address_bytes(
-            &env,
-            &address,
-            vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES,
-        )?;
-        // SAFETY: The bounded zeroizing copy remains immutable through return.
-        Ok(unsafe {
-            vault_unified_scan_adopt_address(
-                neutral,
-                ticket as u64,
-                address.as_ptr(),
-                address.len(),
-            )
-        })
+        let _ = &env;
+        let _ = &_object;
+        vault_unified_scan_adopt_address(ticket as u64) as jint
     }))
-    .unwrap_or(Err(VaultNativeStatus::Internal))
-    .unwrap_or_else(|status| status) as jint
+    .unwrap_or(VaultNativeStatus::Internal as jint)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanAdoptRound<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
-    neutral: JByteArray<'local>,
-    fragment: JByteArray<'local>,
+    ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let neutral = match native_token(&env, &neutral) {
-            Ok(value) => value,
-            Err(status) => {
-                return round_scan_packet(&env, VaultRoundScanResult::error(status));
-            }
+        let _ = &_object;
+        round_scan_packet(&env, vault_unified_scan_adopt_round(ticket as u64))
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowState<'local>(
+    _env: JNIEnv<'local>,
+    _object: JniObject<'local>,
+    ticket: jlong,
+) -> jint {
+    catch_unwind(|| vault_unified_flow_state(ticket as u64) as jint)
+        .unwrap_or((9 | (512 << 16)) as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowProgress<'local>(
+    _env: JNIEnv<'local>,
+    _object: JniObject<'local>,
+    ticket: jlong,
+) -> jlong {
+    catch_unwind(|| vault_unified_flow_progress(ticket as u64) as jlong).unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowConsume<'local>(
+    _env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    ticket: jlong,
+    revision: jint,
+) -> jint {
+    catch_unwind(|| vault_flow_consume(ticket as u64, revision as u32) as jint)
+        .unwrap_or(crate::viewing_api::unified_flow::FLOW_CONSUME_ABSENT as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedReport<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    ticket: jlong,
+    report: jint,
+    value: jint,
+    extra: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = vault_unified_report(ticket as u64, report as u32, value as u32, extra as u32);
+        session::lifecycle_packet(&env, &result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowCodeNamed<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JniObject<'local>,
+    name: JString<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(text) = env
+            .get_string(&name)
+            .map(|value| -> String { value.into() })
+        else {
+            return crate::viewing_api::unified_flow::FLOW_NAME_UNKNOWN as jint;
         };
-        let Ok(length) = env.get_array_length(&fragment) else {
+        let bytes = text.as_bytes();
+        // SAFETY: The converted JNI string bytes remain readable for this call.
+        (unsafe { vault_flow_code_named(bytes.as_ptr(), bytes.len()) }) as jint
+    }))
+    .unwrap_or(crate::viewing_api::unified_flow::FLOW_NAME_UNKNOWN as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowSelectedRead<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JniObject<'local>,
+    ticket: jlong,
+    id: JString<'local>,
+    handle: JString<'local>,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(id) = env.get_string(&id).map(|value| -> String { value.into() }) else {
             return ptr::null_mut();
         };
-        if length <= 0 || length as usize > vault_protocol::MAX_UR_FRAGMENT_BYTES {
-            // SAFETY: Invalid bounds are rejected before the null region is read.
-            return round_scan_packet(&env, unsafe {
-                vault_unified_scan_adopt_round(neutral, ptr::null(), length.max(0) as usize)
-            });
-        }
-        let Ok(fragment) = env.convert_byte_array(&fragment).map(Zeroizing::new) else {
+        let Ok(handle) = env
+            .get_string(&handle)
+            .map(|value| -> String { value.into() })
+        else {
             return ptr::null_mut();
         };
-        // SAFETY: The bounded zeroizing copy remains immutable through return.
-        round_scan_packet(&env, unsafe {
-            vault_unified_scan_adopt_round(neutral, fragment.as_ptr(), fragment.len())
-        })
+        let id_bytes = id.as_bytes();
+        let handle_bytes = handle.as_bytes();
+        // SAFETY: Both JNI byte slices remain readable during this call.
+        let output = unsafe {
+            vault_flow_selected_read(
+                ticket as u64,
+                id_bytes.as_ptr(),
+                id_bytes.len(),
+                handle_bytes.as_ptr(),
+                handle_bytes.len(),
+            )
+        };
+        let text = if output.data.is_null() || output.len == 0 {
+            String::new()
+        } else {
+            // SAFETY: The Rust entry point returned this bounded allocation.
+            let bytes = unsafe { std::slice::from_raw_parts(output.data, output.len) };
+            let decoded = std::str::from_utf8(bytes)
+                .map(str::to_owned)
+                .unwrap_or_default();
+            // SAFETY: The allocation is freed exactly once here after copying.
+            unsafe { vault_mobile_free(output) };
+            decoded
+        };
+        env.new_string(text)
+            .map(|value| value.into_raw())
+            .unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowSelectedEvent<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JniObject<'local>,
+    ticket: jlong,
+    event: JByteArray<'local>,
+    handle: JString<'local>,
+    progress: jlong,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(event) = env.convert_byte_array(&event) else {
+            return ptr::null_mut();
+        };
+        let Ok(handle) = env
+            .get_string(&handle)
+            .map(|value| -> String { value.into() })
+        else {
+            return ptr::null_mut();
+        };
+        let handle_bytes = handle.as_bytes();
+        // SAFETY: The owned event and converted handle remain readable during this call.
+        let result = unsafe {
+            vault_flow_selected_event(
+                ticket as u64,
+                event.as_ptr(),
+                event.len(),
+                handle_bytes.as_ptr(),
+                handle_bytes.len(),
+                progress as u64,
+            )
+        };
+        session::lifecycle_packet(&env, &result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowNotice<'local>(
+    env: JNIEnv<'local>,
+    _object: JniObject<'local>,
+    ticket: jlong,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        let output = vault_flow_notice(ticket as u64);
+        let text = if output.data.is_null() || output.len == 0 {
+            String::from("{}")
+        } else {
+            // SAFETY: The Rust entry point returned this bounded allocation.
+            let bytes = unsafe { std::slice::from_raw_parts(output.data, output.len) };
+            let decoded = std::str::from_utf8(bytes)
+                .map(str::to_owned)
+                .unwrap_or_default();
+            // SAFETY: The allocation is freed exactly once here after copying.
+            unsafe { vault_mobile_free(output) };
+            decoded
+        };
+        env.new_string(text)
+            .map(|value| value.into_raw())
+            .unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
 }

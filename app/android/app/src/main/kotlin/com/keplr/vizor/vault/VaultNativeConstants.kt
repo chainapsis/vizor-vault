@@ -50,6 +50,27 @@ internal object LifecycleEvent {
     const val PERMISSION_DENIED = 44
     const val PERMISSION_FAILED = 45
     const val USER_LEAVE = 46
+    const val UNIFIED_SCAN_START = 47
+    const val UNIFIED_CAMERA_QUIET = 48
+    const val UNIFIED_CAMERA_CLOSED = 49
+    const val UNIFIED_SELECTED = 50
+    const val UNIFIED_WORK_FAILED = 51
+    const val UNIFIED_SELECTION_SEEN = 52
+    const val UNIFIED_CANCEL = 53
+    const val UNIFIED_CANCELLED_HIDDEN = 54
+    const val UNIFIED_SELECTED_RETIRED = 55
+    const val UNIFIED_EFFECTS_DONE = 56
+    const val CAMERA_START = 57
+    const val CAMERA_OPENED = 58
+    const val CAMERA_STREAMING = 59
+    const val CAMERA_FENCED = 60
+    const val CAMERA_REBOUND = 61
+    const val CAMERA_RELEASED = 62
+    const val CAMERA_DISPOSED = 63
+    const val CAMERA_CAPTURE_CLOSED = 64
+    const val CAMERA_HIDDEN = 65
+    const val CAMERA_WORK_FAILED = 66
+    const val CAMERA_EFFECTS_DONE = 67
 }
 
 internal object LifecycleEffect {
@@ -76,6 +97,13 @@ internal object LifecycleEffect {
     const val FLOW_RETIRE = 1048576
     const val FLOW_CHANGED = 2097152
     const val PERMISSION_CHANGED = 4194304
+    const val UNIFIED_CAMERA_FENCE = 8388608
+    const val UNIFIED_CAMERA_CLOSE = 16777216
+    const val UNIFIED_COVER = 33554432
+    const val UNIFIED_RETIRE = 67108864
+    const val UNIFIED_CHANGED = 134217728
+    const val UNIFIED_CAMERA_REGISTER = 268435456
+    const val CAMERA_CHANGED = 536870912
     const val CREDENTIAL_CHANGED = 1073741824
 }
 
@@ -389,6 +417,61 @@ internal object FlowPhase {
     const val CLOSED = 8
 }
 
+internal object UnifiedPhase {
+    const val NONE = 0
+    const val SCANNING = 1
+    const val STOPPING = 2
+    const val CANDIDATE = 3
+    const val TRANSFERRING = 4
+    const val HANDOFF = 5
+    const val PASSIVE = 6
+    const val CLOSING = 7
+    const val DRAINED = 8
+    const val CLOSED = 9
+}
+
+internal object FlowKind {
+    const val NONE = 0
+    const val ADDRESS = 1
+    const val REQUEST = 2
+}
+
+internal object FlowCode {
+    const val NONE = 0
+    const val UNSUPPORTED_QR = 1
+    const val PAYMENT_LINK = 2
+    const val ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK = 6
+    const val CANCELLED = 9
+    const val UNAVAILABLE = 12
+    const val STORAGE = 14
+    const val NATIVE = 15
+    const val SCAN_PURPOSE_REQUEST_NOT_ALLOWED = 16
+}
+
+internal object FlowFlag {
+    const val CONSUMED = 1
+    const val MAILBOX_SCANNING = 16
+    const val MAILBOX_READY = 32
+    const val MAILBOX_ERROR = 64
+    const val MAILBOX_REVOKED = 128
+    const val MAILBOX_RETIRED = 256
+}
+
+internal object FlowConsume {
+    const val CONSUMED = 1
+    const val CHANGED = 2
+    const val BUSY = 3
+    const val ABSENT = 4
+}
+
+internal object FlowReport {
+    const val PROGRESS = 1
+    const val READY = 2
+    const val FAILURE = 3
+    const val REVOKED = 4
+    const val FLOW_FAILURE = 6
+}
+
 internal object LifecycleReply {
     const val LOCKED = 1
     const val BUSY = 2
@@ -424,6 +507,7 @@ internal object LifecycleFlag {
     const val ADMITTED = 1
     const val DRAIN = 2
     const val USER_LEAVE_CONSUMED = 4
+    const val SELECTED_MAILBOX = 8
 }
 
 internal object CameraOsStatus {
@@ -439,6 +523,48 @@ internal object PermissionPhase {
     const val PROMPT = 2
     const val COMPLETE = 3
     const val REVOKED = 4
+}
+
+internal object CameraPhase {
+    const val NONE = 0
+    const val REGISTERED = 1
+    const val RESERVED = 2
+    const val STARTING = 3
+    const val OPENED = 4
+    const val STREAMING = 5
+    const val PAUSED = 6
+    const val FENCING = 7
+    const val FENCED = 8
+    const val HANDOFF = 9
+    const val ACTIVE = 10
+    const val CLOSING = 11
+    const val CLOSED = 12
+    const val RELEASING = 13
+    const val HANDOFF_FAULT = 14
+    const val CLEANUP_FAULT = 15
+}
+
+internal object CameraSlotPurpose {
+    const val RECEIVE_ADDRESS = 1
+    const val UNIFIED = 2
+    const val REQUEST_REVIEW = 3
+}
+
+internal object CameraAction {
+    const val RUN = 1
+    const val PAUSE = 2
+    const val RESUME = 4
+    const val FENCE = 8
+    const val REBIND = 16
+    const val FIRST_FRAME = 32
+    const val TORCH = 64
+    const val RELEASE_HOST = 128
+}
+
+internal object CameraFault {
+    const val NONE = 0
+    const val HANDOFF = 1
+    const val CLEANUP = 2
 }
 
 internal object PrivacyCommand {
@@ -501,6 +627,9 @@ internal object AdmissionFact {
     const val DEVICE_SAFE = 1024
     const val STALE = 2048
     const val CAMERA_RETAINED = 8192
+    const val ADDRESS_ONLY = 16384
+    const val DELIBERATE = 32768
+    const val CAPTURE_CLOSED = 65536
 }
 
 internal object AdmissionCode {
@@ -565,6 +694,7 @@ internal object QuizOutcome {
 
 internal object VaultLimits {
     const val PROTECTED_ACTION_MS = 120000L
+    const val CAMERA_START_MS = 10000L
     const val SETUP_DRAFT_MS = 300000L
     const val WALLET_DOCUMENT_BYTES = 1652
     const val WALLET_COUNTER_BYTES = 128
