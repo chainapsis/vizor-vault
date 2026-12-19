@@ -220,6 +220,7 @@ enum {
 #define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE 5u
 #define VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL 1u
 #define VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS 2u
+#define VAULT_CREDENTIAL_FLAG_RELEASE_PENDING 1u
 #define VAULT_CREDENTIAL_OUTCOME_NONE 0u
 #define VAULT_CREDENTIAL_OUTCOME_COMPLETED 1u
 #define VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED 2u
@@ -289,6 +290,7 @@ enum {
 #define VAULT_SETTINGS_BIOMETRIC_LOCKOUT 8u
 #define VAULT_SETTINGS_BIOMETRIC_STORAGE 9u
 #define VAULT_SETTINGS_BIOMETRIC_NOT_CONFIGURED 10u
+#define VAULT_SETTINGS_FLAG_RELEASE_PENDING 1u
 #define VAULT_SETTINGS_OUTCOME_NONE 0u
 #define VAULT_SETTINGS_OUTCOME_COMPLETED 1u
 #define VAULT_SETTINGS_OUTCOME_CANCELLED 2u
@@ -325,6 +327,7 @@ enum {
 #define VAULT_PRESENTATION_WRITE_WORK_RESULT_UNCERTAIN 3u
 #define VAULT_PRESENTATION_WRITE_WORK_RESULT_MISSING 4u
 #define VAULT_PRESENTATION_WRITE_WORK_RESULT_LOST 5u
+#define VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING 1u
 #define VAULT_PRESENTATION_WRITE_OUTCOME_NONE 0u
 #define VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED 1u
 #define VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED 2u
@@ -1536,15 +1539,46 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
  * is the one credential/candidate borrow. vault_credential_work returns
  * bounded work bytes from the exact live flow; vault_credential_work_done and
  * vault_credential_biometric_done accept only the current action revision.
- * Ending a setup or signing parent with vault_work_end cancels its active
- * credential child inside Rust. Every call replies with an explicit
- * VAULT_CREDENTIAL_OUTCOME_* code; native never derives an answer from effect
- * bits or a later phase read. */
+ * vault_work_end never waits on the wallet gate: ending a ticket or its
+ * setup/signing parent ends an active credential flow inside Rust except while
+ * an ACK, enrollment removal or in-flight commit must keep its own result
+ * (native must keep driving that remaining flow after the ticket ends).
+ * vault_work_end returns status only and no wake: native sends the lifecycle
+ * WAKE event after ending a ticket to read any pending release delay/result.
+ * Each release starts a cleanup worker through the shared spawn helper; one
+ * shared loop retries command 10 with 10 ms..1 s back-off inside one hard
+ * 120-second total limit. A failed start, worker panic or the time limit ends
+ * as cleanup uncertainty. A second cancel, Lock, background or ticket end
+ * never changes the release truth or ends a running release early; the first
+ * reason is remembered and applied after the release settles. Every call
+ * replies with an explicit VAULT_CREDENTIAL_OUTCOME_* code; native never
+ * derives an answer from effect bits or a later phase read.
+ *
+ * Retry-delay rule for every snapshot below that carries retry_delay_ms
+ * (credential, setup, extra-word, addition, settings, presentation write):
+ * 0 means run the action in the snapshot now. Above 0 means hold the action
+ * for that many milliseconds, then send the lifecycle WAKE event and read the
+ * snapshot again; never compare revisions or result wake_ms to decide a hold.
+ * VaultLifecycleResult::wake_ms always remains the earliest timer (deadline,
+ * retry or cleanup wake), separate from this explicit retry delay.
+ *
+ * Release-pending rule for credential, settings and presentation snapshots:
+ * *_FLAG_RELEASE_PENDING (bit 0) is set while a release runs, also when the
+ * flow/ticket has already ended, and the snapshot outcome is not final. While
+ * it is set, retry_delay_ms is above zero (also for an ended flow) and the
+ * owner's wake is the same time: wait that delay, send lifecycle WAKE, and
+ * read the snapshot again; a second cancel returns NONE. When the release
+ * ends in every way (answer, panic, failed start or time limit), the flag
+ * clears, the revision rises and the effect repeats even when the outcome is
+ * unchanged. Native latches a cleanup fault or a durable terminal result from
+ * the outcome only when that flag is clear. */
 typedef struct VaultCredentialSnapshot {
   uint64_t ticket; /* credential flow ticket; zero for an unknown ticket */
   uint32_t action; /* ordered VAULT_CREDENTIAL_ACTION_* bits */
   uint32_t revision; /* action revision acknowledged by vault_credential_ack_action */
   uint32_t outcome; /* VAULT_CREDENTIAL_OUTCOME_*; 0 while active */
+  uint32_t flags; /* VAULT_CREDENTIAL_FLAG_* */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultCredentialSnapshot;
 typedef struct VaultCredentialPrompt {
   uint32_t purpose; /* VAULT_CREDENTIAL_PURPOSE_* */
@@ -1629,6 +1663,8 @@ typedef struct VaultSettingsSnapshot {
   uint32_t target; /* VAULT_SETTINGS_POLICY_* for a policy write */
   uint32_t revision; /* action revision for every result and acknowledgement */
   uint32_t outcome; /* VAULT_SETTINGS_OUTCOME_*; zero while active */
+  uint32_t flags; /* VAULT_SETTINGS_FLAG_* */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultSettingsSnapshot;
 typedef struct VaultSettingsPrompt {
   uint32_t method; /* credential method */
@@ -1683,6 +1719,8 @@ typedef struct VaultPresentationWriteSnapshot {
   uint32_t action; /* VAULT_PRESENTATION_WRITE_ACTION_* */
   uint32_t revision;
   uint32_t outcome; /* VAULT_PRESENTATION_WRITE_OUTCOME_* */
+  uint32_t flags; /* VAULT_PRESENTATION_WRITE_FLAG_* */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultPresentationWriteSnapshot;
 typedef struct VaultPresentationWriteWork {
   uint32_t status;
@@ -1740,7 +1778,11 @@ VaultRetirementResult vault_retirement_result(uint32_t outcome,
  * bytes are borrowed only inside one call and wiped; no token, index, word,
  * quiz choice or credential appears in a snapshot, effect, reply or debug
  * value. The save deadline is 300 seconds on now_ms; a committed settlement
- * byte wins over a late failure code, cancellation or deadline. */
+ * byte wins over a late failure code, cancellation or deadline. A claimed
+ * addition's deferred renew/lock decision runs in the setup owner after the
+ * terminal cleanup: while it runs, vault_setup_begin answers BUSY before
+ * touching the wallet, retry_delay_ms gives the short wake, and the result
+ * always raises a new revision/effect even after native retired the action. */
 typedef struct VaultSetupSnapshot {
   uint64_t ticket; /* setup flow ticket; zero for an unknown ticket */
   uint32_t phase; /* VAULT_SETUP_PHASE_* */
@@ -1758,6 +1800,7 @@ typedef struct VaultSetupSnapshot {
   uint32_t flags; /* VAULT_SETUP_FLAG_* */
   uint32_t saving_revision; /* revision that entered saving */
   uint32_t reserved; /* zero */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultSetupSnapshot;
 typedef struct VaultSetupWork {
   uint32_t status; /* VaultNativeStatus value */
@@ -1911,6 +1954,7 @@ typedef struct VaultExtraWordSnapshot {
   uint32_t flags; /* VAULT_EXTRA_WORD_FLAG_* */
   uint64_t close_ticket;
   uint64_t reserved;
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultExtraWordSnapshot;
 typedef struct VaultAdditionSnapshot {
   uint64_t ticket;
@@ -1920,6 +1964,7 @@ typedef struct VaultAdditionSnapshot {
   uint32_t outcome; /* VAULT_ADDITION_OUTCOME_* */
   uint32_t flags; /* VAULT_ADDITION_FLAG_* */
   uint32_t reserved;
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultAdditionSnapshot;
 VaultExtraWordSnapshot vault_extra_word_snapshot(uint64_t ticket);
 VaultLifecycleResult vault_extra_word_begin(uint64_t ticket, uint64_t now_ms,
