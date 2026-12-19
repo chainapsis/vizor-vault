@@ -1141,6 +1141,76 @@ fn ending_a_ticket_in_input_wipes_its_capability_immediately() {
 }
 
 #[test]
+fn retired_ticket_ends_the_flow_in_submit_and_failed_commit() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    healthy_lock()
+        .unwrap()
+        .private_work
+        .retire_all(VAULT_WORK_RETIRE_LOCK);
+    let refused = submit(ticket, &token, b"retired input", b"retired input", 1_002);
+    assert_eq!(refused.reply, VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).ticket,
+        0,
+        "a retired ticket ends its flow instead of keeping the capability"
+    );
+    assert_eq!(vault_work_faults(), 0);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+
+    // The ticket can also retire after submit installed the context.
+    let (ticket2, _) = setup_base(2_000);
+    assert_eq!(vault_extra_word_begin(ticket2, 2_000, FRONT).reply, 0);
+    let token2 = read_token(ticket2);
+    AFTER_SUBMIT_INSTALL.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            healthy_lock()
+                .unwrap()
+                .private_work
+                .retire_all(VAULT_WORK_RETIRE_LOCK);
+        }));
+    });
+    let refused = submit(ticket2, &token2, b"late retire", b"late retire", 2_001);
+    assert_eq!(refused.reply, VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
+    assert_eq!(vault_extra_word_snapshot(ticket2).ticket, 0);
+    let owner = healthy_lock().unwrap();
+    assert!(owner.pending_hidden.is_none());
+    assert!(owner.active_hidden.is_none());
+    assert!(owner.closing_hidden.is_none());
+    drop(owner);
+    assert_eq!(vault_work_faults(), 0);
+    assert_eq!(vault_work_end(ticket2), VaultNativeStatus::Ok);
+
+    // A commit whose inner call failed while the ticket retired also ends.
+    let (ticket3, payload3) = setup_base(3_000);
+    assert_eq!(vault_extra_word_begin(ticket3, 3_000, FRONT).reply, 0);
+    let token3 = read_token(ticket3);
+    submit(ticket3, &token3, b"late fail", b"late fail", 3_001);
+    let prep_rev = vault_extra_word_snapshot(ticket3).revision;
+    assert_eq!(prepare(ticket3, prep_rev, &payload3, 3_002).reply, 0);
+    let commit_rev = vault_extra_word_snapshot(ticket3).revision;
+    let generation = healthy_lock().unwrap().generation;
+    healthy_lock().unwrap().generation = generation.wrapping_add(1);
+    AFTER_COMMIT_INNER.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            healthy_lock()
+                .unwrap()
+                .private_work
+                .retire_all(VAULT_WORK_RETIRE_LOCK);
+        }));
+    });
+    let committed = vault_extra_word_commit(ticket3, commit_rev, 3_003);
+    assert_eq!(committed.reply, VAULT_EXTRA_WORD_OUTCOME_INACTIVE);
+    assert_eq!(vault_extra_word_snapshot(ticket3).ticket, 0);
+    assert!(healthy_lock().unwrap().pending_hidden.is_none());
+    assert_eq!(vault_work_faults(), 0);
+    assert_eq!(vault_work_end(ticket3), VaultNativeStatus::Ok);
+    let _ = payload;
+}
+
+#[test]
 fn submit_cancels_the_just_installed_context_when_its_flow_disappears() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, _payload) = setup_base(1_000);

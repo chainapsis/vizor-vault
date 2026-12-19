@@ -1414,8 +1414,14 @@ pub unsafe extern "C" fn vault_extra_word_submit(
                 return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
             };
             flow.now_ms = now_ms;
-            if flow.phase != Phase::Input || !live || flow.retired || flow.cancel_reason.is_some() {
+            if flow.phase != Phase::Input || flow.cancel_reason.is_some() {
                 return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_CANCELLED, now_ms);
+            }
+            if !live || flow.retired {
+                let result = result_for(flow, VAULT_EXTRA_WORD_OUTCOME_CANCELLED, now_ms);
+                flow.wipe_capability();
+                owner.extra_word.flow = None;
+                return result;
             }
             if facts & VAULT_FACT_FOREGROUND == 0 || facts & VAULT_FACT_UNCOVERED == 0 || !admitted
             {
@@ -1553,11 +1559,11 @@ pub unsafe extern "C" fn vault_extra_word_submit(
                 .as_mut()
                 .filter(|flow| flow.ticket == ticket)
             {
-                if flow.phase != Phase::Input
-                    || !live
-                    || flow.retired
-                    || flow.cancel_reason.is_some()
-                {
+                if flow.phase != Phase::Input || flow.cancel_reason.is_some() {
+                    abort_reply = refused_result(VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
+                } else if !live || flow.retired {
+                    flow.wipe_capability();
+                    owner.extra_word.flow = None;
                     abort_reply = refused_result(VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
                 } else {
                     flow.context_token = abort_token.take();
@@ -1805,6 +1811,7 @@ pub extern "C" fn vault_extra_word_commit(
             }
         });
 
+        let mut end_retired = false;
         let finish = {
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
@@ -1831,8 +1838,13 @@ pub extern "C" fn vault_extra_word_commit(
                     // The context became active after a cancel or retirement.
                     // It must be closed through the session close path.
                     flow.context_active = true;
+                    (false, true, 0)
+                } else if flow.phase == Phase::Cancelling || flow.cancel_reason.is_some() {
+                    (false, true, 0)
+                } else {
+                    end_retired = true;
+                    (false, false, 0)
                 }
-                (false, true, 0)
             } else if flow.phase != Phase::Committing || flow.revision != revision {
                 (false, false, flow.current_reply())
             } else if status == VaultNativeStatus::Ok {
@@ -1851,6 +1863,12 @@ pub extern "C" fn vault_extra_word_commit(
             }
         };
         let (_, drain, reply) = finish;
+        if end_retired {
+            if let Ok(mut owner) = healthy_lock() {
+                work_ended(&mut owner, ticket);
+            }
+            return refused_result(VAULT_EXTRA_WORD_OUTCOME_INACTIVE);
+        }
         if drain {
             drain_context_step(ticket, now_ms);
             maybe_advance_after_cleanup(ticket, now_ms);
