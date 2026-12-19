@@ -1504,22 +1504,28 @@ fn lost_commit_or_ack_reply_still_accepts_a_late_durable_settlement() {
             &[],
             NOW + 1,
         );
-        assert_eq!(lost.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
-        let snap = snapshot(ticket);
-        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
-        assert_eq!(snap.cleanup, 2);
-        let late = work_done_with_revision(
-            ticket,
-            lost_work,
-            VAULT_SETUP_WORK_RESULT_STORAGE,
-            revision,
-            &[1],
-            NOW + 2,
-        );
-        assert_eq!(
-            late.reply, VAULT_SETUP_OUTCOME_COMPLETED,
-            "work {lost_work}"
-        );
+        if lost_work == VAULT_SETUP_WORK_SAVE_ACK {
+            // The durable commit proof was already recorded at COMMIT, so a
+            // lost ACK reply cannot turn the saved wallet into a failure.
+            assert_eq!(lost.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+        } else {
+            assert_eq!(lost.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+            let snap = snapshot(ticket);
+            assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+            assert_eq!(snap.cleanup, 2);
+            let late = work_done_with_revision(
+                ticket,
+                lost_work,
+                VAULT_SETUP_WORK_RESULT_STORAGE,
+                revision,
+                &[1],
+                NOW + 2,
+            );
+            assert_eq!(
+                late.reply, VAULT_SETUP_OUTCOME_COMPLETED,
+                "work {lost_work}"
+            );
+        }
         let snap = snapshot(ticket);
         assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED);
         assert_ne!(snap.flags & VAULT_SETUP_FLAG_SAVE_COMMITTED, 0);
@@ -1604,6 +1610,177 @@ fn secret_holders_empty_after_the_step_that_needs_them() {
     let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
     assert_eq!(probe, (0, 0, 0, false));
     let _ = crate::vault_work_end(child);
+}
+
+fn tx_clock(now_ms: u64) -> [u8; 24] {
+    let mut value = [0u8; 24];
+    value[..16].fill(1);
+    value[16..].copy_from_slice(&now_ms.to_be_bytes());
+    value
+}
+
+/// Runs real wallet commands 2, 3 and 4 with the setup entry kind and PIN.
+/// The acknowledgement returns the gate addition continuation used by stage.
+fn drive_real_credential_commands(root: &[u8], pin: &[u8], now_ms: u64) -> [u8; 32] {
+    let clock = tx_clock(now_ms);
+    let reserved = raw_call(2, [root, &[], &[], &[], &[], &clock, &[], &[6, 1]]);
+    assert_eq!(reserved.code, OK, "wallet command 2 reserves");
+    let material_bytes = material();
+    let prepared = raw_call(
+        3,
+        [
+            root,
+            &[],
+            &[],
+            pin,
+            material_bytes.as_slice(),
+            &clock,
+            &reserved.token,
+            &[],
+        ],
+    );
+    assert_eq!(prepared.code, PENDING, "wallet command 3 probes");
+    assert_eq!(prepared.token.len(), 32);
+    let committed = raw_call(33, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]);
+    assert_eq!(committed.code, OK, "wallet command 33 settles");
+    let grant = raw_call(4, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]);
+    assert_eq!(grant.code, OK, "wallet command 4 grants");
+    assert_eq!(grant.token.len(), 32);
+    assert!(grant.token.iter().any(|byte| *byte != 0));
+    grant.token.try_into().expect("32 byte grant")
+}
+
+fn map_wallet_reply_to_work_status(code: u32) -> u32 {
+    match code {
+        OK => VAULT_SETUP_WORK_RESULT_OK,
+        PENDING => VAULT_SETUP_WORK_RESULT_PENDING,
+        STORAGE => VAULT_SETUP_WORK_RESULT_STORAGE,
+        _ => VAULT_SETUP_WORK_RESULT_FAILED,
+    }
+}
+
+/// One real-wallet save helper: drives words, quiz, wallet command 8 prepare,
+/// command 14 stage, command 33 commit and command 4 acknowledgement through
+/// the actual files. `twist` runs after the commit handle work is fetched and
+/// before the commit command, and after the commit result.
+fn drive_real_save(
+    ticket: u64,
+    root: &[u8],
+    pin: &[u8],
+    now_ms: u64,
+    twist: impl FnOnce(u64),
+) -> (VaultLifecycleResult, Vec<u8>) {
+    let child = credential_ticket();
+    let chosen = choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, now_ms);
+    assert_eq!(chosen.reply, VAULT_SETUP_OUTCOME_NONE);
+    let grant = drive_real_credential_commands(root, pin, now_ms);
+    let intro = child_done(ticket, child, 1, Some(grant), now_ms);
+    assert_eq!(intro.reply, VAULT_SETUP_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_INTRODUCTION);
+    let words = words_for_create(ticket, now_ms);
+    let packet = release_words(ticket, now_ms);
+    answer_all_quiz(ticket, &words, packet, now_ms);
+    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CONFIRMED);
+    let _ = crate::vault_work_end(child);
+    start_save(ticket, now_ms, false);
+    // Work SAVE_PREPARE: real wallet command 8 reconciles the authenticated store.
+    let (kind, _, buffer) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_PREPARE);
+    assert!(buffer.is_empty());
+    let reply = raw_call(8, [root, &[], &[], &[], &[], &tx_clock(now_ms), &[], &[]]);
+    assert_eq!(reply.code, OK, "wallet command 8");
+    let next = work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_PREPARE,
+        map_wallet_reply_to_work_status(reply.code),
+        &reply.extra,
+        now_ms,
+    );
+    assert_eq!(next.reply, VAULT_SETUP_OUTCOME_NONE);
+    // Work SAVE_STAGE: real wallet command 14 stages the draft with the grant.
+    let (kind, revision, buffer) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+    assert_eq!(buffer.len(), 64);
+    let draft_token = &buffer[..32];
+    let grant = &buffer[32..];
+    let reply = raw_call(
+        14,
+        [root, &[], &[], &[], draft_token, &[], grant, b"\x012026-11"],
+    );
+    assert_eq!(reply.code, PENDING, "wallet command 14 stages");
+    assert_eq!(reply.token.len(), 32);
+    assert!(reply.token.iter().any(|byte| *byte != 0));
+    let staged_handle = reply.token.clone();
+    let next = work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_STAGE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &reply.token,
+        now_ms,
+    );
+    assert_eq!(next.reply, VAULT_SETUP_OUTCOME_NONE);
+    let _ = revision;
+    // Work SAVE_COMMIT: real wallet command 33 persists the staged document.
+    let (kind, _, handle) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+    assert_eq!(handle, staged_handle);
+    twist(ticket);
+    let commit_reply = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged_handle, &[]]);
+    assert_eq!(commit_reply.code, OK, "wallet command 33 commits");
+    assert_eq!(commit_reply.extra.as_slice(), &[1]);
+    let next = work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_COMMIT,
+        map_wallet_reply_to_work_status(commit_reply.code),
+        &commit_reply.extra,
+        now_ms,
+    );
+    assert_eq!(next.reply, VAULT_SETUP_OUTCOME_NONE);
+    // Work SAVE_ACK: real wallet command 4 acknowledges; success carries no
+    // settlement byte because only command 33 sends one.
+    let (kind, _, handle) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_ACK);
+    assert_eq!(handle, staged_handle);
+    let ack_reply = raw_call(4, [&[], &[], &[], &[], &[], &[], &staged_handle, &[]]);
+    assert_eq!(ack_reply.code, OK, "wallet command 4 acknowledges");
+    assert!(
+        ack_reply.extra.is_empty(),
+        "command 4 sends no settlement byte"
+    );
+    let completed = work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_ACK,
+        map_wallet_reply_to_work_status(ack_reply.code),
+        &ack_reply.extra,
+        now_ms,
+    );
+    let saved = crate::storage::with_wallet(|files| files.document_required()).unwrap();
+    assert!(saved.iter().any(|byte| *byte != 0));
+    (completed, saved.to_vec())
+}
+
+#[test]
+fn real_wallet_save_completes_through_commands_with_pin() {
+    let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra;
+    let initial = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(initial.code, OK);
+    let ticket = begin_create();
+    let (completed, saved) = drive_real_save(ticket, &root, b"123456", NOW, |_| {});
+    assert_eq!(completed.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_COMPLETED);
+    assert_ne!(snap.flags & VAULT_SETUP_FLAG_SAVE_COMMITTED, 0);
+    assert_ne!(saved.as_slice(), initial.doc.as_slice());
+    crate::vault_api::assert_draft_empty_for_test();
+    let presentation = call(11, [&[]; 8]);
+    assert_eq!(presentation.code, OK);
+    assert_eq!(presentation.extra.len(), 149);
+    assert_eq!(&presentation.extra[132..141], b"\x01\x012026-11");
+    let _ = crate::vault_work_end(ticket);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
 }
 
 fn rec_action_name(action: u32) -> &'static str {

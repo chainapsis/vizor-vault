@@ -2733,13 +2733,15 @@ fn save_work_done(
                     }
                 }
                 VAULT_SETUP_WORK_SAVE_COMMIT => {
-                    if status == VAULT_SETUP_WORK_RESULT_PENDING {
-                        SaveDecision::Pending
-                    } else if settlement_byte(bytes) == Some(1)
+                    // The commit settlement byte is the only durable proof. It
+                    // wins over PENDING and over any failure code.
+                    if settlement_byte(bytes) == Some(1)
                         || (status == VAULT_SETUP_WORK_RESULT_OK
                             && settlement_byte(bytes) != Some(0))
                     {
                         SaveDecision::Next(VAULT_SETUP_WORK_SAVE_ACK)
+                    } else if status == VAULT_SETUP_WORK_RESULT_PENDING {
+                        SaveDecision::Pending
                     } else if matches!(
                         status,
                         VAULT_SETUP_WORK_RESULT_UNCERTAIN | VAULT_SETUP_WORK_RESULT_LOST
@@ -2756,7 +2758,7 @@ fn save_work_done(
                 VAULT_SETUP_WORK_SAVE_ACK => {
                     if status == VAULT_SETUP_WORK_RESULT_PENDING {
                         SaveDecision::Pending
-                    } else if settlement_byte(bytes) == Some(1) {
+                    } else if save.committed {
                         SaveDecision::Complete
                     } else if matches!(
                         status,
@@ -2799,7 +2801,17 @@ fn save_work_done(
         SaveDecision::Next(next) => {
             {
                 let flow = owner.setup.flow.as_mut().expect("flow exists");
+                if work == VAULT_SETUP_WORK_SAVE_COMMIT {
+                    // Once commit proves durable storage, only completion is
+                    // possible; acknowledgement may fail, be cancelled or time out.
+                    flow.saved_committed = true;
+                }
                 let save = flow.save.as_mut().expect("save exists");
+                if work == VAULT_SETUP_WORK_SAVE_COMMIT {
+                    save.committed = true;
+                    save.authorization.zeroize();
+                    save.identity.zeroize();
+                }
                 if work == VAULT_SETUP_WORK_SAVE_STAGE {
                     save.staged_handle = Zeroizing::new(bytes[..32].to_vec());
                     // The setup authorization is spent by the stage call;

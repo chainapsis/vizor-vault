@@ -800,7 +800,8 @@
             "action": "WORK",
             "cleanup": "NONE",
             "flags": [
-              "CREDENTIAL_ACCEPTED"
+              "CREDENTIAL_ACCEPTED",
+              "SAVE_COMMITTED"
             ],
             "outcome": "NONE",
             "phase": "SAVING",
@@ -819,7 +820,8 @@
             "action": "WORK",
             "cleanup": "NONE",
             "flags": [
-              "CREDENTIAL_ACCEPTED"
+              "CREDENTIAL_ACCEPTED",
+              "SAVE_COMMITTED"
             ],
             "outcome": "NONE",
             "phase": "SAVING",
