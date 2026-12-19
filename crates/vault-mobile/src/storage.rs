@@ -16,7 +16,7 @@ pub(crate) mod security_log;
 pub(crate) mod wallet_files;
 
 use files::{Directory, Protection};
-use policy::{policy_setting, policy_setting_logged};
+use policy::policy_setting_logged;
 pub use security_log::{
     VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL, VAULT_SECURITY_EVENT_END,
     VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_SECURITY_EVENT_RECORD, VAULT_SECURITY_FLAG_LOG_FLUSH,
@@ -191,34 +191,6 @@ pub unsafe extern "C" fn vault_storage_install(
     .unwrap_or(VaultNativeStatus::Internal)
 }
 
-/// Applies one settings policy operation in Rust's process owner.
-/// `facts` are the native admission facts checked before a one-time setting
-/// publishes OFF and for the Auto-lock foreground write gate. Read, bootstrap
-/// and cached-read operations ignore them.
-///
-/// # Safety
-/// When `out` is non-null it must be a valid writable `uint32_t` for this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_policy_setting(
-    setting: u32,
-    op: u32,
-    value: u32,
-    facts: u32,
-    out: *mut u32,
-) -> VaultNativeStatus {
-    catch_unwind(AssertUnwindSafe(|| {
-        let (status, result) = policy_setting(setting, op, value, facts);
-        if !out.is_null() {
-            // SAFETY: the caller provides a writable u32 output location.
-            unsafe {
-                *out = result;
-            }
-        }
-        status
-    }))
-    .unwrap_or(VaultNativeStatus::Internal)
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VaultPolicyResult {
@@ -231,8 +203,7 @@ pub struct VaultPolicyResult {
 
 /// Applies one settings policy operation and, on a changed `SET` in an
 /// eligible open vault, queues `ActivityKind::Settings` with `local_day` in
-/// Rust's security log owner. Existing callers of `vault_policy_setting` keep
-/// their exact signature and behavior unchanged.
+/// Rust's security log owner.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_policy_setting_logged(
     setting: u32,

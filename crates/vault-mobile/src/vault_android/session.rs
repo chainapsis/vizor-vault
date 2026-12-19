@@ -346,37 +346,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_storageInstall<'l
     .unwrap_or(VaultNativeStatus::Internal as jint)
 }
 
-/// Packs status in the high 32 bits and the resulting setting value in the low
-/// 32 bits; null/garbled JNI input cannot become success.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_policySetting(
-    _env: JNIEnv<'_>,
-    _object: JObject<'_>,
-    setting: jint,
-    op: jint,
-    value: jint,
-    facts: jint,
-) -> jlong {
-    catch_unwind(AssertUnwindSafe(|| {
-        let (status, out) = match (
-            u32::try_from(setting),
-            u32::try_from(op),
-            u32::try_from(value),
-            u32::try_from(facts),
-        ) {
-            (Ok(setting), Ok(op), Ok(value), Ok(facts)) => {
-                let mut out = 0;
-                // SAFETY: out is a writable local for this call.
-                let status = unsafe { vault_policy_setting(setting, op, value, facts, &mut out) };
-                (status as u32, out)
-            }
-            _ => (VaultNativeStatus::InvalidInput as u32, 0),
-        };
-        (((u64::from(status)) << 32) | u64::from(out)) as jlong
-    }))
-    .unwrap_or(((VaultNativeStatus::Internal as u64) << 32) as jlong)
-}
-
 /// Twelve big-endian bytes: status, value, flags.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_policySettingLogged<'local>(

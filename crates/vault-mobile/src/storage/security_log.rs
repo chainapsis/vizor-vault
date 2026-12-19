@@ -385,10 +385,6 @@ pub(super) fn install(directory: Directory) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn is_installed() -> bool {
-    LOG_DIR.lock().is_ok_and(|slot| slot.is_some())
-}
-
 /// Records cleared wrong-entry failures reported by a successful wallet ACK.
 /// Lives in process memory only and saturates at 255.
 pub(crate) fn note_cleared_failures(count: u8) {

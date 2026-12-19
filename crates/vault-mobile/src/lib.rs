@@ -81,7 +81,7 @@ pub use storage::{
     VAULT_SECURITY_SOURCE_NETWORK, VAULT_SECURITY_SOURCE_PASSCODE_CHANGED,
     VAULT_SECURITY_SOURCE_PHRASE_PUBLISHED, VAULT_SECURITY_SOURCE_ROUND_RESPONSE,
     VAULT_SECURITY_SOURCE_SETUP_CREATED, VAULT_SECURITY_SOURCE_SETUP_RESTORED,
-    VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED, VaultPolicyResult, vault_policy_setting,
+    VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED, VaultPolicyResult,
     vault_policy_setting_logged, vault_security_event, vault_security_log_flush,
     vault_security_log_read, vault_security_signal, vault_storage_install,
 };

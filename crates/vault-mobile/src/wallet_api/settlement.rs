@@ -118,14 +118,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if gate.epoch != epoch || !gate.busy {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                let reply = response(
-                    OK,
-                    0,
-                    &token.bytes,
-                    &[],
-                    &[],
-                    &cleared_extra(cleared_failures),
-                );
+                let reply = response(OK, 0, &token.bytes, &[], &[], &[]);
                 gate.addition = Some((
                     token,
                     AdditionAuthorization {
@@ -172,14 +165,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if gate.epoch != epoch || !gate.busy {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                let reply = response(
-                    OK,
-                    0,
-                    &token.bytes,
-                    &[],
-                    &[],
-                    &cleared_extra(cleared_failures),
-                );
+                let reply = response(OK, 0, &token.bytes, &[], &[], &[]);
                 gate.change = Some((token, auth));
                 gate.busy = false;
                 gate.entry_deadline = None;
@@ -198,7 +184,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if gate.epoch != epoch || !gate.busy || auth.deadline <= Instant::now() {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                let reply = response(OK, 0, &token, &[], &[], &cleared_extra(cleared_failures));
+                let reply = response(OK, 0, &token, &[], &[], &[]);
                 gate.read = Some((token, auth));
                 gate.busy = false;
                 gate.entry_deadline = None;
@@ -285,14 +271,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         clear_claim(epoch);
         remember_retired(&handle_bytes, retirement_result);
         crate::storage::security_log::note_cleared_failures(cleared_failures);
-        Ok(response(
-            OK,
-            0,
-            &EMPTY_TOKEN,
-            &[],
-            &[],
-            &cleared_extra(cleared_failures),
-        ))
+        Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
     })();
     if result.is_err() {
         if must_lock_on_failure {
@@ -435,9 +414,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         return Ok(settlement_response(STALE, SettlementResult::Unchanged));
     }
     if changes_document {
-        if let Publication::Removal(removal) = &prepared.publication
-            && crate::storage::security_log::is_installed()
-        {
+        if let Publication::Removal(removal) = &prepared.publication {
             let wallet_id = removal.wallet_id();
             prepared.retired_log_wallet = Some(Zeroizing::new(wallet_id));
             if crate::storage::security_log::retire(&wallet_id).is_err() {

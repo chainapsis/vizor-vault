@@ -7,18 +7,17 @@ use crate::{
         VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION, VAULT_STORAGE_AREA_POLICY,
         VAULT_STORAGE_AREA_SECURITY_LOG, VAULT_STORAGE_AREA_VAULT, VaultStorageProtection,
         files::{FaultStage, arm_fault, arm_fault_after, clear_fault},
-        vault_policy_setting, vault_policy_setting_logged, vault_storage_install,
+        vault_policy_setting_logged, vault_storage_install,
     },
     viewing_api::{
         admission::VAULT_FACT_DEVICE_SAFE,
         lifecycle::{
-            LIFECYCLE_ACTIVE, LIFECYCLE_ADMISSION, LIFECYCLE_BACKGROUND, LIFECYCLE_FLAG_ADMITTED,
-            LIFECYCLE_FLAG_DRAIN, LIFECYCLE_FLAG_USER_LEAVE_CONSUMED, LIFECYCLE_INACTIVE,
-            vault_lifecycle_event,
+            LIFECYCLE_ACTIVE, LIFECYCLE_FLAG_ADMITTED, LIFECYCLE_FLAG_DRAIN,
+            LIFECYCLE_FLAG_USER_LEAVE_CONSUMED, LIFECYCLE_INACTIVE, vault_lifecycle_event,
         },
     },
     wallet_api::{
-        COMMITTED_CHANGED, MISMATCH, OK, PENDING, STALE, STORAGE, UNCERTAIN, UNCHANGED,
+        COMMITTED_CHANGED, INVALID, MISMATCH, OK, PENDING, STALE, STORAGE, UNCERTAIN, UNCHANGED,
         VAULT_WALLET_COMMAND_COMMIT, vault_wallet_call,
     },
 };
@@ -1367,7 +1366,7 @@ fn waiting_cleared_failures_saturate_wait_across_hidden_and_respect_landed_rule(
     }
     let (code, extra) = unlock_wallet(&root, b"012345", 3_000);
     assert_eq!(code, OK);
-    assert_eq!(extra.as_slice(), &[3]);
+    assert!(extra.is_empty());
     assert_eq!(waiting_failures_for_test(), 3);
 
     let session = current_session();
@@ -2073,133 +2072,74 @@ fn file_attacks_tampering_and_protection_callbacks_fail_closed() {
 }
 
 #[test]
-fn uninstalled_security_log_leaves_existing_commands_files_and_bytes_unchanged() {
-    // Today's Swift and Kotlin install VAULT and POLICY, never SECURITY_LOG.
-    // Every existing command and lifecycle event must keep identical results,
-    // files and bytes.
+fn retired_log_commands_are_invalid_and_uninstalled_delete_fails_closed() {
     let _guard = crate::global_c_abi_test_guard();
     crate::storage::reset_for_test();
     let dirs = TestDirs::new();
     dirs.install(VAULT_STORAGE_AREA_VAULT, &dirs.vault, None);
     dirs.install(VAULT_STORAGE_AREA_POLICY, &dirs.policy, None);
-    assert!(!is_installed());
-
     let (root, session) = setup_store_and_open_wallet(b"012345", 0);
     let wallet_id = current_wallet_id();
+    for command in [25, 28, 29, 30, 31, 32] {
+        assert_eq!(
+            wallet_call(command, [&[][..]; 8]).code,
+            INVALID,
+            "retired command {command}"
+        );
+    }
 
-    // 1. Existing vault_policy_setting works identically and queues nothing.
-    let mut out = 0_u32;
-    // SAFETY: `out` is a writable local u32 for this call.
-    assert_eq!(
-        unsafe {
-            vault_policy_setting(
-                VAULT_POLICY_SETTING_AUTO_LOCK,
-                VAULT_POLICY_OP_SET,
-                60,
-                VAULT_FACT_FOREGROUND,
-                &mut out,
-            )
-        },
-        VaultNativeStatus::Ok
-    );
-    assert_eq!(out, 60);
-    assert_eq!(queue_len_for_test(), 0);
-
-    // 2. Existing wallet_call commands 25, 28, 29, 30, 31, 32 work identically.
-    let event = [3_u8, 0, 0, 0x4e, 0x20, 1];
-    let day = [0_u8, 0, 0x4e, 0x20];
-    assert_eq!(
-        wallet_call(25, [&[], &[], &[], &[], &[], &[], &session, &wallet_id]).code,
-        OK
-    );
-    let sealed = wallet_call(28, [&[], &[], &[], &[], &[], &event, &session, &wallet_id]);
-    assert_eq!(sealed.code, OK);
-    assert_eq!(sealed.extra.len(), security_log_sealed_bytes());
-    let plain = wallet_call(
-        29,
-        [
-            &[],
-            &[],
-            &[],
-            &[],
-            &sealed.extra,
-            &day,
-            &session,
-            &wallet_id,
-        ],
-    );
-    assert_eq!(plain.code, OK);
-    assert_eq!(plain.extra.as_slice(), &[1, 1, 3, 0, 0, 0x4e, 0x20, 1]);
-
-    open_hidden(b"extra", 0);
-    let binding = wallet_call(32, [&[], &[], &[], &[], &[], &[], &session, &[]]);
-    assert_eq!(binding.code, OK);
-    assert_eq!(binding.extra.len(), 8);
-    assert_eq!(
-        wallet_call(
-            30,
-            [&[], &[], &[], &[], &[], &event, &session, &binding.extra]
-        )
-        .code,
-        OK
-    );
-    let hidden_plain = wallet_call(
-        31,
-        [&[], &[], &[], &[], &[], &day, &session, &binding.extra],
-    );
-    assert_eq!(hidden_plain.code, OK);
-    assert_eq!(
-        hidden_plain.extra.as_slice(),
-        &[1, 1, 3, 0, 0, 0x4e, 0x20, 1]
-    );
-    close_hidden();
-
-    // 3. Existing ACK still carries the 1-byte cleared-failures extra.
+    // ACK carries no cleared-failure extra byte; the count lives in Rust memory.
     lock_wallet();
-    for i in 0..3 {
-        assert_eq!(unlock_wallet(&root, b"999999", 2_000 + i * 10).0, MISMATCH);
+    for i in 105..108 {
+        assert_eq!(unlock_wallet(&root, b"999999", 2_100 + i).0, MISMATCH);
     }
     let (code, extra) = unlock_wallet(&root, b"012345", 3_000);
     assert_eq!(code, OK);
-    assert_eq!(extra.as_slice(), &[3]);
+    assert!(extra.is_empty());
+    assert_eq!(waiting_failures_for_test(), 3);
 
-    // 4. Existing delete commit (33) and cancel (10) work identically without
-    //    security-log installed.
-    let del_cancel = stage_removal(&root, b"012345", 4_000);
-    let cancelled = wallet_call(10, [&[], &[], &[], &[], &[], &[], &del_cancel, &[]]);
-    assert_eq!(cancelled.code, OK);
-    assert_eq!(cancelled.extra.as_slice(), &[UNCHANGED]);
-
-    let del_commit = stage_removal(&root, b"012345", 5_000);
+    let before = crate::storage::with_wallet(|files| {
+        Ok(files.document()?.map(|document| document.to_vec()))
+    })
+    .unwrap();
+    assert!(before.is_some());
+    let token = stage_removal(&root, b"012345", 4_000);
     let committed = wallet_call(
         VAULT_WALLET_COMMAND_COMMIT,
-        [&[], &[], &[], &[], &[], &[], &del_commit, &[]],
+        [&[], &[], &[], &[], &[], &[], &token, &[]],
     );
-    assert_eq!(committed.code, OK);
-    assert_eq!(committed.extra.as_slice(), &[COMMITTED_CHANGED]);
-    assert_eq!(
-        wallet_call(4, [&[], &[], &[], &[], &[], &[], &del_commit, &[]]).code,
-        OK
-    );
+    assert_eq!(committed.code, STORAGE);
+    assert_eq!(committed.extra.as_slice(), &[UNCHANGED]);
+    let after = crate::storage::with_wallet(|files| {
+        Ok(files.document()?.map(|document| document.to_vec()))
+    })
+    .unwrap();
+    assert_eq!(before, after, "uninstalled log must refuse deletion");
+    let cancelled = wallet_call(10, [&[], &[], &[], &[], &[], &[], &token, &[]]);
+    assert_eq!(cancelled.code, OK);
+    assert_eq!(cancelled.extra.as_slice(), &[UNCHANGED]);
+    assert!(!dirs.log.exists());
 
-    // 5. Existing lifecycle events carry no new effect bits or flags.
-    let active = vault_lifecycle_event(
-        LIFECYCLE_ACTIVE,
-        6_000,
-        VAULT_FACT_FOREGROUND | VAULT_FACT_DEVICE_SAFE,
-        0,
+    // A poisoned log state lock also refuses deletion before document mutation.
+    let token = stage_removal(&root, b"012345", 5_000);
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = LOG_STATE.lock().unwrap();
+        panic!("poison log state");
+    }));
+    assert!(poisoned.is_err());
+    let refused = wallet_call(
+        VAULT_WALLET_COMMAND_COMMIT,
+        [&[], &[], &[], &[], &[], &[], &token, &[]],
     );
-    assert_eq!(active.status, VaultNativeStatus::Ok);
-    assert_eq!(active.effects & !((1 << 23) - 1), 0);
-    let admit = vault_lifecycle_event(LIFECYCLE_ADMISSION, 6_001, VAULT_FACT_DEVICE_SAFE, 0);
-    assert_eq!(admit.status, VaultNativeStatus::Ok);
-    let bg = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 6_002, VAULT_FACT_DEVICE_SAFE, 0);
-    assert_eq!(bg.status, VaultNativeStatus::Ok);
-    assert_eq!(bg.effects & !((1 << 23) - 1), 0);
-    assert!(
-        !dirs.log.exists(),
-        "uninstalled security log must create no directory"
-    );
+    assert_eq!(refused.code, STORAGE);
+    assert_eq!(refused.extra.as_slice(), &[UNCHANGED]);
+    let unchanged = crate::storage::with_wallet(|files| {
+        Ok(files.document()?.map(|document| document.to_vec()))
+    })
+    .unwrap();
+    assert_eq!(before, unchanged, "poisoned log must refuse deletion");
+    let _ = session;
+    let _ = wallet_id;
 }
 
 fn record_fixture_json() -> String {

@@ -219,6 +219,7 @@ fn activity_wallet<'a>(
     }
     Ok(wallet)
 }
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn activity_is_current(
     expected: &[u8],
     wallet_id: &[u8],
@@ -230,6 +231,7 @@ pub(crate) fn activity_is_current(
 /// Keep this short bounded operation under OWNER so Lock erases its key before returning.
 /// Opens the stored log of the selected standard vault (empty for none), applies one
 /// event and returns the resealed bytes for the native file owner to replace.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn activity_append(
     expected: &[u8],
     wallet_id: &[u8],
@@ -247,6 +249,7 @@ pub(crate) fn activity_append(
 }
 
 /// Returns the plaintext rows of the selected standard vault's log visible on `day`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn activity_read(
     expected: &[u8],
     wallet_id: &[u8],
@@ -289,6 +292,7 @@ fn hidden_activity<'a>(
 }
 
 /// The generation a native ticket for the open extra-word vault's log must carry.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn hidden_activity_binding(expected: &[u8]) -> Result<[u8; 8], MultiWalletError> {
     let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
     let generation = owner.generation.to_le_bytes();
@@ -296,6 +300,7 @@ pub(crate) fn hidden_activity_binding(expected: &[u8]) -> Result<[u8; 8], MultiW
     Ok(generation)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn hidden_activity_append(
     expected: &[u8],
     generation: &[u8],
@@ -313,6 +318,7 @@ pub(crate) fn hidden_activity_append(
     Ok(())
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn hidden_activity_read(
     expected: &[u8],
     generation: &[u8],

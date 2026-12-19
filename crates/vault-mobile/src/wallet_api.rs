@@ -510,15 +510,6 @@ fn reported_failures(cleared: u32) -> u8 {
     }
 }
 
-/// A successful unlock or PIN check carries one byte of wrong entries when there are enough to report.
-fn cleared_extra(cleared_failures: u8) -> Vec<u8> {
-    if cleared_failures == 0 {
-        Vec::new()
-    } else {
-        vec![cleared_failures]
-    }
-}
-
 // The matching gate owner has already been transferred back to pending state.
 fn pending_reply(handle: &[u8]) -> Result<Vec<u8>, MultiWalletError> {
     let handle = handle
@@ -957,68 +948,6 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     match command {
         17 | 18 => addition::addition_entry(command, f),
         26 => addition::renew_addition(f),
-        25 => {
-            if f[6].len() != 8
-                || f[7].len() != 16
-                || f.iter()
-                    .enumerate()
-                    .any(|(i, field)| ![6, 7].contains(&i) && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            selection::activity_is_current(f[6], f[7])?;
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
-        }
-        // Security log: 28 append and 29 read the standard vault's sealed file bytes;
-        // 30 append and 31 read the extra-word vault's log held only in memory, and 32
-        // returns the generation that the extra-word commands must present.
-        32 => {
-            if f[6].len() != 8
-                || f.iter()
-                    .enumerate()
-                    .any(|(i, field)| i != 6 && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            let binding = selection::hidden_activity_binding(f[6])?;
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &binding))
-        }
-        28..=31 => {
-            let hidden = command >= 30;
-            let append = matches!(command, 28 | 30);
-            let sealed_bytes = vault_store::multi_wallet::security_log_sealed_bytes();
-            if f[6].len() != 8
-                || f[7].len() != if hidden { 8 } else { 16 }
-                || f[5].len() != if append { 6 } else { 4 }
-                || (hidden && !f[4].is_empty())
-                || (!f[4].is_empty() && f[4].len() != sealed_bytes)
-                || f.iter()
-                    .enumerate()
-                    .any(|(i, field)| ![4, 5, 6, 7].contains(&i) && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            let day = u32::from_be_bytes(
-                f[5][usize::from(append)..usize::from(append) + 4]
-                    .try_into()
-                    .map_err(|_| MultiWalletError::InvalidInput)?,
-            );
-            let event = selection::ActivityEvent {
-                kind: f[5][0],
-                day,
-                count: *f[5].last().ok_or(MultiWalletError::InvalidInput)?,
-            };
-            let value = match (hidden, append) {
-                (false, true) => selection::activity_append(f[6], f[7], f[4], event)?,
-                (false, false) => selection::activity_read(f[6], f[7], f[4], day)?,
-                (true, true) => {
-                    selection::hidden_activity_append(f[6], f[7], event)?;
-                    Zeroizing::new(Vec::new())
-                }
-                (true, false) => selection::hidden_activity_read(f[6], f[7], day)?,
-            };
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &value))
-        }
         21 | 27 => {
             if f[6].len() != 8
                 || (command == 27 && f[7].len() != 8)
