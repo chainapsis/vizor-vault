@@ -106,7 +106,7 @@ extension SharedSpendTests {
       XCTAssertNotNil(f.rounds.acceptFrame(roundScan(10, state: 1, unique: 2, expected: 3), handle: alias))
       XCTAssertNil(f.rounds.readyProgress(id: f.id, handle: alias))
       XCTAssertNotNil(f.rounds.acceptFrame(roundScan(10, state: 3, unique: 4, expected: 3), handle: alias))
-      XCTAssertTrue(f.rounds.cameraStopped(handle: alias, result: roundHidden(10), completeCamera: { true }))
+      XCTAssertTrue(f.rounds.cameraStopped(handle: alias))
       XCTAssertEqual(f.events.map { $0["phase"] as? String }, ["scanProgress", "scanReady"])
       XCTAssertEqual(f.events.last?["result"] as? [String: String], ["handle": alias])
       XCTAssertEqual(f.rounds.readyProgress(id: f.id, handle: alias), .init(unique: 4, expected: 3))
@@ -121,8 +121,7 @@ extension SharedSpendTests {
         let f = IOSSigningRoundFake(self)
         _ = f.effects.bind(VAULT_WORK_UNIFIED_SCAN, root: f.owner, protect: {}, retire: { _ in })
         let result = f.rounds.adoptUnified(id: f.id, result: roundScan(10, state: state, unique: 181, expected: 180),
-          storageOwner: f.owner, selectedHandle: String(repeating: "1", count: 64), stopped: nil,
-          registerCamera: { _ in true }, cameraStoppedNative: { _ in self.roundHidden(11) })
+          storageOwner: f.owner, selectedHandle: String(repeating: "1", count: 64))
         XCTAssertEqual((try? result.get()) != nil, accepted)
         if let adoption = try? result.get() {
           XCTAssertEqual(adoption.session["signingRound"] as? Bool, true)
@@ -173,12 +172,6 @@ extension SharedSpendTests {
         fresh?.close()
       }
     }
-  }
-
-  func testTransientInactivityPausesOnlyUnifiedAndMultiFrameSigningCapture() {
-    XCTAssertTrue(IOSCameraPurpose.unified.pausesOnTransientInactivity)
-    XCTAssertTrue(IOSCameraPurpose.requestReview.pausesOnTransientInactivity)
-    XCTAssertFalse(IOSCameraPurpose.receiveAddress.pausesOnTransientInactivity)
   }
 
   func testTransientInactivityRetainsTheExactMultiFrameScanner() {
@@ -654,16 +647,13 @@ extension SharedSpendTests {
 
   func testSigningRoundRejectedReplacementStagesRetainSignedPredecessorWithoutAnotherApproval() {
     onMain {
-      for stage in ["frame", "camera", "prepare"] {
+      for stage in ["frame", "prepare"] {
         let f = IOSSigningRoundFake(self); f.signedPredecessor()
         let alias = f.begin(20)
         switch stage {
         case "frame":
           var refused = VaultRoundScanResult(); refused.status = 3
           XCTAssertNil(f.rounds.acceptFrame(refused, handle: alias))
-        case "camera":
-          var refused = VaultRoundHiddenResult(); refused.status = 1
-          XCTAssertFalse(f.rounds.cameraStopped(handle: alias, result: refused, completeCamera: { true }))
         default:
           f.stop(alias, 20); f.prepareStatus = 3
           XCTAssertNil(f.review(alias))
@@ -783,60 +773,6 @@ extension SharedSpendTests {
     }
   }
 
-  private func cancelThroughBridge(_ f: IOSSigningRoundFake, _ alias: String)
-    -> (bridge: NativeBridge, camera: IOSCameraAdmission, cancel: (@escaping (Any?) -> Void) -> Void) {
-    let bridge = VaultTests.signingBridgeFixture(f.rounds, ownerID: f.id, storageGate: f.gate)
-    let peer = NativeBridgeTestMessenger(); peer.configure(bridge, presenter: nil); bridge.didBecomeActive()
-    NativeBridgeTestMessenger.resumeReadiness(for: bridge)
-    let presentation = Mirror(reflecting: bridge).children.first { $0.label == "scanPreviewPresentation" }!.value as! IOSScanPreviewPresentation
-    let camera = IOSCameraAdmission(token: 1, viewId: 90, handle: alias, generation: 1, purpose: .requestReview)
-    XCTAssertTrue(presentation.registerCameraWork(id: f.id, admission: camera))
-    return (bridge, camera, { done in
-      peer.call("cancelSigningScan", arguments: ["version": 1, "id": f.id, "handle": alias]) { done($0) }
-    })
-  }
-
-  func testIndependentBridgeRevalidatesRevokedAndAbsentAfterCameraDrain() {
-    onMain { for alreadyAborted in [false, true] { for storageFault in [false, true] {
-      let f = IOSSigningRoundFake(self); f.signedPredecessor(); let alias = f.begin(20)
-      let (bridge, camera, cancel) = cancelThroughBridge(f, alias)
-      if alreadyAborted { f.rounds.cancelHandle(id: f.id, handle: alias) }
-      var raw: Any?, deliveries = 0
-      cancel { deliveries += 1; raw = $0 }
-      XCTAssertEqual(deliveries, 0, "Native success must wait for exact camera drain")
-      if storageFault { f.gate.block() } else { f.rounds.terminate(id: f.id) { _ in } }
-      bridge.scanPreviewCameraDrained(IOSCameraAdmission(token: camera.token, viewId: camera.viewId, handle: camera.handle,
-        generation: camera.generation &+ 1, purpose: camera.purpose))
-      XCTAssertEqual(deliveries, 0, "A stale drain must not deliver")
-      bridge.scanPreviewCameraDrained(camera)
-      XCTAssertEqual(deliveries, 1)
-      if storageFault { assertSharedSpendStorageFailure(raw, id: f.id) } else {
-        let reply = raw as? [String: Any]
-        XCTAssertEqual(reply?["retained"] as? Bool, false)
-        XCTAssertEqual(reply?["status"] as? String, alreadyAborted ? "absent" : "revoked")
-      }
-      XCTAssertEqual(f.approvals, 1)
-    }}}
-  }
-
-  func testIndependentBridgePreservesLiveRetentionAndNativeDrainFailure() {
-    onMain { for status: UInt32 in [0, 9] {
-      let f = IOSSigningRoundFake(self); f.signedPredecessor(); let alias = f.begin(20)
-      let (bridge, camera, cancel) = cancelThroughBridge(f, alias)
-      f.held = true
-      var raw: Any?, deliveries = 0
-      cancel { deliveries += 1; raw = $0 }
-      f.drain(status)
-      XCTAssertEqual(deliveries, status == 0 ? 0 : 1)
-      bridge.scanPreviewCameraDrained(camera)
-      XCTAssertEqual(deliveries, 1)
-      if status == 0 {
-        XCTAssertEqual((raw as? [String: Any])?["retained"] as? Bool, true); XCTAssertTrue(f.owner.isCurrent)
-      } else { assertSharedSpendStorageFailure(raw, id: f.id) }
-      XCTAssertEqual(f.approvals, 1)
-    }}
-  }
-
   func testFinalSigningFragmentThroughTheBridgeReachesCameraStop() throws {
     try assertFinalSigningFragmentThroughBridge(covered: false)
   }
@@ -860,11 +796,13 @@ extension SharedSpendTests {
     let bridge = fixture.bridge, vault = fixture.vault
     let id = String(repeating: "a", count: 64)
     var root: IOSVaultStorageGate.Owner?
-    var camera: IOSCameraAdmission?
+    var camera: IOSRustCameraLease?
+    var host: IOSTestRustCameraHost?
+    var acceptedHandle = ""
     var active = true
     defer {
       onMain {
-        if let camera, bridge.cameraAdmissions.isActive(camera) { bridge.releaseCamera(camera) }
+        if let lease = camera { bridge.cameraAdapter.reportHidden(ownerTicket: lease.ownerTicket) }
         if bridge.signingRounds.hasOwner { bridge.signingRounds.interrupt() }
         if !active { bridge.didBecomeActive() }
         vault.stop()
@@ -890,19 +828,23 @@ extension SharedSpendTests {
       let accepted = try? bridge.signingRounds.adopt(id: id, begin: begin, storageOwner: root!).get()
       guard let accepted else { XCTFail("adopt real round"); return }
       root = nil
-      XCTAssertTrue(bridge.cameraAdmissions.beginScan(accepted.handle, purpose: .requestReview))
-      camera = bridge.reserveCamera(viewId: 90, handle: accepted.handle)
-      XCTAssertNotNil(camera)
-      if let camera { XCTAssertTrue(bridge.attachCamera(camera) {}) }
+      guard let reserved = reserveTestCamera(bridge, viewId: 90, handle: accepted.handle) else {
+        XCTFail("reserve real round camera"); return
+      }
+      camera = reserved.lease
+      host = reserved.host
+      acceptedHandle = accepted.handle
+      XCTAssertEqual(startTestCamera(bridge, cameraId: reserved.lease.cameraId), 0)
     }
-    guard let camera else { return }
+    guard let camera, let host else { return }
+    _ = host
 
     for (index, fragment) in frames.enumerated() {
       let isLast = index == frames.count - 1
       let replied = expectation(description: "frame \(index)")
       var response: [String: Any] = [:]
       onMain {
-        bridge.submitScanFrame(admission: camera, fragment: fragment) { data in
+        bridge.submitScanFrame(cameraId: camera.cameraId, handle: acceptedHandle, fragment: fragment) { data in
           response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
           replied.fulfill()
         }
@@ -927,8 +869,11 @@ extension SharedSpendTests {
         bridge.didBecomeActive()
         active = true
       }
-      XCTAssertTrue(bridge.confirmSharedSpendCameraStopped(camera))
-      XCTAssertFalse(bridge.cameraAdmissions.hasOwner)
+      var stopped = false
+      closeTestTerminalCamera(bridge) { stopped = $0 }
+      XCTAssertTrue(stopped)
+      bridge.cameraAdapter.reportHidden(ownerTicket: camera.ownerTicket)
+      XCTAssertNil(bridge.cameraAdapter.lease)
     }
   }
 

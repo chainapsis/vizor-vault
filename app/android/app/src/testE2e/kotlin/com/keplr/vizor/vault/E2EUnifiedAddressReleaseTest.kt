@@ -54,7 +54,7 @@ class E2EUnifiedAddressReleaseTest {
                 LifecycleEvent.UNIFIED_SCAN_START -> {
                     flowPhase = UnifiedPhase.SCANNING
                     adoptPending = false
-                    deliver(LifecycleEffect.UNIFIED_CAMERA_REGISTER)
+                    LifecycleResult()
                 }
                 LifecycleEvent.UNIFIED_CAMERA_CLOSED -> {
                     if (flowPhase == UnifiedPhase.STOPPING) {
@@ -80,7 +80,7 @@ class E2EUnifiedAddressReleaseTest {
             override fun fragment(ticket: Long, bytes: ByteArray): LifecycleResult {
                 if (flowPhase != UnifiedPhase.SCANNING) return LifecycleResult(status = VaultStatusCode.INVALID_HANDLE)
                 flowPhase = UnifiedPhase.STOPPING
-                return deliver(LifecycleEffect.UNIFIED_CAMERA_CLOSE)
+                return LifecycleResult(effects = LifecycleEffect.CAMERA_CLOSE, reply = CameraFrame.TERMINAL)
             }
             override fun state(ticket: Long): Int =
                 (flowPhase and 0xff) or ((FlowKind.ADDRESS and 0xff) shl 8)
@@ -100,8 +100,8 @@ class E2EUnifiedAddressReleaseTest {
             override fun notice(ticket: Long): String? = "{}"
         }
         private val target = object : UnifiedScanTarget {
-            override fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>> = runCatching {
-                stop.claim(selectedHandle); logicalAddressOwned = true
+            override fun address(id: String): Result<Map<String, Any?>> = runCatching {
+                logicalAddressOwned = true
                 mapOf("version" to 1, "id" to id, "handle" to selectedHandle)
             }
             override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
@@ -120,38 +120,20 @@ class E2EUnifiedAddressReleaseTest {
             ticket = { 7L },
             target = target,
             foreground = { true },
-            registerCamera = {
-                record = ScanCaptureRecord(ScanCaptureSource(7, id, sourceHandle, 1, admission), object : ScanCaptureResources {
-                    override fun stop(record: ScanCaptureRecord) {
-                        observer.stopped(record, true, CameraStopEvidence.CLOSED)
-                        record.observeConcealed(record.source); record.observeEndpointRetired(record.source)
-                        record.observeUnbound(record.source); record.observeCameraClosed(record.source)
-                    }
-                    override fun appWorkDrained(record: ScanCaptureRecord) {
-                        record.observeChannelRetired(record.source); record.observeCaptureUseClosed(record.source)
-                        observer.appWorkDrained(record)
-                    }
-                    override fun releasePresentation(record: ScanCaptureRecord) = observer.releasePresentation(activity, record)
-                })
-                observer.captureCreated(activity, record); observer.started(record); true
-            },
-            stopCamera = { handle, reply ->
-                record.close { result -> reply(result.map { UnifiedCaptureStop(handle, admission) }) }
-            },
-            retireCamera = { false },
             selected = { _, _ -> },
             selectedStateChanged = {},
             event = {},
             revoke = { _, _ -> },
             protect = {},
             releaseRoot = { _, _ -> error("No logical root release") },
-            captureForSource = { requestedId, handle, generation -> record.takeIf {
+            captureForSource = { requestedId, handle, generation -> recordOrNull()?.takeIf {
                 requestedId == id && handle == sourceHandle && generation == 1L
             } },
             installConsumer = { _, _ -> false },
             releaseCapture = { true },
             identity = { sourceHandle },
         )
+        private fun recordOrNull(): ScanCaptureRecord? = if (::record.isInitialized) record else null
         init {
             native.host = coordinator::effect
             shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA)
@@ -159,8 +141,23 @@ class E2EUnifiedAddressReleaseTest {
                 .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
             coordinator.start(id, UnifiedScanPurpose.ADDRESS).getOrThrow()
             operation = checkNotNull(activity.unifiedOperationForObservation())
+            record = ScanCaptureRecord(ScanCaptureSource(7, id, sourceHandle, 1, admission), object : ScanCaptureResources {
+                override fun stop(record: ScanCaptureRecord) {
+                    observer.stopped(record, true, CameraStopEvidence.CLOSED)
+                    record.observeConcealed(record.source); record.observeEndpointRetired(record.source)
+                    record.observeUnbound(record.source); record.observeCameraClosed(record.source)
+                }
+                override fun appWorkDrained(record: ScanCaptureRecord) {
+                    record.observeChannelRetired(record.source); record.observeCaptureUseClosed(record.source)
+                    observer.appWorkDrained(record)
+                }
+                override fun releasePresentation(record: ScanCaptureRecord) = observer.releasePresentation(activity, record)
+            })
+            observer.captureCreated(activity, record); observer.started(record)
             observer.begin(record, "public-address")
             check(coordinator.frame(admission, "public-address".encodeToByteArray()))
+            record.close {}
+            coordinator.cameraClosed(sourceHandle)
             var adopted: Result<Map<String, Any?>>? = null
             val command = UnifiedScanCommand("adoptUnifiedScan", id, sourceHandle, 1)
             coordinator.adopt(command) { adopted = it }; checkNotNull(adopted).getOrThrow()

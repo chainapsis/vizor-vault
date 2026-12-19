@@ -5,6 +5,18 @@ use crate::{OWNER, SessionState, round_api::intake_tests::abi_unified_fragments}
 use vault_store::native_vault::{PAYLOAD_BYTES, VaultDraft, WORD_COUNT};
 
 const FRONT: u32 = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
+const CAMERA_EFFECTS: u32 = crate::viewing_api::address_flow::LIFECYCLE_EFFECT_CAMERA_CLOSE
+    | crate::viewing_api::camera::LIFECYCLE_EFFECT_CAMERA_CHANGED;
+
+fn strip_camera(mut result: VaultLifecycleResult) -> VaultLifecycleResult {
+    result.effects &= !CAMERA_EFFECTS;
+    result
+}
+
+fn end_work(ticket: u64) -> VaultNativeStatus {
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
+    crate::vault_work_end(ticket)
+}
 
 fn install_viewing() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
     let mut words = Zeroizing::new([0u16; WORD_COUNT]);
@@ -38,25 +50,31 @@ fn start(address_only: bool) -> (u64, VaultLifecycleResult) {
             0
         };
     let result = crate::vault_lifecycle_event(LIFECYCLE_UNIFIED_SCAN_START, 1, facts, ticket);
+    if result.status == VaultNativeStatus::Ok {
+        let _ = crate::viewing_api::camera::test_start_flow_camera(
+            ticket,
+            crate::viewing_api::camera::VAULT_CAMERA_PURPOSE_UNIFIED,
+        );
+    }
     (ticket, result)
 }
 
 fn fragment(ticket: u64, text: &str) -> VaultLifecycleResult {
     // SAFETY: The owned string remains readable for this call.
-    unsafe { crate::vault_flow_fragment(ticket, text.as_ptr(), text.len()) }
+    strip_camera(unsafe { crate::vault_flow_fragment(ticket, text.as_ptr(), text.len()) })
 }
 
 fn event(ticket: u64, event: u32, facts: u32) -> VaultLifecycleResult {
-    crate::vault_lifecycle_event(event, 2, facts, ticket)
+    strip_camera(crate::vault_lifecycle_event(event, 2, facts, ticket))
 }
 
 fn report(ticket: u64, report: u32, value: u32, extra: u32) -> VaultLifecycleResult {
-    crate::vault_unified_report(ticket, report, value, extra)
+    strip_camera(crate::vault_unified_report(ticket, report, value, extra))
 }
 
 fn selected_event(ticket: u64, event: &str, handle: &str, progress: u64) -> VaultLifecycleResult {
     // SAFETY: The owned strings remain readable for their lengths during this call.
-    unsafe {
+    strip_camera(unsafe {
         crate::vault_flow_selected_event(
             ticket,
             event.as_ptr(),
@@ -65,7 +83,7 @@ fn selected_event(ticket: u64, event: &str, handle: &str, progress: u64) -> Vaul
             handle.len(),
             progress,
         )
-    }
+    })
 }
 
 fn snapshot(ticket: u64) -> VaultFlowSnapshot {
@@ -77,7 +95,14 @@ fn request_candidate(ticket: u64) -> String {
     assert!(fragments.len() > 1);
     let first = fragments[0].clone();
     let accepted = fragment(ticket, &first);
-    assert_eq!(accepted.effects, LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE);
+    assert_eq!(
+        accepted.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
+    );
+    let _ = crate::viewing_api::camera::test_camera_event(
+        crate::viewing_api::camera::LIFECYCLE_CAMERA_FENCED,
+        FRONT,
+    );
     let quiet = event(ticket, LIFECYCLE_UNIFIED_CAMERA_QUIET, FRONT);
     assert_eq!(quiet.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
     let state = snapshot(ticket);
@@ -88,7 +113,10 @@ fn request_candidate(ticket: u64) -> String {
 
 fn address_candidate(ticket: u64, address: &str) {
     let accepted = fragment(ticket, address);
-    assert_eq!(accepted.effects, LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE);
+    assert_eq!(
+        accepted.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
+    );
     let closed = event(ticket, LIFECYCLE_UNIFIED_CAMERA_CLOSED, FRONT);
     assert_eq!(closed.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
     let state = snapshot(ticket);
@@ -98,7 +126,12 @@ fn address_candidate(ticket: u64, address: &str) {
 
 fn finish_close(ticket: u64, deliberate: bool, hidden_first: bool) -> u32 {
     let facts = FRONT | if deliberate { VAULT_FACT_DELIBERATE } else { 0 };
-    let cancel = crate::vault_lifecycle_event(LIFECYCLE_UNIFIED_CANCEL, 3, facts, ticket);
+    let cancel = strip_camera(crate::vault_lifecycle_event(
+        LIFECYCLE_UNIFIED_CANCEL,
+        3,
+        facts,
+        ticket,
+    ));
     if hidden_first {
         let hidden = event(ticket, LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, FRONT);
         assert_eq!(hidden.status, VaultNativeStatus::Ok);
@@ -111,7 +144,8 @@ fn finish_close(ticket: u64, deliberate: bool, hidden_first: bool) -> u32 {
     }
     let state = snapshot(ticket);
     assert_eq!(state.phase, UNIFIED_PHASE_CLOSED);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
     cancel.effects
 }
 
@@ -121,7 +155,7 @@ fn classification_guidance_dedupes_and_keeps_scanning() {
     let _payload = install_viewing();
     let (ticket, started) = start(false);
     assert_eq!(started.status, VaultNativeStatus::Ok);
-    assert_eq!(started.effects, LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER);
+    assert_eq!(started.effects, 0);
 
     let unsupported = fragment(ticket, "unrelated");
     assert_eq!(unsupported.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
@@ -140,7 +174,7 @@ fn classification_guidance_dedupes_and_keeps_scanning() {
     let closed = fragment(ticket, " malformed ");
     assert_eq!(closed.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
     assert_eq!(snapshot(ticket).guidance, FLOW_CODE_ADDRESS_MALFORMED);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -269,7 +303,7 @@ fn classification_purpose_errors_and_oversized_frames_retire_without_selection()
     let state = snapshot(ticket);
     assert_eq!(state.phase, UNIFIED_PHASE_CLOSING);
     assert_eq!(state.guidance, FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 
     let (ticket, _) = start(false);
     let retired = fragment(ticket, "ur:vv-sign-request/public");
@@ -281,7 +315,7 @@ fn classification_purpose_errors_and_oversized_frames_retire_without_selection()
         snapshot(ticket).refusal,
         VaultNativeStatus::RetiredRequest as u32
     );
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 
     let (ticket, _) = start(false);
     let oversized = vec![b'a'; MAX_FRAGMENT_BYTES + 1];
@@ -296,7 +330,7 @@ fn classification_purpose_errors_and_oversized_frames_retire_without_selection()
         snapshot(ticket).refusal,
         VaultNativeStatus::ResourceLimit as u32
     );
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -373,12 +407,12 @@ fn selection_request_mailbox_revisions_consume_and_retirement() {
         FLOW_FLAG_MAILBOX_RETIRED
     );
 
-    let cancel = crate::vault_lifecycle_event(
+    let cancel = strip_camera(crate::vault_lifecycle_event(
         LIFECYCLE_UNIFIED_CANCEL,
         3,
         FRONT | VAULT_FACT_DELIBERATE,
         ticket,
-    );
+    ));
     assert_eq!(
         cancel.effects,
         LIFECYCLE_EFFECT_UNIFIED_RETIRE | LIFECYCLE_EFFECT_UNIFIED_CHANGED
@@ -390,18 +424,21 @@ fn selection_request_mailbox_revisions_consume_and_retirement() {
     let hidden = event(ticket, LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, FRONT);
     assert_eq!(hidden.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
     assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSED);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
     assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_NONE);
 }
 
 #[test]
-fn selection_ready_first_request_publishes_ready_only_with_capture_closed_fact() {
+fn selection_ready_event_before_selected_creates_ready_mailbox_once() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
     let (ticket, _) = start(false);
     let single = crate::round_api::intake_tests::abi_unified_single_fragment();
     let accepted = fragment(ticket, &single);
-    assert_eq!(accepted.effects, LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE);
+    assert_eq!(
+        accepted.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
+    );
     assert_eq!(
         event(ticket, LIFECYCLE_UNIFIED_CAMERA_QUIET, FRONT).effects,
         LIFECYCLE_EFFECT_UNIFIED_CHANGED
@@ -409,24 +446,35 @@ fn selection_ready_first_request_publishes_ready_only_with_capture_closed_fact()
     let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
     assert_eq!(adopted.status, VaultNativeStatus::Ok);
     assert_eq!(adopted.frame_state, 3);
-    let phase = snapshot(ticket).phase;
-    assert_eq!(phase, UNIFIED_PHASE_TRANSFERRING);
-    // Missing the capture-closed fact leaves the scanning mailbox unready.
-    let selected = event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT);
-    assert_eq!(selected.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
+    assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_TRANSFERRING);
+    // Event 64 arrives before UNIFIED_SELECTED: the flow keeps the closed fact
+    // and the mailbox becomes ready when UNIFIED_SELECTED installs it.
+    let closed = crate::viewing_api::camera::test_camera_event(
+        crate::viewing_api::camera::LIFECYCLE_CAMERA_CAPTURE_CLOSED,
+        FRONT,
+    );
+    assert_eq!(closed.status, VaultNativeStatus::Ok);
     let state = snapshot(ticket);
-    assert_eq!(state.phase, UNIFIED_PHASE_HANDOFF);
     assert_eq!(
         state.flags & FLOW_FLAG_MAILBOX_SCANNING,
         FLOW_FLAG_MAILBOX_SCANNING
     );
     assert_eq!(state.revision, 1);
-    assert_eq!(crate::vault_flow_consume(ticket, 1), FLOW_CONSUME_BUSY);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    let selected = event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT);
+    assert_eq!(selected.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
+    let state = snapshot(ticket);
+    assert_eq!(state.phase, UNIFIED_PHASE_HANDOFF);
+    assert_eq!(state.revision, 2);
+    assert_eq!(
+        state.flags & FLOW_FLAG_MAILBOX_READY,
+        FLOW_FLAG_MAILBOX_READY
+    );
+    assert_eq!((state.unique_fragments, state.expected_fragments), (1, 1));
+    end_work(ticket);
 }
 
 #[test]
-fn selection_ready_request_publishes_ready_with_capture_closed_fact() {
+fn selection_ready_event_after_selected_publishes_ready_once() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
     let (ticket, _) = start(false);
@@ -440,21 +488,40 @@ fn selection_ready_request_publishes_ready_with_capture_closed_fact() {
         crate::round_abi::adopt_unified_round_ticket(ticket).frame_state,
         3
     );
-    let selected = event(
-        ticket,
-        LIFECYCLE_UNIFIED_SELECTED,
-        FRONT | VAULT_FACT_CAPTURE_CLOSED,
-    );
+    let selected = event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT);
     assert_eq!(selected.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
     let state = snapshot(ticket);
     assert_eq!(state.phase, UNIFIED_PHASE_HANDOFF);
+    assert_eq!(state.revision, 1);
+    assert_eq!(
+        state.flags & FLOW_FLAG_MAILBOX_SCANNING,
+        FLOW_FLAG_MAILBOX_SCANNING
+    );
+    // Event 64 arrives after UNIFIED_SELECTED: the mailbox advances once.
+    let closed = strip_camera(crate::viewing_api::camera::test_camera_event(
+        crate::viewing_api::camera::LIFECYCLE_CAMERA_CAPTURE_CLOSED,
+        FRONT,
+    ));
+    assert_eq!(closed.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        closed.effects & LIFECYCLE_EFFECT_UNIFIED_CHANGED,
+        LIFECYCLE_EFFECT_UNIFIED_CHANGED
+    );
+    let state = snapshot(ticket);
     assert_eq!(state.revision, 2);
     assert_eq!(
         state.flags & FLOW_FLAG_MAILBOX_READY,
         FLOW_FLAG_MAILBOX_READY
     );
     assert_eq!((state.unique_fragments, state.expected_fragments), (1, 1));
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    // A repeated close fact does not advance the ready mailbox again.
+    let repeat = strip_camera(crate::viewing_api::camera::test_camera_event(
+        crate::viewing_api::camera::LIFECYCLE_CAMERA_CAPTURE_CLOSED,
+        FRONT,
+    ));
+    assert_eq!(repeat.effects & LIFECYCLE_EFFECT_UNIFIED_CHANGED, 0);
+    assert_eq!(snapshot(ticket).revision, 2);
+    end_work(ticket);
 }
 
 #[test]
@@ -469,7 +536,10 @@ fn malformed_single_part_request_refuses_adoption_and_next_flow_starts() {
     assert_eq!(started.status, VaultNativeStatus::Ok);
     let scanned = fragment(ticket, malformed);
     assert_eq!(scanned.status, VaultNativeStatus::Ok);
-    assert_eq!(scanned.effects, LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE);
+    assert_eq!(
+        scanned.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
+    );
     assert_eq!(
         event(ticket, LIFECYCLE_UNIFIED_CAMERA_QUIET, FRONT).status,
         VaultNativeStatus::Ok
@@ -505,13 +575,16 @@ fn malformed_single_part_request_refuses_adoption_and_next_flow_starts() {
         VaultNativeStatus::Ok
     );
     assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSED);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 
     let (next, next_started) = start(false);
     assert_eq!(next_started.status, VaultNativeStatus::Ok);
     let single = crate::round_api::intake_tests::abi_unified_single_fragment();
     let accepted = fragment(next, &single);
-    assert_eq!(accepted.effects, LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE);
+    assert_eq!(
+        accepted.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
+    );
     assert_eq!(
         event(next, LIFECYCLE_UNIFIED_CAMERA_QUIET, FRONT).effects,
         LIFECYCLE_EFFECT_UNIFIED_CHANGED
@@ -530,7 +603,7 @@ fn malformed_single_part_request_refuses_adoption_and_next_flow_starts() {
         crate::vault_round_cancel_intake(next_adopted.scan),
         VaultNativeStatus::Ok
     );
-    assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
+    assert_eq!(end_work(next), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -559,7 +632,7 @@ fn selected_ready_event_uses_final_fragment_count() {
     );
     let packed = (u64::from(expected) << 32) | u64::from(expected);
     // SAFETY: The owned string and handle remain readable for this call.
-    let applied = unsafe {
+    let applied = strip_camera(unsafe {
         crate::vault_flow_selected_event(
             ticket,
             event_json.as_ptr(),
@@ -568,7 +641,7 @@ fn selected_ready_event_uses_final_fragment_count() {
             handle.len(),
             packed,
         )
-    };
+    });
     assert_eq!(applied.status, VaultNativeStatus::Ok);
     assert_eq!(applied.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
     assert_ne!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
@@ -582,7 +655,7 @@ fn selected_ready_event_uses_final_fragment_count() {
         (ready.unique_fragments, ready.expected_fragments),
         (expected, expected)
     );
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -750,7 +823,7 @@ fn mailbox_failure_is_stable_and_contract_faults_are_flag_reported() {
     assert_eq!(conflicting.effects, 0);
     assert_eq!(snapshot(ticket).flags & FLOW_FLAG_MAILBOX_FAULT, 0);
     assert_eq!(snapshot(ticket).revision, state.revision);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
     let _ = expected;
 }
 
@@ -777,7 +850,7 @@ fn mailbox_rejects_impossible_progress_ready_and_consume_transitions() {
         state.flags & FLOW_FLAG_MAILBOX_FAULT,
         FLOW_FLAG_MAILBOX_FAULT
     );
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -806,7 +879,7 @@ fn adopt_address_transfers_once_and_selection_rejects_wrong_phase() {
         VaultNativeStatus::Ok
     );
     assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_PASSIVE);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -831,19 +904,19 @@ fn retirement_omits_cover_for_healthy_deliberate_cancel_and_covers_interrupts_an
     );
 
     let (ticket, _) = start(false);
-    let cancel = crate::vault_lifecycle_event(
+    let cancel = strip_camera(crate::vault_lifecycle_event(
         LIFECYCLE_UNIFIED_CANCEL,
         3,
         FRONT | VAULT_FACT_DELIBERATE,
         ticket,
-    );
+    ));
     assert_eq!(cancel.effects & LIFECYCLE_EFFECT_UNIFIED_COVER, 0);
-    let done = crate::vault_lifecycle_event(
+    let done = strip_camera(crate::vault_lifecycle_event(
         LIFECYCLE_UNIFIED_EFFECTS_DONE,
         4,
         FRONT | VAULT_FACT_CLEANUP_FAULT,
         ticket,
-    );
+    ));
     assert_eq!(done.status, VaultNativeStatus::Ok);
     assert_eq!(
         done.effects & LIFECYCLE_EFFECT_UNIFIED_COVER,
@@ -854,7 +927,7 @@ fn retirement_omits_cover_for_healthy_deliberate_cancel_and_covers_interrupts_an
     assert_eq!(state.phase, UNIFIED_PHASE_DRAINED);
     let _ = event(ticket, LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, FRONT);
     assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSED);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -874,7 +947,7 @@ fn cancellation_during_transfer_waits_for_selected_outcome() {
         LIFECYCLE_EFFECT_UNIFIED_RETIRE
     );
     assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSING);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 fn finish_open_for_fixture(ticket: u64) {
@@ -894,7 +967,7 @@ fn finish_open_for_fixture(ticket: u64) {
         VaultNativeStatus::Ok
     );
     assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSED);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 fn fixture_snapshot(ticket: u64) -> String {
@@ -946,7 +1019,7 @@ fn scan_flow_fixture_matches_rust() {
                 VaultNativeStatus::Ok
             );
             assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSED);
-            assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+            assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
         } else {
             finish_open_for_fixture(ticket);
         }
@@ -960,7 +1033,7 @@ fn scan_flow_fixture_matches_rust() {
     case("address_candidate", &own_address(), 0);
     let single_part = crate::round_api::intake_tests::abi_unified_single_fragment();
     let expected = format!(
-        "{{\n  \"version\": 1,\n  \"singlePartRequest\": {:?},\n  \"events\": {{\"unifiedScanStart\": {}, \"cameraQuiet\": {}, \"cameraClosed\": {}, \"selected\": {}, \"workFailed\": {}, \"selectionSeen\": {}, \"cancel\": {}, \"cancelledHidden\": {}, \"selectedRetired\": {}, \"effectsDone\": {}}},\n  \"effects\": {{\"cameraRegister\": {}, \"cameraFence\": {}, \"cameraClose\": {}, \"cover\": {}, \"retire\": {}, \"changed\": {}}},\n  \"facts\": {{\"foreground\": {}, \"addressOnly\": {}, \"deliberate\": {}, \"captureClosed\": {}}},\n  \"phases\": {{\"scanning\": {}, \"stopping\": {}, \"candidate\": {}, \"handoff\": {}, \"passive\": {}, \"closing\": {}, \"drained\": {}, \"closed\": {}}},\n  \"codes\": {{\"unsupportedQr\": {}, \"paymentLink\": {}, \"scanPurposeRequestNotAllowed\": {}}},\n  \"flags\": {{\"consumed\": {}, \"mailboxScanning\": {}, \"mailboxReady\": {}, \"mailboxError\": {}, \"mailboxRevoked\": {}, \"mailboxRetired\": {}, \"mailboxFault\": {}}},\n  \"cases\": [\n{}\n  ]\n}}\n",
+        "{{\n  \"version\": 1,\n  \"singlePartRequest\": {:?},\n  \"events\": {{\"unifiedScanStart\": {}, \"cameraQuiet\": {}, \"cameraClosed\": {}, \"selected\": {}, \"workFailed\": {}, \"selectionSeen\": {}, \"cancel\": {}, \"cancelledHidden\": {}, \"selectedRetired\": {}, \"effectsDone\": {}}},\n  \"effects\": {{\"cameraClose\": {}, \"cameraChanged\": {}, \"cover\": {}, \"retire\": {}, \"changed\": {}}},\n  \"facts\": {{\"foreground\": {}, \"addressOnly\": {}, \"deliberate\": {}}},\n  \"phases\": {{\"scanning\": {}, \"stopping\": {}, \"candidate\": {}, \"handoff\": {}, \"passive\": {}, \"closing\": {}, \"drained\": {}, \"closed\": {}}},\n  \"codes\": {{\"unsupportedQr\": {}, \"paymentLink\": {}, \"scanPurposeRequestNotAllowed\": {}}},\n  \"flags\": {{\"consumed\": {}, \"mailboxScanning\": {}, \"mailboxReady\": {}, \"mailboxError\": {}, \"mailboxRevoked\": {}, \"mailboxRetired\": {}, \"mailboxFault\": {}}},\n  \"cases\": [\n{}\n  ]\n}}\n",
         single_part,
         LIFECYCLE_UNIFIED_SCAN_START,
         LIFECYCLE_UNIFIED_CAMERA_QUIET,
@@ -972,16 +1045,14 @@ fn scan_flow_fixture_matches_rust() {
         LIFECYCLE_UNIFIED_CANCELLED_HIDDEN,
         LIFECYCLE_UNIFIED_SELECTED_RETIRED,
         LIFECYCLE_UNIFIED_EFFECTS_DONE,
-        LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER,
-        LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE,
-        LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE,
+        crate::viewing_api::address_flow::LIFECYCLE_EFFECT_CAMERA_CLOSE,
+        crate::viewing_api::camera::LIFECYCLE_EFFECT_CAMERA_CHANGED,
         LIFECYCLE_EFFECT_UNIFIED_COVER,
         LIFECYCLE_EFFECT_UNIFIED_RETIRE,
         LIFECYCLE_EFFECT_UNIFIED_CHANGED,
         VAULT_FACT_FOREGROUND,
         VAULT_FACT_ADDRESS_ONLY,
         VAULT_FACT_DELIBERATE,
-        VAULT_FACT_CAPTURE_CLOSED,
         UNIFIED_PHASE_SCANNING,
         UNIFIED_PHASE_STOPPING,
         UNIFIED_PHASE_CANDIDATE,
@@ -1035,7 +1106,7 @@ fn native_failure_report_closes_with_its_local_code_or_storage_fault() {
         VaultNativeStatus::Ok
     );
     assert_eq!(snapshot(ticket).phase, UNIFIED_PHASE_CLOSED);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 
     let (ticket, _) = start(false);
     let storage = report(ticket, FLOW_REPORT_FLOW_FAILURE, FLOW_CODE_STORAGE, 9);
@@ -1046,7 +1117,7 @@ fn native_failure_report_closes_with_its_local_code_or_storage_fault() {
     assert_eq!(snapshot(ticket).refusal, VaultNativeStatus::Internal as u32);
     assert_eq!(snapshot(ticket).guidance, FLOW_CODE_STORAGE);
     assert_ne!(crate::vault_work_faults(), 0);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -1072,7 +1143,7 @@ fn typed_native_failure_keeps_refusal_without_work_fault() {
         event(ticket, LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, FRONT).status,
         VaultNativeStatus::Ok
     );
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -1083,7 +1154,10 @@ fn camera_fence_and_close_keep_candidate_without_foreground_facts() {
     let (ticket, started) = start(false);
     assert_eq!(started.status, VaultNativeStatus::Ok);
     let scanned = fragment(ticket, &fragments[0]);
-    assert_eq!(scanned.effects, LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE);
+    assert_eq!(
+        scanned.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
+    );
     let quiet = event(
         ticket,
         LIFECYCLE_UNIFIED_CAMERA_QUIET,
@@ -1099,8 +1173,8 @@ fn camera_fence_and_close_keep_candidate_without_foreground_facts() {
     let address = own_address();
     let (ticket, _) = start(false);
     assert_eq!(
-        fragment(ticket, &address).effects,
-        LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE
+        fragment(ticket, &address).reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
     );
     let closed = event(
         ticket,
@@ -1116,14 +1190,77 @@ fn camera_fence_and_close_keep_candidate_without_foreground_facts() {
 }
 
 #[test]
+fn paused_camera_refuses_frames_with_paused_reply_and_consumes_nothing() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let (ticket, _) = start(false);
+    assert_eq!(
+        crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, 0, FRONT, 0).status,
+        VaultNativeStatus::Ok
+    );
+    let paused = crate::vault_lifecycle_event(LIFECYCLE_INACTIVE, 1, FRONT, 0);
+    assert_eq!(paused.status, VaultNativeStatus::Ok);
+    let address = own_address();
+    let refused = unsafe { crate::vault_flow_fragment(ticket, address.as_ptr(), address.len()) };
+    assert_eq!(refused.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        refused.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_PAUSED
+    );
+    let state = snapshot(ticket);
+    assert_eq!(state.phase, UNIFIED_PHASE_SCANNING);
+    assert_eq!(state.kind, UNIFIED_KIND_NONE);
+    assert_eq!(state.guidance, FLOW_CODE_NONE);
+    let resumed = crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, 2, FRONT, 0);
+    assert_eq!(resumed.status, VaultNativeStatus::Ok);
+    let accepted = strip_camera(unsafe {
+        crate::vault_flow_fragment(ticket, address.as_ptr(), address.len())
+    });
+    assert_eq!(
+        accepted.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
+    );
+    let state = snapshot(ticket);
+    assert_eq!(state.phase, UNIFIED_PHASE_STOPPING);
+    assert_eq!(state.kind, UNIFIED_KIND_ADDRESS);
+    finish_close(ticket, true, false);
+}
+
+#[test]
+fn locked_unified_camera_refuses_frames_and_keeps_scanning_until_closed() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let (ticket, _) = start(false);
+    let fragments = abi_unified_fragments(80);
+    let accepted = fragment(ticket, &fragments[0]);
+    assert_eq!(
+        accepted.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
+    );
+    let locked = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 1, FRONT, 0);
+    assert_ne!(
+        locked.effects & crate::viewing_api::address_flow::LIFECYCLE_EFFECT_CAMERA_CLOSE,
+        0
+    );
+    let refused =
+        unsafe { crate::vault_flow_fragment(ticket, fragments[0].as_ptr(), fragments[0].len()) };
+    assert_eq!(refused.status, VaultNativeStatus::InvalidHandle);
+    assert_eq!(
+        refused.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_IGNORED
+    );
+    assert!(snapshot(ticket).phase >= UNIFIED_PHASE_CLOSING);
+}
+
+#[test]
 fn camera_fence_cleanup_fault_closes_with_one_terminal_failure() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
     let fragments = abi_unified_fragments(80);
     let (ticket, _) = start(false);
     assert_eq!(
-        fragment(ticket, &fragments[0]).effects,
-        LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE
+        fragment(ticket, &fragments[0]).reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
     );
     let quiet = event(
         ticket,
@@ -1164,7 +1301,7 @@ fn round_adoption_after_retirement_is_pending_without_storage_fault() {
     let adopted = crate::vault_unified_scan_adopt_round(ticket);
     assert_eq!(adopted.status, VaultNativeStatus::Pending);
     assert_eq!(crate::vault_work_faults(), 0);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -1209,7 +1346,7 @@ fn unknown_protocol_and_uppercase_retired_headers_close_with_their_refusal() {
             snapshot(ticket).refusal,
             VaultNativeStatus::RetiredRequest as u32
         );
-        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
     }
     let (ticket, _) = start(false);
     let unknown = fragment(ticket, "ur:vv-future/a");
@@ -1231,7 +1368,7 @@ fn unknown_protocol_and_uppercase_retired_headers_close_with_their_refusal() {
     );
     // SAFETY: The pointer came from this library and is released once here.
     unsafe { crate::vault_mobile_free(notice) };
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -1264,7 +1401,7 @@ fn consumed_ready_state_ignores_later_mailbox_failure() {
     let after = snapshot(ticket);
     assert_eq!(after.flags & FLOW_FLAG_MAILBOX_FAULT, 0);
     assert_eq!(after.revision, ready.revision);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]
@@ -1296,7 +1433,7 @@ fn cancelled_during_adoption_accepts_hidden_and_allows_fresh_scan() {
         crate::vault_round_cancel_intake(adopted.scan),
         VaultNativeStatus::Ok
     );
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
     let (next, started) = start(false);
     assert_eq!(started.status, VaultNativeStatus::Ok);
     finish_close(next, true, false);
@@ -1326,5 +1463,5 @@ fn background_retirement_closes_an_open_scan_and_drops_the_neutral_owner() {
         .unwrap();
     assert!(matches!(session.state, SessionState::Idle));
     drop(session);
-    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }

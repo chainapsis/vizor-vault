@@ -266,14 +266,13 @@ open class MainActivity : FlutterActivity() {
     private val qrPresentation by lazy {
         QrPresentationController(AndroidWindowQrPresentationEffects(window, idlePreferences))
     }
-    internal val cameraAdmissions = CameraAdmissionRegistry()
     internal val rustAdmission = AndroidRustAdmission()
     internal var privateWorkFactory: (Int) -> PrivateWork = ::RustPrivateWork
     private val privateWorkEffects = PrivateWorkEffects { privateWorkFactory(it) }
     internal val nativeVault: AndroidVaultCoordinator by lazy { createNativeVault(
         rustAdmission,
         { nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.BUSY) },
-        { cameraAdmissions.invalidate()?.invoke() },
+        { RustCameraAdapter.effect(LifecycleEffect.CAMERA_CLOSE) },
     ) }
     internal val scanSession: AndroidScanSession = AndroidScanSession(this, object : AndroidScanSession.Host {
         override val nativeScope: NativeScope? get() = this@MainActivity.nativeScope
@@ -410,7 +409,7 @@ open class MainActivity : FlutterActivity() {
         return bit(AdmissionFact.FOREGROUND, isForeground) or bit(AdmissionFact.CLEANUP_FAULT, custodyFault) or
             bit(AdmissionFact.ROOT, gate.currentOwner != null || gate.removalPending) or
             bit(AdmissionFact.OPERATION, nativeOperationActive || gate.removalPending || gate.hasForeignOwner(nativeScope?.owner)) or
-            bit(AdmissionFact.CAMERA_OWNER, cameraAdmissions.hasOwner) or bit(AdmissionFact.PRESENTATION, previewPending)
+            bit(AdmissionFact.PRESENTATION, previewPending)
     }
     /** Rust decides; null admits. [observed] adds facts this exact caller vouches for. */
     internal open fun admissionRefusal(purpose: Admit, observed: Int = 0): VaultFailureCode? =
@@ -891,11 +890,11 @@ open class MainActivity : FlutterActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         nativeWindowFocused = hasFocus
         if (!hasFocus) {
-            scanSession.currentCapture?.pauseTorch()
+            (RustCameraAdapter.activeHost as? QrCameraView)?.pauseTorchForFocus()
             protectTransientOsCover()
         } else if (setupFlow?.displaySuspended == true) protectTransientOsCover()
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) scanSession.currentCapture?.republishTorch()
+        if (hasFocus) (RustCameraAdapter.activeHost as? QrCameraView)?.republishTorchForFocus()
         if (hasFocus) restoreInputKeepAwakeIfSafe()
     }
 
@@ -1213,16 +1212,47 @@ open class MainActivity : FlutterActivity() {
         write = walletSession::writeSlotPresentation,
     )
 
-    internal fun createCaptureRecord(admission: CameraAdmission, resources: ScanCaptureResources) =
-        scanSession.createCaptureRecord(admission, resources)
-    internal fun acquireCaptureUse(record: ScanCaptureRecord) = scanSession.acquireCaptureUse(record)
-    internal fun cameraPreviewPresentation(record: ScanCaptureRecord, physical: CameraAdmission, viewId: Int) =
-        scanSession.cameraPreviewPresentation(record, physical, viewId)
-    internal fun cancelCaptureConsumer(record: ScanCaptureRecord, admission: CameraAdmission, reason: VaultFailureCode) =
-        scanSession.cancelCaptureConsumer(record, admission, reason)
-    internal fun captureCleanupFailed(record: ScanCaptureRecord) = scanSession.captureCleanupFailed(record)
-    internal fun canDeliverCameraPreflight() = scanSession.canDeliverCameraPreflight()
-    internal fun cameraAllowed(handle: String) = scanSession.cameraAllowed(handle)
+    internal fun foregroundNow(): Boolean = isForeground
+    internal fun canDeliverCameraPreflight(): Boolean = scanSession.canDeliverCameraPreflight()
+
+    internal fun reserveCamera(viewId: Int, handle: String): RustCameraLease? {
+        val ticket = cameraTicketForHandle(handle) ?: return null
+        val facts = admissionFacts() or if (AndroidAutoLock.deviceSafe(this)) AdmissionFact.DEVICE_SAFE else 0
+        return RustCameraAdapter.reserve(ticket, viewId, handle, facts)
+    }
+
+    internal fun cameraTicketForHandle(handle: String): Long? {
+        addressScans.ticketForHandle(handle)?.let { return it }
+        unifiedScans.ticketForHandle(handle)?.let { return it }
+        if (sharedSpends.ownsCamera(handle)) {
+            return nativeScope?.takeIf { it.owner.isCurrent }?.owner?.privateWork?.ticket
+        }
+        return null
+    }
+
+    internal fun ownsCameraLease(lease: RustCameraLease): Boolean =
+        RustCameraAdapter.activeLease?.cameraId == lease.cameraId &&
+            nativeScope?.takeIf { it.owner.isCurrent }?.owner?.privateWork?.ticket == lease.ownerTicket
+
+    internal fun acquireCameraStorageUse(): AndroidVaultStorageGate.Use? =
+        runCatching { nativeScope?.takeIf { it.owner.isCurrent }?.owner?.acquireUse() }.getOrNull()
+
+    internal fun createCameraCapture(lease: RustCameraLease, resources: ScanCaptureResources): ScanCaptureRecord? {
+        val admission = CameraAdmission(
+            lease.cameraId, lease.viewId, lease.handle, lease.consumerEpoch,
+            when (lease.purpose) {
+                CameraPurpose.RECEIVE_ADDRESS -> CameraPurpose.RECEIVE_ADDRESS
+                CameraPurpose.UNIFIED -> CameraPurpose.UNIFIED
+                CameraPurpose.REQUEST_REVIEW -> CameraPurpose.REQUEST_REVIEW
+            },
+        )
+        return scanSession.createCaptureRecord(admission, resources)
+    }
+
+    internal fun cameraFlowFailure(lease: RustCameraLease, reason: VaultFailureCode) =
+        scanSession.cameraFlowFailure(lease, reason)
+    internal fun onCameraFenced(lease: RustCameraLease) = scanSession.onCameraFenced(lease)
+    internal fun onCameraCaptureClosed(lease: RustCameraLease) = scanSession.onCameraCaptureClosed(lease)
 
     /** Rust found nothing that owns the session. The root still proves it. */
     internal fun resetIdleSession() {

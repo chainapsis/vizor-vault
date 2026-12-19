@@ -129,7 +129,6 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_END_OWNERS 4u
 #define VAULT_LIFECYCLE_EFFECT_STOP 8u
-#define VAULT_LIFECYCLE_EFFECT_RELEASE_CAMERA 16u
 #define VAULT_LIFECYCLE_EFFECT_IDLE_RESET 32u
 #define VAULT_LIFECYCLE_EFFECT_PUBLISH 64u
 #define VAULT_LIFECYCLE_EFFECT_HOLD 128u
@@ -141,19 +140,15 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_EXPIRE_APPROVAL 8192u
 #define VAULT_LIFECYCLE_EFFECT_CANCEL_APPROVAL 16384u
 #define VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED 32768u
-#define VAULT_LIFECYCLE_EFFECT_CAMERA_REGISTER 65536u
 #define VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE 131072u
 #define VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY 262144u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_COVER 524288u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE 1048576u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED 2097152u
 #define VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED 4194304u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE 8388608u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE 16777216u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER 33554432u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE 67108864u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED 134217728u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER 268435456u
 #define VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED 536870912u
 #define VAULT_FLOW_SCANNING 1u
 #define VAULT_FLOW_STOPPING 2u
@@ -267,6 +262,10 @@ enum {
 #define VAULT_CAMERA_FAULT_NONE 0u
 #define VAULT_CAMERA_FAULT_HANDOFF 1u
 #define VAULT_CAMERA_FAULT_CLEANUP 2u
+#define VAULT_CAMERA_FRAME_IGNORED 1u
+#define VAULT_CAMERA_FRAME_PAUSED 2u
+#define VAULT_CAMERA_FRAME_PROGRESS 3u
+#define VAULT_CAMERA_FRAME_TERMINAL 4u
 #define VAULT_PRIVACY_BIND 1u
 #define VAULT_PRIVACY_PROTECT 2u
 #define VAULT_PRIVACY_OBSERVE 3u
@@ -311,7 +310,6 @@ enum {
 #define VAULT_FACT_CLEANUP_FAULT 2u
 #define VAULT_FACT_ROOT 4u
 #define VAULT_FACT_OPERATION 8u
-#define VAULT_FACT_CAMERA_OWNER 16u
 #define VAULT_FACT_PRESENTATION 32u
 #define VAULT_FACT_ROOT_REGISTERED 64u
 #define VAULT_FACT_EXCLUSIVE 128u
@@ -319,10 +317,8 @@ enum {
 #define VAULT_FACT_UNCOVERED 512u
 #define VAULT_FACT_DEVICE_SAFE 1024u
 #define VAULT_FACT_STALE 2048u
-#define VAULT_FACT_CAMERA_RETAINED 8192u
 #define VAULT_FACT_ADDRESS_ONLY 16384u
 #define VAULT_FACT_DELIBERATE 32768u
-#define VAULT_FACT_CAPTURE_CLOSED 65536u
 #define VAULT_ADMISSION_OK 0u
 #define VAULT_ADMISSION_STORAGE 1u
 #define VAULT_ADMISSION_INACTIVE 2u
@@ -643,6 +639,7 @@ typedef struct VaultRoundScanResult {
   uint32_t unique_fragments;
   uint32_t expected_fragments;
   uint32_t frame_state; /* 0 ordinary begin, 1 incomplete, 2 duplicate, 3 request ready, 4 final replay-or-replacement begin */
+  uint32_t frame_reply; /* VAULT_CAMERA_FRAME_* for a frame call, 0 for begin/adopt */
 } VaultRoundScanResult;
 
 typedef struct VaultRoundScanStatusResult {
@@ -748,7 +745,6 @@ VaultRoundScanResult vault_custody_round_scan_begin(void);
 VaultRoundScanResult vault_round_scan_frame(VaultNativeToken scan,
     const uint8_t *fragment, size_t len);
 VaultRoundScanStatusResult vault_round_scan_status(VaultNativeToken scan);
-VaultRoundHiddenResult vault_round_camera_stopped(VaultNativeToken scan);
 VaultRoundHiddenAcknowledgeResult vault_round_acknowledge_hidden(VaultNativeToken hidden);
 uint32_t vault_round_cancel_intake(VaultNativeToken scan);
 VaultRoundReviewResult vault_custody_round_review(VaultNativeToken review);

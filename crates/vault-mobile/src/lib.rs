@@ -67,12 +67,12 @@ pub use round_abi::{
     VaultRoundResponseHandle, VaultRoundResponseResult, VaultRoundReviewResult,
     VaultRoundScanResult, VaultRoundScanStatusResult, vault_custody_round_finish,
     vault_custody_round_review, vault_custody_round_scan_begin, vault_round_abort_prepared,
-    vault_round_acknowledge_hidden, vault_round_approve, vault_round_camera_stopped,
-    vault_round_cancel_intake, vault_round_commit_prepared, vault_round_conceal_request,
-    vault_round_mark_delivery_lost, vault_round_phase, vault_round_prepare_hidden,
-    vault_round_prepared_review, vault_round_prepared_state, vault_round_redisplay,
-    vault_round_response_frame, vault_round_rollback, vault_round_scan_frame,
-    vault_round_scan_status, vault_round_terminal_cancel, vault_unified_scan_adopt_round,
+    vault_round_acknowledge_hidden, vault_round_approve, vault_round_cancel_intake,
+    vault_round_commit_prepared, vault_round_conceal_request, vault_round_mark_delivery_lost,
+    vault_round_phase, vault_round_prepare_hidden, vault_round_prepared_review,
+    vault_round_prepared_state, vault_round_redisplay, vault_round_response_frame,
+    vault_round_rollback, vault_round_scan_frame, vault_round_scan_status,
+    vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
 pub use storage::{vault_policy_setting, vault_storage_install};
 pub use unified_scan_api::vault_unified_scan_adopt_address;
@@ -86,10 +86,10 @@ pub use vault_api::{
 pub use viewing_api::admission::{
     VAULT_ADMISSION_BUSY, VAULT_ADMISSION_INACTIVE, VAULT_ADMISSION_OK, VAULT_ADMISSION_STORAGE,
     VAULT_ADMIT_CAMERA, VAULT_ADMIT_CLOSE, VAULT_ADMIT_OWNED, VAULT_ADMIT_READ, VAULT_ADMIT_RESUME,
-    VAULT_ADMIT_START, VAULT_FACT_ADDRESS_ONLY, VAULT_FACT_CAMERA_OWNER, VAULT_FACT_CAPTURE_CLOSED,
-    VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_DELIBERATE, VAULT_FACT_DEVICE_SAFE, VAULT_FACT_FOREGROUND,
-    VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION, VAULT_FACT_ROOT, VAULT_RETAIN_CLOSING,
-    VAULT_RETAIN_ROOT_LOST, vault_admission, vault_qr_display, vault_work_retained,
+    VAULT_ADMIT_START, VAULT_FACT_ADDRESS_ONLY, VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_DELIBERATE,
+    VAULT_FACT_DEVICE_SAFE, VAULT_FACT_FOREGROUND, VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION,
+    VAULT_FACT_ROOT, VAULT_RETAIN_CLOSING, VAULT_RETAIN_ROOT_LOST, vault_admission,
+    vault_qr_display, vault_work_retained,
 };
 pub use viewing_api::private_work::{
     VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_CREDENTIAL, VAULT_WORK_PHASE_PRIVATE,
@@ -327,6 +327,19 @@ fn lock_process_owner_for_test() -> ProcessOwnerTestGuard {
     });
     reset_process_owner_for_test();
     ProcessOwnerTestGuard { _serial: serial }
+}
+
+#[cfg(test)]
+pub(crate) fn round_camera_stopped_test(
+    token: VaultNativeToken,
+) -> crate::round_abi::VaultRoundHiddenResult {
+    match crate::round_api::camera_stopped(&crate::round_api::RoundScanHandle::from_token(token)) {
+        Ok(value) => crate::round_abi::VaultRoundHiddenResult {
+            status: crate::VaultNativeStatus::Ok,
+            hidden: value.hidden.into_token(),
+        },
+        Err(status) => crate::round_abi::VaultRoundHiddenResult::error(status),
+    }
 }
 
 #[cfg(test)]

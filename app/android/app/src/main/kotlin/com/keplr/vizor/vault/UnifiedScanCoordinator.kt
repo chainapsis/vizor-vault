@@ -5,7 +5,7 @@ import java.util.Locale
 import org.json.JSONObject
 
 internal interface UnifiedScanTarget {
-    fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>>
+    fun address(id: String): Result<Map<String, Any?>>
     fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>>
     fun cameraStopped(id: String, handle: String): Boolean
     fun current(id: String, selection: String, handle: String): Boolean
@@ -20,9 +20,6 @@ internal class AndroidUnifiedScanCoordinator(
     private val ticket: () -> Long?,
     private val target: UnifiedScanTarget,
     private val foreground: () -> Boolean,
-    private val registerCamera: (String) -> Boolean,
-    private val stopCamera: (String, (Result<UnifiedCaptureStop>) -> Unit) -> Unit,
-    private val retireCamera: (UnifiedCaptureStop) -> Boolean,
     private val selected: (String, String) -> Unit,
     private val selectedStateChanged: (Map<String, Any?>) -> Unit,
     private val event: (Map<String, Any?>) -> Unit,
@@ -70,6 +67,8 @@ internal class AndroidUnifiedScanCoordinator(
     val hasOwner get() = operation != null
     fun owns(id: String) = operation?.key?.id == id
     fun ownsCamera(handle: String) = operation?.key?.handle == handle
+    fun ticketForHandle(handle: String): Long? =
+        operation?.takeIf { it.key.handle == handle || it.selectedHandle == handle }?.ticket
     fun passiveSelection(id: String) = operation?.let { it.key.id == id && it.selection != null } == true
     private fun phaseOf(state: Int) = state and 0xff
     private fun kindOf(state: Int) = (state ushr 8) and 0xff
@@ -101,10 +100,7 @@ internal class AndroidUnifiedScanCoordinator(
             val started = send(current, LifecycleEvent.UNIFIED_SCAN_START,
                 extra = if (purpose == UnifiedScanPurpose.ADDRESS) AdmissionFact.ADDRESS_ONLY else 0)
             if (started.status != 0) { operation = null; fail(statusFailure(started.status).code) }
-            if (current.cameraRegistrationFailed) {
-                current.unpublished = true; send(current, LifecycleEvent.UNIFIED_WORK_FAILED)
-                fail(VaultFailureCode.BUSY)
-            }
+            if (!beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
             live(current)
             current.key.base() + mapOf("phase" to "scanning")
         } catch (failure: Exception) {
@@ -120,12 +116,11 @@ internal class AndroidUnifiedScanCoordinator(
         val current = operation?.takeIf { it.key.handle == admission.handle } ?: return false
         try {
             if (!foreground() || fault) return false
-            val capture = captureForSource(current.key.id, current.key.handle, current.key.generation) ?: return false
-            if (capture.source.admission != admission) return false
-            current.capture = capture
+            val capture = captureForSource(current.key.id, current.key.handle, current.key.generation)
+            if (capture != null && capture.source.admission != admission) return false
+            if (capture != null) current.capture = capture
             val result = native.fragment(current.ticket, bytes)
-            return result.status == 0 && result.effects and (LifecycleEffect.UNIFIED_CAMERA_FENCE or
-                LifecycleEffect.UNIFIED_CAMERA_CLOSE or LifecycleEffect.UNIFIED_RETIRE) != 0
+            return result.status == 0 && result.reply == CameraFrame.TERMINAL
         } catch (_: Exception) { return false } finally { bytes.fill(0) }
     }
 
@@ -151,9 +146,8 @@ internal class AndroidUnifiedScanCoordinator(
                     reportWorkFailed(active, failure.code == VaultFailureCode.STORAGE)
                     fail(failure.code)
                 }
-                val stopped = UnifiedCaptureStop(active.key.handle, capture.source.admission).transfer(capture.source.admission)
-                val session = try { target.address(active.key.id, stopped).getOrThrow() }
-                finally { active.selectedHandle = stopped.selectedHandle }
+                val session = target.address(active.key.id).getOrThrow()
+                active.selectedHandle = capture.selectedBinding?.handle ?: session["handle"] as? String
                 val handle = prepareAdopt(active, selection, capture, session)
                 finishAdopt(active, selection, capture, session, handle, false, Result.success(Unit))
             } else {
@@ -200,11 +194,10 @@ internal class AndroidUnifiedScanCoordinator(
         session: Map<String, Any?>, handle: String, ready: Boolean, outcome: Result<Unit>) {
         try {
             outcome.getOrThrow(); need(operation === current, VaultFailureCode.CANCELLED)
-            need(!ready || capture.closedAndDrained && target.cameraStopped(current.key.id, handle), VaultFailureCode.STORAGE)
+            need(!ready || target.cameraStopped(current.key.id, handle), VaultFailureCode.STORAGE)
             selectedInfo = Selected(current.ticket, current.key.id, handle)
             current.adoptRunning = false
-            val result = send(current, LifecycleEvent.UNIFIED_SELECTED,
-                extra = if (ready && capture.closedAndDrained) AdmissionFact.CAPTURE_CLOSED else 0)
+            val result = send(current, LifecycleEvent.UNIFIED_SELECTED)
             need(result.status == 0 && result.effects and LifecycleEffect.UNIFIED_RETIRE == 0, VaultFailureCode.CANCELLED)
             selected(current.key.id, selection)
             val flags = flagsOf(native.state(current.ticket)); val progress = native.progress(current.ticket)
@@ -369,37 +362,10 @@ internal class AndroidUnifiedScanCoordinator(
     fun effect(effect: Int) {
         scheduler.requireMain()
         when (effect) {
-            LifecycleEffect.UNIFIED_CAMERA_REGISTER -> cameraRegisterEffect()
-            LifecycleEffect.UNIFIED_CAMERA_FENCE -> cameraFenceEffect()
-            LifecycleEffect.UNIFIED_CAMERA_CLOSE -> cameraCloseEffect()
             LifecycleEffect.UNIFIED_COVER -> protect()
             LifecycleEffect.UNIFIED_RETIRE -> if (operation != null) retireEffect()
             LifecycleEffect.UNIFIED_CHANGED -> changedEffect()
         }
-    }
-
-    private fun cameraRegisterEffect() {
-        val current = operation ?: return
-        if (!registerCamera(current.key.handle) || !beginKeepAwake(current.key.id)) current.cameraRegistrationFailed = true
-    }
-
-    private fun cameraFenceEffect() {
-        val current = operation ?: return
-        val capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)
-            ?: run { send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = true); return }
-        current.capture = capture
-        try {
-            capture.fence { scheduler.main {
-                if (operation === current) send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = capture.failure != null)
-            } }
-        } catch (_: Exception) { send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = true) }
-    }
-
-    private fun cameraCloseEffect() {
-        val current = operation ?: return
-        stop(current) { result -> scheduler.main {
-            if (operation === current) send(current, LifecycleEvent.UNIFIED_CAMERA_CLOSED, fault = result.isFailure)
-        } }
     }
 
     private fun stop(current: Operation, onStopped: (Result<UnifiedCaptureStop>) -> Unit) {
@@ -417,7 +383,14 @@ internal class AndroidUnifiedScanCoordinator(
         val capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)?.also { current.capture = it }
         try {
             if (capture != null) capture.close { closed -> callback(closed.map { UnifiedCaptureStop(current.key.handle, capture.source.admission) }) }
-            else stopCamera(current.key.handle, callback)
+            else {
+                val lease = RustCameraAdapter.activeLease
+                if (lease == null) callback(Result.success(UnifiedCaptureStop(current.key.handle, null, CameraStopEvidence.NEVER_STARTED)))
+                else RustCameraAdapter.closeWithoutSnapshot { ok ->
+                    if (ok) callback(Result.success(UnifiedCaptureStop(current.key.handle, capture?.source?.admission)))
+                    else callback(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+                }
+            }
         } catch (_: Exception) { callback(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
     }
 
@@ -473,8 +446,6 @@ internal class AndroidUnifiedScanCoordinator(
             if (!capture.acknowledgeCancelledHidden(capture.source) || !releaseCapture(capture)) {
                 completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return
             }
-        } else if (current.stopped?.getOrNull()?.let(retireCamera) != true) {
-            completeRootClosure(current, Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return
         }
         try {
             current.selection?.let { target.hidden(current.key.id, it) { completeRootClosure(current, it) } }
@@ -549,6 +520,34 @@ internal class AndroidUnifiedScanCoordinator(
         if (deliberate) facts = facts or AdmissionFact.DELIBERATE
         if (fault ?: this.fault) facts = facts or AdmissionFact.CLEANUP_FAULT
         return native.event(event, current.ticket, facts)
+    }
+
+    fun cameraFenced(handle: String) {
+        scheduler.requireMain()
+        val current = operation?.takeIf { it.key.handle == handle } ?: return
+        val capture = current.capture ?: captureForSource(current.key.id, current.key.handle, current.key.generation)
+        if (capture == null) {
+            send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = true)
+            return
+        }
+        current.capture = capture
+        try {
+            capture.fence { scheduler.main {
+                if (operation === current) {
+                    send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = fault || capture.failure != null)
+                }
+            } }
+        } catch (_: Exception) {
+            send(current, LifecycleEvent.UNIFIED_CAMERA_QUIET, fault = true)
+        }
+    }
+
+    fun cameraClosed(handle: String) {
+        scheduler.requireMain()
+        val current = operation?.takeIf { it.key.handle == handle } ?: return
+        if (phase(current) == UnifiedPhase.STOPPING) {
+            send(current, LifecycleEvent.UNIFIED_CAMERA_CLOSED, fault = fault)
+        }
     }
 
     private fun matching(command: UnifiedScanCommand) = operation?.takeIf {

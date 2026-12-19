@@ -8,13 +8,10 @@ import android.os.Looper
 import android.util.Size
 import android.view.View
 import android.widget.FrameLayout
-import java.lang.ref.WeakReference
-import java.util.concurrent.Executor
-import java.util.concurrent.ThreadFactory
-import com.google.common.util.concurrent.ListenableFuture
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Camera
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -31,6 +28,8 @@ import io.flutter.plugin.platform.PlatformViewFactory
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class QrCameraViewFactory(
@@ -39,63 +38,72 @@ internal class QrCameraViewFactory(
 ) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
         val handle = (args as? Map<*, *>)?.get("handle") as? String
-        val admission = handle?.let { activity.reserveCamera(viewId, it) }
-        val view = QrCameraView(activity, messenger, viewId, handle, admission)
-        if (admission == null || !activity.attachCamera(admission, view::closeForLifecycle,
-                if (admission.purpose == CameraPurpose.UNIFIED) view::stopForUnifiedTransfer else null)) {
-            view.rejectStale()
-        }
+        val lease = handle?.let { activity.reserveCamera(viewId, it) }
+        val view = QrCameraView(activity, messenger, viewId, handle, lease)
+        if (lease == null || !RustCameraAdapter.attach(view, lease.cameraId)) view.rejectStale()
         return view
     }
 }
 
+/**
+ * One OS camera view. Rust owns the slot, actions and close ordering; this view
+ * only runs CameraX/AVFoundation-style effects and reports physical facts with
+ * its exact Rust camera id.
+ */
 internal class QrCameraView(
     private val activity: MainActivity,
     messenger: BinaryMessenger,
     private val viewId: Int,
     private val handle: String?,
-    private val admission: CameraAdmission?,
-) : PlatformView, CaptureFrameActor, CaptureWorkerWaiter, ScanCaptureResources {
-    private val previewView =
-        PreviewView(activity).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+    private val lease: RustCameraLease?,
+) : PlatformView, RustCameraHost, ScanCaptureResources {
+    private val record: ScanCaptureRecord? = lease?.let { activity.createCameraCapture(it, this) }
+    private val admission: CameraAdmission? get() = record?.source?.admission
+    private fun frameAdmission(current: RustCameraLease): CameraAdmission? {
+        val source = record?.source?.admission ?: return null
+        if (current.purpose == CameraPurpose.REQUEST_REVIEW && source.purpose == CameraPurpose.UNIFIED) {
+            val binding = record?.selectedBinding ?: return null
+            return source.copy(handle = binding.handle, purpose = CameraPurpose.REQUEST_REVIEW)
         }
+        return source
+    }
+    private var physicalCloseDone = false
+    private val physicalCloseWaiters = mutableListOf<(Boolean) -> Unit>()
+    private val previewView = PreviewView(activity).apply {
+        scaleType = PreviewView.ScaleType.FILL_CENTER
+        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+    }
     private val channel = MethodChannel(messenger, "$VIEW_CHANNEL_PREFIX/$viewId")
     private val mainHandler = Handler(Looper.getMainLooper())
     private val host = FrameLayout(activity).apply {
         setBackgroundColor(android.graphics.Color.rgb(0x23, 0x28, 0x28))
         addView(previewView, FrameLayout.LayoutParams(-1, -1))
     }
-    private val captureRecord = admission?.let { activity.createCaptureRecord(it, this) }
-    private var previewObserver: Observer<PreviewView.StreamState>? = null
-    private var firstVideoFrameObserved = false
-    private var firstVideoFrameSent = false
-    @Volatile private var presentationConsumerEpoch = captureRecord?.consumerEpoch ?: 1L
-    @Volatile private var disposed = false
-    private var captureUse: AndroidVaultStorageGate.Use? = null
-    private var startupDebt: ScanCaptureRecord.Debt? = null
-    private var endpoint: CaptureCallbackEndpoint? = null
-    private var workerLease: CallbackDispatchManager.Lease? = null
-    private val frameDebt = ThreadLocal<ScanCaptureRecord.Debt>()
-    private var providerPending = false
-    private var finalStopObserver: AutoCloseable? = null
-    // Only the admitted serial image worker initializes or uses the decoder.
+    private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    private val analyzer = ImageAnalysis.Analyzer { image -> analyze(image) }
     private val decoder by lazy(LazyThreadSafetyMode.NONE) { QrFrameDecoder() }
     private val analyzing = AtomicBoolean(false)
+    private var previewObserver: Observer<PreviewView.StreamState>? = null
+    @Volatile private var previewStreaming = false
+    @Volatile private var paused = false
+    @Volatile private var fenced = false
+    @Volatile private var disposed = false
+    @Volatile private var closed = false
+    private var firstVideoFrameSent = false
+    private var firstFrameActionSeen = false
+    private var streamingReported = false
+    private var providerPending = false
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
-    private val torch = QrCameraTorch(activity, channel, viewId, { camera }, ::canUseTorch, { disposed })
-    private var addressOpenObserver: AutoCloseable? = null
-    private var addressCameraOpened = false
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
     @Volatile private var lastFragment: String? = null
-    private var startRequested = false
+    private var startSeen = false
     private var startupError: String? = null
-    private var closed = false
-    private var unifiedBindingAttempted = false
-
+    private var pendingAddressReply: String? = null
+    private var storageUse: AndroidVaultStorageGate.Use? = null
+    private var cameraClosedFact = false
+    private val torch = QrCameraTorch(activity, channel, viewId, { camera }, ::canUseTorch, { disposed })
 
     init {
         channel.setMethodCallHandler { call, result ->
@@ -104,12 +112,10 @@ internal class QrCameraView(
                     if (call.arguments != null) {
                         result.error("invalid_argument", "start takes no arguments.", null)
                     } else {
-                        val shouldStart = !startRequested
-                        startRequested = true
+                        val begin = !startSeen
+                        startSeen = true
                         result.success(null)
-                        if (shouldStart) {
-                            startupError?.let(::emitStandaloneError) ?: start()
-                        }
+                        if (begin) startupError?.let(::emitStandaloneError) ?: start()
                     }
                 }
                 "setTorch" -> torch.setTorch(call.arguments, result)
@@ -118,7 +124,8 @@ internal class QrCameraView(
                         result.error("invalid_argument", "stop takes no arguments.", null)
                     } else {
                         result.success(null)
-                        stopLocal()
+                        val current = lease ?: return@setMethodCallHandler
+                        RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_DISPOSED, current.cameraId, 0)
                     }
                 }
                 else -> result.notImplemented()
@@ -128,477 +135,475 @@ internal class QrCameraView(
 
     override fun getView(): View = host
 
+    fun rejectStale() {
+        startupError = "camera_stale"
+        if (startSeen) mainHandler.post { emitStandaloneError("camera_stale") }
+    }
+
     private fun start() {
-        if (closed || admission == null || handle == null) return
-        val record = captureRecord ?: run { rejectStale(); return }
-        if (callbackManager.hasAdmissionFault) { record.failCleanup(); return }
-        startupDebt = record.admit(ScanCaptureDebt.STARTUP, record.consumerEpoch) ?: return
-        captureUse = activity.acquireCaptureUse(record) ?: run { startupDebt?.close(); startupDebt = null; record.failCleanup(); return }
-        startWithWorker()
-    }
-
-    override fun onWorkerAvailable() { startWithWorker() }
-
-    private fun startWithWorker() {
-        val admission = admission ?: return
-        val record = captureRecord ?: return
-        if (closed || startupDebt?.canRun != true) { startupDebt?.close(); startupDebt = null; return }
-        if (callbackManager.hasAdmissionFault) { record.failCleanup(); return }
-        val lease = callbackManager.acquire(this) ?: return
-        workerLease = lease
-        endpoint = CaptureCallbackEndpoint(record.source.admission.token, record.consumerEpoch, record, this, lease)
+        val current = lease ?: run { rejectStale(); return }
+        if (disposed) return
         if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            fatal("camera_permission")
-            return
+            PackageManager.PERMISSION_GRANTED) {
+            fatal("camera_permission"); return
         }
-        if (!activity.ownsCamera(admission)) { fatal("camera_stale"); return }
+        storageUse = storageUse ?: activity.acquireCameraStorageUse() ?: run {
+            fatal("camera_unavailable"); return
+        }
+        val facts = activity.admissionFacts() or
+            if (AndroidAutoLock.deviceSafe(activity)) AdmissionFact.DEVICE_SAFE else 0
+        val result = RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_START, current.cameraId, facts)
+        if (result.status != VaultStatusCode.OK) {
+            emitStandaloneError("camera_inactive")
+        }
+    }
+
+    override fun executeCameraAction(action: Int, snapshot: CameraSnapshot) {
+        when (action) {
+            CameraAction.RUN -> bindCamera()
+            CameraAction.PAUSE -> pauseCapture()
+            CameraAction.RESUME -> resumeCapture()
+            CameraAction.FENCE -> fenceCapture()
+            CameraAction.REBIND -> rebindCapture(snapshot)
+            CameraAction.FIRST_FRAME -> firstFrame(snapshot)
+            CameraAction.TORCH -> torchAction()
+            CameraAction.RELEASE_HOST -> releaseHostFor(snapshot)
+        }
+    }
+
+    private fun currentLease(): RustCameraLease? = lease?.takeIf { !disposed && !closed }
+
+    private fun bindCamera() {
+        val current = lease ?: return
+        if (disposed || camera != null || providerPending) return
+        if (!activity.ownsCameraLease(current)) return
         val providerFuture = try { ProcessCameraProvider.getInstance(activity) }
-        catch (_: Throwable) { startupDebt?.close(); startupDebt = null; fatal("camera_unavailable"); return }
+        catch (_: Throwable) { fatal("camera_unavailable"); return }
         providerPending = true
-        registerCaptureProviderListener(providerFuture, CaptureProviderDelivery(this, record, startupDebt!!, providerFuture),
-            ContextCompat.getMainExecutor(activity), record)
+        try {
+            providerFuture.addListener({
+                providerPending = false
+                try {
+                    if (disposed || closed) return@addListener
+                    val provider = providerFuture.get()
+                    if (!activity.ownsCameraLease(current)) return@addListener
+                    observePreviewFrames()
+                    val localPreview = Preview.Builder().build().also {
+                        it.setSurfaceProvider(previewView.surfaceProvider)
+                    }
+                    val localAnalysis = ImageAnalysis.Builder().setResolutionSelector(
+                        ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(Size(1280, 720),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).build())
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build().also {
+                            it.setAnalyzer(worker, analyzer)
+                        }
+                    cameraProvider = provider; preview = localPreview; analysis = localAnalysis
+                    camera = provider.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA,
+                        localPreview, localAnalysis)
+                    torch.observeTorch()
+                    RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_OPENED, current.cameraId, 0)
+                } catch (_: Throwable) {
+                    fatal("camera_unavailable")
+                }
+            }, ContextCompat.getMainExecutor(activity))
+        } catch (_: Throwable) {
+            providerPending = false
+            fatal("camera_unavailable")
+        }
     }
 
-    internal fun providerAvailable(providerFuture: ListenableFuture<ProcessCameraProvider>) {
-        val record = captureRecord ?: return
-        val admission = admission ?: return
-        try {
-            if (closed || startupDebt?.canRun != true || !activity.isCameraActive(admission)) return
-            val provider = providerFuture.get()
-            observePreviewFrames()
-            val localPreview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
-            val localAnalysis = ImageAnalysis.Builder().setResolutionSelector(
-                ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(Size(1280, 720),
-                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
-                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).build())
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build().also {
-                    val receiver = endpoint ?: throw VaultFailure(VaultFailureCode.STORAGE)
-                    it.setAnalyzer(receiver, receiver)
-                }
-            cameraProvider = provider; preview = localPreview; analysis = localAnalysis
-            unifiedBindingAttempted = true
-            camera = provider.bindToLifecycle(activity, CameraSelector.DEFAULT_BACK_CAMERA, localPreview, localAnalysis)
-            observeTorch()
-            if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS) {
-                val state = camera!!.cameraInfo.cameraState
-                val observer = CaptureOpenedObserver(this)
-                addressOpenObserver = AutoCloseable { state.removeObserver(observer) }
-                state.observeForever(observer)
-            }
-        } catch (_: Throwable) { fatal("camera_unavailable") }
-        finally {
-            providerPending = false; startupDebt = null
-            if (closed && camera == null) {
-                if (!unifiedBindingAttempted) record.observeCameraClosed(record.source) else record.failCleanup()
+    private fun pauseCapture() {
+        val current = lease ?: return
+        if (paused || closed || disposed) return
+        paused = true
+        torch.pauseTorch()
+        lastFragment = null
+        analyzing.set(false)
+        RustCameraAdapter.reportEvent(
+            LifecycleEvent.CAMERA_EFFECTS_DONE, current.cameraId, 0,
+            (RustCameraAdapter.currentSnapshot().revision.toLong() shl 32) or current.cameraId,
+        )
+    }
+
+    private fun resumeCapture() {
+        val current = lease ?: return
+        if (!paused || closed || disposed) return
+        paused = false
+        lastFragment = null
+        analyzing.set(false)
+        torch.republishTorch {
+            previewView.previewStreamState.value?.let(::previewStreamChanged)
+        }
+        RustCameraAdapter.reportEvent(
+            LifecycleEvent.CAMERA_EFFECTS_DONE, current.cameraId, 0,
+            (RustCameraAdapter.currentSnapshot().revision.toLong() shl 32) or current.cameraId,
+        )
+    }
+
+    private fun fenceCapture() {
+        val current = lease ?: return
+        if (fenced || closed || disposed) return
+        fenced = true
+        lastFragment = null
+        worker.execute {
+            mainHandler.post {
+                if (lease?.cameraId != current.cameraId || closed || disposed) return@post
+                analyzing.set(false)
+                RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_FENCED, current.cameraId, 0)
+                activity.onCameraFenced(current)
             }
         }
     }
 
-    internal fun cameraOpened() { addressCameraOpened = true }
+    private fun rebindCapture(snapshot: CameraSnapshot) {
+        val current = lease ?: return
+        if (closed || disposed) return
+        current.consumerEpoch = snapshot.consumerEpoch
+        CameraPurpose.fromRust(snapshot.purpose)?.let { current.purpose = it }
+        fenced = false
+        lastFragment = null
+        analyzing.set(false)
+        RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_REBOUND, current.cameraId, 0)
+    }
 
-    internal fun observePreviewFrames() {
+    private fun firstFrame(snapshot: CameraSnapshot) {
+        val current = lease ?: return
+        if (closed || disposed) return
+        firstFrameActionSeen = true
+        if (!firstVideoFrameSent && previewStreaming && !paused) {
+            try {
+                channel.invokeMethod("firstVideoFrame", mapOf("version" to 1, "viewId" to viewId))
+                firstVideoFrameSent = true
+            } catch (_: Exception) {
+                // An uncertain metadata delivery never retries.
+            }
+        }
+        torch.publishTorchState()
+        RustCameraAdapter.reportEvent(
+            LifecycleEvent.CAMERA_EFFECTS_DONE, current.cameraId, 0,
+            (snapshot.revision.toLong() shl 32) or current.cameraId,
+        )
+    }
+
+    private fun torchAction() {
+        if (disposed || closed) return
+        torch.publishTorchState()
+    }
+
+    private fun releaseHostFor(snapshot: CameraSnapshot) {
+        val current = lease ?: return
+        RustCameraAdapter.releaseHost(current.cameraId)
+    }
+
+    private fun observePreviewFrames() {
         check(Looper.myLooper() == Looper.getMainLooper())
-        if (closed || disposed || firstVideoFrameSent || previewObserver != null) return
-        val recipient = WeakReference(this)
-        val observer = Observer<PreviewView.StreamState> { state -> recipient.get()?.previewStreamChanged(state) }
+        if (disposed || closed || previewObserver != null) return
+        val observer = Observer<PreviewView.StreamState> { state -> previewStreamChanged(state) }
         previewObserver = observer
-        // COMPATIBLE STREAMING is the actual visible-preview signal. Observe
-        // before binding, never substitute provider OPEN or decoded fragments.
         previewView.previewStreamState.observeForever(observer)
     }
 
     private fun previewStreamChanged(state: PreviewView.StreamState) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            val recipient = WeakReference(this)
-            mainHandler.post { recipient.get()?.previewStreamChanged(state) }
+            mainHandler.post { previewStreamChanged(state) }; return
+        }
+        if (state != PreviewView.StreamState.STREAMING || closed || disposed) {
+            previewStreaming = false
             return
         }
-        if (state != PreviewView.StreamState.STREAMING || closed || disposed || firstVideoFrameSent) return
-        val record = captureRecord ?: return
-        val physical = admission ?: return
-        if (activity.cameraPreviewPresentation(record, physical, viewId) == null) return
-        firstVideoFrameObserved = true
-        publishFirstVideoFrame()
-    }
-
-    private fun publishFirstVideoFrame() {
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            val recipient = WeakReference(this)
-            mainHandler.post { recipient.get()?.publishFirstVideoFrame() }
-            return
+        previewStreaming = true
+        val current = lease ?: return
+        if (!streamingReported) {
+            streamingReported = true
+            RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_STREAMING, current.cameraId, 0)
+        } else if (firstFrameActionSeen && !firstVideoFrameSent && !paused && !fenced) {
+            try {
+                channel.invokeMethod("firstVideoFrame", mapOf("version" to 1, "viewId" to viewId))
+                firstVideoFrameSent = true
+            } catch (_: Exception) { }
         }
-        if (!firstVideoFrameObserved || firstVideoFrameSent || closed || disposed) return
-        if (previewView.previewStreamState.value != PreviewView.StreamState.STREAMING) return
-        val record = captureRecord ?: return
-        val physical = admission ?: return
-        if (!activity.canPublishCameraPreview(record, physical, viewId, presentationConsumerEpoch)) return
-        try {
-            channel.invokeMethod("firstVideoFrame", mapOf("version" to 1, "viewId" to viewId))
-            firstVideoFrameSent = true
-        } catch (_: Exception) {
-            // An uncertain metadata delivery never retries or affects the capture owner.
-            firstVideoFrameObserved = false
+    }
+
+    private fun canUseTorch(): Boolean =
+        !closed && !disposed && !paused && !fenced && previewStreaming &&
+            firstVideoFrameSent && activity.foregroundNow() && activity.hasWindowFocus()
+
+    override fun closeCameraPhysically(completion: (Boolean) -> Unit) {
+        performPhysicalClose(completion)
+    }
+
+    private fun performPhysicalClose(completion: (Boolean) -> Unit) {
+        val current = lease
+        if (current == null) { completion(false); return }
+        synchronized(this) {
+            if (physicalCloseDone) { completion(true); return }
+            physicalCloseWaiters.add(completion)
         }
-        removePreviewObserver()
-        torch.publishTorchState()
+        val finish = close@{
+            val waiters = synchronized(this) {
+                if (physicalCloseDone) return@synchronized emptyList<(Boolean) -> Unit>()
+                physicalCloseDone = true
+                physicalCloseWaiters.toList().also { physicalCloseWaiters.clear() }
+            }
+            if (waiters.isNotEmpty()) {
+                closed = true
+                paused = false
+                fenced = false
+                previewStreaming = false
+                previewView.visibility = View.INVISIBLE
+                torch.closeTorch()
+                previewObserver?.let { previewView.previewStreamState.removeObserver(it) }
+                previewObserver = null
+                try {
+                    analysis?.clearAnalyzer()
+                    preview?.setSurfaceProvider(null)
+                    val uses = listOfNotNull(preview, analysis)
+                    if (uses.isNotEmpty()) cameraProvider?.unbind(*uses.toTypedArray())
+                    camera = null; preview = null; analysis = null; cameraProvider = null
+                } catch (_: Throwable) {
+                    waiters.forEach { runCatching { it(false) } }
+                    return@close Unit
+                }
+                RustCameraAdapter.reportHiddenOnce(current.cameraId, 0)
+                waiters.forEach { runCatching { it(true) } }
+            }
+        }
+        worker.execute { mainHandler.post { finish() } }
     }
 
-    private fun canUseTorch(): Boolean {
-        val record = captureRecord ?: return false
-        val physical = admission ?: return false
-        return !closed && !disposed && firstVideoFrameSent &&
-            activity.canPublishCameraPreview(record, physical, viewId, presentationConsumerEpoch)
+    override fun stop(record: ScanCaptureRecord) {
+        val current = lease ?: run { completeRecordWithoutLiveSlot(record); return }
+        if (RustCameraAdapter.activeLease?.cameraId == current.cameraId) {
+            // A direct flow close still reports the fine-grained physical fact to Rust.
+            if (physicalCloseDone) {
+                completeRecordWithoutLiveSlot(record)
+                RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_CAPTURE_CLOSED, current.cameraId, 0)
+            } else {
+                RustCameraAdapter.closeWithoutSnapshot()
+            }
+        } else {
+            completeRecordWithoutLiveSlot(record)
+        }
     }
 
-    private fun observeTorch() = torch.observeTorch()
+    private fun completeRecordWithoutLiveSlot(record: ScanCaptureRecord) {
+        record.observeConcealed(record.source)
+        record.observeEndpointRetired(record.source)
+        record.observeUnbound(record.source)
+        record.observeCameraClosed(record.source)
+    }
 
-    /** Like iOS on resign: turn the torch off and publish nothing until [republishTorch]. */
+    override fun cleanupFailed(record: ScanCaptureRecord) {
+        val current = lease ?: return
+        RustCameraAdapter.reportEvent(
+            LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId, AdmissionFact.CLEANUP_FAULT,
+        )
+    }
+
+    override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
+        lease?.let { it.consumerEpoch = next }
+        return true
+    }
+
+    override fun appWorkDrained(record: ScanCaptureRecord) {
+        record.observeChannelRetired(record.source)
+        try { storageUse?.close() } catch (_: Throwable) { }
+        storageUse = null
+        record.observeCaptureUseClosed(record.source)
+    }
+
+    override fun releasePresentation(record: ScanCaptureRecord) {
+        try { host.removeAllViews() } catch (_: Throwable) { }
+    }
+
     override fun pauseTorch() {
-        if (Looper.myLooper() != Looper.getMainLooper() || closed) return
-        torch.pauseTorch()
+        if (Looper.myLooper() == Looper.getMainLooper() && !closed) torch.pauseTorch()
     }
 
     override fun republishTorch() {
-        if (Looper.myLooper() != Looper.getMainLooper() || closed || disposed) return
-        torch.republishTorch {
-            // A STREAMING update may have arrived behind the global cover.
+        if (Looper.myLooper() == Looper.getMainLooper() && !closed && !disposed) torch.republishTorch {
             previewView.previewStreamState.value?.let(::previewStreamChanged)
         }
     }
 
-    private fun removePreviewObserver() {
+    override fun captureClosedReported(ok: Boolean) {
+        val current = lease ?: return
+        if (!ok) { record?.failCleanup(); return }
+        record?.let { rec ->
+            try {
+                rec.observeConcealed(rec.source)
+                rec.observeEndpointRetired(rec.source)
+                rec.observeUnbound(rec.source)
+                rec.observeCameraClosed(rec.source)
+            } catch (_: Throwable) { rec.failCleanup() }
+        }
+        activity.onCameraCaptureClosed(current)
+        pendingAddressReply?.let { status ->
+            pendingAddressReply = null
+            emitResult(JSONObject().put("ok", true).put("handle", current.handle)
+                .put("status", status).toString().encodeToByteArray())
+        }
+    }
+
+    override fun releaseCameraHost() {
+        val current = lease
+        streamlessRelease()
+        if (current != null) {
+            try { storageUse?.close() } catch (_: Throwable) { }
+            storageUse = null
+            RustCameraAdapter.detach(this)
+        }
+    }
+
+    private fun streamlessRelease() {
+        closed = true
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            val recipient = WeakReference(this)
-            mainHandler.post { recipient.get()?.removePreviewObserver() }
-            return
+            mainHandler.post {
+                host.removeAllViews()
+                channel.setMethodCallHandler(null)
+            }
+        } else {
+            host.removeAllViews()
+            channel.setMethodCallHandler(null)
         }
-        previewObserver?.let { previewView.previewStreamState.removeObserver(it) }
-        previewObserver = null
+        torch.closeTorch()
+        try { worker.shutdownNow() } catch (_: Throwable) { }
     }
 
-    override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
-        if (record !== captureRecord || closed || endpoint?.rebindConsumerEpoch(previous, next) != true) return false
-        // The neutral first-frame delivery has drained; the same actor can now
-        // decode selected fragments after the ACK opens its new epoch.
-        analyzing.set(false)
-        presentationConsumerEpoch = next
-        publishFirstVideoFrame()
-        return true
-    }
-
-    override fun cleanupFailed(record: ScanCaptureRecord) { activity.captureCleanupFailed(record) }
-
-    fun rejectStale() {
-        startupError = "camera_stale"
-        if (startRequested) {
-            mainHandler.post { emitStandaloneError("camera_stale") }
-        }
-    }
-
-    override fun onFrame(image: androidx.camera.core.ImageProxy, workerDebt: ScanCaptureRecord.Debt) {
-        frameDebt.set(workerDebt)
-        try { analyze(image) } finally { frameDebt.remove() }
-    }
-
-    private fun analyze(image: androidx.camera.core.ImageProxy) {
-        val localAdmission = admission?.let(activity::currentCameraConsumer)
-        val localHandle = localAdmission?.handle
-        // A neutral candidate can only freeze a preview already presented to the user.
-        if (localAdmission?.purpose == CameraPurpose.UNIFIED &&
-            previewView.previewStreamState.value != PreviewView.StreamState.STREAMING) {
-            return
-        }
-        if (closed || localAdmission == null || localHandle == null ||
-            !activity.isCameraActive(localAdmission) || !analyzing.compareAndSet(false, true)
-        ) {
-            return
-        }
-        var releaseAfterAnalyze = true
-        var addressCandidate: String? = null
-        var unifiedCandidate: ByteArray? = null
+    private fun analyze(image: ImageProxy) {
         try {
-            val fragment = CameraFramePolicy.lowercaseUr(decoder.decode(image) ?: return)
-            if (fragment == lastFragment) return
-            lastFragment = fragment
-            if (localAdmission.purpose == CameraPurpose.UNIFIED) {
-                // Bound before encoding. The owned first-frame buffer remains
-                // Kotlin/JNI-only and is never a PlatformView channel result.
-                if (fragment.length > CameraFramePolicy.MAX_FRAGMENT_BYTES) {
-                    postFrame(CameraDeliveryKind.FATAL, localAdmission, error = "camera_resource_limit")
-                } else if (fragment.any { it.code > 127 }) {
-                    postFrame(CameraDeliveryKind.UNSUPPORTED, localAdmission)
-                } else unifiedCandidate = fragment.toByteArray(Charsets.US_ASCII)
-                releaseAfterAnalyze = false
-                return
+            val current = currentLease()
+            if (current == null || paused || fenced) return
+            if (!analyzing.compareAndSet(false, true)) return
+            var delivered = false
+            try {
+                val fragment = CameraFramePolicy.lowercaseUr(decoder.decode(image) ?: return)
+                if (fragment == lastFragment) return
+                lastFragment = fragment
+                when (current.purpose) {
+                    CameraPurpose.UNIFIED -> {
+                        if (fragment.length > CameraFramePolicy.MAX_FRAGMENT_BYTES) {
+                            postFatal("camera_resource_limit"); return
+                        }
+                        if (fragment.any { it.code > 127 }) {
+                            mainHandler.post { frameAdmission(current)?.let { activity.unsupportedUnifiedCamera(it) } }
+                            return
+                        }
+                        val bytes = fragment.toByteArray(Charsets.US_ASCII)
+                        delivered = true
+                        mainHandler.post {
+                            try {
+                                val ad = frameAdmission(current)
+                                val terminal = ad != null && activity.acceptUnifiedCamera(ad, bytes)
+                                if (!terminal) lastFragment = null
+                            } finally {
+                                bytes.fill(0); analyzing.set(false)
+                            }
+                        }
+                    }
+                    CameraPurpose.RECEIVE_ADDRESS -> {
+                        delivered = true
+                        mainHandler.post {
+                            try {
+                                val ad = frameAdmission(current)
+                                val accepted = ad != null && activity.acceptAddressCamera(ad, fragment)
+                                if (accepted) {
+                                    pendingAddressReply = "addressAccepted"
+                                } else {
+                                    lastFragment = null
+                                }
+                            } finally { analyzing.set(false) }
+                        }
+                    }
+                    CameraPurpose.REQUEST_REVIEW -> {
+                        CameraFramePolicy.channelError(fragment)?.let { postFatal(it); return }
+                        val command = fragment.toByteArray(Charsets.UTF_8)
+                        delivered = true
+                        mainHandler.post {
+                            try {
+                                val ad = frameAdmission(current)
+                                val response = ad?.let { activity.dispatchCameraFrame(it, command) }
+                                if (response == null) {
+                                    lastFragment = null
+                                } else {
+                                    emitResult(response)
+                                    if (response.toString(Charsets.UTF_8).contains("\"preflightComplete\"")) {
+                                        RustCameraAdapter.closeWithoutSnapshot()
+                                    }
+                                }
+                            } finally {
+                                command.fill(0); analyzing.set(false)
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                if (!delivered) postFatal("camera_decode")
+            } finally {
+                if (!delivered) analyzing.set(false)
             }
-            if (localAdmission.purpose == CameraPurpose.RECEIVE_ADDRESS) {
-                addressCandidate = fragment
-                releaseAfterAnalyze = false
-                return
-            }
-            CameraFramePolicy.channelError(fragment)?.let {
-                releaseAfterAnalyze = false
-                fatal(it)
-                return
-            }
-            val command = CameraFramePolicy.nativePayload(
-                localAdmission.purpose,
-                localHandle,
-                fragment,
-            ) ?: return
-            // An unadmitted frame (for example during transient inactivity) is
-            // not a decoded duplicate; let the same fragment retry after resume.
-            val response = activity.dispatchCameraFrame(localAdmission, command) ?: run { lastFragment = null; return }
-            releaseAfterAnalyze = false
-            handleNativeResponse(response)
-        } catch (_: Throwable) {
-            releaseAfterAnalyze = false
-            fatal("camera_decode")
         } finally {
-            addressCandidate?.let { deliverAddressCandidate(localAdmission, it) }
-            unifiedCandidate?.let { bytes -> postFrame(CameraDeliveryKind.UNIFIED, localAdmission!!, bytes = bytes) }
-            if (releaseAfterAnalyze) analyzing.set(false)
+            image.close()
         }
     }
 
-    private fun deliverAddressCandidate(admission: CameraAdmission, text: String) {
-        postFrame(CameraDeliveryKind.ADDRESS, admission, text = text)
-    }
-
-    private fun handleNativeResponse(response: ByteArray) {
-        val localAdmission = admission?.let(activity::currentCameraConsumer) ?: return
-        val localHandle = localAdmission.handle
-        val parsed =
-            runCatching {
-                val decoder =
-                    Charsets.UTF_8.newDecoder()
-                        .onMalformedInput(CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(CodingErrorAction.REPORT)
-                val text = decoder.decode(ByteBuffer.wrap(response)).toString()
-                JSONObject(text)
-            }.getOrElse {
-                fatal("camera_native")
-                return
-            }
-        if (!parsed.optBoolean("ok", false)) {
-            deliverNativeError(localAdmission, response)
-            return
-        }
-        if (parsed.optString("handle") != localHandle) {
-            fatal("camera_session")
-            return
-        }
-        when {
-            parsed.optString("status") in setOf("incomplete", "duplicate") &&
-                parsed.opt("uniqueFragments") is Number &&
-                parsed.opt("expectedFragments") is Number ->
-                deliverProgress(localAdmission, response)
-            parsed.optString("status") == "preflightComplete" &&
-                localAdmission.purpose == CameraPurpose.SHARED_SPEND ->
-                deliverSharedPreflight(localAdmission, response)
-            else -> fatal("camera_native")
-        }
-    }
-
-    private fun deliverNativeError(admission: CameraAdmission, response: ByteArray) =
-        postFrame(CameraDeliveryKind.NATIVE_ERROR, admission, bytes = response)
-    private fun deliverProgress(admission: CameraAdmission, response: ByteArray) =
-        postFrame(CameraDeliveryKind.PROGRESS, admission, bytes = response)
-    private fun deliverSharedPreflight(admission: CameraAdmission, response: ByteArray) =
-        postFrame(CameraDeliveryKind.PREFLIGHT, admission, bytes = response)
-
-    private fun postFrame(kind: CameraDeliveryKind, admission: CameraAdmission,
-        bytes: ByteArray? = null, text: String? = null, error: String? = null) {
-        val record = captureRecord ?: run { bytes?.fill(0); return }
-        val parent = frameDebt.get()
-        val debt = (if (parent != null) parent.child(ScanCaptureDebt.MAIN)
-            else record.admit(ScanCaptureDebt.MAIN, record.consumerEpoch)) ?: run { bytes?.fill(0); return }
-        val delivery = CameraFrameDelivery(this, record, debt, CameraDelivery(kind, admission, bytes, text, error))
-        if (!mainHandler.post(delivery)) { debt.failCapture(); bytes?.fill(0); debt.close() }
-    }
-
-    internal fun receiveFrame(delivery: CameraDelivery) {
-        val admission = delivery.admission
-        if (delivery.kind != CameraDeliveryKind.FATAL && (closed || !activity.isCameraActive(admission) && delivery.kind != CameraDeliveryKind.PREFLIGHT)) {
-            // Transient inactivity keeps this camera; a frame dropped here was never
-            // processed, so the same static QR must be read again after resume.
-            if (!closed) lastFragment = null
-            analyzing.set(false); return
-        }
-        when (delivery.kind) {
-            CameraDeliveryKind.UNIFIED -> {
-                val bytes = delivery.takeBytes() ?: return
-                if (!activity.acceptUnifiedCamera(admission, bytes)) { bytes.fill(0); lastFragment = null; analyzing.set(false) }
-            }
-            CameraDeliveryKind.UNSUPPORTED -> { activity.unsupportedUnifiedCamera(admission); analyzing.set(false) }
-            CameraDeliveryKind.ADDRESS -> {
-                if (!addressCameraOpened) { lastFragment = null; analyzing.set(false); return }
-                if (!activity.acceptAddressCamera(admission, delivery.text!!)) { analyzing.set(false); return }
-                captureRecord?.close { outcome ->
-                    if (outcome.isSuccess && activity.confirmAddressCameraStopped(admission))
-                        emitResult(JSONObject().put("ok", true).put("handle", admission.handle)
-                            .put("status", "addressAccepted").toString().encodeToByteArray())
-                }
-            }
-            CameraDeliveryKind.PROGRESS -> emitResult(delivery.bytes!!)
-            CameraDeliveryKind.NATIVE_ERROR -> { activity.cancelCamera(admission); closeLocalCamera(); emitResult(delivery.bytes!!) }
-            CameraDeliveryKind.PREFLIGHT -> {
-                if (!activity.acceptSharedSpendPreflight(admission)) { analyzing.set(false); return }
-                val bytes = delivery.takeBytes() ?: return
-                captureRecord?.close { outcome ->
-                    try {
-                        if (outcome.isSuccess && activity.confirmSharedSpendCameraStopped(admission)) emitResult(bytes)
-                    } finally { bytes.fill(0) }
-                }
-            }
-            CameraDeliveryKind.FATAL -> receiveFatal(delivery.error!!, admission)
-        }
+    private fun postFatal(error: String) {
+        if (Looper.myLooper() == Looper.getMainLooper()) fatal(error) else mainHandler.post { fatal(error) }
     }
 
     private fun fatal(error: String) {
-        val record = captureRecord ?: return
-        val source = admission?.let(activity::currentCameraConsumer) ?: return
+        val current = lease ?: return
         val reason = when (error) {
             "camera_timeout" -> VaultFailureCode.EXPIRED
             "camera_resource_limit" -> VaultFailureCode.RESOURCE_LIMIT
             "camera_permission", "camera_unavailable" -> VaultFailureCode.UNAVAILABLE
             else -> VaultFailureCode.NATIVE
         }
-        record.noteFailure(reason)
-        record.selectedBinding?.let { binding ->
-            activity.unifiedScans.selectedCaptureFailed(record.source.id, binding.handle, reason)
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) receiveFatal(error, source)
-        else postFrame(CameraDeliveryKind.FATAL, source, error = error)
-    }
-
-    private fun receiveFatal(error: String, source: CameraAdmission? = admission?.let(activity::currentCameraConsumer)) {
-        val record = captureRecord ?: return
-        val local = source ?: return
-        val reason = record.failure ?: VaultFailureCode.NATIVE
-        activity.cancelCaptureConsumer(record, local, reason)
-        closeLocalCamera()
-        if (local.purpose != CameraPurpose.UNIFIED && record.selectedBinding == null) emitResult(errorResponse(error))
+        admission?.let { activity.failUnifiedCamera(it, reason) }
+        val cleanup = error !in setOf("camera_permission", "camera_unavailable", "camera_timeout")
+        RustCameraAdapter.reportEvent(
+            LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId,
+            if (cleanup) AdmissionFact.CLEANUP_FAULT else 0,
+        )
+        if (current.purpose != CameraPurpose.UNIFIED) emitResult(errorResponse(error))
     }
 
     private fun emitStandaloneError(error: String) {
-        if (closed) return
-        closeLocalCamera()
-        channel.invokeMethod(RESULT_METHOD, errorResponse(error))
+        if (disposed) return
+        emitResult(errorResponse(error))
     }
 
     private fun emitResult(response: ByteArray) {
-        channel.invokeMethod(
-            RESULT_METHOD,
-            response,
-            CameraChannelReceipt(analyzing),
-        )
-    }
-
-    override fun dispose() {
-        disposed = true
-        removePreviewObserver()
-        channel.setMethodCallHandler(null)
-        stopLocal()
-    }
-
-    private fun stopLocal() {
-        val record = captureRecord
-        if (record != null) record.close {} else { admission?.let(activity::releaseCamera); closed = true }
-    }
-
-    fun closeForLifecycle() {
-        captureRecord?.let { it.close {} } ?: run { closed = true }
-    }
-
-    fun stopForUnifiedTransfer(completion: (Result<CameraStopEvidence>) -> Unit) {
-        val record = captureRecord
-        if (record == null) {
-            completion(if (unifiedBindingAttempted) Result.failure(VaultFailure(VaultFailureCode.STORAGE))
-                else Result.success(CameraStopEvidence.NEVER_STARTED))
-            return
-        }
-        record.close { outcome -> completion(outcome.map {
-            if (unifiedBindingAttempted) CameraStopEvidence.CLOSED else CameraStopEvidence.NEVER_STARTED
-        }) }
-    }
-
-    private fun closeLocalCamera() {
-        captureRecord?.close {} ?: run { closed = true }
-    }
-
-    override fun stop(record: ScanCaptureRecord) {
-        if (record !== captureRecord) { record.failCleanup(); return }
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            if (!mainHandler.post(CaptureCleanupDelivery(this, record, false))) record.failCleanup()
-            return
-        }
-        stopCaptureOnMain(record)
-    }
-
-    internal fun stopCaptureOnMain(record: ScanCaptureRecord) {
-        if (record !== captureRecord || closed) return
-        closed = true
-        torch.closeTorch()
-        removePreviewObserver()
-        callbackManager.withdrawWaiter(this)
-        previewView.visibility = View.INVISIBLE
-        record.observeConcealed(record.source)
-        endpoint?.retire()
-        if (endpoint == null) workerLease?.retire()
-        record.observeEndpointRetired(record.source)
-        addressOpenObserver?.close(); addressOpenObserver = null
-        val state = camera?.cameraInfo?.cameraState
+        if (disposed) return
         try {
-            analysis?.clearAnalyzer()
-            preview?.setSurfaceProvider(null)
-            val useCases = listOfNotNull(preview, analysis)
-            if (useCases.isNotEmpty()) cameraProvider?.unbind(*useCases.toTypedArray())
-            record.observeUnbound(record.source)
-        } catch (_: Throwable) { record.failCleanup(); return }
-        if (state != null) {
-            val observer = CaptureClosedObserver(record)
-            finalStopObserver = AutoCloseable { state.removeObserver(observer) }
-            state.observeForever(observer)
-        } else if (!providerPending && !unifiedBindingAttempted) {
-            record.observeCameraClosed(record.source)
-        } else if (!providerPending) record.failCleanup()
-        if (!providerPending) { startupDebt?.close(); startupDebt = null }
-    }
-
-    override fun appWorkDrained(record: ScanCaptureRecord) {
-        if (!mainHandler.post(CaptureCleanupDelivery(this, record, true))) record.failCleanup()
-    }
-
-    internal fun finishAppWork(record: ScanCaptureRecord) {
-        if (record !== captureRecord || !closed) { record.failCleanup(); return }
-        try {
-            finalStopObserver?.close(); finalStopObserver = null
-            channel.setMethodCallHandler(null)
-            record.observeChannelRetired(record.source)
-            captureUse?.close(); captureUse = null
-            record.observeCaptureUseClosed(record.source)
-        } catch (_: Throwable) { record.failCleanup() }
-    }
-
-    override fun releasePresentation(record: ScanCaptureRecord) {
-        check(Looper.myLooper() == Looper.getMainLooper())
-        check(record === captureRecord && record.closedAndDrained)
-        host.removeAllViews()
-        preview = null; analysis = null; cameraProvider = null; camera = null
-        endpoint = null; workerLease = null; lastFragment = null
+            channel.invokeMethod(RESULT_METHOD, response)
+        } catch (_: Exception) { }
     }
 
     private fun errorResponse(error: String): ByteArray =
         JSONObject().put("ok", false).put("error", error).toString().toByteArray(Charsets.UTF_8)
 
+    override fun dispose() {
+        if (disposed) return
+        disposed = true
+        val current = lease
+        if (current != null) {
+            RustCameraAdapter.reportDisposed(current.cameraId, 0)
+        } else {
+            RustCameraAdapter.detach(this)
+        }
+        previewObserver?.let { previewView.previewStreamState.removeObserver(it) }
+        previewObserver = null
+        try { channel.setMethodCallHandler(null) } catch (_: Exception) { }
+    }
+
+    fun pauseTorchForFocus() = torch.pauseTorch()
+    fun republishTorchForFocus() = torch.republishTorch {
+        previewView.previewStreamState.value?.let(::previewStreamChanged)
+    }
+
     private companion object {
-        val callbackManager = CallbackDispatchManager(
-            Executor { task -> Handler(Looper.getMainLooper()).post(task) },
-            ThreadFactory { task -> Thread(task, "vault-camera-callback") },
-        )
         const val VIEW_CHANNEL_PREFIX = "com.keplr.vizor.vault/qr-camera"
         const val START_METHOD = "start"
         const val STOP_METHOD = "stop"

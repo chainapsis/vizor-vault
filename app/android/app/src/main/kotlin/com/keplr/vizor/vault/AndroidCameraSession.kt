@@ -140,14 +140,13 @@ internal sealed class AndroidCameraSession(
 
     internal fun createCaptureRecord(admission: CameraAdmission, resources: ScanCaptureResources): ScanCaptureRecord? {
         val scope = host.nativeScope ?: return null
-        if (!scope.owner.isCurrent || !activity.isCameraActive(admission) || currentCapture?.presentationReleased == false) return null
+        if (!scope.owner.isCurrent || currentCapture?.presentationReleased == false) return null
         val sourceGeneration = if (admission.purpose == CameraPurpose.UNIFIED)
-            activity.unifiedScans.captureSourceGeneration(admission.handle) ?: return null else admission.generation
+            activity.unifiedScans.captureSourceGeneration(admission.handle) ?: admission.generation else admission.generation
         val record = ScanCaptureRecord(ScanCaptureSource(scope.captureRootGeneration, scope.id, admission.handle,
             sourceGeneration, admission), resources)
-        if (!activity.cameraAdmissions.associateRecord(admission, record)) return null
         currentCapture = record
-        if (admission.purpose == CameraPurpose.SHARED_SPEND && !activity.sharedSpends.attachCapture(scope.id, admission.handle, record)) {
+        if (admission.purpose == CameraPurpose.REQUEST_REVIEW && !activity.sharedSpends.attachCapture(scope.id, admission.handle, record)) {
             record.failCleanup()
         }
         return record
@@ -159,27 +158,11 @@ internal sealed class AndroidCameraSession(
         return scope.owner.acquireUse()
     }
 
-    /** firstVideoFrame metadata only. Do not reuse this read-only check for scan/start/ACK admission. */
-    internal fun cameraPreviewPresentation(record: ScanCaptureRecord, physical: CameraAdmission,
-        viewId: Int): CapturePreviewPresentation? {
-        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return null
-        val scope = host.nativeScope ?: return null
-        if (currentCapture !== record || record.source.admission !== physical || physical.viewId != viewId ||
-            scope.captureRootGeneration != record.source.rootGeneration || scope.id != record.source.id || !scope.owner.isCurrent ||
-            activity.cameraAdmissions.recordFor(physical) !== record || activity.admissionRefusal(Admit.CAMERA) != null ||
-            unifiedPrivacyPending || addressPrivacyPending ||
-            host.appPrivacyCover.held) return null
-        val consumer = activity.cameraAdmissions.currentConsumer(physical) ?: return null
-        if (consumer.token != physical.token || consumer.viewId != viewId || consumer.generation != physical.generation) return null
-        return record.previewPresentation
-    }
-
     internal fun cancelCaptureConsumer(record: ScanCaptureRecord, admission: CameraAdmission, reason: VaultFailureCode) {
-        if (currentCapture !== record || host.nativeScope?.captureRootGeneration != record.source.rootGeneration ||
-            activity.cameraAdmissions.recordFor(admission) !== record) return
+        if (currentCapture !== record || host.nativeScope?.captureRootGeneration != record.source.rootGeneration) return
         when (admission.purpose) {
             CameraPurpose.UNIFIED -> activity.unifiedScans.cameraFailure(admission.handle, reason)
-            CameraPurpose.SHARED_SPEND -> activity.sharedSpends.cancelHandle(admission.handle)
+            CameraPurpose.REQUEST_REVIEW -> activity.sharedSpends.cancelHandle(admission.handle)
             CameraPurpose.RECEIVE_ADDRESS -> activity.addressScans.cancelHandle(admission.handle)
         }
     }
@@ -206,7 +189,7 @@ internal sealed class AndroidCameraSession(
         nativeCleanup: (ScanCaptureRecord?, (Result<T>) -> Unit) -> Unit, completion: (Result<T>) -> Unit) {
         val scope = host.nativeScope
         val record = currentCapture?.takeIf { it.source.id == id && it.source.rootGeneration == scope?.captureRootGeneration &&
-            (handle == null || it.selectedBinding?.handle == handle || it.source.admission.purpose == CameraPurpose.SHARED_SPEND && it.source.handle == handle) }
+            (handle == null || it.selectedBinding?.handle == handle || it.source.admission.purpose == CameraPurpose.REQUEST_REVIEW && it.source.handle == handle) }
         if (record == null) { nativeCleanup(null, completion); return }
         var captureResult: Result<Unit>? = null
         var nativeResult: Result<T>? = null
@@ -240,9 +223,6 @@ internal sealed class AndroidCameraSession(
 
     protected fun releaseCaptureSlot(record: ScanCaptureRecord): Boolean {
         if (currentCapture !== record || !record.presentationReleased) return false
-        val current = activity.cameraAdmissions.recordFor(record.source.admission)
-        if (current === record) { if (!activity.cameraAdmissions.complete(record.source.admission)) return false }
-        else if (activity.cameraAdmissions.hasOwner) return false
         val scope = host.nativeScope?.takeIf { it.captureRootGeneration == record.source.rootGeneration }
         val terminal = scope?.pendingFinish
         if (scope != null && terminal != null) { scope.pendingFinish = null; host.finishScope(scope, terminal) }
@@ -251,10 +231,4 @@ internal sealed class AndroidCameraSession(
 
     internal fun canDeliverCameraPreflight(): Boolean = host.screenIsInteractive() &&
         activity.admissionRefusal(Admit.CAMERA, AdmissionFact.FOREGROUND) == null
-
-    internal fun cameraAllowed(handle: String): Boolean =
-        activity.admissionRefusal(Admit.CAMERA) == null && !unifiedPrivacyPending && (!activity.unifiedScans.hasOwner || activity.unifiedScans.allowsCamera(handle)) &&
-            !addressPrivacyPending &&
-            (!activity.sharedSpends.hasOwner || activity.sharedSpends.allowsCamera(handle)) &&
-            (!activity.addressScans.hasOwner || activity.addressScans.allowsCamera(handle))
 }

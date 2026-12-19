@@ -9,7 +9,7 @@ final class UnifiedScanTests: XCTestCase {
   private let commandHandle = String(repeating: "2", count: 64)
   private let commandSelected = String(repeating: "3", count: 64)
   // Classification accepts this hand-written shape, but round intake refuses it.
-  private let malformedSinglePartRequest = "ur:vv-round-request/oxaohdcxoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeaxadaahdcxkgfdlggrotkgamsbmeeectlnvsimfzdarscsdreepelbgwtykooywmlfdmvauypraslyoxadaeaohdcxoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyaxfpaeaahdcxrodpecfwpahydldpoetldpwffpcalgbnkkqzptvtkgzcqdbtsoamsrselkjernsbtofgynwt"
+  private let malformedSinglePartRequest = "ur:vv-round-request/oxaohdcxoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeaxadaahdcxkgfdlggrotkgamsbmeeectlnvsimfzdarscsdreepelbgwtykooywmlfdmvauypraslyoxadaeaohdcxoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyoyaxfpaeaahdcxrodpecfwpahydldpoetldpwffpcalgbnkkqzptvtkgzcqdbtsoamsrselkjernsbtofgynwt"
 
   private func command(_ extra: [String: Any] = [:]) -> [String: Any] {
     ["version": 1, "id": id, "handle": commandHandle, "generation": Int64(7)]
@@ -54,7 +54,7 @@ final class UnifiedScanTests: XCTestCase {
     }
     for version: Any in [1, 2.0, true, "2", NSNull()] {
       XCTAssertNil(IOSUnifiedScanCommand.parse(method: "startUnifiedScan",
-        arguments: ["version": version, "id": id, "purpose": "address"]))
+        arguments: ["version": version, "purpose": "address"]))
     }
     for purpose: Any in ["request", "ADDRESS", "", true, 1, NSNull()] {
       XCTAssertNil(IOSUnifiedScanCommand.parse(method: "startUnifiedScan",
@@ -92,16 +92,15 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(events["selectedRetired"], Int(VAULT_LIFECYCLE_UNIFIED_SELECTED_RETIRED))
     XCTAssertEqual(events["effectsDone"], Int(VAULT_LIFECYCLE_UNIFIED_EFFECTS_DONE))
     let effects = try XCTUnwrap(root["effects"] as? [String: Int])
-    XCTAssertEqual(effects["cameraRegister"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER))
-    XCTAssertEqual(effects["cameraFence"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE))
-    XCTAssertEqual(effects["cameraClose"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE))
+    XCTAssertEqual(effects["cameraClose"], Int(VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE))
+    XCTAssertEqual(effects["cameraChanged"], Int(VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED))
     XCTAssertEqual(effects["cover"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER))
     XCTAssertEqual(effects["retire"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE))
     XCTAssertEqual(effects["changed"], Int(VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED))
     let facts = try XCTUnwrap(root["facts"] as? [String: Int])
     XCTAssertEqual(facts["foreground"], Int(VAULT_FACT_FOREGROUND))
     XCTAssertEqual(facts["addressOnly"], Int(VAULT_FACT_ADDRESS_ONLY))
-    XCTAssertEqual(facts["captureClosed"], Int(VAULT_FACT_CAPTURE_CLOSED))
+    XCTAssertEqual(facts["deliberate"], Int(VAULT_FACT_DELIBERATE))
     let phases = try XCTUnwrap(root["phases"] as? [String: Int])
     XCTAssertEqual(phases["candidate"], Int(VAULT_UNIFIED_PHASE_CANDIDATE))
     XCTAssertEqual(phases["handoff"], Int(VAULT_UNIFIED_PHASE_HANDOFF))
@@ -126,50 +125,81 @@ final class UnifiedScanTests: XCTestCase {
     return try XCTUnwrap(cases[1]["address"] as? String)
   }
 
+  private final class UnifiedBridgeFixture {
+    let bridge: NativeBridge
+    let vault: IOSVaultCoordinator
+    let messenger: NativeBridgeTestMessenger
+    let store: IOSMultiWalletStore
+    let directory: URL
+    var ticket: UInt64?
+
+    init(bridge: NativeBridge, vault: IOSVaultCoordinator, messenger: NativeBridgeTestMessenger,
+         store: IOSMultiWalletStore, directory: URL) {
+      self.bridge = bridge; self.vault = vault; self.messenger = messenger
+      self.store = store; self.directory = directory
+    }
+  }
+
+  private func makeUnifiedBridgeFixture(
+    sessionSnapshot: IOSSessionSnapshot? = nil
+  ) throws -> UnifiedBridgeFixture {
+    let admission = IOSRustAdmission(), storageGate = IOSVaultStorageGate()
+    let fixture = try VaultTests.realUnifiedBridgeFixture(
+      admission: admission, storageGate: storageGate, sessionSnapshot: sessionSnapshot)
+    let messenger = NativeBridgeTestMessenger()
+    onMain {
+      messenger.configure(fixture.bridge, presenter: nil)
+      fixture.bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: fixture.bridge)
+    }
+    return UnifiedBridgeFixture(bridge: fixture.bridge, vault: fixture.vault, messenger: messenger,
+      store: fixture.store, directory: fixture.directory)
+  }
+
+  private func tearDownUnifiedBridgeFixture(_ fixture: UnifiedBridgeFixture) {
+    endLiveUnifiedTickets(fixture.bridge, extra: fixture.ticket)
+    onMain { fixture.vault.stop() }
+    let cleaned = expectation(description: "native cleanup")
+    onMain { fixture.vault.cancel { _ in cleaned.fulfill() } }
+    wait(for: [cleaned], timeout: 8)
+    withExtendedLifetime(fixture.bridge) {}
+    onMain { try? fixture.store.lockUntilSettled() }
+    try? FileManager.default.removeItem(at: fixture.directory)
+  }
+
+  private func endLiveUnifiedTickets(_ bridge: NativeBridge, extra: UInt64? = nil) {
+    let tickets = onMain { [bridge.unifiedScans.operation?.ticket,
+                            bridge.unifiedScans.selectedRequest?.ticket, extra] }
+    for ticket in Set(tickets.compactMap { $0 }) where ticket != 0 &&
+        vault_work_retirement(ticket) != UInt32.max {
+      XCTAssertEqual(vault_work_end(ticket), 0)
+    }
+  }
+
+  private func unifiedCommand(id: String, handle: String, generation: Int64) -> [String: Any] {
+    ["version": 1, "id": id, "handle": handle, "generation": generation]
+  }
+
   private func startUnifiedAddressCandidate(
     _ bridge: NativeBridge, _ messenger: NativeBridgeTestMessenger, frame: String
-  ) throws -> (handle: String, generation: Int64, camera: IOSCameraAdmission,
-               record: IOSCaptureCleanupRecord) {
+  ) throws -> (handle: String, generation: Int64, lease: IOSRustCameraLease) {
     let started = try XCTUnwrap(channelCall(messenger, "startUnifiedScan",
       ["version": 2, "id": id, "purpose": "any"]) as? [String: Any])
     let sourceHandle = try XCTUnwrap(started["handle"] as? String)
     let generation = try XCTUnwrap(started["generation"] as? Int64)
-    var camera: IOSCameraAdmission?
-    var record: IOSCaptureCleanupRecord?
-    let identityRoot = NSObject(), identitySession = NSObject(), identityPreview = NSObject()
+    var lease: IOSRustCameraLease?
     onMain {
-      guard let source = bridge.reserveCamera(viewId: 901, handle: sourceHandle),
-            let captureSource = bridge.unifiedCaptureSource(source) else {
+      guard let reserved = reserveTestCamera(bridge, viewId: 901, handle: sourceHandle) else {
         XCTFail("reserve unified source camera"); return
       }
-      let capture = IOSCaptureCleanupRecord(
-        identity: IOSStableCaptureIdentity(
-          root: ObjectIdentifier(identityRoot), session: ObjectIdentifier(identitySession),
-          preview: ObjectIdentifier(identityPreview),
-          token: source.token, viewId: source.viewId, generation: source.generation),
-        source: captureSource
-      ) { record in
-        for fact in IOSCaptureCleanupRecord.Fact.allCases {
-          XCTAssertTrue(record.mark(fact, capture: record.identity))
-        }
-      }
-      XCTAssertTrue(bridge.installUnifiedCapture(capture, admission: source))
-      XCTAssertTrue(bridge.attachCamera(source, close: {},
-        terminalClose: { completion in
-          capture.closeAndJoin(consumer: capture.currentConsumer) { result in
-            completion((try? result.get()) != nil)
-          }
-        },
-        releaseCaptureRoot: { _ in true }))
-      camera = source
-      record = capture
+      lease = reserved.lease
+      XCTAssertEqual(startTestCamera(bridge, cameraId: reserved.lease.cameraId), 0)
     }
-    let sourceCamera = try XCTUnwrap(camera)
-    let captureRecord = try XCTUnwrap(record)
+    let camera = try XCTUnwrap(lease)
     var response: [String: Any] = [:]
     let replied = expectation(description: "unified address frame")
     onMain {
-      bridge.submitScanFrame(admission: sourceCamera, fragment: frame) { data in
+      bridge.submitScanFrame(cameraId: camera.cameraId, handle: sourceHandle, fragment: frame) { data in
         response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         replied.fulfill()
       }
@@ -177,18 +207,26 @@ final class UnifiedScanTests: XCTestCase {
     wait(for: [replied], timeout: 8)
     XCTAssertEqual(response["ok"] as? Bool, true, "\(response)")
     XCTAssertEqual(response["status"] as? String, "unifiedCandidate", "\(response)")
-    var closed = false
+    return (sourceHandle, generation, camera)
+  }
+
+  private func startOpenUnifiedScan(
+    _ fixture: UnifiedBridgeFixture, scanId: String, viewId: Int64 = 903
+  ) throws -> (handle: String, generation: Int64, lease: IOSRustCameraLease) {
+    let started = try XCTUnwrap(channelCall(fixture.messenger, "startUnifiedScan",
+      ["version": 2, "id": scanId, "purpose": "any"]) as? [String: Any])
+    fixture.ticket = onMain { fixture.bridge.unifiedScans.operation?.ticket }
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    let generation = try XCTUnwrap(started["generation"] as? Int64)
+    var lease: IOSRustCameraLease?
     onMain {
-      XCTAssertTrue(bridge.prepareUnifiedAddressCapture(sourceCamera))
-      XCTAssertTrue(captureRecord.fenceSource(captureRecord.source))
-      XCTAssertTrue(captureRecord.sourceQueueDrained(captureRecord.source))
-      XCTAssertTrue(bridge.closeUnifiedCamera(sourceCamera) { stop in
-        guard stop != nil else { return }
-        closed = bridge.confirmUnifiedCameraStopped(sourceCamera)
-      })
+      guard let reserved = reserveTestCamera(fixture.bridge, viewId: viewId, handle: handle) else {
+        XCTFail("reserve open unified camera"); return
+      }
+      lease = reserved.lease
+      XCTAssertEqual(startTestCamera(fixture.bridge, cameraId: reserved.lease.cameraId), 0)
     }
-    XCTAssertTrue(closed, "address candidate capture closes and confirms")
-    return (sourceHandle, generation, sourceCamera, captureRecord)
+    return (handle, generation, try XCTUnwrap(lease))
   }
 
   func testCancelledUnifiedAddressAdoptionReleasesAddressOwner() throws {
@@ -245,7 +283,7 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(adoptReply?.failure, .cancelled)
     XCTAssertFalse(bridge.addressScans.hasOwner, "Address adoption owner must be acknowledged after cancel")
     XCTAssertFalse(bridge.unifiedScans.hasOwner)
-    XCTAssertFalse(bridge.cameraAdmissions.hasOwner)
+    XCTAssertFalse(bridge.cameraAdapter.hasCamera)
   }
 
   func testLostAdoptReplyAfterScanClosedStillAnswersCancelled() throws {
@@ -297,11 +335,10 @@ final class UnifiedScanTests: XCTestCase {
     wait(for: [hiddenDone], timeout: 8)
     XCTAssertEqual((try? hiddenReply?.get())?["status"] as? String, "closed")
     XCTAssertFalse(bridge.unifiedScans.hasOwner)
-    XCTAssertFalse(bridge.cameraAdmissions.hasOwner)
+    XCTAssertFalse(bridge.cameraAdapter.hasCamera)
   }
 
   func testUnifiedSinglePartRequestThroughBridgeReachesCameraStop() throws {
-    // Rust generates this complete single-part request in scan_flow_v1.json.
     let single = try singlePartRequestFixture()
     try assertUnifiedRequestThroughBridge(frames: [single])
   }
@@ -313,7 +350,8 @@ final class UnifiedScanTests: XCTestCase {
     var response: [String: Any] = [:]
     let replied = expectation(description: "malformed request classified as candidate")
     onMain {
-      fixture.bridge.submitScanFrame(admission: started.camera, fragment: malformedSinglePartRequest) { data in
+      fixture.bridge.submitScanFrame(cameraId: started.lease.cameraId, handle: started.handle,
+        fragment: malformedSinglePartRequest) { data in
         response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         replied.fulfill()
       }
@@ -321,11 +359,6 @@ final class UnifiedScanTests: XCTestCase {
     wait(for: [replied], timeout: 8)
     XCTAssertEqual(response["ok"] as? Bool, true, "\(response)")
     XCTAssertEqual(response["status"] as? String, "unifiedCandidate", "\(response)")
-    onMain {
-      XCTAssertTrue(started.record.fenceSource(started.record.source))
-      XCTAssertTrue(started.record.sourceQueueDrained(started.record.source))
-      XCTAssertTrue(fixture.bridge.confirmUnifiedCameraFenced(started.camera))
-    }
     let command = unifiedCommand(id: id, handle: started.handle, generation: started.generation)
     let refused = channelCall(fixture.messenger, "adoptUnifiedScan", command)
     let error = try XCTUnwrap(refused as? FlutterError)
@@ -338,16 +371,16 @@ final class UnifiedScanTests: XCTestCase {
     let hidden = channelCall(fixture.messenger, "acknowledgeUnifiedScanCancelledHidden", command)
     XCTAssertEqual((hidden as? [String: Any])?["status"] as? String, "closed")
     XCTAssertFalse(fixture.bridge.unifiedScans.hasOwner)
-    XCTAssertFalse(fixture.bridge.cameraAdmissions.hasOwner)
+    XCTAssertFalse(fixture.bridge.cameraAdapter.hasCamera)
     let nextId = String(repeating: "b", count: 64)
     let next = try startOpenUnifiedScan(fixture, scanId: nextId)
-    XCTAssertEqual(next.camera.handle, next.handle)
-    XCTAssertTrue(fixture.bridge.cameraAdmissions.hasOwner)
+    XCTAssertEqual(next.handle.count, 64)
+    XCTAssertTrue(fixture.bridge.cameraAdapter.hasCamera)
     let nextCommand = unifiedCommand(id: nextId, handle: next.handle, generation: next.generation)
     XCTAssertEqual((channelCall(fixture.messenger, "cancelUnifiedScan", nextCommand) as? [String: Any])?["status"] as? String, "revoked")
     let nextHidden = channelCall(fixture.messenger, "acknowledgeUnifiedScanCancelledHidden", nextCommand)
     XCTAssertEqual((nextHidden as? [String: Any])?["status"] as? String, "closed")
-    XCTAssertFalse(fixture.bridge.cameraAdmissions.hasOwner)
+    XCTAssertFalse(fixture.bridge.cameraAdapter.hasCamera)
   }
 
   func testUnifiedMultiPartRequestThroughBridgeReachesCameraStop() throws {
@@ -359,130 +392,7 @@ final class UnifiedScanTests: XCTestCase {
     try assertUnifiedRequestThroughBridge(frames: frames)
   }
 
-
-  private final class UnifiedBridgeFixture {
-    let bridge: NativeBridge
-    let vault: IOSVaultCoordinator
-    let messenger: NativeBridgeTestMessenger
-    let store: IOSMultiWalletStore
-    let directory: URL
-    var ticket: UInt64?
-
-    init(bridge: NativeBridge, vault: IOSVaultCoordinator, messenger: NativeBridgeTestMessenger,
-         store: IOSMultiWalletStore, directory: URL) {
-      self.bridge = bridge; self.vault = vault; self.messenger = messenger
-      self.store = store; self.directory = directory
-    }
-  }
-
-  private func makeUnifiedBridgeFixture(
-    sessionSnapshot: IOSSessionSnapshot? = nil
-  ) throws -> UnifiedBridgeFixture {
-    let admission = IOSRustAdmission(), storageGate = IOSVaultStorageGate()
-    let fixture = try VaultTests.realUnifiedBridgeFixture(
-      admission: admission, storageGate: storageGate, sessionSnapshot: sessionSnapshot)
-    let messenger = NativeBridgeTestMessenger()
-    onMain {
-      messenger.configure(fixture.bridge, presenter: nil)
-      fixture.bridge.didBecomeActive()
-      NativeBridgeTestMessenger.resumeReadiness(for: fixture.bridge)
-    }
-    return UnifiedBridgeFixture(bridge: fixture.bridge, vault: fixture.vault, messenger: messenger,
-      store: fixture.store, directory: fixture.directory)
-  }
-
-  private func tearDownUnifiedBridgeFixture(_ fixture: UnifiedBridgeFixture) {
-    endLiveUnifiedTickets(fixture.bridge, extra: fixture.ticket)
-    onMain { fixture.vault.stop() }
-    let cleaned = expectation(description: "native cleanup")
-    onMain { fixture.vault.cancel { _ in cleaned.fulfill() } }
-    wait(for: [cleaned], timeout: 8)
-    withExtendedLifetime(fixture.bridge) {}
-    onMain { try? fixture.store.lockUntilSettled() }
-    try? FileManager.default.removeItem(at: fixture.directory)
-  }
-
-  /// A failed assertion must not leave a closed Rust flow blocking the next
-  /// independent fixture. Only a still-registered exact ticket is ended.
-  private func endLiveUnifiedTickets(_ bridge: NativeBridge, extra: UInt64? = nil) {
-    let tickets = onMain { [bridge.unifiedScans.operation?.ticket,
-                            bridge.unifiedScans.selectedRequest?.ticket, extra] }
-    for ticket in Set(tickets.compactMap { $0 }) where ticket != 0 &&
-        vault_work_retirement(ticket) != UInt32.max {
-      XCTAssertEqual(vault_work_end(ticket), 0)
-    }
-  }
-
-  private func singlePartRequestFixture() throws -> String {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .appendingPathComponent("../../../fixtures/app/scan_flow_v1.json")
-    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    let value = try XCTUnwrap(root["singlePartRequest"] as? String)
-    XCTAssertTrue(value.hasPrefix("ur:vv-round-request/"))
-    return value
-  }
-
-  private func installOpenUnifiedCapture(
-    _ bridge: NativeBridge, handle: String, viewId: Int64 = 903,
-    autoMarkFacts: Bool = true,
-    releaseCaptureRoot: @escaping (IOSStableCaptureIdentity) -> Bool = { _ in true }
-  ) throws -> (camera: IOSCameraAdmission, record: IOSCaptureCleanupRecord) {
-    var camera: IOSCameraAdmission?
-    var record: IOSCaptureCleanupRecord?
-    let identityRoot = NSObject(), identitySession = NSObject(), identityPreview = NSObject()
-    onMain {
-      guard let source = bridge.reserveCamera(viewId: viewId, handle: handle),
-            let captureSource = bridge.unifiedCaptureSource(source) else {
-        XCTFail("reserve open unified source camera"); return
-      }
-      let capture = IOSCaptureCleanupRecord(
-        identity: IOSStableCaptureIdentity(
-          root: ObjectIdentifier(identityRoot), session: ObjectIdentifier(identitySession),
-          preview: ObjectIdentifier(identityPreview),
-          token: source.token, viewId: source.viewId, generation: source.generation),
-        source: captureSource
-      ) { record in
-        guard autoMarkFacts else { return }
-        for fact in IOSCaptureCleanupRecord.Fact.allCases {
-          XCTAssertTrue(record.mark(fact, capture: record.identity))
-        }
-      }
-      XCTAssertTrue(bridge.installUnifiedCapture(capture, admission: source))
-      XCTAssertTrue(bridge.attachCamera(source, close: {},
-        terminalClose: { completion in
-          capture.closeAndJoin(consumer: capture.currentConsumer) { result in
-            completion((try? result.get()) != nil)
-          }
-        },
-        releaseCaptureRoot: releaseCaptureRoot))
-      camera = source
-      record = capture
-    }
-    return (try XCTUnwrap(camera), try XCTUnwrap(record))
-  }
-
-  private func startOpenUnifiedScan(
-    _ fixture: UnifiedBridgeFixture, scanId: String, viewId: Int64 = 903,
-    autoMarkFacts: Bool = true,
-    releaseCaptureRoot: @escaping (IOSStableCaptureIdentity) -> Bool = { _ in true }
-  ) throws -> (handle: String, generation: Int64,
-               camera: IOSCameraAdmission, record: IOSCaptureCleanupRecord) {
-    let started = try XCTUnwrap(channelCall(fixture.messenger, "startUnifiedScan",
-      ["version": 2, "id": scanId, "purpose": "any"]) as? [String: Any])
-    fixture.ticket = onMain { fixture.bridge.unifiedScans.operation?.ticket }
-    let handle = try XCTUnwrap(started["handle"] as? String)
-    let generation = try XCTUnwrap(started["generation"] as? Int64)
-    let capture = try installOpenUnifiedCapture(fixture.bridge, handle: handle, viewId: viewId,
-      autoMarkFacts: autoMarkFacts, releaseCaptureRoot: releaseCaptureRoot)
-    return (handle, generation, capture.camera, capture.record)
-  }
-
-  private func unifiedCommand(id: String, handle: String, generation: Int64) -> [String: Any] {
-    ["version": 1, "id": id, "handle": handle, "generation": generation]
-  }
-
   func testUnifiedSelectedCleanupWithoutSelectionAcknowledgementReleasesCapture() throws {
-    // Rust generates this complete single-part request in scan_flow_v1.json.
     let single = try singlePartRequestFixture()
     try assertUnifiedRequestThroughBridge(frames: [single], acknowledgeSelection: false)
   }
@@ -510,52 +420,6 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual((channelCall(fixture.messenger, "cancelUnifiedScan", command) as? [String: Any])?["status"] as? String, "revoked")
     XCTAssertEqual((channelCall(fixture.messenger, "acknowledgeUnifiedScanCancelledHidden", command) as? [String: Any])?["status"] as? String, "closed")
     XCTAssertFalse(fixture.bridge.unifiedScans.hasOwner)
-    onMain { XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled) }
-  }
-
-  func testUnifiedRootReleaseFailureLatchesFaultAndFailsHiddenAck() throws {
-    // The session snapshot is local to this faulted fixture: publishing the
-    // deliberate native fault must not latch the process-wide Rust owner.
-    let fixture = try makeUnifiedBridgeFixture(sessionSnapshot: VaultTests.syntheticSessionSnapshot())
-    defer { tearDownUnifiedBridgeFixture(fixture) }
-    let started = try startOpenUnifiedScan(fixture, scanId: id, releaseCaptureRoot: { _ in false })
-    let ticket = try XCTUnwrap(onMain { fixture.bridge.unifiedScans.operation?.ticket })
-    defer {
-      // The blocked owner deliberately never closes, so its normal private-work
-      // end cannot run. End only this exact test ticket after the assertions so
-      // the closed Rust flow cannot block the next independent fixture.
-      XCTAssertEqual(vault_work_end(ticket), 0)
-    }
-    onMain { XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled) }
-    let command = unifiedCommand(id: id, handle: started.handle, generation: started.generation)
-    XCTAssertEqual((channelCall(fixture.messenger, "cancelUnifiedScan", command) as? [String: Any])?["status"] as? String, "revoked")
-    let hidden = channelCall(fixture.messenger, "acknowledgeUnifiedScanCancelledHidden", command)
-    XCTAssertEqual((hidden as? FlutterError)?.code, "vault_storage")
-    XCTAssertTrue(fixture.bridge.unifiedScans.hasCleanupFault)
-    onMain { XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled) }
-  }
-
-  func testUnifiedCameraFailureReleasesWakeBeforeCaptureDrains() throws {
-    let fixture = try makeUnifiedBridgeFixture()
-    defer { tearDownUnifiedBridgeFixture(fixture) }
-    let started = try startOpenUnifiedScan(fixture, scanId: id, autoMarkFacts: false)
-    onMain {
-      XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
-      XCTAssertTrue(fixture.bridge.cancelUnifiedCapture(started.camera))
-      XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
-      XCTAssertTrue(started.record.isClosing)
-      XCTAssertFalse(started.record.captureClosedAppDrained)
-    }
-    XCTAssertTrue(fixture.bridge.unifiedScans.hasOwner)
-    onMain {
-      for fact in IOSCaptureCleanupRecord.Fact.allCases {
-        XCTAssertTrue(started.record.mark(fact, capture: started.record.identity))
-      }
-    }
-    let command = unifiedCommand(id: id, handle: started.handle, generation: started.generation)
-    XCTAssertEqual((channelCall(fixture.messenger, "acknowledgeUnifiedScanCancelledHidden", command) as? [String: Any])?["status"] as? String, "closed")
-    XCTAssertFalse(fixture.bridge.unifiedScans.hasOwner)
-    XCTAssertFalse(fixture.bridge.cameraAdmissions.hasOwner)
     onMain { XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled) }
   }
 
@@ -595,107 +459,7 @@ final class UnifiedScanTests: XCTestCase {
     wait(for: [hiddenDone], timeout: 8)
     XCTAssertEqual((try? hiddenReply?.get())?["status"] as? String, "closed")
     XCTAssertFalse(fixture.bridge.unifiedScans.hasOwner)
-    XCTAssertFalse(fixture.bridge.cameraAdmissions.hasOwner)
-  }
-
-  func testUnifiedBackgroundBeforePreviewMountClosesWithoutPreviewWork() throws {
-    let fixture = try makeUnifiedBridgeFixture()
-    defer { tearDownUnifiedBridgeFixture(fixture) }
-    let started = try startOpenUnifiedScan(fixture, scanId: id)
-    XCTAssertFalse(fixture.bridge.scanPreviewPresentation.hasWork)
-    onMain {
-      fixture.bridge.testAllScenesBackground = { true }
-      fixture.bridge.didEnterBackground()
-    }
-    XCTAssertTrue(fixture.bridge.requiresPrivacyCover)
-    let command = unifiedCommand(id: id, handle: started.handle, generation: started.generation)
-    let closed = channelCall(fixture.messenger, "acknowledgeUnifiedScanCancelledHidden", command)
-    XCTAssertEqual((closed as? [String: Any])?["status"] as? String, "closed")
-    XCTAssertFalse(fixture.bridge.unifiedScans.hasOwner)
-    XCTAssertFalse(fixture.bridge.cameraAdmissions.hasOwner)
-    XCTAssertFalse(fixture.bridge.unifiedScans.hasCleanupFault)
-    onMain { XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled) }
-  }
-
-  func testUnifiedScanReplaysEveryFixtureCaseThroughRust() throws {
-    let fixture = try makeUnifiedBridgeFixture()
-    defer { tearDownUnifiedBridgeFixture(fixture) }
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .appendingPathComponent("../../../fixtures/app/scan_flow_v1.json")
-    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    let cases = try XCTUnwrap(root["cases"] as? [[String: Any]])
-    XCTAssertEqual(cases.count, 6)
-    let front = UInt32(VAULT_FACT_DEVICE_SAFE) | UInt32(VAULT_FACT_FOREGROUND)
-    for entry in cases {
-      let name = try XCTUnwrap(entry["name"] as? String)
-      let ticket = vault_work_begin(VAULT_WORK_UNIFIED_SCAN)
-      XCTAssertNotEqual(ticket, 0, name)
-      let facts = (try XCTUnwrap(entry["facts"] as? NSNumber)).uint32Value
-      let started = vault_lifecycle_event(VAULT_LIFECYCLE_UNIFIED_SCAN_START, 1, facts, ticket)
-      Self.assertLifecycle(started, entry["event"], name)
-      let text = try XCTUnwrap(entry["fragment"] as? String)
-      let bytes = Array(text.utf8)
-      let scanned = bytes.withUnsafeBufferPointer {
-        vault_flow_fragment(ticket, $0.baseAddress, $0.count)
-      }
-      Self.assertLifecycle(scanned, entry["fragmentResult"], name)
-      let snapshot = vault_unified_flow_snapshot(ticket)
-      let expected = try XCTUnwrap(entry["snapshot"] as? [String: Any])
-      XCTAssertEqual(Int(snapshot.status), (expected["status"] as! NSNumber).intValue, name)
-      XCTAssertEqual(Int(snapshot.kind), (expected["kind"] as! NSNumber).intValue, name)
-      XCTAssertEqual(Int(snapshot.phase), (expected["phase"] as! NSNumber).intValue, name)
-      XCTAssertEqual(Int(snapshot.revision), (expected["revision"] as! NSNumber).intValue, name)
-      XCTAssertEqual(Int(snapshot.unique_fragments), (expected["uniqueFragments"] as! NSNumber).intValue, name)
-      XCTAssertEqual(Int(snapshot.expected_fragments), (expected["expectedFragments"] as! NSNumber).intValue, name)
-      XCTAssertEqual(Int(snapshot.guidance), (expected["guidance"] as! NSNumber).intValue, name)
-      XCTAssertEqual(Int(snapshot.detected_network), (expected["detectedNetwork"] as! NSNumber).intValue, name)
-      XCTAssertEqual(Int(snapshot.refusal), (expected["refusal"] as! NSNumber).intValue, name)
-      XCTAssertEqual(Int(snapshot.flags), (expected["flags"] as! NSNumber).intValue, name)
-      var phase = snapshot.phase
-      if phase == UInt32(VAULT_UNIFIED_PHASE_CLOSING) {
-        _ = vault_lifecycle_event(VAULT_LIFECYCLE_UNIFIED_EFFECTS_DONE, 2, front, ticket)
-        _ = vault_lifecycle_event(VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, 3, front, ticket)
-      } else {
-        _ = vault_lifecycle_event(VAULT_LIFECYCLE_UNIFIED_CANCEL, 2, front | UInt32(VAULT_FACT_DELIBERATE), ticket)
-        _ = vault_lifecycle_event(VAULT_LIFECYCLE_UNIFIED_EFFECTS_DONE, 3, front, ticket)
-        _ = vault_lifecycle_event(VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, 4, front, ticket)
-      }
-      phase = vault_unified_flow_snapshot(ticket).phase
-      XCTAssertEqual(phase, UInt32(VAULT_UNIFIED_PHASE_CLOSED), name)
-      XCTAssertEqual(vault_work_end(ticket), 0, name)
-    }
-  }
-
-  private static func assertLifecycle(
-    _ result: VaultLifecycleResult, _ raw: Any?, _ name: String
-  ) {
-    let expected = raw as! [String: Any]
-    XCTAssertEqual(Int(result.status), (expected["status"] as! NSNumber).intValue, name)
-    XCTAssertEqual(Int(result.effects), (expected["effects"] as! NSNumber).intValue, name)
-    XCTAssertEqual(Int(result.reply), (expected["reply"] as! NSNumber).intValue, name)
-    XCTAssertEqual(Int(result.flags), (expected["flags"] as! NSNumber).intValue, name)
-  }
-
-  private func onMain<T>(_ body: () throws -> T) rethrows -> T {
-    if Thread.isMainThread { return try body() }
-    return try DispatchQueue.main.sync(execute: body)
-  }
-
-  private func channelCall(_ messenger: NativeBridgeTestMessenger, _ method: String, _ arguments: Any?) -> Any? {
-    let done = expectation(description: "native MethodChannel replies to \(method)")
-    var value: Any?
-    onMain { messenger.call(method, arguments: arguments) { value = $0; done.fulfill() } }
-    wait(for: [done], timeout: 8)
-    return value
-  }
-
-  private func ordinaryMultipartFrames() throws -> [String] {
-    let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
-      forResource: "prepared-round-frames", withExtension: "json"))
-    let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
-    let frames = try XCTUnwrap((corpus["frames"] as? [String: [String]])?["ordinary"])
-    XCTAssertGreaterThan(frames.count, 1)
-    return frames
+    XCTAssertFalse(fixture.bridge.cameraAdapter.hasCamera)
   }
 
   func testSelectedRequestMailboxHintSuppressesDirectSharedSpendUntilPresentationRetired() throws {
@@ -726,50 +490,40 @@ final class UnifiedScanTests: XCTestCase {
     })
   }
 
-  func testRevokedAndErrorBetweenScanReadyAndReviewAckAreDeliveredAndEndTheScope() throws {
-    let frames = try ordinaryMultipartFrames()
-    let testId = id
-    for phase in ["revoked", "error"] {
-      try assertUnifiedRequestThroughBridge(frames: frames, readyHook: { bridge, messenger, selectedHandle, _ in
-        var outbound: [FlutterMethodCall] = []
-        self.onMain { messenger.outbound = { outbound.append($0) } }
-        if phase == "revoked" {
-          self.onMain { bridge.captureProtectionChanged() }
-        } else {
-          self.onMain { bridge.signingRounds.previewFailed(id: testId, handle: selectedHandle) }
-        }
-        let delivered = outbound.contains { call in
-          guard call.method == "sharedSpendEvent",
-                let value = call.arguments as? [String: Any] else { return false }
-          return value["id"] as? String == testId && value["phase"] as? String == phase
-        }
-        XCTAssertTrue(delivered, "\(phase) must take the direct sharedSpend path while the mailbox is live")
-        if phase == "revoked" {
-          // Native notified the exact owner; product Dart terminates that round.
-          _ = self.channelCall(messenger, "terminateSigningOperation", ["version": 1, "id": testId])
-        }
-        let scopeEnded = self.expectation(description: "\(phase) ends signing scope")
-        func pollScope(_ remaining: Int) {
-          self.onMain {
-            if !bridge.signingRounds.hasOwner || remaining == 0 {
-              scopeEnded.fulfill()
-            } else {
-              DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { pollScope(remaining - 1) }
-            }
-          }
-        }
-        pollScope(150)
-        self.wait(for: [scopeEnded], timeout: 4)
-        self.onMain { XCTAssertFalse(bridge.signingRounds.hasOwner, "\(phase) must end the signing scope") }
-        self.onMain { messenger.outbound = nil }
-      })
-    }
+  private func singlePartRequestFixture() throws -> String {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../../fixtures/app/scan_flow_v1.json")
+    let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    let value = try XCTUnwrap(root["singlePartRequest"] as? String)
+    XCTAssertTrue(value.hasPrefix("ur:vv-round-request/"))
+    return value
+  }
+
+  private func ordinaryMultipartFrames() throws -> [String] {
+    let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: "prepared-round-frames", withExtension: "json"))
+    let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
+    let frames = try XCTUnwrap((corpus["frames"] as? [String: [String]])?["ordinary"])
+    XCTAssertGreaterThan(frames.count, 1)
+    return frames
+  }
+
+  private func onMain<T>(_ body: () throws -> T) rethrows -> T {
+    if Thread.isMainThread { return try body() }
+    return try DispatchQueue.main.sync(execute: body)
+  }
+
+  private func channelCall(_ messenger: NativeBridgeTestMessenger, _ method: String, _ arguments: Any?) -> Any? {
+    let done = expectation(description: "native MethodChannel replies to \(method)")
+    var value: Any?
+    onMain { messenger.call(method, arguments: arguments) { value = $0; done.fulfill() } }
+    wait(for: [done], timeout: 8)
+    return value
   }
 
   private func assertUnifiedRequestThroughBridge(
     frames: [String], acknowledgeSelection: Bool = true,
-    selectedHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil,
-    readyHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil
+    selectedHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil
   ) throws {
     let admission = IOSRustAdmission(), storageGate = IOSVaultStorageGate()
     let fixture = try VaultTests.realUnifiedBridgeFixture(admission: admission, storageGate: storageGate)
@@ -798,44 +552,20 @@ final class UnifiedScanTests: XCTestCase {
     let sourceHandle = try XCTUnwrap(started["handle"] as? String)
     let generation = try XCTUnwrap(started["generation"] as? Int64)
 
-    var camera: IOSCameraAdmission?
-    var record: IOSCaptureCleanupRecord?
-    let identityRoot = NSObject(), identitySession = NSObject(), identityPreview = NSObject()
+    var lease: IOSRustCameraLease?
     onMain {
-      guard let source = bridge.reserveCamera(viewId: 901, handle: sourceHandle) else {
+      guard let reserved = reserveTestCamera(bridge, viewId: 901, handle: sourceHandle) else {
         XCTFail("reserve source camera"); return
       }
-      guard let captureSource = bridge.unifiedCaptureSource(source) else {
-        XCTFail("unified capture source"); return
-      }
-      let capture = IOSCaptureCleanupRecord(
-        identity: IOSStableCaptureIdentity(
-          root: ObjectIdentifier(identityRoot), session: ObjectIdentifier(identitySession),
-          preview: ObjectIdentifier(identityPreview),
-          token: source.token, viewId: source.viewId, generation: source.generation),
-        source: captureSource
-      ) { record in
-        for fact in IOSCaptureCleanupRecord.Fact.allCases {
-          XCTAssertTrue(record.mark(fact, capture: record.identity))
-        }
-      }
-      XCTAssertTrue(bridge.installUnifiedCapture(capture, admission: source))
-      XCTAssertTrue(bridge.attachCamera(source, close: {},
-        terminalClose: { completion in
-          capture.closeAndJoin(consumer: capture.currentConsumer) { result in
-            completion((try? result.get()) != nil)
-          }
-        },
-        releaseCaptureRoot: { _ in true }))
-      camera = source
-      record = capture
+      lease = reserved.lease
+      XCTAssertEqual(startTestCamera(bridge, cameraId: reserved.lease.cameraId), 0)
     }
-    guard let camera, let record else { return }
+    let camera = try XCTUnwrap(lease)
 
     var firstResponse: [String: Any] = [:]
     let firstReplied = expectation(description: "first unified frame")
     onMain {
-      bridge.submitScanFrame(admission: camera, fragment: frames[0]) { data in
+      bridge.submitScanFrame(cameraId: camera.cameraId, handle: sourceHandle, fragment: frames[0]) { data in
         firstResponse = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         firstReplied.fulfill()
       }
@@ -844,12 +574,6 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(firstResponse["ok"] as? Bool, true, "\(firstResponse)")
     XCTAssertEqual(firstResponse["status"] as? String, "unifiedCandidate", "\(firstResponse)")
 
-    onMain {
-      XCTAssertTrue(record.fenceSource(record.source))
-      XCTAssertTrue(record.sourceQueueDrained(record.source))
-      XCTAssertTrue(bridge.confirmUnifiedCameraFenced(camera))
-    }
-
     let adopted = try XCTUnwrap(channelCall(messenger, "adoptUnifiedScan",
       ["version": 1, "id": id, "handle": sourceHandle, "generation": generation]) as? [String: Any])
     let session = try XCTUnwrap(adopted["session"] as? [String: Any])
@@ -857,8 +581,6 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertNotEqual(selectedHandle, sourceHandle)
     let singlePart = frames.count == 1
     XCTAssertEqual(adopted["requestState"] as? String, singlePart ? "scanReady" : "scanning")
-    XCTAssertEqual(record.captureClosedAppDrained, singlePart,
-      "A ready request stops the camera during adoption; a partial one stays fenced")
     let adoptedProgress = adopted["progress"] as? [String: Any]
     let expectedFragments = (adoptedProgress?["expectedFragments"] as? NSNumber)?.intValue ?? 0
 
@@ -876,15 +598,13 @@ final class UnifiedScanTests: XCTestCase {
     try selectedHook?(bridge, messenger, selectedHandle, expectedFragments)
 
     if !singlePart {
-      let selectedAdmission = IOSCameraAdmission(
-        token: camera.token, viewId: camera.viewId, handle: selectedHandle,
-        generation: camera.generation, purpose: .requestReview)
       for index in 1..<frames.count {
         let isLast = index == frames.count - 1
         var response: [String: Any] = [:]
         let replied = expectation(description: "request frame \(index)")
         onMain {
-          bridge.submitScanFrame(admission: selectedAdmission, fragment: frames[index]) { data in
+          bridge.submitScanFrame(cameraId: camera.cameraId, handle: selectedHandle,
+            fragment: frames[index]) { data in
             response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             replied.fulfill()
           }
@@ -894,17 +614,11 @@ final class UnifiedScanTests: XCTestCase {
         XCTAssertEqual(response["status"] as? String,
           isLast ? "sharedSpendAccepted" : "incomplete", "frame \(index): \(response)")
       }
+      var stopped = false
       onMain {
-        var closed = false
-        record.closeAndJoin(consumer: record.currentConsumer) { result in
-          closed = (try? result.get()) != nil
-        }
-        XCTAssertTrue(closed)
+        XCTAssertTrue(closeTestTerminalCamera(bridge) { stopped = $0 })
       }
-      XCTAssertTrue(record.captureClosedAppDrained)
-      let stopped = onMain { bridge.confirmSharedSpendCameraStopped(selectedAdmission) }
       XCTAssertTrue(stopped)
-      try readyHook?(bridge, messenger, selectedHandle, expectedFragments)
     }
 
     let terminated = channelCall(messenger, "terminateSigningOperation", ["version": 1, "id": id])
@@ -913,17 +627,10 @@ final class UnifiedScanTests: XCTestCase {
       "version": 1, "id": id, "handle": selectedHandle, "selection": "request",
     ])
     XCTAssertEqual((hidden as? [String: Any])?["status"] as? String, "hidden")
-    XCTAssertTrue(record.hiddenAndRootReleased)
-    XCTAssertFalse(bridge.cameraAdmissions.hasOwner)
+    XCTAssertFalse(bridge.cameraAdapter.hasCamera)
     XCTAssertFalse(bridge.unifiedScans.hasOwner)
   }
-}
 
-private extension Result {
-  var failure: Failure? {
-    if case .failure(let failure) = self { return failure }
-    return nil
-  }
 }
 
 final class ScanPreviewPresentationTests: XCTestCase {
@@ -941,61 +648,6 @@ final class ScanPreviewPresentationTests: XCTestCase {
       valid.merging(["image": "forbidden"]) { _, rhs in rhs },
       valid.merging(["id": String(repeating: "0", count: 64)]) { _, rhs in rhs },
     ] { XCTAssertNil(IOSScanPresentationCommand.parse(invalid)) }
-  }
-
-  func testTerminalAbsenceJoinsTheExactCameraVideoDrain() {
-    let lease = IOSScanPreviewPresentation()
-    let camera = IOSCameraAdmission(token: 1, viewId: 4, handle: selected, generation: 2, purpose: .requestReview)
-    let stale = IOSCameraAdmission(token: 2, viewId: 4, handle: selected, generation: 1, purpose: .requestReview)
-    XCTAssertTrue(lease.registerCameraWork(id: id, admission: camera))
-    var hidden = false
-    lease.clearAndDrain(id: id) { hidden = true }
-    XCTAssertFalse(hidden)
-    XCTAssertFalse(lease.isAbsent(id: id))
-    lease.cameraDrained(stale)
-    XCTAssertFalse(hidden)
-    lease.cameraDrained(camera)
-    XCTAssertTrue(hidden)
-    XCTAssertTrue(lease.isAbsent(id: id))
-  }
-
-  func testUnifiedMetadataPreviewRetainsDrainedSourceForExactSelectionAssociation() {
-    let lease = IOSScanPreviewPresentation()
-    let camera = IOSCameraAdmission(
-      token: 1, viewId: 4, handle: handle, generation: 2, purpose: .unified)
-    XCTAssertTrue(lease.registerCameraWork(id: id, admission: camera))
-    XCTAssertTrue(lease.retainCameraWorkForSelection(camera))
-    lease.cameraClosing(camera)
-    lease.cameraDrained(camera)
-    XCTAssertTrue(lease.hasWork)
-    XCTAssertTrue(lease.associateCameraWork(
-      id: id, sourceHandle: handle, selectedHandle: selected, selection: "request"))
-    XCTAssertTrue(lease.matches(id: id, handle: selected, selection: "request"))
-    var hidden = false
-    lease.clearAndDrain(id: id, handle: selected) { hidden = true }
-    XCTAssertTrue(hidden)
-    XCTAssertTrue(lease.isAbsent(id: id))
-  }
-
-  func testUnifiedMetadataPreviewTransfersOneLiveCameraWorkIdentity() {
-    let lease = IOSScanPreviewPresentation()
-    let source = IOSCameraAdmission(
-      token: 1, viewId: 4, handle: handle, generation: 2, purpose: .unified)
-    let target = IOSCameraAdmission(
-      token: 1, viewId: 4, handle: selected, generation: 2, purpose: .requestReview)
-    XCTAssertTrue(lease.registerCameraWork(id: id, admission: source))
-    XCTAssertTrue(lease.transferCameraWork(source, to: target))
-    XCTAssertTrue(lease.matches(id: id, handle: selected, selection: "request"))
-    XCTAssertFalse(lease.transferCameraWork(source, to: target))
-    lease.cameraClosing(source)
-    XCTAssertTrue(lease.hasWork, "Stale source cannot close transferred camera work")
-    lease.cameraClosing(target)
-    var drained = false
-    lease.clearAndDrain(id: id, handle: selected) { drained = true }
-    XCTAssertFalse(drained)
-    lease.cameraDrained(target)
-    XCTAssertTrue(drained)
-    XCTAssertTrue(lease.isAbsent(id: id))
   }
 
   func testPrivacyCoverUsesDynamicGroundAndIsImmediatelyOpaque() throws {

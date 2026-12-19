@@ -86,8 +86,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     #endif
     return UIApplication.shared.isProtectedDataAvailable
   }
-  let cameraAdmissions = IOSCameraAdmissionRegistry()
-  private let captureCleanupRegistry = IOSCaptureCleanupRegistry()
+  let cameraAdapter = IOSRustCameraAdapter()
   let rustAdmission: IOSRustAdmission
   let vault: IOSVaultCoordinator
   private let multiWallet: IOSMultiWalletStore
@@ -413,15 +412,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private let accountCleanup = IOSAccountCleanup()
   private(set) lazy var signingRounds = makeSigningRounds(privateWorkEffects: privateWorkEffects)
   private(set) lazy var addressScans = makeAddressScans(lifecycle: lifecycle, privateWorkEffects: privateWorkEffects)
-  let scanPreviewPresentation = IOSScanPreviewPresentation()
 
   private(set) lazy var unifiedScans: IOSUnifiedScanCoordinator = makeUnifiedScans(
-    privateWorkEffects: privateWorkEffects, captureCleanupRegistry: captureCleanupRegistry)
+    privateWorkEffects: privateWorkEffects)
 
   var hasPhrasePresentation: Bool { phrasePresenter != nil }
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
-  var hasPrivatePresentation: Bool { credentialOperations.hasPrivateWork || walletPasscodeChange != nil || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
+  var hasPrivatePresentation: Bool { credentialOperations.hasPrivateWork || walletPasscodeChange != nil || setupFlow?.isTerminal == false || biometricSettings != nil || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var hasRecoveryInput: Bool { recoveryPresenter?.restoreInputActive == true }
   /// Bound by the scene; owners with their own screenshot observers consult it
   /// so a confirmed shield keeps their flow.
@@ -451,7 +449,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       biometricSettings?.requiresPrivacyCover == true ||
       // An admitted account display is private content, not pending cleanup.
       // hasAccountReveal retains lifecycle/capture revocation for that content.
-      scanPreviewPresentation.requiresPrivacyCover || accountCleanup.isBusy || signingRounds.requiresPrivacyCover ||
+      cameraAdapter.requiresPrivacyCover || cameraAdapter.hasCleanupFault() || accountCleanup.isBusy || signingRounds.requiresPrivacyCover ||
       addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover
   }
   /// Raw OS observations only. Deferred inventory is not a native decision
@@ -462,9 +460,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
        privacyWindow != nil, accountDisplayIsSafe { facts |= VAULT_PRIVACY_OS_SAFE }
     if wordDisplayBorrow?.isOpen == true || setupFlow?.quizDisplayActive == true { facts |= VAULT_PRIVACY_WORD_BORROW }
     if wordDisplayCleanupFault || multiWalletCleanupFault || recoveryAdmission.hasFault ||
-       phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault { facts |= VAULT_PRIVACY_NATIVE_FAULT }
+       phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault ||
+       cameraAdapter.hasCleanupFault() { facts |= VAULT_PRIVACY_NATIVE_FAULT }
     guard protectedDataAvailable, privacyWindow != nil, !sessionLockPending, !sessionNativeCleanupFault,
-          !nativeOperationActive, !scanPreviewPresentation.hasWork, !signingRounds.hasOwner,
+          !nativeOperationActive, !cameraAdapter.hasCamera, !signingRounds.hasOwner,
           !addressScans.hasOwner, !unifiedScans.hasOwner, credentialOperations.operationID == nil,
           walletPasscodeChange == nil, setupFlow?.isTerminal != false else { return facts }
     let observation: IOSVaultStorageGate.Observation
@@ -482,7 +481,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     wordDisplayCleanupFault || multiWalletCleanupFault || storageGate.hasCleanupFault ||
       recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault ||
       vault.hasCleanupFault || signingRounds.hasCleanupFault || addressScans.hasCleanupFault ||
-      unifiedScans.hasCleanupFault
+      unifiedScans.hasCleanupFault || cameraAdapter.hasCleanupFault()
   }
 
   // Transport failure is terminal for this bridge, not a session revision.
@@ -574,8 +573,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       (VAULT_FACT_CLEANUP_FAULT, sessionNativeCleanupFault),
       (VAULT_FACT_ROOT, storageGate.currentOwner != nil || storageGate.removalPending),
       (VAULT_FACT_OPERATION, nativeOperationActive),
-      (VAULT_FACT_CAMERA_OWNER, cameraAdmissions.hasOwner),
-      (VAULT_FACT_PRESENTATION, scanPreviewPresentation.hasWork),
     ])
   }
   static func facts(_ seen: [(UInt32, Bool)]) -> UInt32 { seen.reduce(0) { $1.1 ? $0 | $1.0 : $0 } }
@@ -627,8 +624,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       sharedPhase: nil,
       responseLeaseRetained: false,
       framesRetained: false,
-      cleanupFault: false,
-      cameraOwner: cameraAdmissions.hasOwner,
+      cleanupFault: cameraAdapter.hasCleanupFault(),
+      cameraOwner: cameraAdapter.hasCamera,
       vaultBusy: vault.isBusy,
       storageOwner: storageGate.hasForeignOwner(nil),
       storageCleanupFault: storageGate.hasCleanupFault,
@@ -649,6 +646,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     rustAdmission = admission
     vault = IOSVaultCoordinator(admission: admission)
     multiWallet = IOSMultiWalletStore()
+    cameraAdapter.attachBridge(self)
     installAutoLockProtection()
   }
 
@@ -882,6 +880,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     self.testCapabilities = testCapabilities
     if let testSigningRounds { signingRounds = testSigningRounds }
     if let testSessionSnapshot { sessionSnapshot = testSessionSnapshot }
+    cameraAdapter.attachBridge(self)
     installAutoLockProtection()
   }
   #endif
@@ -1347,3 +1346,43 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 }
 
 extension NativeBridge: IOSSecurityLogHost {}
+
+
+// MARK: - Process camera adapter lifecycle relay
+
+extension NativeBridge {
+  func cameraSendEvent(_ event: UInt32, camera: UInt64, facts: UInt32? = nil) -> VaultLifecycleResult {
+    lifecycle.send(event, camera, facts: facts)
+  }
+
+  func cameraApplyResult(_ result: VaultLifecycleResult) {
+    lifecycle.apply(result)
+  }
+
+  func cameraAdmissionFacts() -> UInt32 {
+    nativeFacts(foreground: lifecycleGate.foregroundActive)
+  }
+
+  func cameraEventFacts(cleanupFault: Bool) -> UInt32 {
+    (cleanupFault ? VAULT_FACT_CLEANUP_FAULT : 0)
+      | (lifecycleGate.foregroundActive ? VAULT_FACT_FOREGROUND : 0)
+  }
+
+  var cameraForegroundActive: Bool { lifecycleGate.foregroundActive }
+
+  func cameraSelectedHandle(forOwnerTicket ticket: UInt64) -> String? {
+    unifiedScans.selectedCameraHandle(forOwnerTicket: ticket)
+  }
+
+  func closeCameraAfterTerminalFrame(ownerTicket: UInt64, completion: @escaping (Bool) -> Void) {
+    precondition(Thread.isMainThread)
+    guard let lease = cameraAdapter.lease(ownerTicket: ownerTicket) else {
+      completion(false); return
+    }
+    _ = lease
+    cameraAdapter.closeAfterTerminalFrame { ok in
+      if Thread.isMainThread { completion(ok) }
+      else { DispatchQueue.main.async { completion(ok) } }
+    }
+  }
+}

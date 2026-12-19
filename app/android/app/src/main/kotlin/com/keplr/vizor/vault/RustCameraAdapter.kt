@@ -1,0 +1,232 @@
+package com.keplr.vizor.vault
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+internal enum class CameraPurpose(val rust: Int) {
+    RECEIVE_ADDRESS(1),
+    UNIFIED(2),
+    REQUEST_REVIEW(3);
+
+    companion object {
+        fun fromRust(value: Int): CameraPurpose? = entries.firstOrNull { it.rust == value }
+    }
+}
+
+internal data class RustCameraLease(
+    val cameraId: Long,
+    val viewId: Int,
+    val handle: String,
+    val ownerTicket: Long,
+    var consumerEpoch: Long,
+    var purpose: CameraPurpose,
+)
+
+internal data class CameraSnapshot(
+    val ticket: Long,
+    val consumerEpoch: Long,
+    val phase: Int,
+    val purpose: Int,
+    val actions: Int,
+    val refusal: Int,
+    val revision: Int,
+    val fault: Int,
+) {
+    companion object {
+        val EMPTY = CameraSnapshot(0, 0, CameraPhase.NONE, 0, 0, 0, 0, CameraFault.NONE)
+        fun decode(packet: ByteArray?): CameraSnapshot? {
+            if (packet == null || packet.size != 40) return null
+            val fields = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+            return CameraSnapshot(
+                fields.long, fields.long, fields.int, fields.int, fields.int, fields.int,
+                fields.int, fields.int,
+            )
+        }
+    }
+}
+
+internal interface RustCameraHost {
+    /** Runs one ordered snapshot action. Every action is safe to run twice. */
+    fun executeCameraAction(action: Int, snapshot: CameraSnapshot)
+    /** Stops hardware and drains admitted app work; true only on proven physical close. */
+    fun closeCameraPhysically(completion: (Boolean) -> Unit)
+    /** Executes the real host release after closed and hidden were reported. */
+    fun releaseCameraHost()
+    /** Runs after CAMERA_CAPTURE_CLOSED or its cleanup failure was reported. */
+    fun captureClosedReported(ok: Boolean) {}
+}
+
+/**
+ * Process-lived Rust camera adapter. It owns the one Rust camera id, reads and
+ * executes the Rust snapshot actions in order, routes CAMERA_CHANGED/CAMERA_CLOSE
+ * from any lifecycle host, and keeps the physical view strongly until Rust
+ * reports RELEASED or the slot clears. Oscillating process state stays here.
+ */
+internal object RustCameraAdapter {
+    private val main = Handler(Looper.getMainLooper())
+    private val order = intArrayOf(
+        CameraAction.RUN, CameraAction.PAUSE, CameraAction.RESUME, CameraAction.FENCE,
+        CameraAction.REBIND, CameraAction.FIRST_FRAME, CameraAction.TORCH, CameraAction.RELEASE_HOST,
+    )
+    private var deliverResult: ((LifecycleResult) -> Unit)? = null
+    private var lease: RustCameraLease? = null
+    private var host: RustCameraHost? = null
+    private var snapshot: CameraSnapshot = CameraSnapshot.EMPTY
+    private var closing = false
+    private var syncing = false
+    private var syncAgain = false
+    private var hiddenReportedFor: Long = 0
+
+    fun initialize(context: Context, deliver: (LifecycleResult) -> Unit) {
+        deliverResult = deliver
+        if (lease != null) {
+            val now = lease?.cameraId ?: 0
+            if (now != 0L && snapshot.ticket != now) sync()
+        }
+    }
+
+    val activeLease: RustCameraLease? get() = lease
+    val activeHost: RustCameraHost? get() = host
+    val hasCamera: Boolean get() = lease != null
+    fun currentSnapshot(): CameraSnapshot = snapshot
+
+    fun leaseFor(cameraId: Long): RustCameraLease? = lease?.takeIf { it.cameraId == cameraId }
+    fun leaseForHandle(handle: String): RustCameraLease? = lease?.takeIf { it.handle == handle }
+
+    fun reserve(ticket: Long, viewId: Int, handle: String, facts: Int): RustCameraLease? {
+        val now = SystemVaultScheduler().now()
+        val result = LifecycleResult.decode(NativeBridge.cameraReserve(ticket, viewId.toLong(), now, facts))
+        applyResult(result)
+        if (result.status != VaultStatusCode.OK || result.reply != 0 || result.ticket == 0L) return null
+        val current = CameraSnapshot.decode(NativeBridge.cameraSnapshot(result.ticket)) ?: return null
+        val purpose = CameraPurpose.fromRust(current.purpose) ?: return null
+        val next = RustCameraLease(result.ticket, viewId, handle, ticket, current.consumerEpoch, purpose)
+        if (lease != null && lease?.cameraId != next.cameraId) return null
+        lease = next
+        snapshot = current
+        closing = false
+        hiddenReportedFor = 0
+        return next
+    }
+
+    fun attach(host: RustCameraHost, cameraId: Long): Boolean {
+        val current = lease ?: return false
+        if (current.cameraId != cameraId) return false
+        this.host = host
+        return true
+    }
+
+    fun detach(host: RustCameraHost) {
+        if (this.host === host) this.host = null
+    }
+
+    fun effect(effect: Int) {
+        when (effect) {
+            LifecycleEffect.CAMERA_CLOSE -> closeWithoutSnapshot()
+            LifecycleEffect.CAMERA_CHANGED -> sync()
+        }
+    }
+
+    /** bit 17: close whatever camera this process holds without reading the snapshot. */
+    fun closeWithoutSnapshot(completion: ((Boolean) -> Unit)? = null) {
+        val current = lease ?: run { completion?.invoke(false); return }
+        val target = host ?: run { completion?.invoke(false); return }
+        if (closing) { completion?.invoke(false); return }
+        closing = true
+        onMain {
+            target.closeCameraPhysically { ok ->
+                closing = false
+                if (lease?.cameraId != current.cameraId) { completion?.invoke(ok); return@closeCameraPhysically }
+                if (ok) reportEvent(LifecycleEvent.CAMERA_CAPTURE_CLOSED, current.cameraId, 0)
+                else reportEvent(
+                    LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId, AdmissionFact.CLEANUP_FAULT,
+                )
+                target.captureClosedReported(ok)
+                completion?.invoke(ok)
+            }
+        }
+    }
+
+    /** Reads vault_camera_snapshot(0), executes pending actions in order and acks the revision. */
+    fun sync() {
+        if (!onMainNow()) { main.post { sync() }; return }
+        if (syncing) { syncAgain = true; return }
+        syncing = true
+        try {
+            do {
+                syncAgain = false
+                val current = lease ?: break
+                val next = CameraSnapshot.decode(NativeBridge.cameraSnapshot(0)) ?: break
+                snapshot = next
+                if (next.ticket == 0L) {
+                    releaseLocal(current.cameraId)
+                    break
+                }
+                if (next.ticket != current.cameraId) break
+                current.consumerEpoch = next.consumerEpoch
+                CameraPurpose.fromRust(next.purpose)?.let { current.purpose = it }
+                val actions = next.actions
+                if (actions != 0) {
+                    val target = host
+                    for (bit in order) if (actions and bit != 0) target?.executeCameraAction(bit, next)
+                    val arg = (next.revision.toLong() shl 32) or current.cameraId
+                    reportEvent(LifecycleEvent.CAMERA_EFFECTS_DONE, current.cameraId, 0, arg)
+                }
+            } while (syncAgain)
+        } finally {
+            syncing = false
+        }
+    }
+
+    fun reportEvent(event: Int, cameraId: Long, facts: Int, arg: Long = cameraId): LifecycleResult {
+        val now = SystemVaultScheduler().now()
+        val result = LifecycleResult.decode(NativeBridge.lifecycleEvent(event, now, facts, arg))
+        applyResult(result)
+        return result
+    }
+
+    fun reportHiddenOnce(cameraId: Long, facts: Int = 0) {
+        if (hiddenReportedFor == cameraId) return
+        hiddenReportedFor = cameraId
+        reportEvent(LifecycleEvent.CAMERA_HIDDEN, cameraId, facts)
+    }
+
+    fun reportDisposed(cameraId: Long, facts: Int = 0) {
+        hiddenReportedFor = cameraId
+        reportEvent(LifecycleEvent.CAMERA_DISPOSED, cameraId, facts)
+    }
+
+    private fun applyResult(result: LifecycleResult) {
+        val deliver = deliverResult
+        if (deliver != null) {
+            if (onMainNow()) deliver(result) else main.post { deliver(result) }
+            return
+        }
+        if (result.effects and LifecycleEffect.CAMERA_CLOSE != 0) closeWithoutSnapshot()
+        if (result.effects and LifecycleEffect.CAMERA_CHANGED != 0) sync()
+    }
+
+    private fun releaseLocal(cameraId: Long) {
+        if (lease?.cameraId != cameraId) return
+        lease = null
+        host = null
+        snapshot = CameraSnapshot.EMPTY
+        closing = false
+    }
+
+    /** Native reports the real host release; Rust clears the slot on RELEASED. */
+    fun releaseHost(cameraId: Long) {
+        val current = lease?.takeIf { it.cameraId == cameraId } ?: return
+        host?.releaseCameraHost()
+        reportEvent(LifecycleEvent.CAMERA_RELEASED, current.cameraId, 0)
+        if (CameraSnapshot.decode(NativeBridge.cameraSnapshot(0))?.ticket == 0L) releaseLocal(cameraId)
+    }
+
+    private fun onMainNow(): Boolean = Looper.myLooper() == Looper.getMainLooper()
+    private fun onMain(body: () -> Unit) {
+        if (onMainNow()) body() else main.post(body)
+    }
+}

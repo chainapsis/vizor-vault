@@ -78,7 +78,6 @@ internal object LifecycleEffect {
     const val RETIRE = 2
     const val END_OWNERS = 4
     const val STOP = 8
-    const val RELEASE_CAMERA = 16
     const val IDLE_RESET = 32
     const val PUBLISH = 64
     const val HOLD = 128
@@ -90,19 +89,15 @@ internal object LifecycleEffect {
     const val EXPIRE_APPROVAL = 8192
     const val CANCEL_APPROVAL = 16384
     const val CLEANUP_DELAYED = 32768
-    const val CAMERA_REGISTER = 65536
     const val CAMERA_CLOSE = 131072
     const val ADDRESS_VERIFY = 262144
     const val FLOW_COVER = 524288
     const val FLOW_RETIRE = 1048576
     const val FLOW_CHANGED = 2097152
     const val PERMISSION_CHANGED = 4194304
-    const val UNIFIED_CAMERA_FENCE = 8388608
-    const val UNIFIED_CAMERA_CLOSE = 16777216
     const val UNIFIED_COVER = 33554432
     const val UNIFIED_RETIRE = 67108864
     const val UNIFIED_CHANGED = 134217728
-    const val UNIFIED_CAMERA_REGISTER = 268435456
     const val CAMERA_CHANGED = 536870912
 }
 
@@ -266,6 +261,13 @@ internal object CameraFault {
     const val CLEANUP = 2
 }
 
+internal object CameraFrame {
+    const val IGNORED = 1
+    const val PAUSED = 2
+    const val PROGRESS = 3
+    const val TERMINAL = 4
+}
+
 internal object PrivacyCommand {
     const val BIND = 1
     const val PROTECT = 2
@@ -317,7 +319,6 @@ internal object AdmissionFact {
     const val CLEANUP_FAULT = 2
     const val ROOT = 4
     const val OPERATION = 8
-    const val CAMERA_OWNER = 16
     const val PRESENTATION = 32
     const val ROOT_REGISTERED = 64
     const val EXCLUSIVE = 128
@@ -325,10 +326,8 @@ internal object AdmissionFact {
     const val UNCOVERED = 512
     const val DEVICE_SAFE = 1024
     const val STALE = 2048
-    const val CAMERA_RETAINED = 8192
     const val ADDRESS_ONLY = 16384
     const val DELIBERATE = 32768
-    const val CAPTURE_CLOSED = 65536
 }
 
 internal object AdmissionCode {

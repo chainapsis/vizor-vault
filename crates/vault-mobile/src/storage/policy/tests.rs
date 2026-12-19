@@ -156,7 +156,6 @@ fn start_admission_refuses_before_publishing_off() {
         0,
         FOREGROUND | crate::viewing_api::admission::VAULT_FACT_ROOT,
         FOREGROUND | crate::viewing_api::admission::VAULT_FACT_OPERATION,
-        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_CAMERA_OWNER,
         FOREGROUND | crate::viewing_api::admission::VAULT_FACT_PRESENTATION,
     ] {
         assert_eq!(

@@ -44,7 +44,8 @@ fn result_layouts_are_fixed_and_failure_payloads_are_zero() {
     assert_eq!(offset_of!(VaultRoundScanResult, unique_fragments), 36);
     assert_eq!(offset_of!(VaultRoundScanResult, expected_fragments), 40);
     assert_eq!(offset_of!(VaultRoundScanResult, frame_state), 44);
-    assert_eq!(size_of::<VaultRoundScanResult>(), 48);
+    assert_eq!(offset_of!(VaultRoundScanResult, frame_reply), 48);
+    assert_eq!(size_of::<VaultRoundScanResult>(), 52);
 
     assert_eq!(align_of::<VaultRoundScanStatusResult>(), align_of::<u32>());
     assert_eq!(offset_of!(VaultRoundScanStatusResult, status), 0);
@@ -172,7 +173,7 @@ fn public_header_matches_all_round_result_fields_and_prototypes() {
         .collect::<Vec<_>>()
         .join(" ");
     for declaration in [
-        "typedef struct VaultRoundScanResult { uint32_t status; VaultNativeToken scan; uint32_t unique_fragments; uint32_t expected_fragments; uint32_t frame_state; /* 0 ordinary begin, 1 incomplete, 2 duplicate, 3 request ready, 4 final replay-or-replacement begin */ } VaultRoundScanResult;",
+        "typedef struct VaultRoundScanResult { uint32_t status; VaultNativeToken scan; uint32_t unique_fragments; uint32_t expected_fragments; uint32_t frame_state; /* 0 ordinary begin, 1 incomplete, 2 duplicate, 3 request ready, 4 final replay-or-replacement begin */ uint32_t frame_reply; /* VAULT_CAMERA_FRAME_* for a frame call, 0 for begin/adopt */ } VaultRoundScanResult;",
         "typedef struct VaultRoundScanStatusResult { uint32_t status; uint32_t phase; /* 1 collecting, 2 receiving, 3 camera stop, 4 hidden ack, 5 preparing */ uint32_t unique_fragments; uint32_t expected_fragments; } VaultRoundScanStatusResult;",
         "typedef struct VaultRoundHiddenResult { uint32_t status; VaultNativeToken hidden; } VaultRoundHiddenResult;",
         "typedef struct VaultRoundHiddenAcknowledgeResult { uint32_t status; uint32_t outcome; /* 1 reviewed, 2 replay, 3 reviewed replacement */ VaultNativeToken review; VaultNativeToken request_retire; VaultNativeToken terminal_cancel; VaultRoundResponseHandle response; } VaultRoundHiddenAcknowledgeResult;",
@@ -186,7 +187,6 @@ fn public_header_matches_all_round_result_fields_and_prototypes() {
         "VaultRoundScanResult vault_custody_round_scan_begin(void);",
         "VaultRoundScanResult vault_round_scan_frame(VaultNativeToken scan, const uint8_t *fragment, size_t len);",
         "VaultRoundScanStatusResult vault_round_scan_status(VaultNativeToken scan);",
-        "VaultRoundHiddenResult vault_round_camera_stopped(VaultNativeToken scan);",
         "VaultRoundHiddenAcknowledgeResult vault_round_acknowledge_hidden(VaultNativeToken hidden);",
         "uint32_t vault_round_cancel_intake(VaultNativeToken scan);",
         "VaultRoundReviewResult vault_custody_round_review(VaultNativeToken review);",
@@ -434,7 +434,7 @@ fn c_begin_to_review(nonfinal: bool) -> (VaultRoundHiddenAcknowledgeResult, Vec<
         // SAFETY: the owned string is readable for this call.
         let _ = unsafe { vault_round_scan_frame(scan.clone(), fragment.as_ptr(), fragment.len()) };
     }
-    let hidden = vault_round_camera_stopped(scan);
+    let hidden = crate::round_camera_stopped_test(scan);
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let begun = vault_round_acknowledge_hidden(hidden.hidden);
     assert_eq!(begun.status, VaultNativeStatus::Ok);
@@ -482,7 +482,7 @@ fn c_round_intake_copies_review_and_keeps_retirement_capabilities_distinct() {
     let decoded = vault_round_scan_status(scan.clone());
     assert_eq!(decoded.status, VaultNativeStatus::Ok);
     assert_eq!(decoded.phase, 3);
-    let hidden = vault_round_camera_stopped(scan);
+    let hidden = crate::round_camera_stopped_test(scan);
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
 
     let begun = vault_round_acknowledge_hidden(hidden.hidden);
@@ -520,7 +520,7 @@ fn c_round_review_copy_failure_is_empty_and_retryable() {
         // SAFETY: the string remains readable for this call.
         let _ = unsafe { vault_round_scan_frame(scan.clone(), fragment.as_ptr(), fragment.len()) };
     }
-    let hidden = vault_round_camera_stopped(scan);
+    let hidden = crate::round_camera_stopped_test(scan);
     let begun = vault_round_acknowledge_hidden(hidden.hidden);
     FAIL_REVIEW_COPY.with(|fault| fault.set(true));
     let failed = vault_custody_round_review(begun.review.clone());
@@ -617,7 +617,7 @@ fn c_round_cancel_is_exact_and_stale_status_outputs_are_zero() {
 #[test]
 fn c_failed_hidden_and_begin_exports_zero_every_payload_field() {
     let _guard = crate::global_c_abi_test_guard();
-    let hidden = vault_round_camera_stopped(empty_token());
+    let hidden = crate::round_camera_stopped_test(empty_token());
     assert_eq!(hidden.status, VaultNativeStatus::InvalidHandle);
     assert_eq!(hidden.hidden.bytes, [0; 32]);
 
@@ -668,7 +668,7 @@ fn c_scan_status_maps_all_five_native_phases_with_committed_progress() {
     assert!(decoded.unique_fragments > 1);
     assert!(decoded.expected_fragments > 1);
 
-    let hidden = vault_round_camera_stopped(scan.clone());
+    let hidden = crate::round_camera_stopped_test(scan.clone());
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let awaiting_ack = vault_round_scan_status(scan.clone());
     assert_eq!(awaiting_ack.phase, 4);
@@ -1041,7 +1041,7 @@ fn c_round_product_done_retains_the_exact_response_for_replay_intake() {
     assert_eq!(fragments.len(), 8);
     let scan = token_from_scan(begun.scan);
     feed_next_request(scan.clone(), &fragments);
-    let hidden = vault_round_camera_stopped(scan);
+    let hidden = crate::round_camera_stopped_test(scan);
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let reviewed = vault_round_acknowledge_hidden(hidden.hidden);
     assert_eq!(reviewed.status, VaultNativeStatus::Ok);
@@ -1090,7 +1090,7 @@ fn c_round_product_done_retains_the_exact_response_for_replay_intake() {
             fragments.len(),
         );
     }
-    let hidden = vault_round_camera_stopped(replay_scan);
+    let hidden = crate::round_camera_stopped_test(replay_scan);
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let replayed = vault_round_acknowledge_hidden(hidden.hidden);
     assert_eq!(replayed.status, VaultNativeStatus::Ok);
@@ -1118,7 +1118,7 @@ fn c_round_owned_transparent_replacement_finishes_both_app_requests() {
 
     let first_scan = token_from_scan(begun.scan);
     feed_next_request(first_scan.clone(), &first_fragments);
-    let first_hidden = vault_round_camera_stopped(first_scan);
+    let first_hidden = crate::round_camera_stopped_test(first_scan);
     assert_eq!(first_hidden.status, VaultNativeStatus::Ok);
     let first = vault_round_acknowledge_hidden(first_hidden.hidden);
     assert_eq!(first.status, VaultNativeStatus::Ok);
@@ -1152,7 +1152,7 @@ fn c_round_owned_transparent_replacement_finishes_both_app_requests() {
     assert_eq!(second_begin.frame_state, 4);
     let second_scan = second_begin.scan;
     feed_next_request(second_scan.clone(), &second_fragments);
-    let second_hidden = vault_round_camera_stopped(second_scan);
+    let second_hidden = crate::round_camera_stopped_test(second_scan);
     assert_eq!(second_hidden.status, VaultNativeStatus::Ok);
     let second = vault_round_acknowledge_hidden(second_hidden.hidden);
     assert_eq!(second.status, VaultNativeStatus::Ok);
@@ -1259,7 +1259,7 @@ fn next_request_c_hidden_result_discriminates_replay_and_promotion() {
         round_api::intake_tests::abi_next_request_successor();
     let scan = token_from_scan(staged.scan);
     feed_next_request(scan.clone(), &fragments);
-    let hidden = vault_round_camera_stopped(scan);
+    let hidden = crate::round_camera_stopped_test(scan);
     let promoted = vault_round_acknowledge_hidden(hidden.hidden);
     assert_eq!(promoted.status, VaultNativeStatus::Ok);
     assert_eq!(promoted.outcome, 3);
@@ -1286,7 +1286,7 @@ fn next_request_c_hidden_result_discriminates_replay_and_promotion() {
         round_api::intake_tests::abi_next_request_replacement();
     let scan = token_from_scan(staged.scan);
     feed_next_request(scan.clone(), &fragments);
-    let hidden = vault_round_camera_stopped(scan);
+    let hidden = crate::round_camera_stopped_test(scan);
     let replacement = vault_round_acknowledge_hidden(hidden.hidden);
     assert_eq!(replacement.status, VaultNativeStatus::Ok);
     assert_eq!(replacement.outcome, 3);
@@ -1307,7 +1307,7 @@ fn next_request_c_hidden_result_discriminates_replay_and_promotion() {
         round_api::intake_tests::abi_next_request_replay();
     let scan = token_from_scan(staged.scan);
     feed_next_request(scan.clone(), &fragments);
-    let hidden = vault_round_camera_stopped(scan);
+    let hidden = crate::round_camera_stopped_test(scan);
     let replayed = vault_round_acknowledge_hidden(hidden.hidden);
     assert_eq!(replayed.status, VaultNativeStatus::Ok);
     assert_eq!(replayed.outcome, 2);

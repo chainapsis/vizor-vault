@@ -8,13 +8,13 @@ class UnifiedScanContractTest {
     @Test fun mixedPurposeRefusalHasItsOwnCauseAndErasesTheIntakePacket() {
         assertEquals("BINDING_MISMATCH", unifiedFailure(3).name)
         assertEquals("MIXED_PURPOSE", unifiedFailure(30).name)
-        val packet = ByteBuffer.allocate(48).putInt(30).array()
+        val packet = ByteBuffer.allocate(52).putInt(30).array()
         val failure = runCatching {
             UnifiedRoundAdoption.consume(packet)
         }.exceptionOrNull() as VaultFailure
         assertEquals("MIXED_PURPOSE", failure.code.name)
         assertTrue(packet.all { it == 0.toByte() })
-        val malformed = ByteBuffer.allocate(48).putInt(30).put(1).array()
+        val malformed = ByteBuffer.allocate(52).putInt(30).put(1).array()
         assertEquals(VaultFailureCode.STORAGE,
             (runCatching { UnifiedRoundAdoption.consume(malformed) }
                 .exceptionOrNull() as VaultFailure).code)
@@ -27,27 +27,27 @@ class UnifiedScanContractTest {
     private fun command(vararg extra: Pair<String, Any>) = mapOf<String, Any>("version" to 1, "id" to id,
         "handle" to handle, "generation" to 7L) + extra
     private fun round(status: Int = 4, state: Int = 1,
-        unique: Int = 1, expected: Int = 2) =
-        ByteBuffer.allocate(48).putInt(status).put(ByteArray(32) { 4 }).putInt(unique).putInt(expected)
-            .putInt(state).array()
+        unique: Int = 1, expected: Int = 2, reply: Int = 0) =
+        ByteBuffer.allocate(52).putInt(status).put(ByteArray(32) { 4 }).putInt(unique).putInt(expected)
+            .putInt(state).putInt(reply).array()
     private fun spend(status: Int = 4, unique: Int = 1, expected: Int = 2) =
         ByteBuffer.allocate(44).putInt(status).put(ByteArray(32) { 5 }).putInt(unique).putInt(expected).array()
 
     @Test fun closedRoundContinuationKeepsItsLocalReasonAndRejectsPayloadOnRefusal() {
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, unifiedFailure(26))
-        val packet = ByteBuffer.allocate(48).putInt(26).array()
+        val packet = ByteBuffer.allocate(52).putInt(26).array()
         val failure = runCatching { UnifiedRoundAdoption.consume(packet) }
             .exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, failure.code)
         assertTrue(packet.all { it == 0.toByte() })
         for (status in listOf(-1, 12, 17, 18, 24, 25, 32, 33, 36)) {
-            val unknown = ByteBuffer.allocate(48).putInt(status).array()
+            val unknown = ByteBuffer.allocate(52).putInt(status).array()
             assertEquals(VaultFailureCode.STORAGE, (runCatching {
                 UnifiedRoundAdoption.consume(unknown)
             }.exceptionOrNull() as VaultFailure).code)
             assertTrue(unknown.all { it == 0.toByte() })
         }
-        val withPayload = ByteBuffer.allocate(48).putInt(26).put(1).array()
+        val withPayload = ByteBuffer.allocate(52).putInt(26).put(1).array()
         assertEquals(VaultFailureCode.STORAGE, (runCatching {
             UnifiedRoundAdoption.consume(withPayload)
         }.exceptionOrNull() as VaultFailure).code)
@@ -65,12 +65,12 @@ class UnifiedScanContractTest {
             31 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
         )) {
             assertEquals(expected, unifiedFailure(status))
-            val packet = ByteBuffer.allocate(48).putInt(status).array()
+            val packet = ByteBuffer.allocate(52).putInt(status).array()
             assertEquals(expected,
                 (runCatching { UnifiedRoundAdoption.consume(packet) }
                     .exceptionOrNull() as VaultFailure).code)
             assertTrue(packet.all { it == 0.toByte() })
-            val malformed = ByteBuffer.allocate(48).putInt(status).put(1).array()
+            val malformed = ByteBuffer.allocate(52).putInt(status).put(1).array()
             assertEquals(VaultFailureCode.STORAGE,
                 (runCatching { UnifiedRoundAdoption.consume(malformed) }
                     .exceptionOrNull() as VaultFailure).code)

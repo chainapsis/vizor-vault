@@ -112,7 +112,7 @@ final class IOSSigningRoundFake {
     frame: { [unowned self] _, index, storage, _, _, done in
       XCTAssertTrue(storage === owner); frameIndexes.append(index); frames.append(done)
     },
-    clearCamera: { _ in }, concealDisplay: { _ in },
+    reportCameraHidden: { _ in }, concealDisplay: { _ in },
     endKeepAwake: { [unowned self] in endKeepAwake($0) }, event: { [unowned self] in events.append($0) },
     makeAlias: { [unowned self] in
       aliases += 1
@@ -172,7 +172,7 @@ final class IOSSigningRoundFake {
     phase = VAULT_ROUND_PHASE_STOPPING
     XCTAssertNotNil(rounds.acceptFrame(test.roundScan(seed, state: 3, unique: 1, expected: 1), handle: alias))
     phase = VAULT_ROUND_PHASE_STOPPED
-    XCTAssertTrue(rounds.cameraStopped(handle: alias, result: test.roundHidden(seed), completeCamera: { true }))
+    XCTAssertTrue(rounds.cameraStopped(handle: alias))
   }
   func scanned(_ seed: UInt8 = 10) -> String { let alias = begin(seed); stop(alias, seed); return alias }
   func review(_ alias: String) -> [String: Any]? {
@@ -195,4 +195,131 @@ final class IOSSigningRoundFake {
     rounds.concealResponse(id: rounds.operation?.id ?? id, displayId: display) { status = try? $0.get()["status"] as? String }
     return status
   }
+}
+
+
+/// Test-only OS endpoint driven by the real Rust camera adapter. It performs
+/// no AVFoundation work but reports the same facts and executes actions twice
+/// safely, so native tests still exercise the Rust slot and explicit replies.
+final class IOSTestRustCameraHost: IOSRustCameraHost {
+  weak var bridge: NativeBridge?
+  let adapter: IOSRustCameraAdapter
+  let hostCameraId: UInt64
+  let ownerTicket: UInt64
+  let viewId: Int64
+  var handle: String
+  var use: IOSVaultStorageGate.Use?
+  var autoStream: Bool
+  var autoClose = true
+  var autoHiddenRelease = true
+  var actions: [UInt32] = []
+  var closeCount = 0
+  var releaseCount = 0
+  var closed = false
+  var paused = false
+  var pendingClose: ((Bool) -> Void)?
+  var holdClose = false
+
+  init(bridge: NativeBridge, adapter: IOSRustCameraAdapter, lease: IOSRustCameraLease,
+       use: IOSVaultStorageGate.Use, autoStream: Bool = true) {
+    self.bridge = bridge; self.adapter = adapter
+    self.hostCameraId = lease.cameraId; self.ownerTicket = lease.ownerTicket
+    self.viewId = lease.viewId; self.handle = lease.handle
+    self.use = use; self.autoStream = autoStream
+  }
+
+  func executeCameraAction(_ action: UInt32, snapshot: VaultCameraSnapshot,
+                           selectedHandle: String?) {
+    precondition(Thread.isMainThread)
+    actions.append(action)
+    switch action {
+    case VAULT_CAMERA_ACTION_RUN:
+      if autoStream {
+        adapter.hostDidOpen(cameraId: hostCameraId)
+        adapter.hostDidStream(cameraId: hostCameraId)
+      }
+    case VAULT_CAMERA_ACTION_PAUSE:
+      paused = true
+    case VAULT_CAMERA_ACTION_RESUME:
+      paused = false
+    case VAULT_CAMERA_ACTION_FENCE:
+      adapter.hostDidFence(cameraId: hostCameraId, true)
+    case VAULT_CAMERA_ACTION_REBIND:
+      if let selectedHandle { handle = selectedHandle }
+      adapter.hostDidRebind(cameraId: hostCameraId, true)
+    case VAULT_CAMERA_ACTION_FIRST_FRAME, VAULT_CAMERA_ACTION_TORCH:
+      break
+    case VAULT_CAMERA_ACTION_RELEASE_HOST:
+      let ok = releaseCameraHost()
+      adapter.hostDidRelease(cameraId: hostCameraId, ok: ok)
+    default:
+      break
+    }
+  }
+
+  func closeCameraPhysically(completion: @escaping (Bool) -> Void) {
+    precondition(Thread.isMainThread)
+    closeCount += 1
+    if closed { completion(true); return }
+    if holdClose {
+      pendingClose = completion; return
+    }
+    closed = autoClose
+    completion(autoClose)
+  }
+
+  func finishHeldClose(_ ok: Bool) {
+    closed = ok
+    let completion = pendingClose
+    pendingClose = nil
+    completion?(ok)
+  }
+
+  func releaseCameraHost() -> Bool {
+    precondition(Thread.isMainThread)
+    releaseCount += 1
+    if let use {
+      self.use = nil
+      if !use.closeAfterDrain() {
+        use.block(); use.close(); return false
+      }
+    }
+    return true
+  }
+
+  func cameraIngressOpened() {}
+
+  func cameraHostDisposed() {}
+}
+
+func reserveTestCamera(_ bridge: NativeBridge, viewId: Int64, handle: String,
+                       autoStream: Bool = true) -> (lease: IOSRustCameraLease, host: IOSTestRustCameraHost)? {
+  var created: IOSTestRustCameraHost?
+  let previous = bridge.cameraAdapter.testMakeHost
+  bridge.cameraAdapter.testMakeHost = { [weak bridge] lease, use, _ in
+    let host = IOSTestRustCameraHost(bridge: bridge!, adapter: bridge!.cameraAdapter,
+      lease: lease, use: use, autoStream: autoStream)
+    created = host
+    return host
+  }
+  defer { bridge.cameraAdapter.testMakeHost = previous }
+  guard let lease = bridge.cameraAdapter.reserve(
+    bridge: bridge, viewId: viewId, handle: handle, preview: IOSQrPreviewView(frame: .zero),
+    messenger: NativeBridgeTestMessenger()) else { return nil }
+  return created.map { (lease, $0) }
+}
+
+@discardableResult
+func startTestCamera(_ bridge: NativeBridge, cameraId: UInt64) -> UInt32 {
+  precondition(Thread.isMainThread)
+  return bridge.cameraAdapter.requestStart(cameraId: cameraId)
+}
+
+@discardableResult
+func closeTestTerminalCamera(_ bridge: NativeBridge, completion: @escaping (Bool) -> Void) -> Bool {
+  precondition(Thread.isMainThread)
+  bridge.cameraAdapter.closeAfterTerminalFrame { ok in
+    if Thread.isMainThread { completion(ok) } else { DispatchQueue.main.async { completion(ok) } }
+  }
+  return true
 }

@@ -35,8 +35,6 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
 
     fun createAddressScans() = AndroidVaultAddressScan(
         SystemVaultScheduler(), activity.lifecycleDriver, { host.isForeground },
-        { handle -> activity.rustAdmission.transition { activity.cameraAdmissions.beginScan(handle, CameraPurpose.RECEIVE_ADDRESS) } },
-        { handle -> activity.rustAdmission.transition { activity.cameraAdmissions.clearHandle(handle)?.invoke() } },
         { id -> addressPrivacyId = id; revokeScan("addressScan", id, userCancelled = true) },
         { coverReviewDisplay() }, RustPrivateWork(PrivateWorkCode.ADDRESS_SCAN),
         { id -> host.nativeScope?.takeIf { it.id == id }?.owner },
@@ -45,8 +43,6 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
     fun createSharedSpends() = AndroidSharedSpendCoordinator(
         SystemVaultScheduler(), { id, lease, completion -> activity.nativeVault.finishRound(id, lease, completion) },
         { event, arg, reply -> activity.lifecycleDriver.request(event, arg, reply) }, { host.isForeground },
-        { handle -> activity.rustAdmission.transition { activity.cameraAdmissions.beginScan(handle, CameraPurpose.SHARED_SPEND) } },
-        { handle -> activity.rustAdmission.transition { activity.cameraAdmissions.clearHandle(handle)?.invoke() } },
         { value -> deliverSharedSpendEvent(value) },
         beginKeepAwake = host.requestKeepAwake::begin,
         endKeepAwake = { host.requestKeepAwake.end(it) },
@@ -66,8 +62,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                         "replacementCandidate" to false, "signingRound" to true)
                 }
             }
-            override fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>> = activity.rustAdmission.transition {
-                activity.addressScans.adoptCandidate(id, stop).map { adopted ->
+            override fun address(id: String): Result<Map<String, Any?>> = activity.rustAdmission.transition {
+                activity.addressScans.adoptCandidate(id).map { adopted ->
                     mapOf("version" to 1, "id" to id, "handle" to adopted.handle)
                 }
             }
@@ -100,9 +96,6 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             }
         },
         { host.isForeground },
-        { handle -> activity.rustAdmission.transition { activity.cameraAdmissions.beginScan(handle, CameraPurpose.UNIFIED) } },
-        { handle, completion -> activity.cameraAdmissions.stopUnified(handle) { stopped -> activity.rustAdmission.transition { completion(stopped) } } },
-        { receipt -> activity.rustAdmission.transition { activity.cameraAdmissions.retireUnifiedStop(receipt) } },
         { id, selection -> activity.rustAdmission.transition {
             val scope = host.nativeScope?.takeIf { it.id == id && it.kind == ScopeKind.UNIFIED && it.owner.isCurrent }
                 ?: throw VaultFailure(VaultFailureCode.STORAGE)
@@ -120,12 +113,45 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         captureForSource = { id, handle, generation -> currentCapture?.takeIf {
             it.source.id == id && it.source.handle == handle && it.source.generation == generation
         } },
-        installConsumer = { record, binding ->
-            currentCapture === record && activity.cameraAdmissions.transferConsumer(record.source.admission, binding.handle) != null &&
-                record.rebindSelectedConsumer(binding)
-        },
+        installConsumer = { record, binding -> currentCapture === record && record.rebindSelectedConsumer(binding) },
         releaseCapture = ::releaseCaptureSlot,
     )
+
+    internal fun cameraFlowFailure(lease: RustCameraLease, reason: VaultFailureCode) {
+        val admission = currentCapture?.source?.admission ?: return
+        when (admission.purpose) {
+            CameraPurpose.UNIFIED -> activity.unifiedScans.cameraFailure(admission.handle, reason)
+            CameraPurpose.REQUEST_REVIEW -> activity.sharedSpends.cancelHandle(admission.handle)
+            CameraPurpose.RECEIVE_ADDRESS -> activity.addressScans.cancelHandle(admission.handle)
+        }
+    }
+
+    internal fun onCameraFenced(lease: RustCameraLease) {
+        val admission = currentCapture?.source?.admission ?: return
+        if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedScans.cameraFenced(admission.handle)
+    }
+
+    internal fun onCameraCaptureClosed(lease: RustCameraLease) {
+        val admission = currentCapture?.source?.admission ?: return
+        when (admission.purpose) {
+            CameraPurpose.RECEIVE_ADDRESS -> activity.addressScans.cameraStopped(admission.handle)
+            CameraPurpose.UNIFIED -> activity.unifiedScans.cameraClosed(admission.handle)
+            CameraPurpose.REQUEST_REVIEW -> {
+                if (activity.sharedSpends.ownsCamera(admission.handle)) {
+                    activity.sharedSpends.cameraStoppedAfterEvent64(admission.handle)
+                }
+            }
+        }
+    }
+
+    internal fun acceptUnifiedCamera(admission: CameraAdmission, bytes: ByteArray): Boolean =
+        activity.rustAdmission.transition { activity.unifiedScans.frame(admission, bytes) }
+
+    internal fun unsupportedUnifiedCamera(admission: CameraAdmission) =
+        activity.rustAdmission.transition { activity.unifiedScans.unsupported(admission.handle) }
+
+    internal fun acceptAddressCamera(admission: CameraAdmission, text: String): Boolean =
+        activity.rustAdmission.transition { activity.addressScans.acceptCandidate(admission.handle, text) }
 
     private fun deliverSharedSpendEvent(value: Map<String, Any?>) = activity.runOnUiThread {
         var selectedMailboxOwnsEvent = false
@@ -452,7 +478,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                     !activity.sharedSpends.hasCleanupFault && currentCapture?.let { record ->
                         record.source.id == id && record.closedAndDrained && record.presentationReleased &&
                             !record.hasCleanupFault && (record.selectedBinding?.handle ?: record.source.handle) == handle &&
-                            (record.source.admission.purpose == CameraPurpose.SHARED_SPEND ||
+                            (record.source.admission.purpose == CameraPurpose.REQUEST_REVIEW ||
                                 record.selectedBinding != null)
                     } == true) {
                     result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id))

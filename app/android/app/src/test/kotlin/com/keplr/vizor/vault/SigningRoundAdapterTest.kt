@@ -117,6 +117,7 @@ class SigningRoundAdapterTest {
         assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
         assertTrue(f.events.none { it["phase"] == "error" })
         assertTrue(f.coordinator.allowsTerminalResponse(alias))
+        f.native.event64()
         assertTrue(f.coordinator.cameraStopped(alias))
         assertTrue(f.coordinator.hasOwner)
         // Expiry still applies to the retained stage.
@@ -183,8 +184,8 @@ class SigningRoundAdapterTest {
             override fun stop(record: ScanCaptureRecord) {}
             override fun releasePresentation(record: ScanCaptureRecord) {}
         }).also { it.fence {} }
-        val packet = ByteBuffer.allocate(48).putInt(4).put(f.native.scan).putInt(1).putInt(2)
-            .putInt(1).array()
+        val packet = ByteBuffer.allocate(52).putInt(4).put(f.native.scan).putInt(1).putInt(2)
+            .putInt(1).putInt(0).array()
         f.native.adopted(ready = false)
         val alias = UnifiedRoundAdoption.consume(packet).use {
             f.coordinator.adoptUnifiedRound(f.id, it, record, true).getOrThrow().handle
@@ -257,6 +258,7 @@ class SigningRoundAdapterTest {
             val alias = coordinator.startRound(id).getOrThrow().handle
             assertNotEquals(native.scan.hex(), alias)
             assertTrue(coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+            native.event64()
             assertTrue(coordinator.cameraStopped(alias))
             return alias
         }
@@ -310,7 +312,7 @@ class SigningRoundAdapterTest {
             result.getOrThrow()
             callbacks.add("response")
         }
-        assertEquals(listOf("registration", "approval", "response"), callbacks)
+        assertEquals(listOf("approval", "response"), callbacks)
     }
 
     private fun cancelOutcome(f: Fixture, alias: String, ownerCurrent: () -> Boolean = { true }): SigningScanCancelOutcome {
@@ -502,8 +504,8 @@ class SigningRoundAdapterTest {
             override fun stop(record: ScanCaptureRecord) {}
             override fun releasePresentation(record: ScanCaptureRecord) {}
         }).also { it.fence {} }
-        val packet = ByteBuffer.allocate(48).putInt(0).put(f.native.scan).putInt(1).putInt(1)
-            .putInt(3).array()
+        val packet = ByteBuffer.allocate(52).putInt(0).put(f.native.scan).putInt(1).putInt(1)
+            .putInt(3).putInt(0).array()
         f.native.adopted(ready = true)
         UnifiedRoundAdoption.consume(packet).use { first ->
             val adopted = f.coordinator.adoptUnifiedRound(f.id, first, stop, true).getOrThrow()
@@ -513,6 +515,7 @@ class SigningRoundAdapterTest {
             stop.close {}
             stop.observeConcealed(stop.source); stop.observeEndpointRetired(stop.source); stop.observeUnbound(stop.source)
             stop.observeCameraClosed(stop.source); stop.observeChannelRetired(stop.source); stop.observeCaptureUseClosed(stop.source)
+            f.native.event64()
             assertTrue(f.coordinator.cameraStopped(adopted.handle))
             assertEquals(1, f.native.physicalStops)
             assertTrue(stop.acknowledgeHidden(f.id, adopted.handle, "request"))
@@ -536,8 +539,8 @@ class SigningRoundAdapterTest {
             override fun stop(record: ScanCaptureRecord) {}
             override fun releasePresentation(record: ScanCaptureRecord) {}
         }).also { it.fence {} }
-            val packet = ByteBuffer.allocate(48).putInt(4).put(f.native.scan).putInt(1).putInt(2)
-                .putInt(1).array()
+            val packet = ByteBuffer.allocate(52).putInt(4).put(f.native.scan).putInt(1).putInt(2)
+                .putInt(1).putInt(0).array()
             f.native.adopted(ready = false)
             UnifiedRoundAdoption.consume(packet).use { first ->
                 val adopted = f.coordinator.adoptUnifiedRound(f.id, first, stop, activate)
@@ -647,8 +650,8 @@ class SigningRoundAdapterTest {
                 override fun cleanupFailed(record: ScanCaptureRecord) { f.owner.block() }
                 override fun releasePresentation(record: ScanCaptureRecord) = error("No physical close or hidden ACK in this component test")
             }).also { it.fence {} }
-            val packet = ByteBuffer.allocate(48).putInt(4).put(f.native.scan).putInt(1).putInt(2)
-                .putInt(1).array()
+            val packet = ByteBuffer.allocate(52).putInt(4).put(f.native.scan).putInt(1).putInt(2)
+                .putInt(1).putInt(0).array()
             f.native.adopted(ready = false)
             val alias = UnifiedRoundAdoption.consume(packet).use {
                 f.coordinator.adoptUnifiedRound(f.id, it, record, true).getOrThrow().handle
@@ -803,46 +806,6 @@ class SigningRoundAdapterTest {
         assertEquals(mapOf("code" to "storage"), event["result"])
     }
 
-    @Test fun readyAdoptionStoppedStorageFailurePublishesOneErrorEvent() {
-        val f = Fixture()
-        val capture = CameraAdmission(1, 2, "cc".repeat(32), 1, CameraPurpose.UNIFIED)
-        val stop = ScanCaptureRecord(ScanCaptureSource(1, f.id, capture.handle, 1, capture), object : ScanCaptureResources {
-            override fun stop(record: ScanCaptureRecord) {}
-            override fun releasePresentation(record: ScanCaptureRecord) {}
-        }).also { it.fence {} }
-        val packet = ByteBuffer.allocate(48).putInt(0).put(f.native.scan).putInt(1).putInt(1)
-            .putInt(3).array()
-        f.native.adopted(ready = true)
-        UnifiedRoundAdoption.consume(packet).use { first ->
-            val adopted = f.coordinator.adoptUnifiedRound(f.id, first, stop, true).getOrThrow()
-            stop.close {}
-            stop.observeConcealed(stop.source); stop.observeEndpointRetired(stop.source); stop.observeUnbound(stop.source)
-            stop.observeCameraClosed(stop.source); stop.observeChannelRetired(stop.source); stop.observeCaptureUseClosed(stop.source)
-            f.native.stoppedStatus = 9
-            assertFalse(f.coordinator.cameraStopped(adopted.handle))
-            f.scheduler.drain()
-            assertTrue(f.coordinator.hasCleanupFault)
-            assertFalse(f.coordinator.hasOwner)
-            val event = f.events.single()
-            assertEquals("error", event["phase"])
-            assertEquals(mapOf("code" to "storage"), event["result"])
-        }
-    }
-
-    @Test fun stoppedStorageFailurePublishesOneErrorEventForItsClose() {
-        val f = Fixture()
-        val alias = f.coordinator.startRound(f.id).getOrThrow().handle
-        assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
-        f.native.stoppedStatus = 9
-        assertFalse(f.coordinator.cameraStopped(alias))
-        f.scheduler.drain()
-        assertTrue(f.coordinator.hasCleanupFault)
-        assertFalse(f.coordinator.hasOwner)
-        val event = f.events.single()
-        assertEquals("error", event["phase"])
-        assertEquals(mapOf("code" to "storage"), event["result"])
-    }
-
     @Test fun `native progress and physical stop publish the events that advance Flutter`() {
         val f = Fixture()
         val alias = f.coordinator.startRound(f.id).getOrThrow().handle
@@ -855,6 +818,7 @@ class SigningRoundAdapterTest {
         assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(2)).getOrThrow().complete)
         f.scheduler.drain()
         assertEquals(1, f.events.size)
+        f.native.event64()
         assertTrue(f.coordinator.cameraStopped(alias))
         assertFalse(f.coordinator.cameraStopped(alias))
         f.scheduler.drain()
@@ -872,7 +836,7 @@ class SigningRoundAdapterTest {
             val stale = f.coordinator.startRound(f.id).getOrThrow().handle
             f.native.frameState = if (ready) 3 else 1
             f.coordinator.scanFrame(stale, byteArrayOf(1)).getOrThrow()
-            if (ready) assertTrue(f.coordinator.cameraStopped(stale))
+            if (ready) { f.native.event64(); assertTrue(f.coordinator.cameraStopped(stale)) }
             val delayedEvent = f.scheduler.mains.removeFirst()
             f.coordinator.cancelRoundScan(f.id, stale) {}
             f.scheduler.drain()
@@ -917,7 +881,7 @@ class SigningRoundAdapterTest {
         )) {
             val f = Fixture()
             val alias = f.coordinator.startRound(f.id).getOrThrow().handle
-            f.native.framePacketOverride = ByteBuffer.allocate(48).putInt(status).array()
+            f.native.framePacketOverride = ByteBuffer.allocate(52).putInt(status).array()
             val result = f.coordinator.scanFrame(alias, byteArrayOf(1))
             assertEquals(VaultFailureCode.NATIVE, (result.exceptionOrNull() as VaultFailure).code)
             assertEquals(status.toLong(), (result.exceptionOrNull() as VaultFailure).nativeStatus)
@@ -935,10 +899,10 @@ class SigningRoundAdapterTest {
     }
 
     @Test fun `round progress token mismatch and truncated refusals keep native failure and cleanup`() {
-        val wrongToken = ByteBuffer.allocate(48).putInt(0).put(ByteArray(32) { 9 })
-            .putInt(1).putInt(1).putInt(3).array()
+        val wrongToken = ByteBuffer.allocate(52).putInt(0).put(ByteArray(32) { 9 })
+            .putInt(1).putInt(1).putInt(3).putInt(CameraFrame.PROGRESS).array()
         val malformed = listOf(wrongToken) + listOf(1, 3, 8, 11).map {
-            ByteBuffer.allocate(48).putInt(it).array().copyOf(55)
+            ByteBuffer.allocate(52).putInt(it).array().copyOf(55)
         }
         for (packet in malformed) {
             val f = Fixture()
@@ -1514,6 +1478,7 @@ class SigningRoundAdapterTest {
         assertFalse(f.coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
         f.native.frameState = 3
         assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+        f.native.event64()
         assertTrue(f.coordinator.cameraStopped(alias))
         assertTrue(f.awake)
         f.coordinator.acknowledgeRoundHidden(f.id, alias) { assertTrue(it.isSuccess) }
@@ -1561,7 +1526,7 @@ class SigningRoundAdapterTest {
         assertArrayEquals(original, f.native.intakeArguments[0].first)
         assertArrayEquals(f.native.scan, f.native.intakeArguments[1].first)
         f.native.intakeArguments.forEach { assertArrayEquals(byteArrayOf(1), it.second) }
-        for (arguments in listOf(f.native.stoppedArguments, f.native.hiddenArguments)) {
+        for (arguments in listOf(f.native.closedScanArguments, f.native.hiddenArguments)) {
             assertEquals(2, arguments.size)
             assertArrayEquals(original, arguments[0])
             assertArrayEquals(f.native.scan, arguments[1])
@@ -1580,6 +1545,7 @@ class SigningRoundAdapterTest {
         val adoption = f.coordinator.startRound(f.id).getOrThrow()
         assertTrue(adoption.replacementCandidate)
         assertTrue(f.coordinator.scanFrame(adoption.handle, byteArrayOf(1)).getOrThrow().complete)
+        f.native.event64()
         assertTrue(f.coordinator.cameraStopped(adoption.handle))
         var replayResult: Result<Map<String, Any?>>? = null
         f.coordinator.acknowledgeRoundHidden(f.id, adoption.handle) { replayResult = it }
@@ -1647,6 +1613,7 @@ class SigningRoundAdapterTest {
             f.native.outcome = 3
             f.native.nativeId = "99".repeat(32)
             assertTrue(f.coordinator.scanFrame(adoption.handle, byteArrayOf(1)).getOrThrow().complete)
+            f.native.event64()
             assertTrue(f.coordinator.cameraStopped(adoption.handle))
             var result: Result<Map<String, Any?>>? = null
             f.coordinator.acknowledgeRoundHidden(f.id, adoption.handle) { result = it }

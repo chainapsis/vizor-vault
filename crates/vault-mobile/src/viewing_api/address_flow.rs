@@ -27,8 +27,6 @@ pub const LIFECYCLE_HIDDEN: u32 = 39;
 /// `FLOW_RETIRE` ran. The cleanup-fault fact says it did not confirm.
 pub const LIFECYCLE_EFFECTS_DONE: u32 = 40;
 
-/// Register the camera alias for this flow.
-pub const LIFECYCLE_EFFECT_CAMERA_REGISTER: u32 = 1 << 16;
 /// Close the capture, then report `CAMERA_CLOSED`.
 pub const LIFECYCLE_EFFECT_CAMERA_CLOSE: u32 = 1 << 17;
 /// Call [`vault_address_verify`] on a worker, then report `WORK_DONE`.
@@ -183,21 +181,36 @@ fn faults(refusal: VaultNativeStatus) -> bool {
 /// Closes an open flow at once and returns its effects. Nothing here waits for
 /// native: the caller drops the returned session after the locks.
 fn close(owner: &mut ViewingOwner, refusal: VaultNativeStatus, cover: bool) -> (u32, SessionState) {
-    let Some(flow) = owner.address_flows.current.as_mut() else {
+    let Some(ticket) = owner.address_flows.current.as_ref().map(|flow| flow.ticket) else {
         return (0, SessionState::Idle);
     };
-    let (refusal, session) = match take_session(&flow.handle) {
-        Ok(session) => (refusal, session),
-        Err(status) => (status, SessionState::Idle),
+    let (refusal, session) = {
+        let flow = owner
+            .address_flows
+            .current
+            .as_mut()
+            .expect("validated address flow");
+        let (refusal, session) = match take_session(&flow.handle) {
+            Ok(session) => (refusal, session),
+            Err(status) => (status, SessionState::Idle),
+        };
+        flow.phase = FLOW_CLOSING;
+        flow.refusal = refusal;
+        flow.covered = cover || faults(refusal);
+        (refusal, session)
     };
-    flow.phase = FLOW_CLOSING;
-    flow.refusal = refusal;
-    flow.covered = cover || faults(refusal);
-    let covered = flow.covered;
+    let covered = owner
+        .address_flows
+        .current
+        .as_ref()
+        .is_some_and(|flow| flow.covered);
     if faults(refusal) {
         owner
             .session_control
             .report_work_fault(1 << VAULT_WORK_ADDRESS_SCAN);
+    }
+    if let Some(epoch) = super::camera::epoch(owner, ticket) {
+        super::camera::close_owned(owner, ticket, epoch, refusal);
     }
     let effects = if covered {
         CLOSE_EFFECTS
@@ -227,7 +240,26 @@ fn start(owner: &mut ViewingOwner, facts: u32, ticket: u64) -> Result<(), VaultN
     if !admits(owner, ticket, VAULT_WORK_ADDRESS_SCAN) {
         return Err(VaultNativeStatus::Pending);
     }
-    let handle = native_api::with_owner(|session| session.address_begin(Instant::now()))??;
+    super::camera::register(
+        owner,
+        ticket,
+        super::camera::VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS,
+    )?;
+    let handle = match native_api::with_owner(|session| session.address_begin(Instant::now())) {
+        Ok(Ok(handle)) => handle,
+        Ok(Err(status)) => {
+            if let Some(epoch) = super::camera::epoch(owner, ticket) {
+                super::camera::close_owned(owner, ticket, epoch, VaultNativeStatus::Ok);
+            }
+            return Err(status);
+        }
+        Err(status) => {
+            if let Some(epoch) = super::camera::epoch(owner, ticket) {
+                super::camera::close_owned(owner, ticket, epoch, VaultNativeStatus::Ok);
+            }
+            return Err(status);
+        }
+    };
     install(owner, ticket, handle, FLOW_SCANNING);
     Ok(())
 }
@@ -247,7 +279,7 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
     };
     if event == LIFECYCLE_SCAN_START {
         match start(&mut owner, facts, ticket) {
-            Ok(()) => result.effects = LIFECYCLE_EFFECT_CAMERA_REGISTER,
+            Ok(()) => {}
             Err(status) => result.status = status,
         }
         return result;
@@ -510,6 +542,9 @@ pub unsafe extern "C" fn vault_flow_fragment(
     // SAFETY: This entry forwards the caller's pointer and length contract.
     let mut result = unsafe { flow_fragment(ticket, bytes, len) };
     super::camera::follow_clocked(&mut result);
+    if result.reply == 0 {
+        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
+    }
     result
 }
 
@@ -518,6 +553,7 @@ pub unsafe extern "C" fn vault_flow_fragment(
 unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
     if bytes.is_null() {
+        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     }
     let unified = healthy_lock().ok().is_some_and(|owner| {
@@ -532,11 +568,13 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
         return super::unified_flow::fragment(ticket, input);
     }
     if len == 0 || len > address_api::MAX_CANDIDATE_BYTES {
+        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     }
     // SAFETY: The bounded caller-owned bytes satisfy this function's contract.
     let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
     if !bytes.iter().all(u8::is_ascii_graphic) {
+        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     }
     let recognized = {
@@ -554,6 +592,7 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
         }
     };
     if recognized == Err(VaultNativeStatus::InvalidInput) {
+        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     }
     let candidate = Zeroizing::new(bytes.to_vec());
@@ -564,33 +603,54 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
         return result;
     };
     // The camera admission this frame passed already read the foreground.
-    let interruption = interruption(&owner, ticket, VAULT_FACT_FOREGROUND);
-    let Some(flow) = owner
+    let Some(flow_handle) = owner
         .address_flows
         .exact(ticket)
         .filter(|flow| flow.phase == FLOW_SCANNING)
+        .map(|flow| flow.handle.clone())
     else {
         result.status = VaultNativeStatus::InvalidHandle;
+        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     };
+    let interruption = interruption(&owner, ticket, VAULT_FACT_FOREGROUND);
+    let reply = super::camera::frame_reply(
+        &owner,
+        ticket,
+        super::camera::VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS,
+        None,
+        false,
+    );
+    let admitted = reply == super::camera::VAULT_CAMERA_FRAME_PROGRESS
+        || reply == super::camera::VAULT_CAMERA_FRAME_TERMINAL;
+    if interruption.is_none() && !admitted {
+        result.reply = reply;
+        return result;
+    }
     let refusal = match (interruption, recognized) {
         (Some(refusal), _) => Err(refusal),
         (None, Err(VaultNativeStatus::Internal)) => Err(VaultNativeStatus::Internal),
         (None, Err(_)) => Err(VaultNativeStatus::InvalidHandle),
         (None, Ok(())) => {
-            native_api::with_owner(|session| session.address_candidate(&flow.handle, candidate))
+            native_api::with_owner(|session| session.address_candidate(&flow_handle, candidate))
                 .and_then(|kept| kept)
         }
     };
     let session = match refusal {
         Ok(()) => {
-            flow.phase = FLOW_STOPPING;
-            result.effects = LIFECYCLE_EFFECT_CAMERA_CLOSE;
+            if let Some(flow) = owner.address_flows.exact(ticket) {
+                flow.phase = FLOW_STOPPING;
+            }
+            result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
+            if let Some(epoch) = super::camera::epoch(&owner, ticket) {
+                super::camera::close_owned(&mut owner, ticket, epoch, VaultNativeStatus::Ok);
+            }
             SessionState::Idle
         }
         Err(refusal) => {
             let (effects, session) = close(&mut owner, refusal, true);
             result.effects = effects;
+            result.reply = super::camera::VAULT_CAMERA_FRAME_PROGRESS;
             session
         }
     };

@@ -26,6 +26,7 @@ pub extern "C" fn vault_custody_round_scan_begin() -> VaultRoundScanResult {
                     unique_fragments: 0,
                     expected_fragments: 0,
                     frame_state: if value.replacement_candidate { 4 } else { 0 },
+                    frame_reply: 0,
                 },
                 Err(status) => VaultRoundScanResult::error(status),
             }
@@ -36,6 +37,10 @@ pub extern "C" fn vault_custody_round_scan_begin() -> VaultRoundScanResult {
 
 fn scan_frame_result(scan: RoundScanHandle, value: RoundScanFrameResult) -> VaultRoundScanResult {
     let (status, unique_fragments, expected_fragments, frame_state) = match value.status {
+        RoundScanFrameStatus::Refused { reply } => {
+            let _ = reply;
+            (VaultNativeStatus::Pending, 0, 0, 0)
+        }
         RoundScanFrameStatus::Incomplete {
             unique_fragments,
             expected_fragments,
@@ -70,6 +75,7 @@ fn scan_frame_result(scan: RoundScanHandle, value: RoundScanFrameResult) -> Vaul
         unique_fragments,
         expected_fragments,
         frame_state,
+        frame_reply: value.reply,
     }
 }
 
@@ -145,6 +151,7 @@ pub(crate) fn adopt_unified_round_ticket(ticket: u64) -> VaultRoundScanResult {
                             unique_fragments,
                             expected_fragments,
                         } => (false, unique_fragments, expected_fragments),
+                        RoundScanFrameStatus::Refused { .. } => (false, 0, 0),
                     };
                     viewing_api::unified_flow::round_adopt_succeeded(
                         ticket, ready, unique, expected,
@@ -224,21 +231,6 @@ pub extern "C" fn vault_round_scan_status(scan: VaultNativeToken) -> VaultRoundS
             Err(status) => VaultRoundScanStatusResult::error(status),
         },
         || VaultRoundScanStatusResult::error(VaultNativeStatus::Internal),
-    )
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_round_camera_stopped(scan: VaultNativeToken) -> VaultRoundHiddenResult {
-    let _network_entry = crate::network_api::entry();
-    catch_result(
-        || match round_api::camera_stopped(&RoundScanHandle::from_token(scan)) {
-            Ok(value) => VaultRoundHiddenResult {
-                status: VaultNativeStatus::Ok,
-                hidden: value.hidden.into_token(),
-            },
-            Err(status) => VaultRoundHiddenResult::error(status),
-        },
-        || VaultRoundHiddenResult::error(VaultNativeStatus::Internal),
     )
 }
 

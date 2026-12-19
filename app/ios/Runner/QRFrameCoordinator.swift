@@ -464,7 +464,8 @@ final class IOSQrFrameCoordinator {
 
   func resumeTransferred() -> Bool {
     dispatchPrecondition(condition: .onQueue(.main))
-    guard !active, !inFlight, currentRelease == nil, !addressStopPending else { return false }
+    guard !inFlight, currentRelease == nil, !addressStopPending else { return false }
+    if active { return true }
     generation &+= 1
     lastSubmittedFragment = nil
     active = true

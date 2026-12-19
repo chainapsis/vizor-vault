@@ -348,6 +348,7 @@ fn scan_begin_admission(
     if viewing.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
+    viewing_api::camera::register_round_scan(&mut viewing)?;
     let identity =
         viewing_api::selected_identity(&viewing).ok_or(VaultNativeStatus::ViewingUnavailable)?;
     let origin = viewing_api::selected_origin(&viewing).ok_or(VaultNativeStatus::ViewingStale)?;
@@ -429,8 +430,10 @@ fn scan_begin_admission(
             RoundIntakeSession { phase: collecting },
         ))));
     }
+    let scan_handle = RoundScanHandle(scan);
+    let _ = viewing_api::camera::bind_round_scan_to_waiting_slot(&mut viewing, scan_handle.clone());
     Ok(RoundScanBegin {
-        scan: RoundScanHandle(scan),
+        scan: scan_handle,
         replacement_candidate: has_predecessor,
     })
 }
@@ -477,8 +480,10 @@ pub(crate) fn adopt_unified_ticket_supported_locked(
     session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
         RoundIntakeSession { phase: collecting },
     ))));
+    let scan_handle = RoundScanHandle(scan);
+    let _ = viewing_api::camera::bind_round_scan(viewing, ticket, scan_handle.clone());
     Ok(RoundScanBegin {
-        scan: RoundScanHandle(scan),
+        scan: scan_handle,
         replacement_candidate: false,
     })
 }
@@ -490,7 +495,7 @@ pub(crate) fn replay_unified_first_fragment(
     scan: &RoundScanHandle,
     fragment: &str,
 ) -> Result<RoundScanFrameResult, VaultNativeStatus> {
-    let replay = catch_unwind(AssertUnwindSafe(|| scan_frame(scan, fragment)))
+    let replay = catch_unwind(AssertUnwindSafe(|| scan_frame_inner(scan, fragment, false)))
         .unwrap_or(Err(VaultNativeStatus::Internal));
     match replay {
         Ok(result) => Ok(result),
@@ -506,6 +511,14 @@ pub(crate) fn replay_unified_first_fragment(
 pub fn scan_frame(
     scan: &RoundScanHandle,
     fragment: &str,
+) -> Result<RoundScanFrameResult, VaultNativeStatus> {
+    scan_frame_inner(scan, fragment, true)
+}
+
+fn scan_frame_inner(
+    scan: &RoundScanHandle,
+    fragment: &str,
+    camera_gate: bool,
 ) -> Result<RoundScanFrameResult, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
@@ -536,6 +549,21 @@ pub fn scan_frame(
         };
         if collecting.context.scan != scan.0 {
             return Err(VaultNativeStatus::InvalidHandle);
+        }
+        if camera_gate {
+            #[cfg(test)]
+            {
+                let _ = viewing_api::camera::ensure_test_round_camera(&mut viewing, scan.clone());
+            }
+            let reply = viewing_api::camera::scan_frame_reply(&viewing, scan, None, false);
+            if reply != viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS
+                && reply != viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
+            {
+                return Ok(RoundScanFrameResult {
+                    status: RoundScanFrameStatus::Refused { reply },
+                    reply,
+                });
+            }
         }
         if !collecting.context.is_current(&viewing) {
             return Err(VaultNativeStatus::ViewingStale);
@@ -722,7 +750,16 @@ pub fn scan_frame(
             return Err(VaultNativeStatus::ViewingStale);
         }
     }
-    Ok(RoundScanFrameResult { status })
+    let reply = match status {
+        RoundScanFrameStatus::RequestReady { .. } => {
+            viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
+        }
+        RoundScanFrameStatus::Incomplete { .. } | RoundScanFrameStatus::Duplicate { .. } => {
+            viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS
+        }
+        RoundScanFrameStatus::Refused { reply } => reply,
+    };
+    Ok(RoundScanFrameResult { status, reply })
 }
 
 pub fn scan_status(scan: &RoundScanHandle) -> Result<RoundScanStatus, VaultNativeStatus> {
@@ -803,6 +840,8 @@ pub fn camera_stopped(scan: &RoundScanHandle) -> Result<RoundHiddenResult, Vault
     let (result, deferred) = camera_stopped_locked(&mut viewing, scan);
     drop(viewing);
     drop(deferred);
+    #[cfg(test)]
+    viewing_api::camera::test_finish_round_camera(scan);
     result
 }
 

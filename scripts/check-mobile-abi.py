@@ -217,7 +217,20 @@ class RoundScanResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("scan", Token),
                 ("unique_fragments", ctypes.c_uint32),
                 ("expected_fragments", ctypes.c_uint32),
-                ("frame_state", ctypes.c_uint32)]
+                ("frame_state", ctypes.c_uint32),
+                ("frame_reply", ctypes.c_uint32)]
+
+
+class VaultCameraSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64), ("consumer_epoch", ctypes.c_uint64),
+                ("phase", ctypes.c_uint32), ("purpose", ctypes.c_uint32),
+                ("actions", ctypes.c_uint32), ("refusal", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("fault", ctypes.c_uint32)]
+
+
+class RoundScanStatusResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("phase", ctypes.c_uint32),
+                ("unique_fragments", ctypes.c_uint32), ("expected_fragments", ctypes.c_uint32)]
 
 
 class RoundHiddenResult(ctypes.Structure):
@@ -449,8 +462,10 @@ def main():
     library.vault_custody_export_begin.restype = LeaseResult
     assert ctypes.sizeof(LeaseResult) == 36
     assert ctypes.sizeof(RoundLeaseResult) == 36
-    assert ctypes.sizeof(RoundScanResult) == 48
+    assert ctypes.sizeof(RoundScanResult) == 52
     assert RoundScanResult.frame_state.offset == 44
+    assert RoundScanResult.frame_reply.offset == 48
+    assert ctypes.sizeof(VaultCameraSnapshot) == 40
     library.vault_unified_scan_adopt_address.argtypes = [ctypes.c_uint64]
     library.vault_unified_scan_adopt_address.restype = ctypes.c_uint32
     library.vault_unified_scan_adopt_round.argtypes = [ctypes.c_uint64]
@@ -463,6 +478,12 @@ def main():
         ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64,
     ]
     library.vault_lifecycle_event.restype = LifecycleResult
+    library.vault_camera_snapshot.argtypes = [ctypes.c_uint64]
+    library.vault_camera_snapshot.restype = VaultCameraSnapshot
+    library.vault_camera_reserve.argtypes = [
+        ctypes.c_uint64, ctypes.c_int64, ctypes.c_uint64, ctypes.c_uint32,
+    ]
+    library.vault_camera_reserve.restype = LifecycleResult
     library.vault_unified_flow_snapshot.argtypes = [ctypes.c_uint64]
     library.vault_unified_flow_snapshot.restype = FlowSnapshot
     library.vault_custody_export_finish.argtypes = [Token]
@@ -514,7 +535,6 @@ def main():
     round_functions = {
         "vault_custody_round_scan_begin": ([], RoundScanResult),
         "vault_round_scan_frame": ([Token, pointer, ctypes.c_size_t], RoundScanResult),
-        "vault_round_camera_stopped": ([Token], RoundHiddenResult),
         "vault_round_acknowledge_hidden": ([Token], RoundHiddenAckResult),
         "vault_round_prepare_hidden": ([Token], RoundPreparedResult),
         "vault_round_prepared_review": ([Token], RoundReviewResult),
@@ -554,6 +574,43 @@ def main():
             result = library.vault_round_scan_frame(scan, source, len(source))
         assert result is not None
         return result
+
+    def camera_event(event, now_ms, camera, facts=1):
+        return library.vault_lifecycle_event(event, now_ms, facts, camera)
+
+    def start_round_scan():
+        work = library.vault_work_begin(3)
+        assert work != 0
+        scan = library.vault_custody_round_scan_begin()
+        assert scan.status == 0
+        reserved = library.vault_camera_reserve(work, 7, 20, 1)
+        assert reserved.status == 0 and reserved.reply == 0 and reserved.ticket != 0, (reserved.status, reserved.reply, reserved.ticket, library.vault_camera_snapshot(0).phase, library.vault_camera_snapshot(0).ticket, library.vault_viewing_status())
+        camera = reserved.ticket
+        started = camera_event(57, 20, camera)
+        assert started.status == 0
+        snap = library.vault_camera_snapshot(camera)
+        assert snap.ticket == camera and snap.phase == 3 and snap.actions & 1
+        ack = library.vault_lifecycle_event(67, 20, 1, (snap.revision << 32) | camera)
+        assert ack.status == 0
+        assert camera_event(58, 21, camera).status == 0
+        assert camera_event(59, 22, camera).status == 0
+        snap = library.vault_camera_snapshot(camera)
+        assert snap.phase == 5 and snap.actions & (32 | 64)
+        ack = library.vault_lifecycle_event(67, 22, 1, (snap.revision << 32) | camera)
+        assert ack.status == 0
+        return work, scan, camera
+
+    def stop_round_camera(camera):
+        closed = camera_event(64, 30, camera)
+        assert closed.status == 0
+        hidden = camera_event(65, 30, camera)
+        assert hidden.status == 0
+        released = camera_event(62, 30, camera)
+        assert released.status == 0
+        assert library.vault_camera_snapshot(0).ticket == 0
+
+    def end_round_work(work):
+        assert library.vault_work_end(work) == 0
 
     def take(result):
         try:
@@ -780,9 +837,12 @@ def main():
     assert prepared_address_export("mainnet") == prepared_address_export("mainnet")
     assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (3, b"")
     # Untrusted Testnet QR bytes cannot change the installed Mainnet selection.
-    wrong_network_scan = library.vault_custody_round_scan_begin()
-    assert wrong_network_scan.status == 0 and any(wrong_network_scan.scan.bytes)
-    assert feed_round(wrong_network_scan.scan).status == 11
+    wrong_work, wrong_network_scan, wrong_camera = start_round_scan()
+    assert any(wrong_network_scan.scan.bytes)
+    wrong_result = feed_round(wrong_network_scan.scan)
+    assert wrong_result.status == 11
+    stop_round_camera(wrong_camera)
+    end_round_work(wrong_work)
     after_rejection = library.vault_network_state()
     assert (after_rejection.status, after_rejection.network, after_rejection.epoch) == (
         initial_network.status, initial_network.network, initial_network.epoch,
@@ -810,11 +870,12 @@ def main():
     ticket = library.vault_work_begin(4)
     assert ticket != 0
     started = library.vault_lifecycle_event(47, 0, 1, ticket)
-    assert started.status == 0 and started.effects == 1 << 28
+    assert started.status == 0 and started.effects == 0
     rejected_round = library.vault_unified_scan_adopt_round(ticket)
     assert rejected_round.status == 2 and not any(rejected_round.scan.bytes)
     assert rejected_round.unique_fragments == rejected_round.expected_fragments == 0
     assert rejected_round.frame_state == 0
+    assert rejected_round.frame_reply == 0
     assert library.vault_work_end(ticket) == 0
     assert library.vault_unified_flow_snapshot(ticket).phase == 0
 
@@ -1112,12 +1173,11 @@ def main():
     assert library.vault_round_cancel_intake(second.scan) == 0
 
     def prepare_round_candidate():
-        scan = library.vault_custody_round_scan_begin()
-        assert scan.status == 0
-        assert feed_round(scan.scan).status == 0
-        stopped = library.vault_round_camera_stopped(scan.scan)
-        assert stopped.status == 0
-        candidate = library.vault_round_prepare_hidden(stopped.hidden)
+        work, scan, camera = start_round_scan()
+        ready = feed_round(scan.scan)
+        assert ready.status == 0 and ready.frame_reply == 4
+        stop_round_camera(camera)
+        candidate = library.vault_round_prepare_hidden(scan.scan)
         assert candidate.status == 0 and candidate.outcome == 1
         assert any(candidate.candidate.bytes) and 0 < candidate.review_bytes <= CAP
         assert not any(candidate.response.display.bytes) and not any(candidate.response.acknowledgement.bytes)
@@ -1135,9 +1195,9 @@ def main():
         assert (pending.status, pending.state) == (0, 1) and not any(pending.review.bytes)
         denied = library.vault_round_approve(candidate.candidate, candidate.review_binding, 32, 0)
         assert denied.status != 0 and not any(denied.lease.bytes)
-        return scan, candidate
+        return work, scan, candidate
 
-    prepared_scan, candidate = prepare_round_candidate()
+    prepared_work, prepared_scan, candidate = prepare_round_candidate()
     wrong = (ctypes.c_uint8 * 32).from_buffer_copy(candidate.review_binding)
     wrong[0] ^= 1
     refused = library.vault_round_commit_prepared(candidate.candidate, wrong, 32)
@@ -1151,22 +1211,22 @@ def main():
     assert (queried.status, queried.state) == (0, 2)
     assert bytes(committed) == bytes(duplicate) == bytes(queried)
     assert library.vault_round_cancel_intake(prepared_scan.scan) == 0
+    end_round_work(prepared_work)
     retired = library.vault_round_prepared_state(candidate.candidate)
     assert (retired.status, retired.state) == (0, 3) and not any(retired.review.bytes)
-    prepared_scan, candidate = prepare_round_candidate()
+    prepared_work, prepared_scan, candidate = prepare_round_candidate()
     aborted = library.vault_round_abort_prepared(candidate.candidate)
     assert (aborted.status, aborted.retained) == (0, 0)
     repeated = library.vault_round_abort_prepared(candidate.candidate)
     assert (repeated.status, repeated.retained) == (0, 0)
+    end_round_work(prepared_work)
 
     def review_round():
-        scan = library.vault_custody_round_scan_begin()
-        assert scan.status == 0
+        work, scan, camera = start_round_scan()
         ready = feed_round(scan.scan)
-        assert ready.status == 0 and ready.frame_state == 3
-        stopped = library.vault_round_camera_stopped(scan.scan)
-        assert stopped.status == 0
-        acknowledged = library.vault_round_acknowledge_hidden(stopped.hidden)
+        assert ready.status == 0 and ready.frame_state == 3 and ready.frame_reply == 4
+        stop_round_camera(camera)
+        acknowledged = library.vault_round_acknowledge_hidden(scan.scan)
         assert acknowledged.status == 0 and acknowledged.outcome == 1
         review = library.vault_custody_round_review(acknowledged.review)
         try:
@@ -1179,12 +1239,12 @@ def main():
             assert value["member_count"] == 1
         finally:
             library.vault_mobile_free(review.review_json)
-        return acknowledged, binding
+        return work, acknowledged, binding
 
     # The same native round ABI used on both platforms replaces the retired
     # flat owner. Original-PCZT signature verification is also exercised by the
     # round ABI Rust tests and the mandatory native signing-UI lane.
-    active, binding = review_round()
+    active_work, active, binding = review_round()
     try:
         wrong = bytearray(binding)
         wrong[0] ^= 1
@@ -1232,6 +1292,7 @@ def main():
         assert rejected.status == 1 and not rejected.modules.data and rejected.modules.len == 0
     finally:
         assert library.vault_round_terminal_cancel(active.terminal_cancel) == 0
+        end_round_work(active_work)
     assert library.vault_viewing_invalidate() == 0
     assert library.vault_viewing_status() == 14
 
@@ -1252,7 +1313,7 @@ def main():
                    "prepared Quantum-Safe address buffer, repeated reveal and malformed intent refusals",
                    "Quantum-Safe keys account QR buffer and fresh purpose-6 grant consumption",
                    "viewing install staged/cancelled/stale boundary", "round foreign/stale intake exclusion",
-                   "camera stop then hidden ACK before review", "round exact binding and one-use finish",
+                   "camera capture close then hidden ACK before review", "round exact binding and one-use finish",
                    "bounded response metadata and native mutable frames with paired free"],
     }, indent=2) + "\n")
     print("Mobile C ABI: BIP39 custody, viewing/network boundaries and canonical round signing passed.")

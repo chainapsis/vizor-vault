@@ -122,7 +122,6 @@ extension NativeBridge {
       completion(.failure((error as? IOSVaultFailure) ?? .storage))
       return nil
     }
-    cameraAdmissions.invalidate()?()
     let cleared = rustAdmission.transition {
       NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
       return root.isCurrent && IOSNativeOwner.reset()
