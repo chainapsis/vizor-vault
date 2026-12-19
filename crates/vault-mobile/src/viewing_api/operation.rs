@@ -614,6 +614,7 @@ struct CredentialFlow {
     intent: Zeroizing<Vec<u8>>,
     session: Zeroizing<Vec<u8>>,
     cancel_reason: Option<u32>,
+    end_pending_decision: bool,
     generation: u64,
 }
 
@@ -677,6 +678,7 @@ impl CredentialFlow {
             intent: Zeroizing::new(intent.to_vec()),
             session: Zeroizing::new(session.to_vec()),
             cancel_reason: None,
+            end_pending_decision: false,
             generation: 0,
         };
         let purpose =
@@ -842,6 +844,7 @@ impl CredentialFlow {
         self.action = 0;
         self.retry_delay_ms = 0;
         self.ack_timeout_dispatched = false;
+        self.end_pending_decision = false;
         self.bump();
         self.clear_secrets();
         outcome
@@ -1370,6 +1373,15 @@ enum CancelOutcome {
     Unknown,
 }
 
+fn cancel_outcome(reply: &steps::StepReply) -> CancelOutcome {
+    match reply.extra.first().copied().unwrap_or(3) {
+        0 => CancelOutcome::Unchanged,
+        1 => CancelOutcome::Changed,
+        2 => CancelOutcome::Uncertain,
+        _ => CancelOutcome::Unknown,
+    }
+}
+
 fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     let Some(token) = token else {
         return CancelOutcome::NoToken;
@@ -1379,12 +1391,7 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     loop {
         let reply = steps::cancel(token.as_slice());
         if reply.code == steps::STEP_OK {
-            return match reply.extra.first().copied().unwrap_or(3) {
-                0 => CancelOutcome::Unchanged,
-                1 => CancelOutcome::Changed,
-                2 => CancelOutcome::Uncertain,
-                _ => CancelOutcome::Unknown,
-            };
+            return cancel_outcome(&reply);
         }
         if reply.code != steps::STEP_PENDING {
             return CancelOutcome::Uncertain;
@@ -1397,6 +1404,19 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     }
 }
 
+/// One non-waiting command-10 attempt for a main-thread ticket ending.
+/// `None` means the wallet gate was busy and a cleanup worker must retry.
+fn cancel_wallet_once(token: &[u8]) -> Option<CancelOutcome> {
+    let reply = steps::cancel(token);
+    if reply.code == steps::STEP_OK {
+        Some(cancel_outcome(&reply))
+    } else if reply.code == steps::STEP_PENDING {
+        None
+    } else {
+        Some(CancelOutcome::Uncertain)
+    }
+}
+
 fn reply_grant_token(token: &[u8]) -> Option<Arc<Zeroizing<Vec<u8>>>> {
     (token.len() == 32 && token.iter().any(|byte| *byte != 0))
         .then(|| Arc::new(Zeroizing::new(token.to_vec())))
@@ -1405,6 +1425,22 @@ fn reply_grant_token(token: &[u8]) -> Option<Arc<Zeroizing<Vec<u8>>>> {
 fn release_dropped_grants(grants: Vec<Zeroizing<Vec<u8>>>) {
     for grant in grants {
         let _ = cancel_wallet(Some(Arc::new(grant)));
+    }
+}
+
+/// Releases tokens on a worker path: one attempt when the wallet gate is
+/// free, otherwise a cleanup worker waits and releases them off the caller.
+fn release_dropped_grants_off_main(grants: Vec<Zeroizing<Vec<u8>>>) {
+    for grant in grants {
+        let token = Arc::new(grant);
+        if crate::wallet_api::wallet_gate_available_for_release()
+            && cancel_wallet_once(token.as_slice()).is_some()
+        {
+            continue;
+        }
+        let _ = std::thread::spawn(move || {
+            let _ = cancel_wallet(Some(token));
+        });
     }
 }
 
@@ -3070,9 +3106,90 @@ pub(crate) fn flow_secrets_cleared_for_test(ticket: u64) -> bool {
     })
 }
 
-/// Ends the active credential child of a parent work ticket that is finishing.
+struct EndedCredentialRelease {
+    ticket: u64,
+    token: Arc<Zeroizing<Vec<u8>>>,
+}
+
+/// Ends an active flow for a finishing work ticket without waiting on the
+/// wallet gate. Durable ACK and enrollment cleanup keep their in-flight
+/// result. Otherwise the flow ends now as cancelled or expired; a held wallet
+/// token is returned for an off-main release that resolves the outcome when
+/// command 10 reports.
+fn end_flow_without_waiting(
+    flow: &mut CredentialFlow,
+    reason: u32,
+    now_ms: u64,
+) -> Option<EndedCredentialRelease> {
+    flow.now_ms = now_ms;
+    if flow.phase == Phase::Ack
+        || flow.phase == Phase::RemoveEnrollment
+        || (flow.phase == Phase::Commit && flow.commit_in_flight)
+    {
+        flow.cancel_reason.get_or_insert(reason);
+        return None;
+    }
+    let commit_sent = flow.commit_sent;
+    let token = flow.wallet_token.take();
+    flow.cancel_reason = Some(reason);
+    let outcome = outcome_for_cancel(CancelOutcome::NoToken, reason, commit_sent);
+    flow.complete(outcome);
+    let token = token?;
+    flow.end_pending_decision = true;
+    Some(EndedCredentialRelease {
+        ticket: flow.ticket,
+        token,
+    })
+}
+
+fn resolve_ended_after_cancel(flow: &mut CredentialFlow, cancel: CancelOutcome) {
+    if flow.active() || !flow.end_pending_decision {
+        return;
+    }
+    flow.end_pending_decision = false;
+    let reason = flow.cancel_reason.unwrap_or(VAULT_CREDENTIAL_REASON_USER);
+    let outcome = outcome_for_cancel(cancel, reason, flow.commit_sent);
+    if outcome != flow.outcome {
+        flow.complete(outcome);
+    }
+}
+
+fn apply_ended_credential_release(ticket: u64, cancel: CancelOutcome) {
+    let Ok(mut owner) = healthy_lock() else {
+        return;
+    };
+    if let Some(flow) = owner
+        .operation
+        .flow
+        .as_mut()
+        .filter(|flow| flow.ticket == ticket)
+    {
+        resolve_ended_after_cancel(flow, cancel);
+    }
+}
+
+fn release_ended_credential(release: Option<EndedCredentialRelease>) {
+    let Some(EndedCredentialRelease { ticket, token }) = release else {
+        return;
+    };
+    if crate::wallet_api::wallet_gate_available_for_release()
+        && let Some(cancel) = cancel_wallet_once(token.as_slice())
+    {
+        apply_ended_credential_release(ticket, cancel);
+        return;
+    }
+    let _ = std::thread::spawn(move || {
+        let cancel = cancel_wallet(Some(Arc::clone(&token)));
+        apply_ended_credential_release(ticket, cancel);
+    });
+}
+
+/// Ends the credential flow owned by a finishing work ticket, or the active
+/// credential child of a finishing parent ticket, without waiting on the
+/// wallet gate. Held tokens and grants are handed to a cleanup worker when the
+/// gate is busy.
 pub(super) fn parent_work_ended(parent: u64) {
-    let (child, dropped) = {
+    let (ended, dropped) = {
         let Ok(mut owner) = healthy_lock() else {
             return;
         };
@@ -3080,27 +3197,34 @@ pub(super) fn parent_work_ended(parent: u64) {
             .operation
             .consumed_approvals
             .retain(|(_, origin)| *origin != parent);
-        if let Some(flow) = owner.operation.flow.as_mut()
-            && flow.parent == parent
-        {
-            flow.consumed_approval = None;
-            flow.drop_grant();
+        let mut ended = None;
+        if let Some(flow) = owner.operation.flow.as_mut() {
+            let parent_owned = flow.parent == parent;
+            let ticket_owned = flow.ticket == parent;
+            if parent_owned || ticket_owned {
+                if parent_owned {
+                    flow.consumed_approval = None;
+                }
+                flow.drop_grant();
+                if flow.active() {
+                    let reason = if parent_owned {
+                        VAULT_CREDENTIAL_REASON_USER
+                    } else {
+                        VAULT_CREDENTIAL_REASON_DETACHED
+                    };
+                    ended = end_flow_without_waiting(flow, reason, flow.now_ms);
+                }
+            }
         }
-        let child = owner.operation.flow.as_ref().and_then(|flow| {
-            (flow.parent == parent && flow.active()).then_some((flow.ticket, flow.now_ms))
-        });
         let dropped = owner
             .operation
             .flow
             .as_mut()
             .map_or_else(Vec::new, |flow| std::mem::take(&mut flow.dropped_grants));
-        (child, dropped)
+        (ended, dropped)
     };
-    if let Some((ticket, now_ms)) = child {
-        let _ = cancel_flow_inner(ticket, VAULT_CREDENTIAL_REASON_USER, now_ms);
-    }
-    release_pending_grants();
-    release_dropped_grants(dropped);
+    release_ended_credential(ended);
+    release_dropped_grants_off_main(dropped);
 }
 
 /// Acknowledges the exact ticket and action revision. An old or foreign

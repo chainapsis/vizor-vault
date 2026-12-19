@@ -3794,6 +3794,73 @@ fn signing_approval_accepts_adopted_unified_round_parent_and_ticket_end_cancels_
 }
 
 #[test]
+fn ending_parent_ticket_never_waits_for_the_wallet_gate_and_releases_the_held_child_token() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let parent = signing_parent();
+    let child = credential_ticket();
+    let result = begin_with(
+        child,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(child, &root, &policy(false, 1));
+    drive_to_counter_write(child, &root, NOW);
+    assert_eq!(
+        probe(child, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(child).action, VAULT_CREDENTIAL_ACTION_POLICY_READ);
+    assert!(
+        crate::wallet_api::gate_entry_present_for_test(),
+        "the active child holds the reserved wallet entry"
+    );
+    crate::wallet_api::steps::reset_cancel_records();
+    // Another wallet worker holds the gate. Ending the parent must return
+    // without waiting; the cleanup worker releases the held token once the
+    // gate is free.
+    let gate = crate::wallet_api::transition_gate().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = sender.send(crate::vault_work_end(parent));
+    });
+    let fast = receiver
+        .recv_timeout(std::time::Duration::from_millis(300))
+        .ok();
+    let ended_while_held = snapshot(child);
+    drop(gate);
+    worker.join().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        fast,
+        Some(VaultNativeStatus::Ok),
+        "vault_work_end waited on the wallet gate instead of returning at once"
+    );
+    assert_eq!(ended_while_held.action, 0);
+    assert_eq!(ended_while_held.outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert!(
+        !crate::wallet_api::gate_entry_present_for_test(),
+        "the cleanup worker released the held child token"
+    );
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert_eq!(records.len(), 1, "one command 10 releases the held token");
+    assert!(records[0].1, "command 10 runs after the Viewing lock drops");
+    assert_eq!(snapshot(child).outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert_eq!(snapshot(child).action, 0);
+    end_ticket(child);
+}
+
+#[test]
 fn signing_approval_refuses_a_unified_scan_that_is_still_scanning() {
     let _guard = crate::lock_process_owner_for_test();
     crate::install_viewing_for_test(material().as_slice());

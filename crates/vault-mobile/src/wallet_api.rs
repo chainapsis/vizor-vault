@@ -373,6 +373,22 @@ pub(crate) fn transition_gate() -> Result<WalletTransitionGate, VaultNativeStatu
         .map_err(|_| VaultNativeStatus::Internal)
 }
 
+/// Non-blocking check used by main-thread ticket endings: when another thread
+/// holds the wallet gate, the release is handed to a cleanup worker instead of
+/// waiting here.
+pub(crate) fn wallet_gate_available_for_release() -> bool {
+    match GATE.get() {
+        Some(gate) => match gate.try_lock() {
+            Ok(guard) => {
+                drop(guard);
+                true
+            }
+            Err(_) => false,
+        },
+        None => true,
+    }
+}
+
 fn gate() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
     match GATE.get_or_init(|| Mutex::new(Gate::default())).lock() {
         Ok(guard) => Ok(guard),
