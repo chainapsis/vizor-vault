@@ -1364,6 +1364,25 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun lostDocumentWithRootAndCounterStaysMissingAndRefusesCreationWithoutDeletingKey() {
+        fixture().use { f ->
+            f.keys.install()
+            f.wallet.observeState = WalletOrphanCode.CUSTODY_MISSING
+            f.wallet.observeFlags = WalletObserveFlag.ROOT_RECORD or WalletObserveFlag.COUNTER
+            assertEquals(VaultInventoryState.MISSING, f.cleanupInventory().state)
+            expect(VaultFailureCode.CUSTODY_MISSING) {
+                f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).close()
+            }
+            assertTrue(f.keys.contains())
+            assertEquals(0, f.keys.deleteCalls)
+            assertEquals(
+                WalletObserveFlag.ROOT_RECORD or WalletObserveFlag.COUNTER,
+                f.wallet.observeFlags
+            )
+        }
+    }
+
+    @Test
     fun inventoryCallsHintForADocumentAndMapsEveryCustodyAnswer() {
         fixture().use { f ->
             f.installRootAndDocument()

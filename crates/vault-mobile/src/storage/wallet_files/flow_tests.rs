@@ -1112,6 +1112,61 @@ fn empty_document_after_last_wallet_deletion_stays_setup_eligible_both() {
 }
 
 #[test]
+fn lost_document_refuses_setup_and_preserves_root_record_and_counter() {
+    let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
+    let mut f = Fixture::new();
+    let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])
+        .extra
+        .to_vec();
+    let store_id = vault_store::multi_wallet::RootRecord::from_protected_record(&root)
+        .unwrap()
+        .store_id();
+    let record = wrapped_root_record();
+    assert_eq!(
+        call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]).code,
+        crate::wallet_api::OK
+    );
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(empty.code, crate::wallet_api::OK);
+    let counter = vec![4u8; COUNTER_BYTES];
+    f.store("attempts.bin", &counter);
+    fs::remove_file(f.path("wallets.bin")).unwrap();
+    let lost = call(34, [&[], &[], &[], &[], &[], &[], &[], &[2]]);
+    assert_eq!(lost.code, crate::wallet_api::OK);
+    assert_eq!(
+        lost.extra.as_slice(),
+        &[
+            OrphanState::CustodyMissing.code(),
+            OBSERVE_ROOT_RECORD | OBSERVE_COUNTER
+        ]
+    );
+    // Both the Android setup command (Absent or WrappedKey fact) and the
+    // keyless path refuse without touching root.bin, counter or creating a document.
+    for fact in [0u8, 1, 2] {
+        let refused = call(0, [&[], &[], &[], &[], &[], &[], &[], &[fact]]);
+        assert_eq!(refused.code, crate::wallet_api::STORAGE, "fact {fact}");
+        assert_eq!(f.read("root.bin"), Some(record.clone()), "fact {fact}");
+        assert_eq!(f.read("attempts.bin"), Some(counter.clone()), "fact {fact}");
+        assert_eq!(f.read("wallets.bin"), None, "fact {fact}");
+        assert_eq!(f.read("root.prepare"), None, "fact {fact}");
+    }
+    // A process restart reports the same lost custody state without mutation.
+    f.reopen();
+    let restarted = call(34, [&[], &[], &[], &[], &[], &[], &[], &[2]]);
+    assert_eq!(
+        restarted.extra.as_slice(),
+        &[
+            OrphanState::CustodyMissing.code(),
+            OBSERVE_ROOT_RECORD | OBSERVE_COUNTER
+        ]
+    );
+    assert_eq!(f.read("root.bin"), Some(record));
+    assert_eq!(f.read("attempts.bin"), Some(counter));
+    assert_eq!(f.read("wallets.bin"), None);
+}
+
+#[test]
 fn root_creation_refuses_existing_root_and_wires_prepare_only_cleanup() {
     let _guard = crate::global_c_abi_test_guard();
     assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
