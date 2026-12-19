@@ -138,7 +138,7 @@ extension NativeBridge {
     #else
     let committer: IOSRecoveryCommitter = concreteCommitter
     #endif
-    let controller = IOSRecoveryOwner(workEffects: flowContext.privateWorkEffects, mode: mode, native: native,
+    let controller = IOSRecoveryOwner(workEffects: flowContext.privateWorkEffects, mode: mode, rustOwnsDraft: true, native: native,
       committer: committer,
       screenshotShielded: { [weak self] in self?.screenshotShieldConfirmed() == true },
       safe: { [weak self, weak presenter] in
