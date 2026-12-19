@@ -347,7 +347,7 @@ pub(crate) struct AdditionFlows {
 }
 
 impl AdditionFlows {
-    pub(super) fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         self.flow.as_ref().is_some_and(AdditionFlow::active)
     }
 
@@ -595,6 +595,8 @@ pub extern "C" fn vault_addition_begin(
         if owner.addition.active()
             || owner.extra_word.active()
             || owner.operation.active()
+            || owner.biometric_settings.active()
+            || owner.presentation_write.active()
             || owner.wallet_transition
             || owner.wallet_addition.is_some()
         {

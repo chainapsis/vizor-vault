@@ -581,6 +581,44 @@ fn owners_refuse_each_other_while_active() {
         vault_addition_begin(addition_ticket, 0, 1_003, SHARED_FACTS).reply,
         0
     );
+    let mut clock = [1u8; 24];
+    clock[16..].copy_from_slice(&1_003u64.to_be_bytes());
+    let session = [0u8; 8];
+    assert_eq!(
+        unsafe {
+            crate::vault_settings_begin(
+                addition_ticket,
+                crate::wallet_api::biometric_settings::VAULT_SETTINGS_OPERATION_POLICY,
+                crate::wallet_api::biometric_settings::VAULT_SETTINGS_POLICY_CREDENTIAL,
+                session.as_ptr(),
+                session.len(),
+                1_003,
+                SHARED_FACTS,
+                clock.as_ptr(),
+                clock.len(),
+            )
+        }
+        .reply,
+        crate::wallet_api::biometric_settings::VAULT_SETTINGS_OUTCOME_BUSY
+    );
+    assert_eq!(
+        unsafe {
+            crate::vault_presentation_write_begin(
+                addition_ticket,
+                session.as_ptr(),
+                session.len(),
+                b"Name".as_ptr(),
+                4,
+                1,
+                1_003,
+                SHARED_FACTS,
+                clock.as_ptr(),
+                clock.len(),
+            )
+        }
+        .reply,
+        crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_OUTCOME_BUSY
+    );
     let second_extra = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
         crate::vault_extra_word_begin(second_extra, 1_004, SHARED_FACTS).reply,

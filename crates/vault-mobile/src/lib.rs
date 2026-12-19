@@ -140,6 +140,8 @@ pub use viewing_api::{
     vault_viewing_install_begin, vault_viewing_install_cancel, vault_viewing_install_commit,
     vault_viewing_invalidate, vault_viewing_status, vault_wallet_context_check,
 };
+pub use wallet_api::biometric_settings::*;
+pub use wallet_api::presentation::*;
 pub use wallet_api::vault_wallet_call;
 
 use std::{
@@ -312,6 +314,7 @@ fn reset_process_owner_for_test() {
     owner.clear_poison();
     viewing_api::reset_for_test();
     vault_api::reset_poison_for_test();
+    wallet_api::reset_cleanup_test_hooks();
 }
 
 #[cfg(test)]
