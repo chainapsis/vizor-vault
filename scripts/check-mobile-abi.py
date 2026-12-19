@@ -150,7 +150,7 @@ class FlowSnapshot(ctypes.Structure):
 class CredentialSnapshot(ctypes.Structure):
     _fields_ = [("ticket", ctypes.c_uint64), ("action", ctypes.c_uint32),
                 ("revision", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
-                ("retry_delay_ms", ctypes.c_uint64)]
+                ("flags", ctypes.c_uint32), ("retry_delay_ms", ctypes.c_uint64)]
 
 
 class CredentialPrompt(ctypes.Structure):
@@ -197,7 +197,7 @@ class AdditionSnapshot(ctypes.Structure):
 class SettingsSnapshot(ctypes.Structure):
     _fields_ = [("ticket", ctypes.c_uint64)] + [
         (name, ctypes.c_uint32) for name in (
-            "operation", "action", "target", "revision", "outcome")] + [
+            "operation", "action", "target", "revision", "outcome", "flags")] + [
         ("retry_delay_ms", ctypes.c_uint64)]
 
 
@@ -216,7 +216,7 @@ class SettingsWork(ctypes.Structure):
 class PresentationWriteSnapshot(ctypes.Structure):
     _fields_ = [("ticket", ctypes.c_uint64), ("action", ctypes.c_uint32),
                 ("revision", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
-                ("retry_delay_ms", ctypes.c_uint64)]
+                ("flags", ctypes.c_uint32), ("retry_delay_ms", ctypes.c_uint64)]
 
 
 class PresentationWriteWork(ctypes.Structure):
@@ -542,10 +542,11 @@ def check_credential_abi(library):
     assert CredentialSnapshot.action.offset == 8
     assert CredentialSnapshot.revision.offset == 12
     assert CredentialSnapshot.outcome.offset == 16
+    assert CredentialSnapshot.flags.offset == 20
     assert CredentialSnapshot.retry_delay_ms.offset == 24
     unknown = library.vault_credential_snapshot(0xDEAD)
     assert (unknown.ticket, unknown.action, unknown.revision, unknown.outcome,
-            unknown.retry_delay_ms) == (0, 0, 0, 0, 0)
+            unknown.flags, unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0)
     assert library.vault_credential_prompt(0xDEAD).purpose == 0
     assert library.vault_credential_work(0xDEAD).status == 2
     assert library.vault_credential_ack_action(0xDEAD, 1, 1).status == 0
@@ -755,6 +756,7 @@ def check_settings_abi(library):
     assert SettingsSnapshot.target.offset == 16
     assert SettingsSnapshot.revision.offset == 20
     assert SettingsSnapshot.outcome.offset == 24
+    assert SettingsSnapshot.flags.offset == 28
     assert SettingsSnapshot.retry_delay_ms.offset == 32
     assert ctypes.sizeof(SettingsPrompt) == 24
     assert SettingsPrompt.delay_ms.offset == 16
@@ -762,7 +764,8 @@ def check_settings_abi(library):
     assert SettingsWork.bytes.offset == 16
     unknown = library.vault_settings_snapshot(0xDEAD)
     assert (unknown.ticket, unknown.operation, unknown.action, unknown.target,
-            unknown.revision, unknown.outcome, unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0, 0)
+            unknown.revision, unknown.outcome, unknown.flags,
+            unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0, 0, 0)
     prompt = library.vault_settings_prompt(0xDEAD)
     assert (prompt.method, prompt.feedback, prompt.delay_ms) == (0, 0, 0)
     assert library.vault_settings_work(0xDEAD).status == 2  # InvalidHandle
@@ -807,6 +810,7 @@ def check_presentation_abi(library):
     assert PresentationWriteSnapshot.action.offset == 8
     assert PresentationWriteSnapshot.revision.offset == 12
     assert PresentationWriteSnapshot.outcome.offset == 16
+    assert PresentationWriteSnapshot.flags.offset == 20
     assert PresentationWriteSnapshot.retry_delay_ms.offset == 24
     assert ctypes.sizeof(PresentationWriteWork) == 32
     assert PresentationWriteWork.bytes.offset == 16
@@ -817,7 +821,7 @@ def check_presentation_abi(library):
     assert ctypes.sizeof(RetirementResult) == 12
     unknown = library.vault_presentation_write_snapshot(0xDEAD)
     assert (unknown.ticket, unknown.action, unknown.revision, unknown.outcome,
-            unknown.retry_delay_ms) == (0, 0, 0, 0, 0)
+            unknown.flags, unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0)
     assert library.vault_presentation_write_work(0xDEAD).status == 2  # InvalidHandle
     absent = library.vault_presentation_write_cancel(0xDEAD, 1, 1_000_000)
     assert absent.reply == 3  # ABSENT

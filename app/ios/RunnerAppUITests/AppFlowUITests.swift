@@ -1401,7 +1401,8 @@ final class AppFlowUITests: XCTestCase {
   }
 
   func testCanonicalSigningRoundOrdinaryDone() throws {
-    prepareCanonicalSigningRoundWallet()
+    // Keep the real key-by-key system keyboard path covered in one gate case.
+    prepareCanonicalSigningRoundWallet(useSystemKeyboardKeys: true)
 
     if firstScanProbeFile != nil { firstScanStartedNs = DispatchTime.now().uptimeNanoseconds }
     tap(identifier: "vault.action.scan_request")
@@ -1990,10 +1991,10 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [ownerZero.expectation], timeout: 10)
   }
 
-  private func prepareCanonicalSigningRoundWallet() {
+  private func prepareCanonicalSigningRoundWallet(useSystemKeyboardKeys: Bool = false) {
     // Restore through the current welcome action. The 23-abandon + art public
     // vector is shared by the signing-round corpus and Android isolated lane.
-    restoreFixture()
+    restoreFixture(useSystemKeyboardKeys: useSystemKeyboardKeys)
   }
 
   @discardableResult
@@ -3554,7 +3555,7 @@ final class AppFlowUITests: XCTestCase {
     if count > 1 {
       if profile == "pq16" {
         let help = element("Scan not working?")
-        XCTAssertTrue(help.waitForExistence(timeout: 5) && help.isHittable)
+        XCTAssertTrue((help.exists || help.waitForExistence(timeout: 5)) && help.isHittable)
         help.tap()
         XCTAssertEqual(position()?.1, count)
       }
@@ -6696,7 +6697,8 @@ final class AppFlowUITests: XCTestCase {
     exerciseChecksumRestart: Bool = false,
     deferFixtureNetworkSelection: Bool = false,
     readinessCaptureName: String? = nil,
-    setupPassword: String? = nil
+    setupPassword: String? = nil,
+    useSystemKeyboardKeys: Bool = false
   ) {
     openSetupPreparation(entryIdentifier: "vault.setup.restore")
     if captureDesign { recordDesignScreen("restore-prepare") }
@@ -6708,9 +6710,10 @@ final class AppFlowUITests: XCTestCase {
     else { enterSetupPIN("123456", capture: captureDesign) }
     wait("Enter your secret passphrase")
     if captureDesign { recordDesignScreen("vault-flutter-restore.png") }
-    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
     if exerciseChecksumRestart {
-      for _ in 0..<24 { enterRecoveryWord("abandon") }
+      for _ in 0..<24 { enterRecoveryWord("abandon", useSystemKeyboardKeys: useSystemKeyboardKeys) }
       wait("All 24 words entered.")
       tap(identifier: "vault.recovery.input.continue")
       wait("These words don't form a valid secret passphrase.")
@@ -6719,13 +6722,13 @@ final class AppFlowUITests: XCTestCase {
       if captureDesign { recordDesignScreen("restore-checksum-error") }
       XCTAssertEqual(element(identifier: "vault.recovery.input.restart").label, "Start over")
       tap(identifier: "vault.recovery.input.restart")
-      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+      XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10))
       wait("Word 1 of 24")
       XCTAssertTrue(element(identifier: "vault.recovery.input.word").exists)
     }
     for position in 0..<24 {
       if position == 23 { XCTAssertTrue(app.keyboards.firstMatch.exists, "The actual keyboard was visible before word 24") }
-      enterRecoveryWord(position == 23 ? "art" : "abandon")
+      enterRecoveryWord(position == 23 ? "art" : "abandon", useSystemKeyboardKeys: useSystemKeyboardKeys)
     }
     wait("All 24 words entered.")
     XCTAssertFalse(element(identifier: "vault.recovery.input.word").exists)
@@ -6848,9 +6851,7 @@ final class AppFlowUITests: XCTestCase {
     }
   }
 
-  private func enterRecoveryWord(_ word: String) {
-    let input = element(identifier: "vault.recovery.input.word")
-    XCTAssertTrue(input.exists || input.waitForExistence(timeout: 10))
+  private func enterRecoveryWord(_ word: String, useSystemKeyboardKeys: Bool = false) {
     let position = app.descendants(matching: .any).matching(NSPredicate(
       format: "label MATCHES %@", "Word [0-9]+ of 24")).firstMatch
     XCTAssertTrue(position.exists || position.waitForExistence(timeout: 10))
@@ -6859,8 +6860,33 @@ final class AppFlowUITests: XCTestCase {
       XCTFail("Recovery entry must expose only its current public word position")
       return
     }
-    input.tap()
-    tapPublicFixtureKeyboardText(word + "\n")
+    let keyboard = app.keyboards.firstMatch
+    if ordinal == 1 || !keyboard.exists {
+      let input = element(identifier: "vault.recovery.input.word")
+      XCTAssertTrue(input.exists || input.waitForExistence(timeout: 10))
+      input.tap()
+      XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10),
+        "Protected fixture input must use the actual system keyboard")
+    }
+    // Use the real suggestion path for non-final "abandon" words outside the
+    // full key-by-key ordinary gate case; word 24 keeps keys + Next everywhere.
+    if !useSystemKeyboardKeys && word == "abandon" && ordinal < 24 {
+      let suggestion = app.buttons["vault.recovery.input.suggestion.0"]
+      // _accept clears _prefix before advancing, so slot 0 must be absent before "a".
+      XCTAssertFalse(
+        suggestion.exists,
+        "Suggestion slot 0 must clear before typing the next word prefix"
+      )
+      tapPublicFixtureKeyboardText("a")
+      XCTAssertTrue(
+        (suggestion.exists || suggestion.waitForExistence(timeout: 10))
+          && suggestion.isEnabled && suggestion.isHittable,
+        "Suggestion slot 0 for 'a' (abandon) must be enabled and hittable"
+      )
+      suggestion.tap()
+    } else {
+      tapPublicFixtureKeyboardText(word + "\n")
+    }
     wait(ordinal == 24 ? "All 24 words entered." : "Word \(ordinal + 1) of 24")
   }
   private func authenticate(_ action: String, timeout: TimeInterval = 15) {
@@ -7065,7 +7091,8 @@ final class AppFlowUITests: XCTestCase {
     return visible[0]
   }
   private func wait(_ label: String) {
-    guard element(label).waitForExistence(timeout: 15) else {
+    let target = element(label)
+    guard target.exists || target.waitForExistence(timeout: 15) else {
       guard !hiddenCloseCaptureDisabled else { XCTFail("Missing public UI label: \(label)"); return }
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = "missing-public-ui-label.png"

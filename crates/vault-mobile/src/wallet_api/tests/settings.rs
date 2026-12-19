@@ -1539,6 +1539,7 @@ fn settings_surface_is_neutral_without_a_flow_and_exports_have_geometry() {
     assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, action), 12);
     assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, revision), 20);
     assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, outcome), 24);
+    assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, flags), 28);
     assert_eq!(
         std::mem::offset_of!(VaultSettingsSnapshot, retry_delay_ms),
         32
@@ -2714,6 +2715,7 @@ fn wake_at_or_after_deadline_with_retry_ahead_ends_expired_without_waiting_for_r
         let pending = step(ticket, DEADLINE - 5);
         assert_eq!(pending.reply, VAULT_SETTINGS_OUTCOME_NONE);
         assert_eq!(pending.wake_ms, 5);
+        assert_eq!(snapshot(ticket).retry_delay_ms, 10);
         let action = crate::vault_settings_ack_action(ticket, 0, wake_at);
         assert_eq!(
             action.wake_ms, 0,
@@ -2899,4 +2901,30 @@ fn enable_bind_taken_waits_for_interruptions_and_late_retirement() {
         assert_eq!(ended.action, 0);
         assert_eq!(ended.outcome, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
     }
+}
+
+#[test]
+fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_118s_away() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let _ = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    let commit = step(ticket, NOW + 2_000);
+    assert_eq!(commit.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    assert_eq!(commit.wake_ms, 118_000);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_SETTINGS_ACTION_STEP);
+    assert_eq!(snap.retry_delay_ms, 0, "the ACK STEP is due at once");
+    let acked = step(ticket, NOW + 2_000);
+    assert_eq!(acked.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let _ = h.drive_to_terminal(ticket, NOW + 2_001);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
 }

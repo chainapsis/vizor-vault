@@ -109,6 +109,10 @@ pub const VAULT_SETTINGS_FEEDBACK_MISMATCH: u32 = 1;
 pub const VAULT_SETTINGS_FEEDBACK_DUPLICATE: u32 = 2;
 pub const VAULT_SETTINGS_FEEDBACK_DELAYED: u32 = 3;
 
+/// Set while an off-main cleanup worker still owns a release and `outcome` is
+/// not final. Native latches a cleanup fault only when this bit is clear.
+pub const VAULT_SETTINGS_FLAG_RELEASE_PENDING: u32 = 1;
+
 const FLOW_TIMEOUT_MS: u64 = crate::SESSION_TIMEOUT.as_millis() as u64;
 const MAX_SECRET_BYTES: usize = 64;
 const ROOT_RECORD_BYTES: usize = vault_store::multi_wallet::ROOT_RECORD_BYTES;
@@ -130,6 +134,8 @@ pub struct VaultSettingsSnapshot {
     pub revision: u32,
     /// `VAULT_SETTINGS_OUTCOME_*`; zero while active and after cancel cleanup.
     pub outcome: u32,
+    /// `VAULT_SETTINGS_FLAG_*`; RELEASE_PENDING means outcome is not final.
+    pub flags: u32,
     /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
     pub retry_delay_ms: u64,
 }
@@ -410,6 +416,11 @@ impl SettingsFlow {
             target: self.target,
             revision: self.revision,
             outcome: self.outcome,
+            flags: if self.end_pending_decision {
+                VAULT_SETTINGS_FLAG_RELEASE_PENDING
+            } else {
+                0
+            },
             retry_delay_ms: self.retry_remaining(),
         }
     }
