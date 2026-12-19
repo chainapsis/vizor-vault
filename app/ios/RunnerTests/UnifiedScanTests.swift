@@ -1499,7 +1499,7 @@ final class CameraHostDeviceTests: XCTestCase {
       h.host.testInjectMetadataFragment(address)
       // The accepted result is waiting for the asynchronous physical close.
       XCTAssertEqual(cameraCalls(f, h).filter { $0.method == "result" }.count, 0)
-      f.messenger.call("cancelVaultAddressScan", ["version": 1, "id": id]) { value in
+      f.messenger.call("cancelVaultAddressScan", arguments: ["version": 1, "id": id]) { value in
         cancelled = value as? [String: Any] ?? [:]
         reply.fulfill()
       }
