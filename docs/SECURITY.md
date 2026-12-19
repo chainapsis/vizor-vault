@@ -1184,9 +1184,8 @@ and issues no protected-read grant. It may authenticate/decrypt a slot inside
 Rust solely to verify the credential, immediately zeroizing every owned
 plaintext buffer on every exit. It derives no seed or key from that plaintext
 and reports success or failure to the reveal flow. When a successful check
-clears at least three wrong entries, Rust appends one count byte (capped at
-255) to the native receipt for the security log. Native consumes that byte
-before returning the credential result to Flutter. Ordinary reveal
+clears at least three wrong entries, Rust records the count (capped at 255)
+in its security log owner and appends no byte to the native receipt. Ordinary reveal
 authorization cannot release a protected record, be reused for signing or
 phrase viewing, or borrow hidden-vault spending authority.
 
@@ -1772,10 +1771,9 @@ conditions.
   Rust persists the setting in [`policy_setting`](../crates/vault-mobile/src/storage/policy.rs);
   native relays it through [`AndroidAutoLockSettings`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/AutoLock.kt)
   and [`NativeBridge+Purpose.swift`](../app/ios/Runner/NativeBridge+Purpose.swift).
-  Android keeps hidden log writes in memory via
-  [`record`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/WalletSecurityLog.kt).
-  [`close_begin_for_request`](../crates/vault-mobile/src/viewing_api/passphrase_context.rs)
-  takes the active hidden context out of the owner.
+  Rust keeps hidden log rows and queued work in the active hidden context's
+  memory; [`close_begin_for_request`](../crates/vault-mobile/src/viewing_api/passphrase_context.rs)
+  takes the active hidden context out of the owner and retires its queued log work.
 
 ## Wallet-data privacy
 
@@ -1860,8 +1858,10 @@ kinds and days. Derive its 256-bit key from authenticated slot entropy, a
 purpose-separated OS-root context and fixed store/vault IDs. Neither phrase nor
 OS root alone opens it. Keep only the derived key in the selected native owner;
 no key crosses ABI or Dart, and log work never reads root/seed or consumes a
-grant. Native code passes the stored bytes and one event to Rust and writes the
-returned envelope; it does not build or edit rows. Secret-bearing hash and MAC
+grant. Rust owns the security-log directory, queue, ticket selection, waiting
+cleared-failure count, delete fence and sealed file I/O. Native relays events
+and signals through one serial log worker and runs the iOS file-protection
+callbacks on that worker; it does not build or edit rows. Secret-bearing hash and MAC
 implementations must erase owned internal state; public QR digest algorithms
 remain unchanged.
 
@@ -1881,10 +1881,8 @@ queued for one extra-word context cannot reach a later one.
 Android stores logs under `noBackupFilesDir/security-log` with 0700/0600
 permissions. iOS uses Application Support with complete file protection,
 0700/0600 and verified backup exclusion. Filesystem metadata, replay and OS
-compromise while unlocked remain outside this best-effort protection. The
-earlier `security-log-v1` directory is deleted on first use, best effort; its
-rows are not carried over. Native admission and delivery recheck exact
-selection, context and foreground.
+compromise while unlocked remain outside this best-effort protection.
+Native admission and delivery recheck exact selection, context and foreground.
 Flutter may submit only the network-detected and ignored kinds with its
 session; native code originates critical-action events. Unknown observations
 are never inferred. While the app is active on Home with an open viewing
