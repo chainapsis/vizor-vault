@@ -78,6 +78,12 @@ final class IOSRustCameraAdapter {
   private var closedCameraFor: UInt64 = 0
   private var closeWaiters: [(UInt64, (Bool) -> Void)] = []
   private var releasedOwnerTickets = Set<UInt64>()
+  private var applyingCloseFailure = false
+  private var closeRetryScheduled = false
+  private var closeRetryAttempt = 0
+  private var closeRetryToken: UInt64 = 0
+  private var closeFailureReportedFor: UInt64 = 0
+  private var closeReceiptFor: UInt64 = 0
   #if DEBUG
   /// Test-only host factory. It still runs the real Rust slot, events and actions.
   var testMakeHost: ((IOSRustCameraLease, IOSVaultStorageGate.Use, FlutterBinaryMessenger) -> IOSRustCameraHost)?
@@ -150,6 +156,12 @@ final class IOSRustCameraAdapter {
     cleanupFailedFor = 0
     closedCameraFor = 0
     closeWaiters.removeAll()
+    closeFailureReportedFor = 0
+    closeReceiptFor = 0
+    closeRetryScheduled = false
+    closeRetryAttempt = 0
+    closeRetryToken &+= 1
+    applyingCloseFailure = false
     releasedOwnerTickets.remove(ticket)
 
     guard let root = bridge.cameraStorageOwner(handle),
@@ -197,7 +209,7 @@ final class IOSRustCameraAdapter {
     precondition(Thread.isMainThread)
     switch effect {
     case VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE:
-      closeWithoutSnapshot()
+      if applyingCloseFailure { scheduleCloseRetry() } else { closeWithoutSnapshot() }
     case VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED:
       sync()
     default:
@@ -210,6 +222,7 @@ final class IOSRustCameraAdapter {
   func closeWithoutSnapshot() {
     precondition(Thread.isMainThread)
     guard let current = lease, host != nil else { return }
+    if closeReceiptFor == current.cameraId || closedCameraFor == current.cameraId { return }
     if closing { return }
     closing = true
     host?.closeCameraPhysically { [weak self] ok in
@@ -254,21 +267,61 @@ final class IOSRustCameraAdapter {
 
   private func finishPhysicalClose(cameraId: UInt64, ownerTicket: UInt64, ok: Bool) {
     if ok {
-      closedCameraFor = cameraId
-      _ = reportEvent(VAULT_LIFECYCLE_CAMERA_CAPTURE_CLOSED, cameraId: cameraId)
-      bridge?.cameraDidReportCaptureClosed(ownerTicket: ownerTicket)
+      closeReceiptFor = cameraId
+      let recovered = closeFailureReportedFor == cameraId
+      if recovered {
+        // The failed close already retired the flow into the covered fault
+        // state. Report the physical receipt only to stop Rust's close effects.
+        _ = reportEvent(VAULT_LIFECYCLE_CAMERA_CAPTURE_CLOSED, cameraId: cameraId)
+      } else {
+        closedCameraFor = cameraId
+        _ = reportEvent(VAULT_LIFECYCLE_CAMERA_CAPTURE_CLOSED, cameraId: cameraId)
+        bridge?.cameraDidReportCaptureClosed(ownerTicket: ownerTicket)
+      }
+      if !recovered {
+        closeFailureReportedFor = 0
+        closeRetryAttempt = 0
+        closeRetryScheduled = false
+        closeRetryToken &+= 1
+      }
     } else {
       cleanupFailedFor = cameraId
       host?.cameraHostDisposed()
-      let result = reportEvent(
-        VAULT_LIFECYCLE_CAMERA_WORK_FAILED, cameraId: cameraId,
-        facts: bridge?.cameraEventFacts(cleanupFault: true))
-      _ = result
-      bridge?.cameraDidObserveCleanupFault(ownerTicket: ownerTicket)
+      if closeFailureReportedFor != cameraId {
+        closeFailureReportedFor = cameraId
+        applyingCloseFailure = true
+        _ = reportEvent(
+          VAULT_LIFECYCLE_CAMERA_WORK_FAILED, cameraId: cameraId,
+          facts: bridge?.cameraEventFacts(cleanupFault: true))
+        applyingCloseFailure = false
+        bridge?.cameraDidObserveCleanupFault(ownerTicket: ownerTicket)
+      }
+      scheduleCloseRetry()
     }
     let waiters = closeWaiters.filter { $0.0 == cameraId }
     closeWaiters.removeAll { $0.0 == cameraId }
     waiters.forEach { $0.1(ok) }
+  }
+
+  private func scheduleCloseRetry() {
+    precondition(Thread.isMainThread)
+    guard let current = lease, host != nil,
+          closedCameraFor != current.cameraId, closeReceiptFor != current.cameraId,
+          !closeRetryScheduled else { return }
+    closeRetryScheduled = true
+    let shift = min(closeRetryAttempt, 6)
+    closeRetryAttempt += 1
+    let delay = min(5.0, 0.1 * Double(1 << shift))
+    let cameraId = current.cameraId
+    let token = closeRetryToken
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+      guard let self else { return }
+      guard self.closeRetryToken == token else { return }
+      self.closeRetryScheduled = false
+      guard let active = self.lease, active.cameraId == cameraId,
+            self.closedCameraFor != cameraId, self.closeReceiptFor != cameraId else { return }
+      self.closeWithoutSnapshot()
+    }
   }
 
   /// The frame coordinator waits for exact physical close completion before

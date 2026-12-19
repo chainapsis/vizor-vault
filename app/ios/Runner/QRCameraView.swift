@@ -787,19 +787,17 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
 
   func closeCameraPhysically(completion: @escaping (Bool) -> Void) {
     precondition(Thread.isMainThread)
-    if closed { completion(true); return }
-    if let result = closeResult { completion(result); return }
+    if closed || closeResult == true { completion(true); return }
     closeWaiters.append(completion)
     if closingPhysical { return }
     closingPhysical = true
     retireFirstVideoFrame()
     frameAdmission.close()
     coordinator.invalidate()
+    var concealed = true
     if previewAttached {
       if unifiedCaptureOrigin {
-        guard previewView.concealForCaptureClose(captureSession) else {
-          finishPhysicalClose(false); return
-        }
+        concealed = previewView.concealForCaptureClose(captureSession)
       } else {
         previewView.conceal()
       }
@@ -817,7 +815,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       let stopped = !session.isRunning
       queue.async {
         DispatchQueue.main.async {
-          var ok = stopped
+          var ok = stopped && concealed
           if self.previewAttached {
             if !preview.detach(session) { ok = false }
           }
@@ -835,7 +833,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
 
   private func finishPhysicalClose(_ success: Bool) {
     precondition(Thread.isMainThread)
-    guard closeResult == nil else { return }
+    guard closeResult != true else { return }
     var ok = success
     if ok, let use = cameraUse {
       cameraUse = nil
@@ -844,8 +842,13 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       }
     }
     if !ok { cameraUse?.block() }
-    closeResult = ok
-    if ok { closed = true }
+    if ok {
+      closeResult = true
+      closed = true
+    } else {
+      // A failed close is never cached: a later attempt must stop the session.
+      closeResult = nil
+    }
     closingPhysical = false
     let waiters = closeWaiters
     closeWaiters.removeAll()

@@ -86,6 +86,12 @@ internal object RustCameraAdapter {
     private var syncAgain = false
     private var actionBatch: ActionBatch? = null
     private var hiddenReportedFor: Long = 0
+    private var applyingCloseFailure = false
+    private var closeRetryScheduled = false
+    private var closeRetryAttempt = 0
+    private var closeRetryToken = 0L
+    private var closeFailureReportedFor = 0L
+    private var closeReceiptFor = 0L
 
     fun initialize(context: Context, deliver: (LifecycleResult) -> Unit) {
         deliverResult = deliver
@@ -117,6 +123,12 @@ internal object RustCameraAdapter {
         snapshot = current
         closing = false
         hiddenReportedFor = 0
+        closeFailureReportedFor = 0
+        closeReceiptFor = 0
+        closeRetryScheduled = false
+        closeRetryAttempt = 0
+        closeRetryToken++
+        applyingCloseFailure = false
         return next
     }
 
@@ -142,7 +154,8 @@ internal object RustCameraAdapter {
 
     fun effect(effect: Int) {
         when (effect) {
-            LifecycleEffect.CAMERA_CLOSE -> closeWithoutSnapshot()
+            LifecycleEffect.CAMERA_CLOSE ->
+                if (applyingCloseFailure) scheduleCloseRetry() else closeWithoutSnapshot()
             LifecycleEffect.CAMERA_CHANGED -> sync()
         }
     }
@@ -151,6 +164,7 @@ internal object RustCameraAdapter {
     fun closeWithoutSnapshot(completion: ((Boolean) -> Unit)? = null) {
         if (!onMainNow()) { main.post { closeWithoutSnapshot(completion) }; return }
         val current = lease ?: run { completion?.invoke(false); return }
+        if (closeReceiptFor == current.cameraId) { completion?.invoke(true); return }
         val target = host ?: run { completion?.invoke(false); return }
         if (closing) { completion?.let(closeWaiters::add); return }
         closing = true
@@ -159,11 +173,34 @@ internal object RustCameraAdapter {
             val waiters = closeWaiters.toList().also { closeWaiters.clear() }
             val same = lease?.cameraId == current.cameraId
             if (same) {
-                if (ok) reportEvent(LifecycleEvent.CAMERA_CAPTURE_CLOSED, current.cameraId, 0)
-                else reportEvent(
-                    LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId, AdmissionFact.CLEANUP_FAULT,
-                )
-                target.captureClosedReported(ok)
+                if (ok) {
+                    closeReceiptFor = current.cameraId
+                    val recovered = closeFailureReportedFor == current.cameraId
+                    reportEvent(LifecycleEvent.CAMERA_CAPTURE_CLOSED, current.cameraId, 0)
+                    if (recovered) {
+                        // Already reported once as the covered cleanup fault.
+                        closeRetryScheduled = false
+                        closeRetryToken++
+                    } else {
+                        closeFailureReportedFor = 0
+                        closeRetryScheduled = false
+                        closeRetryAttempt = 0
+                        closeRetryToken++
+                        target.captureClosedReported(true)
+                    }
+                } else {
+                    if (closeFailureReportedFor != current.cameraId) {
+                        closeFailureReportedFor = current.cameraId
+                        applyingCloseFailure = true
+                        reportEvent(
+                            LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId,
+                            AdmissionFact.CLEANUP_FAULT,
+                        )
+                        applyingCloseFailure = false
+                    }
+                    target.captureClosedReported(false)
+                    scheduleCloseRetry(current.cameraId)
+                }
             }
             completion?.invoke(ok)
             waiters.forEach { runCatching { it(ok) } }
@@ -277,8 +314,27 @@ internal object RustCameraAdapter {
             if (onMainNow()) deliver(result) else main.post { deliver(result) }
             return
         }
-        if (result.effects and LifecycleEffect.CAMERA_CLOSE != 0) closeWithoutSnapshot()
+        if (result.effects and LifecycleEffect.CAMERA_CLOSE != 0) {
+            if (applyingCloseFailure) scheduleCloseRetry() else closeWithoutSnapshot()
+        }
         if (result.effects and LifecycleEffect.CAMERA_CHANGED != 0) sync()
+    }
+
+    private fun scheduleCloseRetry(cameraId: Long) {
+        if (!onMainNow()) { main.post { scheduleCloseRetry(cameraId) }; return }
+        if (closeReceiptFor == cameraId || closeRetryScheduled) return
+        if (lease?.cameraId != cameraId || host == null) return
+        closeRetryScheduled = true
+        val shift = minOf(closeRetryAttempt, 6)
+        closeRetryAttempt++
+        val delay = minOf(5_000L, 100L shl shift)
+        val token = closeRetryToken
+        main.postDelayed({
+            if (token != closeRetryToken) return@postDelayed
+            closeRetryScheduled = false
+            if (lease?.cameraId != cameraId || closeReceiptFor == cameraId) return@postDelayed
+            closeWithoutSnapshot()
+        }, delay)
     }
 
     private fun releaseUnattached(cameraId: Long) {

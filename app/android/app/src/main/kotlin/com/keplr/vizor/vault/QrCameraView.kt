@@ -447,13 +447,6 @@ internal class QrCameraView(
         record.observeCameraClosed(record.source)
     }
 
-    override fun cleanupFailed(record: ScanCaptureRecord) {
-        val current = lease ?: return
-        RustCameraAdapter.reportEvent(
-            LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId, AdmissionFact.CLEANUP_FAULT,
-        )
-    }
-
     override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
         lease?.let { it.consumerEpoch = next }
         return true
