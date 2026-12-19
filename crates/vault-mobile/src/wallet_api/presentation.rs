@@ -15,6 +15,8 @@
 //! both platforms; native never reconstructs them.
 
 use super::steps;
+#[cfg(test)]
+use crate::wallet_api::flow_test_hooks::{self, Point};
 use crate::viewing_api::lifecycle::VaultLifecycleResult;
 use crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
 use crate::viewing_api::{WalletSettingsBinding, healthy_lock};
@@ -627,6 +629,18 @@ impl WalletReply {
     }
 }
 
+impl From<steps::StepReply> for WalletReply {
+    fn from(reply: steps::StepReply) -> Self {
+        Self {
+            code: reply.code,
+            token: reply.token,
+            counter: reply.counter,
+            document: reply.document,
+            extra: reply.extra,
+        }
+    }
+}
+
 fn parse_wallet_reply(bytes: &[u8]) -> Option<WalletReply> {
     if !(56..=4096).contains(&bytes.len()) {
         return None;
@@ -675,7 +689,7 @@ fn release_presentation_token(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> (bool, 
     let started = std::time::Instant::now();
     let mut delay_ms = 10u64;
     loop {
-        let reply = wallet_call(10, [&[], &[], &[], &[], &[], &[], token.as_slice(), &[]]);
+        let reply = steps::cancel(token.as_slice());
         if reply.code == steps::STEP_OK {
             return match reply.extra.first().copied().unwrap_or(3) {
                 0 | 3 => (true, false),
@@ -1149,7 +1163,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         Phase::Prepare => {
             let root = root.expect("prepare carries the protected root");
             let avatar = [avatar];
-            wallet_call(
+            let reply = wallet_call(
                 12,
                 [
                     root.as_slice(),
@@ -1161,15 +1175,24 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     &session,
                     &avatar,
                 ],
-            )
+            );
+            #[cfg(test)]
+            flow_test_hooks::pause(Point::Prepare);
+            reply
         }
         Phase::Commit => {
             let token = token.expect("commit carries the staged token");
-            wallet_call(33, [&[], &[], &[], &[], &[], &[], token.as_slice(), &[]])
+            let reply: WalletReply = steps::commit(token.as_slice()).into();
+            #[cfg(test)]
+            flow_test_hooks::pause(Point::Commit);
+            reply
         }
         Phase::Ack => {
             let token = token.expect("ack carries the staged token");
-            wallet_call(4, [&[], &[], &[], &[], &[], &[], token.as_slice(), &[]])
+            let reply: WalletReply = steps::acknowledge(token.as_slice()).into();
+            #[cfg(test)]
+            flow_test_hooks::pause(Point::Ack);
+            reply
         }
         Phase::Readback => wallet_call(11, [&[]; 8]),
         _ => unreachable!(),
@@ -1196,7 +1219,11 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     }
     let commit_settled_changed =
         phase == Phase::Commit && reply.extra.len() == 1 && reply.extra[0] == 1;
-    if flow.cancel_reason.is_some() && !flow.commit_changed && !commit_settled_changed {
+    if flow.cancel_reason.is_some()
+        && !flow.commit_changed
+        && !commit_settled_changed
+        && phase != Phase::Commit
+    {
         if phase == Phase::Prepare
             && matches!(reply.code, steps::STEP_PENDING | steps::STEP_OK)
             && reply.token.len() == 32
@@ -1276,24 +1303,39 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     flow.repeat(Phase::Commit, VAULT_PRESENTATION_WRITE_ACTION_STEP);
                     result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
                 }
-                _ if reply.code == steps::STEP_PENDING && flow.cancel_reason.is_none() => {
+                _ if reply.code == steps::STEP_PENDING
+                    && flow.cancel_reason.is_none()
+                    && settlement.is_none() =>
+                {
                     flow.repeat(Phase::Commit, VAULT_PRESENTATION_WRITE_ACTION_STEP);
                     result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
                 }
                 _ => {
-                    let outcome = if flow.cancel_reason.is_some() {
+                    let outcome = if !matches!(settlement, Some(0) | Some(1)) {
+                        VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+                    } else if flow.cancel_reason.is_some() {
                         if flow.cancel_reason == Some(VAULT_PRESENTATION_WRITE_REASON_EXPIRED) {
                             VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED
                         } else {
                             VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
                         }
-                    } else if settlement == Some(2) {
-                        VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
                     } else {
-                        VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE
+                        match reply.code {
+                            steps::STEP_STALE => VAULT_PRESENTATION_WRITE_OUTCOME_STALE,
+                            steps::STEP_INVALID => {
+                                VAULT_PRESENTATION_WRITE_OUTCOME_INVALID_REQUEST
+                            }
+                            _ => VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
+                        }
                     };
-                    flow.complete(outcome);
-                    result_for(flow, outcome, now_ms)
+                    let token = flow.token.take();
+                    let result = {
+                        flow.complete(outcome);
+                        result_for(flow, outcome, now_ms)
+                    };
+                    drop(owner);
+                    let _ = release_presentation_token(token);
+                    return result;
                 }
             }
         }

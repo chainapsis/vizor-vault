@@ -484,6 +484,99 @@ fn real_delete_commands_change_files_and_map_to_removed() {
 }
 
 #[test]
+fn commit_uncertain_under_lock_or_cancel_reports_cleanup_uncertain_and_releases_token() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let session = selected_session();
+    // Non-lock interruptions first; the final case performs a lifecycle Lock.
+    for (extra, use_lock) in [(vec![3], false), (Vec::new(), false), (vec![2], true)] {
+        let ticket = new_ticket();
+        let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+        assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+        let root_snap = p_snapshot(ticket);
+        let (work, revision, _) = p_work(ticket);
+        assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
+        assert_eq!(revision, root_snap.revision);
+        assert_eq!(
+            p_work_done(
+                ticket,
+                work,
+                VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+                revision,
+                &root,
+                NOW,
+            )
+            .reply,
+            VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+        );
+        assert_eq!(p_snapshot(ticket).action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+        assert_eq!(
+            p_step(ticket, NOW).reply,
+            VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+            "command 12 prepares the staged token"
+        );
+        assert_eq!(p_snapshot(ticket).action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+        crate::wallet_api::steps::reset_cancel_records();
+        crate::wallet_api::steps::set_next_reply(
+            crate::wallet_api::steps::TestStep::Commit,
+            OK,
+            0,
+            &extra,
+        );
+        crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Commit);
+        let worker = std::thread::spawn(move || p_step(ticket, NOW + 1));
+        crate::wallet_api::flow_test_hooks::wait_reached(
+            crate::wallet_api::flow_test_hooks::Point::Commit,
+        );
+        if use_lock {
+            let locked = lock_now(NOW + 2);
+            assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+        } else {
+            let interrupted = if extra.is_empty() {
+                p_cancel(ticket, VAULT_PRESENTATION_WRITE_REASON_LOCK, NOW + 2)
+            } else {
+                p_cancel(ticket, VAULT_PRESENTATION_WRITE_REASON_USER, NOW + 2)
+            };
+            assert_eq!(interrupted.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+        }
+        crate::wallet_api::flow_test_hooks::release(
+            crate::wallet_api::flow_test_hooks::Point::Commit,
+        );
+        let finished = worker.join().unwrap();
+        assert_eq!(
+            finished.reply,
+            VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN,
+            "settlement {extra:?} with a lock/cancel interruption is doubt, never cancellation"
+        );
+        let terminal = p_snapshot(ticket);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(
+            terminal.outcome,
+            VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+        );
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert!(
+            !records.is_empty(),
+            "the staged prepare token is released even when commit is uncertain"
+        );
+        assert!(
+            records
+                .iter()
+                .all(|(token, free)| token.iter().any(|byte| *byte != 0) && *free),
+            "command 10 runs off the Viewing lock on every ending"
+        );
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        if use_lock {
+            break;
+        }
+    }
+}
+
+#[test]
 fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed() {
     let _guard = crate::lock_process_owner_for_test();
     assert_eq!(std::mem::size_of::<VaultPresentationWriteSnapshot>(), 24);

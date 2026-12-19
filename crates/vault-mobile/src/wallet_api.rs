@@ -14,6 +14,8 @@ use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletActio
 mod addition;
 mod authorization;
 pub(crate) mod biometric_settings;
+#[cfg(test)]
+pub(crate) mod flow_test_hooks;
 pub(crate) mod presentation;
 mod settlement;
 pub(crate) mod steps;
