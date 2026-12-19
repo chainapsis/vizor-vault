@@ -77,8 +77,11 @@ fn parse_reply(bytes: &[u8]) -> Option<StepReply> {
 
 fn call(command: u32, fields: [&[u8]; 8]) -> StepReply {
     match execute(command, fields) {
-        Ok(bytes) => parse_reply(&bytes)
-            .unwrap_or_else(|| StepReply::refused(MultiWalletError::InvalidDocument)),
+        Ok(bytes) => {
+            let bytes = Zeroizing::new(bytes);
+            parse_reply(&bytes)
+                .unwrap_or_else(|| StepReply::refused(MultiWalletError::InvalidDocument))
+        }
         Err(error) => StepReply::refused(error),
     }
 }
