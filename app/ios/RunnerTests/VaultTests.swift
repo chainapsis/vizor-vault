@@ -2989,12 +2989,10 @@ final class VaultTests: XCTestCase {
         try? store.lockUntilSettled()
         try? FileManager.default.removeItem(at: directory)
       }
-      var safe = true
       let admission = IOSRustAdmission()
       let coordinator = IOSVaultCoordinator(admission: admission, testMultiWallet: store)
       let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
-        testVault: coordinator, admission: admission,
-        testPresentationSafe: { safe }, testMultiWallet: store)
+        testVault: coordinator, admission: admission, testMultiWallet: store)
       let messenger = NativeBridgeTestMessenger(), next = NativeBridgeTestMessenger()
       let context = try privacyWindow(bridge, messenger)
       defer { onMain { context.close() } }
@@ -3021,7 +3019,7 @@ final class VaultTests: XCTestCase {
       }
       wait(for: [held], timeout: 2)
       onMain {
-        messenger.call("vaultInventory", arguments: nil) { value in
+        bridge.testDispatchPurpose("vaultInventory", arguments: nil) { value in
           response = value; replied.fulfill()
         }
         switch scenario {
@@ -3038,8 +3036,6 @@ final class VaultTests: XCTestCase {
           window.makeKeyAndVisible()
           nextRoot = root; nextWindow = window
           next.configure(bridge, presenter: root)
-        case "presentation":
-          safe = false
         default:
           XCTFail("unknown inventory scenario \(scenario)")
         }
@@ -3049,7 +3045,7 @@ final class VaultTests: XCTestCase {
       let error = response as? FlutterError
       XCTAssertNotNil(error, scenario)
       XCTAssertEqual(error?.code, "vault_inactive", scenario)
-      XCTAssertFalse(response is [String: Any], "A stale inventory must not be delivered")
+      XCTAssertNil(response as? [String: Any], "A stale inventory must not be delivered")
       onMain { XCTAssertFalse(bridge.hasPrivatePresentation, scenario) }
       XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close(), scenario)
       if scenario == "background" {
@@ -3060,7 +3056,42 @@ final class VaultTests: XCTestCase {
       }, evaluatedWith: nil)
       wait(for: [idle], timeout: 8)
     }
-    for scenario in ["lock", "background", "engine", "presentation"] { try run(scenario) }
+    for scenario in ["lock", "background", "engine"] { try run(scenario) }
+  }
+
+  func testCaptureActiveAtLaunchStillDeliversInventoryWithoutWaitingForForeground() throws {
+    let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testVault: coordinator, admission: admission,
+      testPresentationSafe: { false }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, messenger)
+    defer { onMain { context.close() } }
+    onMain { NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+    let replied = expectation(description: "capture-active launch inventory")
+    var response: Any?
+    onMain {
+      messenger.call("vaultInventory", arguments: nil) {
+        response = $0
+        replied.fulfill()
+      }
+    }
+    wait(for: [replied], timeout: 8)
+    XCTAssertNil(response as? FlutterError, "Capture-active launch must receive inventory")
+    let payload = try XCTUnwrap(response as? [String: Any])
+    XCTAssertEqual((payload["version"] as? NSNumber)?.intValue, 1)
+    XCTAssertEqual(payload["state"] as? String, "empty")
+    onMain {
+      XCTAssertNil(bridge.testCredentialPrompt)
+      XCTAssertFalse(bridge.hasPrivatePresentation)
+    }
+    XCTAssertNoThrow(try coordinator.storageGate.acquireObservation().close())
   }
 
   private func checkSetupFlowPublicOwner(background: Bool,

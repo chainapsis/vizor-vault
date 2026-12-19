@@ -7,6 +7,14 @@ extension NativeBridge {
   struct PurposeAccess { fileprivate init() {} }
   private var routing: PurposeContext { purposeContext(PurposeAccess()) }
 
+  #if DEBUG
+  /// Exercises the purpose switch without the outer engine-context wrapper.
+  func testDispatchPurpose(_ method: String, arguments: Any?, result: @escaping FlutterResult) {
+    precondition(Thread.isMainThread)
+    handlePurpose(FlutterMethodCall(methodName: method, arguments: arguments), result: result)
+  }
+  #endif
+
   func cancelDisplayedAccount(_: PurposeCall, id: String) {
     handlePurpose(FlutterMethodCall(methodName: "cancelAccountReveal", arguments: ["version": 1, "id": id])) { _ in }
   }
@@ -824,7 +832,7 @@ extension NativeBridge {
       catch { result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
         message: "Vault inventory is unavailable now.")); return }
       let ownerTicket = rustAdmission.ticket()
-      let hadPresentation = routing.recoveryPresentationSource()?.viewIfLoaded?.window != nil
+      let engine = routing.credentialMessenger.map { ObjectIdentifier($0 as AnyObject) }
       rustQueue.async {
         let inventory = observation.isCurrent
           ? self.routing.inspectVaultObservation() : IOSVaultInventoryObservation(.unavailable)
@@ -832,7 +840,7 @@ extension NativeBridge {
           defer { observation.close() }
           let current = observation.isCurrent && self.lifecycleGate.isCurrent(ticket) &&
             self.rustAdmission.isCurrent(ownerTicket) &&
-            (!hadPresentation || self.accountDisplayIsSafe)
+            self.routing.credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == engine
           guard !self.refuses(VAULT_ADMIT_READ, result, "The vault read was interrupted.", stale: !current) else { return }
           result(inventory.wire)
         }
