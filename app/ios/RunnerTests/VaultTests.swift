@@ -11660,6 +11660,58 @@ final class VaultTests: XCTestCase {
     wait(for: [latePIN], timeout: 0.2)
   }
 
+  func testUserLockClosesOpenApprovalPromptThroughRetiredWorkTicketWithoutGrant() throws {
+    let context = try preparedBridgePhrase()
+    defer { closeBridgePhrase(context) }
+    let replied = expectation(description: "approval request settles after user Lock")
+    let locked = expectation(description: "user Lock completes while approval prompt is open")
+    var response: Any?
+    var lockResponse: Any?
+    let setupReads = context.keychain.readPolicies.count
+    onMain {
+      context.messenger.call("launchPhraseView", arguments: ["version": 1, "id": context.id]) {
+        response = $0
+        replied.fulfill()
+      }
+    }
+    waitForWalletPIN(in: context.presenter)
+    var capturedTicket: UInt64?
+    onMain {
+      capturedTicket = context.coordinator.storageGate.currentOwner?.privateWork?.ticket
+    }
+    let ticket = try XCTUnwrap(capturedTicket)
+    onMain {
+      XCTAssertNotNil(context.bridge.testCredentialPrompt)
+      context.messenger.call("lockVaultWallet", arguments: ["version": 1]) {
+        lockResponse = $0
+        locked.fulfill()
+      }
+    }
+    wait(for: [locked, replied], timeout: 8)
+    let dismissed = expectation(for: NSPredicate { _, _ in
+      self.onMainValue {
+        context.bridge.testCredentialPrompt == nil && context.presenter.presentedViewController == nil
+      }
+    }, evaluatedWith: context.presenter)
+    wait(for: [dismissed], timeout: 8)
+    onMain {
+      XCTAssertNotEqual(vault_work_retirement(ticket), 0,
+        "User Lock retires the approval work ticket that closes the prompt")
+    }
+    awaitCleanup(context.coordinator)
+    XCTAssertEqual((lockResponse as? [String: Any])?["status"] as? String, "locked")
+    XCTAssertNotEqual((response as? [String: Any])?["status"] as? String, "readAuthorized")
+    XCTAssertFalse(context.bridge.hasPhrasePresentation)
+    XCTAssertFalse(context.bridge.hasPrivatePresentation)
+    XCTAssertFalse(context.coordinator.isBusy)
+    XCTAssertFalse(context.coordinator.hasCleanupFault)
+    XCTAssertEqual(context.sessions.phraseWrites, 0)
+    XCTAssertEqual(context.keychain.readPolicies.count, setupReads,
+      "User Lock must close the prompt without issuing a selected authorization grant")
+    XCTAssertNoThrow(try context.coordinator.storageGate.reserveRemoval().close())
+    XCTAssertEqual(context.store.observation().state, .locked)
+  }
+
   func testMissingSelectedReauthorizationReturnsUnavailableWithoutAdmissionDeadlock() throws {
     let sessions = FaultVaultSessions()
     let (store, _, directory) = try actualMultiWalletStore()
