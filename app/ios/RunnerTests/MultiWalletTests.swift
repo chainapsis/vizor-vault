@@ -316,10 +316,6 @@ final class MultiWalletTests: XCTestCase {
     }
     testWindows.removeAll()
     IOSWalletNative.testReplyHook = nil
-    #if targetEnvironment(simulator) && DEBUG
-    _ = vault_test_reset_vault_storage()
-    IOSWalletStorage.shared.testResetInstalled()
-    #endif
     if let directory = defaultStorageDirectory {
       try? FileManager.default.removeItem(at: directory)
     }

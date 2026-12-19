@@ -471,8 +471,9 @@ final class ProtectionCallbackTests: XCTestCase {
     _ = vault_test_reset_vault_storage()
     IOSWalletStorage.shared.testResetInstalled(path: directory)
     defer {
-      _ = vault_test_reset_vault_storage()
-      IOSWalletStorage.shared.testResetInstalled()
+      // Leave the shared installer latched for later test classes; the next
+      // TestWalletFiles fixture resets and installs its own area.
+      IOSWalletStorage.shared.testMarkInstalled()
     }
     // Main-thread queries fail closed and never install storage there.
     XCTAssertFalse(IOSWalletStorage.shared.ensureInstalled())
