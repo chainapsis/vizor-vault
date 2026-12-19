@@ -25,9 +25,6 @@ final class IOSAppPrivacyCover {
   private let install: () -> Void
   private let release: (@escaping () -> Bool, @escaping (Bool) -> Void) -> Void
   private let send: ([String: Any]) -> Void
-  #if DEBUG
-  private var testSuspended = false
-  #endif
   // Issued engine/window binding only; no native tuple or policy state copy.
   // nil is never bound; zero retires this OS binding until explicit attach.
   private var context: UInt64?
@@ -65,9 +62,6 @@ final class IOSAppPrivacyCover {
   /// Minimal BIND precedes safe(), which may itself read a privacy SNAPSHOT.
   /// Closures and OS effects always execute after the Rust call has returned.
   private func ensureContext(alreadyInstalled: Bool = false) -> Bool {
-    #if DEBUG
-    if testSuspended { return false }
-    #endif
     if let context { return context > 0 }
     let result = report(VAULT_PRIVACY_BIND, 0, 0, 0, 0, 0)
     guard valid(result), result.status == 0, result.reply == VAULT_PRIVACY_REPLY_SNAPSHOT, result.flags & VAULT_PRIVACY_FLAG_EXHAUSTED == 0 else {
@@ -80,9 +74,6 @@ final class IOSAppPrivacyCover {
     return true
   }
   private func snapshot() -> VaultPrivacyCoverResult? {
-    #if DEBUG
-    if testSuspended { return nil }
-    #endif
     guard let owner = context, owner > 0 else { return nil }
     let result = report(VAULT_PRIVACY_SNAPSHOT, owner, 0, 0, 0, 0)
     return valid(result, owner: owner) && result.status == 0 && result.reply == VAULT_PRIVACY_REPLY_SNAPSHOT &&
@@ -113,9 +104,6 @@ final class IOSAppPrivacyCover {
   }
   private func event(_ event: UInt32, extra: UInt32 = 0,
                      safety: Bool = false, alreadyInstalled: Bool = false) {
-    #if DEBUG
-    if testSuspended { return }
-    #endif
     guard ensureContext(alreadyInstalled: alreadyInstalled), let owner = context else { return }
     let input = freshFacts(safety: safety) | extra
     guard context == owner else { return }
@@ -138,24 +126,8 @@ final class IOSAppPrivacyCover {
     snapshot().map { $0.flags & VAULT_PRIVACY_FLAG_HELD == 0 && Self.guides($0) } ?? false
   }
 
-  #if DEBUG
-  /// Unit-test host isolation: stop this bridge from observing or reporting
-  /// privacy state while tests own the process-global Rust vault area.
-  func testSuspend() {
-    precondition(Thread.isMainThread)
-    testSuspended = true
-    context = 0
-  }
-  func testResume() {
-    precondition(Thread.isMainThread)
-    testSuspended = false
-  }
-  #endif
   func attach() {
     precondition(Thread.isMainThread)
-    #if DEBUG
-    if testSuspended { return }
-    #endif
     install()
     let result = report(VAULT_PRIVACY_BIND, 0, facts() | VAULT_PRIVACY_ATTACH | VAULT_PRIVACY_FORCE, 0, 0, 0)
     guard valid(result), result.status == 0, result.reply == VAULT_PRIVACY_REPLY_SNAPSHOT, result.flags & VAULT_PRIVACY_FLAG_EXHAUSTED == 0 else {
@@ -166,9 +138,6 @@ final class IOSAppPrivacyCover {
   }
   func detach() {
     precondition(Thread.isMainThread)
-    #if DEBUG
-    if testSuspended { return }
-    #endif
     install()
     guard context.map({ $0 > 0 }) == true else { context = 0; return }
     event(VAULT_PRIVACY_DETACH, alreadyInstalled: true)
@@ -203,12 +172,6 @@ final class IOSAppPrivacyCover {
   func ready(fields candidate: [String: IOSCredentialWirePacket.Value],
              packet: IOSCredentialWirePacket, reply: @escaping ([String: Any]) -> Void) {
     precondition(Thread.isMainThread)
-    #if DEBUG
-    if testSuspended {
-      reply(["version": 1, "status": "unsafe"])
-      return
-    }
-    #endif
     guard Set(candidate.keys) == ["version", "coverEpoch", "selectionEpoch", "state"],
           case .integer(1)? = candidate["version"],
           case .integer(let cover)? = candidate["coverEpoch"], cover > 0,
