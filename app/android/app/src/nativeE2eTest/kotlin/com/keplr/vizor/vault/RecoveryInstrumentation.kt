@@ -2013,6 +2013,7 @@ class RecoveryInstrumentation : Instrumentation() {
             if (assertReviewHasNoAuthorization) {
                 check(activity.selectedPayloadReads.get() == selectedPayloadReads)
                 check(presentedPasscodes() == passcodePrompts)
+                check(!CredentialUi(this).isVisible())
             }
             activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
             allow(activity)
@@ -8930,6 +8931,10 @@ class RecoveryInstrumentation : Instrumentation() {
         val lock = SetupLockUi(this)
         await { ui.isVisible() || lock.isVisible() }
         if (lock.isVisible()) lock.select(biometrics = selectSetupBiometrics)
+        if (!setPasscode) {
+            await { ui.isVisible() }
+            activity.testAuth.recordPresented()
+        }
         if (setPasscode) {
             ui.awaitPrompt("Set a PIN")
             captureSetupPage?.invoke(R.string.native_wallet_set)
@@ -8942,6 +8947,7 @@ class RecoveryInstrumentation : Instrumentation() {
             ui.enterPin(publicTestWalletPasscode.toIntArray())
         }
         await { !ui.isVisible() }
+        if (!setPasscode) activity.testAuth.recordResolved("passcode")
         val restoring = mainNowResult { recoveryOwner(activity)?.restoreInputActive == true }
         if (setPasscode && restoring) {
             RecoveryInputUi(this, activity).awaitVisible()

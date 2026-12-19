@@ -264,10 +264,20 @@ internal class E2EVaultKeys(
 internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity) {
     var presentation: WalletCredentialHandle? = null
         private set
+    private var sequence = 0
     private val events = mutableListOf<org.json.JSONObject>()
     private var savedSigningSuccess: (() -> Unit)? = null
     @Synchronized fun snapshot() = org.json.JSONArray(events.map { org.json.JSONObject(it.toString()) })
-    @Synchronized fun resetEvidence() { events.clear(); savedSigningSuccess = null }
+    @Synchronized fun resetEvidence() { sequence = 0; events.clear(); savedSigningSuccess = null }
+    @Synchronized fun recordPresented() {
+        val value = org.json.JSONObject().put("sequence", ++sequence).put("event", "presented")
+        events.add(value)
+    }
+    @Synchronized fun recordResolved(source: String) {
+        val value = org.json.JSONObject().put("sequence", ++sequence)
+            .put("event", "resolved").put("source", source)
+        events.add(value)
+    }
 
     fun dispatchSavedSigningSuccess(): Boolean {
         val callback = synchronized(this) { savedSigningSuccess.also { savedSigningSuccess = null } }
