@@ -1298,6 +1298,141 @@ fn cancel_unknown_handle_is_clean_only_before_commit_and_missing_byte_is_doubt()
 }
 
 #[test]
+fn settings_require_foreground_admission_and_are_exclusive_with_other_flows() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let mut boot = [1u8; 24];
+    boot[16..].copy_from_slice(&NOW.to_be_bytes());
+    let inactive = unsafe {
+        crate::vault_settings_begin(
+            ticket,
+            VAULT_SETTINGS_OPERATION_ENABLE,
+            1,
+            h.session.as_ptr(),
+            h.session.len(),
+            NOW,
+            0,
+            boot.as_ptr(),
+            boot.len(),
+        )
+    };
+    assert_eq!(inactive.status, VaultNativeStatus::Ok);
+    assert_eq!(inactive.reply, VAULT_SETTINGS_OUTCOME_INACTIVE);
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let session: [u8; 8] = h.session.as_slice().try_into().unwrap();
+    let presentation = unsafe {
+        crate::vault_presentation_write_begin(
+            ticket,
+            session.as_ptr(),
+            8,
+            b"Name".as_ptr(),
+            4,
+            1,
+            NOW,
+            FOREGROUND,
+            boot.as_ptr(),
+            24,
+        )
+    };
+    assert_eq!(presentation.reply, crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_OUTCOME_BUSY);
+    let credential = unsafe {
+        crate::vault_credential_begin(
+            ticket,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_KIND_UNLOCK,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            0,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_METHOD_PIN,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            NOW,
+            FOREGROUND,
+            0,
+            boot.as_ptr(),
+            boot.len(),
+        )
+    };
+    assert_eq!(
+        credential.reply,
+        crate::viewing_api::operation::VAULT_CREDENTIAL_OUTCOME_BUSY
+    );
+    assert_eq!(
+        cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 1).reply,
+        VAULT_SETTINGS_OUTCOME_CANCELLED
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+
+    let other = new_ticket();
+    let credential = unsafe {
+        crate::vault_credential_begin(
+            other,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_KIND_UNLOCK,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            0,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_METHOD_PIN,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            NOW,
+            FOREGROUND,
+            0,
+            boot.as_ptr(),
+            boot.len(),
+        )
+    };
+    assert_eq!(
+        credential.reply,
+        crate::viewing_api::operation::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    let blocked = begin_settings(
+        other,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(blocked.reply, VAULT_SETTINGS_OUTCOME_BUSY);
+    let blocked_presentation = unsafe {
+        crate::vault_presentation_write_begin(
+            other,
+            session.as_ptr(),
+            8,
+            b"Name".as_ptr(),
+            4,
+            1,
+            NOW,
+            FOREGROUND,
+            boot.as_ptr(),
+            24,
+        )
+    };
+    assert_eq!(
+        blocked_presentation.reply,
+        crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_OUTCOME_BUSY
+    );
+    assert_eq!(
+        crate::vault_credential_cancel(
+            other,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_REASON_USER,
+            NOW + 1
+        )
+        .reply,
+        crate::viewing_api::operation::VAULT_CREDENTIAL_OUTCOME_CANCELLED
+    );
+    assert_eq!(crate::vault_work_end(other), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn settings_exports_are_panic_wrapped_by_behavior_on_invalid_inputs() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = new_ticket();

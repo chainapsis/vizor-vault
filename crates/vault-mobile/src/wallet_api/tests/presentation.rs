@@ -696,6 +696,35 @@ fn lock_after_known_commit_change_reports_changed_not_cleanup_uncertain() {
 }
 
 #[test]
+fn presentation_begin_without_foreground_fact_is_inactive_not_invalid() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = new_ticket();
+    let mut boot = [1u8; 24];
+    boot[16..].copy_from_slice(&NOW.to_be_bytes());
+    let inactive = unsafe {
+        crate::vault_presentation_write_begin(
+            ticket,
+            session.as_ptr(),
+            8,
+            NAME.as_ptr(),
+            NAME.len(),
+            u32::from(AVATAR),
+            NOW,
+            0,
+            boot.as_ptr(),
+            boot.len(),
+        )
+    };
+    assert_eq!(inactive.status, VaultNativeStatus::Ok);
+    assert_eq!(inactive.reply, VAULT_PRESENTATION_WRITE_OUTCOME_INACTIVE);
+    assert_eq!(p_snapshot(ticket), VaultPresentationWriteSnapshot::default());
+    let _ = root;
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed() {
     let _guard = crate::lock_process_owner_for_test();
     assert_eq!(std::mem::size_of::<VaultPresentationWriteSnapshot>(), 24);

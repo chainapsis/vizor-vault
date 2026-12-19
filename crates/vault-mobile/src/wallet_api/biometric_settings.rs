@@ -642,6 +642,10 @@ fn release_continuation(token: &[u8]) -> bool {
 // settlement. Unknown or uncertain cleanup never allows the next step.
 
 impl BiometricSettings {
+    pub(crate) fn active(&self) -> bool {
+        self.flow.as_ref().is_some_and(SettingsFlow::active)
+    }
+
     fn current(&self, ticket: u64) -> Option<&SettingsFlow> {
         self.flow.as_ref().filter(|flow| flow.ticket == ticket)
     }
@@ -759,7 +763,6 @@ fn begin_inner(
         || !valid_operation(operation, target)
         || crate::round_api::validate_now_ms(now_ms).is_err()
         || !crate::viewing_api::wallet_settings_facts_known(facts)
-        || facts & crate::viewing_api::admission::VAULT_FACT_FOREGROUND == 0
         || clock_boot.iter().all(|byte| *byte == 0)
     {
         return invalid_result();
@@ -770,11 +773,9 @@ fn begin_inner(
     let Ok(mut owner) = healthy_lock() else {
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
-    if owner
-        .biometric_settings
-        .flow
-        .as_ref()
-        .is_some_and(SettingsFlow::active)
+    if owner.biometric_settings.active()
+        || owner.operation.active()
+        || owner.presentation_write.active()
     {
         return refused(VAULT_SETTINGS_OUTCOME_BUSY, VaultNativeStatus::Ok);
     }
@@ -1820,7 +1821,16 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
             }
             return result;
         }
-        flow.credential_identity_matched = identity.is_some();
+        let Some(_identity) = identity else {
+            let cleanup = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
+            flow.wallet_token = cleanup.clone();
+            flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
+            let result = result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
+            drop(owner);
+            let _ = cancel_wallet(cleanup);
+            return result;
+        };
+        flow.credential_identity_matched = true;
         flow.wallet_token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
         flow.advance(Phase::Commit, VAULT_SETTINGS_ACTION_STEP);
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
@@ -1867,6 +1877,13 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
+        let binding_current = owner.biometric_settings.current(ticket).is_some_and(|flow| {
+            crate::viewing_api::wallet_settings_binding_current(
+                &owner,
+                &flow.identity,
+                flow.session_epoch,
+            )
+        });
         let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
             return refused(
                 VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
@@ -1882,8 +1899,16 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             flow.revoke(VAULT_SETTINGS_REASON_LOCK);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
+        if !binding_current {
+            flow.revoke(VAULT_SETTINGS_REASON_SELECTION_REPLACED);
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+        }
         if flow.phase != Phase::Commit {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_INVALID_REQUEST, now_ms);
+        }
+        if !flow.credential_identity_matched {
+            flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
         }
         if flow.expired(now_ms) || flow.cancel_reason.is_some() {
             flow.revoke(flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED));
@@ -1984,6 +2009,13 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
+        let binding_current = owner.biometric_settings.current(ticket).is_some_and(|flow| {
+            crate::viewing_api::wallet_settings_binding_current(
+                &owner,
+                &flow.identity,
+                flow.session_epoch,
+            )
+        });
         let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
             return refused(
                 VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
@@ -1999,8 +2031,16 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             flow.revoke(VAULT_SETTINGS_REASON_LOCK);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
+        if !binding_current {
+            flow.revoke(VAULT_SETTINGS_REASON_SELECTION_REPLACED);
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+        }
         if flow.phase != Phase::Ack {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_INVALID_REQUEST, now_ms);
+        }
+        if !flow.credential_identity_matched {
+            flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
         }
         if flow.expired(now_ms) || flow.cancel_reason.is_some() {
             // The reservation token can still be released; do not advance to a

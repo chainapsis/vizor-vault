@@ -290,6 +290,8 @@ pub(crate) fn wallet_settings_current_session(owner: &ViewingOwner) -> Option<[u
 
 pub(crate) fn wallet_settings_work_live(owner: &ViewingOwner, ticket: u64) -> bool {
     owner.private_work.live(ticket)
+        && owner.private_work.kinds_of(&[ticket])
+            == 1 << crate::viewing_api::private_work::VAULT_WORK_CREDENTIAL
 }
 
 pub(crate) fn wallet_settings_facts_known(facts: u32) -> bool {

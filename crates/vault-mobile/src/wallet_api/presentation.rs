@@ -434,6 +434,10 @@ pub(crate) struct PresentationWrite {
 }
 
 impl PresentationWrite {
+    pub(crate) fn active(&self) -> bool {
+        self.flow.as_ref().is_some_and(PresentationFlow::active)
+    }
+
     fn current(&self, ticket: u64) -> Option<&PresentationFlow> {
         self.flow.as_ref().filter(|flow| flow.ticket == ticket)
     }
@@ -808,7 +812,6 @@ fn begin_inner(
     if ticket == 0
         || crate::round_api::validate_now_ms(now_ms).is_err()
         || !crate::viewing_api::wallet_settings_facts_known(facts)
-        || facts & crate::viewing_api::admission::VAULT_FACT_FOREGROUND == 0
         || clock_boot.iter().all(|byte| *byte == 0)
         || avatar > 15
         || name.is_empty()
@@ -833,11 +836,9 @@ fn begin_inner(
             VaultNativeStatus::Internal,
         );
     };
-    if owner
-        .presentation_write
-        .flow
-        .as_ref()
-        .is_some_and(PresentationFlow::active)
+    if owner.presentation_write.active()
+        || owner.operation.active()
+        || owner.biometric_settings.active()
     {
         return refused(VAULT_PRESENTATION_WRITE_OUTCOME_BUSY, VaultNativeStatus::Ok);
     }
