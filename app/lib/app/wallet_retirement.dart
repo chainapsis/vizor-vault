@@ -99,11 +99,13 @@ final class _WalletRetirement {
       try {
         _record(attempt, await _client.launch(attempt.id));
       } catch (error) {
-        // A busy or inactive refusal means the removal never began. Only an
-        // exact absent query may release that refusal; unknown replies retain
-        // their existing unconfirmed-removal recovery path.
+        // A busy, inactive or native proved refusal means the removal never
+        // began. Only an exact absent query may release that refusal; every
+        // other failure retains the unconfirmed-removal recovery path.
         attempt.launchRefused =
-            error is NativeFailure && NativeFailureInfo(error).deferred;
+            error is NativeFailure &&
+            (NativeFailureInfo(error).deferred ||
+                error.code == 'retirement_refused');
         _retainFailure(attempt, error);
         await _query(attempt);
       }

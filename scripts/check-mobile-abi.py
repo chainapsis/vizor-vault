@@ -294,6 +294,11 @@ class FinishResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("response", Buffer)]
 
 
+class PolicyResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("value", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32)]
+
+
 _PUBLIC_TESTNET_STORAGE = None
 
 
@@ -494,6 +499,24 @@ def main():
         ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64,
     ]
     library.vault_lifecycle_event.restype = LifecycleResult
+    library.vault_policy_setting_logged.argtypes = [ctypes.c_uint32] * 5
+    library.vault_policy_setting_logged.restype = PolicyResult
+    library.vault_security_event.argtypes = [
+        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint32,
+    ]
+    library.vault_security_event.restype = LifecycleResult
+    library.vault_security_signal.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+        ctypes.c_uint32, ctypes.c_uint32,
+    ]
+    library.vault_security_signal.restype = LifecycleResult
+    library.vault_security_log_flush.argtypes = []
+    library.vault_security_log_flush.restype = ctypes.c_uint32
+    library.vault_security_log_read.argtypes = [
+        ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_uint32,
+        ctypes.c_uint32,
+    ]
+    library.vault_security_log_read.restype = FinishResult
     library.vault_unified_flow_snapshot.argtypes = [ctypes.c_uint64]
     library.vault_unified_flow_snapshot.restype = FlowSnapshot
     library.vault_custody_export_finish.argtypes = [Token]
@@ -1263,6 +1286,18 @@ def main():
     assert library.vault_viewing_invalidate() == 0
     assert library.vault_viewing_status() == 14
 
+    policy = library.vault_policy_setting_logged(2, 4, 0, 0, 0)
+    assert policy.status in (0, 7) and policy.value <= 60
+    event = library.vault_security_event(99, 0, 0, 0)
+    assert (event.status, event.effects, event.reply, event.flags, event.ticket, event.wake_ms) == (1, 0, 0, 0, 0, 0)
+    empty_session = (ctypes.c_uint8 * 8)()
+    signal = library.vault_security_signal(8, empty_session, 0, 0, 0)
+    assert (signal.status, signal.ticket) == (1, 0)
+    assert library.vault_security_log_flush() == 0
+    log_read = library.vault_security_log_read(None, 0, 0, 0)
+    assert log_read.status == 1 and not log_read.response.data and log_read.response.len == 0
+    library.vault_mobile_free(log_read.response)
+
     destination = ROOT / "artifacts/mobile-abi.json"
     destination.parent.mkdir(exist_ok=True)
     destination.write_text(json.dumps({
@@ -1281,7 +1316,8 @@ def main():
                    "Quantum-Safe keys account QR buffer and fresh purpose-6 grant consumption",
                    "viewing install staged/cancelled/stale boundary", "round foreign/stale intake exclusion",
                    "camera stop then hidden ACK before review", "round exact binding and one-use finish",
-                   "bounded response metadata and native mutable frames with paired free"],
+                   "bounded response metadata and native mutable frames with paired free",
+                   "policy and security log ABI calls"],
     }, indent=2) + "\n")
     print("Mobile C ABI: BIP39 custody, viewing/network boundaries and canonical round signing passed.")
 

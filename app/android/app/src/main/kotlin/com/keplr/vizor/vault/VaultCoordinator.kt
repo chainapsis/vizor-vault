@@ -336,7 +336,12 @@ internal class AndroidVaultCoordinator(
             activity: Activity, admission: AndroidRustAdmission,
             owner: () -> AndroidVaultStorageGate.Owner, onCustodyAdmission: () -> Unit,
         ): AndroidVaultCoordinator =
-            AndroidVaultCoordinator({ AndroidMultiWalletStore(activity.applicationContext, it) }, admission,
+            AndroidVaultCoordinator({
+                AndroidMultiWalletStore(
+                    activity.applicationContext, it,
+                    onClearedFailures = { activity.runOnUiThread { (activity as? MainActivity)?.flushSecurityLogPending() } },
+                )
+            }, admission,
                 SystemVaultScheduler(), ActivityVaultNativeSessions(activity),
                 owner, onCustodyAdmission,
                 passcodePresenter = AndroidWalletPasscodePresenter(),

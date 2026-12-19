@@ -400,6 +400,7 @@ pub(super) fn close_begin_for_request(expected: Option<u64>) -> VaultPassphraseC
         }
         let (token, authorization, identity, selected_changed) =
             if let Some(active) = owner.active_hidden.take() {
+                crate::storage::security_log::retire_hidden(owner.generation);
                 (
                     active.token,
                     Some(active.authorization),
