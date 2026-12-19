@@ -1683,13 +1683,13 @@ fn poisoned_owner_with_a_held_slot_requests_the_close_effect() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
     let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
-    let _camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
     let panic = std::panic::catch_unwind(|| {
         let _owner = crate::viewing_api::owner().lock().unwrap();
         panic!("poison the viewing owner for this test");
     });
     assert!(panic.is_err());
-    let event = at(LIFECYCLE_CAMERA_WAKE, 20, FRONT, 0);
+    let event = at(LIFECYCLE_CAMERA_WORK_FAILED, 20, FRONT, camera);
     assert_eq!(event.status, VaultNativeStatus::Internal);
     assert_ne!(event.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
     let follow = at(LIFECYCLE_USER_LOCK, 21, FRONT, 0);
