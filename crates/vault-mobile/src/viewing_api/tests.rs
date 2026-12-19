@@ -1211,3 +1211,24 @@ fn full_invalidation_waits_for_claim_drain() {
     drop(claim);
     assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Ok);
 }
+
+#[test]
+fn settings_work_live_requires_the_exact_live_credential_kind() {
+    let _guard = crate::global_c_abi_test_guard();
+    let credential = vault_work_begin(private_work::VAULT_WORK_CREDENTIAL);
+    let setup = vault_work_begin(private_work::VAULT_WORK_SETUP);
+    assert_ne!(credential, 0);
+    assert_ne!(setup, 0);
+    let owner = healthy_lock().unwrap();
+    assert!(wallet_settings_work_live(&owner, credential));
+    assert!(
+        !wallet_settings_work_live(&owner, setup),
+        "a non-credential ticket cannot drive settings or presentation work"
+    );
+    drop(owner);
+    assert_eq!(
+        vault_work_end(credential),
+        crate::VaultNativeStatus::Ok
+    );
+    assert_eq!(vault_work_end(setup), crate::VaultNativeStatus::Ok);
+}

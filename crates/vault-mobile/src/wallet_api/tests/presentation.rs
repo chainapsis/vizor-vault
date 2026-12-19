@@ -832,6 +832,80 @@ fn presentation_cancel_reports_stored_expiry_not_later_caller_reason() {
 }
 
 #[test]
+fn ack_error_after_known_commit_change_continues_to_readback_not_storage() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let session = selected_session();
+    let before = document_bytes();
+    let ticket = new_ticket();
+    let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    let root_snap = p_snapshot(ticket);
+    let (work, revision, _) = p_work(ticket);
+    assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
+    assert_eq!(revision, root_snap.revision);
+    assert_eq!(
+        p_work_done(
+            ticket,
+            work,
+            VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+            revision,
+            &root,
+            NOW,
+        )
+        .reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    assert_eq!(p_step(ticket, NOW).reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    assert_eq!(
+        p_step(ticket, NOW + 1).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    assert_ne!(before, document_bytes());
+    crate::wallet_api::steps::reset_cancel_records();
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Acknowledge,
+        STORAGE,
+        0,
+        &[],
+    );
+    let acked = p_step(ticket, NOW + 2);
+    assert_eq!(
+        acked.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+        "ACK failure after a known change advances to readback"
+    );
+    assert_eq!(p_snapshot(ticket).action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert!(
+        !records.is_empty()
+            && records
+                .iter()
+                .all(|(token, free)| token.iter().any(|b| *b != 0) && *free),
+        "the unacknowledged staged token is released outside the Viewing lock"
+    );
+    let read = p_step(ticket, NOW + 3);
+    assert!(
+        matches!(
+            read.reply,
+            VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED
+                | VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED
+        ),
+        "settlement 1 proves the write; readback verifies it or reports changed"
+    );
+    let terminal = p_snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert!(matches!(
+        terminal.outcome,
+        VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED | VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED
+    ));
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed() {
     let _guard = crate::lock_process_owner_for_test();
     assert_eq!(std::mem::size_of::<VaultPresentationWriteSnapshot>(), 24);

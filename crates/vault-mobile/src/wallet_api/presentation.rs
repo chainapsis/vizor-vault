@@ -1168,6 +1168,9 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
         }
+        if flow.step_in_flight {
+            return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
+        }
         if !live {
             if flow.commit_changed {
                 let token = flow.token.take();
@@ -1505,9 +1508,35 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
             }
             _ => {
-                let outcome = VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE;
                 let token = flow.token.take();
                 let commit_sent = flow.commit_sent;
+                if flow.commit_changed {
+                    flow.step_in_flight = true;
+                    drop(owner);
+                    let _ = release_presentation_token(token, commit_sent);
+                    let Ok(mut owner) = healthy_lock() else {
+                        return refused(
+                            VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
+                            VaultNativeStatus::Internal,
+                        );
+                    };
+                    let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+                        return refused(
+                            VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
+                            VaultNativeStatus::Ok,
+                        );
+                    };
+                    if !flow.active() {
+                        let outcome = flow.outcome;
+                        return result_for(flow, outcome, now_ms);
+                    }
+                    flow.step_in_flight = false;
+                    if flow.phase != Phase::Readback {
+                        flow.advance(Phase::Readback, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+                    }
+                    return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
+                }
+                let outcome = VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE;
                 let result = {
                     flow.complete(outcome);
                     result_for(flow, outcome, now_ms)
@@ -1523,6 +1552,9 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             {
                 flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED);
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED, now_ms)
+            } else if flow.commit_changed {
+                flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
+                result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED, now_ms)
             } else {
                 flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE);
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE, now_ms)

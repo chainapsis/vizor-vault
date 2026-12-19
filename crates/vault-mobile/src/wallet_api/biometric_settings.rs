@@ -2203,11 +2203,14 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         }
         flow.ack_in_flight = false;
         if !released {
-            let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_USER);
-            let outcome = if reason == VAULT_SETTINGS_REASON_EXPIRED {
-                VAULT_SETTINGS_OUTCOME_EXPIRED
+            let outcome = if continuation_valid {
+                VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
             } else if flow.cancel_reason.is_some() {
-                VAULT_SETTINGS_OUTCOME_CANCELLED
+                if flow.cancel_reason == Some(VAULT_SETTINGS_REASON_EXPIRED) {
+                    VAULT_SETTINGS_OUTCOME_EXPIRED
+                } else {
+                    VAULT_SETTINGS_OUTCOME_CANCELLED
+                }
             } else {
                 VAULT_SETTINGS_OUTCOME_STORAGE
             };
