@@ -3508,10 +3508,17 @@ final class VaultTests: XCTestCase {
     let peer = NativeBridgeTestMessenger(), successor = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, peer)
     defer { onMain { context.close() } }
+    awaitPrivacyTuple(peer)
     installFixedSelectedReauthorization(on: coordinator, store: store)
     let args: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64)]
-    XCTAssertNotNil((bridgeCall(peer, "revealAccount", args) as? [String: Any])?["display"])
-    XCTAssertNotNil((bridgeCall(peer, "readAccountReveal", args) as? [String: Any])?["display"])
+    func describe(_ value: Any?) -> String {
+      if let error = value as? FlutterError { return "\(error.code): \(error.message ?? "")" }
+      return String(describing: value)
+    }
+    let revealReply = bridgeCall(peer, "revealAccount", args)
+    XCTAssertNotNil((revealReply as? [String: Any])?["display"], describe(revealReply))
+    let readReply = bridgeCall(peer, "readAccountReveal", args)
+    XCTAssertNotNil((readReply as? [String: Any])?["display"], describe(readReply))
     XCTAssertEqual(sessions.pairingExports, 1, "Reading the current display does not reauthorize or regenerate it")
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
     onMain { successor.configure(bridge, presenter: context.root) }
@@ -4188,13 +4195,14 @@ final class VaultTests: XCTestCase {
   private func revealPhrase(_ coordinator: IOSVaultCoordinator, id: String = "phrase",
                             expected: IOSVaultFailure? = nil,
                             conceal: @escaping (IOSVaultFailure) -> Void = { _ in },
-                            diagnostics: IOSPhraseDiagnosticTrace? = nil) -> IOSPhraseWords? {
+                            diagnostics: IOSPhraseDiagnosticTrace? = nil,
+                            label: String = "") -> IOSPhraseWords? {
     let done = expectation(description: "protected native phrase read")
     var words: IOSPhraseWords?
     onMain { coordinator.revealTestPhrase(
       id: id, conceal: conceal, diagnostics: diagnostics
     ) { result in
-      XCTAssertEqual(result.failure, expected); words = try? result.get(); done.fulfill()
+      XCTAssertEqual(result.failure, expected, label); words = try? result.get(); done.fulfill()
     } }
     wait(for: [done], timeout: 8)
     return words
@@ -6845,8 +6853,11 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keys.readPolicies.count, reads)
 
     let freshId = String(repeating: "e", count: 64)
-    let fresh = try XCTUnwrap(bridgeCall(messenger, "startUnifiedScan",
-      ["version": 2, "id": freshId, "purpose": "any"]) as? [String: Any])
+    let freshReply = bridgeCall(messenger, "startUnifiedScan",
+      ["version": 2, "id": freshId, "purpose": "any"])
+    let freshError = freshReply as? FlutterError
+    let fresh = try XCTUnwrap(freshReply as? [String: Any],
+      "\(String(describing: freshError?.code)): \(String(describing: freshError?.message))")
     let freshHandle = try XCTUnwrap(fresh["handle"] as? String)
     XCTAssertNotEqual(freshHandle, sourceHandle)
     let freshCommand: [String: Any] = ["version": 1, "id": freshId,
@@ -12069,7 +12080,7 @@ final class VaultTests: XCTestCase {
 
   func testMissingAndCorruptRootItemsFailWithoutDisclosure() {
     func verify(
-      _ expected: IOSVaultFailure,
+      _ label: String, _ expected: IOSVaultFailure,
       mutate: (SyntheticWalletRootKeychain) -> Void
     ) {
       let fixture: (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL)
@@ -12082,23 +12093,23 @@ final class VaultTests: XCTestCase {
       }
       onMain { coordinator.didBecomeActive() }
       mutate(keychain)
-      XCTAssertNil(revealPhrase(coordinator, expected: expected))
+      XCTAssertNil(revealPhrase(coordinator, expected: expected, label: label))
       XCTAssertTrue(keychain.readPolicies.suffix(1).allSatisfy {
         $0.hasAuthenticationContext && $0.noninteractive && !$0.hasAccessControl
       })
     }
 
-    verify(.custodyMissing) { $0.replaceSyntheticRecord(nil) }
+    verify("missing-record", .custodyMissing) { $0.replaceSyntheticRecord(nil) }
     for (status, failure): (OSStatus, IOSVaultFailure) in [
       (errSecUserCanceled, .custodyCorrupt),
       (errSecAuthFailed, .custodyCorrupt),
       (errSecInteractionNotAllowed, .custodyCorrupt),
       (errSecDecode, .custodyCorrupt),
     ] {
-      verify(failure) { $0.protectedCopyFailure = status }
+      verify("status-\(status)", failure) { $0.protectedCopyFailure = status }
     }
     for length in [0, 63, 64, 65, 4096] {
-      verify(.custodyCorrupt) {
+      verify("length-\(length)", .custodyCorrupt) {
         $0.replaceSyntheticRecord(Data(repeating: 255, count: length))
       }
     }
