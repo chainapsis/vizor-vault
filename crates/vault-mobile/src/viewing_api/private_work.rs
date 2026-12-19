@@ -114,8 +114,14 @@ impl Registry {
     }
 
     pub(super) fn retire_all(&mut self, reason: u32) {
+        self.retire_all_except(reason, 0);
+    }
+
+    /// Retires every other ticket. Empty-store setup admission locks before
+    /// its own flow exists and must keep the caller's setup ticket live.
+    pub(super) fn retire_all_except(&mut self, reason: u32, preserve: u64) {
         for work in &mut self.pending {
-            if work.retirement == 0 {
+            if work.ticket != preserve && work.retirement == 0 {
                 work.retirement = reason;
             }
         }
@@ -258,12 +264,15 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
             let unified_session = super::unified_flow::ended(&mut viewing, ticket);
             let settings_ended = viewing.biometric_settings.ticket_ended(ticket);
             let presentation_ended = viewing.presentation_write.ticket_ended(ticket);
+            let _ = viewing.words.release_owner_gone(ticket);
+            let abandoned = super::setup_flow::work_ended(&mut viewing, ticket);
             drop(viewing);
             drop(address_session);
             drop(unified_session);
             crate::wallet_api::biometric_settings::release_ended_token(settings_ended);
             crate::wallet_api::presentation::release_ended_token(presentation_ended);
             super::operation::parent_work_ended(ticket);
+            super::setup_flow::release_abandoned(abandoned);
             VaultNativeStatus::Ok
         }
         None => {

@@ -296,179 +296,12 @@ fn setup_persona_survives_hidden_context_reopen_and_rename() {
 }
 
 #[test]
-fn activity_abi_is_bounded_and_fenced_to_exact_open_vault() {
+fn retired_log_commands_are_invalid_input() {
     let _serial = crate::global_c_abi_test_guard();
     call(6, [&[]; 8]);
-    let root = call(0, [&[]; 8]).extra;
-    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-    let (_, opened) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-    assert_eq!(opened.code, OK);
-    let session = call(15, [&[]; 8]).extra;
-    let identity = call(22, [&[]; 8]).extra;
-    // Signed request on day 20000, count 1.
-    let event = [3, 0, 0, 0x4e, 0x20, 1];
-    let day = [0, 0, 0x4e, 0x20];
-    let append = [
-        &[][..],
-        &[],
-        &[],
-        &[],
-        &[],
-        &event,
-        session.as_slice(),
-        &identity[1..],
-    ];
-    let mut current = append;
-    current[5] = &[];
-    assert_eq!(call(25, current).code, OK);
-    assert_ne!(call(25, append).code, OK);
-    let sealed = call(28, append);
-    assert_eq!(sealed.code, OK);
-    assert_eq!(sealed.extra.len(), 211);
-    let mut read = append;
-    read[4] = &sealed.extra;
-    read[5] = &day;
-    assert_eq!(
-        call(29, read).extra.as_slice(),
-        &[1, 1, 3, 0, 0, 0x4e, 0x20, 1]
-    );
-    let mut again = append;
-    again[4] = &sealed.extra;
-    let merged = call(28, again);
-    assert_eq!(merged.code, OK);
-    read[4] = &merged.extra;
-    assert_eq!(
-        call(29, read).extra.as_slice(),
-        &[1, 1, 3, 0, 0, 0x4e, 0x20, 2]
-    );
-    // The retired v1 commands no longer exist.
-    assert_ne!(call(23, append).code, OK);
-    assert_ne!(call(24, read).code, OK);
-    let mut wrong = append;
-    wrong[7] = &[0; 16];
-    assert_ne!(call(28, wrong).code, OK);
-    wrong = append;
-    wrong[0] = &[1];
-    assert_ne!(call(28, wrong).code, OK);
-    wrong = append;
-    wrong[4] = &[0; 212];
-    assert_ne!(call(28, wrong).code, OK);
-    wrong = append;
-    wrong[5] = &day;
-    assert_ne!(call(28, wrong).code, OK);
-    wrong = read;
-    wrong[5] = &event;
-    assert_ne!(call(29, wrong).code, OK);
-    for invalid in [
-        [0, 0, 0, 0x4e, 0x20, 1],
-        [9, 0, 0, 0x4e, 0x20, 1],
-        [3, 0, 0, 0x4e, 0x20, 0],
-    ] {
-        wrong = append;
-        wrong[5] = &invalid;
-        assert_ne!(call(28, wrong).code, OK);
+    for command in [25, 28, 29, 30, 31, 32] {
+        assert_eq!(call(command, [&[]; 8]).code, INVALID, "command {command}");
     }
-    // Without an open extra-word vault the binding and the in-memory commands refuse.
-    let mut binding = current;
-    binding[7] = &[];
-    assert_ne!(call(32, binding).code, OK);
-    let mut hidden = append;
-    hidden[7] = &[0; 8];
-    assert_ne!(call(30, hidden).code, OK);
-    let mut hidden_read = hidden;
-    hidden_read[5] = &day;
-    assert_ne!(call(31, hidden_read).code, OK);
-    wrong = hidden;
-    wrong[4] = &sealed.extra;
-    assert_ne!(call(30, wrong).code, OK);
-    call(6, [&[]; 8]);
-    assert_ne!(call(28, append).code, OK);
-    assert_ne!(call(29, read).code, OK);
-    assert_ne!(call(25, current).code, OK);
-}
-
-#[test]
-fn extra_word_log_commands_work_through_the_abi_with_the_context_binding() {
-    let _serial = crate::global_c_abi_test_guard();
-    call(6, [&[]; 8]);
-    let root = call(0, [&[]; 8]).extra;
-    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-    let (_, opened) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-    assert_eq!(opened.code, OK);
-    let session = call(15, [&[]; 8]).extra;
-    let identity = call(22, [&[]; 8]).extra;
-    let hidden = crate::vault_passphrase_context_begin();
-    assert_eq!(hidden.status, VaultNativeStatus::Ok);
-    let passphrase = b"public extra word";
-    // SAFETY: Both immutable passphrase buffers remain readable for this call.
-    assert_eq!(
-        unsafe {
-            crate::vault_passphrase_context_submit(
-                hidden.context.clone(),
-                passphrase.as_ptr(),
-                passphrase.len(),
-                passphrase.as_ptr(),
-                passphrase.len(),
-            )
-        },
-        VaultNativeStatus::Ok
-    );
-    let hidden_material = material();
-    // SAFETY: The protected fixture remains readable for this call.
-    assert_eq!(
-        unsafe {
-            crate::vault_custody_passphrase_context_prepare(
-                hidden.context.clone(),
-                hidden_material.as_ptr(),
-                hidden_material.len(),
-            )
-        },
-        VaultNativeStatus::Ok
-    );
-    assert_eq!(
-        crate::vault_passphrase_context_commit(hidden.context),
-        VaultNativeStatus::Ok
-    );
-    let mut ask = [&[][..]; 8];
-    ask[6] = &session;
-    let binding = call(32, ask);
-    assert_eq!(binding.code, OK);
-    assert_eq!(binding.extra.len(), 8);
-    let event = [3, 0, 0, 0x4e, 0x20, 1];
-    let day = [0, 0, 0x4e, 0x20];
-    let append = [
-        &[][..],
-        &[],
-        &[],
-        &[],
-        &[],
-        &event,
-        session.as_slice(),
-        binding.extra.as_slice(),
-    ];
-    let mut read = append;
-    read[5] = &day;
-    assert_eq!(call(30, append).code, OK);
-    assert_eq!(call(30, append).code, OK);
-    assert_eq!(
-        call(31, read).extra.as_slice(),
-        &[1, 1, 3, 0, 0, 0x4e, 0x20, 2]
-    );
-    // The standard log is out of reach while the extra-word vault is open.
-    let mut standard = append;
-    standard[7] = &identity[1..];
-    assert_ne!(call(28, standard).code, OK);
-    let closing = crate::vault_passphrase_context_close_begin();
-    assert_eq!(closing.status, VaultNativeStatus::Ok);
-    assert_eq!(
-        crate::vault_passphrase_context_close_commit(closing.close),
-        VaultNativeStatus::Ok
-    );
-    assert_ne!(call(31, read).code, OK);
-    assert_ne!(call(30, append).code, OK);
-    assert_ne!(call(32, ask).code, OK);
-    assert_eq!(call(28, standard).code, OK);
-    call(6, [&[]; 8]);
 }
 
 #[test]
@@ -479,8 +312,6 @@ fn cleared_failures_are_reported_from_three_and_saturate() {
     assert_eq!(reported_failures(255), 255);
     assert_eq!(reported_failures(300), 255);
     assert_eq!(reported_failures(u32::MAX), 255);
-    assert!(cleared_extra(0).is_empty());
-    assert_eq!(cleared_extra(3), [3]);
 }
 
 fn wrong_then_right(
@@ -506,7 +337,7 @@ fn a_successful_pin_check_reports_the_wrong_entries_since_the_last_one() {
     let mut intent = [17; 33];
     intent[0] = 3;
     // Creating the vault leaves its new-PIN uniqueness check charged; it is not a wrong entry.
-    for (wrong, reported) in [(2, &[][..]), (3, &[3][..]), (4, &[4][..])] {
+    for wrong in [2, 3, 4] {
         assert_eq!(call(6, [&[]; 8]).code, OK);
         let root = call(0, [&[]; 8]).extra;
         let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
@@ -522,7 +353,10 @@ fn a_successful_pin_check_reports_the_wrong_entries_since_the_last_one() {
             &session,
         );
         assert_eq!(granted.code, OK);
-        assert_eq!(granted.extra.as_slice(), reported, "{wrong} wrong entries");
+        assert!(
+            granted.extra.is_empty(),
+            "{wrong} wrong entries; ACK carries no extra byte"
+        );
         // Release the read grant this check produced before the next check.
         assert_eq!(
             call(10, [&[], &[], &[], &[], &[], &[], &granted.token, &[]]).code,
@@ -533,7 +367,7 @@ fn a_successful_pin_check_reports_the_wrong_entries_since_the_last_one() {
             let (_, again) =
                 wrong_then_right(&root, &cleared.doc, &cleared.counter, 3, &intent, &session);
             assert_eq!(again.code, OK);
-            assert_eq!(again.extra.as_slice(), [3]);
+            assert!(again.extra.is_empty());
         }
     }
     call(6, [&[]; 8]);

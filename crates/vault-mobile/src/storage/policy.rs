@@ -360,6 +360,63 @@ pub(crate) fn policy_setting(
     }
 }
 
+pub(crate) fn policy_setting_logged(
+    setting: u32,
+    op: u32,
+    value: u32,
+    facts: u32,
+    local_day: u32,
+) -> (VaultNativeStatus, u32, u32) {
+    if op != VAULT_POLICY_OP_SET {
+        let (status, result) = policy_setting(setting, op, value, facts);
+        return (status, result, 0);
+    }
+    match setting {
+        VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION => {
+            if value > 1 {
+                return (VaultNativeStatus::InvalidInput, 0, 0);
+            }
+            let Ok(mut owner) = OWNER.lock() else {
+                return (VaultNativeStatus::Internal, 0, 0);
+            };
+            let previous = owner.read_cached_one_time();
+            let initial = super::security_log::begin_policy_capture(facts);
+            let (status, result) = owner.set_one_time(value == 1, facts);
+            let flags = if status == VaultNativeStatus::Ok
+                && previous.0 == VaultNativeStatus::Ok
+                && previous.1 != result
+            {
+                initial.map_or(0, |capture| {
+                    super::security_log::complete_policy_change(capture, facts, local_day)
+                })
+            } else {
+                0
+            };
+            (status, result, flags)
+        }
+        VAULT_POLICY_SETTING_AUTO_LOCK => {
+            let Ok(mut owner) = OWNER.lock() else {
+                return (VaultNativeStatus::Internal, 0, 0);
+            };
+            let previous = owner.read_cached_auto_lock();
+            let initial = super::security_log::begin_policy_capture(facts);
+            let (status, result) = set_auto_lock(&mut owner, value, facts);
+            let flags = if status == VaultNativeStatus::Ok
+                && previous.0 == VaultNativeStatus::Ok
+                && previous.1 != result
+            {
+                initial.map_or(0, |capture| {
+                    super::security_log::complete_policy_change(capture, facts, local_day)
+                })
+            } else {
+                0
+            };
+            (status, result, flags)
+        }
+        _ => (VaultNativeStatus::InvalidInput, 0, 0),
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn reset_for_test() {
     if let Ok(mut owner) = OWNER.lock() {

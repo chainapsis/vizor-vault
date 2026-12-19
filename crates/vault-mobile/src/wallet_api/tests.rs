@@ -10,6 +10,7 @@ mod mutation;
 mod presentation;
 mod retirement;
 mod settings;
+mod setup;
 
 #[derive(Default)]
 struct RetirementPause {

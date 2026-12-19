@@ -113,12 +113,32 @@ internal object AndroidPolicySettings {
         return true
     }
 
+    private data class PolicyReply(val status: Int, val value: Int, val flags: Int)
+
+    private fun decodePolicy(packet: ByteArray?): PolicyReply? {
+        if (packet == null || packet.size != 12) return null
+        val fields = ByteBuffer.wrap(packet)
+        return PolicyReply(fields.int, fields.int, fields.int)
+    }
+
     /** Runs on the existing Rust worker, never the main thread. */
-    fun callHere(setting: Int, op: Int, value: Int, facts: Int, path: ByteArray): Pair<Int, Int> {
+    fun callHere(
+        setting: Int,
+        op: Int,
+        value: Int,
+        facts: Int,
+        path: ByteArray,
+        localDay: Int = WalletSecurityLog.localEpochDayInt(),
+        onLogFlush: (() -> Unit)? = null,
+    ): Pair<Int, Int> {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Policy storage must run on the worker" }
         if (!ensureInstalled(path)) return VaultStatusCode.UNAVAILABLE to 0
-        val packed = NativeBridge.policySetting(setting, op, value, facts)
-        return (packed ushr 32).toInt() to packed.toInt()
+        val reply = decodePolicy(NativeBridge.policySettingLogged(setting, op, value, facts, localDay))
+            ?: return VaultStatusCode.UNAVAILABLE to 0
+        if (reply.status == VaultStatusCode.OK && (reply.flags and SecurityFlag.LOG_FLUSH) != 0) {
+            onLogFlush?.invoke()
+        }
+        return reply.status to reply.value
     }
 
     fun dispatch(
@@ -129,10 +149,12 @@ internal object AndroidPolicySettings {
         path: ByteArray,
         worker: Executor,
         main: Executor,
+        onLogFlush: (() -> Unit)? = null,
         completion: (Int, Int) -> Unit,
     ) {
+        val localDay = WalletSecurityLog.localEpochDayInt()
         worker.execute {
-            val answer = runCatching { callHere(setting, op, value, facts, path) }
+            val answer = runCatching { callHere(setting, op, value, facts, path, localDay, onLogFlush) }
                 .getOrDefault(VaultStatusCode.UNAVAILABLE to 0)
             main.execute { completion(answer.first, answer.second) }
         }
@@ -141,8 +163,9 @@ internal object AndroidPolicySettings {
     /** Memory-only cached read for a main-thread observer; no file I/O. */
     fun readCached(setting: Int): Pair<Int, Int> {
         if (!installed) return VaultStatusCode.UNAVAILABLE to 0
-        val packed = NativeBridge.policySetting(setting, PolicyOp.READ_CACHED, 0, 0)
-        return (packed ushr 32).toInt() to packed.toInt()
+        val reply = decodePolicy(NativeBridge.policySettingLogged(setting, PolicyOp.READ_CACHED, 0, 0, 0))
+            ?: return VaultStatusCode.UNAVAILABLE to 0
+        return reply.status to reply.value
     }
 }
 

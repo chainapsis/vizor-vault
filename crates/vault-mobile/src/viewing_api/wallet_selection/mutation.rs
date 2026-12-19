@@ -22,6 +22,9 @@ impl PreparedRemoval {
     pub(crate) fn credential_identity(&self) -> [u8; 17] {
         self.action.credential_identity()
     }
+    pub(crate) fn wallet_id(&self) -> [u8; 16] {
+        self.action.selection().wallet_id()
+    }
     pub fn is_current(&self) -> bool {
         action_is_current(&self.action)
     }

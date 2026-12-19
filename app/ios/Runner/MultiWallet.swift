@@ -44,24 +44,6 @@ final class IOSWalletBytes {
 }
 
 /// Borrows the Rust-owned packet. Only ciphertext, a private token and numeric status are copied.
-/// Wrong PIN or password entries reported by successful checks and not yet written. The count
-/// lives in process memory only until the standard vault's log is reachable; later reports add
-/// to it, saturating at 255.
-enum IOSClearedFailureReports {
-  private static let gate = NSLock()
-  private static var listener: (() -> Void)?
-  private static var waiting = 0
-  static func install(_ value: (() -> Void)?) { gate.lock(); listener = value; gate.unlock() }
-  static func publish(_ count: Int) {
-    gate.lock(); waiting = min(255, waiting + count); let current = listener; gate.unlock()
-    current?()
-  }
-  static func pending() -> Int { gate.lock(); defer { gate.unlock() }; return waiting }
-  static func take() -> Int { gate.lock(); defer { gate.unlock() }; let count = waiting; waiting = 0; return count }
-  /// Puts back a taken count whose write did not happen, without asking for another write.
-  static func restore(_ count: Int) { gate.lock(); waiting = min(255, waiting + count); gate.unlock() }
-}
-
 final class IOSWalletReply {
   private struct Synthetic {
     let counter: Data
@@ -280,13 +262,6 @@ enum IOSWalletNative {
     try invoke(21, field6: session)
   }
   static func selectedCredentialIdentity() throws -> IOSWalletReply { try invoke(22) }
-  static func securityLog(_ command: UInt32, stored: Data, value: Data,
-                          session: Data, walletID: Data) throws -> IOSWalletReply {
-    try stored.withUnsafeBytes { storedBytes in
-      try invoke(command, field4: storedBytes.bindMemory(to: UInt8.self),
-                 field5: value, field6: session, field7: walletID)
-    }
-  }
   static func renewAddition(attempt: Data) throws -> IOSWalletReply {
     try invoke(26, field6: attempt)
   }
@@ -699,7 +674,7 @@ enum IOSWalletDraftAdditionError: Error, Equatable {
 }
 
 private enum IOSWalletPrecommitFailure: Error {
-  case noDocumentWrite
+  case noDocumentWrite, retirementRefused
 }
 
 /// Owns the native reserve -> durable counter -> probe -> durable files -> ACK sequence.
@@ -717,6 +692,8 @@ final class IOSMultiWalletStore {
     IOSVaultBiometrics.PendingEnrollment, IOSWalletCredentialIdentity, () -> Bool
   ) throws -> Void
   private let retireBiometricEnrollment: (IOSWalletCredentialIdentity) throws -> Void
+  private let ensureSecurityLog: () -> Bool
+  var onClearedFailures: (() -> Void)?
 
   static func resultHasRequiredCredentialIdentity(
     outcome: IOSWalletOutcome,
@@ -750,6 +727,9 @@ final class IOSMultiWalletStore {
     },
     retireBiometricEnrollment: @escaping (IOSWalletCredentialIdentity) throws -> Void = {
       try IOSVaultBiometrics.shared.retire($0)
+    },
+    ensureSecurityLog: @escaping () -> Bool = {
+      IOSWalletSecurityLog.shared.ensureInstalled()
     }
   ) {
     self.roots = roots
@@ -768,6 +748,7 @@ final class IOSMultiWalletStore {
     self.signingPolicyReader = signingPolicyReader
     self.bindBiometricEnrollment = bindBiometricEnrollment
     self.retireBiometricEnrollment = retireBiometricEnrollment
+    self.ensureSecurityLog = ensureSecurityLog
   }
 
   private struct CommitReply {
@@ -874,11 +855,8 @@ final class IOSMultiWalletStore {
           Thread.sleep(forTimeInterval: 0.01)
           continue
         }
-        // A successful check reports how many wrong entries it cleared in one extra byte.
-        var cleared = 0
-        if outcome == .ok, acknowledged.extraCount == 1 { cleared = try acknowledged.withExtra { Int($0[0]) } }
         if verificationOnly, outcome == .ok {
-          guard !acknowledged.hasToken, acknowledged.extraCount == (cleared > 0 ? 1 : 0),
+          guard !acknowledged.hasToken, acknowledged.extraCount == 0,
                 acknowledged.waitMs == 0 else {
             acknowledged.close()
             throw IOSVaultFailure.storage
@@ -889,7 +867,7 @@ final class IOSMultiWalletStore {
           continuation: acknowledged.hasToken ? acknowledged.token : Data())
         acknowledged.close()
         if documentChanged, outcome != .ok { throw IOSVaultFailure.storage }
-        if cleared > 0 { IOSClearedFailureReports.publish(cleared) }
+        if outcome == .ok { onClearedFailures?() }
         return result
       }
     } catch {
@@ -1151,13 +1129,15 @@ final class IOSMultiWalletStore {
   private func releaseNonRecoveryPending(
     after failure: Error,
     token: Data,
-    commitAttempted: Bool,
-    onExactUnchanged: (() -> Void)? = nil
+    commitAttempted: Bool
   ) throws -> Never {
     guard !token.isEmpty else { throw failure }
     let settlement = cancelSettlement(token)
     if settlement == .unchanged || (settlement == .unknown && !commitAttempted) {
-      if settlement == .unchanged { onExactUnchanged?() }
+      if let precommit = failure as? IOSWalletPrecommitFailure,
+         case .retirementRefused = precommit {
+        throw IOSVaultFailure.retirementRefused
+      }
       if failure is IOSWalletDraftAdditionError || failure is IOSWalletPrecommitFailure {
         throw IOSVaultFailure.unavailable
       }
@@ -1206,7 +1186,6 @@ final class IOSMultiWalletStore {
     try requireDocument()
     var pendingToken = Data()
     var commitAttempted = false
-    var securityLogRetirement: Data?
     do {
       return try roots.withFreshRoot { root in
         guard current() else { throw IOSVaultFailure.cancelled }
@@ -1253,10 +1232,9 @@ final class IOSMultiWalletStore {
           }
           authenticatedIdentity = identity
         }
-        if kind == .delete, let identity = authenticatedIdentity {
+        if kind == .delete, authenticatedIdentity != nil {
           guard current() else { throw IOSVaultFailure.cancelled }
-          securityLogRetirement = identity.walletID
-          try IOSWalletSecurityLog.shared.retire(walletID: identity.walletID)
+          guard ensureSecurityLog() else { throw IOSWalletPrecommitFailure.retirementRefused }
         }
         commitAttempted = true
         let committed = try commitStaged(token: prepared.token, current: operationCurrent)
@@ -1275,7 +1253,11 @@ final class IOSMultiWalletStore {
             lockAfterUncertainMutation()
             throw IOSVaultFailure.storage
           }
-          if committed.outcome == .storage { throw IOSWalletPrecommitFailure.noDocumentWrite }
+          if committed.outcome == .storage {
+            throw kind == .delete
+              ? IOSWalletPrecommitFailure.retirementRefused
+              : IOSWalletPrecommitFailure.noDocumentWrite
+          }
           throw commitFailure(committed)
         }
         guard settlement == .unchanged || settlement == .committedChanged else {
@@ -1286,10 +1268,6 @@ final class IOSMultiWalletStore {
         let result = try acknowledge(
           token: prepared.token, current: operationCurrent, documentChanged: changed)
         pendingToken.removeAll(keepingCapacity: false)
-        if let walletID = securityLogRetirement, !changed {
-          IOSWalletSecurityLog.shared.releaseRetirement(walletID: walletID)
-        }
-        securityLogRetirement = nil
         guard Self.resultHasRequiredCredentialIdentity(
           outcome: result.outcome, identity: authenticatedIdentity,
           identityRequired: kind != .newPasscode
@@ -1304,10 +1282,7 @@ final class IOSMultiWalletStore {
       }
     } catch {
       try releaseNonRecoveryPending(
-        after: error, token: pendingToken, commitAttempted: commitAttempted,
-        onExactUnchanged: {
-          if let walletID = securityLogRetirement { IOSWalletSecurityLog.shared.releaseRetirement(walletID: walletID) }
-        })
+        after: error, token: pendingToken, commitAttempted: commitAttempted)
     }
   }
 
