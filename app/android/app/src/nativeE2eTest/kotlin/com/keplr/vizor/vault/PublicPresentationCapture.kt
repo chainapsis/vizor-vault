@@ -49,7 +49,7 @@ internal class PublicPresentationCapture(
             window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != false) return null
         if (WordDisplayUi(actor).isVisible() || ExtraWordUi(actor, activity).isVisible() ||
             (field("wordDisplay") as? WordDisplayOwner)?.borrowed == true ||
-            CredentialUi(actor).isVisible() || RecoveryInputUi(actor, activity).isVisible() || field("recoveryOwner") != null) return null
+            CredentialUi(actor).isVisible() || RecoveryInputUi(actor, activity).isVisible() || field("setupFlow") != null) return null
         val privacy = (field("appPrivacyCover\$delegate") as Lazy<*>).value as AppPrivacyCover
         if (privacy.held || (field("credentialOperations") as? CredentialOperationRegistry)?.hasPrivateWork == true) return null
         val tuple = EntryWaitingCapture.field(EntryWaitingCapture.field(privacy, "gate")!!, "current") as AppPrivacyTuple

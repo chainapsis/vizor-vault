@@ -13,6 +13,9 @@ internal class CredentialOperationAdmission(
 ) : MethodChannel.Result {
     var owner: CredentialOperationOwner? = null
         private set
+    var setupOwner: SetupCredentialChild? = null
+        private set
+    val hasAdmittedOwner get() = owner != null || setupOwner != null
     private var finished = false
     // Observe native purpose results before step encoding; challenges and resumed replies bypass this observer.
     private val completion = observeCompletion(object : MethodChannel.Result {
@@ -24,8 +27,13 @@ internal class CredentialOperationAdmission(
     init { require(CredentialOperationProtocol.operation(operation)) }
 
     fun admit(current: () -> Boolean, cancelParent: () -> Unit): CredentialOperationOwner {
-        check(owner == null && !finished)
+        check(owner == null && setupOwner == null && !finished)
         return registry.admit(operation, ::step, current, cancelParent).also { owner = it }
+    }
+
+    fun admitSetup(current: () -> Boolean, cancelParent: () -> Unit): SetupCredentialChild {
+        check(owner == null && setupOwner == null && !finished)
+        return registry.admitSetup(operation, ::step, current, cancelParent).also { setupOwner = it }
     }
 
     private fun step(value: CredentialOperationStep) {
@@ -44,7 +52,7 @@ internal class CredentialOperationAdmission(
         if (finished) return
         val fields = result as? Map<*, *>
         // Shared-spend's existing pre-admission refusal is a typed purpose reply.
-        if (owner == null && fields?.get("kind") == "sharedSpend" && fields["phase"] == "error") {
+        if (!hasAdmittedOwner && fields?.get("kind") == "sharedSpend" && fields["phase"] == "error") {
             finished = true
             reply.success(result)
             return
@@ -55,7 +63,7 @@ internal class CredentialOperationAdmission(
             "absent" -> "absent"
             else -> "completed"
         }
-        val admitted = owner
+        val admitted = setupOwner ?: owner
         finished = true
         try {
             val selection = if (outcome == "completed") selectionSession(value) else null
@@ -73,7 +81,7 @@ internal class CredentialOperationAdmission(
         if (finished) return
         finished = true
         runCatching { nativeFailure(code) }
-        val admitted = owner
+        val admitted = setupOwner ?: owner
         if (admitted == null) reply.error(code, message, details)
         else if (code == "vault_cancelled") admitted.completed("cancelled")
         else admitted.settledFailure(when (code) {
@@ -90,7 +98,7 @@ internal class CredentialOperationAdmission(
     }
 
     private fun completeNotImplemented() {
-        if (owner == null) {
+        if (!hasAdmittedOwner) {
             if (!finished) { finished = true; reply.notImplemented() }
         } else error("invalid_argument", null, null)
     }

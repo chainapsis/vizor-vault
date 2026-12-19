@@ -23,6 +23,8 @@ internal class AndroidMultiWalletStore(
     context, owner, keys, native, wallet, clock, ensureStorage, selectionAdmission,
     retireBiometricEnrollment, onClearedFailures, ensureSecurityLog,
 ) {
+    internal val setupWallet: WalletNativeClient get() = wallet
+
     private fun ensureDocument(
         root: ByteArray,
         lifetime: AndroidVaultLifetime,

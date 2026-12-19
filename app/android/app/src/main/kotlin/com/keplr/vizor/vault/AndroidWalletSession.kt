@@ -18,11 +18,11 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val requestKeepAwake: AndroidRequestKeepAwakeController
     protected abstract val qrPresentation: QrPresentationController
     protected abstract val privateWorkEffects: PrivateWorkEffects
-    protected abstract val recoveryOwner: AndroidRecoveryOwner?
     protected abstract var walletFlow: AndroidWalletFlow?
     protected abstract var biometricConfiguration: BiometricConfigurationOwner<NativeScope>?
     protected abstract val wordDisplay: WordDisplayOwner?
-    protected abstract val extraWordInput: ExtraWordInputOwner?
+    protected abstract val extraWordInput: ExtraWordRelay?
+    protected abstract val additionFlow: AdditionRelay?
     protected abstract val phraseStarting: Boolean
     protected abstract val recoveryStarting: Boolean
     protected abstract var accountRevealId: String?
@@ -31,7 +31,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val accountHandler: android.os.Handler
     protected abstract val custodyFault: Boolean
     protected abstract val isForeground: Boolean
-    protected abstract val setupFlow: SetupFlowOwner?
+    protected abstract val setupFlow: SetupFlowRelay?
     protected abstract val setupBeginPending: Boolean
     protected abstract val credentialOperations: CredentialOperationRegistry?
     protected abstract val credentialOperationChannel: CredentialOperationChannel?
@@ -76,12 +76,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 dispatch = { task -> activity.runOnUiThread { task() } },
                 protect = { appPrivacyCover.protectForOsTransition() },
                 retire = { reason -> if (nativeScope === scope) when (scope.kind) {
-                    ScopeKind.RECOVERY -> {
-                        val parent = setupFlow?.takeIf { _ -> setupScope === scope }
-                        if (parent == null) finishScope(scope, reason != PrivateWorkRetirement.UNKNOWN)
-                        else parent.cancel(if (reason == PrivateWorkRetirement.UNKNOWN) VaultFailureCode.STORAGE
-                            else VaultFailureCode.RECOVERY_INTERRUPTED)
-                    }
+                    ScopeKind.RECOVERY -> activity.setupSession.onScopeRetired(scope, reason)
                     ScopeKind.ACCOUNT -> {
                         coverAccountDisplay()
                         qrPresentation.revoke(scope.id)
@@ -97,7 +92,8 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                         if (scope.kind == ScopeKind.WALLET) {
                             walletFlow?.close()
                             if (biometricConfiguration?.scope === scope) cancelBiometricConfigurationForLifecycle()
-                        } else if (scope.kind == ScopeKind.PASSPHRASE) extraWordInput?.close()
+                            activity.setupSession.onScopeRetired(scope, reason)
+                        } else if (scope.kind == ScopeKind.PASSPHRASE) activity.setupSession.onScopeRetired(scope, reason)
                     }
                     else -> activity.scanSession.interruptScanOwners()
                 } })
@@ -176,10 +172,8 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
             LifecycleEffect.END_OWNERS -> {
                 walletFlow?.close()
-                activity.setupSession.interruptSetupFlow()
-                recoveryOwner?.interrupt()
+                activity.setupSession.onLifecycleOwnersEnd()
                 wordDisplay?.interrupt()
-                extraWordInput?.close()
                 activity.scanSession.interruptScanOwners()
             }
             LifecycleEffect.STOP -> activity.stopProtectedWork()
@@ -196,6 +190,8 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             LifecycleEffect.UNIFIED_CHANGED ->
                 activity.unifiedScans.effect(effect)
             LifecycleEffect.PERMISSION_CHANGED -> activity.scanSession.permissionChanged()
+            LifecycleEffect.SETUP_CHANGED -> activity.setupSession.dispatchNativeOwnerEffects()
+            LifecycleEffect.CREDENTIAL_CHANGED -> activity.setupSession.dispatchNativeCredentialChanged()
             else -> activity.addressScans.effect(effect)
         }
     }

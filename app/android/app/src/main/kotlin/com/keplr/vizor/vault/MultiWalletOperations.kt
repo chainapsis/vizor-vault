@@ -49,6 +49,84 @@ internal sealed class MultiWalletOperations(
         }
     }
 
+    /** Protected root record for the Rust credential/setup owners. Never crosses a channel. */
+    internal fun credentialRoot(profile: AndroidVaultProfile?): ByteArray {
+        if (!ensureStorage()) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+        val use = acquireUse()
+        try {
+            if (profile == null) {
+                val (cipher, envelope) = prepareRootRead()
+                try { return rootAfterKeyAccess(null, cipher, envelope) }
+                finally { envelope.close() }
+            }
+            var (state, _) = observeCustody()
+            if (state == WalletOrphanCode.INTERRUPTED_SETUP) {
+                requirePendingSetupKey(keys)
+                keys.deleteFixed()
+                keys.requireAbsent()
+                state = WalletOrphanCode.ABSENT
+            }
+            return when (state) {
+                WalletOrphanCode.ROOT_ONLY, WalletOrphanCode.BOTH -> {
+                    val (cipher, envelope) = prepareRootRead(readRootRecord())
+                    try {
+                        val root = rootAfterKeyAccess(null, cipher, envelope)
+                        try {
+                            val (_, flags) = observeCustody()
+                            if ((flags and WalletObserveFlag.DOCUMENT) == 0) {
+                                wallet.call(1, *WalletPackets.finishRoot(root)).use { reply ->
+                                    if (reply.outcome != 0) throw walletRefusal(reply)
+                                }
+                            }
+                            root.copyOf()
+                        } finally { root.fill(0) }
+                    } finally { envelope.close() }
+                }
+                WalletOrphanCode.ABSENT, WalletOrphanCode.PREPARE_ONLY -> {
+                    keys.requireAbsent()
+                    val generated = wallet.call(
+                        0, *WalletPackets.generate(WalletRootFact.ABSENT.toByte()),
+                    )
+                    try {
+                        if (generated.outcome != 0 || generated.extra.size != 64)
+                            throw walletRefusal(generated)
+                        val key = keys.generate(profile)
+                        if (!WalletRootKeyAdmission.accepts(profile, key.observation)) {
+                            keys.deleteCreated(key)
+                            throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                        }
+                        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                            .apply { init(Cipher.ENCRYPT_MODE, key.key) }
+                        val root = generated.extra
+                        cipher.updateAAD(WalletRootEnvelope.aad(profile))
+                        val encrypted = cipher.doFinal(root)
+                        try {
+                            WalletRootEnvelope(profile, cipher.iv.copyOf(), encrypted.copyOf()).use { wrapped ->
+                                val record = wrapped.encode()
+                                try {
+                                    val storeId = root.copyOfRange(16, 32)
+                                    try {
+                                        wallet.call(35, *WalletPackets.rootRecord(record, storeId)).use { reply ->
+                                            if (reply.outcome != 0) throw walletRefusal(reply)
+                                        }
+                                    } finally { storeId.fill(0) }
+                                } finally { record.fill(0) }
+                            }
+                            wallet.call(1, *WalletPackets.finishRoot(root)).use { reply ->
+                                if (reply.outcome != 0) throw walletRefusal(reply)
+                            }
+                            root.copyOf()
+                        } finally { encrypted.fill(0) }
+                    } finally { generated.close() }
+                }
+                WalletOrphanCode.CORRUPT -> throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                WalletOrphanCode.CUSTODY_MISSING, WalletOrphanCode.DOCUMENT_ONLY ->
+                    throw VaultFailure(VaultFailureCode.CUSTODY_MISSING)
+                else -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+            }
+        } finally { use.close() }
+    }
+
     protected fun commitStaged(token: ByteArray, lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): WalletCommit {
         lifetime.requireActive(ticket)
         if (!owner.isCurrent) throw VaultFailure(VaultFailureCode.CANCELLED)
