@@ -1499,6 +1499,7 @@ pub unsafe extern "C" fn vault_credential_work_done(
     ticket: u64,
     work: u32,
     status: u32,
+    revision: u32,
     bytes: *const u8,
     len: usize,
     now_ms: u64,
@@ -1524,6 +1525,9 @@ pub unsafe extern "C" fn vault_credential_work_done(
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
         flow.now_ms = now_ms;
+        if flow.revision != revision {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
+        }
         if !flow.active() {
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
@@ -2006,11 +2010,19 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_credential_biometric_done(
     ticket: u64,
+    revision: u32,
     outcome: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
+    }
+    if let Ok(owner) = healthy_lock() {
+        if let Some(flow) = owner.operation.current(ticket)
+            && flow.revision != revision
+        {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
+        }
     }
     biometric_done_inner(ticket, outcome, now_ms)
 }
@@ -2402,8 +2414,11 @@ pub(super) fn credential_event(
             // No bytes fit an event scalar: byte-bearing work (root, policy,
             // counter readback/checkpoint) uses `vault_credential_work_done`;
             // this event carries a status-only failure or biometric retirement.
+            let revision = vault_credential_snapshot(arg).revision;
             // SAFETY: null with zero length is accepted by the callee.
-            unsafe { vault_credential_work_done(arg, work, status, std::ptr::null(), 0, now_ms) }
+            unsafe {
+                vault_credential_work_done(arg, work, status, revision, std::ptr::null(), 0, now_ms)
+            }
         }
         LIFECYCLE_CREDENTIAL_CANCEL => cancel_flow_inner(arg, VAULT_CREDENTIAL_REASON_USER, now_ms),
         LIFECYCLE_CREDENTIAL_REVOKE => {
@@ -2440,6 +2455,13 @@ pub(super) fn credential_event(
             let outcome = facts & 0xFF;
             if facts & !0xFF != 0 {
                 return invalid_input_result();
+            }
+            let revision = vault_credential_snapshot(arg).revision;
+            if let Ok(owner) = healthy_lock()
+                && let Some(flow) = owner.operation.current(arg)
+                && flow.revision != revision
+            {
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
             }
             biometric_done_inner(arg, outcome, now_ms)
         }

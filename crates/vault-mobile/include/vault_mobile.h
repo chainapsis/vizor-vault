@@ -1039,11 +1039,12 @@ VaultLifecycleResult vault_credential_probe(uint64_t ticket,
     const uint8_t *credential, size_t credential_len,
     const uint8_t *candidate, size_t candidate_len, uint64_t now_ms);
 VaultLifecycleResult vault_credential_work_done(uint64_t ticket, uint32_t work,
-    uint32_t status, const uint8_t *bytes, size_t len, uint64_t now_ms);
+    uint32_t status, uint32_t revision, const uint8_t *bytes, size_t len,
+    uint64_t now_ms);
 VaultLifecycleResult vault_credential_prompt_done(uint64_t ticket,
     uint32_t reason, uint64_t now_ms);
 VaultLifecycleResult vault_credential_biometric_done(uint64_t ticket,
-    uint32_t outcome, uint64_t now_ms);
+    uint32_t revision, uint32_t outcome, uint64_t now_ms);
 VaultLifecycleResult vault_credential_commit(uint64_t ticket, uint64_t now_ms);
 VaultLifecycleResult vault_credential_acknowledge(uint64_t ticket, uint64_t now_ms);
 VaultLifecycleResult vault_credential_ack(uint64_t ticket, uint32_t revision);

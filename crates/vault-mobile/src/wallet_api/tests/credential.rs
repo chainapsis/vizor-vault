@@ -127,10 +127,11 @@ fn submit(ticket: u64, token: &[u8], now_ms: u64) -> VaultLifecycleResult {
     unsafe { crate::vault_credential_submit(ticket, token.as_ptr(), token.len(), now_ms) }
 }
 
-fn work_done(
+fn work_done_with_revision(
     ticket: u64,
     work: u32,
     status: u32,
+    revision: u32,
     bytes: &[u8],
     now_ms: u64,
 ) -> VaultLifecycleResult {
@@ -139,7 +140,30 @@ fn work_done(
     } else {
         bytes.as_ptr()
     };
-    unsafe { crate::vault_credential_work_done(ticket, work, status, ptr, bytes.len(), now_ms) }
+    unsafe {
+        crate::vault_credential_work_done(ticket, work, status, revision, ptr, bytes.len(), now_ms)
+    }
+}
+
+fn work_done(
+    ticket: u64,
+    work: u32,
+    status: u32,
+    bytes: &[u8],
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    work_done_with_revision(
+        ticket,
+        work,
+        status,
+        snapshot(ticket).revision,
+        bytes,
+        now_ms,
+    )
+}
+
+fn biometric_done(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycleResult {
+    crate::vault_credential_biometric_done(ticket, snapshot(ticket).revision, outcome, now_ms)
 }
 
 fn probe(ticket: u64, credential: &[u8], candidate: &[u8], now_ms: u64) -> VaultLifecycleResult {
@@ -695,8 +719,7 @@ fn attempt_order_requires_matching_counter_readback_and_checkpoints_before_biome
         snap_after_policy.action, VAULT_CREDENTIAL_ACTION_BIOMETRIC,
         "checkpoint readback and policy precede biometric"
     );
-    let success =
-        crate::vault_credential_biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, NOW);
+    let success = biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, NOW);
     assert_eq!(success.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
     // Grant is issued only after ACK, never after commit or before ACK.
@@ -729,6 +752,58 @@ fn attempt_order_requires_matching_counter_readback_and_checkpoints_before_biome
     let debug = format!("{final_snap:?} {:?}", prompt(ticket));
     assert!(!debug.contains("012345"));
     assert!(!debug.contains("password"));
+    end_ticket(ticket);
+}
+
+#[test]
+fn work_and_biometric_results_with_a_stale_action_revision_change_nothing() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, NOW);
+    complete_counter_write(ticket, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    let checkpoint = complete_checkpoint(ticket, NOW);
+    assert_eq!(checkpoint.action, VAULT_CREDENTIAL_ACTION_POLICY_READ);
+    let policy_revision = checkpoint.revision;
+    let stale_work = work_done_with_revision(
+        ticket,
+        VAULT_CREDENTIAL_WORK_POLICY_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        policy_revision.wrapping_sub(1),
+        &policy(true, 1),
+        NOW,
+    );
+    assert_eq!(stale_work.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    assert_eq!(snapshot(ticket), checkpoint);
+    assert_eq!(
+        complete_policy(ticket, &policy(true, 1), NOW).action,
+        VAULT_CREDENTIAL_ACTION_BIOMETRIC
+    );
+    let biometric = snapshot(ticket);
+    let stale_biometric = crate::vault_credential_biometric_done(
+        ticket,
+        biometric.revision.wrapping_sub(1),
+        VAULT_CREDENTIAL_BIOMETRIC_SUCCESS,
+        NOW,
+    );
+    assert_eq!(
+        stale_biometric.reply,
+        VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION
+    );
+    assert_eq!(snapshot(ticket), biometric);
+    let accepted = crate::vault_credential_biometric_done(
+        ticket,
+        biometric.revision,
+        VAULT_CREDENTIAL_BIOMETRIC_SUCCESS,
+        NOW,
+    );
+    assert_eq!(accepted.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    let _ = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
     end_ticket(ticket);
 }
 
@@ -1273,11 +1348,7 @@ fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected
             complete_policy(ticket, &policy(true, 1), NOW).action,
             VAULT_CREDENTIAL_ACTION_BIOMETRIC
         );
-        let invalidated = crate::vault_credential_biometric_done(
-            ticket,
-            VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED,
-            NOW,
-        );
+        let invalidated = biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED, NOW);
         assert_eq!(invalidated.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
         let snap = snapshot(ticket);
         assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC);
@@ -1339,11 +1410,7 @@ fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected
             complete_policy(ticket, &policy(true, 2), NOW).action,
             VAULT_CREDENTIAL_ACTION_BIOMETRIC
         );
-        let invalidated = crate::vault_credential_biometric_done(
-            ticket,
-            VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED,
-            NOW,
-        );
+        let invalidated = biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED, NOW);
         assert_eq!(invalidated.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
         assert_eq!(
             snapshot(ticket).action,
@@ -1402,7 +1469,7 @@ fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected
             complete_policy(ticket, &policy(true, 1), NOW).action,
             VAULT_CREDENTIAL_ACTION_BIOMETRIC
         );
-        let result = crate::vault_credential_biometric_done(ticket, outcome, NOW);
+        let result = biometric_done(ticket, outcome, NOW);
         assert_eq!(result.reply, expected);
         let snap = snapshot(ticket);
         assert_eq!(snap.outcome, expected);
@@ -1429,6 +1496,7 @@ fn unknown_cancel_is_absent_and_old_or_foreign_events_do_not_change_the_live_flo
                 0xDEAD,
                 VAULT_CREDENTIAL_WORK_POLICY_READ,
                 VAULT_CREDENTIAL_WORK_RESULT_LOST,
+                0,
                 std::ptr::null(),
                 0,
                 NOW,
@@ -1440,8 +1508,7 @@ fn unknown_cancel_is_absent_and_old_or_foreign_events_do_not_change_the_live_flo
     assert_eq!(snapshot(ticket), before);
     // Wrong-phase prompt_done and biometric_done cannot advance the prompt.
     assert_eq!(
-        crate::vault_credential_biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, NOW,)
-            .reply,
+        biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, NOW).reply,
         VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION
     );
     assert_eq!(snapshot(ticket), before);

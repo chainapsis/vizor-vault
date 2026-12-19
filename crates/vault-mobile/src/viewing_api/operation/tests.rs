@@ -134,11 +134,13 @@ fn second_prompt_token_generation_replaces_the_first_and_submit_is_one_use() {
         )
     };
     assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let revision = vault_credential_snapshot(ticket).revision;
     let _ = unsafe {
         vault_credential_work_done(
             ticket,
             VAULT_CREDENTIAL_WORK_ROOT_READ,
             VAULT_CREDENTIAL_WORK_RESULT_OK,
+            revision,
             root.as_slice().as_ptr(),
             root.as_slice().len(),
             1_000,
