@@ -238,6 +238,7 @@ struct SettingsFlow {
     challenge_token: Option<Zeroizing<Vec<u8>>>,
     commit_sent: bool,
     commit_in_flight: bool,
+    ack_in_flight: bool,
     cancel_reason: Option<u32>,
     generation: u64,
 }
@@ -285,6 +286,7 @@ impl SettingsFlow {
             challenge_token: None,
             commit_sent: false,
             commit_in_flight: false,
+            ack_in_flight: false,
             cancel_reason: None,
             generation: 0,
         };
@@ -417,6 +419,9 @@ impl SettingsFlow {
         if self.durable_wait() {
             return;
         }
+        if self.commit_in_flight || self.ack_in_flight {
+            return;
+        }
         if self.phase == Phase::Cancel && self.action == VAULT_SETTINGS_ACTION_CANCEL {
             return;
         }
@@ -434,6 +439,8 @@ impl SettingsFlow {
         self.prepared_outcome = None;
         self.bind_action_revision = None;
         self.readback = None;
+        self.commit_in_flight = false;
+        self.ack_in_flight = false;
         self.bump();
         self.clear_secrets();
         outcome
@@ -1895,40 +1902,64 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     if flow.phase != Phase::Commit || flow.generation != generation {
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
     }
-    if flow.cancel_reason.is_some() || flow.expired(now_ms) {
-        flow.revoke(flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED));
-        return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
-    }
     let settlement = reply
         .extra
         .first()
         .copied()
         .filter(|_| reply.extra.len() == 1);
+    let cancelled = flow.cancel_reason.is_some() || flow.expired(now_ms);
     match settlement {
         Some(1) => {
-            // A credential reauthorization never replaces the wallet document.
-            // Treat an unexpected changed settlement as uncertainty.
-            flow.wallet_token = None;
-            flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
-            result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms)
+            let token = flow.wallet_token.take();
+            let result = {
+                flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+                result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms)
+            };
+            drop(owner);
+            let _ = cancel_wallet(token);
+            return result;
         }
-        Some(0) if matches!(reply.code, steps::STEP_OK | steps::STEP_PENDING) => {
+        Some(0)
+            if matches!(reply.code, steps::STEP_OK | steps::STEP_PENDING) && !cancelled =>
+        {
             flow.advance(Phase::Ack, VAULT_SETTINGS_ACTION_STEP);
             result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
         }
-        _ if reply.code == steps::STEP_STORAGE || reply.code == steps::STEP_PENDING => {
+        _ if !cancelled
+            && matches!(reply.code, steps::STEP_STORAGE | steps::STEP_PENDING)
+            && settlement.is_none() =>
+        {
             flow.repeat(Phase::Commit, VAULT_SETTINGS_ACTION_STEP);
             result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
         }
         _ => {
-            let outcome = match reply.code {
-                steps::STEP_STALE => VAULT_SETTINGS_OUTCOME_STALE,
-                steps::STEP_INVALID => VAULT_SETTINGS_OUTCOME_INVALID_REQUEST,
-                _ if settlement == Some(2) => VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
-                _ => VAULT_SETTINGS_OUTCOME_STORAGE,
+            let outcome = if !matches!(settlement, Some(0) | Some(1)) {
+                VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+            } else if cancelled {
+                let reason = flow
+                    .cancel_reason
+                    .unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
+                if reason == VAULT_SETTINGS_REASON_EXPIRED {
+                    VAULT_SETTINGS_OUTCOME_EXPIRED
+                } else {
+                    VAULT_SETTINGS_OUTCOME_CANCELLED
+                }
+            } else {
+                match reply.code {
+                    steps::STEP_STALE => VAULT_SETTINGS_OUTCOME_STALE,
+                    steps::STEP_INVALID => VAULT_SETTINGS_OUTCOME_INVALID_REQUEST,
+                    _ if settlement == Some(2) => VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
+                    _ => VAULT_SETTINGS_OUTCOME_STORAGE,
+                }
             };
-            flow.complete(outcome);
-            result_for(flow, outcome, now_ms)
+            let token = flow.wallet_token.take();
+            let result = {
+                flow.complete(outcome);
+                result_for(flow, outcome, now_ms)
+            };
+            drop(owner);
+            let _ = cancel_wallet(token);
+            return result;
         }
     }
 }
@@ -1968,9 +1999,12 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
         };
         flow.generation = flow.generation.wrapping_add(1);
+        flow.ack_in_flight = true;
         (token, flow.generation, flow.deadline_ms <= now_ms)
     };
     let reply = steps::acknowledge(token.as_slice());
+    #[cfg(test)]
+    crate::wallet_api::flow_test_hooks::pause(crate::wallet_api::flow_test_hooks::Point::Ack);
     if reply.code == steps::STEP_OK {
         // The ACK reply carries a live one-use continuation grant. Release it
         // off the Viewing lock, then recheck the exact flow generation.
@@ -2008,8 +2042,10 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             return result_for(flow, outcome, now_ms);
         }
         if flow.phase != Phase::Ack || flow.generation != generation {
+            flow.ack_in_flight = false;
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
+        flow.ack_in_flight = false;
         if !released {
             let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_USER);
             let outcome = if reason == VAULT_SETTINGS_REASON_EXPIRED {
@@ -2024,8 +2060,16 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         }
         flow.wallet_token = None;
         if flow.cancel_reason.is_some() || flow.expired(now_ms) {
-            flow.revoke(flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED));
-            return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+            let reason = flow
+                .cancel_reason
+                .unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
+            let outcome = if reason == VAULT_SETTINGS_REASON_EXPIRED {
+                VAULT_SETTINGS_OUTCOME_EXPIRED
+            } else {
+                VAULT_SETTINGS_OUTCOME_CANCELLED
+            };
+            flow.complete(outcome);
+            return result_for(flow, outcome, now_ms);
         }
         match flow.operation {
             VAULT_SETTINGS_OPERATION_DISABLE => {
@@ -2069,15 +2113,23 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         return result_for(flow, outcome, now_ms);
     }
     if flow.phase != Phase::Ack || flow.generation != generation {
+        flow.ack_in_flight = false;
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
     }
+    flow.ack_in_flight = false;
     if ack_timeout {
-        flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
-        return result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms);
+        let token = flow.wallet_token.take();
+        let result = {
+            flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+            result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms)
+        };
+        drop(owner);
+        let _ = cancel_wallet(token);
+        return result;
     }
     match reply.code {
         steps::STEP_MISMATCH | steps::STEP_DUPLICATE | steps::STEP_DELAYED => {
-            flow.wallet_token = None;
+            let token = flow.wallet_token.take();
             flow.credential_identity_matched = false;
             let feedback = if reply.code == steps::STEP_DUPLICATE {
                 VAULT_SETTINGS_FEEDBACK_DUPLICATE
@@ -2094,7 +2146,10 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 Phase::CredentialPrompt,
                 VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT,
             );
-            result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
+            let result = result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+            drop(owner);
+            let _ = cancel_wallet(token);
+            return result;
         }
         steps::STEP_PENDING => {
             flow.repeat(Phase::Ack, VAULT_SETTINGS_ACTION_STEP);
@@ -2106,12 +2161,24 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             } else {
                 VAULT_SETTINGS_OUTCOME_STALE
             };
-            flow.complete(outcome);
-            result_for(flow, outcome, now_ms)
+            let token = flow.wallet_token.take();
+            let result = {
+                flow.complete(outcome);
+                result_for(flow, outcome, now_ms)
+            };
+            drop(owner);
+            let _ = cancel_wallet(token);
+            return result;
         }
         _ => {
-            flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
-            result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms)
+            let token = flow.wallet_token.take();
+            let result = {
+                flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
+                result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms)
+            };
+            drop(owner);
+            let _ = cancel_wallet(token);
+            return result;
         }
     }
 }
@@ -2170,6 +2237,9 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
         }
         flow.challenge_token = None;
         if flow.durable_wait() {
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+        }
+        if flow.commit_in_flight || flow.ack_in_flight {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
         if flow.bind_action_revision.is_some() {

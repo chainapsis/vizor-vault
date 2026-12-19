@@ -278,6 +278,7 @@ struct PresentationFlow {
     root: Option<Arc<Zeroizing<Vec<u8>>>>,
     token: Option<Arc<Zeroizing<Vec<u8>>>>,
     commit_sent: bool,
+    step_in_flight: bool,
     commit_in_flight: bool,
     commit_changed: bool,
     cancel_reason: Option<u32>,
@@ -314,6 +315,7 @@ impl PresentationFlow {
             root: None,
             token: None,
             commit_sent: false,
+            step_in_flight: false,
             commit_in_flight: false,
             commit_changed: false,
             cancel_reason: None,
@@ -396,7 +398,7 @@ impl PresentationFlow {
         if !self.active() || self.commit_changed {
             return;
         }
-        if self.phase == Phase::Commit && self.commit_in_flight {
+        if self.step_in_flight || (self.phase == Phase::Commit && self.commit_in_flight) {
             return;
         }
         if self.phase == Phase::Cancel && self.action == VAULT_PRESENTATION_WRITE_ACTION_CANCEL {
@@ -413,6 +415,8 @@ impl PresentationFlow {
         self.phase = Phase::Terminal;
         self.action = 0;
         self.retry_delay_ms = 0;
+        self.step_in_flight = false;
+        self.commit_in_flight = false;
         self.bump();
         self.root = None;
         self.token = None;
@@ -706,6 +710,46 @@ fn release_presentation_token(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> (bool, 
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
         delay_ms = (delay_ms * 2).min(100);
     }
+}
+
+fn finish_presentation_with_cancel(
+    ticket: u64,
+    token: Option<Arc<Zeroizing<Vec<u8>>>>,
+    commit_sent: bool,
+    desired: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let _ = commit_sent;
+    let (clean, changed) = release_presentation_token(token);
+    let Ok(mut owner) = healthy_lock() else {
+        return refused(
+            VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
+            VaultNativeStatus::Internal,
+        );
+    };
+    let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+        return refused(
+            VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
+            VaultNativeStatus::Ok,
+        );
+    };
+    if !flow.active() {
+        let outcome = flow.outcome;
+        return result_for(flow, outcome, now_ms);
+    }
+    flow.step_in_flight = false;
+    if changed && !flow.commit_changed {
+        flow.commit_changed = true;
+        flow.advance(Phase::Readback, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+        return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
+    }
+    let outcome = if !clean && !flow.commit_changed {
+        VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+    } else {
+        desired
+    };
+    flow.complete(outcome);
+    result_for(flow, outcome, now_ms)
 }
 
 fn clock_bytes(boot: &[u8; 16], now_ms: u64) -> [u8; 24] {
@@ -1078,6 +1122,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE, now_ms);
                 };
                 flow.generation = flow.generation.wrapping_add(1);
+                flow.step_in_flight = true;
                 let boot = flow.clock_boot;
                 (
                     Phase::Prepare,
@@ -1098,6 +1143,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 };
                 flow.commit_sent = true;
                 flow.commit_in_flight = true;
+                flow.step_in_flight = true;
                 flow.generation = flow.generation.wrapping_add(1);
                 let boot = flow.clock_boot;
                 (
@@ -1118,6 +1164,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE, now_ms);
                 };
                 flow.generation = flow.generation.wrapping_add(1);
+                flow.step_in_flight = true;
                 let boot = flow.clock_boot;
                 (
                     Phase::Ack,
@@ -1137,6 +1184,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
                 };
                 flow.generation = flow.generation.wrapping_add(1);
+                flow.step_in_flight = true;
                 let boot = flow.clock_boot;
                 (
                     Phase::Readback,
@@ -1214,6 +1262,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         let outcome = flow.outcome;
         return result_for(flow, outcome, now_ms);
     }
+    flow.step_in_flight = false;
     if flow.generation != generation {
         return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
     }
@@ -1224,22 +1273,26 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         && !commit_settled_changed
         && phase != Phase::Commit
     {
-        if phase == Phase::Prepare
+        let late_token = (phase == Phase::Prepare
             && matches!(reply.code, steps::STEP_PENDING | steps::STEP_OK)
             && reply.token.len() == 32
             && !reply.token_is_empty()
             && reply.counter.len() == WALLET_COUNTER_BYTES
-            && reply.document.len() == WALLET_DOCUMENT_BYTES
-        {
-            flow.token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
-        }
-        if flow.phase != Phase::Cancel {
-            flow.revoke(
-                flow.cancel_reason
-                    .unwrap_or(VAULT_PRESENTATION_WRITE_REASON_USER),
-            );
-        }
-        return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
+            && reply.document.len() == WALLET_DOCUMENT_BYTES)
+            .then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
+        let token = late_token.or_else(|| flow.token.take());
+        let reason = flow
+            .cancel_reason
+            .unwrap_or(VAULT_PRESENTATION_WRITE_REASON_USER);
+        let desired = if reason == VAULT_PRESENTATION_WRITE_REASON_EXPIRED {
+            VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED
+        } else {
+            VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
+        };
+        let commit_sent = flow.commit_sent;
+        flow.step_in_flight = true;
+        drop(owner);
+        return finish_presentation_with_cancel(ticket, token, commit_sent, desired, now_ms);
     }
     match phase {
         Phase::Prepare => {
@@ -1249,8 +1302,15 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     || reply.counter.len() != WALLET_COUNTER_BYTES
                     || reply.document.len() != WALLET_DOCUMENT_BYTES
                 {
-                    flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE);
-                    return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE, now_ms);
+                    let token = (reply.token.len() == 32 && !reply.token_is_empty())
+                        .then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
+                    let result = {
+                        flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE);
+                        result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE, now_ms)
+                    };
+                    drop(owner);
+                    let _ = release_presentation_token(token);
+                    return result;
                 }
                 flow.token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
                 flow.root = None;
@@ -1351,8 +1411,14 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             }
             _ => {
                 let outcome = VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE;
-                flow.complete(outcome);
-                result_for(flow, outcome, now_ms)
+                let token = flow.token.take();
+                let result = {
+                    flow.complete(outcome);
+                    result_for(flow, outcome, now_ms)
+                };
+                drop(owner);
+                let _ = release_presentation_token(token);
+                return result;
             }
         },
         Phase::Readback => {
@@ -1387,7 +1453,18 @@ pub extern "C" fn vault_presentation_write_step(ticket: u64, now_ms: u64) -> Vau
 }
 
 fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
-    let token = {
+    enum Start {
+        Result(VaultLifecycleResult),
+        Release {
+            token: Option<Arc<Zeroizing<Vec<u8>>>>,
+            commit_sent: bool,
+            desired: u32,
+        },
+        Changed {
+            token: Option<Arc<Zeroizing<Vec<u8>>>>,
+        },
+    }
+    let start = {
         let Ok(mut owner) = healthy_lock() else {
             return refused(
                 VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
@@ -1405,69 +1482,70 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
         }
-        flow.cancel_reason.get_or_insert(reason);
+        let stored_reason = *flow.cancel_reason.get_or_insert(reason);
         flow.root = None;
-        if flow.commit_in_flight {
+        if flow.step_in_flight {
             return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
         }
         if flow.commit_changed {
-            if flow.phase != Phase::Readback {
-                flow.token = None;
+            if flow.phase == Phase::Readback && flow.token.is_none() {
+                return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
+            }
+            let token = flow.token.take();
+            flow.step_in_flight = true;
+            Start::Changed { token }
+        } else {
+            let desired = if stored_reason == VAULT_PRESENTATION_WRITE_REASON_EXPIRED {
+                VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED
+            } else {
+                VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
+            };
+            if let Some(token) = flow.token.take() {
+                let commit_sent = flow.commit_sent;
+                flow.step_in_flight = true;
+                Start::Release {
+                    token: Some(token),
+                    commit_sent,
+                    desired,
+                }
+            } else {
+                flow.complete(desired);
+                Start::Result(result_for(flow, desired, now_ms))
+            }
+        }
+    };
+    match start {
+        Start::Result(result) => result,
+        Start::Release {
+            token,
+            commit_sent,
+            desired,
+        } => finish_presentation_with_cancel(ticket, token, commit_sent, desired, now_ms),
+        Start::Changed { token } => {
+            let _ = release_presentation_token(token);
+            let Ok(mut owner) = healthy_lock() else {
+                return refused(
+                    VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
+                    VaultNativeStatus::Internal,
+                );
+            };
+            let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+                return refused(
+                    VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
+                    VaultNativeStatus::Ok,
+                );
+            };
+            if !flow.active() {
+                let outcome = flow.outcome;
+                return result_for(flow, outcome, now_ms);
+            }
+            flow.step_in_flight = false;
+            if flow.commit_changed && flow.phase != Phase::Readback {
                 flow.advance(Phase::Readback, VAULT_PRESENTATION_WRITE_ACTION_STEP);
             }
-            return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
+            result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
         }
-        flow.generation = flow.generation.wrapping_add(1);
-        flow.token.take()
-    };
-    let (clean, changed) = release_presentation_token(token);
-    if changed {
-        let Ok(mut owner) = healthy_lock() else {
-            return refused(
-                VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
-                VaultNativeStatus::Internal,
-            );
-        };
-        let Some(flow) = owner.presentation_write.current_mut(ticket) else {
-            return refused(
-                VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
-                VaultNativeStatus::Ok,
-            );
-        };
-        if !flow.active() {
-            let outcome = flow.outcome;
-            return result_for(flow, outcome, now_ms);
-        }
-        flow.commit_changed = true;
-        flow.token = None;
-        flow.advance(Phase::Readback, VAULT_PRESENTATION_WRITE_ACTION_STEP);
-        return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
     }
-    let Ok(mut owner) = healthy_lock() else {
-        return refused(
-            VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
-            VaultNativeStatus::Internal,
-        );
-    };
-    let Some(flow) = owner.presentation_write.current_mut(ticket) else {
-        return refused(
-            VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
-            VaultNativeStatus::Ok,
-        );
-    };
-    if !flow.active() {
-        let outcome = flow.outcome;
-        return result_for(flow, outcome, now_ms);
-    }
-    let outcome = if !clean {
-        VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
-    } else if reason == VAULT_PRESENTATION_WRITE_REASON_EXPIRED {
-        VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED
-    } else {
-        VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
-    };
-    flow.complete(outcome);
-    result_for(flow, outcome, now_ms)
 }
 
 #[unsafe(no_mangle)]

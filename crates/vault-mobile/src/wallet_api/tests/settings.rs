@@ -1212,6 +1212,50 @@ fn settings_continuation_release_runs_off_the_viewing_lock() {
 }
 
 #[test]
+fn cancel_during_ack_releases_the_continuation_grant_off_the_viewing_lock() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let commit = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    assert_eq!(commit.action, VAULT_SETTINGS_ACTION_STEP);
+    // Perform commit command 33; the next STEP is ACK command 4.
+    let ack = h.perform_action(ticket, NOW);
+    assert_eq!(ack.action, VAULT_SETTINGS_ACTION_STEP);
+    crate::wallet_api::steps::reset_cancel_records();
+    crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Ack);
+    let worker = std::thread::spawn(move || step(ticket, NOW + 1));
+    crate::wallet_api::flow_test_hooks::wait_reached(crate::wallet_api::flow_test_hooks::Point::Ack);
+    let locked = lock_now(NOW + 2);
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    crate::wallet_api::flow_test_hooks::release(crate::wallet_api::flow_test_hooks::Point::Ack);
+    let finished = worker.join().unwrap();
+    assert_eq!(finished.reply, VAULT_SETTINGS_OUTCOME_CANCELLED);
+    let terminal = snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert_eq!(
+        records.len(),
+        1,
+        "the live reauthorization continuation grant is released once"
+    );
+    assert!(
+        records[0].0.iter().any(|byte| *byte != 0) && records[0].1,
+        "command 10 releases the exact grant outside the Viewing lock"
+    );
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn settings_exports_are_panic_wrapped_by_behavior_on_invalid_inputs() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = new_ticket();

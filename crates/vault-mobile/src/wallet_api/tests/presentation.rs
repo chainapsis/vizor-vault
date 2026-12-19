@@ -577,6 +577,65 @@ fn commit_uncertain_under_lock_or_cancel_reports_cleanup_uncertain_and_releases_
 }
 
 #[test]
+fn cancelled_prepare_releases_its_late_staged_token_off_the_viewing_lock() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let session = selected_session();
+    let ticket = new_ticket();
+    let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    let root_snap = p_snapshot(ticket);
+    let (work, revision, _) = p_work(ticket);
+    assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
+    assert_eq!(revision, root_snap.revision);
+    assert_eq!(
+        p_work_done(
+            ticket,
+            work,
+            VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+            revision,
+            &root,
+            NOW,
+        )
+        .reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    assert_eq!(p_snapshot(ticket).action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    crate::wallet_api::steps::reset_cancel_records();
+    crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Prepare);
+    let worker = std::thread::spawn(move || p_step(ticket, NOW));
+    crate::wallet_api::flow_test_hooks::wait_reached(
+        crate::wallet_api::flow_test_hooks::Point::Prepare,
+    );
+    let cancelled = p_cancel(ticket, VAULT_PRESENTATION_WRITE_REASON_USER, NOW + 1);
+    assert_eq!(
+        cancelled.reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+        "cancellation waits for the accepted prepare command"
+    );
+    crate::wallet_api::flow_test_hooks::release(
+        crate::wallet_api::flow_test_hooks::Point::Prepare,
+    );
+    let finished = worker.join().unwrap();
+    assert_eq!(finished.reply, VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED);
+    let terminal = p_snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED);
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert_eq!(records.len(), 1, "the late prepare token is released once");
+    assert!(
+        records[0].0.iter().any(|byte| *byte != 0) && records[0].1,
+        "command 10 uses the exact staged token outside the Viewing lock"
+    );
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed() {
     let _guard = crate::lock_process_owner_for_test();
     assert_eq!(std::mem::size_of::<VaultPresentationWriteSnapshot>(), 24);
