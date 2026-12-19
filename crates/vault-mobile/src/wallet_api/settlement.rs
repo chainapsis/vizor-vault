@@ -47,6 +47,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         _ => {
             if must_lock_on_failure {
+                release_retired_log_if_unchanged_prepared(&mut prepared, retirement_result);
                 drop(prepared);
                 let _ = selection::lock();
                 remember_retired(&handle_bytes, retirement_result);
@@ -117,14 +118,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if gate.epoch != epoch || !gate.busy {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                let reply = response(
-                    OK,
-                    0,
-                    &token.bytes,
-                    &[],
-                    &[],
-                    &cleared_extra(cleared_failures),
-                );
+                let reply = response(OK, 0, &token.bytes, &[], &[], &[]);
                 gate.addition = Some((
                     token,
                     AdditionAuthorization {
@@ -144,6 +138,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 gate.entry_deadline = None;
                 drop(gate);
                 remember_retired(&handle_bytes, retirement_result);
+                crate::storage::security_log::note_cleared_failures(cleared_failures);
                 return Ok(reply);
             }
             Publication::AdditionRetry(error, ticket) => {
@@ -170,19 +165,13 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if gate.epoch != epoch || !gate.busy {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                let reply = response(
-                    OK,
-                    0,
-                    &token.bytes,
-                    &[],
-                    &[],
-                    &cleared_extra(cleared_failures),
-                );
+                let reply = response(OK, 0, &token.bytes, &[], &[], &[]);
                 gate.change = Some((token, auth));
                 gate.busy = false;
                 gate.entry_deadline = None;
                 drop(gate);
                 remember_retired(&handle_bytes, retirement_result);
+                crate::storage::security_log::note_cleared_failures(cleared_failures);
                 return Ok(reply);
             }
             Publication::ReadAuthorization(auth) => {
@@ -195,12 +184,13 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if gate.epoch != epoch || !gate.busy || auth.deadline <= Instant::now() {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                let reply = response(OK, 0, &token, &[], &[], &cleared_extra(cleared_failures));
+                let reply = response(OK, 0, &token, &[], &[], &[]);
                 gate.read = Some((token, auth));
                 gate.busy = false;
                 gate.entry_deadline = None;
                 drop(gate);
                 remember_retired(&handle_bytes, retirement_result);
+                crate::storage::security_log::note_cleared_failures(cleared_failures);
                 return Ok(reply);
             }
             Publication::AccountRevealVerified(action, export) => {
@@ -280,14 +270,8 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         clear_claim(epoch);
         remember_retired(&handle_bytes, retirement_result);
-        Ok(response(
-            OK,
-            0,
-            &EMPTY_TOKEN,
-            &[],
-            &[],
-            &cleared_extra(cleared_failures),
-        ))
+        crate::storage::security_log::note_cleared_failures(cleared_failures);
+        Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
     })();
     if result.is_err() {
         if must_lock_on_failure {
@@ -327,11 +311,14 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let changes_document = document != prepared.original_document;
     // Decision: commit may hold GATE across its counter compare and both durable
     // writes. This hold follows GATE -> storage leaf order with only the
-    // file-protection callbacks inside: no re-entry, no thread hop, no other
-    // slow work. The counter and document boundary must stay one hold so no
-    // reservation, validate, root journal, counter discard or Lock execution can
-    // slip in; a Lock request can arrive after the recheck (it takes only
-    // Viewing), but Lock cannot execute until commit releases GATE.
+    // file-protection callbacks inside: no re-entry, no thread hop. A removal
+    // document write also runs the security-log delete fence under GATE, which
+    // waits for any running log write, scans the log directory, unlinks final
+    // and temporary files and syncs it; that slow work happens only on removal.
+    // The counter and document boundary must stay one hold so no reservation,
+    // validate, root journal, counter discard or Lock execution can slip in; a
+    // Lock request can arrive after the recheck (it takes only Viewing), but
+    // Lock cannot execute until commit releases GATE.
     let held = gate()?;
     if held.epoch != epoch || !held.busy {
         drop(held);
@@ -418,6 +405,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         _ => true,
     };
     if !session_current || !staged_current || held.epoch != epoch || !held.busy {
+        release_retired_log_if_unchanged_prepared(&mut prepared, SettlementResult::Unchanged);
         drop(held);
         drop(prepared);
         clear_claim(epoch);
@@ -426,12 +414,29 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         return Ok(settlement_response(STALE, SettlementResult::Unchanged));
     }
     if changes_document {
+        if let Publication::Removal(removal) = &prepared.publication {
+            let wallet_id = removal.wallet_id();
+            prepared.retired_log_wallet = Some(Zeroizing::new(wallet_id));
+            if crate::storage::security_log::retire(&wallet_id).is_err() {
+                drop(held);
+                return published_settlement(
+                    epoch,
+                    handle,
+                    prepared,
+                    STORAGE,
+                    SettlementResult::Unchanged,
+                );
+            }
+        }
         let outcome = crate::storage::with_wallet(|files| {
             let written = files.persist_document(&document[..]).is_ok();
             Ok((written, files.is_uncertain()))
         });
         match outcome {
-            Ok((true, _)) => {}
+            Ok((true, _)) => {
+                // Removal is durable; never release the delete fence.
+                prepared.retired_log_wallet = None;
+            }
             Ok((false, false)) => {
                 drop(held);
                 return published_settlement(
@@ -443,6 +448,8 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 );
             }
             _ => {
+                // Uncertain write; never release the delete fence.
+                prepared.retired_log_wallet = None;
                 drop(held);
                 drop(prepared);
                 clear_claim(epoch);
@@ -519,14 +526,30 @@ pub(super) fn cancel(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         } else if matched {
             let mut bytes = [0u8; 32];
             bytes.copy_from_slice(handle);
-            gate.last_retired = Some((bytes, SettlementResult::Unchanged));
+            gate.last_retired = Some(RetiredEntry {
+                handle: bytes,
+                result: SettlementResult::Unchanged,
+                retired_log_wallet: None,
+            });
             return Ok(settlement_response(OK, SettlementResult::Unchanged));
         } else {
             // An unknown handle has its own answer and never proves unchanged.
-            if let Some((bytes, result)) = gate.last_retired.as_ref()
-                && bytes.as_slice() == handle
+            if let Some(retired) = gate.last_retired.as_mut()
+                && retired.handle.as_slice() == handle
             {
-                let result = *result;
+                let result = retired.result;
+                let release = if result == SettlementResult::Unchanged {
+                    retired.retired_log_wallet.take()
+                } else {
+                    None
+                };
+                drop(gate);
+                if let Some(wallet_id) = release
+                    && crate::storage::with_wallet(|files| Ok(!files.is_uncertain()))
+                        .unwrap_or(false)
+                {
+                    crate::storage::security_log::release_retirement(&wallet_id);
+                }
                 return Ok(settlement_response(OK, result));
             }
             return Ok(settlement_response(OK, SettlementResult::Unknown));

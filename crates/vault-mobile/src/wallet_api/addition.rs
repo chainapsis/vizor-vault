@@ -190,6 +190,7 @@ pub(super) fn finish_addition(
                 ),
                 receipt: None,
                 session_fence: None,
+                retired_log_wallet: None,
             },
         )
     })();

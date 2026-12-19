@@ -17,10 +17,11 @@ internal class AndroidMultiWalletStore(
     retireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {
         AndroidVaultBiometrics.disable(context, it.walletId)
     },
-    clearedFailures: (Int) -> Unit = ClearedFailureReports::publish,
+    onClearedFailures: () -> Unit = {},
+    ensureSecurityLog: () -> Boolean = { WalletSecurityLog.forApp(context).ensureInstalled() },
 ) : MultiWalletOperations(
     context, owner, keys, native, wallet, clock, ensureStorage, selectionAdmission,
-    retireBiometricEnrollment, clearedFailures,
+    retireBiometricEnrollment, onClearedFailures, ensureSecurityLog,
 ) {
     private fun ensureDocument(
         root: ByteArray,

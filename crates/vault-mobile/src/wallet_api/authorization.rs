@@ -364,6 +364,7 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             publication,
             receipt: None,
             session_fence,
+            retired_log_wallet: None,
         };
         if commits_counter_early {
             crate::storage::with_wallet(|files| files.persist_counter(&prepared.counter[..]))

@@ -595,6 +595,7 @@ fn erase_terminal_owned_state() {
     // Round/authorization destructors may reenter the viewing owner.
     drop(retired_session);
     drop(retired_viewing);
+    crate::storage::security_log::retire_all_hidden();
     vault_api::reset_draft();
 }
 
