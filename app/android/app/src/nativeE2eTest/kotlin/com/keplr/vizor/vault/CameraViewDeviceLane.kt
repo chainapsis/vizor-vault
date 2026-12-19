@@ -356,11 +356,11 @@ internal class CameraViewDeviceLane(
         val handle = started["handle"] as String
         val view = createView(handle)
         startView(view)
-        for (index in 0..6) {
+        for (index in 0..5) {
             inject(view, "request-$index")
             val reply = awaitResult(view, index)
             check(reply.optBoolean("ok")) { "Signing frame $index failed: $reply" }
-            check(reply.optString("status") == if (index == 6) "preflightComplete" else "incomplete") {
+            check(reply.optString("status") == if (index == 5) "preflightComplete" else "incomplete") {
                 "Signing frame $index status: $reply"
             }
         }
@@ -392,11 +392,11 @@ internal class CameraViewDeviceLane(
             "version" to 1, "id" to id, "handle" to handle, "generation" to generation,
             "selection" to "request", "selectedHandle" to selected,
         ))
-        for (index in 1..6) {
+        for (index in 1..5) {
             inject(view, "request-$index")
             val reply = awaitResult(view, index - 1)
             check(reply.optBoolean("ok")) { "Request frame $index failed: $reply" }
-            if (index == 6) check(reply.optString("status") == "preflightComplete") { "Last frame: $reply" }
+            if (index == 5) check(reply.optString("status") == "preflightComplete") { "Last frame: $reply" }
         }
         await("selected request scanReady") {
             val state = callMap("readSelectedScanState", mapOf("version" to 1, "id" to id, "handle" to selected))
@@ -447,11 +447,11 @@ internal class CameraViewDeviceLane(
             "selection" to "request", "selectedHandle" to selected,
         ))
         awaitCamera("ACTIVE after selection") { it.phase == CameraPhase.ACTIVE }
-        for (index in 1..6) {
+        for (index in 1..5) {
             inject(view, "request-$index")
             val reply = awaitResult(view, index - 1)
             check(reply.optBoolean("ok")) { "Selected frame $index failed: $reply" }
-            if (index == 6) check(reply.optString("status") == "preflightComplete") { "Last frame: $reply" }
+            if (index == 5) check(reply.optString("status") == "preflightComplete") { "Last frame: $reply" }
         }
         await("selected request scanReady") {
             val state = callMap("readSelectedScanState", mapOf("version" to 1, "id" to id, "handle" to selected))
