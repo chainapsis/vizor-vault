@@ -1076,6 +1076,42 @@ fn observe_and_root_record_commands_report_android_wrapped_states() {
 }
 
 #[test]
+fn empty_document_after_last_wallet_deletion_stays_setup_eligible_both() {
+    let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
+    let f = Fixture::new();
+    let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])
+        .extra
+        .to_vec();
+    let store_id = vault_store::multi_wallet::RootRecord::from_protected_record(&root)
+        .unwrap()
+        .store_id();
+    let record = wrapped_root_record();
+    assert_eq!(
+        call(35, [&record, &[], &[], &[], &[], &[], &[], &store_id]).code,
+        crate::wallet_api::OK
+    );
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(empty.code, crate::wallet_api::OK);
+    // Deleting the last wallet leaves this empty document present beside a
+    // surviving attempts counter; it must remain Both and setup-eligible, not
+    // become CustodyMissing merely because no wallets occupy the document.
+    f.store("attempts.bin", &[3u8; COUNTER_BYTES]);
+    let observed = call(34, [&[], &[], &[], &[], &[], &[], &[], &[2]]);
+    assert_eq!(observed.code, crate::wallet_api::OK);
+    assert_eq!(
+        observed.extra.as_slice(),
+        &[
+            OrphanState::Both.code(),
+            OBSERVE_ROOT_RECORD | OBSERVE_DOCUMENT | OBSERVE_COUNTER
+        ]
+    );
+    let hint = call(7, [&[]; 8]);
+    assert_eq!(hint.code, crate::wallet_api::OK);
+    assert_eq!(hint.extra.as_slice(), &[0]);
+}
+
+#[test]
 fn root_creation_refuses_existing_root_and_wires_prepare_only_cleanup() {
     let _guard = crate::global_c_abi_test_guard();
     assert_eq!(call(6, [&[]; 8]).code, crate::wallet_api::OK);
