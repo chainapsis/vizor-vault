@@ -599,6 +599,27 @@ fn real_fragment_with_live_flow_and_no_slot_has_fixed_ignored_reply() {
         }
     );
     assert_eq!(phase(ticket), FLOW_SCANNING);
+    assert_eq!(
+        fragment(ticket, b"zcash:invalid").reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_IGNORED
+    );
+    send(LIFECYCLE_SCAN_CANCEL, ticket);
+    finish(ticket);
+}
+
+#[test]
+fn real_fragment_invalid_input_returns_progress_while_active() {
+    let _guard = crate::global_c_abi_test_guard();
+    install_viewing();
+    let ticket = begun();
+    let result = fragment(ticket, b"zcash:invalid");
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    assert_eq!(result.effects, 0);
+    assert_eq!(
+        result.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS
+    );
+    assert_eq!(phase(ticket), FLOW_SCANNING);
     send(LIFECYCLE_SCAN_CANCEL, ticket);
     finish(ticket);
 }
