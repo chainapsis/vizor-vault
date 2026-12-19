@@ -175,6 +175,62 @@ pub const VAULT_CREDENTIAL_PROMPT_DONE_CANCEL: u32 = 2;
 const FLOW_TIMEOUT_MS: u64 = SESSION_TIMEOUT.as_millis() as u64;
 const MAX_SECRET_BYTES: usize = 64;
 
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::sync::{Condvar, Mutex, OnceLock};
+
+    #[derive(Default)]
+    struct ProbePause {
+        armed: bool,
+        reached: bool,
+        released: bool,
+    }
+
+    static PROBE_PAUSE: OnceLock<(Mutex<ProbePause>, Condvar)> = OnceLock::new();
+
+    fn probe_pause() -> &'static (Mutex<ProbePause>, Condvar) {
+        PROBE_PAUSE.get_or_init(|| (Mutex::new(ProbePause::default()), Condvar::new()))
+    }
+
+    pub(crate) fn arm_after_probe() {
+        let (lock, _) = probe_pause();
+        *lock.lock().unwrap() = ProbePause {
+            armed: true,
+            reached: false,
+            released: false,
+        };
+    }
+
+    pub(crate) fn wait_probe_reached() {
+        let (lock, ready) = probe_pause();
+        let mut guard = lock.lock().unwrap();
+        while !guard.reached {
+            guard = ready.wait(guard).unwrap();
+        }
+    }
+
+    pub(crate) fn release_after_probe() {
+        let (lock, ready) = probe_pause();
+        let mut guard = lock.lock().unwrap();
+        guard.released = true;
+        ready.notify_all();
+    }
+
+    pub(super) fn pause_after_probe() {
+        let (lock, ready) = probe_pause();
+        let mut guard = lock.lock().unwrap();
+        if !guard.armed {
+            return;
+        }
+        guard.reached = true;
+        ready.notify_all();
+        while !guard.released {
+            guard = ready.wait(guard).unwrap();
+        }
+        *guard = ProbePause::default();
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VaultCredentialSnapshot {
@@ -1488,10 +1544,13 @@ pub unsafe extern "C" fn vault_credential_probe(
         reserved.as_slice(),
         now_ms,
     );
+    #[cfg(test)]
+    test_hooks::pause_after_probe();
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
     let Some(flow) = owner.operation.current_mut(ticket) else {
+        drop(owner);
         if reply.code == steps::STEP_PENDING && reply.token.len() == 32 {
             let token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
             let _ = cancel_wallet(token);

@@ -623,6 +623,38 @@ fn completed_grant_is_not_takeable_after_deadline() {
 }
 
 #[test]
+fn replaced_while_comparing_drops_the_viewing_lock_before_cancel() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    complete_counter_write(ticket, NOW);
+    crate::viewing_api::operation::test_hooks::arm_after_probe();
+    let worker = std::thread::spawn(move || unsafe {
+        crate::vault_credential_probe(ticket, PIN.as_ptr(), PIN.len(), std::ptr::null(), 0, NOW)
+    });
+    crate::viewing_api::operation::test_hooks::wait_probe_reached();
+    let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    let session = selected_session();
+    let (replacement, result) = begin(
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &phrase_intent(),
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    crate::viewing_api::operation::test_hooks::release_after_probe();
+    let late = worker.join().unwrap();
+    assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    let _ = crate::vault_credential_cancel(replacement, VAULT_CREDENTIAL_REASON_USER, NOW);
+    end_ticket(replacement);
+    end_ticket(ticket);
+}
+
+#[test]
 fn policy_read_uses_probe_identity_and_refuses_a_changed_signing_policy() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _current) = open_account_wallet(NetworkId::Mainnet);
