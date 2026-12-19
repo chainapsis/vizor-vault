@@ -1496,6 +1496,47 @@ fn settings_wait_for_foreground_before_issuing_the_policy_write() {
 }
 
 #[test]
+fn ending_the_work_ticket_finishes_a_never_reported_bind_wait() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(None);
+    let ticket = new_ticket();
+    let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+    assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+    let canceled = cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 1);
+    assert_eq!(
+        canceled.reply, VAULT_SETTINGS_OUTCOME_NONE,
+        "cancellation waits for the accepted bind result"
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    let ended = snapshot(ticket);
+    assert_eq!(ended.action, 0);
+    assert_eq!(ended.outcome, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(
+        cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 2).reply,
+        VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+    );
+    let next = new_ticket();
+    let next_started = begin_settings(
+        next,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(
+        next_started.reply, VAULT_SETTINGS_OUTCOME_NONE,
+        "an ended ticket never leaves settings busy"
+    );
+    assert_eq!(
+        cancel(next, VAULT_SETTINGS_REASON_USER, NOW + 3).reply,
+        VAULT_SETTINGS_OUTCOME_CANCELLED
+    );
+    assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn settings_exports_are_panic_wrapped_by_behavior_on_invalid_inputs() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = new_ticket();

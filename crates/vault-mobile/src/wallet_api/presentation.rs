@@ -522,6 +522,43 @@ impl PresentationWrite {
             self.resend = true;
         }
     }
+
+    pub(crate) fn ticket_ended(
+        &mut self,
+        ticket: u64,
+    ) -> Option<(Arc<Zeroizing<Vec<u8>>>, bool)> {
+        let flow = self.flow.as_mut()?;
+        if flow.ticket != ticket || !flow.active() {
+            return None;
+        }
+        let token = flow.token.take();
+        let commit_sent = flow.commit_sent;
+        let outcome = if flow.commit_changed {
+            VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED
+        } else if flow.commit_sent {
+            VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+        } else if let Some(reason) = flow.cancel_reason {
+            if reason == VAULT_PRESENTATION_WRITE_REASON_EXPIRED {
+                VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED
+            } else {
+                VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
+            }
+        } else if flow.phase == Phase::Cancel
+            && flow.action == VAULT_PRESENTATION_WRITE_ACTION_CANCEL
+        {
+            VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
+        } else {
+            VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE
+        };
+        flow.complete(outcome);
+        token.map(|token| (token, commit_sent))
+    }
+}
+
+pub(crate) fn release_ended_token(token: Option<(Arc<Zeroizing<Vec<u8>>>, bool)>) {
+    if let Some((token, commit_sent)) = token {
+        let _ = release_presentation_token(Some(token), commit_sent);
+    }
 }
 
 fn lock_after_panic() {

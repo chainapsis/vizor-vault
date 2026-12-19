@@ -765,6 +765,44 @@ impl BiometricSettings {
             self.resend = true;
         }
     }
+
+    pub(crate) fn ticket_ended(
+        &mut self,
+        ticket: u64,
+    ) -> Option<(Arc<Zeroizing<Vec<u8>>>, bool)> {
+        let flow = self.flow.as_mut()?;
+        if flow.ticket != ticket || !flow.active() {
+            return None;
+        }
+        let token = flow.wallet_token.take();
+        let commit_sent = flow.commit_sent;
+        let outcome = if flow.durable_wait()
+            || flow.bind_action_revision.is_some()
+            || flow.phase == Phase::RetireEnrollment
+        {
+            VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+        } else if let Some(prepared) = flow.prepared_outcome {
+            prepared
+        } else if let Some(reason) = flow.cancel_reason {
+            if reason == VAULT_SETTINGS_REASON_EXPIRED {
+                VAULT_SETTINGS_OUTCOME_EXPIRED
+            } else {
+                VAULT_SETTINGS_OUTCOME_CANCELLED
+            }
+        } else if flow.phase == Phase::Cancel && flow.action == VAULT_SETTINGS_ACTION_CANCEL {
+            VAULT_SETTINGS_OUTCOME_CANCELLED
+        } else {
+            VAULT_SETTINGS_OUTCOME_STORAGE
+        };
+        flow.complete(outcome);
+        token.map(|token| (token, commit_sent))
+    }
+}
+
+pub(crate) fn release_ended_token(token: Option<(Arc<Zeroizing<Vec<u8>>>, bool)>) {
+    if let Some((token, _commit_sent)) = token {
+        let _ = cancel_wallet(Some(token));
+    }
 }
 
 fn lock_after_panic() {

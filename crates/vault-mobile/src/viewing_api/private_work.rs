@@ -256,9 +256,13 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
             registry.pending.swap_remove(index);
             let address_session = super::address_flow::ended(&mut viewing, ticket);
             let unified_session = super::unified_flow::ended(&mut viewing, ticket);
+            let settings_ended = viewing.biometric_settings.ticket_ended(ticket);
+            let presentation_ended = viewing.presentation_write.ticket_ended(ticket);
             drop(viewing);
             drop(address_session);
             drop(unified_session);
+            crate::wallet_api::biometric_settings::release_ended_token(settings_ended);
+            crate::wallet_api::presentation::release_ended_token(presentation_ended);
             super::operation::parent_work_ended(ticket);
             VaultNativeStatus::Ok
         }
