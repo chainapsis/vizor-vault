@@ -11,6 +11,7 @@ use vault_store::{
 pub(super) mod address_flow;
 pub(super) mod admission;
 pub(crate) mod auto_lock;
+pub(super) mod camera;
 pub(super) mod camera_permission;
 mod installation;
 mod invalidation;
@@ -25,6 +26,7 @@ pub mod unified_flow;
 pub use address_flow::{
     VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
 };
+pub use camera::{VaultCameraSnapshot, vault_camera_reserve, vault_camera_snapshot};
 pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
 pub(crate) use session::pay_retirement_owed;
 
@@ -209,6 +211,7 @@ pub(super) struct ViewingOwner {
     auto_lock: auto_lock::AutoLock,
     private_work: private_work::Registry,
     address_flows: address_flow::AddressFlows,
+    camera: camera::CameraOwner,
     camera_permission: camera_permission::CameraPermission,
     pub(super) unified_flows: unified_flow::UnifiedFlows,
     session_control: session::SessionControl,
@@ -546,6 +549,9 @@ fn erase_terminal_owned_state() {
     viewing.session_control = std::mem::take(&mut retired_viewing.session_control);
     viewing.privacy_cover = std::mem::take(&mut retired_viewing.privacy_cover);
     viewing.presentation = std::mem::take(&mut retired_viewing.presentation);
+    // A held camera slot survives terminal erase so unhealthy follow paths can
+    // still ask native to close that exact capture.
+    viewing.camera = std::mem::take(&mut retired_viewing.camera);
     viewing.generation = retired_viewing.generation.wrapping_add(1);
     viewing.wallet_epoch = retired_viewing.wallet_epoch;
     // Worker drops release payloads before these counts. Keep them to avoid

@@ -28,7 +28,8 @@ void bindFixtureNetwork(AppController controller) {
         throw PlatformException(code: 'fixture_retirement_not_ready');
       }
       await controller.launchRetirement();
-      if (controller.inventory?.state == VaultState.empty) {
+      if (controller.stage == AppStage.walletRemoved ||
+          controller.inventory?.state == VaultState.empty) {
         return {'status': 'removed'};
       }
       if (controller.retirementMessage == AppMessage.removalCancelled) {

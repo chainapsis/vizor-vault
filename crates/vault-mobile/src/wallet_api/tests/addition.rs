@@ -75,21 +75,8 @@ fn draft_addition_keeps_original_until_exact_durable_ack() {
                 OK
             );
         } else if disposition == "invalid-readback" {
-            let mut invalid = staged.doc.clone();
-            invalid[30] ^= 1;
-            let refused = call(
-                4,
-                [
-                    &[],
-                    &invalid,
-                    &staged.counter,
-                    &[],
-                    &[],
-                    &[],
-                    &staged.token,
-                    &[],
-                ],
-            );
+            // ACK carries no readback bytes; an uncommitted receipt is refused.
+            let refused = raw_call(4, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
             assert_ne!(refused.code, OK);
             let words = crate::vault_custody_words(draft.lease.clone());
             assert_eq!(
@@ -402,19 +389,29 @@ fn addition_renewal_waits_for_draft_and_workers_and_cannot_survive_lock() {
 #[test]
 fn invalid_document_revokes_only_its_exact_addition_retry() {
     let _serial = crate::global_c_abi_test_guard();
-    call(6, [&[]; 8]);
-    let root = call(0, [&[]; 8]).extra;
-    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-    let (_, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-    assert_eq!(done.code, OK);
-    assert_eq!(call(17, [&[]; 8]).code, OK);
-    let attempt = call(18, [&[]; 8]);
-    assert_eq!(
-        call(26, [&[], &[], &[], &[], &[], &[], &attempt.extra, &[]]).code,
-        STORAGE
-    );
-    assert_eq!(call(18, [&[]; 8]).code, STALE);
-    call(6, [&[]; 8]);
+    for malformed in [false, true] {
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (_, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        assert_eq!(call(17, [&[]; 8]).code, OK);
+        let attempt = call(18, [&[]; 8]);
+        assert_eq!(attempt.code, OK);
+        let bad = if malformed {
+            vec![0u8; vault_store::multi_wallet::DOCUMENT_BYTES]
+        } else {
+            Vec::new()
+        };
+        crate::storage::with_wallet(|files| files.set_test_file("wallets.bin", &bad)).unwrap();
+        assert_eq!(
+            call(26, [&[], &[], &[], &[], &[], &[], &attempt.extra, &[]]).code,
+            STORAGE,
+            "malformed={malformed}"
+        );
+        assert_eq!(call(18, [&[]; 8]).code, STALE, "malformed={malformed}");
+        call(6, [&[]; 8]);
+    }
 }
 
 #[test]
@@ -786,5 +783,100 @@ fn addition_continuation_recovers_only_an_absent_auxiliary_checkpoint() {
             assert_eq!(staged.code, STALE);
         }
     }
+    call(6, [&[]; 8]);
+}
+
+#[test]
+fn addition_continuation_and_commit_refuse_a_lost_counter_with_one_rule() {
+    let _serial = crate::global_c_abi_test_guard();
+    // Command 9 refuses before publishing when the on-disk counter is lost.
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let prepared = staged_action(&root, &empty, &[], b"012345", 6, &[]);
+    let authorized = call(
+        4,
+        [
+            &[],
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            &[],
+            &[],
+            &prepared.token,
+            &[],
+        ],
+    );
+    assert_eq!(authorized.code, OK);
+    crate::storage::with_wallet(|files| files.set_test_file("attempts.bin", &[])).unwrap();
+    let lost = call(
+        9,
+        [
+            &root,
+            &prepared.doc,
+            &[],
+            &[],
+            material().as_slice(),
+            &[],
+            &authorized.token,
+            &[],
+        ],
+    );
+    assert_eq!(lost.code, STALE);
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.counter())
+            .unwrap()
+            .map(|value| value.to_vec()),
+        None
+    );
+    // Commit also refuses the same lost counter and leaves the document alone.
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let prepared = staged_action(&root, &empty, &[], b"012345", 6, &[]);
+    let authorized = call(
+        4,
+        [
+            &[],
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            &[],
+            &[],
+            &prepared.token,
+            &[],
+        ],
+    );
+    assert_eq!(authorized.code, OK);
+    let staged = call(
+        9,
+        [
+            &root,
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            material().as_slice(),
+            &[],
+            &authorized.token,
+            &[],
+        ],
+    );
+    assert_eq!(staged.code, PENDING);
+    crate::storage::with_wallet(|files| files.set_test_file("attempts.bin", &[])).unwrap();
+    let refused = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+    assert_eq!(refused.code, STALE);
+    assert_eq!(refused.extra.as_slice(), &[UNCERTAIN]);
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.counter())
+            .unwrap()
+            .map(|value| value.to_vec()),
+        None
+    );
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.document())
+            .unwrap()
+            .map(|value| value.to_vec()),
+        Some(empty)
+    );
     call(6, [&[]; 8]);
 }

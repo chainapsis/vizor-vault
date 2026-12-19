@@ -1281,7 +1281,7 @@ class LockTestDictionaryBridge {
             22 -> checkNotNull(selectedCredential).copyOf()
             11 -> checkNotNull(selectedPresentation).copyOf()
             21 -> { checkNotNull(selectedPresentation); byteArrayOf(1, 1) }
-            10 -> { checkNotNull(selectedPresentation); ByteArray(0) }
+            10 -> { checkNotNull(selectedPresentation); byteArrayOf(WalletSettlementResult.UNKNOWN_HANDLE.toByte()) }
             else -> ByteArray(0).also { check(command == 6) }
         }
         return ByteBuffer.allocate(60 + extra.size).putInt(0).putInt(0).putLong(0).put(ByteArray(32))

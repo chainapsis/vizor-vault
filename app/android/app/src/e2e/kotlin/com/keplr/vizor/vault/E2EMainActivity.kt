@@ -1487,11 +1487,14 @@ class E2EMainActivity : MainActivity() {
     @Volatile internal var twoAppRequestFrames: List<String>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
 
+    private fun ensureE2EWalletStorage(): Boolean =
+        AndroidWalletStorage.ensureInstalled(testRoot.resolve("multi-wallet"))
+
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
+        check(ensureE2EWalletStorage())
         return MultiWalletInventory.read(
             AndroidVaultStorageGate.process,
-            AndroidWalletFiles(testRoot.resolve("multi-wallet")),
             multiWalletKeys,
             WalletNative,
         ).also { lastInventoryState = it.state }
@@ -1499,9 +1502,9 @@ class E2EMainActivity : MainActivity() {
 
     internal override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
+        check(ensureE2EWalletStorage())
         return MultiWalletInventory.readForOwner(
             owner,
-            AndroidWalletFiles(testRoot.resolve("multi-wallet")),
             multiWalletKeys,
             WalletNative,
         ).also { lastInventoryState = it.state }
@@ -1657,32 +1660,35 @@ class E2EMainActivity : MainActivity() {
                 override fun clock(context: android.content.Context): ByteArray =
                     WalletNative.clock(context)
 
-                override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean =
-                    WalletNative.cancel(token, originalDocument)
+                override fun release(token: ByteArray): Boolean =
+                    WalletNative.release(token)
 
-            override fun lock(): Boolean = WalletNative.lock()
-        }
-        return AndroidVaultCoordinator(
-            { storageOwner ->
-                AndroidMultiWalletStore(
-                    applicationContext,
-                    storageOwner,
-                    multiWalletKeys,
-                    AndroidWalletFiles(testRoot.resolve("multi-wallet")),
-                    native = native,
-                    wallet = observedWallet,
-                )
-            },
-            admission,
-            E2EVaultScheduler(this),
-            sessions,
-            exactOwner,
-            onAdmission,
-            nativeAccess = native,
-            passcodePresenter = if (intent.getBooleanExtra("vaultPasswordCustodyCapture", false))
-                AndroidWalletPasscodePresenter() else testAuth,
-            credentialOwner = ::credentialForNativeOwner,
-        )
+                override fun cancelChange(token: ByteArray): Int? =
+                    WalletNative.cancelChange(token)
+
+                override fun lock(): Boolean = WalletNative.lock()
+            }
+            return AndroidVaultCoordinator(
+                { storageOwner ->
+                    AndroidMultiWalletStore(
+                        applicationContext,
+                        storageOwner,
+                        multiWalletKeys,
+                        native = native,
+                        wallet = observedWallet,
+                        ensureStorage = ::ensureE2EWalletStorage,
+                    )
+                },
+                admission,
+                E2EVaultScheduler(this),
+                sessions,
+                exactOwner,
+                onAdmission,
+                nativeAccess = native,
+                passcodePresenter = if (intent.getBooleanExtra("vaultPasswordCustodyCapture", false))
+                    AndroidWalletPasscodePresenter() else testAuth,
+                credentialOwner = ::credentialForNativeOwner,
+            )
     }
 
     /** Debug-only entry requests the real Flutter route; actors still choose and ACK through UI. */

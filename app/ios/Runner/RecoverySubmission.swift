@@ -109,7 +109,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     prepareStore = store.prepareEmptyStoreForRecoveryEntry
     cleanupLock = { authorization in
       if preserveLockedAddition {
-        if let authorization { try store.releasePending(authorization) }
+        if let authorization { try store.release(authorization) }
       } else { try store.lockUntilSettled() }
     }
     abortDraft = vault_custody_abort

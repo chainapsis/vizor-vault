@@ -544,10 +544,15 @@ final class SharedRequestController extends ChangeNotifier {
   }
 
   void _applyAdoptedProgress(SharedRequestAdoption adoption) {
-    if (adoption._progress.uniqueFragments < uniqueFragments ||
-        (expectedFragments != 0 &&
-            adoption._progress.expectedFragments != expectedFragments)) {
+    if (expectedFragments != 0 &&
+        adoption._progress.expectedFragments != expectedFragments) {
       throw const NativeFailure('invalid_selected_scan_state');
+    }
+    if (adoption._progress.uniqueFragments < uniqueFragments) {
+      // A direct progress event already advanced the committed request past
+      // this selected mailbox snapshot. Keep the newer progress and let the
+      // next mailbox revision catch up instead of failing the request.
+      return;
     }
     uniqueFragments = adoption._progress.uniqueFragments;
     expectedFragments = adoption._progress.expectedFragments;

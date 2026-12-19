@@ -46,7 +46,7 @@ pub(super) fn renew_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError>
     );
     if f.iter()
         .enumerate()
-        .any(|(i, value)| ![1, 6].contains(&i) && !value.is_empty())
+        .any(|(i, value)| i != 6 && !value.is_empty())
     {
         return Err(MultiWalletError::InvalidInput);
     }
@@ -68,7 +68,15 @@ pub(super) fn renew_addition(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError>
         if crate::vault_api::has_draft(Instant::now()) {
             return Err(MultiWalletError::AttemptInProgress);
         }
-        let capacity = match VaultDocument::capacity_reached_hint(f[1]) {
+        let document = match crate::storage::with_wallet(|files| files.document_required()) {
+            Ok(document) => document,
+            Err(_) => {
+                selection::renew_addition_setup(attempt, false)
+                    .map_err(|_| MultiWalletError::StaleSelection)?;
+                return Err(MultiWalletError::InvalidDocument);
+            }
+        };
+        let capacity = match VaultDocument::capacity_reached_hint(&document[..]) {
             Ok(full) => !full,
             Err(_) => {
                 selection::renew_addition_setup(attempt, false)
@@ -118,20 +126,30 @@ pub(super) fn finish_addition(
         (gate.epoch, handle, auth)
     };
     let result = (|| {
-        if auth.deadline.is_some_and(|deadline| deadline <= Instant::now())
+        if auth
+            .deadline
+            .is_some_and(|deadline| deadline <= Instant::now())
             || (auth.deadline.is_none() && draft.is_none())
-            || auth.document != f[1]
-            // An exact active addition already owns its authenticated, durably
-            // settled checkpoint. Losing auxiliary bytes does not revoke that
-            // authorization or grant another probe. A different present checkpoint
-            // still indicates a conflicting write and must fail closed.
-            || (!f[2].is_empty() && auth.counter != f[2])
+            || (!f[2].is_empty() && &auth.counter[..] != f[2])
             || !selection::setup_is_current(&auth.ticket)
         {
             return Err(MultiWalletError::StaleSelection);
         }
+        let (disk_document, disk_counter) =
+            crate::storage::with_wallet(|files| Ok((files.document_required()?, files.counter()?)))
+                .map_err(|_| MultiWalletError::StaleSelection)?;
+        if &disk_document[..] != auth.document.as_slice()
+            || !counter_matches_staged(
+                disk_counter.as_ref().map(|value| &value[..]),
+                auth.original_counter.as_ref().map(|value| &value[..]),
+                auth.counter_written,
+                &auth.counter,
+            )
+        {
+            return Err(MultiWalletError::StaleSelection);
+        }
         let root = RootRecord::from_protected_record(f[0])?;
-        let mut document = VaultDocument::open(&root, f[1])?;
+        let mut document = VaultDocument::open(&root, &disk_document[..])?;
         let material =
             vault_store::native_vault::VerifiedVaultCustody::from_protected_payload(f[4])
                 .map_err(|_| MultiWalletError::InvalidDocument)?
@@ -149,14 +167,16 @@ pub(super) fn finish_addition(
         let opened = document.finish_add(&mut auth.prepared, plaintext)?;
         let ticket = auth.ticket;
         let write = document.prepare_write(&root)?;
-        let bytes = write.bytes().to_vec();
+        let bytes = Zeroizing::new(write.bytes().to_vec());
         publish_prepared(
             epoch,
             handle,
             Prepared {
                 remaining_delay_ms: 0,
                 cleared_failures: 0,
-                original_document: f[1].to_vec(),
+                original_document: disk_document,
+                original_counter: auth.original_counter,
+                counter_written: auth.counter_written,
                 document: bytes,
                 counter: auth.counter,
                 publication: Publication::Open(
@@ -168,6 +188,8 @@ pub(super) fn finish_addition(
                         committed: None,
                     },
                 ),
+                receipt: None,
+                session_fence: None,
             },
         )
     })();

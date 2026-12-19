@@ -102,13 +102,14 @@ pub use viewing_api::private_work::{
 pub use viewing_api::unified_flow::*;
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
-    VaultFlowSnapshot, VaultLifecycleResult, VaultPassphraseContextBeginResult,
-    VaultPassphraseContextCloseResult, VaultPassphraseContextStateResult, VaultPermissionSnapshot,
-    VaultPrivacyCoverResult, VaultSessionSnapshotResult, VaultSessionTransitionResult,
-    VaultViewingInstallResult, VaultWalletContextCheckResult, vault_address_verify,
-    vault_custody_passphrase_context_prepare, vault_custody_viewing_install_prepare,
-    vault_flow_fragment, vault_flow_snapshot, vault_lifecycle_event,
-    vault_passphrase_context_begin, vault_passphrase_context_cancel,
+    VaultCameraSnapshot, VaultFlowSnapshot, VaultLifecycleResult,
+    VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
+    VaultPassphraseContextStateResult, VaultPermissionSnapshot, VaultPrivacyCoverResult,
+    VaultSessionSnapshotResult, VaultSessionTransitionResult, VaultViewingInstallResult,
+    VaultWalletContextCheckResult, vault_address_verify, vault_camera_reserve,
+    vault_camera_snapshot, vault_custody_passphrase_context_prepare,
+    vault_custody_viewing_install_prepare, vault_flow_fragment, vault_flow_snapshot,
+    vault_lifecycle_event, vault_passphrase_context_begin, vault_passphrase_context_cancel,
     vault_passphrase_context_close_begin, vault_passphrase_context_close_commit,
     vault_passphrase_context_commit, vault_passphrase_context_status,
     vault_passphrase_context_submit, vault_permission_snapshot, vault_privacy_transition,

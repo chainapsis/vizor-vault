@@ -381,7 +381,7 @@ extension IOSVaultCoordinator {
   private func releaseSelectedGrant(_ grant: Data, allowConsumed: Bool) -> Bool {
     guard grant.count == 32, grant.contains(where: { $0 != 0 }) else { return false }
     do {
-      try resources.store.multiWallet.releasePending(grant)
+      try resources.store.multiWallet.release(grant)
       return true
     } catch IOSVaultFailure.cancelled {
       return allowConsumed

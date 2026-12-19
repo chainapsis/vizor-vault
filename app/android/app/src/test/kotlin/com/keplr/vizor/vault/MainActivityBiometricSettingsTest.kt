@@ -370,8 +370,8 @@ class BiometricSettingsNativeBridge {
         finally { authorization.fill(0) }
         check(source.int == 0 && !source.hasRemaining())
         authorizationReleases++
-        return ByteBuffer.allocate(60).putInt(0).putInt(0).putLong(0).put(ByteArray(32))
-            .putInt(0).putInt(0).putInt(0).array()
+        return ByteBuffer.allocate(61).putInt(0).putInt(0).putLong(0).put(ByteArray(32))
+            .putInt(0).putInt(0).putInt(1).put(WalletSettlementResult.UNKNOWN_HANDLE.toByte()).array()
     }
     @Implementation fun vaultDictionary(): ByteArray = SyntheticRecoveryNative().dictionary()
     companion object {

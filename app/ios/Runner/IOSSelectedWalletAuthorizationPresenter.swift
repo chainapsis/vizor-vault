@@ -7,6 +7,7 @@ import UIKit
 protocol IOSSelectedWalletAuthorizationHost: AnyObject {
   func selectedAuthorizationCanStart() -> Bool
   func selectedAuthorizationMutationTicket() -> UInt64
+  func selectedAuthorizationMutationIsCurrent(_ ticket: UInt64) -> Bool
   func selectedAuthorizationIsCurrent(
     _ ticket: UInt64,
     selectedSession: IOSWalletSelectionSession
@@ -175,6 +176,17 @@ final class IOSSelectedWalletAuthorizationPresenter {
       }
       return true
     }
+    // The main-thread observer may check only process-local authority; the
+    // worker rechecks the native selected session before any sealed command.
+    let timerCurrent = { [weak host] in
+      guard let host,
+            request.isCurrent,
+            IOSMonotonicClock.now() < deadline,
+            host.selectedAuthorizationMutationIsCurrent(mutationTicket) else {
+        return false
+      }
+      return true
+    }
     let cleanup = GrantCleanup()
     let next = IOSWalletPINAttemptFlow(
       purpose: .authorize,
@@ -215,7 +227,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
       revokedSuccessCleanup: { [store] _ in
         // Verification-only operations retain their lease in the parent until
         // this credential flow settles and exact cancellation can be verified.
-        try cleanup.release(using: { try store.releasePending($0) })
+        try cleanup.release(using: { try store.release($0) })
       })
     flow = next
     // The parent can expire or revoke while the credential UI is waiting for
@@ -225,7 +237,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
     watch.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
     watch.setEventHandler { [weak self, weak next] in
       guard let self, let next, self.flow === next else { return }
-      if !current() {
+      if !timerCurrent() {
         self.currentnessWatch?.cancel(); self.currentnessWatch = nil
         next.cancel()
       }

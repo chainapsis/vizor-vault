@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal fun releaseWalletFlowNative(
     authorization: ByteArray,
     lockSelectedWallet: Boolean,
-    cancelAuthorization: (ByteArray) -> Boolean = WalletNative::cancel,
+    cancelAuthorization: (ByteArray) -> Boolean = WalletNative::release,
     lockWallet: () -> Boolean = WalletNative::lock,
     now: () -> Long = android.os.SystemClock::elapsedRealtime,
     pause: (Long) -> Unit = Thread::sleep,
@@ -31,7 +31,7 @@ internal fun releaseWalletFlowNative(
 internal fun releaseWalletFlowAuthorization(
     authorization: ByteArray,
     worker: Executor,
-    cancelAuthorization: (ByteArray) -> Boolean = WalletNative::cancel,
+    cancelAuthorization: (ByteArray) -> Boolean = WalletNative::release,
     blockCustody: () -> Unit = AndroidVaultStorageGate.process::block,
     completed: (Result<Unit>) -> Unit,
 ) {
@@ -151,7 +151,7 @@ internal class AndroidWalletFlow(
                     if (submittedStep == 3 && (terminal || closing)) {
                         token.eraseUnlessQueued {
                             worker.execute {
-                                try { WalletNative.cancel(token) } finally { token.fill(0) }
+                                try { WalletNative.release(token) } finally { token.fill(0) }
                             }
                             true
                         }

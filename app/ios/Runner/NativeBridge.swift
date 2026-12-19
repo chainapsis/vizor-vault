@@ -665,10 +665,22 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     lifecycle.facts = { [weak self] in self?.lifecycleFacts ?? 0 }
     lifecycle.effect = { [weak self] in self?.applyLifecycleEffect(SessionCall(), $0) }
     rustQueue.async { [weak self] in
-      let answer = IOSPolicySettings.shared.ensureInstalled()
+      let storage = IOSWalletStorage.shared.ensureInstalled()
+      let policy = IOSPolicySettings.shared.ensureInstalled()
+      let policyAnswer: (UInt32, UInt32) = policy
         ? IOSPolicySettings.shared.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_BOOTSTRAP, 0,
                                         facts: 0)
         : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
+      let answer = storage ? policyAnswer : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
+      if storage {
+        // Replace any unavailable inventory observed before the worker install.
+        // Before privacyAttach binds a cover context, attach performs the first
+        // observation itself; do not bind a window-less context here.
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.privacyCover.nativeContext != nil else { return }
+          self.privacyCover.observeOperationSettlement()
+        }
+      }
       if answer.0 != VAULT_STATUS_OK { DispatchQueue.main.async { self?.lifecycle.lockImmediately() } }
     }
     wordCoverObserver = NotificationCenter.default.addObserver(
@@ -963,6 +975,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     multiWalletMutationLock.lock()
     defer { multiWalletMutationLock.unlock() }
     return multiWalletMutationEpoch
+  }
+
+  func selectedAuthorizationMutationIsCurrent(_ ticket: UInt64) -> Bool {
+    multiWalletMutationLock.lock()
+    defer { multiWalletMutationLock.unlock() }
+    return multiWalletMutationEpoch == ticket
   }
 
   func selectedAuthorizationIsCurrent(

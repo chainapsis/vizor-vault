@@ -2,6 +2,11 @@
 //! Swift reads and the Kotlin objects, so neither platform spells a number.
 use super::enums;
 use crate::round_api::flow::*;
+use crate::storage::wallet_files::{
+    OBSERVE_COUNTER, OBSERVE_DOCUMENT, OBSERVE_JOURNAL_FINISHED, OBSERVE_JOURNAL_PENDING,
+    OBSERVE_ROOT_RECORD, OBSERVE_UNCERTAIN, OrphanState,
+    ROOT_RECORD_BYTES as WALLET_ROOT_RECORD_BYTES, RootFact,
+};
 use crate::storage::{
     VAULT_POLICY_OP_BOOTSTRAP, VAULT_POLICY_OP_READ, VAULT_POLICY_OP_READ_CACHED,
     VAULT_POLICY_OP_SET, VAULT_POLICY_SETTING_AUTO_LOCK,
@@ -9,8 +14,13 @@ use crate::storage::{
     VAULT_STORAGE_AREA_SECURITY_LOG, VAULT_STORAGE_AREA_VAULT,
 };
 use crate::viewing_api::{
-    address_flow::*, admission::*, camera_permission::*, lifecycle::*, presentation::*, privacy,
-    private_work::*, session::*, unified_flow::*,
+    address_flow::*, admission::*, camera::*, camera_permission::*, lifecycle::*, presentation::*,
+    privacy, private_work::*, session::*, unified_flow::*,
+};
+use crate::wallet_api::{
+    COMMITTED_CHANGED, UNCERTAIN, UNCHANGED, UNKNOWN_HANDLE, VAULT_WALLET_COMMAND_COMMIT,
+    VAULT_WALLET_COMMAND_OBSERVE, VAULT_WALLET_COMMAND_READ_ROOT_RECORD,
+    VAULT_WALLET_COMMAND_ROOT_RECORD,
 };
 use vault_store::multi_wallet::{
     ACTIVITY_MAX_DAY, COUNTER_BYTES, DOCUMENT_BYTES, PASSWORD_MAX_BYTES, PASSWORD_MIN_BYTES,
@@ -93,7 +103,11 @@ fn groups() -> Vec<Group> {
             LIFECYCLE_UNIFIED_CAMERA_CLOSED LIFECYCLE_UNIFIED_SELECTED
             LIFECYCLE_UNIFIED_WORK_FAILED LIFECYCLE_UNIFIED_SELECTION_SEEN
             LIFECYCLE_UNIFIED_CANCEL LIFECYCLE_UNIFIED_CANCELLED_HIDDEN
-            LIFECYCLE_UNIFIED_SELECTED_RETIRED LIFECYCLE_UNIFIED_EFFECTS_DONE),
+            LIFECYCLE_UNIFIED_SELECTED_RETIRED LIFECYCLE_UNIFIED_EFFECTS_DONE
+            LIFECYCLE_CAMERA_START LIFECYCLE_CAMERA_OPENED LIFECYCLE_CAMERA_STREAMING
+            LIFECYCLE_CAMERA_FENCED LIFECYCLE_CAMERA_REBOUND LIFECYCLE_CAMERA_RELEASED
+            LIFECYCLE_CAMERA_DISPOSED LIFECYCLE_CAMERA_CAPTURE_CLOSED LIFECYCLE_CAMERA_HIDDEN
+            LIFECYCLE_CAMERA_WORK_FAILED LIFECYCLE_CAMERA_EFFECTS_DONE),
         group!("LifecycleEffect", "LIFECYCLE_EFFECT_",
             LIFECYCLE_EFFECT_COVER LIFECYCLE_EFFECT_RETIRE LIFECYCLE_EFFECT_END_OWNERS
             LIFECYCLE_EFFECT_STOP LIFECYCLE_EFFECT_RELEASE_CAMERA LIFECYCLE_EFFECT_IDLE_RESET
@@ -107,7 +121,8 @@ fn groups() -> Vec<Group> {
             LIFECYCLE_EFFECT_PERMISSION_CHANGED
             LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE
             LIFECYCLE_EFFECT_UNIFIED_COVER LIFECYCLE_EFFECT_UNIFIED_RETIRE
-            LIFECYCLE_EFFECT_UNIFIED_CHANGED LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER),
+            LIFECYCLE_EFFECT_UNIFIED_CHANGED LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER
+            LIFECYCLE_EFFECT_CAMERA_CHANGED),
         group!("FlowPhase", "FLOW_",
             FLOW_SCANNING FLOW_STOPPING FLOW_CANDIDATE FLOW_PRESENTING FLOW_CLOSING
             FLOW_DRAINED FLOW_CLOSED),
@@ -153,6 +168,23 @@ fn groups() -> Vec<Group> {
             VAULT_PERMISSION_PHASE_NONE VAULT_PERMISSION_PHASE_ARM
             VAULT_PERMISSION_PHASE_PROMPT VAULT_PERMISSION_PHASE_COMPLETE
             VAULT_PERMISSION_PHASE_REVOKED),
+        group!("CameraPhase", "CAMERA_PHASE_",
+            VAULT_CAMERA_PHASE_NONE VAULT_CAMERA_PHASE_REGISTERED VAULT_CAMERA_PHASE_RESERVED
+            VAULT_CAMERA_PHASE_STARTING VAULT_CAMERA_PHASE_OPENED VAULT_CAMERA_PHASE_STREAMING
+            VAULT_CAMERA_PHASE_PAUSED VAULT_CAMERA_PHASE_FENCING VAULT_CAMERA_PHASE_FENCED
+            VAULT_CAMERA_PHASE_HANDOFF VAULT_CAMERA_PHASE_ACTIVE VAULT_CAMERA_PHASE_CLOSING
+            VAULT_CAMERA_PHASE_CLOSED VAULT_CAMERA_PHASE_RELEASING
+            VAULT_CAMERA_PHASE_HANDOFF_FAULT VAULT_CAMERA_PHASE_CLEANUP_FAULT),
+        group!("CameraSlotPurpose", "CAMERA_PURPOSE_",
+            VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS VAULT_CAMERA_PURPOSE_UNIFIED
+            VAULT_CAMERA_PURPOSE_REQUEST_REVIEW),
+        group!("CameraAction", "CAMERA_ACTION_",
+            VAULT_CAMERA_ACTION_RUN VAULT_CAMERA_ACTION_PAUSE VAULT_CAMERA_ACTION_RESUME
+            VAULT_CAMERA_ACTION_FENCE VAULT_CAMERA_ACTION_REBIND
+            VAULT_CAMERA_ACTION_FIRST_FRAME VAULT_CAMERA_ACTION_TORCH
+            VAULT_CAMERA_ACTION_RELEASE_HOST),
+        group!("CameraFault", "CAMERA_FAULT_",
+            VAULT_CAMERA_FAULT_NONE VAULT_CAMERA_FAULT_HANDOFF VAULT_CAMERA_FAULT_CLEANUP),
         privacy,
         group!("AdmitPurpose", "ADMIT_",
             VAULT_ADMIT_START VAULT_ADMIT_READ VAULT_ADMIT_CLOSE VAULT_ADMIT_RESUME
@@ -200,12 +232,14 @@ fn groups() -> Vec<Group> {
                     "PROTECTED_ACTION_MS",
                     crate::SESSION_TIMEOUT.as_millis() as u64,
                 ),
+                ("CAMERA_START_MS", CAMERA_START_MS),
                 (
                     "SETUP_DRAFT_MS",
                     crate::vault_api::DRAFT_TIMEOUT.as_millis() as u64,
                 ),
                 ("WALLET_DOCUMENT_BYTES", DOCUMENT_BYTES as u64),
                 ("WALLET_COUNTER_BYTES", COUNTER_BYTES as u64),
+                ("WALLET_ROOT_RECORD_BYTES", WALLET_ROOT_RECORD_BYTES as u64),
                 ("VAULT_PAYLOAD_BYTES", PAYLOAD_BYTES as u64),
                 ("SECURITY_LOG_BYTES", security_log_sealed_bytes() as u64),
                 ("SECURITY_LOG_MAX_DAY", u64::from(ACTIVITY_MAX_DAY)),
@@ -223,6 +257,69 @@ fn groups() -> Vec<Group> {
                     "UR_FRAGMENT_BYTES",
                     vault_protocol::MAX_UR_FRAGMENT_BYTES as u64,
                 ),
+            ],
+        },
+        Group {
+            kotlin: "WalletCommand",
+            c: "WALLET_COMMAND_",
+            rows: vec![
+                ("COMMIT", VAULT_WALLET_COMMAND_COMMIT as u64),
+                ("OBSERVE", VAULT_WALLET_COMMAND_OBSERVE as u64),
+                ("ROOT_RECORD", VAULT_WALLET_COMMAND_ROOT_RECORD as u64),
+                (
+                    "READ_ROOT_RECORD",
+                    VAULT_WALLET_COMMAND_READ_ROOT_RECORD as u64,
+                ),
+            ],
+        },
+        Group {
+            kotlin: "WalletOrphanCode",
+            c: "WALLET_ORPHAN_",
+            rows: vec![
+                ("ABSENT", OrphanState::Absent.code() as u64),
+                ("PREPARE_ONLY", OrphanState::PrepareOnly.code() as u64),
+                ("ROOT_ONLY", OrphanState::RootOnly.code() as u64),
+                ("DOCUMENT_ONLY", OrphanState::DocumentOnly.code() as u64),
+                ("BOTH", OrphanState::Both.code() as u64),
+                ("CUSTODY_MISSING", OrphanState::CustodyMissing.code() as u64),
+                (
+                    "INTERRUPTED_SETUP",
+                    OrphanState::InterruptedSetup.code() as u64,
+                ),
+                ("CORRUPT", OrphanState::Corrupt.code() as u64),
+                ("UNAVAILABLE", OrphanState::Unavailable.code() as u64),
+                ("UNCERTAIN", OrphanState::Uncertain.code() as u64),
+            ],
+        },
+        Group {
+            kotlin: "WalletObserveFlag",
+            c: "WALLET_OBSERVE_",
+            rows: vec![
+                ("ROOT_RECORD", OBSERVE_ROOT_RECORD as u64),
+                ("DOCUMENT", OBSERVE_DOCUMENT as u64),
+                ("COUNTER", OBSERVE_COUNTER as u64),
+                ("JOURNAL_PENDING", OBSERVE_JOURNAL_PENDING as u64),
+                ("JOURNAL_FINISHED", OBSERVE_JOURNAL_FINISHED as u64),
+                ("UNCERTAIN", OBSERVE_UNCERTAIN as u64),
+            ],
+        },
+        Group {
+            kotlin: "WalletSettlementResult",
+            c: "WALLET_SETTLEMENT_",
+            rows: vec![
+                ("UNCHANGED", UNCHANGED as u64),
+                ("COMMITTED_CHANGED", COMMITTED_CHANGED as u64),
+                ("UNCERTAIN", UNCERTAIN as u64),
+                ("UNKNOWN_HANDLE", UNKNOWN_HANDLE as u64),
+            ],
+        },
+        Group {
+            kotlin: "WalletRootFact",
+            c: "WALLET_ROOT_FACT_",
+            rows: vec![
+                ("ABSENT", RootFact::Absent.code() as u64),
+                ("KEYCHAIN", RootFact::Keychain.code() as u64),
+                ("WRAPPED_KEY", RootFact::WrappedKey.code() as u64),
             ],
         },
     ]

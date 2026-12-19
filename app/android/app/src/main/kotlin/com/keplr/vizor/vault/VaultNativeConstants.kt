@@ -60,6 +60,17 @@ internal object LifecycleEvent {
     const val UNIFIED_CANCELLED_HIDDEN = 54
     const val UNIFIED_SELECTED_RETIRED = 55
     const val UNIFIED_EFFECTS_DONE = 56
+    const val CAMERA_START = 57
+    const val CAMERA_OPENED = 58
+    const val CAMERA_STREAMING = 59
+    const val CAMERA_FENCED = 60
+    const val CAMERA_REBOUND = 61
+    const val CAMERA_RELEASED = 62
+    const val CAMERA_DISPOSED = 63
+    const val CAMERA_CAPTURE_CLOSED = 64
+    const val CAMERA_HIDDEN = 65
+    const val CAMERA_WORK_FAILED = 66
+    const val CAMERA_EFFECTS_DONE = 67
 }
 
 internal object LifecycleEffect {
@@ -92,6 +103,7 @@ internal object LifecycleEffect {
     const val UNIFIED_RETIRE = 67108864
     const val UNIFIED_CHANGED = 134217728
     const val UNIFIED_CAMERA_REGISTER = 268435456
+    const val CAMERA_CHANGED = 536870912
 }
 
 internal object FlowPhase {
@@ -210,6 +222,48 @@ internal object PermissionPhase {
     const val PROMPT = 2
     const val COMPLETE = 3
     const val REVOKED = 4
+}
+
+internal object CameraPhase {
+    const val NONE = 0
+    const val REGISTERED = 1
+    const val RESERVED = 2
+    const val STARTING = 3
+    const val OPENED = 4
+    const val STREAMING = 5
+    const val PAUSED = 6
+    const val FENCING = 7
+    const val FENCED = 8
+    const val HANDOFF = 9
+    const val ACTIVE = 10
+    const val CLOSING = 11
+    const val CLOSED = 12
+    const val RELEASING = 13
+    const val HANDOFF_FAULT = 14
+    const val CLEANUP_FAULT = 15
+}
+
+internal object CameraSlotPurpose {
+    const val RECEIVE_ADDRESS = 1
+    const val UNIFIED = 2
+    const val REQUEST_REVIEW = 3
+}
+
+internal object CameraAction {
+    const val RUN = 1
+    const val PAUSE = 2
+    const val RESUME = 4
+    const val FENCE = 8
+    const val REBIND = 16
+    const val FIRST_FRAME = 32
+    const val TORCH = 64
+    const val RELEASE_HOST = 128
+}
+
+internal object CameraFault {
+    const val NONE = 0
+    const val HANDOFF = 1
+    const val CLEANUP = 2
 }
 
 internal object PrivacyCommand {
@@ -339,9 +393,11 @@ internal object QuizOutcome {
 
 internal object VaultLimits {
     const val PROTECTED_ACTION_MS = 120000L
+    const val CAMERA_START_MS = 10000L
     const val SETUP_DRAFT_MS = 300000L
     const val WALLET_DOCUMENT_BYTES = 1652
     const val WALLET_COUNTER_BYTES = 128
+    const val WALLET_ROOT_RECORD_BYTES = 103
     const val VAULT_PAYLOAD_BYTES = 80
     const val SECURITY_LOG_BYTES = 211
     const val SECURITY_LOG_MAX_DAY = 2932896
@@ -353,6 +409,48 @@ internal object VaultLimits {
     const val PASSWORD_MAX_BYTES = 64
     const val PASSPHRASE_BYTES = 256
     const val UR_FRAGMENT_BYTES = 4096
+}
+
+internal object WalletCommand {
+    const val COMMIT = 33
+    const val OBSERVE = 34
+    const val ROOT_RECORD = 35
+    const val READ_ROOT_RECORD = 36
+}
+
+internal object WalletOrphanCode {
+    const val ABSENT = 0
+    const val PREPARE_ONLY = 1
+    const val ROOT_ONLY = 2
+    const val DOCUMENT_ONLY = 3
+    const val BOTH = 4
+    const val CUSTODY_MISSING = 5
+    const val INTERRUPTED_SETUP = 6
+    const val CORRUPT = 7
+    const val UNAVAILABLE = 8
+    const val UNCERTAIN = 9
+}
+
+internal object WalletObserveFlag {
+    const val ROOT_RECORD = 1
+    const val DOCUMENT = 2
+    const val COUNTER = 4
+    const val JOURNAL_PENDING = 8
+    const val JOURNAL_FINISHED = 16
+    const val UNCERTAIN = 32
+}
+
+internal object WalletSettlementResult {
+    const val UNCHANGED = 0
+    const val COMMITTED_CHANGED = 1
+    const val UNCERTAIN = 2
+    const val UNKNOWN_HANDLE = 3
+}
+
+internal object WalletRootFact {
+    const val ABSENT = 0
+    const val KEYCHAIN = 1
+    const val WRAPPED_KEY = 2
 }
 
 internal val AUTO_LOCK_DELAYS = setOf(0, 30, 60)

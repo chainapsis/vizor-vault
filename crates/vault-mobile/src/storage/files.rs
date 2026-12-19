@@ -40,6 +40,15 @@ fn private_file(meta: &Metadata) -> bool {
 
 type ProtectionCallback = unsafe extern "C" fn(*mut c_void, *const c_char, u32) -> u32;
 
+#[derive(Debug)]
+pub(crate) struct ProtectionFailure;
+impl std::fmt::Display for ProtectionFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("storage protection failed")
+    }
+}
+impl std::error::Error for ProtectionFailure {}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Protection {
     context: usize,
@@ -74,10 +83,17 @@ impl Protection {
         };
         if status == 0 {
             Ok(())
+        } else if status == 2 {
+            // Callback code 2 is a confirmed protection mismatch; any other
+            // nonzero answer means the check could not establish mismatch.
+            Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                ProtectionFailure,
+            ))
         } else {
             Err(io::Error::new(
                 ErrorKind::PermissionDenied,
-                "storage protection failed",
+                "storage protection check failed",
             ))
         }
     }
@@ -92,6 +108,18 @@ pub(crate) enum FaultStage {
     BeforeUnlink,
     AfterUnlink,
     BeforeCommitDirectorySync,
+}
+
+#[cfg(feature = "native-test-isolation")]
+static TEST_FILE_SYNC_FAILURE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// XCTest-only F_FULLFSYNC/fsync failure injection for the installed vault area.
+#[cfg(feature = "native-test-isolation")]
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_test_fail_next_file_sync() -> crate::native_api::VaultNativeStatus {
+    TEST_FILE_SYNC_FAILURE.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::native_api::VaultNativeStatus::Ok
 }
 
 #[cfg(test)]
@@ -248,6 +276,22 @@ impl Directory {
         Ok(value)
     }
 
+    #[cfg(test)]
+    pub(crate) fn path_for_test(&self) -> &CString {
+        &self.path
+    }
+
+    /// Whether a read failure proves the fixed file's own shape, type, mode,
+    /// owner, link count or protection is unusable rather than a transient
+    /// descriptor/device/permission failure.
+    pub(crate) fn structural_error(error: &io::Error) -> bool {
+        error.kind() == ErrorKind::InvalidData
+            || error.raw_os_error() == Some(libc::ELOOP)
+            || error
+                .get_ref()
+                .is_some_and(|inner| inner.downcast_ref::<ProtectionFailure>().is_some())
+    }
+
     pub(crate) fn require_directory(&self) -> io::Result<()> {
         let current = std::fs::symlink_metadata(Path::new(std::ffi::OsStr::from_bytes(
             self.path.as_bytes(),
@@ -319,8 +363,38 @@ impl Directory {
         expected_len: usize,
     ) -> io::Result<Option<Vec<u8>>> {
         self.require_directory()?;
-        let Some(file) = self.open_at(name)? else {
-            return Ok(None);
+        let file = match self.open_at(name) {
+            Ok(Some(file)) => file,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                if error.raw_os_error() == Some(libc::EACCES) {
+                    // A mode that removes owner read still proves the fixed
+                    // file is structurally unusable; transient descriptor/device
+                    // permission failures stay non-structural.
+                    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+                    // SAFETY: directory owns a live fd and name is bounded;
+                    // AT_SYMLINK_NOFOLLOW stats the entry without opening it.
+                    if unsafe {
+                        libc::fstatat(
+                            self.fd.as_raw_fd(),
+                            name.as_ptr(),
+                            &mut stat,
+                            libc::AT_SYMLINK_NOFOLLOW,
+                        )
+                    } == 0
+                    {
+                        let mode = stat.st_mode as u32;
+                        let regular = (mode & libc::S_IFMT as u32) == libc::S_IFREG as u32;
+                        let own = stat.st_uid == unsafe { libc::getuid() };
+                        let private = stat.st_nlink == 1 && mode & 0o077 == 0;
+                        let readable = mode & 0o400 != 0;
+                        if !regular || !own || !private || !readable {
+                            return Err(invalid());
+                        }
+                    }
+                }
+                return Err(error);
+            }
         };
         let meta = file.metadata()?;
         if !private_file(&meta) || meta.len() != expected_len as u64 {
@@ -348,17 +422,29 @@ impl Directory {
     }
 
     pub(crate) fn write_atomic(&self, name: &CStr, bytes: &[u8]) -> io::Result<()> {
-        self.require_directory()?;
-        self.require_replaceable(name)?;
-        fault(FaultStage::BeforeWrite)?;
+        self.write_atomic_disposition(name, bytes)
+            .map_err(|(error, _)| error)
+    }
+
+    /// Reports whether the target name may already point at the new bytes.
+    pub(crate) fn write_atomic_disposition(
+        &self,
+        name: &CStr,
+        bytes: &[u8],
+    ) -> Result<(), (io::Error, bool)> {
+        self.require_directory().map_err(|error| (error, false))?;
+        self.require_replaceable(name)
+            .map_err(|error| (error, false))?;
+        fault(FaultStage::BeforeWrite).map_err(|error| (error, false))?;
         let mut nonce = [0u8; 8];
-        getrandom::fill(&mut nonce).map_err(|_| io::Error::other("random source unavailable"))?;
-        let name_text = name.to_str().map_err(|_| invalid())?;
+        getrandom::fill(&mut nonce)
+            .map_err(|_| (io::Error::other("random source unavailable"), false))?;
+        let name_text = name.to_str().map_err(|_| (invalid(), false))?;
         if name_text.is_empty() || name_text.contains('/') || name_text.len() > 48 {
-            return Err(invalid());
+            return Err((invalid(), false));
         }
         let temporary = CString::new(format!(".{name_text}.{}.tmp", hex::encode(nonce)))
-            .map_err(|_| invalid())?;
+            .map_err(|_| (invalid(), false))?;
         // SAFETY: directory owns a live fd; temporary is a fixed bounded
         // basename; the mode creates a private regular file exactly once.
         let descriptor = unsafe {
@@ -375,7 +461,7 @@ impl Directory {
             )
         };
         if descriptor < 0 {
-            return Err(io::Error::last_os_error());
+            return Err((io::Error::last_os_error(), false));
         }
         let mut file = unsafe { File::from_raw_fd(descriptor) };
         let mut renamed = false;
@@ -392,8 +478,17 @@ impl Directory {
             let synced = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_FULLFSYNC) } == 0;
             #[cfg(not(target_os = "ios"))]
             let synced = unsafe { libc::fsync(file.as_raw_fd()) } == 0;
-            if !synced {
-                return Err(io::Error::last_os_error());
+            #[cfg(feature = "native-test-isolation")]
+            let injected_sync_failure =
+                TEST_FILE_SYNC_FAILURE.swap(false, std::sync::atomic::Ordering::SeqCst);
+            #[cfg(not(feature = "native-test-isolation"))]
+            let injected_sync_failure = false;
+            if injected_sync_failure || !synced {
+                return Err(if injected_sync_failure {
+                    io::Error::from_raw_os_error(libc::EIO)
+                } else {
+                    io::Error::last_os_error()
+                });
             }
             fault(FaultStage::BeforeRename)?;
             // SAFETY: both names are live NUL terminated basenames and both
@@ -423,7 +518,7 @@ impl Directory {
                 libc::unlinkat(self.fd.as_raw_fd(), temporary.as_ptr(), 0);
             }
         }
-        outcome
+        outcome.map_err(|error| (error, renamed))
     }
 
     pub(crate) fn sync_directory(&self) -> io::Result<()> {
@@ -434,6 +529,70 @@ impl Directory {
             return Err(io::Error::last_os_error());
         }
         Ok(())
+    }
+
+    /// Removes abandoned atomic-write temporaries for the fixed vault names at
+    /// startup so an old encrypted document cannot outlive its deletion. Only
+    /// exact `.<name>.<16 hex>.tmp` entries are unlinked, without following links.
+    pub(crate) fn remove_abandoned_temporaries(&self, bases: &[&[u8]]) -> io::Result<()> {
+        self.require_directory()?;
+        let path = Path::new(std::ffi::OsStr::from_bytes(self.path.to_bytes()));
+        let mut removed = false;
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let bytes = name.as_bytes();
+            let abandoned = bases.iter().any(|base| {
+                let prefix = 1 + base.len() + 1;
+                bytes.len() == prefix + 16 + 4
+                    && bytes.first() == Some(&b'.')
+                    && &bytes[1..1 + base.len()] == *base
+                    && bytes[1 + base.len()] == b'.'
+                    && bytes[prefix..prefix + 16].iter().all(u8::is_ascii_hexdigit)
+                    && bytes[prefix + 16..] == *b".tmp"
+            });
+            if !abandoned {
+                continue;
+            }
+            let name = CString::new(bytes).map_err(|_| invalid())?;
+            fault(FaultStage::BeforeUnlink)?;
+            // SAFETY: name is a live basename in the held directory.
+            if unsafe { libc::unlinkat(self.fd.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::ENOENT) {
+                    return Err(error);
+                }
+            } else {
+                removed = true;
+            }
+        }
+        if removed {
+            self.sync_directory()?;
+        }
+        Ok(())
+    }
+
+    /// Unlinks the exact fixed name without following links or accepting its
+    /// type, mode or link count, then syncs the directory. Used only to discard
+    /// an unusable auxiliary checkpoint so the fixed name can be recreated.
+    pub(crate) fn unlink_fixed_and_sync(&self, name: &CStr) -> io::Result<()> {
+        self.require_directory()?;
+        fault(FaultStage::BeforeUnlink)?;
+        // SAFETY: name is a live basename in the held directory; unlinkat
+        // removes the named entry without following a symbolic link.
+        if unsafe { libc::unlinkat(self.fd.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+            let failure = io::Error::last_os_error();
+            if failure.raw_os_error() == Some(libc::ENOENT) {
+                return Ok(());
+            }
+            return Err(failure);
+        }
+        if fault(FaultStage::AfterUnlink).is_err()
+            || fault(FaultStage::BeforeCommitDirectorySync).is_err()
+        {
+            return Err(io::Error::other("unlink durability fence failed"));
+        }
+        self.sync_directory()
     }
 
     /// Removes a validated existing file and syncs the directory. `Ok(false)`

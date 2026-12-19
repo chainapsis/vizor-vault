@@ -507,6 +507,15 @@ pub unsafe extern "C" fn vault_flow_fragment(
     bytes: *const u8,
     len: usize,
 ) -> VaultLifecycleResult {
+    // SAFETY: This entry forwards the caller's pointer and length contract.
+    let mut result = unsafe { flow_fragment(ticket, bytes, len) };
+    super::camera::follow_clocked(&mut result);
+    result
+}
+
+/// # Safety
+/// `bytes` must be readable and unchanged for `len` bytes during this call.
+unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
     if bytes.is_null() {
         return result;

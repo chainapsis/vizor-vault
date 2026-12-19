@@ -114,6 +114,17 @@ enum {
 #define VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN 54u
 #define VAULT_LIFECYCLE_UNIFIED_SELECTED_RETIRED 55u
 #define VAULT_LIFECYCLE_UNIFIED_EFFECTS_DONE 56u
+#define VAULT_LIFECYCLE_CAMERA_START 57u
+#define VAULT_LIFECYCLE_CAMERA_OPENED 58u
+#define VAULT_LIFECYCLE_CAMERA_STREAMING 59u
+#define VAULT_LIFECYCLE_CAMERA_FENCED 60u
+#define VAULT_LIFECYCLE_CAMERA_REBOUND 61u
+#define VAULT_LIFECYCLE_CAMERA_RELEASED 62u
+#define VAULT_LIFECYCLE_CAMERA_DISPOSED 63u
+#define VAULT_LIFECYCLE_CAMERA_CAPTURE_CLOSED 64u
+#define VAULT_LIFECYCLE_CAMERA_HIDDEN 65u
+#define VAULT_LIFECYCLE_CAMERA_WORK_FAILED 66u
+#define VAULT_LIFECYCLE_CAMERA_EFFECTS_DONE 67u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_END_OWNERS 4u
@@ -143,6 +154,7 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE 67108864u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED 134217728u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER 268435456u
+#define VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED 536870912u
 #define VAULT_FLOW_SCANNING 1u
 #define VAULT_FLOW_STOPPING 2u
 #define VAULT_FLOW_CANDIDATE 3u
@@ -225,6 +237,36 @@ enum {
 #define VAULT_PERMISSION_PHASE_PROMPT 2u
 #define VAULT_PERMISSION_PHASE_COMPLETE 3u
 #define VAULT_PERMISSION_PHASE_REVOKED 4u
+#define VAULT_CAMERA_PHASE_NONE 0u
+#define VAULT_CAMERA_PHASE_REGISTERED 1u
+#define VAULT_CAMERA_PHASE_RESERVED 2u
+#define VAULT_CAMERA_PHASE_STARTING 3u
+#define VAULT_CAMERA_PHASE_OPENED 4u
+#define VAULT_CAMERA_PHASE_STREAMING 5u
+#define VAULT_CAMERA_PHASE_PAUSED 6u
+#define VAULT_CAMERA_PHASE_FENCING 7u
+#define VAULT_CAMERA_PHASE_FENCED 8u
+#define VAULT_CAMERA_PHASE_HANDOFF 9u
+#define VAULT_CAMERA_PHASE_ACTIVE 10u
+#define VAULT_CAMERA_PHASE_CLOSING 11u
+#define VAULT_CAMERA_PHASE_CLOSED 12u
+#define VAULT_CAMERA_PHASE_RELEASING 13u
+#define VAULT_CAMERA_PHASE_HANDOFF_FAULT 14u
+#define VAULT_CAMERA_PHASE_CLEANUP_FAULT 15u
+#define VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS 1u
+#define VAULT_CAMERA_PURPOSE_UNIFIED 2u
+#define VAULT_CAMERA_PURPOSE_REQUEST_REVIEW 3u
+#define VAULT_CAMERA_ACTION_RUN 1u
+#define VAULT_CAMERA_ACTION_PAUSE 2u
+#define VAULT_CAMERA_ACTION_RESUME 4u
+#define VAULT_CAMERA_ACTION_FENCE 8u
+#define VAULT_CAMERA_ACTION_REBIND 16u
+#define VAULT_CAMERA_ACTION_FIRST_FRAME 32u
+#define VAULT_CAMERA_ACTION_TORCH 64u
+#define VAULT_CAMERA_ACTION_RELEASE_HOST 128u
+#define VAULT_CAMERA_FAULT_NONE 0u
+#define VAULT_CAMERA_FAULT_HANDOFF 1u
+#define VAULT_CAMERA_FAULT_CLEANUP 2u
 #define VAULT_PRIVACY_BIND 1u
 #define VAULT_PRIVACY_PROTECT 2u
 #define VAULT_PRIVACY_OBSERVE 3u
@@ -318,9 +360,11 @@ enum {
 #define VAULT_QUIZ_EXHAUSTED 3u
 #define VAULT_QUIZ_COMPLETE 4u
 #define VAULT_LIMIT_PROTECTED_ACTION_MS 120000u
+#define VAULT_LIMIT_CAMERA_START_MS 10000u
 #define VAULT_LIMIT_SETUP_DRAFT_MS 300000u
 #define VAULT_LIMIT_WALLET_DOCUMENT_BYTES 1652u
 #define VAULT_LIMIT_WALLET_COUNTER_BYTES 128u
+#define VAULT_LIMIT_WALLET_ROOT_RECORD_BYTES 103u
 #define VAULT_LIMIT_VAULT_PAYLOAD_BYTES 80u
 #define VAULT_LIMIT_SECURITY_LOG_BYTES 211u
 #define VAULT_LIMIT_SECURITY_LOG_MAX_DAY 2932896u
@@ -332,6 +376,33 @@ enum {
 #define VAULT_LIMIT_PASSWORD_MAX_BYTES 64u
 #define VAULT_LIMIT_PASSPHRASE_BYTES 256u
 #define VAULT_LIMIT_UR_FRAGMENT_BYTES 4096u
+#define VAULT_WALLET_COMMAND_COMMIT 33u
+#define VAULT_WALLET_COMMAND_OBSERVE 34u
+#define VAULT_WALLET_COMMAND_ROOT_RECORD 35u
+#define VAULT_WALLET_COMMAND_READ_ROOT_RECORD 36u
+#define VAULT_WALLET_ORPHAN_ABSENT 0u
+#define VAULT_WALLET_ORPHAN_PREPARE_ONLY 1u
+#define VAULT_WALLET_ORPHAN_ROOT_ONLY 2u
+#define VAULT_WALLET_ORPHAN_DOCUMENT_ONLY 3u
+#define VAULT_WALLET_ORPHAN_BOTH 4u
+#define VAULT_WALLET_ORPHAN_CUSTODY_MISSING 5u
+#define VAULT_WALLET_ORPHAN_INTERRUPTED_SETUP 6u
+#define VAULT_WALLET_ORPHAN_CORRUPT 7u
+#define VAULT_WALLET_ORPHAN_UNAVAILABLE 8u
+#define VAULT_WALLET_ORPHAN_UNCERTAIN 9u
+#define VAULT_WALLET_OBSERVE_ROOT_RECORD 1u
+#define VAULT_WALLET_OBSERVE_DOCUMENT 2u
+#define VAULT_WALLET_OBSERVE_COUNTER 4u
+#define VAULT_WALLET_OBSERVE_JOURNAL_PENDING 8u
+#define VAULT_WALLET_OBSERVE_JOURNAL_FINISHED 16u
+#define VAULT_WALLET_OBSERVE_UNCERTAIN 32u
+#define VAULT_WALLET_SETTLEMENT_UNCHANGED 0u
+#define VAULT_WALLET_SETTLEMENT_COMMITTED_CHANGED 1u
+#define VAULT_WALLET_SETTLEMENT_UNCERTAIN 2u
+#define VAULT_WALLET_SETTLEMENT_UNKNOWN_HANDLE 3u
+#define VAULT_WALLET_ROOT_FACT_ABSENT 0u
+#define VAULT_WALLET_ROOT_FACT_KEYCHAIN 1u
+#define VAULT_WALLET_ROOT_FACT_WRAPPED_KEY 2u
 /* END generated constants */
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
@@ -396,10 +467,12 @@ typedef struct VaultNativeLeaseResult {
  * The protection callbacks are iOS-only; Android passes NULL and Rust enforces
  * permissions directly under no-backup storage. apply runs before the first
  * byte of a new temporary and when a directory is first created; verify runs
- * on every read and on the target immediately after rename. Callbacks never
- * re-enter Rust, receive no secret and run on the existing worker, never the
- * main thread. A missing iOS callback or either nonzero answer is a storage
- * failure. Install each area once per process on the worker. */
+ * on every read and on the target immediately after rename. Callback result 0
+ * is success, 2 is a confirmed protection mismatch, and any other nonzero
+ * answer is an unavailable/unread check (not a confirmed mismatch). Callbacks
+ * never re-enter Rust, receive no secret and run on the existing worker, never
+ * the main thread. A missing iOS callback or nonzero answer is a storage
+ * failure. Install each area once per process on the worker; retry unavailable. */
 typedef struct VaultStorageProtection {
   void *context;
   uint32_t (*apply)(void *context, const char *path, uint32_t directory);
@@ -536,26 +609,54 @@ typedef struct VaultNativeFinishResult {
 } VaultNativeFinishResult;
 
 /* Direct-native multi-wallet custody only. Eight u32-BE-length-prefixed fields:
- * root, document, counter, credential, material, boot[16]+milliseconds[8], token[32], kind.
- * No field/result may enter Flutter/JSON/logs. Return packet: outcome u32 BE,
- * wait u64 BE, token[32], then counter/document/extra as u32-BE-length fields.
- * Commands: 0 root,1 empty,2 reserve,3 probe,4 durable ACK,5 fresh read,6 lock,7 hint,
+ * every command's documented fields, all others empty. No field/result may enter
+ * Flutter/JSON/logs. Return packet: outcome u32 BE, wait u64 BE, token[32], then
+ * counter/document/extra as u32-BE-length fields.
+ * Commands: 0 root (mandatory root fact field 7 byte; refuses existing root),
+ * 1 empty (retry rereads a rooted no-document setup after a post-rename latch,
+ * validates journal/store id and any wrapped root, then continues without
+ * deleting a root),2 reserve,3 probe,4 durable ACK,5 fresh read,6 lock,7 hint,
  * 8 validate root/document,9 reserved (production rejects it),10 cancel exact authority,
  * 11 selected presentation cache,12 fresh-root presentation write,13 selection binding,
  * 14 stage draft addition (consume original draft only after exact durable ACK),
  * 15 selected session epoch,16 capacity,17 transfer setup authority,18 claim setup,
  * 19 reserved (rejected),20 onboarding reminder,21 selected summary,
- * 22 selected credential identity.
- * Command 8 optionally validates counter field 2 with clock field 5 before reconciliation.
+ * 22 selected credential identity,33 commit staged owner,34 observe custody files
+ * with root fact field 7 byte,35 write 103-byte root record field 0 with store id field 7,
+ * 36 read the validated 103-byte wrapped root record into extra.
+ * Commands 2,3,4,5,7,10,12,14,16,26 and 33 carry no document or counter field
+ * (zero-based fields 1 and 2 must be empty): Rust reads the wallet files under the installed
+ * vault area. Non-empty document/counter fields answer invalid input. Reserve persists
+ * and reads back the counter under GATE before returning a token. Probe fields:
+ * root,empty,empty,credential,material,clock,token,empty. Commit writes the counter,
+ * rechecks its lock and selection fences, writes the changed document, and keeps
+ * the durable receipt for ACK. Commit and cancel extra is one explicit settlement
+ * byte: 0 unchanged, 1 committed-changed, 2 uncertain, 3 unknown handle. A cancel
+ * of an unknown handle answers unknown (never proof of unchanged), while the last
+ * retired handle remembers its real result. Cancel takes only token field 6 and
+ * answers ok with that result byte; pending drains answer pending. A commit
+ * reply without an extra result byte means uncertain.
+ * Command 8 takes root field 0 and clock field 5, fields 1/2 empty; it validates
+ * the stored document and counter in one storage hold, refuses/pends while an entry
+ * is busy or staged, skips counter discard and latch clear when no document exists,
+ * and clears uncertainty only after authenticated validation.
  * Outcome: 0 ok,1 mismatch,2 unavailable credential,3 full,4 delay,5 storage,6 stale,
  * 7 pending (never user success),8 invalid input. Free with vault_mobile_free.
- * Kind: 1 unlock,3 old credential,4 new credential,5 selected-wallet delete,
+ * Command 34 root fact field 7: 0 absent,1 opaque Keychain root present,
+ * 2 wrapped Keystore alias present (requires root.bin). Extra is two bytes:
+ * state then flags. States: 0 absent,1 prepare-only,2 root-only,3 document-only,
+ * 4 both,5 custody-missing,6 interrupted-setup,7 corrupt,8 unavailable,
+ * 9 uncertain. Flags bits: 1 root.bin present,2 document present,4 counter present,
+ * 8 journal pending,16 journal finished,32 uncertainty latch. Command 36 takes
+ * no fields and returns only a validated wrapped root record; absent or invalid
+ * answers storage. Kind: 1 unlock,3 old credential,4 new credential,5 selected-wallet delete,
  * 6 check new credential.
  * Kind [6,1] uses the same charged check before recovery starts. The exact
  * native setup owner holds the checked slot key until command 14, cancel or
  * Lock. Command 14 begins a fresh bounded staging deadline.
- * Command 14: root,document,counter,answers6-or-empty,draft-token32,empty,
+ * Command 14: root,empty,empty,answers6-or-empty,draft-token32,empty,
  * checked-addition-token32,origin(1 created or 2 restored)+YYYY-MM[7] (exactly 8 bytes).
+ * Rust reads the document and counter from installed vault files.
  * Creation uses14, not a consuming material export before durable write.
  * Command 11 extra: slot plaintext bytes 32..173 (141 bytes, no entropy),
  * followed by the selected session epoch (8-byte little-endian; total 149).
@@ -572,16 +673,18 @@ typedef struct VaultNativeFinishResult {
  * The name belongs to the exact live viewing context. Hidden/base-empty names
  * are native device-private personas; no key, fingerprint or origin is returned.
  * It is display only and must not be written into stored/retained presentation.
- * Command 12 fields: root,document,counter,empty,name UTF8,clock,session8,avatar byte.
- * Its clock is required only for conservative recovery of an absent auxiliary counter.
+ * Command 12 fields: root,empty,empty,empty,name UTF8,clock,session8,avatar byte.
+ * Rust reads the document and counter from the installed vault files. Its clock is
+ * required only for conservative recovery of an absent auxiliary counter.
  * Command 13 extra: store id[16] + selected wallet id[16], never other slots.
- * Native owner persists reservation before probe and both staged files before ACK.
- * Existing document/counter bytes must be supplied from post-fsync readback. */
-/* Command 10 field 1 may contain exact original-document readback evidence.
- * Native may supply it ONLY while the same action owner and file single-writer
- * fence prove the custody document is unchanged. Rust compares it to the exact
- * pre-candidate document. It settles no counter/refund. Empty/mismatching evidence
- * preserves conservative Lock+storage for a possibly persisted change/removal. */
+ * Native owner passes no document or counter bytes; Rust owns the installed
+ * vault files, readback and fences. Commit and reserve hold GATE across their
+ * storage-leaf work (GATE -> storage leaf order; only protection callbacks inside,
+ * no re-entry or thread hop). Command 0 requires root fact field 7 byte; command
+ * 7 answers storage without a document, so observe with command 34 first.
+ * Command 35 validates the 103-byte envelope before writing; when the latch is
+ * set, an exact-envelope retry rereads root.bin and the journal and finishes or
+ * reports storage while keeping the root and latch on any mismatch. */
 VaultNativeFinishResult vault_wallet_call(uint32_t command, const uint8_t *input, size_t len);
 
 /* Exact originating request handle, never an authentication lease. */
@@ -877,6 +980,34 @@ typedef struct VaultPermissionSnapshot {
 } VaultPermissionSnapshot;
 /* Zero selects the current permission; a nonzero value selects that ticket. */
 VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
+
+/* The process camera slot. One slot exists; native never names a scan alias.
+ * vault_camera_reserve registers a view by live work ticket and view id and
+ * returns the camera id in ticket. CAMERA_CHANGED tells native to read the
+ * current camera with vault_camera_snapshot(0), run actions in the order listed
+ * by VAULT_CAMERA_ACTION_* bits, acknowledge with the revisioned
+ * CAMERA_EFFECTS_DONE event (id in low 32 bits, revision in high 32 bits), and
+ * report CAMERA_CAPTURE_CLOSED/HIDDEN/DISPOSED/RELEASED facts. CAMERA_CLOSE
+ * means close whatever camera this process holds without reading the snapshot;
+ * it repeats until CAMERA_CAPTURE_CLOSED. Every action bit must be safe to run
+ * twice: a repeat can arrive before its acknowledgement, and native executes
+ * the snapshot actions in order then acknowledges the snapshot revision. An
+ * old or unknown acknowledgement is ignored. A cleanup fault is sticky for the
+ * process; an ordinary or handoff fault releases only after closed, hidden and
+ * host release. */
+typedef struct VaultCameraSnapshot {
+  uint64_t ticket; /* camera id; zero without a capture */
+  uint64_t consumer_epoch;
+  uint32_t phase; /* VAULT_CAMERA_PHASE_* */
+  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* */
+  uint32_t actions; /* ordered VAULT_CAMERA_ACTION_* bits */
+  uint32_t refusal; /* VaultNativeStatus value or 0 */
+  uint32_t revision; /* action revision acknowledged by CAMERA_EFFECTS_DONE */
+  uint32_t fault; /* VAULT_CAMERA_FAULT_* */
+} VaultCameraSnapshot;
+VaultCameraSnapshot vault_camera_snapshot(uint64_t camera);
+VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
+    uint64_t now_ms, uint32_t facts);
 
 /* The receive-address check uses the same entry, from SCAN_START to
  * EFFECTS_DONE. arg is the live work ticket native registered for the check,

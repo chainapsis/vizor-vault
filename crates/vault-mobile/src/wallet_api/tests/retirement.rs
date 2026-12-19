@@ -582,17 +582,14 @@ fn draining_removal_cancel_or_wrong_command_cleans_exact_transition() {
         );
         assert_eq!(pending.code, PENDING);
         let stopped = call(command, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
-        if command == 4 {
-            assert_eq!(
-                stopped.code, STORAGE,
-                "bad readback of a possible committed removal must fail closed"
-            );
-        } else {
-            assert_eq!(stopped.code, PENDING);
-        }
+        assert_eq!(
+            stopped.code, PENDING,
+            "a pending ACK keeps its receipt across polls"
+        );
         drop(read);
         let cleaned = call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
         assert_eq!(cleaned.code, OK);
+        assert_eq!(cleaned.extra.as_slice(), &[COMMITTED_CHANGED]);
         assert!(
             selection::begin_setup().is_ok(),
             "discarded removal must not leave transition set"
@@ -639,7 +636,7 @@ fn next_abi_access_finishes_a_cancelled_keyless_drain_after_worker_release() {
     );
     assert!(matches!(
         gate().unwrap().entry,
-        Some((_, Entry::Cancelling(_)))
+        Some((_, Entry::Cancelling(..)))
     ));
     assert_eq!(
         call(7, [&[], &added.doc, &[], &[], &[], &[], &[], &[]]).code,
@@ -647,7 +644,7 @@ fn next_abi_access_finishes_a_cancelled_keyless_drain_after_worker_release() {
     );
     assert!(matches!(
         gate().unwrap().entry,
-        Some((_, Entry::Cancelling(_)))
+        Some((_, Entry::Cancelling(..)))
     ));
     drop(read);
     // The original cancel callback can be gone; ordinary admission polls its exact ticket.
@@ -683,12 +680,16 @@ fn native_lock_and_inexact_readback_never_publish_wallet_material() {
         ),
         "the ABI reached a real opened entropy owner, not a duplicate check"
     );
-    let wrong = call(
+    let wrong = raw_call(
         4,
         [&[], &prepared.doc, &[], &[], &[], &[], &prepared.token, &[]],
     );
-    assert_eq!(wrong.code, STORAGE);
+    assert_eq!(wrong.code, INVALID);
     assert!(selection::begin_action().is_err());
+    assert_eq!(
+        call(10, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
+        OK
+    );
     let prepared = staged_action(&root, &added.doc, &prepared.counter, b"012345", 1, &[]);
     assert!(matches!(
         gate().unwrap().entry.as_ref(),
