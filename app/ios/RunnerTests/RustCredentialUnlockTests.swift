@@ -82,8 +82,12 @@ final class RustCredentialUnlockTests: XCTestCase {
   }
 
   private func makeFixture(
+    password: String? = nil,
     biometricPolicy: @escaping (IOSWalletCredentialIdentity) throws -> IOSSigningAuthorizationPolicy = { _ in .credential },
-    biometricAuth: @escaping (IOSWalletCredentialIdentity, @escaping () -> Bool) throws -> Bool = { _, _ in false }
+    biometricAuth: @escaping (IOSWalletCredentialIdentity, @escaping () -> Bool) throws -> Bool = { _, _ in false },
+    retireBiometric: @escaping (IOSWalletCredentialIdentity) throws -> Void = {
+      try IOSVaultBiometrics.shared.retire($0)
+    }
   ) throws -> Fixture {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     let directory = FileManager.default.temporaryDirectory
@@ -94,12 +98,21 @@ final class RustCredentialUnlockTests: XCTestCase {
       files: files,
       roots: IOSWalletRootStore(keychain: keychain),
       authenticateBiometricEnrollment: biometricAuth,
-      signingPolicyReader: biometricPolicy)
+      signingPolicyReader: biometricPolicy,
+      retireBiometricEnrollment: retireBiometric)
     try store.prepareEmptyStore()
 
-    // Public synthetic BIP-39 test vector (all zeros + word 102) and synthetic PIN 123456.
-    let pin = IOSWalletPIN()
-    [UInt8(1), 2, 3, 4, 5, 6].forEach { XCTAssertTrue(pin.append($0)) }
+    // Public synthetic BIP-39 test vector (all zeros + word 102) and synthetic credential.
+    let pin: IOSWalletPIN
+    if let password {
+      let bytes = Array(password.utf8)
+      pin = try XCTUnwrap(bytes.withUnsafeBufferPointer {
+        IOSWalletPIN.adoptingASCII($0, method: .password)
+      })
+    } else {
+      pin = IOSWalletPIN()
+      [UInt8(1), 2, 3, 4, 5, 6].forEach { XCTAssertTrue(pin.append($0)) }
+    }
     var indices = Data(repeating: 0, count: 48)
     indices[47] = 102
     let draft = indices.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
@@ -393,6 +406,18 @@ final class RustCredentialUnlockTests: XCTestCase {
 
     XCTAssertNotNil(unlockResponse)
     XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+
+    // Return to foreground and wait for the background lock drain before checking idle.
+    let resumed = expectation(for: NSPredicate { _, _ in
+      var ready = false
+      self.onMain { ready = !fixture.bridge.testBackgroundLockIsInFlight }
+      return ready
+    }, evaluatedWith: nil)
+    onMain {
+      fixture.bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: fixture.bridge)
+    }
+    wait(for: [resumed], timeout: 5)
     XCTAssertEqual(try competingRustBeginOutcome(), VAULT_CREDENTIAL_OUTCOME_NONE)
   }
 
@@ -478,5 +503,239 @@ final class RustCredentialUnlockTests: XCTestCase {
       onMain { fixture.messenger.secretCall("revoke", arguments: ["version": 1, "operation": operation]) },
       .accepted)
     wait(for: [unlockDone], timeout: 5)
+  }
+
+  func testUnlockWithPasswordUsesRustOwner() throws {
+    let fixture = try makeFixture(password: "Test-1234")
+    defer { tearDownFixture(fixture) }
+
+    let done = expectation(description: "password unlock completed")
+    var response: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        response = $0
+        done.fulfill()
+      }
+    }
+    let challenge = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    XCTAssertEqual(try competingRustBeginOutcome(), VAULT_CREDENTIAL_OUTCOME_BUSY)
+
+    let operation = try XCTUnwrap(challenge["operation"] as? String)
+    let token = try XCTUnwrap(challenge["token"] as? FlutterStandardTypedData)
+    let primary = FlutterStandardTypedData(bytes: Data("Test-1234".utf8))
+    let reply = onMain {
+      fixture.messenger.secretCall("verify", arguments: [
+        "version": 1,
+        "operation": operation,
+        "token": token,
+        "method": "password",
+        "primary": primary,
+        "confirmation": NSNull(),
+      ])
+    }
+    XCTAssertEqual(reply, .accepted)
+    wait(for: [done], timeout: 5)
+
+    XCTAssertEqual((response as? [String: Any])?["status"] as? String, "opened")
+    XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+  }
+
+  func testUnlockOrdinaryStorageFailureDoesNotLatchCleanupFault() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+
+    fixture.keychain.copyFailure = errSecAuthFailed
+    let firstDone = expectation(description: "first unlock failed with storage")
+    var firstResponse: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        firstResponse = $0
+        firstDone.fulfill()
+      }
+    }
+    let first = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: first, in: fixture.messenger)
+    wait(for: [firstDone], timeout: 5)
+
+    XCTAssertNotNil(firstResponse as? FlutterError)
+    XCTAssertNotEqual((firstResponse as? FlutterError)?.code, "vault_storage",
+      "An ordinary Keychain read failure must not become cleanupUncertain")
+    XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+    XCTAssertFalse(fixture.bridge.storageGate.hasCleanupFault)
+
+    // Subsequent unlock in the same process must still succeed.
+    fixture.keychain.copyFailure = nil
+    let secondDone = expectation(description: "second unlock succeeded")
+    var secondResponse: Any?
+    let firstToken = (first["token"] as? FlutterStandardTypedData)?.data
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        secondResponse = $0
+        secondDone.fulfill()
+      }
+    }
+    let second = try XCTUnwrap(waitForChallenge(in: fixture.messenger, excludingToken: firstToken))
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: second, in: fixture.messenger)
+    wait(for: [secondDone], timeout: 5)
+
+    XCTAssertEqual((secondResponse as? [String: Any])?["status"] as? String, "opened")
+    XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+  }
+
+  func testUnlockOperationRevokedSentWhenLockFiresAtKeypad() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+
+    var revokedReason: String?
+    let revoked = expectation(description: "operationRevoked sent")
+    onMain {
+      fixture.messenger.outbound = { call in
+        if call.method == "operationRevoked",
+           let args = call.arguments as? [String: Any] {
+          revokedReason = args["reason"] as? String
+          revoked.fulfill()
+        }
+      }
+    }
+    let unlockDone = expectation(description: "unlock settled after lock")
+    var unlockResponse: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        unlockResponse = $0
+        unlockDone.fulfill()
+      }
+    }
+    _ = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+
+    let lockDone = expectation(description: "lock completed")
+    onMain {
+      fixture.messenger.call("lockVaultWallet", arguments: ["version": 1, "publicFramePainted": false]) { _ in
+        lockDone.fulfill()
+      }
+    }
+    wait(for: [revoked, unlockDone, lockDone], timeout: 5)
+
+    XCTAssertEqual(revokedReason, "lock")
+    XCTAssertNotNil(unlockResponse)
+    XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+  }
+
+  func testUnlockBiometricLifecyclePairDoesNotReRunAndCancelReturnsToPrompt() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+
+    let biometricEntered = expectation(description: "biometric entered")
+    let allowBiometricFinish = DispatchSemaphore(value: 0)
+    var biometricCalls = 0
+    fixture.store.testReadPolicyForRust = { _ in
+      (enrolled: true, policy: VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL)
+    }
+    fixture.store.testEvaluateBiometricForRust = { _, _ in
+      biometricCalls += 1
+      if biometricCalls == 1 {
+        biometricEntered.fulfill()
+        _ = allowBiometricFinish.wait(timeout: .now() + 3)
+        return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED
+      }
+      return VAULT_CREDENTIAL_BIOMETRIC_SUCCESS
+    }
+
+    let done = expectation(description: "unlock succeeded after biometric retry")
+    var response: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        response = $0
+        done.fulfill()
+      }
+    }
+    let first = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    let firstToken = (first["token"] as? FlutterStandardTypedData)?.data
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: first, in: fixture.messenger)
+
+    wait(for: [biometricEntered], timeout: 5)
+    // Simulate Face ID sheet sending INACTIVE then ACTIVE while BIOMETRIC is running.
+    onMain {
+      fixture.bridge.willResignActive()
+      fixture.bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: fixture.bridge)
+    }
+    Thread.sleep(forTimeInterval: 0.1)
+    XCTAssertEqual(biometricCalls, 1, "Repeated lifecycle effect must not re-run the same BIOMETRIC revision")
+    allowBiometricFinish.signal()
+
+    let retry = try XCTUnwrap(waitForChallenge(in: fixture.messenger, excludingToken: firstToken, timeout: 5))
+    XCTAssertEqual(retry["feedback"] as? String, "biometricCancelled")
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: retry, in: fixture.messenger)
+    wait(for: [done], timeout: 5)
+
+    XCTAssertEqual((response as? [String: Any])?["status"] as? String, "opened")
+    XCTAssertEqual(biometricCalls, 2)
+    XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+  }
+
+  func testUnlockBiometricInvalidatedRetiresAndCompletes() throws {
+    var retired = false
+    let fixture = try makeFixture(retireBiometric: { _ in retired = true })
+    defer { tearDownFixture(fixture) }
+
+    fixture.store.testReadPolicyForRust = { _ in
+      (enrolled: true, policy: VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL)
+    }
+    fixture.store.testEvaluateBiometricForRust = { _, _ in
+      VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED
+    }
+
+    let done = expectation(description: "unlock completed after biometric invalidation")
+    var response: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        response = $0
+        done.fulfill()
+      }
+    }
+    let challenge = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: challenge, in: fixture.messenger)
+    wait(for: [done], timeout: 5)
+
+    XCTAssertTrue(retired, "Rust must issue RETIRE_BIOMETRIC after BIOMETRIC_INVALIDATED")
+    XCTAssertEqual((response as? [String: Any])?["status"] as? String, "opened")
+    XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+  }
+
+  func testUnlockWrongTokenSubmitFailsImmediately() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+
+    let done = expectation(description: "unlock rejected wrong token")
+    var response: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        response = $0
+        done.fulfill()
+      }
+    }
+    let challenge = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    let operation = try XCTUnwrap(challenge["operation"] as? String)
+    let wrongToken = FlutterStandardTypedData(bytes: Data(repeating: 0xAA, count: 32))
+    let primary = FlutterStandardTypedData(bytes: Data([49, 50, 51, 52, 53, 54]))
+    let started = IOSMonotonicClock.now()
+    let status = onMain {
+      fixture.messenger.secretCall("verify", arguments: [
+        "version": 1,
+        "operation": operation,
+        "token": wrongToken,
+        "method": "pin",
+        "primary": primary,
+        "confirmation": NSNull(),
+      ])
+    }
+    let elapsed = IOSMonotonicClock.now() - started
+    XCTAssertLessThan(elapsed, 2.0, "Wrong token must reply immediately without waiting for deadline")
+    XCTAssertEqual(status, .staleRoute)
+    wait(for: [done], timeout: 5)
+    XCTAssertEqual((response as? FlutterError)?.code, "vault_cancelled")
+    XCTAssertEqual(
+      onMain { fixture.messenger.secretCall("revoke", arguments: ["version": 1, "operation": operation]) },
+      .accepted)
   }
 }

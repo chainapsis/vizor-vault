@@ -28,6 +28,7 @@ extension NativeBridge {
   ) {
     precondition(Thread.isMainThread)
     guard session.walletAttempt == nil, !session.credentialOperations.hasPrivateWork,
+          !session.rustCredentialRelay.hasActiveFlow,
           lifecycleGate.ticketIfActive() != nil,
           presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
           !presenter.isBeingDismissed, !presenter.isBeingPresented else {
@@ -195,6 +196,7 @@ extension NativeBridge {
     }
     guard session.walletAttempt == nil, session.walletPasscodeChange == nil,
           !session.credentialOperations.hasPrivateWork,
+          !session.rustCredentialRelay.hasActiveFlow,
           lifecycleGate.ticketIfActive() != nil,
           presenter.viewIfLoaded?.window != nil,
           presenter.presentedViewController == nil, !presenter.isBeingDismissed else {
@@ -293,6 +295,7 @@ extension NativeBridge {
       #endif
       session.privateWorkEffects.applyRetirements()
     case VAULT_LIFECYCLE_EFFECT_END_OWNERS:
+      session.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_DETACHED)
       session.credentialOperations.revoke(reason: "detached")
       retireWalletCredentialWork(session.call)
       if session.setupFlow?.isTerminal == false { session.setupFlow?.interrupt(.recoveryInterrupted) }
@@ -322,6 +325,7 @@ extension NativeBridge {
     case VAULT_LIFECYCLE_EFFECT_EXPIRE_APPROVAL: endSigningApproval(expired: true); return
     case VAULT_LIFECYCLE_EFFECT_CANCEL_APPROVAL: endSigningApproval(expired: false); return
     case VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED: signingRounds.reportDelayedCleanup(); return
+    case VAULT_LIFECYCLE_EFFECT_CREDENTIAL_CHANGED: session.rustCredentialRelay.sync(); return
     default: session.privacyCover.require(republish: true) // VAULT_LIFECYCLE_EFFECT_COVER
     }
     #if DEBUG
@@ -461,6 +465,7 @@ extension NativeBridge {
     session.recoveryPresenter?.suspendRestoreWakeHold()
     session.privacyCover.require(republish: lifecycleGate.foregroundActive)
     session.lifecycle.send(VAULT_LIFECYCLE_INACTIVE)
+    session.rustCredentialRelay.suspend()
     session.credentialOperations.suspend()
     leaveForeground()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
@@ -472,6 +477,7 @@ extension NativeBridge {
     session.lifecycle.send(VAULT_LIFECYCLE_ACTIVE)
     session.securityLogObserver.flushPending()
     session.connectionPath.didBecomeActive()
+    session.rustCredentialRelay.resume()
     session.credentialOperations.resume()
     session.recoveryPresenter?.resume()
     session.multiWalletForegroundResumePending = true
@@ -532,6 +538,7 @@ extension NativeBridge {
     session.privacyCover.require(republish: true)
     signingRounds.notifyPrivacyRevocation(cause: cause == .capture ? .capture : .other)
     session.extraWordInput?.close()
+    session.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_CAPTURE)
     session.credentialOperations.revoke(reason: cause == .screenshot ? "screenshot" : "capture")
     session.walletPasscodeChange?.cancel()
     if session.setupFlow?.isPublicChoice == true {
@@ -551,6 +558,7 @@ extension NativeBridge {
     signingRounds.notifyPrivacyRevocation(cause: .capture)
     if unsafe {
       session.extraWordInput?.close()
+      session.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_CAPTURE)
       session.credentialOperations.revoke(reason: "capture")
       session.walletPasscodeChange?.cancel()
     }

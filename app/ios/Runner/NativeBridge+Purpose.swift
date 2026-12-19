@@ -99,10 +99,15 @@ extension NativeBridge {
       return ObjectIdentifier(messenger as AnyObject) == engine &&
         self.routing.recoveryPresentationSource() === root && root.viewIfLoaded?.window === window
     }
-    guard routing.credentialOperations.operationID == nil else {
+    guard routing.credentialOperations.operationID == nil,
+          !routing.rustCredentialRelay.hasActiveFlow else {
       if method == "finishSharedSpend", let parentID {
         result(Self.sharedSpendError(id: parentID, failure: .busy))
       } else { result(Self.flutterError(code: "vault_busy", message: "Credential work is already active.")) }
+      return
+    }
+    if method == "vaultInspect" {
+      handleVaultInspect(operation: operation, arguments: arguments, result: observeContext(result))
       return
     }
     // Rust refuses new credential tickets under cover. Preserve the exact
@@ -753,75 +758,7 @@ extension NativeBridge {
         }
       }
     case "vaultInspect":
-      let diagnostics = IOSPhraseDiagnosticTrace()
-      diagnostics.mark("inventory")
-      guard let arguments = call.arguments as? [String: Any], arguments.count == 1,
-            let version = arguments["version"] as? NSNumber,
-            CFGetTypeID(version) != CFBooleanGetTypeID(),
-            !CFNumberIsFloatType(version), version.int64Value == 2 else {
-        diagnostics.fail(IOSVaultFailure.invalidInput.diagnosticReason)
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid vault inspection request.",
-          diagnostic: diagnostics.wire)); return
-      }
-      // No diagnostic: Dart reads its absence as an inspection that never began.
-      guard !refuses(VAULT_ADMIT_START, result, "Vault inspection is unavailable now.") else { return }
-      let storageObservation: IOSVaultStorageGate.Observation
-      do { storageObservation = try storageGate.acquireObservation() }
-      catch {
-        let failure = (error as? IOSVaultFailure) ?? .storage
-        result(Self.flutterError(failure: failure,
-          message: "Vault inspection is unavailable now.", diagnostic: diagnostics.wire)); return
-      }
-      let observation = routing.inspectVaultObservation()
-      if observation.state != .locked {
-        storageObservation.close()
-        result(["version": 2, "status": "observed", "inventory": observation.wire])
-        return
-      }
-      let selectedReadiness = routing.selectedWalletReadiness()
-      if case .ready = selectedReadiness {
-        storageObservation.close()
-        result(["version": 2, "status": "opened", "inventory": observation.wire])
-        return
-      }
-      storageObservation.close()
-      if case .selectedWithoutViewing = selectedReadiness {
-        do { try routing.lockMultiWalletForRecoveryEntry() }
-        catch {
-          let failure = (error as? IOSVaultFailure) ?? .storage
-          diagnostics.fail(failure.diagnosticReason)
-          result(Self.flutterError(failure: failure,
-            message: "Vault selection cleanup did not complete.", diagnostic: diagnostics.wire))
-          return
-        }
-      }
-      guard let presenter = routing.recoveryPresentationSource() else {
-        result(Self.flutterError(code: "vault_inactive", message: "Vault unlock presentation is unavailable.")); return
-      }
-      beginWalletAttempt(routing.sessionCall, kind: .unlock, purpose: .unlock, from: presenter) { outcome, _, _ in
-        switch outcome {
-        case .success(let attempt) where attempt.outcome == .ok:
-          let opened = self.routing.inspectVaultObservation()
-          guard opened.state == .locked,
-                case .ready = self.routing.selectedWalletReadiness() else {
-            result(Self.flutterError(code: "vault_storage",
-              message: "Vault unlock did not produce a selected wallet.",
-              diagnostic: diagnostics.wire)); return
-          }
-          result(["version": 2, "status": "opened", "inventory": opened.wire])
-        case .success(let attempt):
-          let failure = IOSMultiWalletStore.failure(for: attempt.outcome)
-          diagnostics.fail(failure.diagnosticReason)
-          result(Self.flutterError(code: Self.multiWalletChannelCode(failure), message: "Vault unlock did not complete.",
-            diagnostic: diagnostics.wire))
-        case .failure(.cancelled):
-          result(["version": 2, "status": "cancelled"])
-        case .failure(let failure):
-          if failure == .inactive { diagnostics.fail(failure.diagnosticReason) }
-          result(Self.flutterError(failure: failure,
-            message: "Vault inspection did not complete.", diagnostic: diagnostics.wire))
-        }
-      }
+      result(Self.flutterError(code: "invalid_argument", message: "Invalid vault inspection request."))
     case "vaultInventory":
       guard call.arguments == nil else {
         result(Self.flutterError(code: "invalid_argument", message: "Vault inventory takes no arguments.")); return
@@ -964,6 +901,69 @@ extension NativeBridge {
         result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display)])
       }
     } }
+  }
+
+  private func handleVaultInspect(operation: String, arguments: Any?, result: @escaping FlutterResult) {
+    let diagnostics = IOSPhraseDiagnosticTrace()
+    diagnostics.mark("inventory")
+    guard let arguments = arguments as? [String: Any], arguments.count == 1,
+          let version = arguments["version"] as? NSNumber,
+          CFGetTypeID(version) != CFBooleanGetTypeID(),
+          !CFNumberIsFloatType(version), version.int64Value == 2 else {
+      diagnostics.fail(IOSVaultFailure.invalidInput.diagnosticReason)
+      result(Self.flutterError(code: "invalid_argument", message: "Invalid vault inspection request.",
+        diagnostic: diagnostics.wire))
+      return
+    }
+    // No diagnostic: Dart reads its absence as an inspection that never began.
+    guard !refuses(VAULT_ADMIT_START, result, "Vault inspection is unavailable now.") else { return }
+    let storageObservation: IOSVaultStorageGate.Observation
+    do { storageObservation = try storageGate.acquireObservation() }
+    catch {
+      let failure = (error as? IOSVaultFailure) ?? .storage
+      result(Self.flutterError(failure: failure,
+        message: "Vault inspection is unavailable now.", diagnostic: diagnostics.wire))
+      return
+    }
+    let observation = routing.inspectVaultObservation()
+    func wrapDone(_ value: [String: Any]) -> [String: Any] {
+      ["version": 1, "operation": operation, "next": "done", "result": [
+        "outcome": "completed",
+        "selectionSession": (try? routing.multiWallet.selectionSession().wire) as Any? ?? NSNull(),
+        "biometricEnrollmentRetired": false,
+        "value": value,
+      ]]
+    }
+    if observation.state != .locked {
+      storageObservation.close()
+      result(wrapDone(["version": 2, "status": "observed", "inventory": observation.wire]))
+      return
+    }
+    let selectedReadiness = routing.selectedWalletReadiness()
+    if case .ready = selectedReadiness {
+      storageObservation.close()
+      result(wrapDone(["version": 2, "status": "opened", "inventory": observation.wire]))
+      return
+    }
+    storageObservation.close()
+    if case .selectedWithoutViewing = selectedReadiness {
+      do { try routing.lockMultiWalletForRecoveryEntry() }
+      catch {
+        let failure = (error as? IOSVaultFailure) ?? .storage
+        diagnostics.fail(failure.diagnosticReason)
+        result(Self.flutterError(failure: failure,
+          message: "Vault selection cleanup did not complete.", diagnostic: diagnostics.wire))
+        return
+      }
+    }
+    guard routing.recoveryPresentationSource() != nil else {
+      result(Self.flutterError(code: "vault_inactive", message: "Vault unlock presentation is unavailable."))
+      return
+    }
+    routing.rustCredentialRelay.beginUnlock(
+      id: operation,
+      facts: routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil),
+      reply: result)
   }
 
   private func networkStateResponse() -> [String: Any] {

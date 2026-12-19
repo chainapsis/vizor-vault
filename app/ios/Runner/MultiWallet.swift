@@ -1881,6 +1881,44 @@ final class IOSMultiWalletStore {
     }
   }
 
+  func readRootRecordForRust(
+    _ body: (UnsafeBufferPointer<UInt8>) throws -> Void
+  ) throws {
+    try roots.withFreshRoot(body)
+  }
+
+  func readPolicyForRust(
+    _ identity: IOSWalletCredentialIdentity
+  ) throws -> (enrolled: Bool, policy: UInt32) {
+    #if DEBUG
+    if let testReadPolicyForRust { return try testReadPolicyForRust(identity) }
+    #endif
+    let settings = try IOSVaultBiometrics.shared.signingSettings(identity)
+    let policy = settings.biometricEnabled && settings.policy == .credentialThenBiometrics
+      ? VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS
+      : VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL
+    return (enrolled: settings.biometricEnabled, policy: policy)
+  }
+
+  func evaluateBiometricForRust(
+    _ identity: IOSWalletCredentialIdentity,
+    current: @escaping () -> Bool
+  ) -> UInt32 {
+    #if DEBUG
+    if let testEvaluateBiometricForRust { return testEvaluateBiometricForRust(identity, current) }
+    #endif
+    return IOSVaultBiometrics.shared.evaluateForRust(identity, current: current)
+  }
+
+  #if DEBUG
+  var testReadPolicyForRust: ((IOSWalletCredentialIdentity) throws -> (enrolled: Bool, policy: UInt32))?
+  var testEvaluateBiometricForRust: ((IOSWalletCredentialIdentity, @escaping () -> Bool) -> UInt32)?
+  #endif
+
+  func retireBiometricForRust(_ identity: IOSWalletCredentialIdentity) throws {
+    try retireBiometricEnrollment(identity)
+  }
+
   func lock() throws {
     try requireStorage()
     let reply = try IOSWalletNative.lockReply()

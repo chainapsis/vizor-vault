@@ -407,6 +407,74 @@ final class IOSVaultBiometrics {
     }
   }
 
+  /// Rust S6a biometric evaluation: never retires an invalidated record inside
+  /// the prompt callback. Rust decides whether to issue `RETIRE_BIOMETRIC`.
+  func evaluateForRust(
+    _ identity: IOSWalletCredentialIdentity,
+    current: @escaping () -> Bool
+  ) -> UInt32 {
+    let enrollment: BindingRecord
+    do {
+      guard let record = try marker(identity) else {
+        return VAULT_CREDENTIAL_BIOMETRIC_NOT_CONFIGURED
+      }
+      enrollment = record
+    } catch {
+      return VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+    }
+    guard current() else { return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED }
+    let context = authenticationContext()
+    let watch = ContextWatch()
+    watch.start(context, current: current)
+    defer { watch.finish() }
+    context.localizedFallbackTitle = ""
+    context.localizedReason = "Confirm this Vizor Vault action"
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    var policyError: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError) else {
+      switch Self.policyAvailabilityDisposition(policyError, current: current()) {
+      case .retireEnrollment:
+        return VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED
+      case .cancelled:
+        return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED
+      case .unavailable:
+        return policyError?.code == LAError.biometryLockout.rawValue
+          ? VAULT_CREDENTIAL_BIOMETRIC_LOCKED_OUT
+          : VAULT_CREDENTIAL_BIOMETRIC_UNAVAILABLE
+      case .storage:
+        return VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+      }
+    }
+    guard let currentState = try? Self.validatedPolicyDomainState(context.evaluatedPolicyDomainState) else {
+      return VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+    }
+    if currentState != enrollment.domainState {
+      return VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED
+    }
+    guard let account = try? account(identity.walletID) else {
+      return VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+    }
+    var attributes = query(service: protectedService, account: account)
+    attributes[kSecMatchLimit as String] = kSecMatchLimitOne
+    attributes[kSecReturnData as String] = true
+    attributes[kSecUseAuthenticationContext as String] = context
+    guard current() else { return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED }
+    var result: CFTypeRef?
+    let status = copyItem(attributes as CFDictionary, &result)
+    guard current() else { return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED }
+    switch status {
+    case errSecSuccess:
+      return Self.protectedItemLength(result) == 32
+        ? VAULT_CREDENTIAL_BIOMETRIC_SUCCESS : VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+    case errSecItemNotFound:
+      return VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED
+    case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
+      return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED
+    default:
+      return VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+    }
+  }
+
   /// Proves the enrolled factor before its explicit removal. Unlike ordinary
   /// second-factor checks, invalidation does not retire it before a credential
   /// fallback has been verified for the same open vault.
