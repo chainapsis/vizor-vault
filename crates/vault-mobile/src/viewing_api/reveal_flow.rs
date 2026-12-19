@@ -38,14 +38,13 @@ use super::{
         VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL,
         VAULT_PROTECTED_INTENT_RECEIVE_ADDRESS_REVEAL, VAULT_PROTECTED_OUTCOME_ABSENT,
         VAULT_PROTECTED_OUTCOME_CANCELLED, VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN,
-        VAULT_PROTECTED_OUTCOME_COMPLETED,
-        VAULT_PROTECTED_OUTCOME_DENIED, VAULT_PROTECTED_OUTCOME_EXPIRED,
-        VAULT_PROTECTED_OUTCOME_FAILED, VAULT_PROTECTED_OUTCOME_INACTIVE,
-        VAULT_PROTECTED_OUTCOME_INTERRUPTED, VAULT_PROTECTED_OUTCOME_INVALID_REQUEST,
-        VAULT_PROTECTED_OUTCOME_LOCKED, VAULT_PROTECTED_OUTCOME_NONE,
-        VAULT_PROTECTED_OUTCOME_STORAGE, VAULT_PROTECTED_REASON_BACKGROUND,
-        VAULT_PROTECTED_REASON_DETACHED, VAULT_PROTECTED_REASON_EXPIRED,
-        VAULT_PROTECTED_REASON_LOCK, VAULT_PROTECTED_REASON_USER,
+        VAULT_PROTECTED_OUTCOME_COMPLETED, VAULT_PROTECTED_OUTCOME_DENIED,
+        VAULT_PROTECTED_OUTCOME_EXPIRED, VAULT_PROTECTED_OUTCOME_FAILED,
+        VAULT_PROTECTED_OUTCOME_INACTIVE, VAULT_PROTECTED_OUTCOME_INTERRUPTED,
+        VAULT_PROTECTED_OUTCOME_INVALID_REQUEST, VAULT_PROTECTED_OUTCOME_LOCKED,
+        VAULT_PROTECTED_OUTCOME_NONE, VAULT_PROTECTED_OUTCOME_STORAGE,
+        VAULT_PROTECTED_REASON_BACKGROUND, VAULT_PROTECTED_REASON_DETACHED,
+        VAULT_PROTECTED_REASON_EXPIRED, VAULT_PROTECTED_REASON_LOCK, VAULT_PROTECTED_REASON_USER,
         VAULT_PROTECTED_RESULT_FAILED, VAULT_PROTECTED_RESULT_OK_PRE_COMMIT,
         VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN,
     },
@@ -372,6 +371,7 @@ impl RevealFlowState {
         self.entry.as_ref().and_then(|e| e.wake_ms(now_ms))
     }
 
+    #[cfg(any(test, target_os = "android"))]
     pub(super) fn undelivered(&mut self) {
         if let Some(entry) = self.entry.as_mut()
             && (entry.phase != RevealPhase::Terminal || entry.action != VAULT_REVEAL_ACTION_NONE)
@@ -588,7 +588,8 @@ pub extern "C" fn vault_protected_reveal_begin(
         if owner.wallet.is_none() || super::selected_identity(&owner).is_none() {
             return refused(VAULT_PROTECTED_OUTCOME_DENIED);
         }
-        if let Err(reply) = ProtectedSlot::try_begin_locked(&mut owner, ticket, intent, now_ms, facts)
+        if let Err(reply) =
+            ProtectedSlot::try_begin_locked(&mut owner, ticket, intent, now_ms, facts)
         {
             return refused(reply);
         }
@@ -640,6 +641,7 @@ pub extern "C" fn vault_protected_reveal_snapshot(ticket: u64) -> VaultRevealSna
         {
             Some(entry) => entry.snapshot(entry.last_now_ms),
             None => VaultRevealSnapshot {
+                phase: VAULT_REVEAL_PHASE_NONE,
                 flags: if owner.protected.slot_busy() {
                     0
                 } else {
@@ -812,12 +814,20 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
             );
             let entry = owner.reveal.entry.as_mut().unwrap();
             entry.finish_terminal(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
-            let mut lifecycle = result_for(&owner, ticket, VAULT_PROTECTED_OUTCOME_INVALID_REQUEST, now_ms);
+            let mut lifecycle = result_for(
+                &owner,
+                ticket,
+                VAULT_PROTECTED_OUTCOME_INVALID_REQUEST,
+                now_ms,
+            );
             lifecycle.status = VaultNativeStatus::ResponseLimit;
             drop(owner);
             return merge_result(now_ms, lifecycle);
         }
-        if cancelled || !binding_ok || !matches!(phase, RevealPhase::Rendering | RevealPhase::Cancelling) {
+        if cancelled
+            || !binding_ok
+            || !matches!(phase, RevealPhase::Rendering | RevealPhase::Cancelling)
+        {
             let (slot_res, _) = ProtectedSlot::finish_work_locked(
                 &mut owner,
                 ticket,
@@ -878,9 +888,7 @@ pub unsafe extern "C" fn vault_protected_reveal_read(
 ) -> VaultRevealReadResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        if crate::round_api::validate_now_ms(now_ms).is_err()
-            || out.is_null()
-            || out_len.is_null()
+        if crate::round_api::validate_now_ms(now_ms).is_err() || out.is_null() || out_len.is_null()
         {
             return VaultRevealReadResult {
                 status: VaultNativeStatus::InvalidInput,
@@ -1095,12 +1103,7 @@ pub extern "C" fn vault_protected_reveal_ack(
             return result;
         };
         let _ = expire_if_due(&mut owner, now_ms);
-        let Some(entry) = owner
-            .reveal
-            .entry
-            .as_mut()
-            .filter(|e| e.ticket == ticket)
-        else {
+        let Some(entry) = owner.reveal.entry.as_mut().filter(|e| e.ticket == ticket) else {
             return refused(VAULT_PROTECTED_OUTCOME_ABSENT);
         };
         entry.last_now_ms = now_ms;

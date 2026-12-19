@@ -116,7 +116,10 @@ fn setup_real_wallet() -> Box<Zeroizing<[u8; 64]>> {
     let r2 = wallet_call(2, [&root_bytes[..], &[], &[], &[], &[], &clk, &[], &[1]]);
     assert_eq!(r2.code, crate::wallet_api::OK);
     crate::storage::with_wallet(|files| files.persist_counter(&r2.counter)).unwrap();
-    let r3 = wallet_call(3, [&root_bytes[..], &[], &[], PIN, &[], &clk, &r2.token, &[]]);
+    let r3 = wallet_call(
+        3,
+        [&root_bytes[..], &[], &[], PIN, &[], &clk, &r2.token, &[]],
+    );
     assert_eq!(r3.code, crate::wallet_api::PENDING);
     assert_eq!(
         wallet_call(33, [&[], &[], &[], &[], &[], &[], &r2.token, &[]]).code,
@@ -216,9 +219,8 @@ fn end_to_end_plain_account_reveal_kind8_one_time_read_and_erase() {
     assert!(!bytes.is_empty() && bytes.len() <= ACCOUNT_REVEAL_MAX_BYTES);
 
     // SAFETY: Owned byte slice lives across the synchronous call.
-    let stored = unsafe {
-        vault_protected_reveal_store(ticket, bytes.as_ptr(), bytes.len(), NOW + 30)
-    };
+    let stored =
+        unsafe { vault_protected_reveal_store(ticket, bytes.as_ptr(), bytes.len(), NOW + 30) };
     assert_eq!(stored.status, VaultNativeStatus::Ok);
     let ready = vault_protected_reveal_snapshot(ticket);
     assert_eq!(ready.phase, VAULT_REVEAL_PHASE_READY);
@@ -230,13 +232,7 @@ fn end_to_end_plain_account_reveal_kind8_one_time_read_and_erase() {
     let mut out_len = 0usize;
     // SAFETY: `out` is writable for `out.len()` bytes; `out_len` is valid.
     let read1 = unsafe {
-        vault_protected_reveal_read(
-            ticket,
-            out.as_mut_ptr(),
-            out.len(),
-            &mut out_len,
-            NOW + 40,
-        )
+        vault_protected_reveal_read(ticket, out.as_mut_ptr(), out.len(), &mut out_len, NOW + 40)
     };
     assert_eq!(read1.status, VaultNativeStatus::Ok);
     assert_eq!(read1.outcome, VAULT_PROTECTED_OUTCOME_COMPLETED);
@@ -247,13 +243,7 @@ fn end_to_end_plain_account_reveal_kind8_one_time_read_and_erase() {
     let mut out_len2 = 99usize;
     // SAFETY: `out` is writable for `out.len()` bytes; `out_len2` is valid.
     let read2 = unsafe {
-        vault_protected_reveal_read(
-            ticket,
-            out.as_mut_ptr(),
-            out.len(),
-            &mut out_len2,
-            NOW + 50,
-        )
+        vault_protected_reveal_read(ticket, out.as_mut_ptr(), out.len(), &mut out_len2, NOW + 50)
     };
     assert_eq!(read2.status, VaultNativeStatus::InvalidHandle);
     assert_eq!(out_len2, 0);
@@ -261,7 +251,10 @@ fn end_to_end_plain_account_reveal_kind8_one_time_read_and_erase() {
         vault_protected_reveal_snapshot(ticket).flags & VAULT_REVEAL_FLAG_CONSUMED,
         0
     );
-    assert_eq!(crate::viewing_api::protected::vault_protected_is_slot_free(), 1);
+    assert_eq!(
+        crate::viewing_api::protected::vault_protected_is_slot_free(),
+        1
+    );
     let _ = vault_work_end(ticket);
 }
 
@@ -377,7 +370,16 @@ fn end_to_end_quantum_account_reveal_purpose6_consumes_grant_once() {
     let read_token = r4.token;
     let r5 = wallet_call(
         5,
-        [&root_bytes[..], &[], &[], &[], &intent, &[], &[], &read_token],
+        [
+            &root_bytes[..],
+            &[],
+            &[],
+            &[],
+            &intent,
+            &[],
+            &[],
+            &read_token,
+        ],
     );
     assert_eq!(r5.code, crate::wallet_api::OK);
 
@@ -442,9 +444,8 @@ fn plain_account_reveal_enforces_1536_byte_cap() {
     );
     let too_big = vec![0xABu8; ACCOUNT_REVEAL_MAX_BYTES + 1];
     // SAFETY: Owned slice lives across the call.
-    let res = unsafe {
-        vault_protected_reveal_store(ticket, too_big.as_ptr(), too_big.len(), NOW + 20)
-    };
+    let res =
+        unsafe { vault_protected_reveal_store(ticket, too_big.as_ptr(), too_big.len(), NOW + 20) };
     assert_eq!(res.status, VaultNativeStatus::ResponseLimit);
     assert_eq!(
         vault_protected_reveal_snapshot(ticket).phase,
@@ -463,7 +464,11 @@ fn cancel_inactive_background_lock_and_expiry_erase_payload_and_show_no_account(
     let _root = setup_real_wallet();
     owner().lock().unwrap().auto_lock.set_delay_seconds(30);
 
-    for ev in [LIFECYCLE_INACTIVE, LIFECYCLE_BACKGROUND, LIFECYCLE_USER_LOCK] {
+    for ev in [
+        LIFECYCLE_INACTIVE,
+        LIFECYCLE_BACKGROUND,
+        LIFECYCLE_USER_LOCK,
+    ] {
         let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW, FOREGROUND, 0);
         let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
         assert_eq!(
@@ -529,7 +534,13 @@ fn cancel_inactive_background_lock_and_expiry_erase_payload_and_show_no_account(
     let mut out_len = 99usize;
     // SAFETY: Writable buffers live across the call.
     let read = unsafe {
-        vault_protected_reveal_read(t_exp, out.as_mut_ptr(), out.len(), &mut out_len, DEADLINE + 25)
+        vault_protected_reveal_read(
+            t_exp,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            DEADLINE + 25,
+        )
     };
     assert_eq!(read.status, VaultNativeStatus::InvalidHandle);
     assert_eq!(out_len, 0);
@@ -541,13 +552,8 @@ fn every_protected_reveal_export_catches_panics() {
     let _guard = crate::global_c_abi_test_guard();
     arm_export_panic_for_test();
     assert_eq!(
-        vault_protected_reveal_begin(
-            1,
-            VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
-            NOW,
-            FOREGROUND
-        )
-        .status,
+        vault_protected_reveal_begin(1, VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL, NOW, FOREGROUND)
+            .status,
         VaultNativeStatus::Internal
     );
     arm_export_panic_for_test();

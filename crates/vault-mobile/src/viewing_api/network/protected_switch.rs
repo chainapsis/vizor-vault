@@ -31,10 +31,9 @@ use crate::viewing_api::{
         VAULT_PROTECTED_OUTCOME_LOCKED, VAULT_PROTECTED_OUTCOME_NONE,
         VAULT_PROTECTED_OUTCOME_STORAGE, VAULT_PROTECTED_REASON_BACKGROUND,
         VAULT_PROTECTED_REASON_DETACHED, VAULT_PROTECTED_REASON_EXPIRED,
-        VAULT_PROTECTED_REASON_LOCK, VAULT_PROTECTED_REASON_USER,
-        VAULT_PROTECTED_RESULT_FAILED, VAULT_PROTECTED_RESULT_OK_COMMITTED,
-        VAULT_PROTECTED_RESULT_OK_PRE_COMMIT, VAULT_PROTECTED_RESULT_PANIC,
-        VAULT_PROTECTED_RESULT_UNCERTAIN,
+        VAULT_PROTECTED_REASON_LOCK, VAULT_PROTECTED_REASON_USER, VAULT_PROTECTED_RESULT_FAILED,
+        VAULT_PROTECTED_RESULT_OK_COMMITTED, VAULT_PROTECTED_RESULT_OK_PRE_COMMIT,
+        VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN,
     },
 };
 
@@ -151,17 +150,16 @@ struct SwitchEntry {
     retry_at_ms: u64,
 }
 
+struct SwitchBinding {
+    source_network: NetworkId,
+    source_epoch: u64,
+    source_generation: u64,
+    source_wallet_epoch: u64,
+    custody_generation: [u8; 32],
+}
+
 impl SwitchEntry {
-    fn new(
-        ticket: u64,
-        target: NetworkId,
-        source_network: NetworkId,
-        source_epoch: u64,
-        source_generation: u64,
-        source_wallet_epoch: u64,
-        custody_generation: [u8; 32],
-        now_ms: u64,
-    ) -> Self {
+    fn new(ticket: u64, target: NetworkId, binding: SwitchBinding, now_ms: u64) -> Self {
         let proof_required = target == NetworkId::Testnet;
         let (phase, action) = if proof_required {
             (SwitchPhase::Authorizing, VAULT_SWITCH_ACTION_AUTHORIZE)
@@ -171,11 +169,11 @@ impl SwitchEntry {
         Self {
             ticket,
             target,
-            source_network,
-            source_epoch,
-            source_generation,
-            source_wallet_epoch,
-            custody_generation,
+            source_network: binding.source_network,
+            source_epoch: binding.source_epoch,
+            source_generation: binding.source_generation,
+            source_wallet_epoch: binding.source_wallet_epoch,
+            custody_generation: binding.custody_generation,
             phase,
             action,
             revision: 1,
@@ -344,6 +342,7 @@ impl SwitchFlowState {
         self.entry.as_ref().and_then(|e| e.wake_ms(now_ms))
     }
 
+    #[cfg(any(test, target_os = "android"))]
     pub(in crate::viewing_api) fn undelivered(&mut self) {
         if let Some(entry) = self.entry.as_mut()
             && (entry.phase != SwitchPhase::Terminal || entry.action != VAULT_SWITCH_ACTION_NONE)
@@ -436,10 +435,7 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
             && entry.ticket == ticket
             && reason == VAULT_PROTECTED_REASON_EXPIRED
         {
-            let hidden_closing = owner
-                .protected
-                .snapshot(ticket)
-                .flags
+            let hidden_closing = owner.protected.snapshot(ticket).flags
                 & crate::viewing_api::protected::VAULT_PROTECTED_FLAG_HIDDEN_CLOSING
                 != 0;
             if hidden_closing {
@@ -648,11 +644,13 @@ pub extern "C" fn vault_protected_switch_begin(
         let entry = SwitchEntry::new(
             ticket,
             target,
-            source_network,
-            activation_epoch(),
-            owner.generation,
-            owner.wallet_epoch,
-            custody_generation,
+            SwitchBinding {
+                source_network,
+                source_epoch: activation_epoch(),
+                source_generation: owner.generation,
+                source_wallet_epoch: owner.wallet_epoch,
+                custody_generation,
+            },
             now_ms,
         );
         owner.network.switch_flow.entry = Some(entry);
@@ -691,6 +689,7 @@ pub extern "C" fn vault_protected_switch_snapshot(ticket: u64) -> VaultSwitchSna
         {
             Some(entry) => entry.snapshot(entry.last_now_ms),
             None => VaultSwitchSnapshot {
+                phase: VAULT_SWITCH_PHASE_NONE,
                 flags: if owner.protected.slot_busy() {
                     0
                 } else {

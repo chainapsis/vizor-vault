@@ -208,7 +208,12 @@ impl WorkOutcome {
 fn valid_intent(intent: u32) -> bool {
     matches!(
         intent,
-        VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL..=VAULT_PROTECTED_INTENT_ROUND_SIGN
+        VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL
+            | VAULT_PROTECTED_INTENT_RECEIVE_ADDRESS_REVEAL
+            | VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL
+            | VAULT_PROTECTED_INTENT_NETWORK_SWITCH
+            | VAULT_PROTECTED_INTENT_INSPECT
+            | VAULT_PROTECTED_INTENT_ROUND_SIGN
     )
 }
 
@@ -498,6 +503,7 @@ impl ProtectedSlot {
             .is_some_and(|e| e.intent == VAULT_PROTECTED_INTENT_NETWORK_SWITCH && e.slot_busy())
     }
 
+    #[cfg(test)]
     pub(super) fn active_ticket(&self) -> Option<u64> {
         self.entry
             .as_ref()
@@ -505,6 +511,7 @@ impl ProtectedSlot {
             .map(|e| e.ticket)
     }
 
+    #[cfg(test)]
     pub(super) fn completed_for(&self, ticket: u64) -> bool {
         self.entry.as_ref().is_some_and(|e| {
             e.ticket == ticket
@@ -523,9 +530,14 @@ impl ProtectedSlot {
     }
 
     pub(super) fn snapshot(&self, ticket: u64) -> VaultProtectedSnapshot {
-        match self.entry.as_ref().filter(|e| e.ticket == ticket && ticket != 0) {
+        match self
+            .entry
+            .as_ref()
+            .filter(|e| e.ticket == ticket && ticket != 0)
+        {
             Some(entry) => entry.snapshot(entry.last_now_ms),
             None => VaultProtectedSnapshot {
+                phase: VAULT_PROTECTED_PHASE_NONE,
                 flags: if self.slot_busy() {
                     0
                 } else {
@@ -536,6 +548,7 @@ impl ProtectedSlot {
         }
     }
 
+    #[cfg(any(test, target_os = "android"))]
     pub(super) fn undelivered(&mut self) {
         if let Some(entry) = self.entry.as_mut()
             && (entry.phase != Phase::Terminal || entry.action != VAULT_PROTECTED_ACTION_NONE)
@@ -723,7 +736,12 @@ impl ProtectedSlot {
         now_ms: u64,
     ) -> Result<(), u32> {
         let expired = Self::expire_if_due(owner, now_ms);
-        let Some(entry) = owner.protected.entry.as_mut().filter(|e| e.ticket == ticket) else {
+        let Some(entry) = owner
+            .protected
+            .entry
+            .as_mut()
+            .filter(|e| e.ticket == ticket)
+        else {
             return Err(VAULT_PROTECTED_OUTCOME_ABSENT);
         };
         entry.last_now_ms = now_ms;
@@ -748,7 +766,11 @@ impl ProtectedSlot {
     /// Completes a pre-commit phase (such as network-switch prepare) while
     /// keeping the slot live for its subsequent commit phase.
     pub(super) fn finish_prepare_locked(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) {
-        if let Some(entry) = owner.protected.entry.as_mut().filter(|e| e.ticket == ticket)
+        if let Some(entry) = owner
+            .protected
+            .entry
+            .as_mut()
+            .filter(|e| e.ticket == ticket)
             && entry.phase == Phase::Running
             && !entry.commit_sent
         {
@@ -770,7 +792,12 @@ impl ProtectedSlot {
         };
         let expired = Self::expire_if_due(owner, now_ms);
         let _ = expired;
-        let Some(entry) = owner.protected.entry.as_mut().filter(|e| e.ticket == ticket) else {
+        let Some(entry) = owner
+            .protected
+            .entry
+            .as_mut()
+            .filter(|e| e.ticket == ticket)
+        else {
             return (Err(VAULT_PROTECTED_OUTCOME_ABSENT), false);
         };
         if !entry.slot_busy() {
@@ -794,7 +821,12 @@ impl ProtectedSlot {
             return Err(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
         };
         let _ = Self::expire_if_due(owner, now_ms);
-        let Some(entry) = owner.protected.entry.as_mut().filter(|e| e.ticket == ticket) else {
+        let Some(entry) = owner
+            .protected
+            .entry
+            .as_mut()
+            .filter(|e| e.ticket == ticket)
+        else {
             return Err(VAULT_PROTECTED_OUTCOME_ABSENT);
         };
         entry.last_now_ms = now_ms;
@@ -825,7 +857,12 @@ impl ProtectedSlot {
         now_ms: u64,
     ) -> Result<(), u32> {
         let _ = Self::expire_if_due(owner, now_ms);
-        let Some(entry) = owner.protected.entry.as_mut().filter(|e| e.ticket == ticket) else {
+        let Some(entry) = owner
+            .protected
+            .entry
+            .as_mut()
+            .filter(|e| e.ticket == ticket)
+        else {
             return Err(VAULT_PROTECTED_OUTCOME_ABSENT);
         };
         entry.last_now_ms = now_ms;
@@ -854,7 +891,11 @@ fn result_for(owner: &ViewingOwner, ticket: u64, reply: u32, now_ms: u64) -> Vau
     with_wake(owner, now_ms, result)
 }
 
-fn with_wake(owner: &ViewingOwner, now_ms: u64, mut result: VaultLifecycleResult) -> VaultLifecycleResult {
+fn with_wake(
+    owner: &ViewingOwner,
+    now_ms: u64,
+    mut result: VaultLifecycleResult,
+) -> VaultLifecycleResult {
     if let Some(wake) = owner.protected.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
             wake
@@ -885,7 +926,11 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     if owner.protected.pending_effect() || expired {
         result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }
-    if owner.protected.entry.as_ref().is_some_and(|e| e.hidden_closing)
+    if owner
+        .protected
+        .entry
+        .as_ref()
+        .is_some_and(|e| e.hidden_closing)
         && owner.session_control.next_wake(now_ms).is_some()
     {
         super::lifecycle::wait(&mut owner, now_ms, result);
@@ -935,15 +980,15 @@ pub extern "C" fn vault_protected_begin(
             result.status = VaultNativeStatus::Internal;
             return result;
         };
-        let outcome = match ProtectedSlot::try_begin_locked(&mut owner, ticket, intent, now_ms, facts)
-        {
-            Ok(()) => VAULT_PROTECTED_OUTCOME_NONE,
-            Err(reply) => {
-                let result = with_wake(&owner, now_ms, refused_result(reply));
-                drop(owner);
-                return merge_result(now_ms, result);
-            }
-        };
+        let outcome =
+            match ProtectedSlot::try_begin_locked(&mut owner, ticket, intent, now_ms, facts) {
+                Ok(()) => VAULT_PROTECTED_OUTCOME_NONE,
+                Err(reply) => {
+                    let result = with_wake(&owner, now_ms, refused_result(reply));
+                    drop(owner);
+                    return merge_result(now_ms, result);
+                }
+            };
         let result = result_for(&owner, ticket, outcome, now_ms);
         drop(owner);
         merge_result(now_ms, result)
@@ -1009,15 +1054,11 @@ pub extern "C" fn vault_protected_begin_work(
             result.status = VaultNativeStatus::Internal;
             return result;
         };
-        let reply = match ProtectedSlot::begin_work_locked(
-            &mut owner,
-            ticket,
-            commit_sent != 0,
-            now_ms,
-        ) {
-            Ok(()) => VAULT_PROTECTED_OUTCOME_NONE,
-            Err(reply) => reply,
-        };
+        let reply =
+            match ProtectedSlot::begin_work_locked(&mut owner, ticket, commit_sent != 0, now_ms) {
+                Ok(()) => VAULT_PROTECTED_OUTCOME_NONE,
+                Err(reply) => reply,
+            };
         let result = result_for(&owner, ticket, reply, now_ms);
         drop(owner);
         merge_result(now_ms, result)
@@ -1059,7 +1100,11 @@ pub extern "C" fn vault_protected_work_done(
                 (Err(reply), should_lock) => (reply, should_lock),
             };
         let mut lifecycle = result_for(&owner, ticket, reply, now_ms);
-        if owner.protected.entry.as_ref().is_some_and(|e| e.hidden_closing)
+        if owner
+            .protected
+            .entry
+            .as_ref()
+            .is_some_and(|e| e.hidden_closing)
             || owner.session_control.next_wake(now_ms).is_some()
         {
             super::lifecycle::wait(&mut owner, now_ms, &mut lifecycle);
@@ -1107,7 +1152,11 @@ pub extern "C" fn vault_protected_cancel(
             Err(reply) => reply,
         };
         let mut lifecycle = result_for(&owner, ticket, reply, now_ms);
-        if owner.protected.entry.as_ref().is_some_and(|e| e.hidden_closing)
+        if owner
+            .protected
+            .entry
+            .as_ref()
+            .is_some_and(|e| e.hidden_closing)
             || owner.session_control.next_wake(now_ms).is_some()
         {
             super::lifecycle::wait(&mut owner, now_ms, &mut lifecycle);

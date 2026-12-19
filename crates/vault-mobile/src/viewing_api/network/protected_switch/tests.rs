@@ -30,7 +30,8 @@ fn wallet_call(command: u32, f: [&[u8]; 8]) -> WalletReply {
         input.extend_from_slice(field);
     }
     // SAFETY: Owned immutable buffer lives for the entire synchronous call.
-    let result = unsafe { crate::wallet_api::vault_wallet_call(command, input.as_ptr(), input.len()) };
+    let result =
+        unsafe { crate::wallet_api::vault_wallet_call(command, input.as_ptr(), input.len()) };
     assert_eq!(result.status, VaultNativeStatus::Ok);
     // SAFETY: Owned allocation returned by vault_wallet_call, freed below.
     let bytes = Zeroizing::new(unsafe {
@@ -115,10 +116,7 @@ fn setup_real_wallet() -> (Box<Zeroizing<[u8; 64]>>, [u8; 32]) {
 
     // Unlock through the real wallet commands (2 -> 3 -> 33 -> 4).
     let clk = clock_bytes(NOW);
-    let r2 = wallet_call(
-        2,
-        [&root_bytes[..], &[], &[], &[], &[], &clk, &[], &[1]],
-    );
+    let r2 = wallet_call(2, [&root_bytes[..], &[], &[], &[], &[], &clk, &[], &[1]]);
     assert_eq!(r2.code, crate::wallet_api::OK);
     crate::storage::with_wallet(|files| files.persist_counter(&r2.counter)).unwrap();
     let r3 = wallet_call(
@@ -162,7 +160,8 @@ fn authorize_testnet_via_wallet(
     let session = wallet_call(15, [&[]; 8]);
     assert_eq!(session.code, crate::wallet_api::OK);
     // SAFETY: Stack array stays immutable for the call.
-    let begun = unsafe { vault_network_authorization_begin(custody_gen.as_ptr(), custody_gen.len()) };
+    let begun =
+        unsafe { vault_network_authorization_begin(custody_gen.as_ptr(), custody_gen.len()) };
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     let clk = clock_bytes(now_ms);
     let r2 = wallet_call(
@@ -180,10 +179,7 @@ fn authorize_testnet_via_wallet(
     );
     assert_eq!(r2.code, crate::wallet_api::OK);
     crate::storage::with_wallet(|files| files.persist_counter(&r2.counter)).unwrap();
-    let r3 = wallet_call(
-        3,
-        [root_bytes, &[], &[], PIN, &[], &clk, &r2.token, &[]],
-    );
+    let r3 = wallet_call(3, [root_bytes, &[], &[], PIN, &[], &clk, &r2.token, &[]]);
     assert_eq!(r3.code, crate::wallet_api::PENDING);
     let r33 = wallet_call(33, [&[], &[], &[], &[], &[], &[], &r2.token, &[]]);
     assert_eq!(r33.code, crate::wallet_api::OK);
@@ -249,7 +245,16 @@ fn end_to_end_testnet_uncached_mainnet_return_and_cached_testnet_consume_proof()
     // Real protected read under the switch token (cmd 5).
     let r5 = wallet_call(
         5,
-        [&root_bytes[..], &[], &[], &[], &[], &[], &staged.token.bytes, &[]],
+        [
+            &root_bytes[..],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &staged.token.bytes,
+            &[],
+        ],
     );
     assert_eq!(r5.code, crate::wallet_api::OK);
     // SAFETY: Owned response slice lives across the synchronous call.
@@ -312,7 +317,13 @@ fn end_to_end_testnet_uncached_mainnet_return_and_cached_testnet_consume_proof()
     );
     // SAFETY: Fixed buffer lives across the synchronous call; null auth for Mainnet.
     let staged_main = unsafe {
-        vault_network_switch_begin(NetworkId::Mainnet as u32, custody_gen.as_ptr(), custody_gen.len(), ptr::null(), 0)
+        vault_network_switch_begin(
+            NetworkId::Mainnet as u32,
+            custody_gen.as_ptr(),
+            custody_gen.len(),
+            ptr::null(),
+            0,
+        )
     };
     assert_eq!(staged_main.status, VaultNativeStatus::Ok);
     assert_eq!(staged_main.requires_read, 0);

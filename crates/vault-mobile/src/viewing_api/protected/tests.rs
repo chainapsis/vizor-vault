@@ -303,10 +303,7 @@ impl OrderHarness {
                 final_snap.outcome, VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN,
                 "panic/uncertain masked as clean: phase={phase:?} seq={seq:?} snap={final_snap:?}"
             );
-            assert_ne!(
-                final_snap.flags & VAULT_PROTECTED_FLAG_CLEANUP_UNCERTAIN,
-                0
-            );
+            assert_ne!(final_snap.flags & VAULT_PROTECTED_FLAG_CLEANUP_UNCERTAIN, 0);
         } else if self.saw_failed {
             assert_eq!(
                 final_snap.outcome, VAULT_PROTECTED_OUTCOME_FAILED,
@@ -453,8 +450,7 @@ fn non_round_sign_expiry_closes_hidden_context_in_same_critical_section() {
         )
         .unwrap()
         .derive_network_material(crate::NetworkId::Mainnet);
-        let identity =
-            std::sync::Arc::new(material.into_process_viewing_identity().unwrap());
+        let identity = std::sync::Arc::new(material.into_process_viewing_identity().unwrap());
         let passphrase = vault_store::passphrase::NativePassphrase::from_utf8(
             zeroize::Zeroizing::new(b"secret".to_vec()),
         )
@@ -487,7 +483,12 @@ fn non_round_sign_expiry_closes_hidden_context_in_same_critical_section() {
     assert_eq!(snap.outcome, VAULT_PROTECTED_OUTCOME_EXPIRED);
     assert_ne!(snap.flags & VAULT_PROTECTED_FLAG_HIDDEN_CLOSING, 0);
     assert!(
-        owner().lock().unwrap().session_control.presentation_flags().1,
+        owner()
+            .lock()
+            .unwrap()
+            .session_control
+            .presentation_flags()
+            .1,
         "hidden close must be started inside the same critical section"
     );
     let _ = vault_work_end(ticket);
@@ -516,8 +517,7 @@ fn round_sign_expiry_keeps_hidden_context_open() {
         )
         .unwrap()
         .derive_network_material(crate::NetworkId::Mainnet);
-        let identity =
-            std::sync::Arc::new(material.into_process_viewing_identity().unwrap());
+        let identity = std::sync::Arc::new(material.into_process_viewing_identity().unwrap());
         let passphrase = vault_store::passphrase::NativePassphrase::from_utf8(
             zeroize::Zeroizing::new(b"secret".to_vec()),
         )
@@ -534,19 +534,19 @@ fn round_sign_expiry_keeps_hidden_context_open() {
     }
 
     let ticket = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
-    let begun = vault_protected_begin(
-        ticket,
-        VAULT_PROTECTED_INTENT_ROUND_SIGN,
-        NOW,
-        FOREGROUND,
-    );
+    let begun = vault_protected_begin(ticket, VAULT_PROTECTED_INTENT_ROUND_SIGN, NOW, FOREGROUND);
     assert_eq!(begun.reply, VAULT_PROTECTED_OUTCOME_NONE);
     let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
     let snap = vault_protected_snapshot(ticket);
     assert_eq!(snap.outcome, VAULT_PROTECTED_OUTCOME_EXPIRED);
     assert_eq!(snap.flags & VAULT_PROTECTED_FLAG_HIDDEN_CLOSING, 0);
     assert!(
-        !owner().lock().unwrap().session_control.presentation_flags().1,
+        !owner()
+            .lock()
+            .unwrap()
+            .session_control
+            .presentation_flags()
+            .1,
         "ROUND_SIGN expiry must NOT close hidden context"
     );
     assert!(owner().lock().unwrap().active_hidden.is_some());
@@ -559,20 +559,21 @@ fn non_round_sign_expiry_with_no_hidden_context_is_noop() {
     setup_active_lifecycle();
     let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
-        vault_protected_begin(
-            ticket,
-            VAULT_PROTECTED_INTENT_INSPECT,
-            NOW,
-            FOREGROUND
-        )
-        .reply,
+        vault_protected_begin(ticket, VAULT_PROTECTED_INTENT_INSPECT, NOW, FOREGROUND).reply,
         VAULT_PROTECTED_OUTCOME_NONE
     );
     let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
     let snap = vault_protected_snapshot(ticket);
     assert_eq!(snap.outcome, VAULT_PROTECTED_OUTCOME_EXPIRED);
     assert_eq!(snap.flags & VAULT_PROTECTED_FLAG_HIDDEN_CLOSING, 0);
-    assert!(!owner().lock().unwrap().session_control.presentation_flags().1);
+    assert!(
+        !owner()
+            .lock()
+            .unwrap()
+            .session_control
+            .presentation_flags()
+            .1
+    );
     let _ = vault_work_end(ticket);
 }
 
@@ -705,8 +706,13 @@ fn account_reveal_cancels_on_transient_inactive_and_lock() {
     let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW + 200, FOREGROUND, 0);
     let t2 = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
-        vault_protected_begin(t2, VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL, NOW + 200, FOREGROUND)
-            .reply,
+        vault_protected_begin(
+            t2,
+            VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+            NOW + 200,
+            FOREGROUND
+        )
+        .reply,
         VAULT_PROTECTED_OUTCOME_NONE
     );
     let _ = vault_lifecycle_event(LIFECYCLE_USER_LOCK, NOW + 250, FOREGROUND, 0);
