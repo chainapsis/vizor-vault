@@ -20,7 +20,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val privateWorkEffects: PrivateWorkEffects
     protected abstract val recoveryOwner: AndroidRecoveryOwner?
     protected abstract var walletFlow: AndroidWalletFlow?
-    protected abstract var biometricConfiguration: BiometricConfigurationOwner<NativeScope>?
     protected abstract val wordDisplay: WordDisplayOwner?
     protected abstract val extraWordInput: ExtraWordInputOwner?
     protected abstract val phraseStarting: Boolean
@@ -38,7 +37,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val launchDrawHold: LaunchDrawHold?
     protected abstract val appPrivacyCover: AppPrivacyCover
     protected abstract fun coverReviewDisplay(): Unit
-    protected abstract fun cancelBiometricConfigurationForLifecycle(): Unit
 
     private var sessionDeliveryFailed = false
 
@@ -102,7 +100,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                         scope.credential?.retire(revocation)
                         if (scope.kind == ScopeKind.WALLET) {
                             walletFlow?.close()
-                            if (biometricConfiguration?.scope === scope) cancelBiometricConfigurationForLifecycle()
+                            if (credentialOperations?.hasPrivateWork == true) credentialOperations?.retire("lock")
                         } else if (scope.kind == ScopeKind.PASSPHRASE) extraWordInput?.close()
                     }
                     else -> activity.scanSession.interruptScanOwners()

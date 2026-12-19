@@ -14,6 +14,7 @@ mod credential;
 mod network;
 mod qr;
 mod session;
+mod settings;
 mod viewing;
 
 #[unsafe(no_mangle)]

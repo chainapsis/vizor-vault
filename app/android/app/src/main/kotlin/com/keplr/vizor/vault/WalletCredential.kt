@@ -162,6 +162,21 @@ internal object AndroidVaultBiometrics {
         else -> Outcome.STORAGE
     }
 
+    /** Maps raw removal prompt error codes for Rust settings DISABLE (review S9). */
+    internal fun settingsRemovalOutcome(errorCode: Int): Int = when (errorCode) {
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> SettingsBiometric.LOCKOUT
+        else -> when (removalPromptFailure(errorCode)) {
+            Outcome.SUCCESS -> SettingsBiometric.SUCCESS
+            Outcome.UNAVAILABLE -> SettingsBiometric.UNAVAILABLE
+            Outcome.LOCKED_OUT -> SettingsBiometric.LOCKOUT
+            Outcome.INVALIDATED -> SettingsBiometric.INVALIDATED
+            Outcome.CANCELLED -> SettingsBiometric.CANCELLED
+            Outcome.NOT_CONFIGURED -> SettingsBiometric.NOT_CONFIGURED
+            Outcome.STORAGE -> SettingsBiometric.STORAGE
+        }
+    }
+
     private const val PREFIX = "com.keplr.vizor.vault.biometric.v1."
     private const val RECORD_VERSION: Byte = 3
     private const val ALIAS_ID_BYTES = 16

@@ -199,7 +199,6 @@ open class MainActivity : FlutterActivity() {
         override var walletFlowKind: Int? by activity::walletFlowKind
         override var nativeWalletFlow: NativeWalletAction? by activity::nativeWalletFlow
         override var nativeWalletFlowId: String? by activity::nativeWalletFlowId
-        override var biometricConfiguration: BiometricConfigurationOwner<NativeScope>? by activity::biometricConfiguration
         override var vaultInspectEpoch: Long by activity::vaultInspectEpoch
         override val wordDisplay: WordDisplayOwner? get() = activity.wordDisplay
         override val extraWordInput: ExtraWordInputOwner? get() = activity.extraWordInput
@@ -210,7 +209,6 @@ open class MainActivity : FlutterActivity() {
         override var accountObservation: AccountRevealObservationOwner? by activity::accountObservation
         override var accountDisplayId: String? by activity::accountDisplayId
         override val accountHandler: android.os.Handler get() = activity.accountHandler
-        override val biometricFlow: BiometricConfigurationFlow<NativeScope> get() = activity.biometricFlow
         override val custodyFault: Boolean get() = activity.custodyFault
         override val isForeground: Boolean get() = activity.isForeground
         override var retiredPasscodeChangeId: String? by activity::retiredPasscodeChangeId
@@ -225,8 +223,6 @@ open class MainActivity : FlutterActivity() {
         override val walletSettings: WalletSettingsChannel get() = activity.walletSettings
         override fun coverReviewDisplay() =
             activity.coverReviewDisplay()
-        override fun cancelBiometricConfigurationForLifecycle() =
-            activity.cancelBiometricConfigurationForLifecycle()
         override fun randomPrivateId() =
             activity.randomPrivateId()
     }
@@ -256,7 +252,7 @@ open class MainActivity : FlutterActivity() {
     internal fun stopProtectedWork() {
         isForeground = false
         vaultInspectEpoch += 1
-        cancelBiometricConfigurationForLifecycle()
+        credentialOperations?.retire("background")
         nativeVault.stop()
     }
 
@@ -375,7 +371,6 @@ open class MainActivity : FlutterActivity() {
     private var walletFlowKind:Int?=null
     private var nativeWalletFlow: NativeWalletAction? = null
     private var nativeWalletFlowId: String? = null
-    private var biometricConfiguration: BiometricConfigurationOwner<NativeScope>? = null
     private var vaultInspectEpoch=0L
     private var wordDisplay: WordDisplayOwner? = null
     private var phraseAuthorizationReady: (() -> Unit)? = null
@@ -431,15 +426,9 @@ open class MainActivity : FlutterActivity() {
     private var accountChannel: MethodChannel? = null
     private val securityLogObserver by lazy { AndroidWalletSecurityLogObserver(this) }
     private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val biometricFlow = BiometricConfigurationFlow<NativeScope>(
-        this, accountHandler, active = { biometricConfiguration }, currentScope = { nativeScope },
-        scopeIsCurrent = { nativeScope === it && it.owner.isCurrent },
-        settleBiometricConfiguration = ::settleBiometricConfiguration,
-        latchBiometricCleanupFault = ::latchBiometricCleanupFault,
-    )
     private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     /** Native work that Rust's registry cannot describe on its own. */
-    internal val nativeOperationActive get() = walletFlow != null || nativeWalletFlow != null || biometricConfiguration != null || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null
+    internal val nativeOperationActive get() = walletFlow != null || nativeWalletFlow != null || credentialOperations?.hasPrivateWork == true || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null
     internal val previewPending get() = scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
     internal fun admissionFacts(): Int {
         val gate = AndroidVaultStorageGate.process
@@ -970,8 +959,7 @@ open class MainActivity : FlutterActivity() {
         }
         lifecycleDriver.detach(walletSession)
         if (!isChangingConfigurations) pendingSetupInterruption = null
-        nativeScope?.takeUnless { it.kind == ScopeKind.RECOVERY && setupFlow != null ||
-            it === biometricConfiguration?.scope }?.let { scope ->
+        nativeScope?.takeUnless { it.kind == ScopeKind.RECOVERY && setupFlow != null }?.let { scope ->
             // A relayed Rust credential flow keeps its exact owner until its process-worker
             // terminal closes or abandons that owner with the native cleanup result.
             if (!scope.relayedCleanup) {
@@ -1041,149 +1029,6 @@ open class MainActivity : FlutterActivity() {
         biometricAvailable = { AndroidVaultBiometrics.isAvailable(this) },
         configure = ::configureVaultBiometrics,
     )
-
-    internal open fun currentBiometricSelection(): ByteArray = WalletPresentation.read().copySessionBytes()
-
-    internal open fun vaultBiometricsConfigured(walletId: ByteArray): Boolean =
-        AndroidVaultBiometrics.configuredForSettings(this, walletId)
-
-    internal open fun authenticateVaultBiometricsForRemoval(
-        binding: WalletCredentialBinding,
-        completed: (AndroidVaultBiometrics.Outcome) -> Unit,
-    ): AutoCloseable? {
-        val signal = AndroidVaultBiometrics.authenticateForRemoval(this, binding, completed)
-        return signal?.let { AutoCloseable { it.cancel() } }
-    }
-
-    internal open fun enrollVaultBiometrics(
-        binding: WalletCredentialBinding,
-        current: () -> Boolean,
-        completed: (AndroidVaultBiometrics.Outcome) -> Unit,
-    ): AutoCloseable? = AndroidVaultBiometrics.enroll(this, binding, current, completed)
-
-    internal open fun disableVaultBiometrics(walletId: ByteArray) =
-        AndroidVaultBiometrics.disable(this, walletId)
-
-    private fun cancelBiometricConfigurationForLifecycle() = biometricFlow.cancelForLifecycle()
-
-    private fun settleBiometricConfiguration(owner: BiometricConfigurationOwner<NativeScope>, status: String) {
-        val readyStatus = owner.attemptState.settle(status) ?: return
-        if (!owner.settled.compareAndSet(false, true)) return
-        owner.promptGeneration++
-        val effectiveStatus = walletBiometricSettlementStatus(
-            readyStatus,
-            owner.authorizationDeadline,
-            SystemClock.elapsedRealtime(),
-        )
-        owner.authorizationExpiry?.let(accountHandler::removeCallbacks)
-        owner.authorizationExpiry = null
-        val authorizationDeadline = owner.authorizationDeadline
-        owner.authorizationDeadline = null
-        if (effectiveStatus != "configured") owner.publicationLifetime.background()
-        val credential = owner.credentialOverlay.also { owner.credentialOverlay = null }
-        val prompt = owner.prompt.also { owner.prompt = null }
-        if (runCatching { prompt?.close() }.isFailure) latchBiometricCleanupFault()
-        credential?.interrupt(VaultFailure(VaultFailureCode.CANCELLED))
-        if (effectiveStatus != "configured" && !owner.wasConfigured && owner.signingPolicy == null)
-            disableBiometricConfiguration(owner)
-        val token = owner.authorization
-        owner.authorization = ByteArray(0)
-        try { probeExecutor.execute {
-            val released = token.isEmpty() || runCatching { WalletNative.release(token) }.getOrDefault(false)
-            token.fill(0)
-            val policyCommit = if (released && owner.signingPolicy != null && effectiveStatus == "configured") runCatching {
-                fun current(): Boolean = biometricConfiguration === owner && !owner.revoked &&
-                    owner.scope?.let { nativeScope === it && it.owner.isCurrent } == true &&
-                    walletAuthorizationIsFresh(authorizationDeadline, SystemClock.elapsedRealtime())
-                if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
-                readSelectedCredentialBinding().use { selected ->
-                    if (selected.method != owner.binding.method || !selected.walletId.contentEquals(owner.binding.walletId))
-                        throw VaultFailure(VaultFailureCode.CANCELLED)
-                }
-                val ticket = owner.publicationTicket ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-                owner.publicationLifetime.commit(ticket) {
-                    AndroidVaultBiometrics.configureSigningPolicy(this, owner.binding.walletId,
-                        owner.signingPolicy, current = ::current)
-                    owner.policyCommitted = true
-                }
-            } else Result.success(Unit)
-            if ((policyCommit.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE)
-                latchBiometricCleanupFault()
-            val biometricCommit = if (released && owner.signingPolicy == null && effectiveStatus == "configured")
-                runCatching {
-                    val ticket = owner.publicationTicket ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-                    owner.publicationLifetime.commit(ticket) {
-                        if (!biometricFlow.selectionIsCurrent(owner, authorizationDeadline))
-                            throw VaultFailure(VaultFailureCode.CANCELLED)
-                        if (owner.wasConfigured) disableVaultBiometrics(owner.binding.walletId)
-                        if (vaultBiometricsConfigured(owner.binding.walletId) != !owner.wasConfigured)
-                            throw VaultFailure(VaultFailureCode.STORAGE)
-                        // A new enrollment can still be retired. Verified removal is irreversible.
-                        if (!owner.wasConfigured && !biometricFlow.selectionIsCurrent(owner, authorizationDeadline))
-                            throw VaultFailure(VaultFailureCode.CANCELLED)
-                        owner.biometricCommitted = true
-                    }
-                } else Result.success(Unit)
-            if ((biometricCommit.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE)
-                latchBiometricCleanupFault()
-            accountHandler.post {
-                try {
-                    if (biometricConfiguration === owner) biometricConfiguration = null
-                    if (released) {
-                        val configured = if (owner.signingPolicy != null) owner.policyCommitted
-                            else effectiveStatus == "configured" && owner.biometricCommitted && biometricCommit.isSuccess
-                        if (owner.signingPolicy == null && !owner.wasConfigured && !configured)
-                            disableBiometricConfiguration(owner)
-                        finishBiometricConfigurationScope(owner) {
-                            if (AndroidVaultStorageGate.process.hasCleanupFault) owner.result.error("vault_storage",
-                                "Biometric configuration cleanup was not confirmed.", null)
-                            else owner.result.success(mapOf(
-                                "version" to 1, "status" to if (configured) "configured" else "cancelled"
-                            ))
-                        }
-                    } else {
-                        latchBiometricCleanupFault()
-                        if (!owner.wasConfigured && owner.signingPolicy == null)
-                            disableBiometricConfiguration(owner)
-                        finishBiometricConfigurationScope(owner) {
-                            owner.result.error("vault_storage", "Biometric configuration cleanup was not confirmed.", null)
-                        }
-                    }
-                } finally {
-                    owner.publicationLifetime.background()
-                    owner.selectedSession?.fill(0)
-                    owner.binding.close()
-                }
-            }
-        } } catch (_: Exception) {
-            token.fill(0)
-            latchBiometricCleanupFault()
-            if (biometricConfiguration === owner) biometricConfiguration = null
-            try { finishBiometricConfigurationScope(owner) {
-                owner.result.error("vault_storage", "Biometric configuration cleanup was not confirmed.", null)
-            } }
-            finally { owner.selectedSession?.fill(0); owner.binding.close() }
-        }
-    }
-
-    private fun finishBiometricConfigurationScope(owner: BiometricConfigurationOwner<NativeScope>, delivery: () -> Unit) {
-        val scope = owner.scope.also { owner.scope = null }
-        val finish = delivery
-        if (scope == null) finish()
-        else finishScope(scope, !AndroidVaultStorageGate.process.hasCleanupFault, finish)
-    }
-
-    private fun disableBiometricConfiguration(owner: BiometricConfigurationOwner<NativeScope>) {
-        try {
-            disableVaultBiometrics(owner.binding.walletId)
-        } catch (_: Exception) {
-            latchBiometricCleanupFault()
-        }
-    }
-
-    private fun latchBiometricCleanupFault() {
-        AndroidVaultStorageGate.process.block()
-    }
 
     internal fun securityLogFacts(): Int =
         (if (isForeground) AdmissionFact.FOREGROUND else 0) or

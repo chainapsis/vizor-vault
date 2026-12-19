@@ -15,7 +15,9 @@ internal class CredentialOperationAdmission(
         private set
     var nativeOwner: NativeCredentialOperation? = null
         private set
-    val hasAdmittedOwner: Boolean get() = owner != null || nativeOwner != null
+    var slotOwner: CredentialRegistrySlot? = null
+        private set
+    val hasAdmittedOwner: Boolean get() = owner != null || nativeOwner != null || slotOwner != null
     private var finished = false
     // Observe native purpose results before step encoding; challenges and resumed replies bypass this observer.
     private val completion = observeCompletion(object : MethodChannel.Result {
@@ -34,8 +36,24 @@ internal class CredentialOperationAdmission(
 
     /** Rust-owned credential operation; no Kotlin state-machine decisions. */
     fun admitNative(current: () -> Boolean, cancelParent: () -> Unit): NativeCredentialOperation {
-        check(owner == null && nativeOwner == null && !finished)
+        check(owner == null && nativeOwner == null && slotOwner == null && !finished)
         return registry.admitNative(operation, ::step, current, cancelParent).also { nativeOwner = it }
+    }
+
+    /** Admits a general Rust-owned operation sharing the single exclusive slot. */
+    fun <T : CredentialRegistrySlot> admitSlot(
+        create: (
+            workEffects: PrivateWorkEffects,
+            effects: NativeCredentialEffects,
+            current: () -> Boolean,
+            settled: (T) -> Unit,
+            reply: (CredentialOperationStep) -> Unit,
+        ) -> T,
+    ): T {
+        check(owner == null && nativeOwner == null && slotOwner == null && !finished)
+        return registry.admitSlot<T> { workEffects, effects, current, settled ->
+            create(workEffects, effects, current, settled, ::step)
+        }.also { slotOwner = it }
     }
 
     private fun step(value: CredentialOperationStep) {
@@ -67,17 +85,21 @@ internal class CredentialOperationAdmission(
         }
         val admitted = owner
         val admittedNative = nativeOwner
+        val admittedSlot = slotOwner
         finished = true
         try {
             val selection = if (outcome == "completed") selectionSession(value) else null
             if (admittedNative != null) admittedNative.completed(outcome, selection, value = value)
             else if (admitted != null) admitted.completed(outcome, selection, value = value)
-            else registry.completed(operation, ::step, outcome, selection, value)
+            else if (admittedSlot != null) {
+                step(CredentialOperationStep.Done(operation, outcome, selection, false, value))
+            } else registry.completed(operation, ::step, outcome, selection, value)
         } catch (_: Exception) {
             CredentialOperationProtocol.erase(value)
             runCatching { nativeFailure("vault_storage") }
             if (admittedNative != null) admittedNative.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
             else if (admitted != null) admitted.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+            else if (admittedSlot != null) step(CredentialOperationStep.Failed(operation, CredentialOperationFailure.CLEANUP_UNCERTAIN))
             else reply.error("vault_storage", null, null)
         }
     }
@@ -88,10 +110,12 @@ internal class CredentialOperationAdmission(
         runCatching { nativeFailure(code) }
         val admitted = owner
         val admittedNative = nativeOwner
-        if (admitted == null && admittedNative == null) reply.error(code, message, details)
+        val admittedSlot = slotOwner
+        if (admitted == null && admittedNative == null && admittedSlot == null) reply.error(code, message, details)
         else if (code == "vault_cancelled") {
             if (admittedNative != null) admittedNative.completed("cancelled")
-            else admitted!!.completed("cancelled")
+            else if (admitted != null) admitted.completed("cancelled")
+            else step(CredentialOperationStep.Done(operation, "cancelled"))
         } else {
             val failure = when (code) {
                 "invalid_argument", "vault_invalid_input" -> CredentialOperationFailure.INVALID_REQUEST
@@ -105,7 +129,8 @@ internal class CredentialOperationAdmission(
                 else -> CredentialOperationFailure.UNAVAILABLE
             }
             if (admittedNative != null) admittedNative.settledFailure(failure)
-            else admitted!!.settledFailure(failure)
+            else if (admitted != null) admitted.settledFailure(failure)
+            else step(CredentialOperationStep.Failed(operation, failure))
         }
     }
 

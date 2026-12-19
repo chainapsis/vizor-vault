@@ -29,6 +29,34 @@ internal object NativeBridge {
     external fun credentialTakeGrant(ticket: Long, nowMs: Long): ByteArray?
     external fun credentialSnapshot(ticket: Long): ByteArray?
     external fun credentialPrompt(ticket: Long): ByteArray?
+    external fun settingsToken(ticket: Long): ByteArray?
+    external fun settingsBegin(ticket: Long, operation: Int, target: Int, session: ByteArray,
+        nowMs: Long, facts: Int, clock: ByteArray): ByteArray?
+    external fun settingsSubmit(ticket: Long, token: ByteArray, nowMs: Long): ByteArray?
+    external fun settingsProbe(ticket: Long, credential: ByteBuffer, credentialLength: Int,
+        nowMs: Long): ByteArray?
+    external fun settingsWork(ticket: Long): ByteArray?
+    external fun settingsWorkDone(ticket: Long, work: Int, status: Int, revision: Int,
+        bytes: ByteArray, nowMs: Long): ByteArray?
+    external fun settingsBiometricDone(ticket: Long, revision: Int, outcome: Int,
+        nowMs: Long): ByteArray?
+    external fun settingsStep(ticket: Long, nowMs: Long): ByteArray?
+    external fun settingsCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun settingsAckAction(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun settingsSnapshot(ticket: Long): ByteArray?
+    external fun settingsPrompt(ticket: Long): ByteArray?
+    external fun presentationWriteBegin(ticket: Long, session: ByteArray, name: ByteArray,
+        avatar: Int, nowMs: Long, facts: Int, clock: ByteArray): ByteArray?
+    external fun presentationWriteSnapshot(ticket: Long): ByteArray?
+    external fun presentationWriteWork(ticket: Long): ByteArray?
+    external fun presentationWriteWorkDone(ticket: Long, work: Int, status: Int, revision: Int,
+        bytes: ByteArray, nowMs: Long): ByteArray?
+    external fun presentationWriteStep(ticket: Long, nowMs: Long): ByteArray?
+    external fun presentationWriteCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun presentationWriteAckAction(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun appearanceBegin(nowMs: Long): ByteArray?
+    external fun appearanceFinish(ticket: Long, workStatus: Int, theme: Int, nowMs: Long): ByteArray?
+    external fun retirementResult(outcome: Int, targetCurrent: Int): ByteArray?
     external fun urMessageType(fragment: ByteArray): Int
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String

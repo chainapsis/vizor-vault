@@ -3,7 +3,10 @@ package com.keplr.vizor.vault
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -13,6 +16,24 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class MainActivityRetirementAdmissionTest {
+    private val defaultRetirementBackend = retirementResultBackend
+
+    @Before fun installRetirementFake() {
+        retirementResultBackend = { credentialOutcome, targetCurrent ->
+            val mapped = when (credentialOutcome) {
+                CredentialOutcome.COMPLETED_CHANGED, CredentialOutcome.COMPLETED_CHANGED_RETIRED -> RetirementOutcome.REMOVED
+                CredentialOutcome.CANCELLED -> if (targetCurrent) RetirementOutcome.CANCELLED else RetirementOutcome.ABSENT
+                CredentialOutcome.ABSENT -> RetirementOutcome.ABSENT
+                CredentialOutcome.CLEANUP_UNCERTAIN -> RetirementOutcome.CLEANUP_UNCERTAIN
+                else -> RetirementOutcome.STORAGE
+            }
+            ByteBuffer.allocate(12).putInt(VaultStatusCode.OK).putInt(mapped).putInt(0).array()
+        }
+    }
+
+    @After fun restoreRetirementBackend() {
+        retirementResultBackend = defaultRetirementBackend
+    }
     private class Reply : MethodChannel.Result {
         override fun success(result: Any?) = fail("No credential operation should start")
         override fun error(code: String, message: String?, details: Any?) =
