@@ -4,8 +4,13 @@ import android.os.Looper
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
+import android.view.WindowManager
+import io.flutter.embedding.engine.FlutterEngine
 import java.io.File
+import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
+import java.util.concurrent.ExecutorService
+import javax.crypto.Cipher
 import java.nio.ByteOrder
 import org.junit.After
 import org.junit.Assert.*
@@ -24,13 +29,14 @@ import org.robolectric.util.ReflectionHelpers
 internal class StrictFakeSecurityLogOwner {
     private data class Capture(val source: Int, val session: Long, val hidden: Boolean, val wallet: Byte)
     internal data class Row(val kind: Int, val day: Int, val count: Int)
-    private data class Job(val hidden: Boolean, val kind: Int, val day: Int, val count: Int)
+    private data class Job(val hidden: Boolean, val kind: Int, val day: Int, val count: Int, val wallet: Int)
 
     private var nextTicket = 0L
     private val captures = mutableMapOf<Long, Capture>()
     private val queue = ArrayDeque<Job>()
     val baseRows = mutableListOf<Row>()
     val hiddenRows = mutableListOf<Row>()
+    val retiredWallets = mutableSetOf<Int>()
     var flushCalls = 0
     var waitingFailures = 0
 
@@ -90,7 +96,7 @@ internal class StrictFakeSecurityLogOwner {
                     return packet(VaultStatusCode.OK)
                 }
                 val kind = kindForSource(capture.source) ?: return packet(VaultStatusCode.OK)
-                if (queue.size < 64) queue.addLast(Job(hidden, kind, localDay, 1))
+                if (queue.size < 64) queue.addLast(Job(hidden, kind, localDay, 1, WorkNativeBridge.wallet.toInt()))
                 packet(VaultStatusCode.OK, flags = if (queue.isNotEmpty()) SecurityFlag.LOG_FLUSH else 0)
             }
             SecurityEvent.CANCEL -> {
@@ -101,13 +107,13 @@ internal class StrictFakeSecurityLogOwner {
                 if (!allowsRecord(arg.toInt()) || !validDay(localDay)) return packet(VaultStatusCode.INVALID_INPUT)
                 if (!admitted(facts) || context != 1) return packet(VaultStatusCode.OK)
                 val kind = kindForSource(arg.toInt()) ?: return packet(VaultStatusCode.OK)
-                if (queue.size < 64) queue.addLast(Job(false, kind, localDay, 1))
+                if (queue.size < 64) queue.addLast(Job(false, kind, localDay, 1, WorkNativeBridge.wallet.toInt()))
                 packet(VaultStatusCode.OK, flags = if (queue.isNotEmpty()) SecurityFlag.LOG_FLUSH else 0)
             }
             SecurityEvent.FLUSH_PENDING -> {
                 if (arg != 0L || !validDay(localDay)) return packet(VaultStatusCode.INVALID_INPUT)
                 if (admitted(facts) && context == 1 && waitingFailures > 0 && queue.size < 64) {
-                    queue.addLast(Job(false, SecurityEventKind.FAILED_UNLOCK.tag, localDay, waitingFailures))
+                    queue.addLast(Job(false, SecurityEventKind.FAILED_UNLOCK.tag, localDay, waitingFailures, WorkNativeBridge.wallet.toInt()))
                     waitingFailures = 0
                 }
                 packet(VaultStatusCode.OK, flags = if (queue.isNotEmpty()) SecurityFlag.LOG_FLUSH else 0)
@@ -125,19 +131,24 @@ internal class StrictFakeSecurityLogOwner {
         if (!admitted(facts) || context !in 1..2 || expected != session) return packet(VaultStatusCode.UNAVAILABLE)
         val hidden = context == 2
         if (!hidden && waitingFailures > 0 && queue.size < 64) {
-            queue.addLast(Job(false, SecurityEventKind.FAILED_UNLOCK.tag, localDay, waitingFailures))
+            queue.addLast(Job(false, SecurityEventKind.FAILED_UNLOCK.tag, localDay, waitingFailures, WorkNativeBridge.wallet.toInt()))
             waitingFailures = 0
         }
-        if (queue.size < 64) queue.addLast(Job(hidden, kindForSource(source)!!, localDay, 1))
+        if (queue.size < 64) queue.addLast(Job(hidden, kindForSource(source)!!, localDay, 1, WorkNativeBridge.wallet.toInt()))
         return packet(VaultStatusCode.OK, flags = if (queue.isNotEmpty()) SecurityFlag.LOG_FLUSH else 0)
     }
 
-    fun flush(): Int {
+    fun flush(context: Int = 1): Int {
         flushCalls++
+        if (context !in 1..2) { queue.clear(); return VaultStatusCode.OK }
         while (queue.isNotEmpty()) {
             val job = queue.removeFirst()
+            if (!job.hidden && job.wallet in retiredWallets) continue
+            if (job.hidden != (context == 2)) continue
             val target = if (job.hidden) hiddenRows else baseRows
-            target.add(0, Row(job.kind, job.day, job.count))
+            if (target.isNotEmpty() && target[0].kind == job.kind && target[0].day == job.day) {
+                target[0] = Row(target[0].kind, target[0].day, (target[0].count + job.count).coerceAtMost(255))
+            } else target.add(0, Row(job.kind, job.day, job.count))
         }
         return VaultStatusCode.OK
     }
@@ -149,7 +160,7 @@ internal class StrictFakeSecurityLogOwner {
         if (expected == 0L) return empty(VaultStatusCode.INVALID_INPUT)
         if (!admitted(facts)) return empty(VaultStatusCode.UNAVAILABLE)
         if (context !in 1..2 || expected != session) return empty(VaultStatusCode.VIEWING_STALE)
-        flush()
+        flush(context)
         if (context == 1 && waitingFailures > 0) {
             baseRows.add(0, Row(SecurityEventKind.FAILED_UNLOCK.tag, localDay, waitingFailures))
             waitingFailures = 0
@@ -185,7 +196,7 @@ class CredentialWorkSecurityLogTest {
             today = { 20_000 },
             schedule = { work -> logWorker.submit(work).get() },
             installStorage = { VaultStatusCode.OK },
-            flushNative = { state.flush() },
+            flushNative = { state.flush(WorkNativeBridge.context) },
             readNative = { session, day, facts ->
                 state.read(session, day, facts, WorkNativeBridge.context, WorkNativeBridge.session.toLong())
             },
@@ -202,7 +213,7 @@ class CredentialWorkSecurityLogTest {
     }
 
     private fun baseKinds(): List<Int> {
-        state.flush()
+        state.flush(WorkNativeBridge.context)
         return state.baseRows.map { it.kind }
     }
 
@@ -328,6 +339,180 @@ class CredentialWorkSecurityLogTest {
         assertTrue(WalletSecurityLog.decode(byteArrayOf(1, 0)).isEmpty())
     }
 
+    @Test fun phraseAuthorizationWithoutWordPublicationRecordsNoViewThroughChannel() {
+        val controller = testMainActivityController()
+        val activity = controller.get()
+        TestActivityPrivateWork(activity)
+        activity.setContentView(android.widget.FrameLayout(activity))
+        controller.visible()
+        ReflectionHelpers.setField(activity, "isForeground", true)
+        shadowOf(activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
+        shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
+        val engine = uninitialized(FlutterEngine::class.java)
+        ReflectionHelpers.setField(activity, "credentialFlutterEngine", engine)
+        activity.lifecycleDriver.start(activity.lifecycleHost)
+        val privacy = (MainActivity::class.java.getDeclaredField("appPrivacyCover\$delegate")
+            .apply { isAccessible = true }.get(activity) as Lazy<*>).value as AppPrivacyCover
+        var tuple: AppPrivacyTuple? = null
+        privacy.bind(engine) { tuple = it }
+        privacy.attach(engine) {}
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val scheduler = ManualVaultScheduler().apply { clock = android.os.SystemClock.elapsedRealtime() }
+        val sessions = Proxy.newProxyInstance(
+            VaultNativeSessions::class.java.classLoader,
+            arrayOf(VaultNativeSessions::class.java),
+        ) { _, method, arguments ->
+            when (method.name) {
+                in sessionMethods -> testSessionReply(arguments)
+                "beginPhrase" -> ByteArray(32) { 1 }
+                "cancelHandle" -> 0
+                "reset" -> true
+                else -> error("Unexpected native session method ${method.name}")
+            }
+        } as VaultNativeSessions
+        val wordRead = object : VaultWordRead {
+            override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            override fun finish(
+                authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                ticket: AndroidVaultLifetime.Ticket,
+            ): ByteArray = error("No generic word read")
+            override fun finishWithPasscode(
+                passcode: ByteArray, lifetime: AndroidVaultLifetime,
+                ticket: AndroidVaultLifetime.Ticket,
+            ): ByteArray = error("Word authorization and consumption are separate")
+            override fun prepareWithCredential(
+                credential: ByteArray, lifetime: AndroidVaultLifetime,
+                ticket: AndroidVaultLifetime.Ticket,
+            ): VaultCredentialAttempt {
+                lifetime.requireActive(ticket)
+                return object : VaultCredentialAttempt {
+                    override val binding: WalletCredentialBinding? = null
+                    override fun commit(
+                        lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
+                    ): ByteArray {
+                        lifetime.requireActive(ticket)
+                        return ByteArray(0)
+                    }
+                    override fun close() = Unit
+                }
+            }
+            override fun consumeWords(
+                lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
+            ): ByteArray = error("Words were not read after authorization")
+            override fun close() = Unit
+        }
+        val store = Proxy.newProxyInstance(
+            VaultProtectedStore::class.java.classLoader,
+            arrayOf(VaultProtectedStore::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "preparePhraseReveal" -> wordRead
+                else -> error("Unexpected store method ${method.name}")
+            }
+        } as VaultProtectedStore
+        fun scopeOwner(): AndroidVaultStorageGate.Owner {
+            val scope = checkNotNull(MainActivity::class.java.getDeclaredField("nativeScope")
+                .apply { isAccessible = true }.get(activity))
+            return scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }
+                .get(scope) as AndroidVaultStorageGate.Owner
+        }
+        val passcodePresenter = TestWalletPasscodePresenter()
+        val coordinator = AndroidVaultCoordinator(
+            store = { exact -> check(exact === scopeOwner()); store },
+            admission = AndroidRustAdmission(),
+            scheduler = scheduler,
+            sessions = sessions,
+            owner = { scopeOwner() },
+            onCustodyAdmission = {},
+            nativeAccess = SyntheticVaultNative(),
+            walletAuthorizationCancel = { true },
+            passcodePresenter = passcodePresenter,
+            biometricPresenter = TestWalletBiometricPresenter(),
+            credentialOwner = { owner -> activity.credentialForNativeOwner(owner) },
+        )
+        coordinator.resume()
+        ReflectionHelpers.setField(activity, "nativeVault\$delegate", lazyOf(coordinator))
+        try {
+            val registry = CredentialOperationRegistry(
+                PrivateWorkEffects { TestPrivateWork() }, { true }, {}, { _, _ -> },
+                { it(CredentialOperationReply.Attached) },
+                { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) },
+            )
+            var channelReply: Any? = null
+            val reply = object : MethodChannel.Result {
+                override fun success(result: Any?) { channelReply = result }
+                override fun error(code: String, message: String?, details: Any?) { channelReply = code }
+                override fun notImplemented() { channelReply = "not_implemented" }
+            }
+            val admission = CredentialOperationAdmission("6".repeat(64), registry, reply)
+            val id = "d".repeat(64)
+            assertTrue(activity.setupSession.handle(
+                MethodCall("launchPhraseView", mapOf("version" to 1, "id" to id)), admission,
+            ))
+            scheduler.drain()
+            assertTrue("Phrase authorization must wait for the passcode credential", passcodePresenter.pending)
+            passcodePresenter.submit()
+            scheduler.drain()
+            val ready = MainActivity::class.java.getDeclaredMethod(
+                "readyAppPrivacy", Any::class.java, AppPrivacyTuple::class.java,
+            ).apply { isAccessible = true }
+            assertEquals(
+                AppPrivacyReadyStatus.RELEASED,
+                (ready.invoke(activity, engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status,
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            scheduler.drain()
+            val done = checkNotNull(channelReply) as Map<*, *>
+            assertEquals("done", done["next"])
+            val value = ((done["result"] as Map<*, *>)["value"]) as Map<*, *>
+            assertEquals("readAuthorized", value["status"])
+
+            var cancelled: Any? = null
+            assertTrue(activity.setupSession.handle(
+                MethodCall("cancelPhraseView", mapOf("version" to 1, "id" to id)),
+                object : MethodChannel.Result {
+                    override fun success(result: Any?) { cancelled = result }
+                    override fun error(code: String, message: String?, details: Any?) = fail(code)
+                    override fun notImplemented() = fail("Expected handled")
+                },
+            ))
+            scheduler.drain()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("closed", (cancelled as? Map<*, *>)?.get("status"))
+            state.flush(1)
+            assertTrue("Authorization without word publication records no view",
+                state.baseRows.none { it.kind == SecurityEventKind.PHRASE_VIEWED.tag })
+            assertFalse(coordinator.isBusy)
+            assertFalse(coordinator.hasCleanupFault)
+        } finally {
+            coordinator.cancel(); scheduler.drain()
+            ReflectionHelpers.getField<ExecutorService>(activity, "probeExecutor").shutdown()
+        }
+    }
+
+    @Test fun strictFakeDropsLockedOrDeletedQueuedRowsAndMergesNewestRows() {
+        WorkNativeBridge.context = 1
+        WorkNativeBridge.wallet = 11
+        fun record() = state.event(
+            SecurityEvent.RECORD, AdmissionFact.FOREGROUND,
+            SecuritySource.SETUP_CREATED.toLong(), 20_000, 1, 1L,
+        )
+        assertEquals(VaultStatusCode.OK, LifecycleResult.decode(record()).status)
+        WorkNativeBridge.context = 0
+        state.flush(0)
+        assertTrue("A locked context refuses queued writes", state.baseRows.isEmpty())
+        WorkNativeBridge.context = 1
+        record(); record()
+        state.flush(1)
+        assertEquals(1, state.baseRows.size)
+        assertEquals(2, state.baseRows.single().count)
+        record()
+        state.retiredWallets.add(WorkNativeBridge.wallet.toInt())
+        state.flush(1)
+        assertEquals("A deleted wallet refuses queued writes", 2, state.baseRows.single().count)
+    }
+
     @Test fun sharedSecurityLogFixtureMatchesStrictFake() {
         val fixture = File("../../../fixtures/app/security_log_v1.json").takeIf(File::exists)
             ?: File("fixtures/app/security_log_v1.json")
@@ -372,7 +557,7 @@ class CredentialWorkSecurityLogTest {
             val res = LifecycleResult.decode(raw)
             assertEquals("$ctxName/$srcName/$facts", statusStr.toInt(), res.status)
             assertEquals("$ctxName/$srcName/$facts", flushStr.toBoolean(), (res.flags and SecurityFlag.LOG_FLUSH) != 0)
-            owner.flush()
+            owner.flush(context)
             val rows = if (context == 2) owner.hiddenRows else owner.baseRows
             assertEquals("$ctxName/$srcName/$facts", recordedStr.toBoolean(), rows.isNotEmpty())
             val expectedKind = if (kindStr == "null") null else kindStr.toInt()

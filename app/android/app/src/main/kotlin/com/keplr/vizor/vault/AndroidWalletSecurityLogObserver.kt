@@ -13,32 +13,27 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
     private val activity = WeakReference(activity)
     private val log = WalletSecurityLog.forApp(activity)
 
-    private fun event(kind: Int, facts: Int, arg: Long, localDay: Int): LifecycleResult {
-        val result = runCatching {
-            LifecycleResult.decode(NativeBridge.securityEvent(kind, facts, arg, localDay))
-        }.getOrDefault(LifecycleResult(status = VaultStatusCode.UNAVAILABLE))
+    private inline fun relay(call: () -> ByteArray?): LifecycleResult {
+        val result = runCatching { LifecycleResult.decode(checkNotNull(call())) }
+            .getOrDefault(LifecycleResult(status = VaultStatusCode.UNAVAILABLE))
         if (result.status == VaultStatusCode.OK && (result.flags and SecurityFlag.LOG_FLUSH) != 0) {
             log.scheduleFlush()
         }
         return result
     }
 
-    private fun signal(source: Int, session: ByteArray, localDay: Int, facts: Int): LifecycleResult {
-        val result = runCatching {
-            LifecycleResult.decode(NativeBridge.securitySignal(source, session, localDay, facts))
-        }.getOrDefault(LifecycleResult(status = VaultStatusCode.UNAVAILABLE))
-        if (result.status == VaultStatusCode.OK && (result.flags and SecurityFlag.LOG_FLUSH) != 0) {
-            log.scheduleFlush()
-        }
-        return result
-    }
+    private fun event(kind: Int, facts: Int, arg: Long, localDay: Int): LifecycleResult =
+        relay { NativeBridge.securityEvent(kind, facts, arg, localDay) }
+
+    private fun signal(source: Int, session: ByteArray, localDay: Int, facts: Int): LifecycleResult =
+        relay { NativeBridge.securitySignal(source, session, localDay, facts) }
 
     fun beginPhraseView(): Long =
         event(SecurityEvent.BEGIN, activity.get()?.securityLogFacts() ?: 0, SecuritySource.PHRASE_PUBLISHED.toLong(), 0).ticket
 
     fun endPhraseView(ticket: Long) {
         if (ticket == 0L) return
-        event(SecurityEvent.END, activity.get()?.securityLogFacts() ?: 0, ticket, WalletSecurityLog.localEpochDayInt())
+        event(SecurityEvent.END, activity.get()?.securityLogFacts() ?: 0, ticket, log.currentDay())
     }
 
     fun cancelPhraseView(ticket: Long) {
@@ -52,11 +47,11 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
         } else {
             SecuritySource.SETUP_RESTORED
         }
-        event(SecurityEvent.RECORD, activity.get()?.securityLogFacts() ?: 0, source.toLong(), WalletSecurityLog.localEpochDayInt())
+        event(SecurityEvent.RECORD, activity.get()?.securityLogFacts() ?: 0, source.toLong(), log.currentDay())
     }
 
     fun flushPending() {
-        event(SecurityEvent.FLUSH_PENDING, activity.get()?.securityLogFacts() ?: 0, 0, WalletSecurityLog.localEpochDayInt())
+        event(SecurityEvent.FLUSH_PENDING, activity.get()?.securityLogFacts() ?: 0, 0, log.currentDay())
     }
 
     fun wrap(call: MethodCall, original: MethodChannel.Result): MethodChannel.Result {
@@ -68,7 +63,7 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
             if (!delivered.compareAndSet(false, true) || ticket == 0L) return
             val currentOwner = activity.get()
             if (matched && currentOwner != null) {
-                event(SecurityEvent.END, currentOwner.securityLogFacts(), ticket, WalletSecurityLog.localEpochDayInt())
+                event(SecurityEvent.END, currentOwner.securityLogFacts(), ticket, log.currentDay())
             } else {
                 event(SecurityEvent.CANCEL, 0, ticket, 0)
             }
@@ -114,7 +109,7 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
                 SecuritySource.IGNORED
             }
             val answer = try {
-                signal(source, sessionBytes, WalletSecurityLog.localEpochDayInt(), facts)
+                signal(source, sessionBytes, log.currentDay(), facts)
             } finally {
                 sessionBytes.fill(0)
             }

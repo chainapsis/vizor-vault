@@ -84,6 +84,7 @@ void main() {
         'vault_storage',
         'vault_busy',
         'vault_inactive',
+        'vault_unavailable',
         'private-detail',
       ]) {
         mockCredentialMethods(

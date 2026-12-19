@@ -794,7 +794,11 @@ internal sealed class MultiWalletOperations(
                             }
                             val uncertain = hasCustodyUncertainty()
                             val unchanged = cancelPreparedMutation(prepared.token)
-                            if (unchanged && !uncertain) throw error
+                            if (unchanged && !uncertain) {
+                                if (kind == 5 && (error as? VaultFailure)?.code == VaultFailureCode.STORAGE)
+                                    throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                                throw error
+                            }
                             if (uncertain || hasCustodyUncertainty()) wallet.lock()
                             throw VaultFailure(VaultFailureCode.STORAGE)
                         } finally {

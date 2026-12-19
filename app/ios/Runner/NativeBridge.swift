@@ -667,6 +667,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     lifecycle.deviceSafe = { [weak self] in self?.protectedDataAvailable == true }
     lifecycle.facts = { [weak self] in self?.lifecycleFacts ?? 0 }
     lifecycle.effect = { [weak self] in self?.applyLifecycleEffect(SessionCall(), $0) }
+    IOSWalletSecurityLog.shared.scheduleFlush()
     rustQueue.async { [weak self] in
       let storage = IOSWalletStorage.shared.ensureInstalled()
       let policy = IOSPolicySettings.shared.ensureInstalled()

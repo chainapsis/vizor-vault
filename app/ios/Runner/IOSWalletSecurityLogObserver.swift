@@ -38,20 +38,20 @@ final class IOSWalletSecurityLogObserver {
     }
   }
 
-  private func event(_ event: UInt32, facts: UInt32, arg: UInt64, localDay: UInt32) -> VaultLifecycleResult {
-    let result = eventNative(event, facts, arg, localDay)
+  private func relay(_ call: () -> VaultLifecycleResult) -> VaultLifecycleResult {
+    let result = call()
     if result.status == 0, result.flags & VAULT_SECURITY_FLAG_LOG_FLUSH != 0 {
       log.scheduleFlush()
     }
     return result
   }
 
+  private func event(_ event: UInt32, facts: UInt32, arg: UInt64, localDay: UInt32) -> VaultLifecycleResult {
+    relay { eventNative(event, facts, arg, localDay) }
+  }
+
   private func signal(source: UInt32, session: Data, localDay: UInt32, facts: UInt32) -> VaultLifecycleResult {
-    let result = signalNative(source, session, localDay, facts)
-    if result.status == 0, result.flags & VAULT_SECURITY_FLAG_LOG_FLUSH != 0 {
-      log.scheduleFlush()
-    }
-    return result
+    relay { signalNative(source, session, localDay, facts) }
   }
 
   func beginPhraseView() -> UInt64 {
@@ -63,7 +63,7 @@ final class IOSWalletSecurityLogObserver {
   func endPhraseView(_ ticket: UInt64) {
     guard ticket != 0, let bridge else { return }
     _ = event(VAULT_SECURITY_EVENT_END, facts: bridge.securityLogFacts(), arg: ticket,
-              localDay: IOSWalletSecurityLog.localEpochDayU32())
+              localDay: log.currentDay())
   }
 
   func cancelPhraseView(_ ticket: UInt64) {
@@ -76,13 +76,13 @@ final class IOSWalletSecurityLogObserver {
     guard let bridge else { return }
     let source = mode == .create ? VAULT_SECURITY_SOURCE_SETUP_CREATED : VAULT_SECURITY_SOURCE_SETUP_RESTORED
     _ = event(VAULT_SECURITY_EVENT_RECORD, facts: bridge.securityLogFacts(), arg: UInt64(source),
-              localDay: IOSWalletSecurityLog.localEpochDayU32())
+              localDay: log.currentDay())
   }
 
   func flushPending() {
     guard let bridge else { return }
     _ = event(VAULT_SECURITY_EVENT_FLUSH_PENDING, facts: bridge.securityLogFacts(), arg: 0,
-              localDay: IOSWalletSecurityLog.localEpochDayU32())
+              localDay: log.currentDay())
   }
 
   private static func error(code: String, message: String) -> FlutterError {
@@ -100,7 +100,7 @@ final class IOSWalletSecurityLogObserver {
       if first, let self, let bridge = self.bridge, ticket != 0 {
         if Self.matchesCompletion(call.method, value) {
           _ = self.event(VAULT_SECURITY_EVENT_END, facts: bridge.securityLogFacts(), arg: ticket,
-                         localDay: IOSWalletSecurityLog.localEpochDayU32())
+                         localDay: log.currentDay())
         } else {
           _ = self.event(VAULT_SECURITY_EVENT_CANCEL, facts: 0, arg: ticket, localDay: 0)
         }
@@ -127,7 +127,7 @@ final class IOSWalletSecurityLogObserver {
     if let kind {
       let source = kind == .network ? VAULT_SECURITY_SOURCE_NETWORK : VAULT_SECURITY_SOURCE_IGNORED
       let answer = signal(source: source, session: selection.bytes,
-                          localDay: IOSWalletSecurityLog.localEpochDayU32(), facts: facts)
+                          localDay: log.currentDay(), facts: facts)
       if answer.status == 0 {
         result(nil)
       } else {

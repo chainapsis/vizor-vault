@@ -113,6 +113,14 @@ internal object AndroidPolicySettings {
         return true
     }
 
+    private data class PolicyReply(val status: Int, val value: Int, val flags: Int)
+
+    private fun decodePolicy(packet: ByteArray?): PolicyReply? {
+        if (packet == null || packet.size != 12) return null
+        val fields = ByteBuffer.wrap(packet)
+        return PolicyReply(fields.int, fields.int, fields.int)
+    }
+
     /** Runs on the existing Rust worker, never the main thread. */
     fun callHere(
         setting: Int,
@@ -125,17 +133,12 @@ internal object AndroidPolicySettings {
     ): Pair<Int, Int> {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Policy storage must run on the worker" }
         if (!ensureInstalled(path)) return VaultStatusCode.UNAVAILABLE to 0
-        val packet = NativeBridge.policySettingLogged(setting, op, value, facts, localDay)
+        val reply = decodePolicy(NativeBridge.policySettingLogged(setting, op, value, facts, localDay))
             ?: return VaultStatusCode.UNAVAILABLE to 0
-        if (packet.size != 12) return VaultStatusCode.UNAVAILABLE to 0
-        val fields = ByteBuffer.wrap(packet)
-        val status = fields.int
-        val out = fields.int
-        val flags = fields.int
-        if (status == VaultStatusCode.OK && (flags and SecurityFlag.LOG_FLUSH) != 0) {
+        if (reply.status == VaultStatusCode.OK && (reply.flags and SecurityFlag.LOG_FLUSH) != 0) {
             onLogFlush?.invoke()
         }
-        return status to out
+        return reply.status to reply.value
     }
 
     fun dispatch(
@@ -160,11 +163,9 @@ internal object AndroidPolicySettings {
     /** Memory-only cached read for a main-thread observer; no file I/O. */
     fun readCached(setting: Int): Pair<Int, Int> {
         if (!installed) return VaultStatusCode.UNAVAILABLE to 0
-        val packet = NativeBridge.policySettingLogged(setting, PolicyOp.READ_CACHED, 0, 0, 0)
+        val reply = decodePolicy(NativeBridge.policySettingLogged(setting, PolicyOp.READ_CACHED, 0, 0, 0))
             ?: return VaultStatusCode.UNAVAILABLE to 0
-        if (packet.size != 12) return VaultStatusCode.UNAVAILABLE to 0
-        val fields = ByteBuffer.wrap(packet)
-        return fields.int to fields.int
+        return reply.status to reply.value
     }
 }
 

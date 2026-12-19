@@ -1018,6 +1018,40 @@ class AndroidMultiWalletStoreTest {
         override fun close() = fixture.close()
     }
 
+    @Test
+    fun deleteInstallFailureIsUnavailableWithoutGateFaultAndRetriesInSameOwner() {
+        val f = coordinatorFixture()
+        try {
+            var calls = 0
+            f.fixture.ensureSecurityLog = { calls++; calls > 1 }
+            f.start(5)
+            f.biometric.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+            f.scheduler.drain()
+            val failure = checkNotNull(checkNotNull(f.result).exceptionOrNull()) as VaultFailure
+            assertEquals(VaultFailureCode.UNAVAILABLE, failure.code)
+            assertEquals(1, calls)
+            assertEquals(0, f.fixture.wallet.commitCalls)
+            assertEquals(0, f.fixture.wallet.acknowledgeCalls)
+            assertEquals(1, f.fixture.wallet.cancelChangeCount)
+            assertEquals(0, f.fixture.wallet.lockCount)
+            assertTrue(f.fixture.owner.isCurrent)
+            assertFalse(f.coordinator.hasCleanupFault)
+            assertTrue("Unavailable refusal is a verified terminal result, never a gate fault",
+                verifiedCustodyCleanup(checkNotNull(f.result), f.coordinator.hasCleanupFault))
+            f.result = null
+            f.start(5)
+            f.biometric.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+            f.scheduler.drain()
+            val packet = checkNotNull(checkNotNull(f.result).getOrNull())
+            assertEquals(2, calls)
+            assertEquals(1, f.fixture.wallet.commitCalls)
+            assertEquals(0, ByteBuffer.wrap(packet).int)
+            packet.fill(0)
+            assertTrue(f.fixture.owner.isCurrent)
+            assertFalse(f.coordinator.hasCleanupFault)
+        } finally { f.close() }
+    }
+
     private fun coordinatorFixture(): CoordinatorFixture = CoordinatorFixture()
 
     private class PromptBiometricPresenter : WalletBiometricPresenter {
@@ -1190,7 +1224,7 @@ class AndroidMultiWalletStoreTest {
                 calls++
                 calls > 1
             }
-            expect(VaultFailureCode.STORAGE) { f.finishAction(kind = 5) }
+            expect(VaultFailureCode.UNAVAILABLE) { f.finishAction(kind = 5) }
             assertEquals(1, calls)
             assertEquals(0, f.wallet.commitCalls)
             assertEquals(0, f.wallet.acknowledgeCalls)

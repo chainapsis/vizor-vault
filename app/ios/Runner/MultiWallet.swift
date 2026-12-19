@@ -692,6 +692,7 @@ final class IOSMultiWalletStore {
     IOSVaultBiometrics.PendingEnrollment, IOSWalletCredentialIdentity, () -> Bool
   ) throws -> Void
   private let retireBiometricEnrollment: (IOSWalletCredentialIdentity) throws -> Void
+  private let ensureSecurityLog: () -> Bool
   var onClearedFailures: (() -> Void)?
 
   static func resultHasRequiredCredentialIdentity(
@@ -726,6 +727,9 @@ final class IOSMultiWalletStore {
     },
     retireBiometricEnrollment: @escaping (IOSWalletCredentialIdentity) throws -> Void = {
       try IOSVaultBiometrics.shared.retire($0)
+    },
+    ensureSecurityLog: @escaping () -> Bool = {
+      IOSWalletSecurityLog.shared.ensureInstalled()
     }
   ) {
     self.roots = roots
@@ -744,6 +748,7 @@ final class IOSMultiWalletStore {
     self.signingPolicyReader = signingPolicyReader
     self.bindBiometricEnrollment = bindBiometricEnrollment
     self.retireBiometricEnrollment = retireBiometricEnrollment
+    self.ensureSecurityLog = ensureSecurityLog
   }
 
   private struct CommitReply {
@@ -1124,13 +1129,11 @@ final class IOSMultiWalletStore {
   private func releaseNonRecoveryPending(
     after failure: Error,
     token: Data,
-    commitAttempted: Bool,
-    onExactUnchanged: (() -> Void)? = nil
+    commitAttempted: Bool
   ) throws -> Never {
     guard !token.isEmpty else { throw failure }
     let settlement = cancelSettlement(token)
     if settlement == .unchanged || (settlement == .unknown && !commitAttempted) {
-      if settlement == .unchanged { onExactUnchanged?() }
       if failure is IOSWalletDraftAdditionError || failure is IOSWalletPrecommitFailure {
         throw IOSVaultFailure.unavailable
       }
@@ -1227,7 +1230,7 @@ final class IOSMultiWalletStore {
         }
         if kind == .delete, authenticatedIdentity != nil {
           guard current() else { throw IOSVaultFailure.cancelled }
-          guard IOSWalletSecurityLog.shared.ensureInstalled() else { throw IOSVaultFailure.storage }
+          guard ensureSecurityLog() else { throw IOSWalletPrecommitFailure.noDocumentWrite }
         }
         commitAttempted = true
         let committed = try commitStaged(token: prepared.token, current: operationCurrent)

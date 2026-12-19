@@ -287,7 +287,7 @@ void main() {
   }
 
   for (final (code, blocked) in [
-    for (final code in ['vault_busy', 'vault_inactive'])
+    for (final code in ['vault_busy', 'vault_inactive', 'vault_unavailable'])
       for (final blocked in [false, true]) (code, blocked),
   ]) {
     test(

@@ -102,8 +102,8 @@ final class _WalletRetirement {
         // A busy or inactive refusal means the removal never began. Only an
         // exact absent query may release that refusal; unknown replies retain
         // their existing unconfirmed-removal recovery path.
-        attempt.launchRefused =
-            error is NativeFailure && NativeFailureInfo(error).deferred;
+        attempt.launchRefused = error is NativeFailure &&
+            (NativeFailureInfo(error).deferred || error.code == 'vault_unavailable');
         _retainFailure(attempt, error);
         await _query(attempt);
       }

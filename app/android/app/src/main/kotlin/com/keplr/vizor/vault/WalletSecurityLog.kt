@@ -31,6 +31,8 @@ internal class WalletSecurityLog(
 ) {
     @Volatile private var installed = false
 
+    internal fun currentDay(): Int = today()
+
     @Synchronized
     fun ensureInstalled(): Boolean {
         if (installed) return true

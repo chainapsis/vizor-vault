@@ -668,9 +668,6 @@ open class MainActivity : FlutterActivity() {
                 val call = if (converted) MethodCall(incoming.method, (incoming.arguments as Map<*, *>) - "operation") else incoming
                 val result = if (converted) CredentialOperationAdmission(operation as String, registry, originalResult,
                     selectionSession = { value ->
-                        if (call.method == "vaultInspect" && value?.get("status") == "opened") {
-                            securityLogObserver.flushPending()
-                        }
                         if (call.method == "vaultInspect" && value?.get("status") == "opened" ||
                             call.method == "launchVaultPasscodeChange" && value?.get("status") == "changed")
                             WalletPresentation.read().session else null

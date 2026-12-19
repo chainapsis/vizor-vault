@@ -4021,6 +4021,46 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testDeleteAfterFailedLogInstallIsUnavailableKeepsGateAndRetries() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = makePersistenceDirectory("delete-install-retry")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let walletFiles = files(directory)
+    var installCalls = 0
+    var installed = false
+    let store = IOSMultiWalletStore(
+      files: walletFiles,
+      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()),
+      ensureSecurityLog: { installCalls += 1; return installed })
+    try store.prepareEmptyStore()
+    let walletPIN = pin([1, 2, 3, 4, 5, 6])
+    assertOK(try addPublicWallet(to: store, pin: walletPIN, origin: 2))
+    let documentBefore = try walletFiles.snapshot().document
+
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    let use = try owner.acquireUse()
+    var failure: IOSVaultFailure?
+    XCTAssertThrowsError(try store.perform(kind: .delete, pin: walletPIN, current: { true })) {
+      failure = $0 as? IOSVaultFailure
+      XCTAssertEqual(failure, .unavailable)
+    }
+    XCTAssertEqual(installCalls, 1)
+    XCTAssertEqual(try walletFiles.snapshot().document, documentBefore,
+      "A refused log install must not remove the wallet")
+    XCTAssertNil(NativeBridge.settleWalletAttemptOwnership(
+      .failure(try XCTUnwrap(failure)), owner: owner, use: use, retainOwnershipWhen: nil))
+    XCTAssertFalse(gate.hasCleanupFault, "A proved non-change must not poison storage")
+    let replacement = try gate.reserveOwner()
+    replacement.close()
+
+    installed = true
+    assertOK(try store.perform(kind: .delete, pin: walletPIN, current: { true }))
+    XCTAssertEqual(installCalls, 2)
+    XCTAssertFalse(try walletFiles.startupHint())
+  }
+
   func testSelectedDeletionPropagatesExactBiometricRetirementFailureBeforeACK() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }

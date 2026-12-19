@@ -83,9 +83,12 @@ final class IOSWalletSecurityLog {
     return (result.status, plain)
   }
 
+  func currentDay() -> UInt32 { today() }
+
   func ensureInstalled() -> Bool {
     installLock.lock(); defer { installLock.unlock() }
     if installed { return true }
+    guard !Thread.isMainThread else { return false }
     let status = installStorage(directory)
     installed = status == 0 || status == UInt32(VAULT_STATUS_PENDING)
     return installed
@@ -158,7 +161,7 @@ final class IOSWalletSecurityLog {
   static func decode(_ plain: inout Data) throws -> [IOSSecurityLogEvent] {
     defer { plain.resetBytes(in: 0..<plain.count) }
     return try plain.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-      guard raw.count >= 2, raw.count == 2 + Int(raw[1]) * 6 else {
+      guard raw.count >= 2, raw[0] == 1, raw.count == 2 + Int(raw[1]) * 6 else {
         throw IOSVaultFailure.storage
       }
       return try (0..<Int(raw[1])).map { index in

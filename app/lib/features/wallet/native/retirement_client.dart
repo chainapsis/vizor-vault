@@ -72,6 +72,7 @@ class PlatformRetirementClient implements RetirementClient {
               'vault_busy',
               'vault_inactive',
               'vault_cancelled',
+              'vault_unavailable',
             }.contains(error.code)
             ? error.code
             : 'retirement_unconfirmed',

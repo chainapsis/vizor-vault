@@ -12554,6 +12554,51 @@ final class VaultTests: XCTestCase {
     return count
   }
 
+  private func securityLogEvents(_ store: IOSMultiWalletStore) throws -> [IOSSecurityLogEvent] {
+    let session = try store.selectionSession().bytes
+    let done = expectation(description: "security log rows")
+    var events: [IOSSecurityLogEvent] = []
+    IOSWalletSecurityLog.shared.read(session: session, facts: VAULT_FACT_FOREGROUND) {
+      events = (try? $0.get()) ?? []
+      done.fulfill()
+    }
+    wait(for: [done], timeout: 8)
+    return events
+  }
+
+  func testBridgeSecurityLogSignalRecordsFlushesAndReadsThroughRealRust() throws {
+    let context = try preparedBridgePhrase()
+    defer { closeBridgePhrase(context) }
+    let session = try context.store.selectionSession().wire
+    let networkKind = Int(IOSSecurityEventKind.network.rawValue)
+    func networkCount(_ rows: [[String: Any]]) -> Int {
+      rows.filter { ($0["kind"] as? Int) == networkKind }
+        .reduce(0) { $0 + ($1["count"] as? Int ?? 0) }
+    }
+    let before = try securityLogEvents(context.store).filter { $0.kind == .network }
+      .reduce(0) { $0 + $1.count }
+    XCTAssertNil(bridgeCall(context.messenger, "securityLogRecordSignal",
+      ["version": 1, "session": session, "kind": 4]))
+    let read = try XCTUnwrap(bridgeCall(context.messenger, "securityLogRead",
+      ["version": 1, "session": session]) as? [String: Any])
+    let rows = try XCTUnwrap(read["events"] as? [[String: Any]])
+    XCTAssertGreaterThan(networkCount(rows), before, "Real Rust recorded, flushed and returned the network row")
+  }
+
+  func testPhraseAuthorizationWithoutWordPublicationDoesNotRecordAView() throws {
+    let context = try preparedBridgePhrase()
+    defer { closeBridgePhrase(context) }
+    let before = try securityLogEvents(context.store).filter { $0.kind == .phraseViewed }
+      .reduce(0) { $0 + $1.count }
+    authenticateWordDisplay(context)
+    XCTAssertEqual(context.sessions.phraseWrites, 0)
+    XCTAssertEqual((bridgeCall(context.messenger, "cancelPhraseView",
+      ["version": 1, "id": context.id]) as? [String: Any])?["status"] as? String, "closed")
+    let after = try securityLogEvents(context.store).filter { $0.kind == .phraseViewed }
+      .reduce(0) { $0 + $1.count }
+    XCTAssertEqual(after, before, "Authorization without word publication records no view")
+  }
+
   func testBridgeQuantumSafeAddressNeedsNoCredentialAndSharesThePreparedDisplay() throws {
     var biometricChecks = 0
     let context = try preparedBridgePhrase(authenticateBiometricEnrollment: { _, _ in

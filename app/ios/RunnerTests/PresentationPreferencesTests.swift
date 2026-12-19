@@ -526,7 +526,8 @@ private final class TestSecurityLogHost: IOSWalletSecurityLogHost {
 private final class StrictSecurityLogFake {
   struct Row: Equatable { let kind: Int; let day: Int; let count: Int }
   private struct Capture { let source: UInt32; let hidden: Bool; let session: UInt64 }
-  let context: Int // 1 base, 2 hidden, 3 locked
+  var context: Int // 1 base, 2 hidden, 3 locked
+  var deleted = false
   var currentSession: UInt64 = 1
   private var nextTicket: UInt64 = 0
   private var captures: [UInt64: Capture] = [:]
@@ -644,10 +645,17 @@ private final class StrictSecurityLogFake {
   }
   func flush() {
     flushCalls += 1
+    guard context == 1 || context == 2, !deleted else { queue.removeAll(); return }
     while !queue.isEmpty {
       let job = queue.removeFirst()
-      let row = Row(kind: job.kind, day: job.day, count: job.count)
-      if job.hidden { hiddenRows.insert(row, at: 0) } else { baseRows.insert(row, at: 0) }
+      if job.hidden != (context == 2) { continue }
+      var rows = job.hidden ? hiddenRows : baseRows
+      if let first = rows.first, first.kind == job.kind && first.day == job.day {
+        rows[0] = Row(kind: first.kind, day: first.day, count: min(255, first.count + job.count))
+      } else {
+        rows.insert(Row(kind: job.kind, day: job.day, count: job.count), at: 0)
+      }
+      if job.hidden { hiddenRows = rows } else { baseRows = rows }
     }
   }
 }
@@ -655,12 +663,14 @@ private final class StrictSecurityLogFake {
 final class SecurityLogTests: XCTestCase {
   private let session = "0100000000000000"
   private var sessionBytes: Data { Data([1, 0, 0, 0, 0, 0, 0, 0]) }
+  private let worker = DispatchQueue(label: "security-log-tests-worker")
+  private func onWorker<T>(_ body: @escaping () -> T) -> T { worker.sync(execute: body) }
   private func testLog(install: @escaping (URL) -> UInt32 = { _ in UInt32(VAULT_STATUS_OK) },
                        flush: @escaping () -> UInt32 = { UInt32(VAULT_STATUS_OK) },
                        read: @escaping IOSWalletSecurityLog.Read = { _, _, _ in (0, Data([1, 0])) })
     -> IOSWalletSecurityLog {
     IOSWalletSecurityLog(directory: URL(fileURLWithPath: "/tmp/fake-security-log"),
-      today: { 20_000 }, schedule: { $0() }, installStorage: install,
+      today: { 20_000 }, schedule: { [worker] in worker.sync(execute: $0) }, installStorage: install,
       flushNative: flush, readNative: read)
   }
 
@@ -679,7 +689,7 @@ final class SecurityLogTests: XCTestCase {
     XCTAssertEqual(try IOSWalletSecurityLog.decode(&empty), [])
     var trailing = row(3, 1, 1); trailing.append(0)
     let earlier = Data([1, 1, 3, 0, 0, 0, 0, 0, 0, 0, 100])
-    for bytes in [row(9, 1, 1), row(0, 1, 1), trailing, Data([1, 21]), Data([1]), earlier] {
+    for bytes in [row(9, 1, 1), row(0, 1, 1), trailing, Data([2, 0]), Data([1, 21]), Data([1]), earlier] {
       var copy = bytes
       XCTAssertThrowsError(try IOSWalletSecurityLog.decode(&copy))
       XCTAssertTrue(copy.allSatisfy { $0 == 0 })
@@ -755,7 +765,7 @@ final class SecurityLogTests: XCTestCase {
     XCTAssertEqual(calls[0].2, UInt64(VAULT_SECURITY_SOURCE_ROUND_RESPONSE))
     XCTAssertEqual(calls[1].0, VAULT_SECURITY_EVENT_END)
     XCTAssertEqual(calls[1].2, 1)
-    XCTAssertEqual(calls[1].3, IOSWalletSecurityLog.localEpochDayU32())
+    XCTAssertEqual(calls[1].3, 20_000)
 
     calls.removeAll()
     let cancelled = observer.wrap(FlutterMethodCall(methodName: "launchVaultPasscodeChange", arguments: nil)) { _ in }
@@ -890,7 +900,7 @@ final class SecurityLogTests: XCTestCase {
     var readPlain = Data([1, 2, 3, 0, 0, 0x4e, 0x20, 1, 6, 0, 0, 0x4e, 0x20, 2])
     var seen: [(Data, UInt32, UInt32)] = []
     let log = IOSWalletSecurityLog(directory: URL(fileURLWithPath: "/tmp/fake-security-log"),
-      today: { 20_000 }, schedule: { $0() },
+      today: { 20_000 }, schedule: { [worker] in worker.sync(execute: $0) },
       installStorage: { _ in installCalls += 1; return installStatus },
       flushNative: { flushes += 1; return UInt32(VAULT_STATUS_OK) },
       readNative: { session, day, facts in
@@ -898,11 +908,11 @@ final class SecurityLogTests: XCTestCase {
       })
     log.scheduleFlush()
     XCTAssertEqual(installCalls, 1); XCTAssertEqual(flushes, 0)
-    XCTAssertFalse(log.ensureInstalled())
+    XCTAssertFalse(onWorker { log.ensureInstalled() })
     installStatus = UInt32(VAULT_STATUS_OK)
     log.scheduleFlush()
     XCTAssertEqual(installCalls, 2); XCTAssertEqual(flushes, 1)
-    XCTAssertTrue(log.ensureInstalled())
+    XCTAssertTrue(onWorker { log.ensureInstalled() })
     log.scheduleFlush()
     XCTAssertEqual(installCalls, 2); XCTAssertEqual(flushes, 2)
 
@@ -991,6 +1001,28 @@ final class SecurityLogTests: XCTestCase {
       XCTAssertEqual(!rows.isEmpty, recorded, "\(contextName)/\(sourceName)/\(facts)")
       XCTAssertEqual(rows.first?.kind, expectedKind, "\(contextName)/\(sourceName)/\(facts)")
     }
+  }
+
+  func testStrictFakeDropsLockedOrDeletedQueuedRowsAndMergesNewestRows() {
+    let fake = StrictSecurityLogFake(context: 1)
+    func signed() {
+      let ticket = fake.event(VAULT_SECURITY_EVENT_BEGIN, VAULT_FACT_FOREGROUND,
+                              UInt64(VAULT_SECURITY_SOURCE_ROUND_RESPONSE), 0).ticket
+      _ = fake.event(VAULT_SECURITY_EVENT_END, VAULT_FACT_FOREGROUND, ticket, 20_000)
+    }
+    signed()
+    fake.context = 3
+    fake.flush()
+    XCTAssertTrue(fake.baseRows.isEmpty, "Locked context refuses queued writes")
+    fake.context = 1
+    signed(); signed()
+    fake.flush()
+    XCTAssertEqual(fake.baseRows, [StrictSecurityLogFake.Row(
+      kind: Int(IOSSecurityEventKind.signed.rawValue), day: 20_000, count: 2)])
+    signed()
+    fake.deleted = true
+    fake.flush()
+    XCTAssertEqual(fake.baseRows.last?.count, 2, "Deleted wallet refuses queued writes")
   }
 
   func testRealRustRejectsMalformedSecurityCallsAndRequiresNoMainQueue() {
