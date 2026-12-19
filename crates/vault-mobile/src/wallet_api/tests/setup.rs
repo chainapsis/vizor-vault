@@ -1553,7 +1553,7 @@ fn secret_holders_empty_after_the_step_that_needs_them() {
         VaultNativeStatus::Ok
     );
     let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
-    assert_eq!(probe.3, true, "input capability active");
+    assert!(probe.3, "input capability active");
     let mut valid = [0u8; 48];
     valid[47] = 102;
     assert_eq!(
@@ -1564,7 +1564,7 @@ fn secret_holders_empty_after_the_step_that_needs_them() {
         VAULT_SETUP_OUTCOME_NONE
     );
     let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
-    assert_eq!(probe.3, false, "input token spent");
+    assert!(!probe.3, "input token spent");
     assert_eq!(probe.1, 32, "authorization held for the stage step");
     work_done(
         restore,
