@@ -50,6 +50,10 @@ pub const VAULT_ADDITION_FLAG_CLEANUP_UNCERTAIN: u32 = 2;
 pub const VAULT_ADDITION_FLAG_LOCK_OWED: u32 = 4;
 pub const VAULT_ADDITION_FLAG_RETIRED: u32 = 8;
 
+#[cfg(test)]
+static BEFORE_LOCK_STEP: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> =
+    std::sync::Mutex::new(None);
+
 const ACTION_TIMEOUT_MS: u64 = 120_000;
 const RETRY_FIRST_MS: u64 = 10;
 const RETRY_MAX_MS: u64 = 1_000;
@@ -142,6 +146,7 @@ struct AdditionFlow {
     revoke_reason: Option<RevokeReason>,
     preserved_outcome: Option<u32>,
     cleanup_uncertain: bool,
+    late_lock_announced: bool,
     retired: bool,
 }
 
@@ -165,6 +170,7 @@ impl AdditionFlow {
             revoke_reason: None,
             preserved_outcome: None,
             cleanup_uncertain: false,
+            late_lock_announced: false,
             retired: false,
         }
     }
@@ -198,7 +204,9 @@ impl AdditionFlow {
         if self.retry_at_ms > 0 {
             consider(&mut earliest, self.retry_at_ms, now_ms);
         }
-        if let Some(lock_deadline) = self.lock_deadline_ms {
+        if let Some(lock_deadline) = self.lock_deadline_ms
+            && now_ms < lock_deadline
+        {
             consider(&mut earliest, lock_deadline, now_ms);
         }
         earliest
@@ -233,6 +241,7 @@ impl AdditionFlow {
         self.retry_at_ms = 0;
         self.retry_delay_ms = RETRY_FIRST_MS;
         self.lock_deadline_ms = None;
+        self.late_lock_announced = false;
         self.phase = phase;
         self.outcome = outcome;
         self.action = VAULT_ADDITION_ACTION_RETIRE;
@@ -248,6 +257,7 @@ impl AdditionFlow {
         }
         self.retry_at_ms = 0;
         self.retry_delay_ms = RETRY_FIRST_MS;
+        self.late_lock_announced = false;
         self.phase = Phase::Locking;
         self.action = VAULT_ADDITION_ACTION_LOCK;
         self.bump();
@@ -271,6 +281,7 @@ impl AdditionFlow {
             }
             self.retry_at_ms = 0;
             self.retry_delay_ms = RETRY_FIRST_MS;
+            self.late_lock_announced = false;
             self.phase = Phase::Locking;
             self.action = VAULT_ADDITION_ACTION_LOCK;
             self.bump();
@@ -453,19 +464,22 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     };
     if flow.active() && !flow.retired {
         flow.now_ms = now_ms;
+        let lock_deadline_due = flow.phase == Phase::Locking
+            && flow
+                .lock_deadline_ms
+                .is_some_and(|deadline| now_ms >= deadline);
         if matches!(flow.phase, Phase::Capacity | Phase::Transferring) && now_ms >= flow.deadline_ms
         {
             flow.revoke(RevokeReason::Expired, now_ms);
-        } else if flow.phase == Phase::Locking
-            && flow
-                .lock_deadline_ms
-                .is_some_and(|deadline| now_ms >= deadline)
-        {
-            // Ask native for the one post-deadline lock attempt. Only that
-            // command's unsettled answer proves cleanup uncertain.
-            flow.retry_at_ms = 0;
-            flow.action = VAULT_ADDITION_ACTION_LOCK;
-            flow.bump();
+        } else if lock_deadline_due {
+            if !flow.late_lock_announced {
+                // Ask native for the one post-deadline lock attempt. Only that
+                // command's unsettled answer proves cleanup uncertain.
+                flow.late_lock_announced = true;
+                flow.retry_at_ms = 0;
+                flow.action = VAULT_ADDITION_ACTION_LOCK;
+                flow.bump();
+            }
         } else if flow.retry_at_ms > 0 && now_ms >= flow.retry_at_ms {
             flow.retry_at_ms = 0;
             flow.action = match flow.phase {
@@ -662,7 +676,11 @@ pub extern "C" fn vault_addition_step(
                 && flow
                     .lock_deadline_ms
                     .is_some_and(|deadline| now_ms >= deadline);
-            if !lock_deadline_due && flow.retry_at_ms > 0 && now_ms < flow.retry_at_ms {
+            if lock_deadline_due {
+                // This step is the single announced post-deadline attempt.
+                flow.late_lock_announced = true;
+                flow.retry_at_ms = 0;
+            } else if flow.retry_at_ms > 0 && now_ms < flow.retry_at_ms {
                 return result_for(flow, VAULT_ADDITION_OUTCOME_NONE, now_ms);
             }
             if flow.retired {
@@ -797,6 +815,10 @@ pub extern "C" fn vault_addition_step(
             Phase::Locking => {
                 // Generic lock joins the running drain; a self-held worker
                 // claim would keep invalidation pending until the deadline.
+                #[cfg(test)]
+                if let Some(hook) = BEFORE_LOCK_STEP.lock().unwrap().take() {
+                    hook();
+                }
                 let reply = steps::lock();
                 {
                     let Ok(mut owner) = healthy_lock() else {

@@ -300,6 +300,70 @@ fn expiry_on_sleep_inclusive_clock_and_lock_timeout_faults() {
 }
 
 #[test]
+fn late_lock_after_deadline_is_announced_once_and_keeps_its_revision() {
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
+    let cap_rev = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, cap_rev, 1_001);
+    let tr_rev = vault_addition_snapshot(ticket).revision;
+    assert_eq!(
+        vault_addition_step(ticket, tr_rev, 121_001).reply,
+        VAULT_ADDITION_OUTCOME_STORAGE
+    );
+    let lock_snap = vault_addition_snapshot(ticket);
+    assert_eq!(lock_snap.phase, VAULT_ADDITION_PHASE_LOCKING);
+    assert_eq!(lock_snap.action, VAULT_ADDITION_ACTION_LOCK);
+    // Acknowledge the expired result so only a fresh late announcement carries
+    // the shared effect bit.
+    vault_addition_ack(ticket, lock_snap.revision, 121_002);
+    let first = vault_lifecycle_event(LIFECYCLE_WAKE, 241_002, FRONT, 0);
+    assert_ne!(first.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_eq!(
+        first.wake_ms, 0,
+        "a passed lock deadline must not schedule another wake"
+    );
+    let announced = vault_addition_snapshot(ticket);
+    assert_eq!(announced.phase, VAULT_ADDITION_PHASE_LOCKING);
+    assert_eq!(announced.action, VAULT_ADDITION_ACTION_LOCK);
+    assert_eq!(announced.revision, lock_snap.revision + 1);
+    // Native reads this revision for the late LOCK step; repeated wakes before
+    // and while that step is scheduled must neither bump it nor spin at 1 ms.
+    for now_ms in 241_003..=241_020 {
+        let woke = vault_lifecycle_event(LIFECYCLE_WAKE, now_ms, FRONT, 0);
+        assert_eq!(woke.wake_ms, 0);
+        assert_eq!(vault_addition_snapshot(ticket).revision, announced.revision);
+    }
+    // Wakes also arrive while the LOCK command itself is in flight.
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    *BEFORE_LOCK_STEP.lock().unwrap() = Some(Box::new(move || {
+        entered_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    }));
+    let scheduled_revision = announced.revision;
+    let worker =
+        std::thread::spawn(move || vault_addition_step(ticket, scheduled_revision, 241_021));
+    entered_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    for now_ms in 241_022..=241_040 {
+        let woke = vault_lifecycle_event(LIFECYCLE_WAKE, now_ms, FRONT, 0);
+        assert_eq!(woke.wake_ms, 0);
+        assert_eq!(vault_addition_snapshot(ticket).revision, announced.revision);
+    }
+    release_tx.send(()).unwrap();
+    let locked = worker.join().unwrap();
+    assert_eq!(locked.reply, VAULT_ADDITION_OUTCOME_STORAGE);
+    let done = vault_addition_snapshot(ticket);
+    assert_eq!(done.phase, VAULT_ADDITION_PHASE_FAILED);
+    assert_eq!(done.outcome, VAULT_ADDITION_OUTCOME_STORAGE);
+    assert_eq!(vault_work_faults(), 0);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn lock_timeout_after_the_attempt_latches_uncertain_when_lock_is_pending() {
     let _global = crate::global_c_abi_test_guard();
     let (_root, _doc) = test_wallet_root_and_doc(1);
