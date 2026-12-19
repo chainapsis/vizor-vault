@@ -96,8 +96,7 @@ pub const VAULT_PROTECTED_FLAG_SLOT_FREE: u32 = 16;
 
 /// Sleep-inclusive 120-second protected-action deadline cap.
 pub(super) const PROTECTED_TIMEOUT_MS: u64 = crate::SESSION_TIMEOUT.as_millis() as u64;
-pub(in crate::viewing_api) const RETRY_FIRST_MS: u64 = 10;
-pub(in crate::viewing_api) const RETRY_MAX_MS: u64 = 1_000;
+pub(in crate::viewing_api) use crate::wallet_api::release::{RETRY_FIRST_MS, next_retry_delay};
 
 pub(in crate::viewing_api) const fn reason_rank(reason: u32) -> u8 {
     match reason {
@@ -118,14 +117,6 @@ pub(in crate::viewing_api) const fn reason_outcome(reason: u32) -> u32 {
         VAULT_PROTECTED_REASON_DETACHED => VAULT_PROTECTED_OUTCOME_INTERRUPTED,
         VAULT_PROTECTED_REASON_LOCK => VAULT_PROTECTED_OUTCOME_LOCKED,
         _ => VAULT_PROTECTED_OUTCOME_CANCELLED,
-    }
-}
-
-pub(in crate::viewing_api) fn next_retry_delay(current: u64) -> u64 {
-    if current == 0 {
-        RETRY_FIRST_MS
-    } else {
-        current.saturating_mul(2).min(RETRY_MAX_MS)
     }
 }
 

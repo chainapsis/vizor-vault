@@ -919,7 +919,7 @@ impl SetupFlows {
         let addition_wake = self
             .addition
             .running()
-            .then(|| self.addition.pending_wait_ms());
+            .then(|| self.addition.pending_wait_ms(now_ms));
         match (flow_wake, addition_wake) {
             (Some(left), Some(right)) => Some(left.min(right)),
             (Some(left), None) => Some(left),
@@ -935,6 +935,13 @@ impl SetupFlows {
         now_ms: u64,
         lock: bool,
     ) {
+        if event == AutoLockEvent::Wake
+            && !lock
+            && self.addition.on_wake(now_ms)
+            && let Some(flow) = self.flow.as_mut()
+        {
+            flow.unacked = true;
+        }
         let Some(flow) = self.flow.as_mut() else {
             return;
         };
@@ -2109,9 +2116,10 @@ fn setup_snapshot_inner(ticket: u64) -> VaultSetupSnapshot {
         return VaultSetupSnapshot::default();
     };
     let borrow_open = owner.words.view_for(ticket).is_some();
+    let now_ms = flow.now_ms;
     let mut snapshot = flow.snapshot(borrow_open);
     if owner.setup.addition.running() {
-        snapshot.retry_delay_ms = owner.setup.addition.pending_wait_ms();
+        snapshot.retry_delay_ms = owner.setup.addition.pending_wait_ms(now_ms);
     }
     snapshot
 }
