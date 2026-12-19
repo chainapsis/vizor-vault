@@ -49,8 +49,8 @@ internal data class CameraSnapshot(
 }
 
 internal interface RustCameraHost {
-    /** Runs one ordered snapshot action. Every action is safe to run twice. */
-    fun executeCameraAction(action: Int, snapshot: CameraSnapshot)
+    /** Runs one ordered snapshot action and calls [completion] once it is done. */
+    fun executeCameraAction(action: Int, snapshot: CameraSnapshot, completion: () -> Unit)
     /** Stops hardware and drains admitted app work; true only on proven physical close. */
     fun closeCameraPhysically(completion: (Boolean) -> Unit)
     /** Executes the real host release after closed and hidden were reported. */
@@ -61,11 +61,14 @@ internal interface RustCameraHost {
 
 /**
  * Process-lived Rust camera adapter. It owns the one Rust camera id, reads and
- * executes the Rust snapshot actions in order, routes CAMERA_CHANGED/CAMERA_CLOSE
- * from any lifecycle host, and keeps the physical view strongly until Rust
- * reports RELEASED or the slot clears. Oscillating process state stays here.
+ * executes the Rust snapshot actions in order, sends one CAMERA_EFFECTS_DONE
+ * acknowledgement per snapshot revision after every action of that snapshot is
+ * done, routes CAMERA_CHANGED/CAMERA_CLOSE from any lifecycle host, and keeps
+ * the physical view strongly until Rust reports RELEASED or the slot clears.
+ * Oscillating process state stays here.
  */
 internal object RustCameraAdapter {
+    private class ActionBatch(val cameraId: Long, val revision: Int, var remaining: Int)
     private val main = Handler(Looper.getMainLooper())
     private val order = intArrayOf(
         CameraAction.RUN, CameraAction.PAUSE, CameraAction.RESUME, CameraAction.FENCE,
@@ -78,6 +81,7 @@ internal object RustCameraAdapter {
     private var closing = false
     private var syncing = false
     private var syncAgain = false
+    private var actionBatch: ActionBatch? = null
     private var hiddenReportedFor: Long = 0
 
     fun initialize(context: Context, deliver: (LifecycleResult) -> Unit) {
@@ -150,13 +154,14 @@ internal object RustCameraAdapter {
         }
     }
 
-    /** Reads vault_camera_snapshot(0), executes pending actions in order and acks the revision. */
+    /** Reads vault_camera_snapshot(0), executes pending actions in order and acks once when all are done. */
     fun sync() {
         if (!onMainNow()) { main.post { sync() }; return }
-        if (syncing) { syncAgain = true; return }
+        if (syncing || actionBatch != null) { syncAgain = true; return }
         syncing = true
         try {
-            do {
+            var continueLoop = true
+            while (continueLoop) {
                 syncAgain = false
                 val current = lease ?: break
                 val next = CameraSnapshot.decode(NativeBridge.cameraSnapshot(0)) ?: break
@@ -171,13 +176,45 @@ internal object RustCameraAdapter {
                 val actions = next.actions
                 if (actions != 0) {
                     val target = host
-                    for (bit in order) if (actions and bit != 0) target?.executeCameraAction(bit, next)
-                    val arg = (next.revision.toLong() shl 32) or current.cameraId
-                    reportEvent(LifecycleEvent.CAMERA_EFFECTS_DONE, current.cameraId, 0, arg)
+                    val bits = order.filter { actions and it != 0 }
+                    if (target == null || bits.isEmpty()) {
+                        if (target == null) reportEvent(
+                            LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId, AdmissionFact.CLEANUP_FAULT,
+                        )
+                    } else {
+                        actionBatch = ActionBatch(current.cameraId, next.revision, bits.size)
+                        for (bit in bits) {
+                            val once = java.util.concurrent.atomic.AtomicBoolean(false)
+                            target.executeCameraAction(bit, next) {
+                                if (!once.compareAndSet(false, true)) return@executeCameraAction
+                                completeAction(current.cameraId, next.revision)
+                            }
+                        }
+                    }
                 }
-            } while (syncAgain)
+                continueLoop = actionBatch == null && syncAgain
+            }
         } finally {
             syncing = false
+        }
+        if (actionBatch == null && syncAgain) {
+            syncAgain = false
+            sync()
+        }
+    }
+
+    private fun completeAction(cameraId: Long, revision: Int) {
+        if (!onMainNow()) { main.post { completeAction(cameraId, revision) }; return }
+        val batch = actionBatch ?: return
+        if (batch.cameraId != cameraId || batch.revision != revision) return
+        batch.remaining--
+        if (batch.remaining > 0) return
+        actionBatch = null
+        val arg = (revision.toLong() shl 32) or cameraId
+        reportEvent(LifecycleEvent.CAMERA_EFFECTS_DONE, cameraId, 0, arg)
+        if (syncAgain) {
+            syncAgain = false
+            sync()
         }
     }
 
@@ -215,6 +252,7 @@ internal object RustCameraAdapter {
         host = null
         snapshot = CameraSnapshot.EMPTY
         closing = false
+        actionBatch = null
     }
 
     /** Native reports the real host release; Rust clears the slot on RELEASED. */

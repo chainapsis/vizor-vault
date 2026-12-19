@@ -900,51 +900,53 @@ internal class E2EReviewQrView(
         }
     }
 
-    override fun executeCameraAction(action: Int, snapshot: CameraSnapshot) {
+    override fun executeCameraAction(action: Int, snapshot: CameraSnapshot, completion: () -> Unit) {
         when (action) {
-            CameraAction.RUN -> runAction()
+            CameraAction.RUN -> runAction(completion)
             CameraAction.PAUSE -> {
                 paused = true
-                ackSnapshot(lease.cameraId, snapshot.revision)
+                completion()
             }
             CameraAction.RESUME -> {
                 paused = false
-                ackSnapshot(lease.cameraId, snapshot.revision)
+                completion()
             }
             CameraAction.FENCE -> {
                 fenced = true
                 RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_FENCED, lease.cameraId, 0)
                 activity.onCameraFenced(lease)
+                completion()
             }
             CameraAction.REBIND -> {
                 lease.consumerEpoch = snapshot.consumerEpoch
                 CameraPurpose.fromRust(snapshot.purpose)?.let { lease.purpose = it }
-                fenced = false
+                fenced = true
                 RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_REBOUND, lease.cameraId, 0)
+                completion()
             }
-            CameraAction.FIRST_FRAME -> ackSnapshot(lease.cameraId, snapshot.revision)
-            CameraAction.TORCH -> Unit
-            CameraAction.RELEASE_HOST -> RustCameraAdapter.releaseHost(lease.cameraId)
+            CameraAction.FIRST_FRAME, CameraAction.TORCH -> completion()
+            CameraAction.RELEASE_HOST -> {
+                RustCameraAdapter.releaseHost(lease.cameraId)
+                completion()
+            }
+            else -> completion()
         }
     }
 
-    private fun runAction() {
-        if (closed) return
+    private fun runAction(completion: () -> Unit) {
+        if (closed) { completion(); return }
         syntheticPumpEverStarted = true
         syntheticPumpRunning = true
         if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.started(captureRecord)
         surface.whenSyntheticPresented {
-            startupDebt?.close(); startupDebt = null
-            if (closed) return@whenSyntheticPresented
-            RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_OPENED, lease.cameraId, 0)
-            RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_STREAMING, lease.cameraId, 0)
-            if (!closed && activity.isCameraActive(admission) && !activity.shouldPauseAppFaultFrames()) submit(0)
+            try {
+                startupDebt?.close(); startupDebt = null
+                if (closed) return@whenSyntheticPresented
+                RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_OPENED, lease.cameraId, 0)
+                RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_STREAMING, lease.cameraId, 0)
+                if (!closed && activity.isCameraActive(admission) && !activity.shouldPauseAppFaultFrames()) submit(0)
+            } finally { completion() }
         }
-    }
-
-    private fun ackSnapshot(cameraId: Long, revision: Int) {
-        RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_EFFECTS_DONE, cameraId, 0,
-            (revision.toLong() shl 32) or cameraId)
     }
 
     override fun releaseCameraHost() {

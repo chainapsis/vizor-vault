@@ -159,35 +159,50 @@ internal class QrCameraView(
         }
     }
 
-    override fun executeCameraAction(action: Int, snapshot: CameraSnapshot) {
+    override fun executeCameraAction(action: Int, snapshot: CameraSnapshot, completion: () -> Unit) {
         when (action) {
-            CameraAction.RUN -> bindCamera()
-            CameraAction.PAUSE -> pauseCapture()
-            CameraAction.RESUME -> resumeCapture()
-            CameraAction.FENCE -> fenceCapture()
-            CameraAction.REBIND -> rebindCapture(snapshot)
-            CameraAction.FIRST_FRAME -> firstFrame(snapshot)
-            CameraAction.TORCH -> torchAction()
-            CameraAction.RELEASE_HOST -> releaseHostFor(snapshot)
+            CameraAction.RUN -> bindCamera(completion)
+            CameraAction.PAUSE -> pauseCapture(completion)
+            CameraAction.RESUME -> resumeCapture(completion)
+            CameraAction.FENCE -> fenceCapture(completion)
+            CameraAction.REBIND -> rebindCapture(snapshot, completion)
+            CameraAction.FIRST_FRAME -> firstFrame(completion)
+            CameraAction.TORCH -> torchAction(completion)
+            CameraAction.RELEASE_HOST -> releaseHostFor(completion)
+            else -> completion()
+        }
+    }
+
+    private fun once(completion: () -> Unit): () -> Unit {
+        val done = AtomicBoolean(false)
+        return { if (done.compareAndSet(false, true)) completion() }
+    }
+
+    private fun postAfterWorker(body: () -> Unit) {
+        try {
+            worker.execute { mainHandler.post(body) }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            mainHandler.post(body)
         }
     }
 
     private fun currentLease(): RustCameraLease? = lease?.takeIf { !disposed && !closed }
 
-    private fun bindCamera() {
-        val current = lease ?: return
-        if (disposed || camera != null || providerPending) return
-        if (!activity.ownsCameraLease(current)) return
+    private fun bindCamera(completion: () -> Unit) {
+        val finish = once(completion)
+        val current = lease ?: run { finish(); return }
+        if (disposed || closed || camera != null || providerPending) { finish(); return }
+        if (!activity.ownsCameraLease(current)) { finish(); return }
         val providerFuture = try { ProcessCameraProvider.getInstance(activity) }
-        catch (_: Throwable) { fatal("camera_unavailable"); return }
+        catch (_: Throwable) { fatal("camera_unavailable"); finish(); return }
         providerPending = true
         try {
             providerFuture.addListener({
                 providerPending = false
                 try {
-                    if (disposed || closed) return@addListener
+                    if (disposed || closed) { finish(); return@addListener }
                     val provider = providerFuture.get()
-                    if (!activity.ownsCameraLease(current)) return@addListener
+                    if (!activity.ownsCameraLease(current)) { finish(); return@addListener }
                     observePreviewFrames()
                     val localPreview = Preview.Builder().build().also {
                         it.setSurfaceProvider(previewView.surfaceProvider)
@@ -206,71 +221,76 @@ internal class QrCameraView(
                     RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_OPENED, current.cameraId, 0)
                 } catch (_: Throwable) {
                     fatal("camera_unavailable")
+                } finally {
+                    finish()
                 }
             }, ContextCompat.getMainExecutor(activity))
         } catch (_: Throwable) {
             providerPending = false
             fatal("camera_unavailable")
+            finish()
         }
     }
 
-    private fun pauseCapture() {
-        val current = lease ?: return
-        if (paused || closed || disposed) return
+    private fun pauseCapture(completion: () -> Unit) {
+        val finish = once(completion)
+        val current = lease
+        if (current == null || paused || closed || disposed) { finish(); return }
         paused = true
-        torch.pauseTorch()
         lastFragment = null
         analyzing.set(false)
-        RustCameraAdapter.reportEvent(
-            LifecycleEvent.CAMERA_EFFECTS_DONE, current.cameraId, 0,
-            (RustCameraAdapter.currentSnapshot().revision.toLong() shl 32) or current.cameraId,
-        )
+        analysis?.clearAnalyzer()
+        torch.pauseTorch { postAfterWorker { finish() } }
     }
 
-    private fun resumeCapture() {
-        val current = lease ?: return
-        if (!paused || closed || disposed) return
+    private fun resumeCapture(completion: () -> Unit) {
+        val finish = once(completion)
+        val current = lease
+        if (current == null || !paused || closed || disposed) { finish(); return }
         paused = false
         lastFragment = null
         analyzing.set(false)
+        runCatching { analysis?.setAnalyzer(worker, analyzer) }.onFailure { fatal("camera_unavailable") }
         torch.republishTorch {
             previewView.previewStreamState.value?.let(::previewStreamChanged)
         }
-        RustCameraAdapter.reportEvent(
-            LifecycleEvent.CAMERA_EFFECTS_DONE, current.cameraId, 0,
-            (RustCameraAdapter.currentSnapshot().revision.toLong() shl 32) or current.cameraId,
-        )
+        finish()
     }
 
-    private fun fenceCapture() {
-        val current = lease ?: return
-        if (fenced || closed || disposed) return
+    private fun fenceCapture(completion: () -> Unit) {
+        val finish = once(completion)
+        val current = lease ?: run { finish(); return }
+        if (fenced || closed || disposed) { finish(); return }
         fenced = true
         lastFragment = null
-        worker.execute {
-            mainHandler.post {
-                if (lease?.cameraId != current.cameraId || closed || disposed) return@post
-                analyzing.set(false)
-                RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_FENCED, current.cameraId, 0)
-                activity.onCameraFenced(current)
-            }
+        postAfterWorker {
+            try {
+                if (!disposed && lease?.cameraId == current.cameraId && !closed) {
+                    analyzing.set(false)
+                    RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_FENCED, current.cameraId, 0)
+                    activity.onCameraFenced(current)
+                }
+            } finally { finish() }
         }
     }
 
-    private fun rebindCapture(snapshot: CameraSnapshot) {
-        val current = lease ?: return
-        if (closed || disposed) return
+    private fun rebindCapture(snapshot: CameraSnapshot, completion: () -> Unit) {
+        val finish = once(completion)
+        val current = lease ?: run { finish(); return }
+        if (closed || disposed) { finish(); return }
         current.consumerEpoch = snapshot.consumerEpoch
         CameraPurpose.fromRust(snapshot.purpose)?.let { current.purpose = it }
         fenced = false
         lastFragment = null
         analyzing.set(false)
         RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_REBOUND, current.cameraId, 0)
+        finish()
     }
 
-    private fun firstFrame(snapshot: CameraSnapshot) {
-        val current = lease ?: return
-        if (closed || disposed) return
+    private fun firstFrame(completion: () -> Unit) {
+        val finish = once(completion)
+        val current = lease ?: run { finish(); return }
+        if (closed || disposed) { finish(); return }
         firstFrameActionSeen = true
         if (!firstVideoFrameSent && previewStreaming && !paused) {
             try {
@@ -281,20 +301,27 @@ internal class QrCameraView(
             }
         }
         torch.publishTorchState()
-        RustCameraAdapter.reportEvent(
-            LifecycleEvent.CAMERA_EFFECTS_DONE, current.cameraId, 0,
-            (snapshot.revision.toLong() shl 32) or current.cameraId,
-        )
+        finish()
     }
 
-    private fun torchAction() {
-        if (disposed || closed) return
-        torch.publishTorchState()
+    private fun torchAction(completion: () -> Unit) {
+        val finish = once(completion)
+        if (disposed || closed) { finish(); return }
+        if (!canUseTorch()) {
+            torch.pauseTorch { finish() }
+            return
+        }
+        torch.republishTorch {
+            previewView.previewStreamState.value?.let(::previewStreamChanged)
+        }
+        finish()
     }
 
-    private fun releaseHostFor(snapshot: CameraSnapshot) {
-        val current = lease ?: return
+    private fun releaseHostFor(completion: () -> Unit) {
+        val finish = once(completion)
+        val current = lease ?: run { finish(); return }
         RustCameraAdapter.releaseHost(current.cameraId)
+        finish()
     }
 
     private fun observePreviewFrames() {

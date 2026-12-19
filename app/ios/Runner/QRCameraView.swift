@@ -94,6 +94,18 @@ final class IOSQrTorchSwitch {
   }
 }
 
+private final class IOSCameraActionOnce {
+  private let lock = NSLock()
+  private var done = false
+  func run(_ body: @escaping () -> Void) {
+    lock.lock()
+    if done { lock.unlock(); return }
+    done = true
+    lock.unlock()
+    if Thread.isMainThread { body() } else { DispatchQueue.main.async(execute: body) }
+  }
+}
+
 /// One OS camera endpoint strongly retained by the process camera adapter until
 /// Rust reaches RELEASED or clears the slot. It only performs AVFoundation,
 /// preview, metadata, decoder, torch and channel effects; Rust owns every slot,
@@ -181,6 +193,11 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     return true
   }
 
+  private func once(_ completion: @escaping () -> Void) -> () -> Void {
+    let state = IOSCameraActionOnce()
+    return { state.run(completion) }
+  }
+
   private func onMain(_ body: @escaping () -> Void) {
     if Thread.isMainThread { body() } else { DispatchQueue.main.async(execute: body) }
   }
@@ -262,53 +279,55 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
   // MARK: - Snapshot actions
 
   func executeCameraAction(_ action: UInt32, snapshot: VaultCameraSnapshot,
-                           selectedHandle: String?) {
+                           selectedHandle: String?, completion: @escaping () -> Void) {
     precondition(Thread.isMainThread)
     switch action {
     case VAULT_CAMERA_ACTION_RUN:
-      performRun()
+      performRun(completion: completion)
     case VAULT_CAMERA_ACTION_PAUSE:
-      performPause()
+      performPause(completion: completion)
     case VAULT_CAMERA_ACTION_RESUME:
-      performResume()
+      performResume(completion: completion)
     case VAULT_CAMERA_ACTION_FENCE:
-      performFence()
+      performFence(completion: completion)
     case VAULT_CAMERA_ACTION_REBIND:
-      performRebind(selectedHandle)
+      performRebind(selectedHandle, completion: completion)
     case VAULT_CAMERA_ACTION_FIRST_FRAME:
       publishFirstVideoFrameIfCurrent()
+      completion()
     case VAULT_CAMERA_ACTION_TORCH:
-      reconcileTorch()
+      reconcileTorch(completion: completion)
     case VAULT_CAMERA_ACTION_RELEASE_HOST:
-      releaseHostAction()
+      releaseHostAction(completion: completion)
     default:
-      break
+      completion()
     }
   }
 
-  private func performRun() {
-    precondition(Thread.isMainThread)
-    guard !closed, !captureLifecycle.isClosed() else { return }
+  private func performRun(completion: @escaping () -> Void) {
+    let finish = once(completion)
+    guard !closed, !captureLifecycle.isClosed() else { finish(); return }
     if paused {
       paused = false
-      if !captureLifecycle.resume() { return }
+      if !captureLifecycle.resume() { finish(); return }
     }
-    if starting { return }
     if configured {
-      guard !captureSession.isRunning else { return }
-      startConfiguredSession()
+      if captureSession.isRunning { finish(); return }
+      startConfiguredSession(completion: completion)
       return
     }
+    if starting { finish(); return }
     starting = true
     guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
       starting = false
       reportStartupFailure("camera_permission", cleanupFault: false)
+      finish()
       return
     }
     sessionQueue.async { [weak self] in
-      guard let self else { return }
+      guard let self else { DispatchQueue.main.async(execute: finish); return }
       if self.captureLifecycle.isClosed() {
-        DispatchQueue.main.async { self.starting = false }
+        DispatchQueue.main.async { self.starting = false; finish() }
         return
       }
       guard let device = AVCaptureDevice.default(
@@ -317,6 +336,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
         DispatchQueue.main.async {
           self.starting = false
           self.reportStartupFailure("camera_unavailable", cleanupFault: false)
+          finish()
         }
         return
       }
@@ -345,6 +365,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
         DispatchQueue.main.async {
           self.starting = false
           self.reportStartupFailure("camera_unavailable", cleanupFault: false)
+          finish()
         }
         return
       }
@@ -355,6 +376,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
         DispatchQueue.main.async {
           self.starting = false
           self.reportStartupFailure("camera_unavailable", cleanupFault: false)
+          finish()
         }
         return
       }
@@ -369,36 +391,39 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
         stopRunning: self.captureSession.stopRunning
       )
       if self.captureLifecycle.isClosed() {
-        DispatchQueue.main.async { self.starting = false }
+        DispatchQueue.main.async { self.starting = false; finish() }
         return
       }
       let running = self.captureSession.isRunning
       DispatchQueue.main.async {
         self.starting = false
-        guard !self.closed, !self.captureLifecycle.isClosed() else { return }
-        if running {
-          if !self.openedReported {
-            self.openedReported = true
-            self.adapter?.hostDidOpen(cameraId: self.hostCameraId)
+        if !self.closed, !self.captureLifecycle.isClosed() {
+          if running {
+            if !self.openedReported {
+              self.openedReported = true
+              self.adapter?.hostDidOpen(cameraId: self.hostCameraId)
+            }
+          } else {
+            self.reportStartupFailure("camera_unavailable", cleanupFault: false)
           }
-        } else {
-          self.reportStartupFailure("camera_unavailable", cleanupFault: false)
         }
+        finish()
       }
     }
   }
 
-  private func startConfiguredSession() {
+  private func startConfiguredSession(completion: @escaping () -> Void) {
+    let finish = once(completion)
     precondition(Thread.isMainThread)
-    guard !starting, !closed, !captureLifecycle.isClosed() else { return }
+    guard !starting, !closed, !captureLifecycle.isClosed() else { finish(); return }
     starting = true
     let session = captureSession
     let output = metadataOutput
     let queue = metadataQueue
     sessionQueue.async { [weak self] in
-      guard let self else { return }
+      guard let self else { DispatchQueue.main.async(execute: finish); return }
       if self.captureLifecycle.isClosed() {
-        DispatchQueue.main.async { self.starting = false }
+        DispatchQueue.main.async { self.starting = false; finish() }
         return
       }
       if !self.paused && !self.fenced {
@@ -409,66 +434,78 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       let running = session.isRunning && !self.captureLifecycle.isClosed()
       DispatchQueue.main.async {
         self.starting = false
-        guard !self.closed, !self.captureLifecycle.isClosed() else { return }
-        if running {
-          if !self.openedReported {
-            self.openedReported = true
-            self.adapter?.hostDidOpen(cameraId: self.hostCameraId)
+        if !self.closed, !self.captureLifecycle.isClosed() {
+          if running {
+            if !self.openedReported {
+              self.openedReported = true
+              self.adapter?.hostDidOpen(cameraId: self.hostCameraId)
+            }
+          } else {
+            self.reportStartupFailure("camera_unavailable", cleanupFault: false)
           }
-        } else {
-          self.reportStartupFailure("camera_unavailable", cleanupFault: false)
         }
+        finish()
       }
     }
   }
 
-  private func performPause() {
+  private func performPause(completion: @escaping () -> Void) {
+    let finish = once(completion)
     precondition(Thread.isMainThread)
-    guard !closed, !captureLifecycle.isClosed(), !paused else { return }
-    guard captureLifecycle.pause() else { return }
+    guard !closed, !captureLifecycle.isClosed(), !paused else { finish(); return }
+    guard captureLifecycle.pause() else { finish(); return }
     paused = true
     lastTorchState = nil
     metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
     let session = captureSession
     sessionQueue.async { [weak self] in
-      guard let self else { return }
+      guard let self else { DispatchQueue.main.async(execute: finish); return }
       self.torchSwitch.turnOff()
       if session.isRunning { session.stopRunning() }
+      DispatchQueue.main.async(execute: finish)
     }
   }
 
-  private func performResume() {
+  private func performResume(completion: @escaping () -> Void) {
+    let finish = once(completion)
     precondition(Thread.isMainThread)
-    guard !closed, !captureLifecycle.isClosed(), paused else { return }
-    guard captureLifecycle.resume() else { return }
+    guard !closed, !captureLifecycle.isClosed(), paused else { finish(); return }
+    guard captureLifecycle.resume() else { finish(); return }
     paused = false
     let output = metadataOutput
     let queue = metadataQueue
     let session = captureSession
     DispatchQueue.main.async { [weak self] in
-      guard let self, !self.closed, !self.captureLifecycle.isClosed(),
-            !self.paused, !self.ingressSuspended else { return }
+      guard let self else { finish(); return }
+      guard !self.closed, !self.captureLifecycle.isClosed(),
+            !self.paused, !self.ingressSuspended else { finish(); return }
       guard self.coordinator.resumeTransferred() else {
-        self.adapter?.failCamera(cameraId: self.hostCameraId); return
+        self.adapter?.failCamera(cameraId: self.hostCameraId)
+        finish()
+        return
       }
       self.sessionQueue.async { [weak self] in
-        guard let self, !self.closed, !self.captureLifecycle.isClosed(),
-              !self.paused, !self.ingressSuspended else { return }
+        guard let self else { DispatchQueue.main.async(execute: finish); return }
+        guard !self.closed, !self.captureLifecycle.isClosed(),
+              !self.paused, !self.ingressSuspended else {
+          DispatchQueue.main.async(execute: finish); return
+        }
         output.setMetadataObjectsDelegate(self, queue: queue)
         if !session.isRunning { session.startRunning() }
         if self.captureLifecycle.isClosed(), session.isRunning { session.stopRunning() }
         DispatchQueue.main.async {
-          guard !self.closed else { return }
-          self.refreshTorchState()
+          if !self.closed { self.refreshTorchState() }
+          finish()
         }
       }
     }
   }
 
-  private func performFence() {
+  private func performFence(completion: @escaping () -> Void) {
+    let finish = once(completion)
     precondition(Thread.isMainThread)
     guard !closed, !captureLifecycle.isClosed() else {
-      adapter?.hostDidFence(cameraId: hostCameraId, false); return
+      adapter?.hostDidFence(cameraId: hostCameraId, false); finish(); return
     }
     fenced = true
     ingressSuspended = true
@@ -478,20 +515,25 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       output.setMetadataObjectsDelegate(nil, queue: nil)
       queue.async {
         DispatchQueue.main.async {
-          guard let self else { return }
+          guard let self else { finish(); return }
           guard !self.closed, !self.captureLifecycle.isClosed() else {
-            self.adapter?.hostDidFence(cameraId: self.hostCameraId, false); return
+            self.adapter?.hostDidFence(cameraId: self.hostCameraId, false)
+            finish()
+            return
           }
           self.adapter?.hostDidFence(cameraId: self.hostCameraId, true)
+          finish()
         }
       }
     }
   }
 
-  private func performRebind(_ selectedHandle: String?) {
+  private func performRebind(_ selectedHandle: String?, completion: @escaping () -> Void) {
     precondition(Thread.isMainThread)
     guard !closed, !captureLifecycle.isClosed() else {
-      adapter?.hostDidRebind(cameraId: hostCameraId, false); return
+      adapter?.hostDidRebind(cameraId: hostCameraId, false)
+      completion()
+      return
     }
     if let selectedHandle { handle = selectedHandle }
     // N4: rebind happens at UNIFIED_SELECTED; metadata ingress stays closed
@@ -499,6 +541,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     fenced = true
     ingressSuspended = true
     adapter?.hostDidRebind(cameraId: hostCameraId, true)
+    completion()
   }
 
   func cameraIngressOpened() {
@@ -521,10 +564,11 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     }
   }
 
-  private func releaseHostAction() {
+  private func releaseHostAction(completion: @escaping () -> Void) {
     precondition(Thread.isMainThread)
     let ok = releaseCameraHost()
     adapter?.hostDidRelease(cameraId: hostCameraId, ok: ok)
+    completion()
   }
 
   func releaseCameraHost() -> Bool {
@@ -556,13 +600,18 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     refreshTorchState()
   }
 
-  private func reconcileTorch() {
+  private func reconcileTorch(completion: @escaping () -> Void) {
+    let finish = once(completion)
     precondition(Thread.isMainThread)
     if paused || fenced || closed || captureLifecycle.isClosed() {
       lastTorchState = nil
-      sessionQueue.async { [weak self] in self?.torchSwitch.turnOff() }
+      sessionQueue.async { [weak self] in
+        self?.torchSwitch.turnOff()
+        DispatchQueue.main.async(execute: finish)
+      }
     } else {
       refreshTorchState()
+      finish()
     }
   }
 

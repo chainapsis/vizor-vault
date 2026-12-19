@@ -86,11 +86,20 @@ internal class QrCameraTorch(
         } catch (_: Exception) { result.error("torch_unavailable", null, null) }
     }
 
-    fun pauseTorch() {
+    fun pauseTorch(completion: (() -> Unit)? = null) {
         torchFenced = true
-        val bound = camera ?: return
+        val bound = camera
+        if (bound == null) { completion?.invoke(); return }
         lastTorchState = null
-        try { bound.cameraControl.enableTorch(false) } catch (_: Exception) { }
+        try {
+            val change = bound.cameraControl.enableTorch(false)
+            if (completion != null) {
+                change.addListener({
+                    try { change.get() } catch (_: Exception) { }
+                    completion()
+                }, ContextCompat.getMainExecutor(activity))
+            }
+        } catch (_: Exception) { completion?.invoke() }
     }
 
     fun republishTorch(refreshPreview: () -> Unit) {

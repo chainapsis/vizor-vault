@@ -31,7 +31,8 @@ final class IOSRustCameraLease {
 /// reaches RELEASED or clears the slot. Every action is safe to run twice.
 protocol IOSRustCameraHost: AnyObject {
   var hostCameraId: UInt64 { get }
-  func executeCameraAction(_ action: UInt32, snapshot: VaultCameraSnapshot, selectedHandle: String?)
+  func executeCameraAction(_ action: UInt32, snapshot: VaultCameraSnapshot,
+                           selectedHandle: String?, completion: @escaping () -> Void)
   func closeCameraPhysically(completion: @escaping (Bool) -> Void)
   func releaseCameraHost() -> Bool
   func cameraIngressOpened()
@@ -44,6 +45,14 @@ protocol IOSRustCameraHost: AnyObject {
 /// Flutter view is gone, and keeps the physical close host strongly until
 /// Rust reaches RELEASED.
 final class IOSRustCameraAdapter {
+  private struct ActionBatch {
+    let cameraId: UInt64
+    let revision: UInt32
+    var remaining: Int
+  }
+  private final class ActionOnce {
+    var done = false
+  }
   private static let actionOrder: [UInt32] = [
     VAULT_CAMERA_ACTION_RUN,
     VAULT_CAMERA_ACTION_PAUSE,
@@ -60,6 +69,7 @@ final class IOSRustCameraAdapter {
   private var host: IOSRustCameraHost?
   private var syncing = false
   private var syncAgain = false
+  private var actionBatch: ActionBatch?
   private var closing = false
   private var startRequested = false
   private var hiddenReportedFor: UInt64 = 0
@@ -247,13 +257,12 @@ final class IOSRustCameraAdapter {
     closeWaiters.append((cameraId, completion))
   }
 
-  /// Reads vault_camera_snapshot(0), executes pending actions in order and
-  /// acknowledges the revision with CAMERA_EFFECTS_DONE.
+  /// Reads vault_camera_snapshot(0), executes pending actions in order and sends
+  /// one CAMERA_EFFECTS_DONE acknowledgement after every action is done.
   func sync() {
     precondition(Thread.isMainThread)
-    if syncing { syncAgain = true; return }
+    if syncing || actionBatch != nil { syncAgain = true; return }
     syncing = true
-    defer { syncing = false }
     repeat {
       syncAgain = false
       guard let current = lease else { break }
@@ -273,17 +282,48 @@ final class IOSRustCameraAdapter {
           selectedHandle = bridge?.cameraSelectedHandle(forOwnerTicket: current.ownerTicket)
           if let selectedHandle { current.handle = selectedHandle }
         }
-        for bit in Self.actionOrder where next.actions & bit != 0 {
-          host?.executeCameraAction(bit, snapshot: next, selectedHandle: selectedHandle)
+        let bits = Self.actionOrder.filter { next.actions & $0 != 0 }
+        if let host, !bits.isEmpty {
+          actionBatch = ActionBatch(cameraId: current.cameraId, revision: next.revision,
+                                    remaining: bits.count)
+          for bit in bits {
+            let once = ActionOnce()
+            host.executeCameraAction(bit, snapshot: next, selectedHandle: selectedHandle) { [weak self] in
+              let complete = {
+                guard !once.done else { return }
+                once.done = true
+                self?.completeAction(cameraId: current.cameraId, revision: next.revision)
+              }
+              if Thread.isMainThread { complete() } else { DispatchQueue.main.async(execute: complete) }
+            }
+          }
+        } else if host == nil {
+          _ = reportEvent(
+            VAULT_LIFECYCLE_CAMERA_WORK_FAILED, cameraId: current.cameraId,
+            facts: bridge?.cameraEventFacts(cleanupFault: true))
         }
-        let arg = (UInt64(next.revision) << 32) | current.cameraId
-        _ = reportEvent(
-          VAULT_LIFECYCLE_CAMERA_EFFECTS_DONE, cameraId: current.cameraId, arg: arg)
       } else if next.phase == VAULT_CAMERA_PHASE_RESERVED, startRequested,
                 bridge?.cameraForegroundActive == true {
         _ = reportEvent(VAULT_LIFECYCLE_CAMERA_START, cameraId: current.cameraId)
       }
+      if actionBatch != nil { break }
     } while syncAgain
+    syncing = false
+    if actionBatch == nil, syncAgain {
+      syncAgain = false
+      sync()
+    }
+  }
+
+  private func completeAction(cameraId: UInt64, revision: UInt32) {
+    precondition(Thread.isMainThread)
+    guard var batch = actionBatch, batch.cameraId == cameraId, batch.revision == revision else { return }
+    batch.remaining -= 1
+    if batch.remaining > 0 { actionBatch = batch; return }
+    actionBatch = nil
+    let arg = (UInt64(revision) << 32) | cameraId
+    _ = reportEvent(VAULT_LIFECYCLE_CAMERA_EFFECTS_DONE, cameraId: cameraId, arg: arg)
+    if syncAgain { syncAgain = false; sync() }
   }
 
   /// Native view asked Flutter start. Rust accepts only foreground facts and
@@ -404,5 +444,7 @@ final class IOSRustCameraAdapter {
     host = nil
     closing = false
     startRequested = false
+    actionBatch = nil
+    syncAgain = false
   }
 }

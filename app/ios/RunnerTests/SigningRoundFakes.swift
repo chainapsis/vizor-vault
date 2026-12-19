@@ -229,8 +229,9 @@ final class IOSTestRustCameraHost: IOSRustCameraHost {
   }
 
   func executeCameraAction(_ action: UInt32, snapshot: VaultCameraSnapshot,
-                           selectedHandle: String?) {
+                           selectedHandle: String?, completion: @escaping () -> Void) {
     precondition(Thread.isMainThread)
+    defer { completion() }
     actions.append(action)
     switch action {
     case VAULT_CAMERA_ACTION_RUN:

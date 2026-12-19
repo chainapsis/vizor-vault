@@ -5881,8 +5881,9 @@ final class IOSAppE2ECameraHost: IOSRustCameraHost {
   }
 
   func executeCameraAction(_ action: UInt32, snapshot: VaultCameraSnapshot,
-                           selectedHandle: String?) {
+                           selectedHandle: String?, completion: @escaping () -> Void) {
     precondition(Thread.isMainThread)
+    defer { completion() }
     switch action {
     case VAULT_CAMERA_ACTION_RUN:
       adapter.hostDidOpen(cameraId: hostCameraId)
