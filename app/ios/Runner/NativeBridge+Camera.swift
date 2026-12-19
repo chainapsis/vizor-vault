@@ -1,97 +1,91 @@
 import Foundation
 
 extension NativeBridge {
-  /// Thin frame relay for the S8d scan paths. Rust's explicit frame reply is
-  /// authoritative for this call; a later live snapshot read never replaces it.
+  /// Thin S8d frame relay over Rust `vault_camera_frame`. Rust owns bounds,
+  /// normalization, purpose-specific non-ASCII/oversize rules, duplicate
+  /// suppression, epoch gating, fatal classification and the delivery claim.
   func submitScanFrame(
     cameraId: UInt64,
+    consumerEpoch: UInt64,
     handle: String,
     fragment: String,
-    completion: @escaping (Data) -> Void
+    completion: @escaping (Data, UInt64) -> Void
   ) {
     precondition(Thread.isMainThread)
     guard accountDisplayIsSafe, cameraAuthorized else {
-      completion(IOSQrCameraResponse.error("camera_inactive")); return
+      completion(IOSQrCameraResponse.error("camera_inactive"), 0); return
     }
     guard let root = cameraStorageOwner(handle), let frameUse = try? root.acquireUse() else {
-      completion(IOSQrCameraResponse.error("camera_inactive")); return
+      completion(IOSQrCameraResponse.error("camera_inactive"), 0); return
     }
-    if unifiedScans.ownsHandle(handle) {
-      defer { frameUse.close() }
-      switch unifiedScans.receive(handle: handle, fragment: fragment) {
-      case .paused:
-        completion(IOSQrCameraResponse.unifiedPaused(handle: handle)); return
-      case .inactive:
-        completion(IOSQrCameraResponse.error("camera_inactive")); return
-      case .unsupported:
-        completion(Self.jsonData(["ok": true, "handle": handle, "status": "unifiedUnsupported"])!)
-        return
-      case .candidate:
-        completion(Self.jsonData(["ok": true, "handle": handle, "status": "unifiedCandidate"])!)
-        return
-      }
-    }
-    if addressScans.ownsHandle(handle) {
-      defer { frameUse.close() }
-      switch addressScans.acceptCandidate(handle, text: fragment) {
-      case .accepted:
-        completion(Self.jsonData(["ok": true, "handle": handle, "status": "addressAccepted"])!)
-      case .invalid:
-        completion(Self.jsonData(["ok": true, "handle": handle, "status": "addressInvalid"])!)
-      case .inactive:
-        completion(IOSQrCameraResponse.error("camera_inactive"))
-      }
-      return
-    }
-    if signingRounds.ownsHandle(handle) {
-      guard IOSQrFrameValidator.isValidFragment(fragment),
-            let ticket = lifecycleGate.ticketIfActive(),
-            let token = signingRounds.token(for: handle) else {
-        frameUse.close(); completion(IOSQrCameraResponse.error("camera_inactive")); return
-      }
-      let bytes = Array(fragment.utf8)
-      let admissionTicket = rustAdmission.ticket()
-      let scanHandle = IOSNativeHandle(token)
-      rustQueue.async {
-        let reply: IOSNativeHandle<VaultRoundScanResult>? = self.rustAdmission.dispatch(admissionTicket) {
-          guard frameUse.isCurrent, self.lifecycleGate.isCurrent(ticket) else { return nil }
-          var scan = bytes.withUnsafeBufferPointer {
-            vault_round_scan_frame(scanHandle.value, $0.baseAddress, $0.count)
+    let bytes = Array(fragment.utf8)
+    let admissionTicket = rustAdmission.ticket()
+    rustQueue.async {
+      let frame: VaultCameraFrameResult? = self.rustAdmission.dispatch(admissionTicket) {
+        guard frameUse.isCurrent else { return nil }
+        return bytes.withUnsafeBufferPointer {
+          vault_camera_frame(cameraId, consumerEpoch, $0.baseAddress, $0.count)
+        }
+      } ?? nil
+      DispatchQueue.main.async {
+        defer { frameUse.close() }
+        guard let frame else {
+          completion(IOSQrCameraResponse.error("camera_inactive"), 0); return
+        }
+        let claim = frame.claim
+        self.cameraApplyResult(VaultLifecycleResult(
+          status: frame.status, effects: frame.effects, reply: frame.reply,
+          flags: frame.flags, ticket: frame.ticket, wake_ms: frame.wake_ms))
+        switch frame.outcome {
+        case VAULT_CAMERA_FRAME_IGNORED, VAULT_CAMERA_FRAME_DUPLICATE, VAULT_CAMERA_FRAME_BUSY:
+          completion(Data(), claim)
+        case VAULT_CAMERA_FRAME_PAUSED:
+          completion(IOSQrCameraResponse.unifiedPaused(handle: handle), claim)
+        case VAULT_CAMERA_FRAME_UNSUPPORTED:
+          completion(Self.jsonData(["ok": true, "handle": handle, "status": "unifiedUnsupported"]) ?? Data(), claim)
+        case VAULT_CAMERA_FRAME_FATAL:
+          switch frame.error {
+          case VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT:
+            _ = self.rejectSharedSpendCameraResource(cameraId: cameraId, handle: handle)
+            completion(IOSQrCameraResponse.error("camera_resource_limit"), claim)
+          case VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME:
+            completion(IOSQrCameraResponse.error("camera_invalid_frame"), claim)
+          default:
+            completion(IOSQrCameraResponse.error("camera_native"), claim)
           }
-          defer { withUnsafeMutableBytes(of: &scan) { IOSSharedSpendBytes.erase($0) } }
-          return IOSNativeHandle(scan)
-        } ?? nil
-        scanHandle.close()
-        DispatchQueue.main.async {
-          defer { reply?.close(); frameUse.close() }
-          // A frame already consumed by Rust must advance this exact scanner
-          // even under cover. A skipped dispatch can be scanned again.
-          let retained = frameUse.isCurrent && self.rustAdmission.isCurrent(admissionTicket)
-          if retained, reply == nil, !self.lifecycleGate.isCurrent(ticket),
-             self.signingRounds.canPauseCamera(handle) {
-            completion(IOSQrCameraResponse.unifiedPaused(handle: handle)); return
+        case VAULT_CAMERA_FRAME_PROGRESS, VAULT_CAMERA_FRAME_TERMINAL, VAULT_CAMERA_FRAME_ERROR:
+          switch frame.purpose {
+          case VAULT_CAMERA_PURPOSE_UNIFIED:
+            let status = frame.outcome == VAULT_CAMERA_FRAME_TERMINAL
+              ? "unifiedCandidate" : "unifiedUnsupported"
+            completion(Self.jsonData(["ok": true, "handle": handle, "status": status]) ?? Data(), claim)
+          case VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS:
+            let status = frame.outcome == VAULT_CAMERA_FRAME_TERMINAL
+              ? "addressAccepted" : "addressInvalid"
+            completion(Self.jsonData(["ok": true, "handle": handle, "status": status]) ?? Data(), claim)
+          case VAULT_CAMERA_PURPOSE_REQUEST_REVIEW:
+            guard let value = self.signingRounds.acceptCameraFrame(frame, handle: handle),
+                  let response = Self.jsonData(value),
+                  IOSQrCameraResponse.classify(response) != .invalid else {
+              completion(IOSQrCameraResponse.error("camera_native"), claim); return
+            }
+            completion(response, claim)
+          default:
+            completion(Data(), claim)
           }
-          guard retained, let reply else {
-            completion(IOSQrCameraResponse.error("camera_inactive")); return
-          }
-          if reply.value.frame_reply == VAULT_CAMERA_FRAME_PAUSED {
-            completion(IOSQrCameraResponse.unifiedPaused(handle: handle)); return
-          }
-          if reply.value.frame_reply == VAULT_CAMERA_FRAME_IGNORED {
-            completion(IOSQrCameraResponse.error("camera_inactive")); return
-          }
-          guard let value = self.signingRounds.acceptFrame(reply.value, handle: handle),
-                let response = Self.jsonData(value),
-                IOSQrCameraResponse.classify(response) != .invalid else {
-            completion(IOSQrCameraResponse.error("camera_native")); return
-          }
-          completion(response)
+        default:
+          completion(IOSQrCameraResponse.error("camera_native"), claim)
         }
       }
-      return
     }
-    frameUse.close()
-    completion(IOSQrCameraResponse.error("camera_inactive"))
+  }
+
+  /// Acknowledges an exact nonzero S8d delivery claim once after emission.
+  func finishScanFrame(cameraId: UInt64, claim: UInt64, delivered: Bool) {
+    guard claim != 0 else { return }
+    _ = vault_camera_frame_delivered(
+      cameraId, claim,
+      delivered ? VAULT_CAMERA_FRAME_DELIVERY_DELIVERED : VAULT_CAMERA_FRAME_DELIVERY_FAILED)
   }
 
   /// Physical storage root paired with a camera scan handle.

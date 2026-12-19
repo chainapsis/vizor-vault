@@ -97,6 +97,8 @@ internal object NativeBridge {
     external fun additionEffectsDone(ticket: Long, revision: Int, facts: Int, nowMs: Long): ByteArray?
     external fun cameraReserve(ticket: Long, viewId: Long, nowMs: Long, facts: Int): ByteArray?
     external fun cameraSnapshot(camera: Long): ByteArray?
+    external fun cameraFrame(camera: Long, consumerEpoch: Long, bytes: ByteArray): ByteArray?
+    external fun cameraFrameDelivered(camera: Long, claim: Long, delivered: Int): Int
     external fun sessionTransition(event: Int, ticket: Long): ByteArray?
     external fun sessionSnapshot(nativeFault: Int): ByteArray?
     external fun walletContextCheck(stage: Int, input: ByteBuffer, length: Int): ByteArray?

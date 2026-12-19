@@ -199,7 +199,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
 
     def test_required_suite_cases_cannot_be_replaced_by_unrelated_passes(self):
         suites = {"AppThemePreferencesTests", "PrivateWorkEffectsTests",
-                  "PrivateWorkRootDrainTests", "QrBoundaryVectorTests", "WalletPresentationChannelTests"}
+                  "PrivateWorkRootDrainTests", "WalletPresentationChannelTests"}
         for suite in sorted(suites):
             names = {name for name in self.selectors if name.startswith(suite + "/")}
             self.assertTrue(names, suite)

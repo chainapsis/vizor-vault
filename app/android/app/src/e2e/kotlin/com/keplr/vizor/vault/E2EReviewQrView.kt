@@ -590,7 +590,7 @@ internal class E2EReviewQrView(
             }
             check(array.length() in 1..if (activity.sourcePartBoundaryScenario == null) 128 else 257)
             List(array.length()) { index -> array.getString(index).also { frame ->
-                check(frame.length in 1..2048 && CameraFramePolicy.fragmentError(frame) == null)
+                check(frame.length in 1..2048 && E2ECameraFixturePolicy.fragmentError(frame) == null)
             } }
         }
     private var started = false
@@ -700,12 +700,12 @@ internal class E2EReviewQrView(
                         return@execute
                     }
             // This excluded length probe reaches the JNI bound directly. Normal
-            // camera input is rejected by CameraFramePolicy before native dispatch.
+            // camera input is rejected by fixture bounds before native dispatch.
             val payload = if (activity.intakeBudgetInput?.nativeLengthProbe == true) {
                 check(consumer.purpose == CameraPurpose.REQUEST_REVIEW)
                 sourceFrames[index].encodeToByteArray()
             } else checkNotNull(
-                CameraFramePolicy.nativePayload(consumer.purpose, consumer.handle, sourceFrames[index]),
+                E2ECameraFixturePolicy.nativePayload(consumer.purpose, consumer.handle, sourceFrames[index]),
             )
             if (activity.hasBoundaryDiagnostics) {
                 activity.appFaultCounters.deliveredFrames.incrementAndGet()

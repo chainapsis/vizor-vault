@@ -495,8 +495,10 @@ pub(crate) fn replay_unified_first_fragment(
     scan: &RoundScanHandle,
     fragment: &str,
 ) -> Result<RoundScanFrameResult, VaultNativeStatus> {
-    let replay = catch_unwind(AssertUnwindSafe(|| scan_frame_inner(scan, fragment, false)))
-        .unwrap_or(Err(VaultNativeStatus::Internal));
+    let replay = catch_unwind(AssertUnwindSafe(|| {
+        scan_frame_inner(scan, fragment, false, None)
+    }))
+    .unwrap_or(Err(VaultNativeStatus::Internal));
     match replay {
         Ok(result) => Ok(result),
         Err(replay_status) => match cancel_intake(scan) {
@@ -512,13 +514,22 @@ pub fn scan_frame(
     scan: &RoundScanHandle,
     fragment: &str,
 ) -> Result<RoundScanFrameResult, VaultNativeStatus> {
-    scan_frame_inner(scan, fragment, true)
+    scan_frame_inner(scan, fragment, true, None)
+}
+
+pub(crate) fn scan_frame_for_epoch(
+    scan: &RoundScanHandle,
+    fragment: &str,
+    epoch: Option<u64>,
+) -> Result<RoundScanFrameResult, VaultNativeStatus> {
+    scan_frame_inner(scan, fragment, true, epoch)
 }
 
 fn scan_frame_inner(
     scan: &RoundScanHandle,
     fragment: &str,
     camera_gate: bool,
+    epoch: Option<u64>,
 ) -> Result<RoundScanFrameResult, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
@@ -555,7 +566,7 @@ fn scan_frame_inner(
             {
                 let _ = viewing_api::camera::ensure_test_round_camera(&mut viewing, scan.clone());
             }
-            let reply = viewing_api::camera::scan_frame_reply(&viewing, scan, None, false);
+            let reply = viewing_api::camera::scan_frame_reply(&viewing, scan, epoch, false);
             if reply != viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS
                 && reply != viewing_api::camera::VAULT_CAMERA_FRAME_TERMINAL
             {

@@ -67,12 +67,6 @@ internal class QrCameraView(
     private val admission: CameraAdmission? get() = lease?.let {
         CameraAdmission(it.cameraId, it.viewId, it.handle, it.consumerEpoch, it.purpose)
     }
-    private fun frameAdmission(current: RustCameraLease): CameraAdmission? =
-        record?.source?.admission?.copy(
-            handle = current.handle,
-            generation = current.consumerEpoch,
-            purpose = current.purpose,
-        )
     private var physicalCloseDone = false
     private var physicalCloseClosing = false
     private val physicalCloseWaiters = mutableListOf<(Boolean) -> Unit>()
@@ -105,7 +99,6 @@ internal class QrCameraView(
     private var camera: Camera? = null
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
-    @Volatile private var lastFragment: String? = null
     private var startSeen = false
     private var startPending = false
     private var startupError: String? = null
@@ -211,10 +204,6 @@ internal class QrCameraView(
 
     private fun currentLease(): RustCameraLease? = lease?.takeIf { !disposed && !closed }
 
-    private fun stillCurrent(current: RustCameraLease): Boolean =
-        !closed && !disposed && !paused && !fenced &&
-            lease?.cameraId == current.cameraId && activity.ownsCameraLease(current)
-
     private fun bindCamera(completion: () -> Unit) {
         val finish = once(completion)
         val current = lease ?: run { finish(); return }
@@ -264,8 +253,6 @@ internal class QrCameraView(
         val current = lease
         if (current == null || paused || closed || disposed) { finish(); return }
         paused = true
-        lastFragment = null
-        analyzing.set(false)
         analysis?.clearAnalyzer()
         torch.pauseTorch { postAfterWorker { finish() } }
     }
@@ -275,8 +262,6 @@ internal class QrCameraView(
         val current = lease
         if (current == null || !paused || closed || disposed) { finish(); return }
         paused = false
-        lastFragment = null
-        analyzing.set(false)
         runCatching { analysis?.setAnalyzer(worker, analyzer) }.onFailure { fatal("camera_unavailable") }
         torch.republishTorch {
             previewView.previewStreamState.value?.let(::previewStreamChanged)
@@ -289,11 +274,9 @@ internal class QrCameraView(
         val current = lease ?: run { finish(); return }
         if (fenced || closed || disposed) { finish(); return }
         fenced = true
-        lastFragment = null
         postAfterWorker {
             try {
                 if (!disposed && lease?.cameraId == current.cameraId && !closed) {
-                    analyzing.set(false)
                     RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_FENCED, current.cameraId, 0)
                     activity.onCameraFenced(current)
                 }
@@ -308,8 +291,6 @@ internal class QrCameraView(
         current.consumerEpoch = snapshot.consumerEpoch
         CameraPurpose.fromRust(snapshot.purpose)?.let { current.purpose = it }
         fenced = true
-        lastFragment = null
-        analyzing.set(false)
         RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_REBOUND, current.cameraId, 0)
         finish()
     }
@@ -355,8 +336,6 @@ internal class QrCameraView(
         val current = lease ?: return
         if (current.cameraId != cameraId || closed || disposed) return
         fenced = false
-        lastFragment = null
-        analyzing.set(false)
         torch.publishTorchState()
     }
 
@@ -545,84 +524,48 @@ internal class QrCameraView(
 
     private fun analyze(image: ImageProxy) {
         try {
-            val current = currentLease()
-            if (current == null || paused || fenced) return
-            if (!analyzing.compareAndSet(false, true)) return
+            val current = currentLease()?.takeIf { !paused && !fenced } ?: return
+            val text = try { decoder.decode(image) } catch (_: Throwable) {
+                postFatal("camera_decode"); return
+            } ?: return
+            val raw = text.encodeToByteArray()
+            val result = try { activity.submitCameraFrame(current.cameraId, current.consumerEpoch, raw) }
+                catch (_: Throwable) { null }
+                finally { raw.fill(0) }
+            if (result == null) { postFatal("camera_decode"); return }
+            if (result.claim == 0L) { if (result.outcome == CameraFrame.FATAL) postFatal(frameError(result.error)); return }
             if (BuildConfig.DEBUG) lastAcceptedFrameTimestamp = image.imageInfo.timestamp
-            var delivered = false
-            try {
-                val fragment = CameraFramePolicy.lowercaseUr(decoder.decode(image) ?: return)
-                if (fragment == lastFragment) return
-                lastFragment = fragment
-                when (current.purpose) {
-                    CameraPurpose.UNIFIED -> {
-                        if (fragment.length > CameraFramePolicy.MAX_FRAGMENT_BYTES) {
-                            postFatal("camera_resource_limit"); return
-                        }
-                        if (fragment.any { it.code > 127 }) {
-                            mainHandler.post {
-                                if (stillCurrent(current)) {
-                                    frameAdmission(current)?.let { activity.unsupportedUnifiedCamera(it) }
-                                }
-                            }
-                            return
-                        }
-                        val bytes = fragment.toByteArray(Charsets.US_ASCII)
-                        delivered = true
-                        mainHandler.post {
-                            try {
-                                if (!stillCurrent(current)) return@post
-                                val ad = frameAdmission(current)
-                                val terminal = ad != null && activity.acceptUnifiedCamera(ad, bytes)
-                                if (!terminal) lastFragment = null
-                            } finally {
-                                bytes.fill(0); analyzing.set(false)
-                            }
-                        }
-                    }
-                    CameraPurpose.RECEIVE_ADDRESS -> {
-                        delivered = true
-                        mainHandler.post {
-                            try {
-                                if (!stillCurrent(current)) return@post
-                                val ad = frameAdmission(current)
-                                val accepted = ad != null && activity.acceptAddressCamera(ad, fragment)
-                                if (accepted) {
-                                    pendingAddressReply = "addressAccepted"
-                                } else {
-                                    lastFragment = null
-                                }
-                            } finally { analyzing.set(false) }
-                        }
-                    }
-                    CameraPurpose.REQUEST_REVIEW -> {
-                        CameraFramePolicy.channelError(fragment)?.let { postFatal(it); return }
-                        val command = fragment.toByteArray(Charsets.UTF_8)
-                        delivered = true
-                        mainHandler.post {
-                            try {
-                                if (!stillCurrent(current)) return@post
-                                val ad = frameAdmission(current)
-                                val reply = ad?.let { activity.dispatchCameraFrameReply(it, command) }
-                                if (reply == null) {
-                                    lastFragment = null
-                                } else {
-                                    emitResult(reply.payload)
-                                    if (reply.terminal) RustCameraAdapter.closeWithoutSnapshot()
-                                }
-                            } finally {
-                                command.fill(0); analyzing.set(false)
-                            }
-                        }
-                    }
-                }
-            } catch (_: Throwable) {
-                if (!delivered) postFatal("camera_decode")
-            } finally {
-                if (!delivered) analyzing.set(false)
+            analyzing.set(true)
+            if (!mainHandler.post { deliverFrameResult(current, result) }) {
+                activity.finishCameraFrame(current.cameraId, result.claim, false)
+                analyzing.set(false)
             }
         } finally {
             image.close()
+        }
+    }
+
+    private fun frameError(error: Int): String = when (error) {
+        CameraFrameError.RESOURCE_LIMIT -> "camera_resource_limit"
+        CameraFrameError.INVALID_FRAME -> "camera_invalid_frame"
+        else -> "camera_native"
+    }
+
+    private fun deliverFrameResult(current: RustCameraLease, result: CameraFrameResult) {
+        var delivered = false
+        try {
+            val purpose = CameraPurpose.fromRust(result.purpose) ?: current.purpose
+            val request = CameraAdmission(current.cameraId, current.viewId, current.handle, current.consumerEpoch, purpose)
+            if (result.outcome == CameraFrame.FATAL) fatal(frameError(result.error))
+            else {
+                val reply = activity.completeCameraFrame(request, result)
+                if (purpose == CameraPurpose.RECEIVE_ADDRESS && result.outcome == CameraFrame.TERMINAL) pendingAddressReply = "addressAccepted"
+                reply?.let { emitResult(it.payload) }
+            }
+            delivered = true
+        } finally {
+            activity.finishCameraFrame(current.cameraId, result.claim, delivered)
+            analyzing.set(false)
         }
     }
 

@@ -43,7 +43,7 @@ internal class E2EByteBoundaryInput private constructor(
             val array = carrier.getJSONArray("frames")
             check(array.length() in 1..ResponseLimits.requestSourceParts && array.length() == expected.getInt("deliveredAttempts"))
             val frames = List(array.length()) { index -> array.getString(index).also { frame ->
-                check(frame.length in 1..4096 && frame.all { it.code < 128 } && CameraFramePolicy.fragmentError(frame) == null)
+                check(frame.length in 1..4096 && frame.all { it.code < 128 } && E2ECameraFixturePolicy.fragmentError(frame) == null)
             } }
             check(frames.toSet().size == frames.size && frames.size == carrier.getInt("sourceParts"))
             check(frames.sumOf(String::length) == expected.getInt("cumulativeFrameBytes"))

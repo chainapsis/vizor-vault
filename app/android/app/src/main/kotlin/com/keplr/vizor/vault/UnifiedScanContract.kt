@@ -2,8 +2,11 @@ package com.keplr.vizor.vault
 
 import java.nio.ByteBuffer
 
+internal fun isValidHandle(handle: String): Boolean =
+    handle.length == 64 && handle.all { it in '0'..'9' || it in 'a'..'f' }
+
 internal fun unifiedIdentity(value: Any?): String? = (value as? String)?.takeIf {
-    CameraFramePolicy.isValidHandle(it) && it.any { digit -> digit != '0' }
+    isValidHandle(it) && it.any { digit -> digit != '0' }
 }
 
 internal enum class UnifiedScanPurpose { ANY, ADDRESS }

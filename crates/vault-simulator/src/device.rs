@@ -99,7 +99,7 @@ fn camera_fragment(mut ur: String) -> Result<String> {
     if ur.len() > vault_protocol::MAX_UR_FRAGMENT_BYTES {
         return Err(VaultNativeStatus::ResourceLimit);
     }
-    // Match CameraFramePolicy.lowercaseUr, including its case-sensitive prefix.
+    // Match Rust camera frame normalization, including its case-sensitive prefix.
     if ur.starts_with("UR:") {
         ur.make_ascii_lowercase();
     }

@@ -136,6 +136,38 @@ extension IOSSigningRoundCoordinator {
   }
 
   /// Rust already moved on, so its final frame is accepted while it stops.
+  func acceptCameraFrame(_ result: VaultCameraFrameResult, handle alias: String) -> [String: Any]? {
+    precondition(Thread.isMainThread)
+    guard let current = operation, let scan = scan(alias), retained(current) else { return nil }
+    switch result.outcome {
+    case VAULT_CAMERA_FRAME_TERMINAL:
+      if result.expected_fragments > 0, result.unique_fragments <= result.expected_fragments {
+        scan.progress = IOSSelectedScanProgress(
+          unique: result.unique_fragments,
+          expected: result.expected_fragments)
+      }
+      return ["ok": true, "handle": alias, "status": "sharedSpendAccepted"]
+    case VAULT_CAMERA_FRAME_PROGRESS:
+      let value: [String: Any] = [
+        "uniqueFragments": result.unique_fragments, "expectedFragments": result.expected_fragments,
+      ]
+      if result.expected_fragments > 0, result.unique_fragments <= result.expected_fragments {
+        scan.progress = IOSSelectedScanProgress(
+          unique: result.unique_fragments,
+          expected: result.expected_fragments)
+      }
+      native.event(envelope(current, phase: "scanProgress", result: value))
+      return ["ok": true, "handle": alias, "status": "incomplete"].merging(value) { old, _ in old }
+    case VAULT_CAMERA_FRAME_ERROR:
+      fail(current, result.error_status == VaultStatusCode.internalError ? .storage :
+        IOSVaultFailure.requestRefusal(result.error_status) ??
+          (result.error_status == VaultStatusCode.expired ? .expired : .native))
+      return nil
+    default:
+      return nil
+    }
+  }
+
   func acceptFrame(_ result: VaultRoundScanResult, handle alias: String) -> [String: Any]? {
     precondition(Thread.isMainThread)
     guard let current = operation, let scan = scan(alias), retained(current) else { return nil }
