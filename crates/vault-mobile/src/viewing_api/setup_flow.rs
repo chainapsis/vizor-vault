@@ -457,6 +457,24 @@ impl SetupFlow {
         }
     }
 
+    fn complete_saved(&mut self) {
+        if let Some(save) = self.save.as_mut() {
+            save.committed = true;
+            save.clear_secrets();
+        }
+        self.save = None;
+        self.late_save = None;
+        self.saved_committed = true;
+        self.settle(
+            Phase::Completed,
+            VAULT_SETUP_OUTCOME_COMPLETED,
+            VAULT_SETUP_REFUSAL_NONE,
+            VAULT_SETUP_ACTION_RETIRE,
+        );
+        self.cleanup = 0;
+        crate::vault_api::setup_draft_reset();
+    }
+
     fn snapshot(&self, borrow_open: bool) -> VaultSetupSnapshot {
         let mut flags = 0;
         if self.suspended_revision.is_some() {
@@ -597,8 +615,12 @@ impl SetupFlows {
         flow.now_ms = now_ms;
         let mut terminal_now = false;
         let mut retired_late = None;
+        let mut complete_now = false;
         if let Some(save) = flow.save.as_mut() {
-            if now_ms >= save.deadline_ms && save.cancel_reason.is_none() {
+            let deadline_passed = now_ms >= save.deadline_ms;
+            if deadline_passed && save.committed {
+                complete_now = true;
+            } else if deadline_passed && save.cancel_reason.is_none() {
                 save.cancel_reason = Some(RevokeReason::Expired);
                 save.retry_at_ms = 0;
                 if save.step < VAULT_SETUP_WORK_SAVE_COMMIT {
@@ -613,7 +635,9 @@ impl SetupFlows {
                 flow.bump();
             }
         }
-        if terminal_now {
+        if complete_now {
+            flow.complete_saved();
+        } else if terminal_now {
             terminal_after_deadline(flow, RevokeReason::Expired);
         } else if let Some(late) = retired_late {
             if let Some(mut save) = flow.save.take() {
@@ -2658,27 +2682,24 @@ fn save_work_done(
             let Some(save) = flow.save.as_ref() else {
                 return result_for(flow, VAULT_SETUP_OUTCOME_INVALID_REQUEST, now_ms);
             };
-            let expired = now_ms >= save.deadline_ms || save.cancel_reason.is_some();
+            let deadline_passed = now_ms >= save.deadline_ms;
             let failed = || SaveDecision::Fail {
                 outcome: VAULT_SETUP_OUTCOME_STORAGE,
                 refusal: VAULT_SETUP_REFUSAL_STORAGE,
             };
-            let expired_or_failed = || {
-                if expired || save.cancel_reason == Some(RevokeReason::Expired) {
+            let stopped = || {
+                if let Some(reason) = save.cancel_reason {
+                    SaveDecision::Fail {
+                        outcome: reason.outcome(),
+                        refusal: reason.refusal(),
+                    }
+                } else if deadline_passed {
                     SaveDecision::Fail {
                         outcome: VAULT_SETUP_OUTCOME_EXPIRED,
                         refusal: VAULT_SETUP_REFUSAL_EXPIRED,
                     }
                 } else {
-                    match save.cancel_reason {
-                        Some(
-                            RevokeReason::Lock | RevokeReason::Background | RevokeReason::Destroy,
-                        ) => SaveDecision::Fail {
-                            outcome: VAULT_SETUP_OUTCOME_INTERRUPTED,
-                            refusal: VAULT_SETUP_REFUSAL_INACTIVE,
-                        },
-                        _ => failed(),
-                    }
+                    failed()
                 }
             };
             match work {
@@ -2686,9 +2707,13 @@ fn save_work_done(
                     if status == VAULT_SETUP_WORK_RESULT_PENDING {
                         SaveDecision::Pending
                     } else if status != VAULT_SETUP_WORK_RESULT_OK {
-                        failed()
-                    } else if expired {
-                        expired_or_failed()
+                        if save.cancel_reason.is_some() || deadline_passed {
+                            stopped()
+                        } else {
+                            failed()
+                        }
+                    } else if save.cancel_reason.is_some() || deadline_passed {
+                        stopped()
                     } else {
                         SaveDecision::Next(VAULT_SETUP_WORK_SAVE_STAGE)
                     }
@@ -2701,11 +2726,8 @@ fn save_work_done(
                         || bytes[..32].iter().all(|byte| *byte == 0)
                     {
                         failed()
-                    } else if expired {
-                        SaveDecision::Fail {
-                            outcome: VAULT_SETUP_OUTCOME_EXPIRED,
-                            refusal: VAULT_SETUP_REFUSAL_EXPIRED,
-                        }
+                    } else if save.cancel_reason.is_some() || deadline_passed {
+                        stopped()
                     } else if flow.use_biometrics && bytes.len() == 49 {
                         SaveDecision::Next(VAULT_SETUP_WORK_BIOMETRIC_BIND)
                     } else {
@@ -2720,11 +2742,8 @@ fn save_work_done(
                         VAULT_SETUP_WORK_RESULT_SKIPPED | VAULT_SETUP_WORK_RESULT_MISMATCH
                     ) || status == VAULT_SETUP_WORK_RESULT_OK
                     {
-                        if expired {
-                            SaveDecision::Fail {
-                                outcome: VAULT_SETUP_OUTCOME_EXPIRED,
-                                refusal: VAULT_SETUP_REFUSAL_EXPIRED,
-                            }
+                        if save.cancel_reason.is_some() || deadline_passed {
+                            stopped()
                         } else {
                             SaveDecision::Next(VAULT_SETUP_WORK_SAVE_COMMIT)
                         }
@@ -2734,43 +2753,53 @@ fn save_work_done(
                 }
                 VAULT_SETUP_WORK_SAVE_COMMIT => {
                     // The commit settlement byte is the only durable proof. It
-                    // wins over PENDING and over any failure code.
+                    // wins over PENDING, cancellation, deadline and any failure code.
                     if settlement_byte(bytes) == Some(1)
                         || (status == VAULT_SETUP_WORK_RESULT_OK
                             && settlement_byte(bytes) != Some(0))
                     {
                         SaveDecision::Next(VAULT_SETUP_WORK_SAVE_ACK)
-                    } else if status == VAULT_SETUP_WORK_RESULT_PENDING {
+                    } else if status == VAULT_SETUP_WORK_RESULT_PENDING && !deadline_passed {
                         SaveDecision::Pending
                     } else if matches!(
                         status,
                         VAULT_SETUP_WORK_RESULT_UNCERTAIN | VAULT_SETUP_WORK_RESULT_LOST
                     ) || matches!(settlement_byte(bytes), Some(2 | 3))
+                        || deadline_passed
                     {
                         SaveDecision::Fail {
                             outcome: VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN,
                             refusal: VAULT_SETUP_REFUSAL_STORAGE,
                         }
                     } else {
-                        expired_or_failed()
+                        stopped()
                     }
                 }
                 VAULT_SETUP_WORK_SAVE_ACK => {
-                    if status == VAULT_SETUP_WORK_RESULT_PENDING {
+                    if save.committed {
+                        if deadline_passed {
+                            SaveDecision::Complete
+                        } else if status == VAULT_SETUP_WORK_RESULT_PENDING {
+                            SaveDecision::Pending
+                        } else {
+                            // Once COMMIT proves durable storage, only completion
+                            // is possible; an ACK error, Lock or cancel cannot undo it.
+                            SaveDecision::Complete
+                        }
+                    } else if status == VAULT_SETUP_WORK_RESULT_PENDING && !deadline_passed {
                         SaveDecision::Pending
-                    } else if save.committed {
-                        SaveDecision::Complete
                     } else if matches!(
                         status,
                         VAULT_SETUP_WORK_RESULT_UNCERTAIN | VAULT_SETUP_WORK_RESULT_LOST
                     ) || matches!(settlement_byte(bytes), Some(2 | 3))
+                        || deadline_passed
                     {
                         SaveDecision::Fail {
                             outcome: VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN,
                             refusal: VAULT_SETUP_REFUSAL_STORAGE,
                         }
                     } else {
-                        expired_or_failed()
+                        stopped()
                     }
                 }
                 _ => SaveDecision::Fail {
@@ -2846,23 +2875,7 @@ fn save_work_done(
         }
         SaveDecision::Complete => {
             let flow = owner.setup.flow.as_mut().expect("flow exists");
-            if let Some(save) = flow.save.as_mut() {
-                save.committed = true;
-                save.clear_secrets();
-            }
-            flow.save = None;
-            flow.late_save = None;
-            flow.saved_committed = true;
-            flow.phase = Phase::Completed;
-            flow.outcome = VAULT_SETUP_OUTCOME_COMPLETED;
-            flow.refusal = VAULT_SETUP_REFUSAL_NONE;
-            flow.cleanup = 0;
-            flow.pending_work = VAULT_SETUP_WORK_NONE;
-            flow.action = VAULT_SETUP_ACTION_RETIRE;
-            flow.revision = flow.revision.saturating_add(1).max(1);
-            flow.unacked = true;
-            flow.generation = flow.generation.wrapping_add(1);
-            crate::vault_api::setup_draft_reset();
+            flow.complete_saved();
             result_for(flow, VAULT_SETUP_OUTCOME_COMPLETED, now_ms)
         }
         SaveDecision::Fail { outcome, refusal } => {

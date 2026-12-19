@@ -1011,7 +1011,7 @@ fn save_pending_retries_with_a_new_revision_and_short_backoff_wake() {
 }
 
 #[test]
-fn save_deadline_skips_sleep_and_late_durable_ack_wins_over_uncertain_ending() {
+fn save_deadline_after_commit_proof_completes_the_saved_wallet() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
     let child = credential_ticket();
@@ -1048,21 +1048,23 @@ fn save_deadline_skips_sleep_and_late_durable_ack_wins_over_uncertain_ending() {
     let (kind, _, _) = work(ticket);
     assert_eq!(kind, VAULT_SETUP_WORK_SAVE_ACK);
     // 300 seconds pass on the sleep-inclusive clock without any work result.
+    // The durable commit proof already exists, so the saved wallet completes.
     let deadline = NOW + 300_000;
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
     assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     let snap = snapshot(ticket);
-    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
-    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
-    assert_eq!(snap.cleanup, 2);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_COMPLETED);
+    assert_eq!(snap.cleanup, 0);
     assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
-    // The late, durable acknowledgement still wins with its committed byte.
+    assert_ne!(snap.flags & VAULT_SETUP_FLAG_SAVE_COMMITTED, 0);
+    // A late acknowledgement reply cannot undo the completed result.
     let late = work_done_with_revision(
         ticket,
         VAULT_SETUP_WORK_SAVE_ACK,
         VAULT_SETUP_WORK_RESULT_STORAGE,
         before_deadline.revision,
-        &[1],
+        &[],
         deadline + 1,
     );
     assert_eq!(late.reply, VAULT_SETUP_OUTCOME_COMPLETED);
@@ -1659,16 +1661,26 @@ fn map_wallet_reply_to_work_status(code: u32) -> u32 {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RealSaveTwist {
+    None,
+    LockAfterCommit,
+    CancelAfterCommit,
+    LostCommitReply,
+    LockAtAck,
+    CancelAtAck,
+    LostAckReply,
+}
+
 /// One real-wallet save helper: drives words, quiz, wallet command 8 prepare,
 /// command 14 stage, command 33 commit and command 4 acknowledgement through
-/// the actual files. `twist` runs after the commit handle work is fetched and
-/// before the commit command, and after the commit result.
+/// the actual files.
 fn drive_real_save(
     ticket: u64,
     root: &[u8],
     pin: &[u8],
     now_ms: u64,
-    twist: impl FnOnce(u64),
+    twist: RealSaveTwist,
 ) -> (VaultLifecycleResult, Vec<u8>) {
     let child = credential_ticket();
     let chosen = choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, now_ms);
@@ -1721,13 +1733,49 @@ fn drive_real_save(
     assert_eq!(next.reply, VAULT_SETUP_OUTCOME_NONE);
     let _ = revision;
     // Work SAVE_COMMIT: real wallet command 33 persists the staged document.
-    let (kind, _, handle) = work(ticket);
+    let (kind, commit_revision, handle) = work(ticket);
     assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
     assert_eq!(handle, staged_handle);
-    twist(ticket);
     let commit_reply = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged_handle, &[]]);
     assert_eq!(commit_reply.code, OK, "wallet command 33 commits");
     assert_eq!(commit_reply.extra.as_slice(), &[1]);
+    match twist {
+        RealSaveTwist::LockAfterCommit => {
+            let _ = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, now_ms + 1, 0, 0);
+            assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_SAVING);
+        }
+        RealSaveTwist::CancelAfterCommit => {
+            let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, now_ms + 1);
+            assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_NONE);
+            assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_SAVING);
+        }
+        _ => {}
+    }
+    if twist == RealSaveTwist::LostCommitReply {
+        let lost = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_COMMIT,
+            VAULT_SETUP_WORK_RESULT_LOST,
+            commit_revision,
+            &[],
+            now_ms + 1,
+        );
+        assert_eq!(lost.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_FAILED);
+        let late = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_COMMIT,
+            VAULT_SETUP_WORK_RESULT_STORAGE,
+            commit_revision,
+            &commit_reply.extra,
+            now_ms + 2,
+        );
+        assert_eq!(late.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+        let saved = crate::storage::with_wallet(|files| files.document_required()).unwrap();
+        assert!(saved.iter().any(|byte| *byte != 0));
+        crate::vault_api::assert_draft_empty_for_test();
+        return (late, saved.to_vec());
+    }
     let next = work_done(
         ticket,
         VAULT_SETUP_WORK_SAVE_COMMIT,
@@ -1741,21 +1789,54 @@ fn drive_real_save(
     let (kind, _, handle) = work(ticket);
     assert_eq!(kind, VAULT_SETUP_WORK_SAVE_ACK);
     assert_eq!(handle, staged_handle);
+    match twist {
+        RealSaveTwist::LockAtAck => {
+            let _ = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, now_ms + 2, 0, 0);
+            assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_SAVING);
+            assert_eq!(raw_call(6, [&[]; 8]).code, OK, "wallet command 6 locks");
+        }
+        RealSaveTwist::CancelAtAck => {
+            let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, now_ms + 2);
+            assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_NONE);
+            assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_SAVING);
+        }
+        _ => {}
+    }
     let ack_reply = raw_call(4, [&[], &[], &[], &[], &[], &[], &staged_handle, &[]]);
-    assert_eq!(ack_reply.code, OK, "wallet command 4 acknowledges");
-    assert!(
-        ack_reply.extra.is_empty(),
-        "command 4 sends no settlement byte"
-    );
-    let completed = work_done(
-        ticket,
-        VAULT_SETUP_WORK_SAVE_ACK,
-        map_wallet_reply_to_work_status(ack_reply.code),
-        &ack_reply.extra,
-        now_ms,
-    );
     let saved = crate::storage::with_wallet(|files| files.document_required()).unwrap();
     assert!(saved.iter().any(|byte| *byte != 0));
+    let completed = if twist == RealSaveTwist::LostAckReply {
+        work_done(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_ACK,
+            VAULT_SETUP_WORK_RESULT_LOST,
+            &[],
+            now_ms + 3,
+        )
+    } else {
+        if matches!(
+            twist,
+            RealSaveTwist::LockAfterCommit | RealSaveTwist::LockAtAck
+        ) {
+            assert_ne!(
+                ack_reply.code, OK,
+                "Lock invalidates the gate so ACK is refused"
+            );
+        } else {
+            assert_eq!(ack_reply.code, OK, "wallet command 4 acknowledges");
+            assert!(
+                ack_reply.extra.is_empty(),
+                "command 4 sends no settlement byte"
+            );
+        }
+        work_done(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_ACK,
+            map_wallet_reply_to_work_status(ack_reply.code),
+            &ack_reply.extra,
+            now_ms + 3,
+        )
+    };
     (completed, saved.to_vec())
 }
 
@@ -1767,7 +1848,7 @@ fn real_wallet_save_completes_through_commands_with_pin() {
     let initial = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
     assert_eq!(initial.code, OK);
     let ticket = begin_create();
-    let (completed, saved) = drive_real_save(ticket, &root, b"123456", NOW, |_| {});
+    let (completed, saved) = drive_real_save(ticket, &root, b"123456", NOW, RealSaveTwist::None);
     assert_eq!(completed.reply, VAULT_SETUP_OUTCOME_COMPLETED);
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED);
@@ -1781,6 +1862,37 @@ fn real_wallet_save_completes_through_commands_with_pin() {
     assert_eq!(&presentation.extra[132..141], b"\x01\x012026-11");
     let _ = crate::vault_work_end(ticket);
     assert_eq!(call(6, [&[]; 8]).code, OK);
+}
+
+#[test]
+fn real_wallet_save_reports_completed_around_commit_and_ack_errors() {
+    for twist in [
+        RealSaveTwist::LockAfterCommit,
+        RealSaveTwist::CancelAfterCommit,
+        RealSaveTwist::LostCommitReply,
+        RealSaveTwist::LockAtAck,
+        RealSaveTwist::CancelAtAck,
+        RealSaveTwist::LostAckReply,
+    ] {
+        let _guard = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let initial = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(initial.code, OK);
+        let ticket = begin_create();
+        let (completed, saved) = drive_real_save(ticket, &root, b"123456", NOW, twist);
+        assert_eq!(
+            completed.reply, VAULT_SETUP_OUTCOME_COMPLETED,
+            "twist {twist:?}"
+        );
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED, "twist {twist:?}");
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_COMPLETED);
+        assert_ne!(saved.as_slice(), initial.doc.as_slice());
+        crate::vault_api::assert_draft_empty_for_test();
+        let _ = crate::vault_work_end(ticket);
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
 }
 
 fn rec_action_name(action: u32) -> &'static str {
