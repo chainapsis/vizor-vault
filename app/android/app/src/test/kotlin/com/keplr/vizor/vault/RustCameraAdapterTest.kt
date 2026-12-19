@@ -151,6 +151,7 @@ private class AdapterFakeHost : RustCameraHost {
     var holdClose = false
     var pendingClose: ((Boolean) -> Unit)? = null
     val reportedClose = mutableListOf<Boolean>()
+    var onCaptureClosedReported: ((Boolean) -> Unit)? = null
     val ingress = mutableListOf<Long>()
     val refused = mutableListOf<Pair<Long, Int>>()
     var releaseResult = true
@@ -181,7 +182,10 @@ private class AdapterFakeHost : RustCameraHost {
 
     override fun openIngress(cameraId: Long) { ingress += cameraId }
     override fun cameraRefused(cameraId: Long, refusal: Int) { refused += cameraId to refusal }
-    override fun captureClosedReported(ok: Boolean) { reportedClose += ok }
+    override fun captureClosedReported(ok: Boolean) {
+        reportedClose += ok
+        onCaptureClosedReported?.invoke(ok)
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -272,6 +276,33 @@ class RustCameraAdapterTest {
             it.first == LifecycleEvent.CAMERA_CAPTURE_CLOSED && it.second == lease.cameraId
         })
         assertEquals(listOf(false), host.reportedClose)
+    }
+
+    @Test fun failedCloseSchedulesOneRetryAndStopDoesNotDoubleClose() {
+        val (lease, host, _) = reserve()
+        host.closeOutcomes.addAll(listOf(false, true))
+        host.onCaptureClosedReported = { ok ->
+            if (!ok) RustCameraAdapter.stopRecord(lease.cameraId)
+        }
+        var first: Boolean? = null
+        RustCameraAdapter.closeWithoutSnapshot { first = it }
+        assertEquals(false, first)
+        assertEquals(1, host.closeCalls)
+        assertEquals(listOf(false), host.reportedClose)
+        // A stop after the failed close joins the existing retry owner; it
+        // must not start an immediate second physical attempt.
+        assertEquals(1, host.closeCalls)
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        looper.idleFor(java.time.Duration.ofMillis(99))
+        assertEquals(1, host.closeCalls)
+        looper.idleFor(java.time.Duration.ofMillis(1))
+        assertEquals(2, host.closeCalls)
+        assertEquals(listOf(false), host.reportedClose)
+        RustCameraAdapter.stopRecord(lease.cameraId)
+        assertEquals(2, host.closeCalls)
+        RustCameraAdapter.releaseHost(lease.cameraId)
+        assertFalse(RustCameraAdapter.hasCamera)
+        assertEquals(1, host.releaseCalls)
     }
 
     @Test fun failedCloseWithCloseEffectReportsOnceAndNeverRecursesInTheSameCall() {

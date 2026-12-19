@@ -206,6 +206,21 @@ internal object RustCameraAdapter {
         }
     }
 
+    /**
+     * A stopped capture record joins the existing close owner. While a failed
+     * close is being retried, or after its cleanup fault is already reported,
+     * the scheduled retry alone owns the next physical attempt; a stop only
+     * keeps the view hidden and the record failed. A real close request still
+     * enters through [effect] and [closeWithoutSnapshot].
+     */
+    fun stopRecord(cameraId: Long) {
+        if (!onMainNow()) { main.post { stopRecord(cameraId) }; return }
+        val current = lease ?: return
+        if (current.cameraId != cameraId || closeReceiptFor == cameraId) return
+        if (closeRetryScheduled || closeFailureReportedFor == cameraId) return
+        closeWithoutSnapshot()
+    }
+
     /** bit 17: close whatever camera this process holds without reading the snapshot. */
     fun closeWithoutSnapshot(completion: ((Boolean) -> Unit)? = null) {
         if (!onMainNow()) { main.post { closeWithoutSnapshot(completion) }; return }

@@ -453,7 +453,8 @@ internal class QrCameraView(
                 completeRecordWithoutLiveSlot(record)
                 RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_CAPTURE_CLOSED, current.cameraId, 0)
             } else {
-                RustCameraAdapter.closeWithoutSnapshot()
+                previewView.visibility = View.INVISIBLE
+                RustCameraAdapter.stopRecord(current.cameraId)
             }
         } else {
             completeRecordWithoutLiveSlot(record)
