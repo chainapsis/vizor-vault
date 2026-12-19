@@ -240,6 +240,7 @@ struct SettingsFlow {
     commit_sent: bool,
     commit_in_flight: bool,
     ack_in_flight: bool,
+    taken_revision: Option<u32>,
     cancel_reason: Option<u32>,
     generation: u64,
 }
@@ -289,6 +290,7 @@ impl SettingsFlow {
             commit_sent: false,
             commit_in_flight: false,
             ack_in_flight: false,
+            taken_revision: None,
             cancel_reason: None,
             generation: 0,
         };
@@ -302,8 +304,10 @@ impl SettingsFlow {
 
     fn durable_wait(&self) -> bool {
         match self.phase {
-            Phase::PolicyWrite => !self.awaiting_foreground,
-            Phase::RetireEnrollment => true,
+            Phase::PolicyWrite => self.taken_revision == Some(self.revision),
+            Phase::RetireEnrollment => {
+                self.prepared_outcome.is_some() || self.taken_revision == Some(self.revision)
+            }
             Phase::PolicyReadback => matches!(
                 self.readback,
                 Some(ReadbackKind::PolicyWrite | ReadbackKind::Removal)
@@ -343,6 +347,7 @@ impl SettingsFlow {
     fn bump(&mut self) {
         self.revision = self.revision.saturating_add(1).max(1);
         self.unacked = true;
+        self.taken_revision = None;
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -988,15 +993,15 @@ pub extern "C" fn vault_settings_work(ticket: u64) -> VaultSettingsWork {
         bytes: VaultMobileBuffer::empty(),
     };
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(owner) = healthy_lock() else {
+        let Ok(mut owner) = healthy_lock() else {
             let mut value = empty();
             value.status = VaultNativeStatus::Internal;
             return value;
         };
-        let Some(flow) = owner.biometric_settings.current(ticket) else {
+        let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
+        let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
             return empty();
         };
-        let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         if !flow.active() || flow.awaiting_foreground || (!live && !flow.durable_wait()) {
             return empty();
         }
@@ -1004,6 +1009,7 @@ pub extern "C" fn vault_settings_work(ticket: u64) -> VaultSettingsWork {
         if work == VAULT_SETTINGS_WORK_NONE {
             return empty();
         }
+        flow.taken_revision = Some(flow.revision);
         VaultSettingsWork {
             status: VaultNativeStatus::Ok,
             work,

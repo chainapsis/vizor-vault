@@ -133,6 +133,67 @@ fn lock_now(now_ms: u64) -> VaultLifecycleResult {
     )
 }
 
+fn background_now(now_ms: u64) -> VaultLifecycleResult {
+    crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_BACKGROUND,
+        now_ms,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        0,
+    )
+}
+
+fn wake_now(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    crate::vault_lifecycle_event(
+        LIFECYCLE_WAKE,
+        now_ms,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        ticket,
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsInterruption {
+    Lock,
+    Cancel,
+    Background,
+    Expire,
+}
+
+fn interrupt_settings(
+    ticket: u64,
+    interruption: SettingsInterruption,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    match interruption {
+        SettingsInterruption::Lock => lock_now(now_ms),
+        SettingsInterruption::Cancel => cancel(ticket, VAULT_SETTINGS_REASON_USER, now_ms),
+        SettingsInterruption::Background => background_now(now_ms),
+        SettingsInterruption::Expire => wake_now(ticket, now_ms),
+    }
+}
+
+fn drive_to_policy_write(h: &mut NativeHarness, ticket: u64) -> VaultSettingsSnapshot {
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_POLICY_WRITE, NOW);
+    assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+    ready
+}
+
+fn drive_to_removal(h: &mut NativeHarness, ticket: u64) -> VaultSettingsSnapshot {
+    let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_DISABLE, 0, &h.session, NOW);
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT, NOW);
+    assert_eq!(ready.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT);
+    ready
+}
+
 #[derive(Clone)]
 struct NativeHarness {
     root: Vec<u8>,
@@ -868,7 +929,7 @@ fn expired_late_bind_retirement_finishes_and_never_stays_busy() {
 }
 
 #[test]
-fn policy_write_and_readback_survive_lock_and_late_failure_blocks_storage() {
+fn policy_write_taken_waits_for_lock_and_readback_completes() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
     let ticket = new_ticket();
@@ -882,11 +943,15 @@ fn policy_write_and_readback_survive_lock_and_late_failure_blocks_storage() {
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
     let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_POLICY_WRITE, NOW);
     assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+    let (work, revision, bytes) = work_bytes(ticket);
+    assert_eq!(work, VAULT_SETTINGS_WORK_POLICY_WRITE);
+    assert_eq!(revision, ready.revision);
+    assert_eq!(bytes.len(), 18);
     let locked = lock_now(NOW + 1);
     assert_ne!(
         locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
         0,
-        "Lock records cancellation without undoing an issued policy write"
+        "Lock records cancellation without undoing a taken policy write"
     );
     let after_lock = snapshot(ticket);
     assert_eq!(after_lock.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
@@ -901,6 +966,174 @@ fn policy_write_and_readback_survive_lock_and_late_failure_blocks_storage() {
     assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED);
     assert_eq!(h.record, Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)));
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn policy_write_and_removal_not_taken_are_stopped_by_interruptions() {
+    for interruption in [
+        SettingsInterruption::Lock,
+        SettingsInterruption::Cancel,
+        SettingsInterruption::Background,
+        SettingsInterruption::Expire,
+    ] {
+        for removal in [false, true] {
+            let _guard = crate::lock_process_owner_for_test();
+            let mut h =
+                NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+            let ticket = new_ticket();
+            let ready = if removal {
+                drive_to_removal(&mut h, ticket)
+            } else {
+                drive_to_policy_write(&mut h, ticket)
+            };
+            let at = if interruption == SettingsInterruption::Expire {
+                DEADLINE
+            } else {
+                NOW + 1
+            };
+            let _ = interrupt_settings(ticket, interruption, at);
+            let expected = if interruption == SettingsInterruption::Expire {
+                VAULT_SETTINGS_OUTCOME_EXPIRED
+            } else {
+                VAULT_SETTINGS_OUTCOME_CANCELLED
+            };
+            if interruption != SettingsInterruption::Cancel {
+                let interrupted = snapshot(ticket);
+                assert_eq!(
+                    interrupted.action, VAULT_SETTINGS_ACTION_CANCEL,
+                    "{interruption:?} removal={removal} must revoke an untaken action"
+                );
+                assert_eq!(interrupted.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+            }
+            let leaked = crate::vault_settings_work(ticket);
+            if leaked.status == VaultNativeStatus::Ok {
+                // SAFETY: free the returned owned buffer before failing.
+                unsafe { crate::vault_mobile_free(leaked.bytes) };
+                panic!(
+                    "{interruption:?} removal={removal} still handed out work {}",
+                    leaked.work
+                );
+            }
+            let finished = cancel(
+                ticket,
+                if interruption == SettingsInterruption::Expire {
+                    VAULT_SETTINGS_REASON_EXPIRED
+                } else {
+                    VAULT_SETTINGS_REASON_USER
+                },
+                if interruption == SettingsInterruption::Expire {
+                    DEADLINE + 1
+                } else {
+                    NOW + 2
+                },
+            );
+            assert_eq!(
+                finished.reply, expected,
+                "{interruption:?} removal={removal}"
+            );
+            let terminal = snapshot(ticket);
+            assert_eq!(terminal.action, 0, "{interruption:?} removal={removal}");
+            assert_eq!(
+                terminal.outcome, expected,
+                "{interruption:?} removal={removal}"
+            );
+            if removal {
+                assert_eq!(h.retires, 0, "{interruption:?} must not retire");
+            } else {
+                assert_eq!(h.policy_writes, 0, "{interruption:?} must not write");
+            }
+            assert_eq!(
+                h.record,
+                Some((true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS)),
+                "{interruption:?} removal={removal} preserved the policy"
+            );
+            assert_ne!(ready.action, 0);
+            assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        }
+    }
+}
+
+#[test]
+fn policy_write_and_removal_taken_wait_for_interruptions_then_complete() {
+    for interruption in [
+        SettingsInterruption::Lock,
+        SettingsInterruption::Cancel,
+        SettingsInterruption::Background,
+        SettingsInterruption::Expire,
+    ] {
+        for removal in [false, true] {
+            let _guard = crate::lock_process_owner_for_test();
+            let mut h =
+                NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+            let ticket = new_ticket();
+            let ready = if removal {
+                drive_to_removal(&mut h, ticket)
+            } else {
+                drive_to_policy_write(&mut h, ticket)
+            };
+            let (work, revision, bytes) = work_bytes(ticket);
+            assert_eq!(
+                work,
+                if removal {
+                    VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE
+                } else {
+                    VAULT_SETTINGS_WORK_POLICY_WRITE
+                },
+                "{interruption:?} removal={removal}"
+            );
+            assert_eq!(revision, ready.revision);
+            assert_eq!(bytes.len(), 17 + usize::from(!removal));
+            let at = if interruption == SettingsInterruption::Expire {
+                DEADLINE
+            } else {
+                NOW + 1
+            };
+            let interrupted = interrupt_settings(ticket, interruption, at);
+            if interruption == SettingsInterruption::Cancel {
+                assert_eq!(
+                    interrupted.reply, VAULT_SETTINGS_OUTCOME_NONE,
+                    "cancellation waits for a taken removal/write"
+                );
+            } else if interruption == SettingsInterruption::Lock {
+                assert_ne!(
+                    interrupted.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+                    0,
+                    "Lock records cancellation while the taken work settles"
+                );
+            }
+            let after = snapshot(ticket);
+            assert_eq!(
+                after.action, ready.action,
+                "{interruption:?} removal={removal} keeps the taken action"
+            );
+            assert_eq!(after.revision, ready.revision);
+            assert_eq!(after.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+            let action_now = if interruption == SettingsInterruption::Expire {
+                DEADLINE + 1
+            } else {
+                NOW + 2
+            };
+            let writing = h.perform_action(ticket, action_now);
+            assert_eq!(
+                writing.action, VAULT_SETTINGS_ACTION_POLICY_READ,
+                "{interruption:?} removal={removal}"
+            );
+            let terminal = h.perform_action(ticket, action_now + 1);
+            assert_eq!(terminal.action, 0, "{interruption:?} removal={removal}");
+            assert_eq!(
+                terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED,
+                "{interruption:?} removal={removal}"
+            );
+            if removal {
+                assert_eq!(h.retires, 1, "{interruption:?}");
+                assert_eq!(h.record, None, "{interruption:?}");
+            } else {
+                assert_eq!(h.policy_writes, 1, "{interruption:?}");
+                assert_eq!(h.record, Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)));
+            }
+            assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        }
+    }
 }
 
 #[test]
@@ -934,6 +1167,10 @@ fn late_policy_write_failure_keeps_the_storage_doubt_not_cancellation() {
         assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
         let ready = h.drive_until_action(late_ticket, VAULT_SETTINGS_ACTION_POLICY_WRITE, NOW);
         assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+        let (work, work_revision, work_bytes_for_write) = work_bytes(late_ticket);
+        assert_eq!(work, VAULT_SETTINGS_WORK_POLICY_WRITE);
+        assert_eq!(work_revision, ready.revision);
+        assert_eq!(work_bytes_for_write.len(), 18);
         let cancelled = cancel(late_ticket, VAULT_SETTINGS_REASON_USER, NOW + 1);
         assert_eq!(cancelled.reply, VAULT_SETTINGS_OUTCOME_NONE);
         let failed = work_done(
