@@ -136,6 +136,17 @@ internal class AndroidLifecycleDriver(
     internal fun applyResult(result: LifecycleResult, ticket: Long = 0, host: Host? = null) =
         apply(result, ticket, host)
 
+    /** Every direct owner result uses the same driver as a lifecycle event result. */
+    fun applyNativeResult(result: LifecycleResult): LifecycleResult {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) apply(result, 0)
+        else scheduler.main { apply(result, 0) }
+        return result
+    }
+
+    /** The setup/cover events carry their exact ticket in arg and are reported on main. */
+    fun setupEvent(event: Int, ticket: Long, facts: Int): LifecycleResult =
+        send(event, ticket, own = facts)
+
     private fun apply(result: LifecycleResult, ticket: Long, host: Host? = null) {
         // First, because an effect may report again and its timer is the newer one.
         if (result.wakeMs > 0) {

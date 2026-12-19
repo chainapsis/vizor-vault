@@ -841,7 +841,7 @@ class E2EMainActivity : MainActivity() {
     internal fun setupDisplayMetadata(): Map<String, Any>? {
         check(packageName == "com.keplr.vizor.vault.e2e" && Looper.myLooper() == Looper.getMainLooper())
         val parent = MainActivity::class.java.getDeclaredField("setupFlow").apply { isAccessible = true }
-            .get(this) as? SetupFlowOwner ?: return null
+            .get(this) as? SetupFlowRelay ?: return null
         return parent.snapshot().filterKeys { it in setOf("phase", "generation", "revision", "round", "triesLeft") }
     }
 
@@ -854,10 +854,10 @@ class E2EMainActivity : MainActivity() {
     // Metadata only: never inspect a word, token, cipher, payload or callback value.
     internal fun walkthroughRecoveryDiagnostic(): org.json.JSONObject {
         check(walkthroughR3 && Looper.myLooper() == Looper.getMainLooper())
-        val owners = listOfNotNull(walkthroughField(this, MainActivity::class.java, "recoveryOwner") as? AndroidRecoveryOwner)
+        val owner = walkthroughField(this, MainActivity::class.java, "setupFlow") as? SetupFlowRelay
         val authDelegate = walkthroughField(this, E2EMainActivity::class.java, "testAuth\$delegate") as Lazy<*>
         val auth = if (authDelegate.isInitialized()) authDelegate.value as E2EWalletPasscodePresenter else null
-        val state = org.json.JSONObject().put("ownerCount", owners.size)
+        val state = org.json.JSONObject().put("ownerCount", if (owner == null) 0 else 1)
             .put("syntheticAuthInitialized", auth != null)
             .put("nativeCredentialPresentationOwned", auth?.presentation != null)
             .put("processCleanupFault", AndroidVaultStorageGate.process.hasCleanupFault)
@@ -882,17 +882,14 @@ class E2EMainActivity : MainActivity() {
         val recovery = recoveryResult
         state.put("recoveryResultKind", if (recovery == null) "not_observed" else if (recovery.isSuccess) "success" else "failure")
             .put("recoveryFailureCode", (recovery?.exceptionOrNull() as? VaultFailure)?.code?.name ?: org.json.JSONObject.NULL)
-        val owner = owners.singleOrNull()
         state.put("ownerMetadataCollected", owner != null)
         if (owner != null) {
-            val session = walkthroughField(owner, AndroidRecoveryOwner::class.java, "recoverySession") as? AndroidRecoverySession
-            val delegate = walkthroughField(owner, AndroidRecoveryOwner::class.java, "submission\$delegate") as Lazy<*>
-            val submission = if (delegate.isInitialized()) delegate.value as AndroidRecoverySubmission else null
-            state.put("ownerClosed", walkthroughField(owner, AndroidRecoveryOwner::class.java, "closed") as Boolean)
-                .put("sessionPhase", session?.phase?.name ?: org.json.JSONObject.NULL)
-                .put("submissionOwnsCustody", submission?.let { walkthroughField(it, AndroidRecoverySubmission::class.java, "ownsCustody") } ?: false)
-                .put("submissionClosing", submission?.let { walkthroughField(it, AndroidRecoverySubmission::class.java, "closing") } ?: false)
-                .put("submissionDelivered", submission?.let { walkthroughField(it, AndroidRecoverySubmission::class.java, "delivered") } ?: false)
+            val snapshot = runCatching { owner.snapshot() }.getOrNull()
+            state.put("ownerClosed", owner.isTerminal)
+                .put("sessionPhase", snapshot?.get("phase") ?: org.json.JSONObject.NULL)
+                .put("submissionOwnsCustody", false)
+                .put("submissionClosing", false)
+                .put("submissionDelivered", false)
         }
         val coordinatorDelegate = walkthroughField(this, MainActivity::class.java, "nativeVault\$delegate") as Lazy<*>
         state.put("nativeCoordinatorInitialized", coordinatorDelegate.isInitialized())
@@ -925,7 +922,7 @@ class E2EMainActivity : MainActivity() {
         val coordinatorDelegate = walkthroughField(this, MainActivity::class.java, "nativeVault\$delegate") as Lazy<*>
         if (!coordinatorDelegate.isInitialized()) return false
         val coordinator = coordinatorDelegate.value as AndroidVaultCoordinator
-        return walkthroughField(this, MainActivity::class.java, "recoveryOwner") == null &&
+        return walkthroughField(this, MainActivity::class.java, "setupFlow") == null &&
             !hasGeneratedWords() && !coordinator.isBusy && !coordinator.hasCleanupFault &&
             !AndroidVaultStorageGate.process.hasCleanupFault &&
             AndroidVaultStorageGate.process.observationTicket() != null &&
@@ -1609,22 +1606,6 @@ class E2EMainActivity : MainActivity() {
             override fun beginAccountExport(kind: Int, intent: ByteArray) =
                 NativeBridge.vaultExportBegin(kind, intent)
             override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
-            override fun beginPassphrase() = consumeNativeBeginPacket(NativeBridge.passphraseBegin())
-            override fun submitPassphrase(
-                token: ByteArray,
-                first: ByteBuffer,
-                firstLength: Int,
-                confirmation: ByteBuffer,
-                confirmationLength: Int,
-            ) = NativeBridge.passphraseSubmit(
-                token,
-                first,
-                firstLength,
-                confirmation,
-                confirmationLength,
-            )
-            override fun commitPassphrase(token: ByteArray) = NativeBridge.passphraseCommit(token)
-            override fun cancelPassphrase(token: ByteArray) = NativeBridge.passphraseCancel(token)
             override fun passphraseStatus() = NativeBridge.passphraseStatus()
             override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
@@ -1693,13 +1674,13 @@ class E2EMainActivity : MainActivity() {
 
     /** Debug-only entry requests the real Flutter route; actors still choose and ACK through UI. */
     internal fun presentRecovery(
-        mode: AndroidRecoverySession.Mode,
+        mode: RecoveryMode,
         profile: AndroidVaultProfile,
         completion: (Result<Unit>) -> Unit,
     ) {
         check(packageName == "com.keplr.vizor.vault.e2e")
         checkNotNull(fixtureNetworkChannel).invokeMethod("beginSetup", mapOf(
-            "mode" to if (mode == AndroidRecoverySession.Mode.CREATE) "create" else "restore",
+            "mode" to if (mode == RecoveryMode.CREATE) "create" else "restore",
             "profile" to profile.wireId,
         ), object : MethodChannel.Result {
             override fun success(value: Any?) {
@@ -1724,7 +1705,7 @@ class E2EMainActivity : MainActivity() {
 
     internal fun beginRestore() {
         recoveryResult = null
-        presentRecovery(AndroidRecoverySession.Mode.RESTORE,
+        presentRecovery(RecoveryMode.RESTORE,
             if (actualSystemStoreMode) AndroidVaultProfile.TEE else AndroidVaultProfile.STRONGBOX,
         ) { recoveryResult = it }
     }
@@ -1760,7 +1741,7 @@ class E2EMainActivity : MainActivity() {
 
     internal fun beginCreate() {
         recoveryResult = null
-        presentRecovery(AndroidRecoverySession.Mode.CREATE, AndroidVaultProfile.STRONGBOX) { recoveryResult = it }
+        presentRecovery(RecoveryMode.CREATE, AndroidVaultProfile.STRONGBOX) { recoveryResult = it }
     }
 
     internal fun setSigningFaultStage(stage: E2EProtectedStage) {

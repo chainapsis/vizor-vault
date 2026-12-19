@@ -20,6 +20,50 @@ internal object NativeBridge {
     external fun securityLogFlush(): Int
     external fun securityLogRead(session: ByteArray, localDay: Int, facts: Int): ByteArray?
     external fun lifecycleEvent(event: Int, nowMs: Long, facts: Int, arg: Long): ByteArray?
+    external fun setupSnapshot(ticket: Long): ByteArray?
+    external fun setupBegin(ticket: Long, mode: Int, nowMs: Long, facts: Int): ByteArray?
+    external fun setupAction(ticket: Long, action: Int, revision: Int, value: Long, nowMs: Long, facts: Int): ByteArray?
+    external fun setupAck(ticket: Long, revision: Int): ByteArray?
+    external fun setupEffectsDone(ticket: Long, facts: Int, nowMs: Long): ByteArray?
+    external fun setupToken(ticket: Long): ByteArray?
+    external fun setupSubmit(ticket: Long, token: ByteArray, indices: ByteBuffer, indicesLength: Int, nowMs: Long): ByteArray?
+    external fun setupWork(ticket: Long): ByteArray?
+    external fun setupWorkDone(ticket: Long, work: Int, status: Int, revision: Int, bytes: ByteArray, nowMs: Long): ByteArray?
+    external fun setupErased(ticket: Long, revision: Int, cause: Int, clean: Int, nowMs: Long): ByteArray?
+    external fun extraWordSnapshot(ticket: Long): ByteArray?
+    external fun extraWordBegin(ticket: Long, nowMs: Long, facts: Int): ByteArray?
+    external fun extraWordToken(ticket: Long): ByteArray?
+    external fun extraWordSubmit(ticket: Long, token: ByteArray, first: ByteBuffer, firstLength: Int, confirmation: ByteBuffer, confirmationLength: Int, nowMs: Long, facts: Int): ByteArray?
+    external fun extraWordSelectedPayload(ticket: Long, root: ByteArray): ByteArray?
+    external fun extraWordPrepare(ticket: Long, revision: Int, payload: ByteBuffer, payloadLength: Int, nowMs: Long): ByteArray?
+    external fun extraWordCommit(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun extraWordFail(ticket: Long, revision: Int, outcome: Int, nowMs: Long): ByteArray?
+    external fun extraWordCancel(ticket: Long, nowMs: Long): ByteArray?
+    external fun extraWordClose(ticket: Long, nowMs: Long): ByteArray?
+    external fun extraWordAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun extraWordEffectsDone(ticket: Long, revision: Int, facts: Int, nowMs: Long): ByteArray?
+    external fun additionSnapshot(ticket: Long): ByteArray?
+    external fun additionBegin(ticket: Long, painted: Int, nowMs: Long, facts: Int): ByteArray?
+    external fun additionStep(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun additionCancel(ticket: Long, nowMs: Long): ByteArray?
+    external fun additionAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun additionEffectsDone(ticket: Long, revision: Int, facts: Int, nowMs: Long): ByteArray?
+    external fun credentialSnapshot(ticket: Long): ByteArray?
+    external fun credentialPrompt(ticket: Long): ByteArray?
+    external fun credentialToken(ticket: Long): ByteArray?
+    external fun credentialBegin(ticket: Long, kind: Int, purpose: Int, parent: Long, method: Int,
+        intent: ByteArray, session: ByteArray, nowMs: Long, facts: Int, expectedPolicy: Int,
+        clock: ByteArray): ByteArray?
+    external fun credentialSubmit(ticket: Long, token: ByteArray, nowMs: Long): ByteArray?
+    external fun credentialProbe(ticket: Long, credential: ByteBuffer, credentialLength: Int,
+        candidate: ByteBuffer, candidateLength: Int, nowMs: Long): ByteArray?
+    external fun credentialWork(ticket: Long): ByteArray?
+    external fun credentialWorkDone(ticket: Long, work: Int, status: Int, revision: Int,
+        bytes: ByteArray, nowMs: Long): ByteArray?
+    external fun credentialPromptDone(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun credentialStep(ticket: Long, nowMs: Long): ByteArray?
+    external fun credentialAckAction(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun credentialCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
     external fun cameraReserve(ticket: Long, viewId: Long, nowMs: Long, facts: Int): ByteArray?
     external fun cameraSnapshot(camera: Long): ByteArray?
     external fun sessionTransition(event: Int, ticket: Long): ByteArray?

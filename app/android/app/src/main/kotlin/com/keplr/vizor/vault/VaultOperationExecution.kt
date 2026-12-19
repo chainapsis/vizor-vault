@@ -28,7 +28,7 @@ internal sealed class VaultOperationExecution(
         reserved: Reservation? = null,
         deadline: Long = scheduler.now() + VaultLimits.PROTECTED_ACTION_MS,
     ): Boolean {
-        if (hasCleanupFault || cleanupsPending != 0 || passphraseOwner != null ||
+        if (hasCleanupFault || cleanupsPending != 0 ||
             phraseDisplay != null || sessionState().closePending) {
             reserved?.let { lifetime.cancel(it.ticket) }
             if (reserved != null && !releaseNative(intent)) cleanupFault = true
@@ -162,7 +162,6 @@ internal sealed class VaultOperationExecution(
                         AndroidPqReveal.ACCOUNT_QR -> store.preparePqAccountQr(intent.operation)
                     }
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
-                    is Intent.PassphraseOpen -> store.preparePassphraseOpen(intent.token)
                 }
                 current.prepared.set(prepared)
                 if (intent is Intent.Create && intent.setupBiometric != null) {
@@ -647,11 +646,6 @@ internal sealed class VaultOperationExecution(
                     else retire(current,stable)
                     return
                 }
-                if (current.intent is Intent.PassphraseOpen) {
-                    result.getOrNull()?.fill(0)
-                    finishPassphraseOpen(current)
-                    return
-                }
                 if(current.intent is Intent.Wallet || current.intent is Intent.Presentation){ complete(current,result);return }
                 if (current.intent is Intent.NetworkEntry || current.intent is Intent.NetworkAuthorization) {
                     result.getOrNull()?.fill(0)
@@ -702,66 +696,6 @@ internal sealed class VaultOperationExecution(
                 } else {
                     complete(current, result)
                 }
-    }
-
-    private fun finishPassphraseOpen(current: Operation) {
-        val intent = current.intent as? Intent.PassphraseOpen ?: return
-        val prepared = current.prepared.getAndSet(null)
-        cleanupsPending++
-        try {
-            scheduler.worker {
-                val cleanup = runCatching { prepared?.close() }
-                scheduler.main {
-                    cleanupsPending--
-                    if (operation !== current) {
-                        if (cleanup.isFailure) cleanupFault = true
-                        notifyCleanupWaiters()
-                        return@main
-                    }
-                    if (cleanup.isFailure) {
-                        cleanupFault = true
-                        retire(current, VaultFailure(VaultFailureCode.STORAGE))
-                        notifyCleanupWaiters()
-                        return@main
-                    }
-                    activeFailure(current.ticket)?.let {
-                        retire(current, it)
-                        notifyCleanupWaiters()
-                        return@main
-                    }
-                    val status = try { admission.transition { sessions.commitPassphrase(intent.token) } }
-                    catch (_: Exception) { -1 }
-                    if (status != 0) {
-                        val failure = vaultPassphraseCommitFailure(status)
-                        retire(current, VaultFailure(failure))
-                        notifyCleanupWaiters()
-                        return@main
-                    }
-                    current.passphrase?.let { parent ->
-                        check(passphraseOwner === parent)
-                        passphraseOwner = null
-                    }
-                    operation = null
-                    lifetime.cancel(current.ticket)
-                    current.phase = Phase.FINISHED
-                    current.timer?.close()
-                    current.prompt?.close()
-                    current.prompt = null
-                    val callback = current.completion
-                    current.completion = null
-                    eraseIntent(current.intent, current.reservation.owner)
-                    closeReservation(current.reservation)
-                    callback?.invoke(Result.success(null))
-                    notifyCleanupWaiters()
-                }
-            }
-        } catch (_: Exception) {
-            cleanupsPending--
-            retainUnverified(current, current.reservation.owner)
-            prepared?.let(::retainCleanupCompanion)
-            retire(current, VaultFailure(VaultFailureCode.STORAGE))
-            notifyCleanupWaiters()
-        }
     }
 
     private fun completeViewingInstall(current: Operation) {

@@ -40,6 +40,7 @@ pub use address_flow::{
 };
 pub use camera::{VaultCameraSnapshot, vault_camera_reserve, vault_camera_snapshot};
 pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
+pub(crate) use extra_word::selected_payload_for_native as extra_word_selected_payload;
 pub use extra_word::{
     VaultExtraWordSnapshot, vault_extra_word_ack, vault_extra_word_begin, vault_extra_word_cancel,
     vault_extra_word_close, vault_extra_word_commit, vault_extra_word_effects_done,

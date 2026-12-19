@@ -191,14 +191,14 @@ open class MainActivity : FlutterActivity() {
         override val requestKeepAwake: AndroidRequestKeepAwakeController get() = activity.requestKeepAwake
         override val qrPresentation: QrPresentationController get() = activity.qrPresentation
         override val privateWorkEffects: PrivateWorkEffects get() = activity.privateWorkEffects
-        override val recoveryOwner: AndroidRecoveryOwner? get() = activity.recoveryOwner
         override var walletFlow: AndroidWalletFlow? by activity::walletFlow
         override var walletFlowId: String? by activity::walletFlowId
         override var walletFlowKind: Int? by activity::walletFlowKind
         override var biometricConfiguration: BiometricConfigurationOwner<NativeScope>? by activity::biometricConfiguration
         override var vaultInspectEpoch: Long by activity::vaultInspectEpoch
         override val wordDisplay: WordDisplayOwner? get() = activity.wordDisplay
-        override val extraWordInput: ExtraWordInputOwner? get() = activity.extraWordInput
+        override val extraWordInput: ExtraWordRelay? get() = activity.extraWordInput
+        override val additionFlow: AdditionRelay? get() = activity.additionFlow
         override val phraseStarting: Boolean get() = activity.phraseStarting
         override val recoveryStarting: Boolean get() = activity.recoveryStarting
         override var recoveryFault: Boolean by activity::recoveryFault
@@ -210,7 +210,7 @@ open class MainActivity : FlutterActivity() {
         override val custodyFault: Boolean get() = activity.custodyFault
         override val isForeground: Boolean get() = activity.isForeground
         override var retiredPasscodeChangeId: String? by activity::retiredPasscodeChangeId
-        override val setupFlow: SetupFlowOwner? get() = activity.setupFlow
+        override val setupFlow: SetupFlowRelay? get() = activity.setupFlow
         override val setupBeginPending: Boolean get() = activity.setupBeginPending
         override val credentialFlutterEngine: FlutterEngine? get() = activity.credentialFlutterEngine
         override val credentialOperations: CredentialOperationRegistry? get() = activity.credentialOperations
@@ -335,7 +335,6 @@ open class MainActivity : FlutterActivity() {
     internal open fun createQrCameraViewFactory(messenger: BinaryMessenger): PlatformViewFactory =
         QrCameraViewFactory(this, messenger)
 
-    private var recoveryOwner: AndroidRecoveryOwner? = null
     private var walletFlow:AndroidWalletFlow?=null
     private var walletFlowId:String?=null
     private var walletFlowKind:Int?=null
@@ -343,7 +342,8 @@ open class MainActivity : FlutterActivity() {
     private var vaultInspectEpoch=0L
     private var wordDisplay: WordDisplayOwner? = null
     private var phraseAuthorizationReady: (() -> Unit)? = null
-    private var extraWordInput: ExtraWordInputOwner? = null
+    private var extraWordInput: ExtraWordRelay? = null
+    private var additionFlow: AdditionRelay? = null
 
     // Lifecycle callbacks and channel completions must see the same owners after an engine change.
     internal val setupSession: AndroidSetupSession = AndroidSetupSession(this, object : AndroidSetupSession.Host {
@@ -357,15 +357,16 @@ open class MainActivity : FlutterActivity() {
         override val privateWorkEffects get() = this@MainActivity.privateWorkEffects
         override val appPrivacyCover get() = this@MainActivity.appPrivacyCover
         override var pendingSetupInterruption: RecoverySetupInterruption? by this@MainActivity::pendingSetupInterruption
-        override var recoveryOwner: AndroidRecoveryOwner? by this@MainActivity::recoveryOwner
+        override val wordCoverHeld get() = this@MainActivity.appPrivacyCover.held
         override var wordDisplay: WordDisplayOwner? by this@MainActivity::wordDisplay
         override var phraseAuthorizationReady: (() -> Unit)? by this@MainActivity::phraseAuthorizationReady
-        override var extraWordInput: ExtraWordInputOwner? by this@MainActivity::extraWordInput
+        override var extraWordInput: ExtraWordRelay? by this@MainActivity::extraWordInput
+        override var additionFlow: AdditionRelay? by this@MainActivity::additionFlow
         override var phraseStarting: Boolean by this@MainActivity::phraseStarting
         override var phraseFault: Boolean by this@MainActivity::phraseFault
         override var recoveryStarting: Boolean by this@MainActivity::recoveryStarting
         override var recoveryFault: Boolean by this@MainActivity::recoveryFault
-        override var setupFlow: SetupFlowOwner? by this@MainActivity::setupFlow
+        override var setupFlow: SetupFlowRelay? by this@MainActivity::setupFlow
         override var setupScope: NativeScope? by this@MainActivity::setupScope
         override var setupReceipt: Map<String, Any>? by this@MainActivity::setupReceipt
         override var setupReceiptSavingRevision: Long? by this@MainActivity::setupReceiptSavingRevision
@@ -383,6 +384,25 @@ open class MainActivity : FlutterActivity() {
             walletSession.showWalletLockFailureGuidance()
         override fun publishSessionRetirement(publicFramePainted: Boolean) =
             walletSession.publishSessionRetirement(publicFramePainted)
+        override fun setupFacts() = this@MainActivity.setupFactsValue()
+        override fun credentialFacts() = this@MainActivity.credentialFactsValue()
+        override fun credentialClock() = WalletNative.clock(this@MainActivity.applicationContext)
+        override fun credentialWorker(block: () -> Unit) = AndroidSetupWork.execute(block)
+        override fun applyNativeResult(result: LifecycleResult) =
+            this@MainActivity.lifecycleDriver.applyNativeResult(result)
+        override fun credentialReadRoot(profile: AndroidVaultProfile?): ByteArray =
+            this@MainActivity.setupCredentialReadRoot(profile)
+        override fun credentialSchedule(delayMs: Long, block: () -> Unit): AutoCloseable =
+            this@MainActivity.setupCredentialSchedule(delayMs, block)
+        override fun credentialWake() = this@MainActivity.lifecycleDriver.wake()
+        override fun setupLifecycleEvent(event: Int, ticket: Long, facts: Int) =
+            this@MainActivity.lifecycleDriver.setupEvent(event, ticket, facts)
+        override fun custodyMarkFault() = this@MainActivity.latchSetupCustodyFault()
+        override fun wakeLifecycle() = this@MainActivity.lifecycleDriver.wake()
+        override fun requestCloseHidden(reply: (Int) -> Unit) =
+            this@MainActivity.lifecycleDriver.request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
+        override fun wordBorrowSettled() = this@MainActivity.appPrivacyCover.wordBorrowSettled()
+        override fun onNativeCredentialChanged() { this@MainActivity.credentialOperations?.nativeChanged() }
     })
 
     private var phraseStarting = false
@@ -403,7 +423,7 @@ open class MainActivity : FlutterActivity() {
     )
     private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     /** Native work that Rust's registry cannot describe on its own. */
-    internal val nativeOperationActive get() = walletFlow != null || biometricConfiguration != null || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null
+    internal val nativeOperationActive get() = walletFlow != null || biometricConfiguration != null || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || additionFlow != null || accountRevealId != null || accountDisplayId != null
     internal val previewPending get() = scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
     internal fun admissionFacts(): Int {
         val gate = AndroidVaultStorageGate.process
@@ -437,7 +457,7 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
-    private var setupFlow: SetupFlowOwner? = null
+    private var setupFlow: SetupFlowRelay? = null
     private var setupScope: NativeScope? = null
     private var setupReceipt: Map<String, Any>? = null
     private var setupReceiptSavingRevision: Long? = null
@@ -446,6 +466,52 @@ open class MainActivity : FlutterActivity() {
 
     internal open fun setupBiometricAvailability() = AndroidVaultBiometrics.setupAvailability(this)
     internal open fun setupBiometricName() = AndroidVaultBiometrics.displayName(this)
+
+    internal fun setupFactsValue(): Int {
+        fun bit(fact: Int, set: Boolean) = if (set) fact else 0
+        return bit(AdmissionFact.FOREGROUND, isForeground) or
+            bit(AdmissionFact.CLEANUP_FAULT, custodyFault) or
+            bit(AdmissionFact.DEVICE_SAFE, screenIsInteractive()) or
+            bit(AdmissionFact.UNCOVERED, isForeground && !appPrivacyCover.held && !transientWordCover)
+    }
+
+    internal fun credentialFactsValue(): Int {
+        fun bit(fact: Int, set: Boolean) = if (set) fact else 0
+        return bit(AdmissionFact.FOREGROUND, isForeground) or
+            bit(AdmissionFact.CLEANUP_FAULT, custodyFault) or
+            bit(AdmissionFact.DEVICE_SAFE, screenIsInteractive())
+    }
+
+    internal fun setupCredentialReadRoot(profile: AndroidVaultProfile?): ByteArray {
+        val owner = (setupScope ?: nativeScope)?.owner ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+        return AndroidMultiWalletStore(applicationContext, owner).credentialRoot(profile)
+    }
+
+    internal fun setupCredentialSchedule(delayMs: Long, block: () -> Unit): AutoCloseable {
+        val runnable = Runnable { block() }
+        accountHandler.postDelayed(runnable, delayMs.coerceAtLeast(0))
+        return AutoCloseable { accountHandler.removeCallbacks(runnable) }
+    }
+
+    internal fun latchSetupCustodyFault() {
+        recoveryFault = true
+        AndroidVaultStorageGate.process.block()
+    }
+
+    private fun createSetupCredentialEffects(): SetupCredentialEffects = object : SetupCredentialEffects {
+        override fun now(): Long = SystemClock.elapsedRealtime()
+        override fun facts(): Int = credentialFactsValue()
+        override fun clock(): ByteArray = WalletNative.clock(applicationContext)
+        override fun worker(block: () -> Unit) = AndroidSetupWork.execute(block)
+        override fun main(block: () -> Unit) {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) block()
+            else accountHandler.post(block)
+        }
+        override fun apply(result: LifecycleResult): LifecycleResult = lifecycleDriver.applyNativeResult(result)
+        override fun readRoot(profile: AndroidVaultProfile?): ByteArray = setupCredentialReadRoot(profile)
+        override fun schedule(delayMs: Long, block: () -> Unit): AutoCloseable = setupCredentialSchedule(delayMs, block)
+        override fun wake() = lifecycleDriver.wake()
+    }
 
     internal open fun admitSetupFlow(request: SetupFlowRequest, result: MethodChannel.Result) =
         setupSession.admitSetupFlow(request, result)
@@ -545,21 +611,19 @@ open class MainActivity : FlutterActivity() {
         }, { null },
             {
                 val parent = setupFlow
-                if (transientWordCover && parent != null && !parent.isTerminal) {
-                    parent.suspendDisplay()
-                    recoveryOwner?.suspendDisplay()
-                    idlePreferences.endSecret(parent)
-                    val display = wordDisplay
-                    if (display?.request?.setup == true) display.close(WordDisplayEnd.SUSPENDED)
-                    else display?.takeIf { it.borrowed }?.interrupt()
-                } else {
-                    if (parent?.quizProtected == true) setupSession.interruptSetupFlow()
-                    wordDisplay?.takeIf { it.borrowed }?.interrupt()
+                if (parent != null && !parent.isTerminal) {
+                    if (transientWordCover) idlePreferences.endSecret(parent)
+                    parent.onCoverSuspended()
                 }
+                wordDisplay?.takeIf { it.borrowed }?.interrupt()
             }, { setupFlow?.quizDisplayActive == true || wordDisplay?.borrowed == true },
             { launchDrawHold?.close() },
             driver = privacyTransitionDriver,
-            faulted = { custodyFault })
+            faulted = { custodyFault },
+            coverReleased = {
+                setupFlow?.onCoverResumed()
+                restoreInputKeepAwakeIfSafe()
+            })
     }
 
     private fun readyAppPrivacy(engine: Any, tuple: AppPrivacyTuple): CredentialOperationReply {
@@ -590,6 +654,7 @@ open class MainActivity : FlutterActivity() {
             },
             attachPrivacy = { reply -> appPrivacyCover.attach(flutterEngine, reply) },
             readyPrivacy = { readyAppPrivacy(flutterEngine, it) },
+            setupCredentialEffects = createSetupCredentialEffects(),
         )
         credentialOperations = registry
         operationTransport = CredentialOperationChannel(flutterEngine.dartExecutor.binaryMessenger, registry,
@@ -847,7 +912,6 @@ open class MainActivity : FlutterActivity() {
         securityLogObserver.flushPending()
         homePresentationEffects?.resume()
         credentialOperations?.resume()
-        recoveryOwner?.resume()
         nativeVault.resume()
         // Transient inactivity revoked keep-awake. Reacquire it only for a
         // retained scan that is still live; its original deadline is unchanged.
@@ -860,8 +924,8 @@ open class MainActivity : FlutterActivity() {
         val parent = setupFlow ?: return
         if (isForeground && nativeWindowFocused && screenIsInteractive() &&
             !isDestroyed && !isFinishing && !parent.isTerminal &&
-            parent.snapshot()["phase"] == SetupBackupPhase.RESTORE_INPUT.wire &&
-            recoveryOwner?.restoreInputActive == true) idlePreferences.beginSecret(parent)
+            !parent.displaySuspended && parent.snapshot()["phase"] == SetupBackupPhase.RESTORE_INPUT.wire)
+            idlePreferences.beginSecret(parent)
     }
 
     override fun onPause() {
@@ -1149,7 +1213,7 @@ open class MainActivity : FlutterActivity() {
             (if (custodyFault) AdmissionFact.CLEANUP_FAULT else 0)
     internal fun securityLogCanDeliver(): Boolean = isForeground && !custodyFault
     internal fun flushSecurityLogPending() = securityLogObserver.flushPending()
-    internal fun recordCompletedSetupLog(mode: AndroidRecoverySession.Mode) =
+    internal fun recordCompletedSetupLog(mode: RecoveryMode) =
         securityLogObserver.recordCompletedSetup(mode)
     internal fun beginPhraseViewLog(): Long = securityLogObserver.beginPhraseView()
     internal fun endPhraseViewLog(ticket: Long) = securityLogObserver.endPhraseView(ticket)

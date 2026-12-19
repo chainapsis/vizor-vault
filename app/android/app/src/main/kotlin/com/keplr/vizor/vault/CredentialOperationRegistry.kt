@@ -8,8 +8,10 @@ internal class CredentialOperationRegistry(
     private val revoked: (String, String) -> Unit,
     private val attachPrivacy: ((CredentialOperationReply) -> Unit) -> Unit,
     private val readyPrivacy: (AppPrivacyTuple) -> CredentialOperationReply,
+    private val setupCredentialEffects: SetupCredentialEffects? = null,
+    private val setupCredentialBackend: CredentialChildBackend = RustCredentialChildBackend { it },
 ) : CredentialOperationEndpoint {
-    private var active: CredentialOperationOwner? = null
+    private var active: CredentialOperationSession? = null
     private var detached = false
 
     val hasPrivateWork: Boolean get() = active?.hasPrivateWork == true
@@ -17,6 +19,24 @@ internal class CredentialOperationRegistry(
     fun admit(operation: String, initialReply: (CredentialOperationStep) -> Unit,
         current: () -> Boolean, cancelParent: () -> Unit): CredentialOperationOwner {
         return create(operation, initialReply, current, cancelParent, workEffects)
+    }
+
+    /** Rust-owned setup credential child. No Kotlin token, retry, deadline or outcome lives here. */
+    fun admitSetup(operation: String, initialReply: (CredentialOperationStep) -> Unit,
+        current: () -> Boolean, cancelParent: () -> Unit): SetupCredentialChild {
+        if (detached) throw VaultFailure(VaultFailureCode.INACTIVE)
+        if (hasPrivateWork) throw VaultFailure(VaultFailureCode.BUSY)
+        require(CredentialOperationProtocol.operation(operation))
+        active?.close(); active = null
+        val effects = setupCredentialEffects ?: throw VaultFailure(VaultFailureCode.INACTIVE)
+        lateinit var owner: SetupCredentialChild
+        owner = SetupCredentialChild(workEffects, operation, initialReply,
+            current = { !detached && active === owner && current() }, safe = safe,
+            protect = protect, revoked = revoked, cancelParent = cancelParent,
+            settled = { if (detached && active === it) { it.close(); active = null } },
+            effects = effects, backend = setupCredentialBackend)
+        active = owner
+        return owner
     }
 
     /** Retain only a terminal transport receipt for a purpose that never requested input. */
@@ -61,8 +81,16 @@ internal class CredentialOperationRegistry(
         }
     }
 
-    fun retire(reason: String) { active?.takeIf { it.hasPrivateWork }?.retire(reason) }
-    fun resume() { if (!detached) active?.resume() }
+    fun retire(reason: String) {
+        active?.takeIf { it.hasPrivateWork }?.retire(reason)
+    }
+    fun resume() {
+        if (!detached) active?.resume()
+    }
+    fun nativeChanged() {
+        if (detached) return
+        (active as? SetupCredentialChild)?.nativeChanged()
+    }
 
     override fun engineDetached() {
         if (detached) return

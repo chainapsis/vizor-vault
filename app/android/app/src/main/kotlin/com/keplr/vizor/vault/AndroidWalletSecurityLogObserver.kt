@@ -41,8 +41,8 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
         event(SecurityEvent.CANCEL, 0, ticket, 0)
     }
 
-    fun recordCompletedSetup(mode: AndroidRecoverySession.Mode) {
-        val source = if (mode == AndroidRecoverySession.Mode.CREATE) {
+    fun recordCompletedSetup(mode: RecoveryMode) {
+        val source = if (mode == RecoveryMode.CREATE) {
             SecuritySource.SETUP_CREATED
         } else {
             SecuritySource.SETUP_RESTORED
