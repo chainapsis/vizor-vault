@@ -631,6 +631,46 @@ fn undelivered_finished_transfer_is_revoked_on_leave_but_delivered_is_kept() {
 }
 
 #[test]
+fn lock_after_undelivered_finished_transfer_ends_inactive_without_extra_lock() {
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
+    let cap_rev = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, cap_rev, 1_001);
+    let tr_rev = vault_addition_snapshot(ticket).revision;
+    assert_eq!(
+        vault_addition_step(ticket, tr_rev, 1_002).reply,
+        VAULT_ADDITION_OUTCOME_LOCKED
+    );
+    let lock = vault_lifecycle_event(LIFECYCLE_USER_LOCK, 1_010, FRONT, 0);
+    assert_ne!(lock.ticket, 0);
+    assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let snap = vault_addition_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_ADDITION_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_ADDITION_OUTCOME_INACTIVE);
+    assert_eq!(snap.action, VAULT_ADDITION_ACTION_RETIRE);
+    // The announced retire action does not execute another command 6; the
+    // session Lock already removes the transferred permission.
+    let stepped = vault_addition_step(ticket, snap.revision, 1_011);
+    assert_eq!(stepped.reply, VAULT_ADDITION_OUTCOME_INACTIVE);
+    addition_effects_done(ticket, 0, 1_012);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    let _ = vault_lifecycle_event(LIFECYCLE_DRAIN, 1_013, FRONT, 0);
+    let answer = vault_lifecycle_event(LIFECYCLE_WAKE, 1_014, FRONT, lock.ticket);
+    assert_eq!(answer.reply, LIFECYCLE_REPLY_LOCKED);
+    assert_ne!(
+        answer.effects & (LIFECYCLE_EFFECT_RESUME | LIFECYCLE_EFFECT_REFRESH_COVER),
+        0
+    );
+    let owner = healthy_lock().unwrap();
+    assert!(owner.wallet.is_none());
+    assert!(owner.wallet_addition.is_none());
+    drop(owner);
+    assert_eq!(vault_work_faults(), 0);
+}
+
+#[test]
 fn real_wallet_addition_reaches_locked_and_claimable_setup_permission() {
     let _global = crate::global_c_abi_test_guard();
     let (_root, _doc) = test_wallet_root_and_doc(1);

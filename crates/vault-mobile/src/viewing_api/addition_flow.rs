@@ -258,8 +258,12 @@ impl AdditionFlow {
             self.revoke_reason = Some(reason);
         }
         if self.phase == Phase::Locked && self.pending_effect() {
-            // A finished transfer whose result native never received (or could
-            // not deliver) loses its one-use setup permission on leaving.
+            // The session Lock already removes the transferred permission. Any
+            // other leave must lock the selection itself.
+            if reason == RevokeReason::Lock {
+                self.set_terminal(Phase::Failed, VAULT_ADDITION_OUTCOME_INACTIVE);
+                return;
+            }
             self.preserved_outcome = Some(reason.outcome());
             self.outcome = reason.outcome();
             if self.lock_deadline_ms.is_none() {
