@@ -1111,6 +1111,7 @@ pub extern "C" fn vault_extra_word_begin(
             return refused_result(VAULT_EXTRA_WORD_OUTCOME_STALE);
         }
         if owner.extra_word.active()
+            || owner.addition.active()
             || owner.pending_hidden.is_some()
             || owner.active_hidden.is_some()
             || owner.closing_hidden.is_some()

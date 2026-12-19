@@ -398,6 +398,56 @@ fn extra_effects_done(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecycleRes
     crate::vault_extra_word_effects_done(ticket, revision, facts, now_ms)
 }
 
+fn inject_addition_flow(ticket: u64, painted: bool, now_ms: u64) {
+    healthy_lock().unwrap().addition.flow = Some(AdditionFlow::new(
+        ticket,
+        painted,
+        now_ms + ACTION_TIMEOUT_MS,
+        now_ms,
+    ));
+}
+
+#[test]
+fn owners_refuse_each_other_while_active() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = viewing_payload();
+    crate::install_viewing_for_test(&payload);
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    assert_eq!(
+        vault_lifecycle_event(LIFECYCLE_ACTIVE, 1_000, SHARED_FACTS, 0).status,
+        VaultNativeStatus::Ok
+    );
+    let extra_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let addition_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        crate::vault_extra_word_begin(extra_ticket, 1_000, SHARED_FACTS).reply,
+        0
+    );
+    assert_eq!(
+        vault_addition_begin(addition_ticket, 0, 1_000, SHARED_FACTS).reply,
+        VAULT_ADDITION_OUTCOME_BUSY
+    );
+    assert_eq!(crate::vault_extra_word_cancel(extra_ticket, 1_001).reply, 0);
+    extra_effects_done(extra_ticket, 0, 1_002);
+    assert_eq!(vault_work_end(extra_ticket), VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_addition_begin(addition_ticket, 0, 1_003, SHARED_FACTS).reply,
+        0
+    );
+    let second_extra = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        crate::vault_extra_word_begin(second_extra, 1_004, SHARED_FACTS).reply,
+        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_BUSY
+    );
+    assert_eq!(vault_work_end(second_extra), VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_addition_cancel(addition_ticket, 1_005).reply,
+        VAULT_ADDITION_OUTCOME_CANCELLED
+    );
+    addition_effects_done(addition_ticket, 0, 1_006);
+    assert_eq!(vault_work_end(addition_ticket), VaultNativeStatus::Ok);
+}
+
 #[test]
 fn shared_bit31_two_owners_pending_are_acknowledged_independently() {
     let _global = crate::global_c_abi_test_guard();
@@ -415,9 +465,11 @@ fn shared_bit31_two_owners_pending_are_acknowledged_independently() {
     let extra_begin = crate::vault_extra_word_begin(extra_ticket, 1_000, SHARED_FACTS);
     assert_eq!(extra_begin.reply, 0);
     assert_ne!(extra_begin.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
-    let addition_begin = vault_addition_begin(addition_ticket, 1, 1_000, SHARED_FACTS);
-    assert_eq!(addition_begin.reply, 0);
-    assert_ne!(addition_begin.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_eq!(
+        vault_addition_begin(addition_ticket, 1, 1_000, SHARED_FACTS).reply,
+        VAULT_ADDITION_OUTCOME_BUSY
+    );
+    inject_addition_flow(addition_ticket, true, 1_000);
     let extra_snap = crate::vault_extra_word_snapshot(extra_ticket);
     let addition_snap = vault_addition_snapshot(addition_ticket);
     assert_eq!(
@@ -471,8 +523,9 @@ fn direct_results_carry_other_owners_effects_and_earliest_wake() {
     );
     assert_eq!(
         vault_addition_begin(addition_ticket, 0, 1_000, SHARED_FACTS).reply,
-        0
+        VAULT_ADDITION_OUTCOME_BUSY
     );
+    inject_addition_flow(addition_ticket, false, 1_000);
     let cap_rev = vault_addition_snapshot(addition_ticket).revision;
     assert_eq!(
         vault_addition_step(addition_ticket, cap_rev, 1_001).reply,
@@ -625,8 +678,9 @@ fn detached_revokes_every_pending_owner_without_short_circuit() {
     );
     assert_eq!(
         vault_addition_begin(addition_ticket, 0, 1_000, SHARED_FACTS).reply,
-        0
+        VAULT_ADDITION_OUTCOME_BUSY
     );
+    inject_addition_flow(addition_ticket, false, 1_000);
     let detached = vault_lifecycle_event(LIFECYCLE_DETACHED, 1_010, SHARED_FACTS, 0);
     assert_ne!(detached.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     let extra = crate::vault_extra_word_snapshot(extra_ticket);

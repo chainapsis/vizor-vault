@@ -530,7 +530,11 @@ pub extern "C" fn vault_addition_begin(
         if !owner.private_work.live_kind(ticket, VAULT_WORK_CREDENTIAL) {
             return refused_result(VAULT_ADDITION_OUTCOME_STALE);
         }
-        if owner.addition.active() || owner.wallet_transition || owner.wallet_addition.is_some() {
+        if owner.addition.active()
+            || owner.extra_word.active()
+            || owner.wallet_transition
+            || owner.wallet_addition.is_some()
+        {
             return refused_result(VAULT_ADDITION_OUTCOME_BUSY);
         }
         if owner.wallet.is_none() {
