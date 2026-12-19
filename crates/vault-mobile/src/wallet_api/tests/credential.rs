@@ -1265,6 +1265,37 @@ fn reach_phrase_commit(ticket: u64, root: &[u8]) {
 }
 
 #[test]
+fn delete_flow_refused_before_step_ends_cancelled_without_retrying_commit() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_DELETE,
+        VAULT_CREDENTIAL_PURPOSE_DELETE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    complete_delete_proof(ticket, &root, NOW);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    // Native refuses to start the delete step (for example a refused log-area
+    // install) and cancels instead of sending a commit that would retry on
+    // STORAGE/Unchanged until the 120 s deadline.
+    let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert_eq!(snap.action, 0);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    let late_step = crate::vault_credential_step(ticket, NOW);
+    assert_eq!(late_step.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert_eq!(snapshot(ticket).action, 0);
+    end_ticket(ticket);
+}
+
+#[test]
 fn lock_before_enrollment_removal_still_hands_out_remove_work_and_reports_completed_changed() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = delete_flow_at_remove_enrollment();

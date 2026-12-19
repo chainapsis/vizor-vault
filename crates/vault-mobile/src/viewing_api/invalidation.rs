@@ -24,6 +24,16 @@ pub(super) fn begin_invalidation(
         } else {
             operation::VAULT_CREDENTIAL_REASON_SELECTION_REPLACED
         });
+        owner.biometric_settings.revoke(if wallet_lock {
+            crate::wallet_api::biometric_settings::VAULT_SETTINGS_REASON_LOCK
+        } else {
+            crate::wallet_api::biometric_settings::VAULT_SETTINGS_REASON_SELECTION_REPLACED
+        });
+        owner.presentation_write.revoke(if wallet_lock {
+            crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_REASON_LOCK
+        } else {
+            crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_REASON_SELECTION_REPLACED
+        });
     }
     if let Some(epoch) = switch_epoch {
         if owner.session_control.lock_pending()

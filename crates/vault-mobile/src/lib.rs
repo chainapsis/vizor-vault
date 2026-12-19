@@ -122,6 +122,8 @@ pub use viewing_api::{
     vault_viewing_install_cancel, vault_viewing_install_commit, vault_viewing_invalidate,
     vault_viewing_status, vault_wallet_context_check,
 };
+pub use wallet_api::biometric_settings::*;
+pub use wallet_api::presentation::*;
 pub use wallet_api::vault_wallet_call;
 
 use std::{
