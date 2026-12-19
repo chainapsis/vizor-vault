@@ -493,6 +493,21 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                     } == true) {
                     result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id))
                 }
+                else if (exact("handle") && handle != null && CameraFramePolicy.isValidHandle(handle) &&
+                    !round && !capturedRound && cleanupScope != null && !activity.sharedSpends.hasOwner &&
+                    !activity.sharedSpends.hasCleanupFault && currentCapture?.let { record ->
+                        record.source.id == id && record.closedAndDrained && !record.hasCleanupFault &&
+                            record.currentHandle == handle &&
+                            (record.purpose == CameraPurpose.REQUEST_REVIEW || record.selectedRequest)
+                    } == true) {
+                    // A camera work failure already closed the round; the
+                    // canceller still owns the exact drained capture's hidden
+                    // acknowledgement and the scope it was reserved on.
+                    if (!retireDirectCapture(id, handle)) failed(VaultFailure(VaultFailureCode.STORAGE))
+                    else finishClosed {
+                        result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id))
+                    }
+                }
                 else if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle) ||
                     (!round && !capturedRound && cleanupId == id && !activity.sharedSpends.ownsUnifiedRound(id, handle))) invalid()
                 else if (cleanupScope != null && currentCapture?.let { it.source.rootGeneration == cleanupScope.captureRootGeneration &&
