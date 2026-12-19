@@ -456,7 +456,7 @@
           "op": "vault_setup_erased.clean",
           "reply": "CANCELLED",
           "snapshot": {
-            "action": "RETIRE",
+            "action": "WORK",
             "cleanup": "NONE",
             "flags": [
               "CREDENTIAL_ACCEPTED"
@@ -471,11 +471,13 @@
           }
         },
         {
-          "effects": [],
+          "effects": [
+            "SETUP_CHANGED"
+          ],
           "op": "vault_setup_effects_done.clean",
           "reply": "CANCELLED",
           "snapshot": {
-            "action": "NONE",
+            "action": "WORK",
             "cleanup": "SETTLED",
             "flags": [
               "CREDENTIAL_ACCEPTED",

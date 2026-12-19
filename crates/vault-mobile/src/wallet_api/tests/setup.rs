@@ -760,6 +760,38 @@ fn assert_no_setup_work(ticket: u64) {
     assert_eq!(value.work, VAULT_SETUP_WORK_NONE);
 }
 
+fn drive_terminal_releases(ticket: u64, now_ms: u64) -> Vec<(u32, Vec<u8>)> {
+    let mut seen = Vec::new();
+    loop {
+        let snap = snapshot(ticket);
+        match snap.action {
+            VAULT_SETUP_ACTION_WORK => {
+                let (kind, revision, bytes) = work(ticket);
+                assert!(
+                    matches!(
+                        kind,
+                        VAULT_SETUP_WORK_RELEASE_GRANT | VAULT_SETUP_WORK_SAVE_RELEASE
+                    ),
+                    "unexpected terminal work {kind}"
+                );
+                seen.push((kind, bytes));
+                let done = work_done_with_revision(
+                    ticket,
+                    kind,
+                    VAULT_SETUP_WORK_RESULT_OK,
+                    revision,
+                    &[0],
+                    now_ms,
+                );
+                assert_eq!(done.status, VaultNativeStatus::Ok);
+            }
+            VAULT_SETUP_ACTION_RETIRE | 0 => break,
+            other => panic!("unexpected terminal action {other}"),
+        }
+    }
+    seen
+}
+
 fn setup_suspend(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     crate::vault_lifecycle_event(
         crate::viewing_api::setup_flow::LIFECYCLE_SETUP_SUSPEND,
@@ -1367,7 +1399,20 @@ fn save_deadline_before_commit_expires_without_a_durable_write() {
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_EXPIRED);
-    assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+    let (kind, release_revision, grant) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+    assert_eq!(grant.as_slice(), &AUTH);
+    let released = work_done_with_revision(
+        ticket,
+        kind,
+        VAULT_SETUP_WORK_RESULT_OK,
+        release_revision,
+        &[0],
+        NOW + 300_000,
+    );
+    assert_eq!(released.reply, VAULT_SETUP_OUTCOME_EXPIRED);
+    assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
     // A late non-committed result cannot undo the expiry.
     let stale = unsafe {
         crate::vault_setup_work_done(
@@ -1459,7 +1504,15 @@ fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
             let snap = snapshot(ticket);
             assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED, "{stage}");
             assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED, "{stage}");
-            assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE, "{stage}");
+            let seen = drive_terminal_releases(ticket, NOW + 2);
+            assert_eq!(seen.len(), 1, "{stage}");
+            assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+            assert_eq!(seen[0].1.as_slice(), &AUTH);
+            assert_eq!(
+                snapshot(ticket).action,
+                VAULT_SETUP_ACTION_RETIRE,
+                "{stage}"
+            );
             continue;
         }
         let ticket = begin_create();
@@ -1479,6 +1532,10 @@ fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
             let snap = snapshot(ticket);
             assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED, "{stage}");
             assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED, "{stage}");
+            let seen = drive_terminal_releases(ticket, NOW + 2);
+            assert_eq!(seen.len(), 1, "{stage}");
+            assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+            assert_eq!(seen[0].1.as_slice(), &AUTH);
             continue;
         }
         let words = words_for_create(ticket, NOW);
@@ -1487,7 +1544,15 @@ fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
             assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
             let snap = snapshot(ticket);
             assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED, "{stage}");
-            assert_ne!(snap.action, 0);
+            assert_eq!(snap.action, VAULT_SETUP_ACTION_SECRET_ERASE);
+            assert_eq!(
+                erased(ticket, SETUP_CAUSE_CANCELLED, true, NOW + 2).status,
+                VaultNativeStatus::Ok
+            );
+            let seen = drive_terminal_releases(ticket, NOW + 3);
+            assert_eq!(seen.len(), 1, "{stage}");
+            assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+            assert_eq!(seen[0].1.as_slice(), &AUTH);
             continue;
         }
         let packet = release_words(ticket, NOW);
@@ -1500,6 +1565,15 @@ fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
             // The open quiz cause is recorded; the borrow is fenced only
             // after native reports the actual erasure result.
             assert_eq!(snap.quiz_end, SETUP_CAUSE_INTERRUPTED);
+            assert_eq!(snap.action, VAULT_SETUP_ACTION_SECRET_ERASE);
+            assert_eq!(
+                erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW + 2).status,
+                VaultNativeStatus::Ok
+            );
+            let seen = drive_terminal_releases(ticket, NOW + 3);
+            assert_eq!(seen.len(), 1);
+            assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+            assert_eq!(seen[0].1.as_slice(), &AUTH);
             continue;
         }
         answer_all_quiz(ticket, &words, packet, NOW);
@@ -1509,6 +1583,10 @@ fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
         let snap = snapshot(ticket);
         assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED, "{stage}");
         assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+        let seen = drive_terminal_releases(ticket, NOW + 2);
+        assert_eq!(seen.len(), 1, "{stage}");
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(seen[0].1.as_slice(), &AUTH);
     }
 }
 
@@ -1621,8 +1699,21 @@ fn lock_erases_an_open_word_borrow_first_and_cleans_after_report() {
     let report = erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW + 2);
     assert_eq!(report.reply, VAULT_SETUP_OUTCOME_INTERRUPTED);
     let snap = snapshot(ticket);
-    assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
     assert_eq!(snap.flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
+    let (kind, revision, grant) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+    assert_eq!(grant.as_slice(), &AUTH);
+    let released = work_done_with_revision(
+        ticket,
+        kind,
+        VAULT_SETUP_WORK_RESULT_OK,
+        revision,
+        &[0],
+        NOW + 2,
+    );
+    assert_eq!(released.reply, VAULT_SETUP_OUTCOME_INTERRUPTED);
+    assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
     let done = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 3);
     assert_eq!(done.reply, VAULT_SETUP_OUTCOME_INTERRUPTED);
     assert_eq!(snapshot(ticket).cleanup, 1);
@@ -1655,7 +1746,20 @@ fn lock_before_commit_ends_at_once_and_wipes_the_draft() {
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
-    assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+    let (kind, revision, grant) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+    assert_eq!(grant.as_slice(), &AUTH);
+    let released = work_done_with_revision(
+        ticket,
+        kind,
+        VAULT_SETUP_WORK_RESULT_OK,
+        revision,
+        &[0],
+        NOW + 1,
+    );
+    assert_eq!(released.reply, VAULT_SETUP_OUTCOME_INTERRUPTED);
+    assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
     crate::vault_api::assert_draft_empty_for_test();
 }
 
@@ -1850,9 +1954,14 @@ fn cancel_or_lock_while_save_is_pending_keeps_the_retry_and_completes_or_ends_at
             assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
             assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
             assert_eq!(snap.cleanup, 2);
-            assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
-            let ack = crate::vault_setup_ack(ticket, snap.revision);
+            assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+            let ack = crate::vault_setup_ack(ticket, 0);
             assert_eq!(ack.wake_ms, 0);
+            let seen = drive_terminal_releases(ticket, deadline + 1);
+            assert_eq!(seen.len(), 1);
+            assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);
+            assert_eq!(seen[0].1, vec![0x11u8; 32]);
+            assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
             assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
             continue;
         }
@@ -1988,16 +2097,198 @@ fn recovery_phrase_draft_is_erased_after_failed_word_work_unclean_erase_and_dead
 }
 
 #[test]
-fn secret_holders_are_empty_before_save() {
+fn setup_grant_and_staged_handle_are_released_on_every_terminal_ending() {
+    // Introduction cancel: the accepted grant is released then retired.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
+        );
+        let (kind, revision, bytes) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(bytes.as_slice(), &AUTH);
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[0],
+            NOW + 2,
+        );
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
+    // Restore input cancel: no borrow, release grant directly.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_restore();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
+        );
+        let seen = drive_terminal_releases(ticket, NOW + 2);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(seen[0].1.as_slice(), &AUTH);
+    }
+    // Save before stage: release grant on deadline.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        start_save(ticket, NOW, false);
+        let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 300_000, FOREGROUND, 0);
+        assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        let seen = drive_terminal_releases(ticket, NOW + 300_001);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(seen[0].1.as_slice(), &AUTH);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
+    // A proved non-write at commit: release the staged handle, not the spent grant.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        let commit_revision = drive_save_to_stage(ticket, NOW);
+        let (kind, _, handle) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+        assert_eq!(handle, vec![0x11u8; 32]);
+        let unchanged = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_COMMIT,
+            VAULT_SETUP_WORK_RESULT_OK,
+            commit_revision,
+            &[0],
+            NOW + 1,
+        );
+        assert_eq!(unchanged.reply, VAULT_SETUP_OUTCOME_STORAGE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let seen = drive_terminal_releases(ticket, NOW + 2);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);
+        assert_eq!(seen[0].1, vec![0x11u8; 32]);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
+    // A stage result arriving after cancel is accepted once and its staged
+    // handle is cancelled before retire.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        start_save(ticket, NOW, false);
+        assert_eq!(
+            work_done(
+                ticket,
+                VAULT_SETUP_WORK_SAVE_PREPARE,
+                VAULT_SETUP_WORK_RESULT_OK,
+                &[],
+                NOW,
+            )
+            .reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let (kind, stage_revision, buffer) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+        assert_eq!(buffer.len(), 64);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
+        );
+        let late = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_STAGE,
+            VAULT_SETUP_WORK_RESULT_OK,
+            stage_revision,
+            &[0x22u8; 32],
+            NOW + 2,
+        );
+        assert_eq!(late.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        let (kind, revision, grant) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(grant.as_slice(), &AUTH);
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[0],
+            NOW + 3,
+        );
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        let (kind, revision, staged) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_RELEASE);
+        assert_eq!(staged, vec![0x22u8; 32]);
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[0],
+            NOW + 4,
+        );
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
+    // An uncertain cancel release is reported as uncertain cleanup.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        let uncertain = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[2],
+            NOW + 2,
+        );
+        assert_eq!(uncertain.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+        assert_eq!(snap.cleanup, 2);
+    }
+}
+
+#[test]
+fn secret_holders_account_for_the_setup_grant_and_wipe_on_release() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
     prepare_through_quiz(ticket, NOW);
     let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(ticket).unwrap();
-    assert_eq!(probe, (0, 0, 0, false));
+    assert_eq!(
+        probe,
+        (0, 32, 0, 0, false, 0, 0),
+        "the accepted credential grant is held for the save step"
+    );
     let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW);
     assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
     let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(ticket).unwrap();
-    assert_eq!(probe, (0, 0, 0, false));
+    assert_eq!(
+        probe,
+        (0, 0, 0, 0, false, 32, 0),
+        "terminal cleanup owns the grant until the release work"
+    );
+    let seen = drive_terminal_releases(ticket, NOW + 1);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+    assert_eq!(seen[0].1.as_slice(), &AUTH);
+    let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(ticket).unwrap();
+    assert_eq!(probe, (0, 0, 0, 0, false, 0, 0));
 }
 
 #[test]
@@ -2014,7 +2305,8 @@ fn secret_holders_empty_after_the_step_that_needs_them() {
         VaultNativeStatus::Ok
     );
     let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
-    assert!(probe.3, "input capability active");
+    assert!(probe.4, "input capability active");
+    assert_eq!(probe.1, 32, "accepted grant held before submit");
     let mut valid = [0u8; 48];
     valid[47] = 102;
     assert_eq!(
@@ -2025,8 +2317,9 @@ fn secret_holders_empty_after_the_step_that_needs_them() {
         VAULT_SETUP_OUTCOME_NONE
     );
     let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
-    assert!(!probe.3, "input token spent");
-    assert_eq!(probe.1, 32, "authorization held for the stage step");
+    assert!(!probe.4, "input token spent");
+    assert_eq!(probe.1, 0, "grant moved to the save state");
+    assert_eq!(probe.2, 32, "authorization held for the stage step");
     work_done(
         restore,
         VAULT_SETUP_WORK_SAVE_PREPARE,
@@ -2046,8 +2339,9 @@ fn secret_holders_empty_after_the_step_that_needs_them() {
     );
     let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
     assert_eq!(probe.0, 0);
-    assert_eq!(probe.1, 0, "authorization wiped after the stage step");
-    assert_eq!(probe.2, 32, "staged handle held for commit and ack");
+    assert_eq!(probe.1, 0);
+    assert_eq!(probe.2, 0, "authorization wiped after the stage step");
+    assert_eq!(probe.3, 32, "staged handle held for commit and ack");
     work_done(
         restore,
         VAULT_SETUP_WORK_SAVE_COMMIT,
@@ -2063,7 +2357,7 @@ fn secret_holders_empty_after_the_step_that_needs_them() {
         NOW + 1,
     );
     let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
-    assert_eq!(probe, (0, 0, 0, false));
+    assert_eq!(probe, (0, 0, 0, 0, false, 0, 0));
     let _ = crate::vault_work_end(child);
 }
 
@@ -2313,6 +2607,55 @@ fn real_wallet_save_completes_through_commands_with_pin() {
     assert_eq!(presentation.code, OK);
     assert_eq!(presentation.extra.len(), 149);
     assert_eq!(&presentation.extra[132..141], b"\x01\x012026-11");
+    let _ = crate::vault_work_end(ticket);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+}
+
+#[test]
+fn real_wallet_cancel_releases_the_setup_grant_in_the_wallet() {
+    let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra;
+    let initial = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(initial.code, OK);
+    let ticket = begin_create();
+    let child = credential_ticket();
+    let chosen = choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    assert_eq!(chosen.reply, VAULT_SETUP_OUTCOME_NONE);
+    let grant = drive_real_credential_commands(&root, b"123456", NOW);
+    assert_eq!(
+        child_done(ticket, child, 1, Some(grant), NOW).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    assert!(
+        crate::wallet_api::gate_addition_present_for_test(),
+        "credential ack holds the addition continuation"
+    );
+    let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    let (kind, revision, bytes) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+    assert_eq!(bytes.as_slice(), &grant);
+    let release = raw_call(10, [&[], &[], &[], &[], &[], &[], &grant, &[]]);
+    assert_eq!(release.code, OK, "wallet command 10 cancels the grant");
+    assert_eq!(release.extra.as_slice(), &[0]);
+    assert!(
+        !crate::wallet_api::gate_addition_present_for_test(),
+        "the wallet gate addition is gone"
+    );
+    let done = work_done_with_revision(
+        ticket,
+        kind,
+        VAULT_SETUP_WORK_RESULT_OK,
+        revision,
+        &release.extra,
+        NOW + 2,
+    );
+    assert_eq!(done.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    let after = crate::storage::with_wallet(|files| files.document_required()).unwrap();
+    assert_eq!(after.as_slice(), initial.doc.as_slice());
+    let _ = crate::vault_work_end(child);
     let _ = crate::vault_work_end(ticket);
     assert_eq!(call(6, [&[]; 8]).code, OK);
 }

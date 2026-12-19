@@ -882,6 +882,11 @@ pub(crate) fn gate_entry_present_for_test() -> bool {
     gate().is_ok_and(|gate| gate.entry.is_some())
 }
 
+#[cfg(test)]
+pub(crate) fn gate_addition_present_for_test() -> bool {
+    gate().is_ok_and(|gate| gate.addition.is_some())
+}
+
 fn storage_writer_exclusion() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
     let gate = gate()?;
     if gate.busy || gate.entry.is_some() {
