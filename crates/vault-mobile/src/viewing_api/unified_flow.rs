@@ -885,6 +885,17 @@ fn effects_done(
     effects
 }
 
+#[cfg(test)]
+thread_local! {
+    static CLOSE_CAMERA_AFTER_FOLLOW_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn close_camera_after_follow_for_test() {
+    CLOSE_CAMERA_AFTER_FOLLOW_FOR_TEST.with(|flag| flag.set(true));
+}
+
 /// Every other lifecycle event ends here. A retired ticket closes the flow and
 /// lost effects are repeated.
 pub(crate) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
@@ -896,6 +907,10 @@ pub(crate) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
         }
         return;
     };
+    #[cfg(test)]
+    if CLOSE_CAMERA_AFTER_FOLLOW_FOR_TEST.with(|flag| flag.replace(false)) {
+        owner.camera.close_for_test();
+    }
     let resend = std::mem::take(&mut owner.unified_flows.resend);
     let Some(flow) = owner.unified_flows.current.as_ref() else {
         return;

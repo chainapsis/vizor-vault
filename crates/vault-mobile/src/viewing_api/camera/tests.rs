@@ -1450,6 +1450,19 @@ fn pending_camera_effects_and_wake_reach_every_direct_entry() {
 }
 
 #[test]
+fn camera_follow_runs_last_after_unified_follow() {
+    let _guard = crate::global_c_abi_test_guard();
+    foreground_at(0);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let _camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    crate::viewing_api::unified_flow::close_camera_after_follow_for_test();
+    let event = at(LIFECYCLE_ACTIVE, 20, FRONT, 0);
+    assert_eq!(event.status, VaultNativeStatus::Ok);
+    assert_ne!(event.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(event.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
+}
+
+#[test]
 fn poisoned_owner_camera_event_and_follow_request_the_close_effect() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
