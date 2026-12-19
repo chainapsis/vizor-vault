@@ -150,7 +150,7 @@ fn unified_camera_and_hidden_barriers_do_not_add_a_deadline() {
         crate::vault_round_scan_status(adopted.scan.clone()).phase,
         3
     );
-    let hidden = crate::vault_round_camera_stopped(adopted.scan);
+    let hidden = crate::round_camera_stopped_test(adopted.scan);
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let reviewed = crate::vault_round_acknowledge_hidden(hidden.hidden);
     assert_eq!(reviewed.status, VaultNativeStatus::Ok);
@@ -190,7 +190,7 @@ fn cancelled_unified_camera_and_hidden_barriers_reject_the_selected_owner() {
         assert_eq!(adopted.status, VaultNativeStatus::Ok);
 
         if expire_hidden {
-            let hidden = crate::vault_round_camera_stopped(adopted.scan.clone());
+            let hidden = crate::round_camera_stopped_test(adopted.scan.clone());
             assert_eq!(hidden.status, VaultNativeStatus::Ok);
             assert_eq!(
                 crate::vault_round_cancel_intake(adopted.scan),
@@ -206,7 +206,7 @@ fn cancelled_unified_camera_and_hidden_barriers_reject_the_selected_owner() {
                 VaultNativeStatus::Ok
             );
             assert_eq!(
-                crate::vault_round_camera_stopped(adopted.scan).status,
+                crate::round_camera_stopped_test(adopted.scan).status,
                 VaultNativeStatus::InvalidHandle
             );
         }
@@ -2547,7 +2547,7 @@ fn one_time_typed_round_hidden_ack_preserves_disabled_status_without_review_or_q
                 crate::vault_round_scan_status(adopted.scan.clone()).phase,
                 3
             );
-            let hidden = crate::vault_round_camera_stopped(adopted.scan);
+            let hidden = crate::round_camera_stopped_test(adopted.scan);
             assert_eq!(hidden.status, VaultNativeStatus::Ok);
             let denied = crate::vault_round_acknowledge_hidden(hidden.hidden.clone());
             assert_eq!(denied.status as u32, 21);

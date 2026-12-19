@@ -13,7 +13,7 @@ internal data class SelectedScanBinding(
 ) {
     init {
         require(rootGeneration > 0 && captureGeneration > 0 && consumerEpoch > 0 && captureToken > 0 && viewId >= 0)
-        require(unifiedIdentity(id) != null && unifiedIdentity(handle) != null && purpose == CameraPurpose.SHARED_SPEND)
+        require(unifiedIdentity(id) != null && unifiedIdentity(handle) != null && purpose == CameraPurpose.REQUEST_REVIEW)
     }
 }
 

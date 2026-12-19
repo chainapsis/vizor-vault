@@ -19,6 +19,7 @@ use super::{
 use crate::vault_api::recovery::{
     RECOVERY_INPUT_INDEX_BYTES, RECOVERY_INPUT_TOKEN_BYTES, RecoveryInput, RecoverySubmit,
 };
+use crate::wallet_api::release::{ReleaseState, ReleaseTruth};
 use crate::{VaultMobileBuffer, VaultNativeStatus, into_buffer};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -164,7 +165,7 @@ const RETRY_MAX_MS: u64 = 1_000;
 const MAX_WORK_BYTES: usize = 128;
 
 /// CHOOSE_METHOD packs method/biometrics in facts bits 17..19; they must not
-/// overlap any known lifecycle/admission fact bit (16 is CAPTURE_CLOSED).
+/// overlap any known lifecycle/admission fact bit.
 const _: () = assert!(((0x7 << 17) & KNOWN_FACTS) == 0);
 
 #[derive(Clone, Copy, Debug)]
@@ -901,6 +902,11 @@ pub(crate) struct SetupFlows {
     flow: Option<SetupFlow>,
     generation: u64,
     fault_owed: bool,
+    /// Owner-level state for the deferred addition decision. It survives the
+    /// flow retiring and ending its ticket, so a successor begin is refused
+    /// BUSY until the worker result arrives.
+    addition: ReleaseState,
+    addition_ticket: Option<u64>,
 }
 
 impl SetupFlows {
@@ -909,7 +915,17 @@ impl SetupFlows {
     }
 
     pub(super) fn wake(&self, now_ms: u64) -> Option<u64> {
-        self.flow.as_ref().and_then(|flow| flow.wake(now_ms))
+        let flow_wake = self.flow.as_ref().and_then(|flow| flow.wake(now_ms));
+        let addition_wake = self
+            .addition
+            .running()
+            .then(|| self.addition.pending_wait_ms());
+        match (flow_wake, addition_wake) {
+            (Some(left), Some(right)) => Some(left.min(right)),
+            (Some(left), None) => Some(left),
+            (None, Some(right)) => Some(right),
+            (None, None) => None,
+        }
     }
 
     pub(super) fn observe(
@@ -1411,7 +1427,8 @@ fn maybe_issue_erase(owner: &mut ViewingOwner, cause: u32, after: AfterErase) ->
 /// released by the wallet layer after that lock is dropped.
 /// Rust decides renew or Lock for a claimed addition after terminal cleanup
 /// work has finished, then records the explicit result in the snapshot. Wallet
-/// work runs with no Viewing lock held.
+/// work runs on the shared cleanup worker with no Viewing lock held so a
+/// lifecycle event never waits on the wallet gate.
 pub(super) fn finalize_deferred(now_ms: u64) {
     loop {
         let pending = {
@@ -1426,29 +1443,73 @@ pub(super) fn finalize_deferred(now_ms: u64) {
                 && (flow.action == VAULT_SETUP_ACTION_RETIRE || flow.action == 0)
                 && let Some(next) = flow.addition_pending.take()
             {
-                Some(next)
+                let ticket = flow.ticket;
+                owner.setup.addition.start(None);
+                owner.setup.addition_ticket = Some(ticket);
+                Some((ticket, next))
             } else {
                 None
             }
         };
-        let Some((attempt, allow_renew, lock_reason)) = pending else {
+        let Some((ticket, (attempt, allow_renew, lock_reason))) = pending else {
             return;
         };
-        let decision = crate::wallet_api::setup_finish_addition(attempt, allow_renew, lock_reason);
-        let flag = match decision {
-            crate::wallet_api::WalletSetupAddition::Renewed => VAULT_SETUP_FLAG_ADDITION_RENEWED,
-            crate::wallet_api::WalletSetupAddition::Locked => VAULT_SETUP_FLAG_ADDITION_LOCKED,
-        };
-        let Ok(mut owner) = healthy_lock() else {
-            return;
-        };
-        if let Some(flow) = owner.setup.flow.as_mut() {
-            flow.addition_result = flag;
-            flow.now_ms = now_ms;
-            if flow.action == VAULT_SETUP_ACTION_RETIRE {
-                flow.bump();
-            }
+        let started = crate::wallet_api::spawn_cleanup_worker(
+            "vault-setup-addition",
+            move || {
+                let decision =
+                    crate::wallet_api::setup_finish_addition(attempt, allow_renew, lock_reason);
+                apply_addition_result(ticket, now_ms, decision);
+            },
+            move || {
+                apply_addition_result(
+                    ticket,
+                    now_ms,
+                    crate::wallet_api::WalletSetupAddition::Locked,
+                );
+            },
+        );
+        if started.is_err() {
+            apply_addition_result(
+                ticket,
+                now_ms,
+                crate::wallet_api::WalletSetupAddition::Locked,
+            );
         }
+    }
+}
+
+fn apply_addition_result(
+    ticket: u64,
+    now_ms: u64,
+    decision: crate::wallet_api::WalletSetupAddition,
+) {
+    let (flag, truth) = match decision {
+        crate::wallet_api::WalletSetupAddition::Renewed => {
+            (VAULT_SETUP_FLAG_ADDITION_RENEWED, ReleaseTruth::Clean)
+        }
+        crate::wallet_api::WalletSetupAddition::Locked => {
+            (VAULT_SETUP_FLAG_ADDITION_LOCKED, ReleaseTruth::Uncertain)
+        }
+    };
+    let Ok(mut owner) = healthy_lock() else {
+        return;
+    };
+    owner.setup.addition.finish_truth(truth);
+    if owner.setup.addition_ticket == Some(ticket) {
+        owner.setup.addition_ticket = None;
+    }
+    if let Some(flow) = owner
+        .setup
+        .flow
+        .as_mut()
+        .filter(|flow| flow.ticket == ticket)
+    {
+        flow.addition_result = flag;
+        flow.now_ms = now_ms;
+        // Always raise a fresh revision and effect, also after native has
+        // already retired the action; otherwise the flag change is silent.
+        flow.bump();
     }
 }
 
@@ -1907,6 +1968,7 @@ fn setup_begin_refusal(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<
         || owner.pending_hidden.is_some()
         || owner.closing_hidden.is_some()
         || crate::viewing_api::network::mutation_pending(owner)
+        || owner.setup.addition.running()
         || owner.private_work.kinds() != 1 << VAULT_WORK_SETUP
         || owner.private_work.kinds_of(&[ticket]) != 1 << VAULT_WORK_SETUP
         || owner.setup.flow.as_ref().is_some_and(|flow| {
@@ -2047,7 +2109,11 @@ fn setup_snapshot_inner(ticket: u64) -> VaultSetupSnapshot {
         return VaultSetupSnapshot::default();
     };
     let borrow_open = owner.words.view_for(ticket).is_some();
-    flow.snapshot(borrow_open)
+    let mut snapshot = flow.snapshot(borrow_open);
+    if owner.setup.addition.running() {
+        snapshot.retry_delay_ms = owner.setup.addition.pending_wait_ms();
+    }
+    snapshot
 }
 
 /// Acknowledges the exact ticket and action revision. An old or foreign
@@ -4493,3 +4559,6 @@ mod tests {
         assert_ne!(LIFECYCLE_EFFECT_SETUP_CHANGED, 1 << 30);
     }
 }
+
+#[cfg(test)]
+mod exhaustive_tests;

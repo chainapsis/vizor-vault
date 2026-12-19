@@ -460,7 +460,9 @@ fn setup_child_accessor_queues_refused_grant_for_release_after_lock() {
             let mut flow = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_SETUP);
             flow.complete(VAULT_CREDENTIAL_OUTCOME_COMPLETED);
             flow.deadline_ms = if expired { 1_000 } else { 1_000 + 120_000 };
-            flow.cancel_reason = cancel_reason;
+            if let Some(reason) = cancel_reason {
+                flow.release.remember_reason(reason);
+            }
             flow.verification_only = verification_only;
             flow.grant = Some(Zeroizing::new(token.clone()));
             owner.operation.flow = Some(flow);
@@ -478,7 +480,7 @@ fn setup_child_accessor_queues_refused_grant_for_release_after_lock() {
                 "{label}: no wallet command runs under the Viewing lock"
             );
             assert_eq!(
-                owner.operation.flow.as_ref().unwrap().dropped_grants.len(),
+                owner.operation.flow.as_ref().unwrap().release.grant_count(),
                 1,
                 "{label}"
             );
@@ -566,4 +568,473 @@ fn lifecycle_user_lock_revoke_runs_when_the_lock_joins_an_existing_attempt() {
     let owner = crate::viewing_api::healthy_lock().unwrap();
     let flow = owner.operation.flow.as_ref().expect("flow");
     assert_eq!(flow.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+}
+
+#[cfg(test)]
+mod exhaustive_release_orders {
+    //! Every ordered sequence of 1..=4 distinct events from the 12-kind alphabet
+    //! below is run from every credential phase that can hold a wallet token.
+    //!
+    //! Named orders that failed before the shared release state:
+    //! - B1: `TicketEnd → ReleaseOK` from Policy (ended flow cleared the flag with
+    //!   the same CANCELLED outcome and raised no revision/effect/wake).
+    //! - B2b: `Cancel → ReleasePanic` (active flow kept the flag and no token).
+    //! - Back/Lock side effect: `biometric cancel → Cancel → ReleaseOK` on the
+    //!   paused unlock retry ended as CANCELLED instead of re-prompting (covered
+    //!   by `cancel_during_paused_unlock_retry_release_ends_cancelled_not_prompt`).
+    use super::super::*;
+    use crate::wallet_api::release::ReleaseTruth;
+    use crate::wallet_api::release::control::{self, Attempt, Deferred};
+    use std::sync::Arc;
+    use zeroize::Zeroizing;
+
+    const TICKET: u64 = 77;
+    const START: u64 = 1_000;
+
+    const EV_CANCEL: u8 = 0;
+    const EV_SECOND_CANCEL: u8 = 1;
+    const EV_LOCK: u8 = 2;
+    const EV_BACKGROUND: u8 = 3;
+    const EV_TICKET_END: u8 = 4;
+    const EV_WAKE: u8 = 5;
+    const EV_DEADLINE: u8 = 6;
+    const EV_RELEASE_OK: u8 = 7;
+    const EV_RELEASE_PENDING: u8 = 8;
+    const EV_RELEASE_UNCERTAIN: u8 = 9;
+    const EV_RELEASE_PANIC: u8 = 10;
+    const EV_RELEASE_START_FAILURE: u8 = 11;
+
+    #[derive(Clone, Copy, Debug)]
+    enum StartPhase {
+        Policy,
+        Biometric,
+        Commit,
+        Ack,
+        RemoveEnrollment,
+    }
+
+    const START_PHASES: [StartPhase; 5] = [
+        StartPhase::Policy,
+        StartPhase::Biometric,
+        StartPhase::Commit,
+        StartPhase::Ack,
+        StartPhase::RemoveEnrollment,
+    ];
+
+    fn make_flow(phase: StartPhase, now: u64) -> CredentialFlow {
+        let mut flow = CredentialFlow::new(
+            TICKET,
+            VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &[7u8; 33],
+            &[0u8; 8],
+            now,
+            Some(VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL),
+            Some([3u8; 17]),
+            VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE,
+            [1u8; 16],
+            false,
+        );
+        flow.phase = match phase {
+            StartPhase::Policy => Phase::Policy,
+            StartPhase::Biometric => Phase::Biometric,
+            StartPhase::Commit => Phase::Commit,
+            StartPhase::Ack => Phase::Ack,
+            StartPhase::RemoveEnrollment => Phase::RemoveEnrollment,
+        };
+        flow.action = match phase {
+            StartPhase::Policy => VAULT_CREDENTIAL_ACTION_POLICY_READ,
+            StartPhase::Biometric => VAULT_CREDENTIAL_ACTION_BIOMETRIC,
+            StartPhase::Commit | StartPhase::Ack => VAULT_CREDENTIAL_ACTION_STEP,
+            StartPhase::RemoveEnrollment => VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT,
+        };
+        flow.revision = 1;
+        flow.unacked = true;
+        flow.generation = 1;
+        flow.deadline_ms = now + FLOW_TIMEOUT_MS;
+        flow.identity = Some([3u8; 17]);
+        flow.commit_sent = matches!(
+            phase,
+            StartPhase::Commit | StartPhase::Ack | StartPhase::RemoveEnrollment
+        );
+        flow.settlement_changed = matches!(phase, StartPhase::RemoveEnrollment);
+        flow.release
+            .set_token(Some(Arc::new(Zeroizing::new(vec![0x5a; 32]))));
+        flow
+    }
+
+    fn install(phase: StartPhase, now: u64) {
+        let mut owner = crate::viewing_api::healthy_lock().unwrap();
+        owner.operation.flow = Some(make_flow(phase, now));
+    }
+
+    fn guarded_cancel(reason: u32, now: u64) -> VaultLifecycleResult {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            cancel_flow_inner(TICKET, reason, now)
+        })) {
+            Ok(result) => result,
+            Err(_) => {
+                lock_after_credential_panic();
+                abort_credential_after_panic();
+                refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE)
+            }
+        }
+    }
+
+    struct Sim {
+        now: u64,
+        truth: ReleaseTruth,
+        pending: Option<Deferred<VaultLifecycleResult>>,
+    }
+
+    impl Sim {
+        fn check_pending_invariant(&self) {
+            let owner = crate::viewing_api::healthy_lock().unwrap();
+            let flow = owner.operation.current(TICKET).expect("installed flow");
+            let snap = flow.snapshot();
+            if snap.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING != 0 {
+                assert!(
+                    snap.retry_delay_ms > 0,
+                    "pending release must report a retry delay"
+                );
+                assert_eq!(
+                    flow.next_wake(self.now),
+                    Some(snap.retry_delay_ms),
+                    "pending release next_wake must match snapshot retry delay"
+                );
+            }
+        }
+
+        fn complete_pending(&mut self) {
+            if let Some(deferred) = self.pending.as_mut() {
+                if control::attempt_waiting() {
+                    control::supply_and_step(Attempt::Unchanged);
+                }
+                if deferred.try_finish().is_some() {
+                    self.pending = None;
+                }
+            } else if control::job_pending() {
+                control::run_job_with(Attempt::Unchanged);
+            }
+        }
+
+        fn wake(&mut self) {
+            let mut owner = crate::viewing_api::healthy_lock().unwrap();
+            owner
+                .operation
+                .observe(AutoLockEvent::Wake, self.now, false);
+            let _ = owner.operation.follow(self.now);
+            drop(owner);
+            self.check_pending_invariant();
+        }
+
+        fn apply_release_event(&mut self, event: u8) {
+            let attempt = match event {
+                EV_RELEASE_PENDING => Attempt::Pending,
+                EV_RELEASE_OK => Attempt::Unchanged,
+                EV_RELEASE_UNCERTAIN => Attempt::Uncertain,
+                EV_RELEASE_PANIC => Attempt::Panic,
+                EV_RELEASE_START_FAILURE => Attempt::StartFailure,
+                _ => unreachable!(),
+            };
+            let mut applied_truth = None;
+            if self.pending.is_some() {
+                if control::attempt_waiting() {
+                    control::supply_and_step(attempt);
+                }
+                if let Some(deferred) = self.pending.as_mut()
+                    && deferred.try_finish().is_some()
+                {
+                    self.pending = None;
+                    applied_truth = Some(match attempt {
+                        Attempt::Unchanged => ReleaseTruth::Clean,
+                        Attempt::Pending => ReleaseTruth::Clean,
+                        _ => ReleaseTruth::Uncertain,
+                    });
+                }
+            } else if control::job_pending() {
+                match attempt {
+                    Attempt::Pending => {}
+                    Attempt::Unchanged => {
+                        control::run_job_with(Attempt::Unchanged);
+                        applied_truth = Some(ReleaseTruth::Clean);
+                    }
+                    Attempt::Uncertain => {
+                        control::run_job_with(Attempt::Uncertain);
+                        applied_truth = Some(ReleaseTruth::Uncertain);
+                    }
+                    Attempt::Panic | Attempt::StartFailure => {
+                        control::fail_job();
+                        applied_truth = Some(ReleaseTruth::Uncertain);
+                    }
+                }
+            }
+            if let Some(truth) = applied_truth {
+                self.truth = self.truth.strongest(truth);
+            }
+            self.check_pending_invariant();
+        }
+
+        fn dispatch_cancel(&mut self, reason: u32) {
+            if let Some(deferred) = self.pending.as_mut() {
+                let _ = deferred.try_finish();
+                if self.pending.is_some() {
+                    // A second cancel while the first release runs is a cheap
+                    // non-blocking call on the main thread.
+                    let _ = guarded_cancel(reason, self.now);
+                    self.check_pending_invariant();
+                    return;
+                }
+            }
+            let now = self.now;
+            let mut deferred = control::spawn_call(move || guarded_cancel(reason, now));
+            if deferred.try_finish().is_some() {
+                // Completed without a release wait.
+            } else {
+                self.pending = Some(deferred);
+            }
+            self.check_pending_invariant();
+        }
+
+        fn apply_event(&mut self, event: u8) {
+            match event {
+                EV_CANCEL | EV_SECOND_CANCEL => self.dispatch_cancel(VAULT_CREDENTIAL_REASON_USER),
+                EV_LOCK => {
+                    let mut owner = crate::viewing_api::healthy_lock().unwrap();
+                    owner
+                        .operation
+                        .observe(AutoLockEvent::LockNow, self.now, true);
+                }
+                EV_BACKGROUND => {
+                    let mut owner = crate::viewing_api::healthy_lock().unwrap();
+                    owner
+                        .operation
+                        .observe(AutoLockEvent::Background, self.now, false);
+                }
+                EV_TICKET_END => {
+                    parent_work_ended(TICKET);
+                }
+                EV_WAKE => {
+                    let mut owner = crate::viewing_api::healthy_lock().unwrap();
+                    owner
+                        .operation
+                        .observe(AutoLockEvent::Wake, self.now, false);
+                    let _ = owner.operation.follow(self.now);
+                }
+                EV_DEADLINE => {
+                    let deadline = {
+                        let owner = crate::viewing_api::healthy_lock().unwrap();
+                        owner
+                            .operation
+                            .current(TICKET)
+                            .map_or(self.now, |flow| flow.deadline_ms)
+                    };
+                    self.now = self.now.max(deadline);
+                    let mut owner = crate::viewing_api::healthy_lock().unwrap();
+                    owner
+                        .operation
+                        .observe(AutoLockEvent::Wake, self.now, false);
+                    let _ = owner.operation.follow(self.now);
+                }
+                EV_RELEASE_OK
+                | EV_RELEASE_PENDING
+                | EV_RELEASE_UNCERTAIN
+                | EV_RELEASE_PANIC
+                | EV_RELEASE_START_FAILURE => self.apply_release_event(event),
+                _ => unreachable!(),
+            }
+            self.check_pending_invariant();
+        }
+
+        fn drive(&mut self) {
+            let mut iterations = 0;
+            loop {
+                iterations += 1;
+                assert!(iterations < 64, "drive did not settle");
+                let state = {
+                    let owner = crate::viewing_api::healthy_lock().unwrap();
+                    let flow = owner.operation.current(TICKET).expect("installed flow");
+                    let snap = flow.snapshot();
+                    (
+                        !flow.active(),
+                        snap.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING != 0,
+                        snap.retry_delay_ms,
+                        snap.action,
+                        flow.phase,
+                        flow.deadline_ms,
+                        flow.release.reason(),
+                    )
+                };
+                if state.1 {
+                    let delay = state.2.max(1);
+                    self.now = self.now.saturating_add(delay);
+                    self.complete_pending();
+                    // The worker settles during the reported wait; WAKE
+                    // observes the cleared flag / raised effect.
+                    let mut owner = crate::viewing_api::healthy_lock().unwrap();
+                    owner
+                        .operation
+                        .observe(AutoLockEvent::Wake, self.now, false);
+                    let _ = owner.operation.follow(self.now);
+                    drop(owner);
+                    self.check_pending_invariant();
+                    continue;
+                }
+                if self.pending.is_some() || control::job_pending() {
+                    self.complete_pending();
+                    continue;
+                }
+                if state.0 {
+                    break;
+                }
+                if state.3 == VAULT_CREDENTIAL_ACTION_CANCEL {
+                    self.dispatch_cancel(VAULT_CREDENTIAL_REASON_USER);
+                    continue;
+                }
+                if self.now < state.5 {
+                    // Report the deadline wake and let our native driver act on
+                    // the snapshot action; no other event is injected.
+                    self.now = state.5;
+                    self.wake();
+                    continue;
+                }
+                match state.4 {
+                    Phase::Ack => {
+                        crate::wallet_api::steps::set_next_reply(
+                            crate::wallet_api::steps::TestStep::Acknowledge,
+                            crate::wallet_api::steps::STEP_OK,
+                            0,
+                            &[],
+                        );
+                        let _ = credential_acknowledge_impl(TICKET, self.now);
+                    }
+                    Phase::Commit => {
+                        crate::wallet_api::steps::set_next_reply(
+                            crate::wallet_api::steps::TestStep::Commit,
+                            crate::wallet_api::steps::STEP_STALE,
+                            0,
+                            &[],
+                        );
+                        let _ = credential_commit_impl(TICKET, self.now);
+                    }
+                    Phase::RemoveEnrollment => {
+                        let revision = {
+                            let owner = crate::viewing_api::healthy_lock().unwrap();
+                            owner.operation.snapshot(TICKET).revision
+                        };
+                        let _ = unsafe {
+                            credential_work_done_impl(
+                                TICKET,
+                                VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE,
+                                VAULT_CREDENTIAL_WORK_RESULT_OK,
+                                revision,
+                                std::ptr::null(),
+                                0,
+                                self.now,
+                            )
+                        };
+                    }
+                    Phase::Policy
+                    | Phase::Root
+                    | Phase::Biometric
+                    | Phase::Prompt
+                    | Phase::Probe => {
+                        // Cancellation was requested; the CANCEL action branch
+                        // above drives it on the next iteration.
+                        self.wake();
+                    }
+                    Phase::RetireBiometric | Phase::Terminal => {
+                        panic!("unexpected phase in drive: {:?}", state.4);
+                    }
+                }
+                self.check_pending_invariant();
+            }
+        }
+
+        fn finish_checks(&mut self) {
+            if let Some(deferred) = self.pending.as_mut() {
+                let _ = deferred.try_finish();
+            }
+            assert!(self.pending.is_none(), "synchronous event thread left");
+            assert!(!control::job_pending(), "cleanup job left pending");
+            let owner = crate::viewing_api::healthy_lock().unwrap();
+            let flow = owner.operation.current(TICKET).expect("installed flow");
+            assert!(!flow.active(), "flow must end");
+            assert_ne!(flow.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+            assert!(
+                !flow.release.running(),
+                "release must finish after driving delays and WAKE"
+            );
+            assert_eq!(
+                flow.snapshot().flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING,
+                0
+            );
+            assert!(
+                flow.release.token().is_none() && flow.release.grant_count() == 0,
+                "gate must be empty"
+            );
+            if self.truth == ReleaseTruth::Uncertain {
+                assert_eq!(
+                    flow.outcome, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+                    "outcome must not be cleaner than uncertain truth"
+                );
+            } else {
+                assert_ne!(
+                    flow.outcome, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+                    "clean truth must not report cleanup uncertainty"
+                );
+            }
+            assert_eq!(flow.release.attempts(), 0);
+            assert_eq!(flow.release.truth(), self.truth);
+            if flow.release.worker_result().is_some() {
+                assert_eq!(flow.release.worker_result(), Some(self.truth));
+            }
+            assert!(
+                flow.unacked,
+                "ending the release must raise a fresh revision/effect"
+            );
+            let _ = flow.snapshot();
+            drop(owner);
+            let mut owner = crate::viewing_api::healthy_lock().unwrap();
+            assert!(
+                owner.operation.follow(self.now),
+                "revision effect must repeat after release settlement"
+            );
+            drop(owner);
+            // A fresh flow may start: no active flow, mark, token or gate claim.
+            let mut owner = crate::viewing_api::healthy_lock().unwrap();
+            assert!(!owner.operation.active());
+            owner.operation.flow = None;
+        }
+    }
+
+    #[test]
+    fn credential_every_release_order_up_to_four_events_from_each_token_phase() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _silence = control::PanicSilencer::new();
+        let _control = control::arm();
+        let mut orders = 0usize;
+        let mut scenarios = 0usize;
+        control::each_order(|order| {
+            orders += 1;
+            for phase in START_PHASES {
+                scenarios += 1;
+                install(phase, START);
+                let mut sim = Sim {
+                    now: START,
+                    truth: ReleaseTruth::Clean,
+                    pending: None,
+                };
+                for &event in order {
+                    sim.apply_event(event);
+                }
+                sim.drive();
+                sim.finish_checks();
+            }
+        });
+        assert_eq!(orders, 13_344, "number of ordered sequences");
+        assert_eq!(scenarios, orders * START_PHASES.len());
+    }
 }

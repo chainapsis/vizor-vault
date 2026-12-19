@@ -36,7 +36,7 @@ internal sealed class SigningRoundPackets(
         val packet = native.begin()
         try {
             fun malformed(): Nothing { latchCleanupFault(); fail(VaultFailureCode.STORAGE) }
-            if (packet.size != 48) malformed()
+            if (packet.size != 52) malformed()
             val value = ByteBuffer.wrap(packet)
             val status = value.int
             if (status != 0) {
@@ -44,7 +44,8 @@ internal sealed class SigningRoundPackets(
                 throw statusFailure(status, roundBeginFailure(status))
             }
             val token = ByteArray(32).also(value::get)
-            val unique = value.int; val expected = value.int; val state = value.int
+            val unique = value.int; val expected = value.int; val state = value.int; val frameReply = value.int
+            if (frameReply != 0) malformed()
             if (token.all { it == 0.toByte() } || unique != 0 || expected != 0 || state !in setOf(0, 4)) {
                 token.fill(0); malformed()
             }

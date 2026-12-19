@@ -26,6 +26,7 @@ use super::{
     address_flow::LIFECYCLE_EFFECT_CAMERA_CLOSE, admission::*, auto_lock::AutoLockEvent,
     lifecycle::*, *,
 };
+use crate::round_api::{RoundRetirement, RoundScanHandle};
 
 /// Native reports that the view asked to start capture. `arg` is the camera id.
 pub const LIFECYCLE_CAMERA_START: u32 = 57;
@@ -103,6 +104,12 @@ pub const VAULT_CAMERA_FAULT_NONE: u32 = 0;
 pub const VAULT_CAMERA_FAULT_HANDOFF: u32 = 1;
 pub const VAULT_CAMERA_FAULT_CLEANUP: u32 = 2;
 
+/// Explicit frame reply returned by the Rust intake paths.
+pub const VAULT_CAMERA_FRAME_IGNORED: u32 = 1;
+pub const VAULT_CAMERA_FRAME_PAUSED: u32 = 2;
+pub const VAULT_CAMERA_FRAME_PROGRESS: u32 = 3;
+pub const VAULT_CAMERA_FRAME_TERMINAL: u32 = 4;
+
 /// Keeps the generated limit table and native tests on one value.
 pub const CAMERA_START_MS: u64 = 10_000;
 const CAMERA_CLOSE_WAKE_BASE_MS: u64 = 100;
@@ -147,6 +154,8 @@ struct Slot {
     rebound: bool,
     selection_pending: bool,
     resend: bool,
+    round_scan: Option<RoundScanHandle>,
+    start_refused: bool,
 }
 
 impl Slot {
@@ -176,6 +185,8 @@ impl Slot {
             rebound: false,
             selection_pending: false,
             resend: false,
+            round_scan: None,
+            start_refused: false,
         }
     }
 
@@ -206,13 +217,6 @@ impl Slot {
     fn remove_actions(&mut self, bits: u32) {
         if self.actions & bits != 0 {
             self.actions &= !bits;
-            self.bump_revision();
-        }
-    }
-
-    fn replace_actions(&mut self, bits: u32) {
-        if self.actions != bits {
-            self.actions = bits;
             self.bump_revision();
         }
     }
@@ -251,6 +255,7 @@ impl Slot {
         self.paused_from = None;
         self.selection_pending = false;
         self.resend = false;
+        self.start_refused = false;
         self.clear_actions();
         self.refusal = refusal;
         self.close_pending = true;
@@ -334,6 +339,7 @@ impl Slot {
         self.paused_from = None;
         self.selection_pending = false;
         self.resend = false;
+        self.start_refused = false;
         self.clear_actions();
         self.close_wait = false;
         self.close_step = 0;
@@ -354,6 +360,7 @@ impl Slot {
         self.paused_from = None;
         self.selection_pending = false;
         self.resend = false;
+        self.start_refused = false;
         self.clear_actions();
         self.close_wait = true;
         self.close_step = 0;
@@ -454,6 +461,9 @@ impl Slot {
 
     fn on_start(&mut self, now_ms: u64, facts: u32) -> VaultNativeStatus {
         if facts & VAULT_FACT_FOREGROUND == 0 {
+            if self.phase == VAULT_CAMERA_PHASE_RESERVED {
+                self.start_refused = true;
+            }
             return VaultNativeStatus::ViewingStale;
         }
         match self.phase {
@@ -462,6 +472,7 @@ impl Slot {
                 self.start_deadline = now_ms.saturating_add(CAMERA_START_MS);
                 self.run_acked = false;
                 self.resend = false;
+                self.start_refused = false;
                 self.add_actions(VAULT_CAMERA_ACTION_RUN);
                 VaultNativeStatus::Ok
             }
@@ -732,14 +743,9 @@ impl Slot {
         {
             return false;
         }
-        let paused = self.phase == VAULT_CAMERA_PHASE_PAUSED;
         self.start_deadline = 0;
         self.set_phase(VAULT_CAMERA_PHASE_FENCING);
-        if paused {
-            self.add_actions(VAULT_CAMERA_ACTION_FENCE);
-        } else {
-            self.replace_actions(VAULT_CAMERA_ACTION_FENCE);
-        }
+        self.add_actions(VAULT_CAMERA_ACTION_FENCE);
         true
     }
 
@@ -915,7 +921,12 @@ impl CameraOwner {
                     slot.pause();
                 }
             }
-            AutoLockEvent::Active => slot.resume(now_ms),
+            AutoLockEvent::Active => {
+                if slot.phase == VAULT_CAMERA_PHASE_RESERVED && slot.start_refused {
+                    slot.resend = true;
+                }
+                slot.resume(now_ms);
+            }
             AutoLockEvent::Background | AutoLockEvent::LockNow => {
                 if slot.fault != VAULT_CAMERA_FAULT_CLEANUP && !slot.closed {
                     slot.ensure_close(VaultNativeStatus::Ok);
@@ -1038,6 +1049,7 @@ impl CameraOwner {
             slot.rebound = false;
             slot.selection_pending = false;
             slot.resend = false;
+            slot.start_refused = false;
             result.ticket = u64::from(next);
             return result;
         }
@@ -1085,10 +1097,6 @@ fn work_fault_mask(purpose: u32) -> u32 {
 
 /// Flow registration before a view exists. Returns `Pending` while another
 /// slot owns the process or while the flow already registered.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first caller in the native switch")
-)]
 pub(super) fn register(
     owner: &mut ViewingOwner,
     ticket: u64,
@@ -1111,13 +1119,26 @@ pub(super) fn register(
     Ok(())
 }
 
+/// Registers the currently live signing-round work ticket for a plain round
+/// scan when no slot is held yet. The one round owner carries that ticket.
+pub(crate) fn register_round_scan(owner: &mut ViewingOwner) -> Result<(), VaultNativeStatus> {
+    if owner.camera.slot.is_some() {
+        return Ok(());
+    }
+    use super::private_work::VAULT_WORK_SIGNING_ROUND;
+    let ticket = owner.private_work.tickets().into_iter().find(|ticket| {
+        owner.private_work.live(*ticket)
+            && owner.private_work.kinds_of(&[*ticket]) == 1 << VAULT_WORK_SIGNING_ROUND
+    });
+    if let Some(ticket) = ticket {
+        register(owner, ticket, VAULT_CAMERA_PURPOSE_REQUEST_REVIEW)?;
+    }
+    Ok(())
+}
+
 /// Closes the exact owner ticket and consumer epoch. A former owner or stale
 /// epoch is ignored; a registered slot with no view has no native work and
 /// finishes inside Rust.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first caller in the native switch")
-)]
 pub(super) fn close_owned(
     owner: &mut ViewingOwner,
     ticket: u64,
@@ -1143,10 +1164,6 @@ pub(super) fn close_owned(
     true
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first caller in the native switch")
-)]
 pub(super) fn fence(owner: &mut ViewingOwner, ticket: u64, epoch: u64) -> bool {
     let Some(slot) = owner.camera.slot.as_mut() else {
         return false;
@@ -1157,10 +1174,6 @@ pub(super) fn fence(owner: &mut ViewingOwner, ticket: u64, epoch: u64) -> bool {
     slot.fence()
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first caller in the native switch")
-)]
 pub(super) fn handoff(
     owner: &mut ViewingOwner,
     ticket: u64,
@@ -1176,10 +1189,6 @@ pub(super) fn handoff(
     slot.handoff(from_epoch, selected_purpose)
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first caller in the native switch")
-)]
 pub(super) fn selection_seen(owner: &mut ViewingOwner, ticket: u64, epoch: u64) -> bool {
     let Some(slot) = owner.camera.slot.as_mut() else {
         return false;
@@ -1193,10 +1202,6 @@ pub(super) fn selection_seen(owner: &mut ViewingOwner, ticket: u64, epoch: u64) 
 /// R8 slot gate shared by both Rust frame intake paths. Acceptance requires
 /// the exact owner ticket, purpose, running phase and, when present, consumer
 /// epoch; nothing about native effects or a later phase read participates.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first Rust intake caller in the native switch")
-)]
 pub(super) fn frame_admitted(
     owner: &ViewingOwner,
     ticket: u64,
@@ -1208,6 +1213,314 @@ pub(super) fn frame_admitted(
         .slot
         .as_ref()
         .is_some_and(|slot| slot.frame_admitted(ticket, purpose, epoch))
+}
+
+/// Explicit frame reply for the flow intake entries. A paused exact slot
+/// answers PAUSED; any other non-admitted call is IGNORED. The caller promotes
+/// an admitted frame to TERMINAL when it consumed a terminal candidate.
+pub(super) fn frame_reply(
+    owner: &ViewingOwner,
+    ticket: u64,
+    purpose: u32,
+    epoch: Option<u64>,
+    terminal: bool,
+) -> u32 {
+    if let Some(slot) = owner.camera.slot.as_ref()
+        && slot.live()
+        && slot.owner_ticket == ticket
+        && slot.purpose == purpose
+        && slot.fault == VAULT_CAMERA_FAULT_NONE
+        && !slot.close_pending
+        && slot.phase == VAULT_CAMERA_PHASE_PAUSED
+    {
+        return VAULT_CAMERA_FRAME_PAUSED;
+    }
+    if frame_admitted(owner, ticket, purpose, epoch) {
+        if terminal {
+            VAULT_CAMERA_FRAME_TERMINAL
+        } else {
+            VAULT_CAMERA_FRAME_PROGRESS
+        }
+    } else {
+        VAULT_CAMERA_FRAME_IGNORED
+    }
+}
+
+/// Explicit frame reply for the round intake entry. The bound round scan is
+/// the exact capture identity; a paused exact slot answers PAUSED.
+pub(crate) fn scan_frame_reply(
+    owner: &ViewingOwner,
+    scan: &RoundScanHandle,
+    epoch: Option<u64>,
+    terminal: bool,
+) -> u32 {
+    let Some(slot) = owner
+        .camera
+        .slot
+        .as_ref()
+        .filter(|slot| slot.round_scan.as_ref() == Some(scan))
+    else {
+        return VAULT_CAMERA_FRAME_IGNORED;
+    };
+    if slot.live()
+        && slot.purpose == VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
+        && slot.fault == VAULT_CAMERA_FAULT_NONE
+        && !slot.close_pending
+        && slot.phase == VAULT_CAMERA_PHASE_PAUSED
+    {
+        return VAULT_CAMERA_FRAME_PAUSED;
+    }
+    if slot.frame_admitted(
+        slot.owner_ticket,
+        VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
+        epoch,
+    ) {
+        if terminal {
+            VAULT_CAMERA_FRAME_TERMINAL
+        } else {
+            VAULT_CAMERA_FRAME_PROGRESS
+        }
+    } else {
+        VAULT_CAMERA_FRAME_IGNORED
+    }
+}
+
+/// Test fixture: a standalone round scan runs against a real streaming slot.
+#[cfg(test)]
+pub(super) fn install_test_round_camera(owner: &mut ViewingOwner, scan: RoundScanHandle) -> u64 {
+    if let Some(slot) = owner.camera.slot.as_mut()
+        && slot.purpose == VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
+        && slot.live()
+        && slot.fault == VAULT_CAMERA_FAULT_NONE
+        && !slot.close_pending
+    {
+        slot.round_scan = Some(scan);
+        return u64::from(slot.camera_id);
+    }
+    if owner.camera.slot.is_some() {
+        return 0;
+    }
+    let next = owner.camera.next_camera_id.checked_add(1).unwrap_or(1);
+    owner.camera.next_camera_id = next;
+    let mut slot = Slot::new(0, VAULT_CAMERA_PURPOSE_REQUEST_REVIEW);
+    slot.camera_id = next;
+    slot.view_id = Some(7);
+    slot.phase = VAULT_CAMERA_PHASE_STREAMING;
+    slot.consumer_epoch = 1;
+    slot.opened = true;
+    slot.streamed = true;
+    slot.revision = 1;
+    slot.round_scan = Some(scan);
+    owner.camera.slot = Some(slot);
+    u64::from(next)
+}
+
+/// Test fixture: ensures a standalone round scan has a bound streaming slot.
+#[cfg(test)]
+pub(crate) fn ensure_test_round_camera(owner: &mut ViewingOwner, scan: RoundScanHandle) -> u64 {
+    if owner
+        .camera
+        .slot
+        .as_ref()
+        .is_some_and(|slot| slot.round_scan.as_ref() == Some(&scan))
+    {
+        return owner
+            .camera
+            .slot
+            .as_ref()
+            .map_or(0, |slot| u64::from(slot.camera_id));
+    }
+    install_test_round_camera(owner, scan)
+}
+
+/// Test fixture: promotes the flow's registered slot to a streaming capture.
+#[cfg(test)]
+pub(crate) fn test_start_flow_camera(ticket: u64, purpose: u32) -> u64 {
+    let Ok(mut owner) = super::owner().lock() else {
+        return 0;
+    };
+    let Some(slot) = owner.camera.slot.as_ref() else {
+        return 0;
+    };
+    if slot.owner_ticket != ticket || slot.purpose != purpose {
+        return 0;
+    }
+    if slot.camera_id == 0 {
+        let next = owner.camera.next_camera_id.checked_add(1).unwrap_or(1);
+        owner.camera.next_camera_id = next;
+        if let Some(slot) = owner.camera.slot.as_mut() {
+            slot.camera_id = next;
+        }
+    }
+    let slot = owner
+        .camera
+        .slot
+        .as_mut()
+        .expect("validated test flow camera");
+    slot.view_id = Some(7);
+    slot.phase = VAULT_CAMERA_PHASE_STREAMING;
+    slot.actions = 0;
+    slot.refusal = VaultNativeStatus::Ok;
+    slot.fault = VAULT_CAMERA_FAULT_NONE;
+    slot.consumer_epoch = slot.consumer_epoch.max(1);
+    slot.start_deadline = 0;
+    slot.close_pending = false;
+    slot.close_wait = false;
+    slot.close_step = 0;
+    slot.closed = false;
+    slot.hidden = false;
+    slot.opened = true;
+    slot.streamed = true;
+    slot.first_frame_issued = true;
+    slot.run_acked = true;
+    slot.paused_from = None;
+    slot.rebound = false;
+    slot.selection_pending = false;
+    slot.resend = false;
+    slot.start_refused = false;
+    slot.revision = slot.revision.max(1);
+    u64::from(slot.camera_id)
+}
+
+/// Test fixture: makes a unified-adopted round scan's bound slot active for
+/// standalone round intake tests.
+#[cfg(test)]
+pub(crate) fn test_activate_round_camera(ticket: u64) -> bool {
+    let Ok(mut owner) = super::owner().lock() else {
+        return false;
+    };
+    let Some(slot) = owner.camera.slot.as_mut() else {
+        return false;
+    };
+    if slot.owner_ticket != ticket || slot.round_scan.is_none() {
+        return false;
+    }
+    slot.purpose = VAULT_CAMERA_PURPOSE_REQUEST_REVIEW;
+    slot.phase = VAULT_CAMERA_PHASE_ACTIVE;
+    slot.actions = 0;
+    slot.fault = VAULT_CAMERA_FAULT_NONE;
+    slot.close_pending = false;
+    slot.opened = true;
+    slot.streamed = true;
+    slot.consumer_epoch = slot.consumer_epoch.max(1);
+    true
+}
+
+/// Test fixture: drops any standalone round fixture camera before a unified
+/// flow test starts its own real flow slot.
+#[cfg(test)]
+pub(crate) fn test_clear_round_fixture_camera() {
+    let Ok(mut owner) = super::owner().lock() else {
+        return;
+    };
+    if owner.camera.slot.as_ref().is_some_and(|slot| {
+        slot.purpose == VAULT_CAMERA_PURPOSE_REQUEST_REVIEW && slot.owner_ticket == 0
+    }) {
+        owner.camera.slot = None;
+    }
+}
+
+/// Test fixture: drops a standalone round fixture slot for this scan.
+#[cfg(test)]
+pub(crate) fn test_finish_round_camera(scan: &RoundScanHandle) {
+    let Ok(mut owner) = super::owner().lock() else {
+        return;
+    };
+    if owner
+        .camera
+        .slot
+        .as_ref()
+        .is_some_and(|slot| slot.round_scan.as_ref() == Some(scan))
+    {
+        owner.camera.slot = None;
+    }
+}
+
+/// Test fixture: drops the flow's fixture camera slot after its test ends.
+#[cfg(test)]
+pub(crate) fn test_finish_flow_camera(ticket: u64) {
+    let Ok(mut owner) = super::owner().lock() else {
+        return;
+    };
+    if owner
+        .camera
+        .slot
+        .as_ref()
+        .is_some_and(|slot| slot.owner_ticket == ticket)
+    {
+        owner.camera.slot = None;
+    }
+}
+
+/// Test fixture: sends one physical camera event to the current capture.
+#[cfg(test)]
+pub(crate) fn test_camera_event(event: u32, facts: u32) -> VaultLifecycleResult {
+    let camera = vault_camera_snapshot(0).ticket;
+    crate::vault_lifecycle_event(event, 2, facts, camera)
+}
+
+/// Current consumer epoch of a live slot owned by `ticket`.
+pub(super) fn epoch(owner: &ViewingOwner, ticket: u64) -> Option<u64> {
+    owner
+        .camera
+        .slot
+        .as_ref()
+        .filter(|slot| {
+            slot.owner_ticket == ticket
+                && (slot.live() || slot.phase == VAULT_CAMERA_PHASE_REGISTERED)
+        })
+        .map(|slot| slot.consumer_epoch)
+}
+
+/// Releases the unbound slot a flow registered before its view existed.
+pub(super) fn drop_registered(owner: &mut ViewingOwner, ticket: u64) {
+    if owner.camera.slot.as_ref().is_some_and(|slot| {
+        slot.phase == VAULT_CAMERA_PHASE_REGISTERED && slot.owner_ticket == ticket
+    }) {
+        owner.camera.slot = None;
+    }
+}
+
+/// Binds the round scan created on a unified flow ticket to its camera slot.
+pub(crate) fn bind_round_scan(
+    owner: &mut ViewingOwner,
+    ticket: u64,
+    scan: RoundScanHandle,
+) -> bool {
+    let Some(slot) = owner.camera.slot.as_mut() else {
+        return false;
+    };
+    if !slot.live()
+        || slot.owner_ticket != ticket
+        || slot.fault != VAULT_CAMERA_FAULT_NONE
+        || slot.close_pending
+        || slot.round_scan.is_some()
+    {
+        return false;
+    }
+    slot.round_scan = Some(scan);
+    true
+}
+
+/// Binds a plain round scan to its already registered request-review slot.
+pub(crate) fn bind_round_scan_to_waiting_slot(
+    owner: &mut ViewingOwner,
+    scan: RoundScanHandle,
+) -> bool {
+    let Some(slot) = owner.camera.slot.as_mut() else {
+        return false;
+    };
+    if !(slot.live() || slot.phase == VAULT_CAMERA_PHASE_REGISTERED)
+        || slot.purpose != VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
+        || slot.fault != VAULT_CAMERA_FAULT_NONE
+        || slot.close_pending
+        || slot.round_scan.is_some()
+        || !owner.private_work.live(slot.owner_ticket)
+    {
+        return false;
+    }
+    slot.round_scan = Some(scan);
+    true
 }
 
 /// A JNI delivery failure repeats the pending camera effect on the next event.
@@ -1258,7 +1571,23 @@ pub(super) fn event(event_num: u32, now_ms: u64, facts: u32, arg: u64) -> VaultL
         return result;
     };
     let previous_fault = owner.camera.slot.as_ref().map(|slot| slot.fault);
+    let capture = owner.camera.slot.as_ref().and_then(|slot| {
+        (slot.live() && slot.camera_id != 0 && u64::from(slot.camera_id) == arg)
+            .then(|| (slot.owner_ticket, slot.round_scan.clone()))
+    });
     result.status = owner.camera.handle(event_num, now_ms, facts, arg);
+    let mut deferred: Option<RoundRetirement> = None;
+    let mut extra_effects = 0;
+    if event_num == LIFECYCLE_CAMERA_CAPTURE_CLOSED
+        && result.status == VaultNativeStatus::Ok
+        && let Some((ticket, scan)) = capture
+    {
+        extra_effects |= super::unified_flow::capture_closed_locked(&mut owner, ticket);
+        if let Some(scan) = scan {
+            let (_stopped, retirement) = crate::round_api::camera_stopped_locked(&mut owner, &scan);
+            deferred = retirement;
+        }
+    }
     let latched = owner.camera.slot.as_ref().and_then(|slot| {
         (slot.fault == VAULT_CAMERA_FAULT_CLEANUP
             && previous_fault != Some(VAULT_CAMERA_FAULT_CLEANUP))
@@ -1267,10 +1596,15 @@ pub(super) fn event(event_num: u32, now_ms: u64, facts: u32, arg: u64) -> VaultL
     if let Some(mask) = latched {
         owner.session_control.report_work_fault(mask);
     }
-    result.effects = owner.camera.pending_effects();
+    result.effects = owner.camera.pending_effects() | extra_effects;
+    if latched.is_some() {
+        result.effects |= LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE;
+    }
     if owner.camera.has_wait() {
         super::lifecycle::wait(&mut owner, now_ms, &mut result);
     }
+    drop(owner);
+    drop(deferred);
     result
 }
 

@@ -2,7 +2,7 @@ use super::*;
 use crate::viewing_api::session::tests::payload;
 
 const FRONT: u32 = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
-const REGISTER: u32 = LIFECYCLE_EFFECT_CAMERA_REGISTER;
+const REGISTER: u32 = 0;
 const RETIRE: u32 = LIFECYCLE_EFFECT_FLOW_RETIRE;
 const CHANGED: u32 = LIFECYCLE_EFFECT_FLOW_CHANGED;
 const BUDGET: u64 = 120_000;
@@ -21,7 +21,13 @@ fn own_address() -> String {
 }
 
 fn at(now: u64, event: u32, facts: u32, ticket: u64) -> VaultLifecycleResult {
-    vault_lifecycle_event(event, now, facts, ticket)
+    if event == LIFECYCLE_CAMERA_CLOSED {
+        crate::viewing_api::camera::test_finish_flow_camera(ticket);
+    }
+    let mut result = vault_lifecycle_event(event, now, facts, ticket);
+    result.effects &= !(LIFECYCLE_EFFECT_CAMERA_CLOSE
+        | crate::viewing_api::camera::LIFECYCLE_EFFECT_CAMERA_CHANGED);
+    result
 }
 
 fn send(event: u32, ticket: u64) -> VaultLifecycleResult {
@@ -51,6 +57,13 @@ fn begun() -> u64 {
     let started = send(LIFECYCLE_SCAN_START, ticket);
     assert_eq!(started.status, VaultNativeStatus::Ok);
     assert_eq!(started.effects, REGISTER);
+    assert_ne!(
+        crate::viewing_api::camera::test_start_flow_camera(
+            ticket,
+            crate::viewing_api::camera::VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS
+        ),
+        0
+    );
     ticket
 }
 
@@ -97,6 +110,7 @@ fn finish(ticket: u64) {
     send(LIFECYCLE_EFFECTS_DONE, ticket);
     send(LIFECYCLE_HIDDEN, ticket);
     assert_eq!(phase(ticket), FLOW_CLOSED);
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 }
 
@@ -170,6 +184,7 @@ fn a_check_runs_from_scan_to_result_and_closes_once_hidden() {
     assert_eq!((phase(ticket), refusal(ticket)), (FLOW_DRAINED, 0));
     assert_eq!(send(LIFECYCLE_HIDDEN, ticket).effects, CHANGED);
     assert_eq!(phase(ticket), FLOW_CLOSED);
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 }
 
@@ -248,10 +263,7 @@ fn an_adopted_check_survives_inactivity_and_closes_in_the_background() {
     );
     assert_eq!(vault_work_end(other), VaultNativeStatus::Ok);
     let scanned = fragment(ticket, address.as_bytes());
-    assert_eq!(
-        scanned.effects,
-        crate::viewing_api::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE
-    );
+    assert_eq!(scanned.effects, LIFECYCLE_EFFECT_CAMERA_CLOSE);
     assert_eq!(
         crate::vault_lifecycle_event(
             crate::viewing_api::unified_flow::LIFECYCLE_UNIFIED_CAMERA_CLOSED,
@@ -301,6 +313,7 @@ fn a_late_result_neither_shows_nor_drains_the_check_early() {
         assert_eq!(phase(ticket), FLOW_CLOSING);
         assert_eq!(send(LIFECYCLE_WORK_DONE, ticket).effects, CHANGED);
         assert_eq!(phase(ticket), FLOW_CLOSED);
+        crate::viewing_api::camera::test_finish_flow_camera(ticket);
         assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
         // The old ticket cannot touch a replacement.
         let next = begun();
@@ -408,6 +421,7 @@ fn each_missing_receipt_keeps_the_flow_open_for_lock() {
         assert_eq!(vault_work_end(next), VaultNativeStatus::Ok);
         assert_eq!(send(missing, ticket).effects, CHANGED);
         assert_eq!(phase(ticket), FLOW_CLOSED);
+        crate::viewing_api::camera::test_finish_flow_camera(ticket);
         assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
     }
 }
@@ -420,8 +434,10 @@ fn an_internal_classification_fault_retires_before_camera_completion() {
     CLASSIFICATION_FAULT_FOR_TEST.with(|fault| fault.set(Some(VaultNativeStatus::Internal)));
     let rejected = fragment(ticket, b"candidate");
     CLASSIFICATION_FAULT_FOR_TEST.with(|fault| fault.set(None));
-    assert_eq!(rejected.effects, CLOSE_EFFECTS);
-    assert_eq!(rejected.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(
+        rejected.effects,
+        CLOSE_EFFECTS | LIFECYCLE_EFFECT_CAMERA_CLOSE
+    );
     assert_eq!(phase(ticket), FLOW_CLOSING);
     assert_eq!(refusal(ticket), VaultNativeStatus::Internal as u32);
     assert!(session_idle());
@@ -514,6 +530,7 @@ fn a_lost_result_closes_the_check_and_repeats_until_native_reports() {
     // The last answer is lost after the flow closed.
     assert_ne!(at(4, LIFECYCLE_WAKE, FRONT, 0).effects & CHANGED, 0);
     assert_eq!(phase(ticket), FLOW_CLOSED);
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 
     viewing_api::reset_for_test();
@@ -560,4 +577,49 @@ fn a_poisoned_owner_still_conceals_and_answers() {
         send(LIFECYCLE_HIDDEN, ticket).status,
         VaultNativeStatus::Internal
     );
+}
+
+#[test]
+fn real_fragment_with_live_flow_and_no_slot_has_fixed_ignored_reply() {
+    let _guard = crate::global_c_abi_test_guard();
+    install_viewing();
+    let ticket = begun();
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
+    let address = own_address();
+    let result = fragment(ticket, address.as_bytes());
+    assert_eq!(
+        result,
+        VaultLifecycleResult {
+            status: VaultNativeStatus::Ok,
+            effects: 0,
+            reply: crate::viewing_api::camera::VAULT_CAMERA_FRAME_IGNORED,
+            flags: 0,
+            ticket: 0,
+            wake_ms: 0,
+        }
+    );
+    assert_eq!(phase(ticket), FLOW_SCANNING);
+    assert_eq!(
+        fragment(ticket, b"zcash:invalid").reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_IGNORED
+    );
+    send(LIFECYCLE_SCAN_CANCEL, ticket);
+    finish(ticket);
+}
+
+#[test]
+fn real_fragment_invalid_input_returns_progress_while_active() {
+    let _guard = crate::global_c_abi_test_guard();
+    install_viewing();
+    let ticket = begun();
+    let result = fragment(ticket, b"zcash:invalid");
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    assert_eq!(result.effects, 0);
+    assert_eq!(
+        result.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS
+    );
+    assert_eq!(phase(ticket), FLOW_SCANNING);
+    send(LIFECYCLE_SCAN_CANCEL, ticket);
+    finish(ticket);
 }

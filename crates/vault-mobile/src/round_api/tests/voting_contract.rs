@@ -128,7 +128,7 @@ fn capture_voting_with_authority_faults(
             assert_eq!(result.status, VaultNativeStatus::Pending);
         }
     }
-    let hidden = crate::vault_round_camera_stopped(adopted.scan);
+    let hidden = crate::round_camera_stopped_test(adopted.scan);
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let outcome = crate::vault_round_acknowledge_hidden(hidden.hidden);
     assert_eq!(outcome.status, VaultNativeStatus::Ok);

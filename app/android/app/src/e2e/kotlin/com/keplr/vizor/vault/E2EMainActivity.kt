@@ -935,6 +935,11 @@ class E2EMainActivity : MainActivity() {
         productionCameraHandles.single()
     }
 
+    internal fun isCameraActive(admission: CameraAdmission): Boolean =
+        RustCameraAdapter.leaseFor(admission.token) != null
+
+    private fun cameraOwnerCount(): Int = if (RustCameraAdapter.activeLease != null) 1 else 0
+
     internal fun registerAppFaultCamera(admission: CameraAdmission, fixtureFrame: String) {
         check(appFaultScenario != null)
         synchronized(appFaultCameraLock) {
@@ -1069,7 +1074,7 @@ class E2EMainActivity : MainActivity() {
     private val productionTransitionSampler = object : Runnable {
         override fun run() {
             val delegated = synchronized(productionCameraHandles) { productionCameraView } ?: return
-            val record = productionCameraField(delegated, "captureRecord").get(delegated) as? ScanCaptureRecord
+            val record = productionCameraField(delegated, "record").get(delegated) as? ScanCaptureRecord
                 ?: return
             val gate = checkNotNull(ScanCaptureRecord::class.java.getDeclaredField("gate")
                 .apply { isAccessible = true }.get(record))
@@ -1105,9 +1110,10 @@ class E2EMainActivity : MainActivity() {
         val analyzing = (field("analyzing").get(delegated) as AtomicBoolean).get()
         val view = field("previewView").get(delegated) as PreviewView
         val camera = field("camera").get(delegated) as? androidx.camera.core.Camera
-        val admission = field("admission").get(delegated) as? CameraAdmission
+        val record = field("record").get(delegated) as? ScanCaptureRecord
+        val admission = record?.source?.admission
         val runtime = org.json.JSONObject()
-            .put("startRequested", field("startRequested").getBoolean(delegated))
+            .put("startRequested", field("startSeen").getBoolean(delegated))
             .put("admissionActive", admission?.let(::isCameraActive) ?: false)
             .put("providerBound", field("cameraProvider").get(delegated) != null)
             .put("previewBound", field("preview").get(delegated) != null)
@@ -1136,7 +1142,7 @@ class E2EMainActivity : MainActivity() {
             ?: return org.json.JSONObject().put("available", false)
         observeProductionCamera(delegated)
         fun field(name: String) = productionCameraField(delegated, name)
-        val record = checkNotNull(field("captureRecord").get(delegated) as? ScanCaptureRecord)
+        val record = checkNotNull(field("record").get(delegated) as? ScanCaptureRecord)
         val source = record.source
         val binding = record.selectedBinding
         val gate = checkNotNull(ScanCaptureRecord::class.java.getDeclaredField("gate")
@@ -1309,12 +1315,9 @@ class E2EMainActivity : MainActivity() {
     internal fun appFaultRuntimeDiagnostic(): org.json.JSONObject {
         val shared = sharedSpendRuntimeDiagnostic()
         val round = signingRoundRuntimeDiagnostic()
-        val cameraAdmissions = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply {
-            isAccessible = true
-        }.get(this) as CameraAdmissionRegistry
         return org.json.JSONObject()
             .put("requestOwnersAfter", shared.getInt("ownerCount"))
-            .put("cameraOwnersAfter", if (cameraAdmissions.hasOwner) 1 else 0)
+            .put("cameraOwnersAfter", cameraOwnerCount())
             .put("reviewProtectedReads", E2EVaultKeys.protectedReads.get())
             .put("legacySpendReviewCalls", appFaultCounters.legacyReviewCalls.get())
             .put("intakeFailure", appFaultCounters.intakeFailure.get())
@@ -1333,12 +1336,9 @@ class E2EMainActivity : MainActivity() {
 
     internal fun signingFaultRuntimeDiagnostic(): org.json.JSONObject {
         val shared = sharedSpendRuntimeDiagnostic()
-        val cameraAdmissions = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply {
-            isAccessible = true
-        }.get(this) as CameraAdmissionRegistry
         return signingFaultControl.snapshot()
             .put("requestOwnersAfter", shared.getInt("ownerCount"))
-            .put("cameraOwnersAfter", if (cameraAdmissions.hasOwner) 1 else 0)
+            .put("cameraOwnersAfter", cameraOwnerCount())
             .put("nativeVaultBusyAfter", nativeVault.isBusy)
             .put("ownerPhase", shared.getString("ownerPhase"))
             .put("responseRetained", sharedSpendResponse != null || signedFixtureResponse != null)

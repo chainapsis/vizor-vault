@@ -132,7 +132,6 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_END_OWNERS 4u
 #define VAULT_LIFECYCLE_EFFECT_STOP 8u
-#define VAULT_LIFECYCLE_EFFECT_RELEASE_CAMERA 16u
 #define VAULT_LIFECYCLE_EFFECT_IDLE_RESET 32u
 #define VAULT_LIFECYCLE_EFFECT_PUBLISH 64u
 #define VAULT_LIFECYCLE_EFFECT_HOLD 128u
@@ -144,19 +143,15 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_EXPIRE_APPROVAL 8192u
 #define VAULT_LIFECYCLE_EFFECT_CANCEL_APPROVAL 16384u
 #define VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED 32768u
-#define VAULT_LIFECYCLE_EFFECT_CAMERA_REGISTER 65536u
 #define VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE 131072u
 #define VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY 262144u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_COVER 524288u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE 1048576u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED 2097152u
 #define VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED 4194304u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE 8388608u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE 16777216u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER 33554432u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE 67108864u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED 134217728u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER 268435456u
 #define VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED 536870912u
 #define VAULT_LIFECYCLE_EFFECT_CREDENTIAL_CHANGED 1073741824u
 #define VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED 2147483648u
@@ -656,6 +651,10 @@ enum {
 #define VAULT_CAMERA_FAULT_NONE 0u
 #define VAULT_CAMERA_FAULT_HANDOFF 1u
 #define VAULT_CAMERA_FAULT_CLEANUP 2u
+#define VAULT_CAMERA_FRAME_IGNORED 1u
+#define VAULT_CAMERA_FRAME_PAUSED 2u
+#define VAULT_CAMERA_FRAME_PROGRESS 3u
+#define VAULT_CAMERA_FRAME_TERMINAL 4u
 #define VAULT_PRIVACY_BIND 1u
 #define VAULT_PRIVACY_PROTECT 2u
 #define VAULT_PRIVACY_OBSERVE 3u
@@ -700,7 +699,6 @@ enum {
 #define VAULT_FACT_CLEANUP_FAULT 2u
 #define VAULT_FACT_ROOT 4u
 #define VAULT_FACT_OPERATION 8u
-#define VAULT_FACT_CAMERA_OWNER 16u
 #define VAULT_FACT_PRESENTATION 32u
 #define VAULT_FACT_ROOT_REGISTERED 64u
 #define VAULT_FACT_EXCLUSIVE 128u
@@ -708,10 +706,8 @@ enum {
 #define VAULT_FACT_UNCOVERED 512u
 #define VAULT_FACT_DEVICE_SAFE 1024u
 #define VAULT_FACT_STALE 2048u
-#define VAULT_FACT_CAMERA_RETAINED 8192u
 #define VAULT_FACT_ADDRESS_ONLY 16384u
 #define VAULT_FACT_DELIBERATE 32768u
-#define VAULT_FACT_CAPTURE_CLOSED 65536u
 #define VAULT_ADMISSION_OK 0u
 #define VAULT_ADMISSION_STORAGE 1u
 #define VAULT_ADMISSION_INACTIVE 2u
@@ -1114,6 +1110,7 @@ typedef struct VaultRoundScanResult {
   uint32_t unique_fragments;
   uint32_t expected_fragments;
   uint32_t frame_state; /* 0 ordinary begin, 1 incomplete, 2 duplicate, 3 request ready, 4 final replay-or-replacement begin */
+  uint32_t frame_reply; /* VAULT_CAMERA_FRAME_* for a frame call, 0 for begin/adopt */
 } VaultRoundScanResult;
 
 typedef struct VaultRoundScanStatusResult {
@@ -1219,7 +1216,6 @@ VaultRoundScanResult vault_custody_round_scan_begin(void);
 VaultRoundScanResult vault_round_scan_frame(VaultNativeToken scan,
     const uint8_t *fragment, size_t len);
 VaultRoundScanStatusResult vault_round_scan_status(VaultNativeToken scan);
-VaultRoundHiddenResult vault_round_camera_stopped(VaultNativeToken scan);
 VaultRoundHiddenAcknowledgeResult vault_round_acknowledge_hidden(VaultNativeToken hidden);
 uint32_t vault_round_cancel_intake(VaultNativeToken scan);
 VaultRoundReviewResult vault_custody_round_review(VaultNativeToken review);
@@ -1444,13 +1440,17 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
  * vault_work_end never waits on the wallet gate: ending a ticket or its
  * setup/signing parent ends an active credential flow inside Rust except while
  * an ACK, enrollment removal or in-flight commit must keep its own result
- * (native must keep driving that remaining flow after the ticket ends). Each
- * release starts a cleanup worker through the shared spawn helper; the worker
- * retries command 10 with 10 ms..1 s back-off for up to 120 s (one 10 s grace
- * budget after a sleep gap). A failed start or worker panic ends as cleanup
- * uncertainty. Every call replies with an explicit VAULT_CREDENTIAL_OUTCOME_*
- * code; native never derives an answer from effect bits or a later phase
- * read.
+ * (native must keep driving that remaining flow after the ticket ends).
+ * vault_work_end returns status only and no wake: native sends the lifecycle
+ * WAKE event after ending a ticket to read any pending release delay/result.
+ * Each release starts a cleanup worker through the shared spawn helper; one
+ * shared loop retries command 10 with 10 ms..1 s back-off inside one hard
+ * 120-second total limit. A failed start, worker panic or the time limit ends
+ * as cleanup uncertainty. A second cancel, Lock, background or ticket end
+ * never changes the release truth or ends a running release early; the first
+ * reason is remembered and applied after the release settles. Every call
+ * replies with an explicit VAULT_CREDENTIAL_OUTCOME_* code; native never
+ * derives an answer from effect bits or a later phase read.
  *
  * Retry-delay rule for every snapshot below that carries retry_delay_ms
  * (credential, setup, extra-word, addition, settings, presentation write):
@@ -1461,11 +1461,15 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
  * retry or cleanup wake), separate from this explicit retry delay.
  *
  * Release-pending rule for credential, settings and presentation snapshots:
- * *_FLAG_RELEASE_PENDING (bit 0) is set while an off-main cleanup worker
- * still owns a release and the snapshot outcome is not final. Native latches
- * a cleanup fault or a durable terminal result from the outcome only when
- * that flag is clear; otherwise keep the flow live and read the snapshot
- * again after the worker settles. */
+ * *_FLAG_RELEASE_PENDING (bit 0) is set while a release runs, also when the
+ * flow/ticket has already ended, and the snapshot outcome is not final. While
+ * it is set, retry_delay_ms is above zero (also for an ended flow) and the
+ * owner's wake is the same time: wait that delay, send lifecycle WAKE, and
+ * read the snapshot again; a second cancel returns NONE. When the release
+ * ends in every way (answer, panic, failed start or time limit), the flag
+ * clears, the revision rises and the effect repeats even when the outcome is
+ * unchanged. Native latches a cleanup fault or a durable terminal result from
+ * the outcome only when that flag is clear. */
 typedef struct VaultCredentialSnapshot {
   uint64_t ticket; /* credential flow ticket; zero for an unknown ticket */
   uint32_t action; /* ordered VAULT_CREDENTIAL_ACTION_* bits */
@@ -1672,7 +1676,11 @@ VaultRetirementResult vault_retirement_result(uint32_t outcome,
  * bytes are borrowed only inside one call and wiped; no token, index, word,
  * quiz choice or credential appears in a snapshot, effect, reply or debug
  * value. The save deadline is 300 seconds on now_ms; a committed settlement
- * byte wins over a late failure code, cancellation or deadline. */
+ * byte wins over a late failure code, cancellation or deadline. A claimed
+ * addition's deferred renew/lock decision runs in the setup owner after the
+ * terminal cleanup: while it runs, vault_setup_begin answers BUSY before
+ * touching the wallet, retry_delay_ms gives the short wake, and the result
+ * always raises a new revision/effect even after native retired the action. */
 typedef struct VaultSetupSnapshot {
   uint64_t ticket; /* setup flow ticket; zero for an unknown ticket */
   uint32_t phase; /* VAULT_SETUP_PHASE_* */

@@ -1224,3 +1224,60 @@ fn addition_report_auto_lock_on_active_ends_inactive_with_bit_31() {
         VAULT_ADDITION_OUTCOME_INACTIVE,
     );
 }
+
+#[test]
+fn wake_only_driver_past_transfer_deadline_ends_the_addition_flow() {
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
+    let cap_rev = vault_addition_snapshot(ticket).revision;
+    assert_eq!(
+        vault_addition_step(ticket, cap_rev, 1_001).reply,
+        VAULT_ADDITION_OUTCOME_NONE
+    );
+    let deadline = 1_001 + 120_000;
+    healthy_lock().unwrap().export_worker_claims = 1;
+    let transfer_rev = vault_addition_snapshot(ticket).revision;
+    let pending = vault_addition_step(ticket, transfer_rev, deadline - 5);
+    assert_eq!(pending.reply, VAULT_ADDITION_OUTCOME_NONE);
+    assert_eq!(pending.wake_ms, 5);
+    assert_eq!(vault_addition_snapshot(ticket).retry_delay_ms, 10);
+    healthy_lock().unwrap().export_worker_claims = 0;
+    let mut now = deadline - 5;
+    let mut ended = false;
+    for _ in 0..16 {
+        let snap = vault_addition_snapshot(ticket);
+        if snap.phase >= VAULT_ADDITION_PHASE_LOCKED {
+            ended = true;
+            break;
+        }
+        if snap.retry_delay_ms > 0 {
+            now = now.saturating_add(snap.retry_delay_ms);
+            let wake = vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, 0);
+            assert_eq!(wake.status, VaultNativeStatus::Ok);
+        } else if snap.action != 0 && snap.action != VAULT_ADDITION_ACTION_RETIRE {
+            let _ = vault_addition_step(ticket, snap.revision, now);
+        } else {
+            now = now.saturating_add(1);
+            let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, 0);
+        }
+    }
+    assert!(
+        ended,
+        "the addition flow must end inside the WAKE-only driver"
+    );
+    let snap = vault_addition_snapshot(ticket);
+    assert!(
+        matches!(
+            snap.phase,
+            VAULT_ADDITION_PHASE_LOCKED
+                | VAULT_ADDITION_PHASE_FULL
+                | VAULT_ADDITION_PHASE_CANCELLED
+                | VAULT_ADDITION_PHASE_FAILED
+        ),
+        "unexpected terminal addition phase {}",
+        snap.phase
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}

@@ -23,8 +23,9 @@ class E2ERoundRuntimeDiagnosticTest {
                 error("No timeout in an unowned diagnostic")
         }
         val coordinator = AndroidSharedSpendCoordinator(
-            scheduler, { _, _, _ -> error("Diagnostics must not sign") }, { _, _, _ -> error("Diagnostics must not cancel an owner") },
-            { true }, { false }, {}, {},
+            scheduler, { _, _, _ -> error("Diagnostics must not sign") },
+            { _, _, reply -> reply(LifecycleReply.STORAGE) },
+            { true }, {},
         )
         MainActivity::class.java.getDeclaredField("sharedSpends\$delegate")
             .apply { isAccessible = true }.set(activity, lazyOf(coordinator))

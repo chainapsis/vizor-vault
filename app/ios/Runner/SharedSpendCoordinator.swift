@@ -32,11 +32,12 @@ final class IOSSigningRoundCoordinator {
                     @escaping (Result<IOSSigningRoundMetadata, IOSVaultFailure>) -> Void) -> Void
     var frame: (VaultRoundResponseHandle, Int, IOSVaultStorageGate.Owner, IOSSigningRoundFrameFence, IOSPhraseDiagnosticTrace,
                 @escaping (Result<IOSSharedSpendFrame, IOSVaultFailure>) -> Void) -> Void
-    var clearCamera: (String) -> Void
+    var reportCameraHidden: (UInt64) -> Void = { _ in }
     var concealDisplay: (String) -> Void
     var endKeepAwake: (String) -> Void
     var event: ([String: Any]) -> Void
     var makeAlias: () -> String? = IOSSharedSpendBytes.randomAlias
+    var hasRoundScanAwaitingHidden: (VaultNativeToken) -> Bool = { _ in true }
   }
 
   /// One scan. Its alias may still cancel a review that never reached Flutter,
@@ -183,7 +184,7 @@ final class IOSSigningRoundCoordinator {
   private func close(_ current: Operation, _ event: UInt32, announce: Bool = true,
                      _ done: @escaping (UInt32) -> Void = { _ in }) {
     native.endKeepAwake(current.id)
-    if let scan = current.scan { scan.resume = nil; native.clearCamera(scan.alias) }
+    if let scan = current.scan { scan.resume = nil }
     if event == VAULT_LIFECYCLE_ROUND_END { current.aborted = nil; hide(current.response) }
     current.ending = current.ending || announce && (event == VAULT_LIFECYCLE_ROUND_END || current.review != nil)
     native.request(event, 0) { [self] reply in

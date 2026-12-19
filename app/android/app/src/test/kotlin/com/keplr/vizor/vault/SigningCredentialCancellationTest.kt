@@ -76,6 +76,7 @@ class SigningCredentialCancellationTest {
             coordinator.resume()
             val alias = adapter.startRound(id).getOrThrow().handle
             assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+            round.event64()
             assertTrue(adapter.cameraStopped(alias))
             adapter.acknowledgeRoundHidden(id, alias) { review = it.getOrThrow() }
             scheduler.drain()

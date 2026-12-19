@@ -25,6 +25,17 @@ fn snapshot(ticket: u64) -> VaultSetupSnapshot {
     crate::vault_setup_snapshot(ticket)
 }
 
+fn wait_for_addition_flag(ticket: u64, flag: u32) -> VaultSetupSnapshot {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let snap = snapshot(ticket);
+        if snap.flags & flag != 0 || std::time::Instant::now() >= deadline {
+            return snap;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 fn begin(ticket: u64, mode: u32, now_ms: u64) -> VaultLifecycleResult {
     crate::storage::ensure_test_wallet_storage();
     crate::vault_setup_begin(ticket, mode, now_ms, FOREGROUND)
@@ -568,13 +579,13 @@ fn ended_ticket_with_a_live_real_credential_child_drains_the_claim_first() {
 }
 
 #[test]
-fn choose_method_facts_do_not_clash_with_capture_closed() {
+fn choose_method_facts_do_not_clash_with_known_facts() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
     let child = credential_ticket();
     let snap = snapshot(ticket);
     let params = ((VAULT_SETUP_METHOD_PASSWORD - 1) & 0x3) | 0x4;
-    let facts = FOREGROUND | crate::VAULT_FACT_CAPTURE_CLOSED | (params << 17);
+    let facts = FOREGROUND | crate::VAULT_FACT_DELIBERATE | (params << 17);
     let chosen = action_with(
         ticket,
         VAULT_SETUP_COMMAND_CHOOSE_METHOD,
@@ -5302,7 +5313,7 @@ fn occupied_addition_claims_on_entry_and_renews_after_cancel() {
     assert_eq!(snap.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED, 0);
     let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
     assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
-    let snap = snapshot(ticket);
+    let snap = wait_for_addition_flag(ticket, VAULT_SETUP_FLAG_ADDITION_RENEWED);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_CANCELLED);
     assert_ne!(
         snap.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED,
@@ -5317,7 +5328,8 @@ fn occupied_addition_claims_on_entry_and_renews_after_cancel() {
     let cancelled = action(successor, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 4);
     assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
     assert_ne!(
-        snapshot(successor).flags & VAULT_SETUP_FLAG_ADDITION_RENEWED,
+        wait_for_addition_flag(successor, VAULT_SETUP_FLAG_ADDITION_RENEWED).flags
+            & VAULT_SETUP_FLAG_ADDITION_RENEWED,
         0
     );
     retire_setup_for_next(successor, NOW + 5);
@@ -5379,7 +5391,7 @@ fn user_lock_after_addition_grant_keeps_the_lock_receipt_valid() {
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
     assert_eq!(seen[0].1.as_slice(), &AUTH);
-    let snap = snapshot(ticket);
+    let snap = wait_for_addition_flag(ticket, VAULT_SETUP_FLAG_ADDITION_LOCKED);
     assert_ne!(snap.flags & VAULT_SETUP_FLAG_ADDITION_LOCKED, 0);
     assert_eq!(snap.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED, 0);
     let _ = crate::vault_work_end(child);
@@ -5480,7 +5492,7 @@ fn addition_lock_at_each_step_records_locked_and_revokes_the_claim() {
             );
         }
         let _ = drive_terminal_releases(ticket, NOW + 3);
-        let snap = snapshot(ticket);
+        let snap = wait_for_addition_flag(ticket, VAULT_SETUP_FLAG_ADDITION_LOCKED);
         assert_ne!(
             snap.flags & VAULT_SETUP_FLAG_ADDITION_LOCKED,
             0,
@@ -6263,9 +6275,12 @@ fn ending_setup_ticket_with_leftover_grant_never_waits_for_wallet_gate() {
         "the abandoned grant left the setup flow"
     );
     let records = crate::wallet_api::steps::cancel_records_for_test();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].0.as_slice(), &AUTH);
-    assert!(records[0].1, "command 10 runs off the Viewing lock");
+    let auth: Vec<_> = records
+        .iter()
+        .filter(|record| record.0.as_slice() == AUTH.as_slice())
+        .collect();
+    assert_eq!(auth.len(), 1, "the ended setup grant is released once");
+    assert!(auth[0].1, "command 10 runs off the Viewing lock");
     assert_eq!(crate::vault_work_end(child), VaultNativeStatus::Ok);
 }
 
@@ -6293,4 +6308,157 @@ fn next_save_step_is_due_at_once_while_deadline_is_far_away() {
     assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
     assert_eq!(snap.retry_delay_ms, 0, "the next save step is due at once");
     let _ = crate::vault_work_end(child);
+}
+
+#[test]
+fn lifecycle_event_does_not_wait_on_wallet_gate_for_deferred_addition_decision() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _root = prepare_occupied_addition();
+    let ticket = begin_create();
+    let gate = crate::wallet_api::transition_gate().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = sender.send(crate::vault_lifecycle_event(
+            LIFECYCLE_LOCK_NOW,
+            NOW + 1,
+            0,
+            0,
+        ));
+    });
+    let fast = receiver
+        .recv_timeout(std::time::Duration::from_millis(300))
+        .ok();
+    drop(gate);
+    worker.join().unwrap();
+    assert!(
+        fast.is_some(),
+        "the lifecycle event waited on the wallet gate for finalize_deferred"
+    );
+    let snap = wait_for_addition_flag(ticket, VAULT_SETUP_FLAG_ADDITION_LOCKED);
+    assert_ne!(snap.flags & VAULT_SETUP_FLAG_ADDITION_LOCKED, 0);
+    retire_setup_for_next(ticket, NOW + 4);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+}
+
+#[test]
+fn wake_only_driver_past_save_deadline_ends_the_setup_flow() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let child = credential_ticket();
+    choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    child_done(ticket, child, 1, Some(AUTH), NOW);
+    let words = words_for_create(ticket, NOW);
+    let packet = release_words(ticket, NOW);
+    answer_all_quiz(ticket, &words, packet, NOW);
+    drive_save_to_stage(ticket, NOW);
+    let (kind, revision, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+    let deadline = NOW + 300_000;
+    let pending = work_done_with_revision(
+        ticket,
+        kind,
+        VAULT_SETUP_WORK_RESULT_PENDING,
+        revision,
+        &[],
+        deadline - 5,
+    );
+    assert_eq!(pending.reply, VAULT_SETUP_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).retry_delay_ms, 10);
+    let mut now = deadline - 5;
+    let mut ended = false;
+    for _ in 0..16 {
+        let snap = snapshot(ticket);
+        if snap.action == 0 && snap.outcome != VAULT_SETUP_OUTCOME_NONE {
+            ended = true;
+            break;
+        }
+        if snap.retry_delay_ms > 0 {
+            now = now.saturating_add(snap.retry_delay_ms);
+            let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, now, FOREGROUND, 0);
+            assert_eq!(wake.status, VaultNativeStatus::Ok);
+        } else {
+            match snap.action {
+                VAULT_SETUP_ACTION_WORK => {
+                    let (kind, revision, _) = work(ticket);
+                    let bytes: &[u8] = if kind == VAULT_SETUP_WORK_BIOMETRIC_RETIRE {
+                        &[]
+                    } else {
+                        &[0]
+                    };
+                    let done = work_done_with_revision(
+                        ticket,
+                        kind,
+                        VAULT_SETUP_WORK_RESULT_OK,
+                        revision,
+                        bytes,
+                        now,
+                    );
+                    assert_eq!(done.status, VaultNativeStatus::Ok);
+                }
+                VAULT_SETUP_ACTION_RETIRE => {
+                    let _ = crate::vault_setup_effects_done(ticket, FOREGROUND, now);
+                }
+                other => panic!("unexpected setup action in WAKE driver: {other}"),
+            }
+        }
+    }
+    assert!(ended, "the setup flow must end inside the WAKE-only driver");
+    assert_ne!(snapshot(ticket).outcome, VAULT_SETUP_OUTCOME_NONE);
+    let _ = crate::vault_work_end(child);
+}
+
+#[test]
+fn addition_decision_running_refuses_begin_busy_without_changing_permission_until_wake() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _root = prepare_occupied_addition();
+    let ticket = begin_create();
+    let gate = crate::wallet_api::transition_gate().unwrap();
+    let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    // The deferred renew/lock decision is running and blocked on the gate.
+    let decision_snapshot = snapshot(ticket);
+    assert!(
+        decision_snapshot.retry_delay_ms > 0,
+        "running addition decision reports a short wake"
+    );
+    let retired = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 2);
+    assert_eq!(retired.status, VaultNativeStatus::Ok);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+
+    let second = setup_ticket();
+    let refused = begin(second, VAULT_SETUP_MODE_CREATE, NOW + 3);
+    assert_eq!(
+        refused.reply, VAULT_SETUP_OUTCOME_BUSY,
+        "begin must answer BUSY before touching the wallet while the decision runs"
+    );
+    assert_eq!(
+        snapshot(ticket).flags
+            & (VAULT_SETUP_FLAG_ADDITION_LOCKED | VAULT_SETUP_FLAG_ADDITION_RENEWED),
+        0,
+        "the running decision has not changed the permission result yet"
+    );
+    let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 4, FOREGROUND, 0);
+    assert_eq!(wake.status, VaultNativeStatus::Ok);
+    assert!(wake.wake_ms > 0 && wake.wake_ms <= 10);
+
+    drop(gate);
+    let renewed = wait_for_addition_flag(ticket, VAULT_SETUP_FLAG_ADDITION_RENEWED);
+    assert_ne!(
+        renewed.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED,
+        0,
+        "releasing the gate lets the deferred decision renew and signal"
+    );
+    assert!(renewed.revision > decision_snapshot.revision);
+    let successor = begin_create();
+    assert_eq!(snapshot(successor).phase, VAULT_SETUP_PHASE_CHOICE);
+    let cancelled = action(successor, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 5);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    assert_ne!(
+        wait_for_addition_flag(successor, VAULT_SETUP_FLAG_ADDITION_RENEWED).flags
+            & VAULT_SETUP_FLAG_ADDITION_RENEWED,
+        0
+    );
+    retire_setup_for_next(successor, NOW + 6);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let _ = second;
 }

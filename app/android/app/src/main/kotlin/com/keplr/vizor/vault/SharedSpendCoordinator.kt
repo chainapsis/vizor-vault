@@ -34,8 +34,6 @@ internal class AndroidSharedSpendCoordinator(
     private val sign: (id: String, lease: ByteArray, completion: (Result<ByteArray>) -> Unit) -> Unit,
     request: (event: Int, arg: Long, reply: (Int) -> Unit) -> Unit,
     foreground: () -> Boolean,
-    registerCamera: (String) -> Boolean,
-    clearCamera: (String) -> Unit,
     event: (Map<String, Any?>) -> Unit,
     beginKeepAwake: (String) -> Boolean = { true },
     endKeepAwake: (String) -> Unit = {},
@@ -46,7 +44,7 @@ internal class AndroidSharedSpendCoordinator(
     },
     jsonDecoder: ((ByteArray) -> Map<String, Any?>)? = null,
 ) : SigningRoundLifecycle(
-    scheduler, native, request, foreground, registerCamera, clearCamera, event,
+    scheduler, native, request, foreground, event,
     jsonDecoder, beginKeepAwake, endKeepAwake, preparationAdmission, ownerRetained,
 ) {
     @Synchronized fun finishRound(id: String, reviewId: String, binding: String, admitted: () -> Unit = {},

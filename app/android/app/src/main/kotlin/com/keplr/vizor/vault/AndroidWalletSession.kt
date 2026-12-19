@@ -3,6 +3,7 @@ package com.keplr.vizor.vault
 import com.keplr.vizor.vault.MainActivity.NativeScope
 import com.keplr.vizor.vault.MainActivity.ScopeKind
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Coordinates shared scopes, session delivery, network changes and lock settlement.
@@ -46,7 +47,9 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             ?.let { throw VaultFailure(it) }
         if (nativeScope != null) throw VaultFailure(VaultFailureCode.BUSY)
         if (!preserveSetupInterruption) pendingSetupInterruption = null
-        val generation = ScanCaptureRootGeneration.next()
+        val generation = rootGenerationCounter.updateAndGet {
+            if (it == Long.MAX_VALUE) throw VaultFailure(VaultFailureCode.STORAGE) else it + 1
+        }
         return NativeScope(kind, id, AndroidVaultStorageGate.process.reserveOwner(), generation).also {
             nativeScope = it
             val workKind = when (kind) {
@@ -111,30 +114,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
 
     fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) {
         if (nativeScope !== scope) { runCatching(delivery); return }
-        val capture = activity.scanSession.currentCapture?.takeIf { it.source.rootGeneration == scope.captureRootGeneration }
-        if (capture != null && !capture.presentationReleased) {
-            val clean = verified && !capture.hasCleanupFault
-            scope.pendingFinish = scope.pendingFinish?.let { it && clean } ?: clean
-            if (!clean) scope.owner.block()
-            runCatching(delivery)
-            return
-        }
-        // A selected cleanup may race the automatic delivery receipt. Retain
-        // the same root until the unified close/drained-hidden barrier joins it.
-        if (activity.unifiedScans.owns(scope.id)) {
-            val selection = when (scope.kind) {
-                ScopeKind.SHARED_SPEND -> "request"
-                ScopeKind.ADDRESS -> "address"
-                else -> null
-            }
-            if (selection != null && activity.unifiedScans.selectedClosed(scope.id, selection, verified)) {
-                runCatching(delivery)
-                return
-            }
-            if (!verified) scope.owner.block()
-            runCatching(delivery)
-            return
-        }
         // This helper is terminal only: exact native cleanup and hidden ACK
         // already precede delivery. A lost terminal callback cannot revive them.
         // vaultInspect captures its follow-up observation ticket in delivery;
@@ -192,16 +171,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             bit(AdmissionFact.ROOT_REGISTERED, gate.currentOwner?.let(privateWorkEffects::ownsRoot) == true) or
             bit(AdmissionFact.EXCLUSIVE, gate.removalPending || gate.hasObservations) or
             bit(AdmissionFact.UNREGISTERED, credentialOperations?.hasPrivateWork == true && !privateWorkEffects.hasWork) or
-            bit(AdmissionFact.UNCOVERED, isForeground && !appPrivacyCover.held) or
-            bit(AdmissionFact.CAMERA_RETAINED, retainsCapture())
-    }
-
-    /** The capture of another root owes nothing to this one's cleanup. */
-    private fun retainsCapture(): Boolean {
-        val scope = nativeScope ?: return false
-        val capture = activity.scanSession.currentCapture
-        return privateWorkEffects.ownsRoot(scope.owner) &&
-            (capture == null || capture.source.rootGeneration == scope.captureRootGeneration)
+            bit(AdmissionFact.UNCOVERED, isForeground && !appPrivacyCover.held)
     }
 
     /** Runs one effect of a lifecycle result. Rust chose it and its order. */
@@ -209,7 +179,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         when (effect) {
             LifecycleEffect.COVER -> appPrivacyCover.selectionTransition(selectionRetired = true)
             LifecycleEffect.RETIRE -> {
-                activity.scanSession.currentCapture?.pauseTorch()
+                (RustCameraAdapter.activeHost as? QrCameraView)?.pauseTorchForFocus()
                 requestKeepAwake.revokeAll()
                 qrPresentation.revokeAll()
                 privateWorkEffects.applyRetirements()
@@ -223,7 +193,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 activity.scanSession.interruptScanOwners()
             }
             LifecycleEffect.STOP -> activity.stopProtectedWork()
-            LifecycleEffect.RELEASE_CAMERA -> activity.cameraAdmissions.invalidate()?.invoke()
             LifecycleEffect.IDLE_RESET -> activity.resetIdleSession()
             LifecycleEffect.PUBLISH -> if (credentialOperationChannel != null) publishSessionState()
             LifecycleEffect.RESUME -> activity.resumeAfterLifecycleLock()
@@ -233,9 +202,8 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             LifecycleEffect.EXPIRE_APPROVAL -> activity.nativeVault.endApproval(VaultFailureCode.EXPIRED)
             LifecycleEffect.CANCEL_APPROVAL -> activity.nativeVault.endApproval(VaultFailureCode.CANCELLED)
             LifecycleEffect.CLEANUP_DELAYED -> activity.sharedSpends.reportDelayedCleanup()
-            LifecycleEffect.UNIFIED_CAMERA_FENCE, LifecycleEffect.UNIFIED_CAMERA_CLOSE,
             LifecycleEffect.UNIFIED_COVER, LifecycleEffect.UNIFIED_RETIRE,
-            LifecycleEffect.UNIFIED_CHANGED, LifecycleEffect.UNIFIED_CAMERA_REGISTER ->
+            LifecycleEffect.UNIFIED_CHANGED ->
                 activity.unifiedScans.effect(effect)
             LifecycleEffect.PERMISSION_CHANGED -> activity.scanSession.permissionChanged()
             LifecycleEffect.CREDENTIAL_CHANGED -> credentialOperations?.nativeChanged()
@@ -411,5 +379,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     fun coverAccountDisplay() {
         accountObservation?.close()
         coverReviewDisplay()
+    }
+
+    private companion object {
+        /** Process-wide identity survives Activity replacement and never wraps. */
+        val rootGenerationCounter = AtomicLong(0)
     }
 }

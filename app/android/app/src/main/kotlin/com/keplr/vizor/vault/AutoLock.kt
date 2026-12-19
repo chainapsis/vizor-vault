@@ -32,7 +32,7 @@ internal class LifecycleResult(val effects: Int = 0, val reply: Int = 0, val fla
     companion object {
         /** A lost result admits nothing, covers, and asks again. */
         val lost = LifecycleResult(LifecycleEffect.COVER or LifecycleEffect.RETIRE or LifecycleEffect.STOP or
-            LifecycleEffect.RELEASE_CAMERA or LifecycleEffect.PUBLISH, LifecycleReply.STORAGE, wakeMs = 1_000,
+            LifecycleEffect.PUBLISH, LifecycleReply.STORAGE, wakeMs = 1_000,
             status = VaultStatusCode.INTERNAL)
         /** Packet: status, effects, reply, flags, ticket, wake milliseconds. */
         fun decode(packet: ByteArray?) = packet?.takeIf { it.size == 32 }?.let(ByteBuffer::wrap)
@@ -135,6 +135,9 @@ internal class AndroidLifecycleDriver(
     private fun report(event: Int, facts: Int, arg: Long) =
         runCatching { rust(event, scheduler.now(), facts, arg) }.getOrDefault(LifecycleResult.lost)
 
+    internal fun applyResult(result: LifecycleResult, ticket: Long = 0, host: Host? = null) =
+        apply(result, ticket, host)
+
     private fun apply(result: LifecycleResult, ticket: Long, host: Host? = null) {
         // First, because an effect may report again and its timer is the newer one.
         if (result.wakeMs > 0) {
@@ -143,8 +146,12 @@ internal class AndroidLifecycleDriver(
                 replies.keys.sorted().ifEmpty { listOf(0L) }.forEach { send(LifecycleEvent.WAKE, it) }
             }
         }
-        for (bit in 0 until Int.SIZE_BITS) if (result.effects and (1 shl bit) != 0)
-            (host?.let(::listOf) ?: hosts.toList()).forEach { it.lifecycleEffect(1 shl bit) }
+        for (bit in 0 until Int.SIZE_BITS) if (result.effects and (1 shl bit) != 0) {
+            val effect = 1 shl bit
+            if (effect == LifecycleEffect.CAMERA_CLOSE || effect == LifecycleEffect.CAMERA_CHANGED) {
+                RustCameraAdapter.effect(effect)
+            } else (host?.let(::listOf) ?: hosts.toList()).forEach { it.lifecycleEffect(effect) }
+        }
         if (result.flags and LifecycleFlag.DRAIN != 0) scheduler.worker {
             val step = report(LifecycleEvent.DRAIN, 0, 0)
             scheduler.main {
@@ -170,6 +177,7 @@ internal object AndroidAutoLock {
         val created = AndroidLifecycleDriver({ deviceSafe(app) }, scheduler) { event, nowMs, facts, arg ->
             LifecycleResult.decode(NativeBridge.lifecycleEvent(event, nowMs, facts, arg))
         }.also { driver = it }
+        RustCameraAdapter.initialize(app) { result -> created.applyResult(result) }
         val path = AndroidPolicySettings.directory(app)
         worker.execute {
             val (status, _) = AndroidPolicySettings.callHere(
