@@ -535,9 +535,9 @@ class VaultCoordinatorTest {
                     }
                     override fun prepareRoundSigning(lease: ByteArray, beforeFinish: () -> Unit): VaultProtectedRead =
                         roundAuthorization ?: base.prepareRoundSigning(lease, beforeFinish)
-                    override fun preparePqAccountQr(operation: ByteArray): VaultSelectedAuthorization {
+                    override fun preparePqAccountQr(operation: ByteArray, onAuthorized: () -> Unit): VaultSelectedAuthorization {
                         pqAccountOperations.add(operation.copyOf())
-                        return pqAccountRead ?: base.preparePqAccountQr(operation)
+                        return pqAccountRead ?: base.preparePqAccountQr(operation, onAuthorized)
                     }
                     override fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation {
                         val original = authorizedCreationOverride?.invoke(authorization)

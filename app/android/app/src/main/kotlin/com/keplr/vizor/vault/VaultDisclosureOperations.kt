@@ -24,20 +24,21 @@ internal sealed class VaultDisclosureOperations(
     fun exportAccount(
         id: String,
         kind: AndroidAccountExportKind = AndroidAccountExportKind.ACCOUNT,
+        onAuthorized: () -> Unit = {},
+        roundTripRaw: (ByteArray) -> ByteArray = { it.copyOf() },
         completion: (Result<ByteArray?>) -> Unit,
     ) {
-        beginAccountExport(id, kind, { result ->
+        beginAccountExport(id, kind, onAuthorized) { result ->
             val failure = result.exceptionOrNull()
             if (failure != null) completion(Result.failure(failure))
-            else {
-                renderAccount(completion)
-            }
-        })
+            else renderAccount(completion, roundTripRaw)
+        }
     }
 
     private fun beginAccountExport(
         id: String,
         kind: AndroidAccountExportKind,
+        onAuthorized: () -> Unit,
         completion: (Result<ByteArray?>) -> Unit,
     ) {
         scheduler.requireMain()
@@ -77,7 +78,8 @@ internal sealed class VaultDisclosureOperations(
                 lifetime.requireActive(currentReservation.ticket)
                 Intent.AccountExport(kind = kind, id = id,
                     token = begun.lease,
-                    admissionTicket = admission.ticket())
+                    admissionTicket = admission.ticket(),
+                    onAuthorized = onAuthorized)
             }
         } catch (error: Exception) {
             // A known rejection grants no token. An ambiguous JNI result cannot
@@ -103,12 +105,14 @@ internal sealed class VaultDisclosureOperations(
      */
     fun revealPqAccountQr(
         id: String,
+        onAuthorized: () -> Unit = {},
         completion: (Result<ByteArray?>) -> Unit,
-    ) = revealPq(AndroidPqReveal.ACCOUNT_QR, id, completion)
+    ) = revealPq(AndroidPqReveal.ACCOUNT_QR, id, onAuthorized, completion)
 
     private fun revealPq(
         kind: AndroidPqReveal,
         id: String,
+        onAuthorized: () -> Unit,
         completion: (Result<ByteArray?>) -> Unit,
     ) {
         scheduler.requireMain()
@@ -136,7 +140,7 @@ internal sealed class VaultDisclosureOperations(
                 reservation = currentReservation
                 onCustodyAdmission()
                 lifetime.requireActive(currentReservation.ticket)
-                Intent.PqReveal(kind, operationBytes.copyOf(), admission.ticket())
+                Intent.PqReveal(kind, operationBytes.copyOf(), admission.ticket(), onAuthorized)
             }
         } catch (error: Exception) {
             reservation?.let { lifetime.cancel(it.ticket); closeReservation(it) }

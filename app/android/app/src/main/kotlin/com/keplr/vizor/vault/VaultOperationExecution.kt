@@ -103,6 +103,7 @@ internal sealed class VaultOperationExecution(
                         if (hasCleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
                         if (!admission.isCurrent(intent.admissionTicket)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         val maximumBytes = if (intent.kind == AndroidAccountExportKind.ACCOUNT) 1536 else 96 * 1024
+                        if (intent.kind == AndroidAccountExportKind.ACCOUNT) intent.onAuthorized()
                         val output = consumeNativeProductPacket(sessions.finishAccountExport(intent.token), maximumBytes)
                         packet = output
                         if (!admission.isCurrent(intent.admissionTicket)) {
@@ -154,7 +155,7 @@ internal sealed class VaultOperationExecution(
                     is Intent.RoundSign -> store.prepareRoundSigning(intent.lease)
                     is Intent.AccountExport -> store.prepareAccountDisclosureAuthorization(intent.token)
                     is Intent.PqReveal -> when (intent.kind) {
-                        AndroidPqReveal.ACCOUNT_QR -> store.preparePqAccountQr(intent.operation)
+                        AndroidPqReveal.ACCOUNT_QR -> store.preparePqAccountQr(intent.operation, intent.onAuthorized)
                     }
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
                     is Intent.PassphraseOpen -> store.preparePassphraseOpen(intent.token)

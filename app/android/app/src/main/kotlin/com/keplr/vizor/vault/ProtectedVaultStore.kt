@@ -80,7 +80,7 @@ internal interface VaultProtectedStore {
     fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization =
         throw VaultFailure(VaultFailureCode.UNAVAILABLE)
     /** A fresh purpose-6 read whose commit returns only the account QR display with Quantum-Safe keys. */
-    fun preparePqAccountQr(operation: ByteArray): VaultSelectedAuthorization =
+    fun preparePqAccountQr(operation: ByteArray, onAuthorized: () -> Unit = {}): VaultSelectedAuthorization =
         throw VaultFailure(VaultFailureCode.UNAVAILABLE)
     fun prepareNetworkSwitchAuthorization(token: ByteArray): VaultSelectedAuthorization =
         throw VaultFailure(VaultFailureCode.UNAVAILABLE)

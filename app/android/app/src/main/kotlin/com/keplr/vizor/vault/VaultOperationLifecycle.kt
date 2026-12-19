@@ -64,12 +64,13 @@ internal sealed class VaultOperationLifecycle(
             val kind: AndroidAccountExportKind,
             val token: ByteArray,
             val admissionTicket: Long,
+            val onAuthorized: () -> Unit = {},
         ) : Intent
         class RoundSign(val lease: ByteArray) : Intent
         class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailure) -> Unit,
             val whenDisplaySafe: (() -> Unit) -> Unit) : Intent
         /** No Rust session: the purpose-6 read grant is bound to [operation], the reveal id. */
-        class PqReveal(val kind: AndroidPqReveal, val operation: ByteArray, val admissionTicket: Long) : Intent
+        class PqReveal(val kind: AndroidPqReveal, val operation: ByteArray, val admissionTicket: Long, val onAuthorized: () -> Unit = {}) : Intent
         class PassphraseOpen(
             val id: String,
             val token: ByteArray,
@@ -297,7 +298,10 @@ internal sealed class VaultOperationLifecycle(
         }
     }
 
-    protected fun renderAccount(completion: (Result<ByteArray?>) -> Unit) {
+    protected fun renderAccount(
+        completion: (Result<ByteArray?>) -> Unit,
+        roundTripRaw: (ByteArray) -> ByteArray = { it.copyOf() },
+    ) {
         scheduler.requireMain()
         val current = operation
         if (current == null || current.intent !is Intent.AccountExport ||
@@ -318,8 +322,12 @@ internal sealed class VaultOperationLifecycle(
                         val intent = current.intent as Intent.AccountExport
                         if (!admission.isCurrent(intent.admissionTicket)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         when (intent.kind) {
-                            AndroidAccountExportKind.ACCOUNT ->
-                                AccountReveal.consumeDisplay(sessions.renderAccount(raw), ::vaultAccountDisplayFailure)
+                            AndroidAccountExportKind.ACCOUNT -> {
+                                val canonical = roundTripRaw(raw)
+                                try {
+                                    AccountReveal.consumeDisplay(sessions.renderAccount(canonical), ::vaultAccountDisplayFailure)
+                                } finally { canonical.fill(0) }
+                            }
                             AndroidAccountExportKind.RECEIVE_ADDRESS -> raw.copyOf()
                         }
                     }
