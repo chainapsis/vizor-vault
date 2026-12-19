@@ -59,6 +59,23 @@ fn call(stage: u32, input: &serde_json::Value) -> VaultWalletContextCheckResult 
 }
 
 #[test]
+fn handle_must_be_exact_lowercase_hex() {
+    assert!(id(Some(&"0a".repeat(32))).is_ok());
+    assert_eq!(
+        id(Some(&"0A".repeat(32))),
+        Err(VaultNativeStatus::InvalidInput)
+    );
+    assert_eq!(
+        id(Some(&"0a".repeat(31))),
+        Err(VaultNativeStatus::InvalidInput)
+    );
+    assert_eq!(
+        id(Some(&"z".repeat(64))),
+        Err(VaultNativeStatus::InvalidInput)
+    );
+}
+
+#[test]
 fn actual_context_projection_is_monotone_through_hidden_close_and_lock() {
     let _serial = crate::global_c_abi_test_guard();
     let initial = vault_session_snapshot(0);

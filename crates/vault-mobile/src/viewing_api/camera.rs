@@ -27,6 +27,7 @@ use super::{
     lifecycle::*, *,
 };
 use crate::round_api::{RoundRetirement, RoundScanHandle};
+use sha2::{Digest, Sha256};
 
 /// Native reports that the view asked to start capture. `arg` is the camera id.
 pub const LIFECYCLE_CAMERA_START: u32 = 57;
@@ -104,11 +105,31 @@ pub const VAULT_CAMERA_FAULT_NONE: u32 = 0;
 pub const VAULT_CAMERA_FAULT_HANDOFF: u32 = 1;
 pub const VAULT_CAMERA_FAULT_CLEANUP: u32 = 2;
 
-/// Explicit frame reply returned by the Rust intake paths.
+/// Explicit frame outcome/reply returned by the Rust frame owner. `IGNORED`,
+/// `PAUSED`, `PROGRESS` and `TERMINAL` keep the S8c frame reply meanings;
+/// `BUSY`, `DUPLICATE`, `UNSUPPORTED`, `FATAL` and `ERROR` are explicit
+/// policy outcomes.
 pub const VAULT_CAMERA_FRAME_IGNORED: u32 = 1;
 pub const VAULT_CAMERA_FRAME_PAUSED: u32 = 2;
 pub const VAULT_CAMERA_FRAME_PROGRESS: u32 = 3;
 pub const VAULT_CAMERA_FRAME_TERMINAL: u32 = 4;
+pub const VAULT_CAMERA_FRAME_BUSY: u32 = 5;
+pub const VAULT_CAMERA_FRAME_DUPLICATE: u32 = 6;
+pub const VAULT_CAMERA_FRAME_UNSUPPORTED: u32 = 7;
+pub const VAULT_CAMERA_FRAME_FATAL: u32 = 8;
+pub const VAULT_CAMERA_FRAME_ERROR: u32 = 9;
+
+pub const VAULT_CAMERA_FRAME_ERROR_NONE: u32 = 0;
+pub const VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME: u32 = 1;
+pub const VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT: u32 = 2;
+pub const VAULT_CAMERA_FRAME_ERROR_NATIVE: u32 = 3;
+
+pub const VAULT_CAMERA_FRAME_DELIVERY_DELIVERED: u32 = 1;
+pub const VAULT_CAMERA_FRAME_DELIVERY_FAILED: u32 = 2;
+
+/// The S8d frame input bridge mirrors the bounded native scan result cap.
+/// Frame policy still enforces the much smaller fragment limit below it.
+pub(crate) const MAX_CAMERA_FRAME_INPUT_BYTES: usize = 128 * 1024;
 
 /// Keeps the generated limit table and native tests on one value.
 pub const CAMERA_START_MS: u64 = 10_000;
@@ -127,6 +148,41 @@ pub struct VaultCameraSnapshot {
     pub refusal: u32,
     pub revision: u32,
     pub fault: u32,
+}
+
+/// One S8d frame policy result. The first 32 bytes match
+/// [`VaultLifecycleResult`] so native applies the same lifecycle driver.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VaultCameraFrameResult {
+    /// Lifecycle/frame status; flow outcomes carry the flow status.
+    pub status: u32,
+    pub effects: u32,
+    pub reply: u32,
+    pub flags: u32,
+    pub ticket: u64,
+    pub wake_ms: u64,
+    /// Explicit `VAULT_CAMERA_FRAME_*` outcome, zero only for an unset result.
+    pub outcome: u32,
+    /// Explicit `VAULT_CAMERA_FRAME_ERROR_*` for `FATAL`.
+    pub error: u32,
+    /// Round intake `VaultNativeStatus` for `ERROR`.
+    pub error_status: u32,
+    /// Admitted `VAULT_CAMERA_PURPOSE_*` or zero before admission.
+    pub purpose: u32,
+    /// Exact in-flight delivery claim; native acknowledges with
+    /// `vault_camera_frame_delivered` after it applies/emits the outcome.
+    pub claim: u64,
+    pub unique_fragments: u32,
+    pub expected_fragments: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FrameClaim {
+    token: u64,
+    epoch: u64,
+    purpose: u32,
+    owner_ticket: u64,
 }
 
 struct Slot {
@@ -156,6 +212,9 @@ struct Slot {
     resend: bool,
     round_scan: Option<RoundScanHandle>,
     start_refused: bool,
+    frame_claim: Option<FrameClaim>,
+    frame_hash: Option<[u8; 32]>,
+    frame_seq: u32,
 }
 
 impl Slot {
@@ -187,6 +246,9 @@ impl Slot {
             resend: false,
             round_scan: None,
             start_refused: false,
+            frame_claim: None,
+            frame_hash: None,
+            frame_seq: 0,
         }
     }
 
@@ -225,6 +287,11 @@ impl Slot {
         self.remove_actions(u32::MAX);
     }
 
+    fn reset_frame(&mut self) {
+        self.frame_claim = None;
+        self.frame_hash = None;
+    }
+
     fn supports_pause(&self) -> bool {
         matches!(
             self.purpose,
@@ -257,6 +324,7 @@ impl Slot {
         self.resend = false;
         self.start_refused = false;
         self.clear_actions();
+        self.reset_frame();
         self.refusal = refusal;
         self.close_pending = true;
         self.close_wait = true;
@@ -341,6 +409,7 @@ impl Slot {
         self.resend = false;
         self.start_refused = false;
         self.clear_actions();
+        self.reset_frame();
         self.close_wait = false;
         self.close_step = 0;
         self.bump_revision();
@@ -362,6 +431,7 @@ impl Slot {
         self.resend = false;
         self.start_refused = false;
         self.clear_actions();
+        self.reset_frame();
         self.close_wait = true;
         self.close_step = 0;
         self.bump_revision();
@@ -394,6 +464,7 @@ impl Slot {
         self.paused_from = Some(current);
         self.phase = VAULT_CAMERA_PHASE_PAUSED;
         self.start_deadline = 0;
+        self.reset_frame();
         self.remove_actions(VAULT_CAMERA_ACTION_RUN);
         self.remove_actions(VAULT_CAMERA_ACTION_RESUME);
         self.remove_actions(VAULT_CAMERA_ACTION_FIRST_FRAME);
@@ -407,6 +478,7 @@ impl Slot {
         let Some(from) = self.paused_from.take() else {
             return;
         };
+        self.reset_frame();
         self.remove_actions(VAULT_CAMERA_ACTION_PAUSE);
         let mut next = from;
         if next == VAULT_CAMERA_PHASE_STARTING {
@@ -577,6 +649,7 @@ impl Slot {
 
     fn apply_selection(&mut self) {
         let paused = self.phase == VAULT_CAMERA_PHASE_PAUSED;
+        self.reset_frame();
         self.set_phase(VAULT_CAMERA_PHASE_ACTIVE);
         if !paused && self.streamed && !self.first_frame_issued {
             self.issue_first_frame();
@@ -604,6 +677,7 @@ impl Slot {
     }
 
     fn finish_closed(&mut self) {
+        self.reset_frame();
         self.close_pending = false;
         self.close_wait = false;
         self.close_step = 0;
@@ -744,6 +818,7 @@ impl Slot {
             return false;
         }
         self.start_deadline = 0;
+        self.reset_frame();
         self.set_phase(VAULT_CAMERA_PHASE_FENCING);
         self.add_actions(VAULT_CAMERA_ACTION_FENCE);
         true
@@ -762,6 +837,7 @@ impl Slot {
         }
         self.purpose = selected_purpose;
         self.consumer_epoch += 1;
+        self.reset_frame();
         self.rebound = false;
         self.selection_pending = false;
         self.set_phase(VAULT_CAMERA_PHASE_HANDOFF);
@@ -1050,6 +1126,7 @@ impl CameraOwner {
             slot.selection_pending = false;
             slot.resend = false;
             slot.start_refused = false;
+            slot.reset_frame();
             result.ticket = u64::from(next);
             return result;
         }
@@ -1378,6 +1455,7 @@ pub(crate) fn test_start_flow_camera(ticket: u64, purpose: u32) -> u64 {
     slot.selection_pending = false;
     slot.resend = false;
     slot.start_refused = false;
+    slot.reset_frame();
     slot.revision = slot.revision.max(1);
     u64::from(slot.camera_id)
 }
@@ -1403,6 +1481,7 @@ pub(crate) fn test_activate_round_camera(ticket: u64) -> bool {
     slot.opened = true;
     slot.streamed = true;
     slot.consumer_epoch = slot.consumer_epoch.max(1);
+    slot.reset_frame();
     true
 }
 
@@ -1676,6 +1755,527 @@ pub extern "C" fn vault_camera_reserve(
     }
     augment_locked(&mut owner, now_ms, &mut result);
     result
+}
+
+struct NormalizedFrame {
+    bytes: Zeroizing<Vec<u8>>,
+    hash: [u8; 32],
+    empty: bool,
+    valid_utf8: bool,
+    non_ascii: bool,
+    bounded: bool,
+}
+
+fn normalize_frame(raw: &[u8]) -> NormalizedFrame {
+    let valid_utf8 = std::str::from_utf8(raw).is_ok();
+    let bytes = if raw.starts_with(b"UR:") {
+        match std::str::from_utf8(raw) {
+            Ok(text) => Zeroizing::new(text.to_lowercase().into_bytes()),
+            Err(_) => Zeroizing::new(raw.to_vec()),
+        }
+    } else {
+        Zeroizing::new(raw.to_vec())
+    };
+    let empty = bytes.is_empty();
+    let non_ascii = bytes.iter().any(|byte| !byte.is_ascii());
+    let bounded = bytes.len() <= vault_protocol::MAX_UR_FRAGMENT_BYTES;
+    let hash: [u8; 32] = Sha256::digest(bytes.as_slice()).into();
+    NormalizedFrame {
+        bytes,
+        hash,
+        empty,
+        valid_utf8,
+        non_ascii,
+        bounded,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameAction {
+    Ignore,
+    Unsupported,
+    Fatal(u32),
+    Submit,
+}
+
+fn decide_frame(purpose: u32, frame: &NormalizedFrame) -> FrameAction {
+    match purpose {
+        VAULT_CAMERA_PURPOSE_REQUEST_REVIEW => {
+            if frame.empty || !frame.valid_utf8 || frame.non_ascii {
+                FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME)
+            } else if !frame.bounded {
+                FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT)
+            } else {
+                FrameAction::Submit
+            }
+        }
+        VAULT_CAMERA_PURPOSE_UNIFIED => {
+            if frame.empty {
+                FrameAction::Ignore
+            } else if !frame.valid_utf8 || (frame.non_ascii && !frame.bounded) {
+                FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME)
+            } else if frame.non_ascii {
+                FrameAction::Unsupported
+            } else if !frame.bounded {
+                FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT)
+            } else {
+                FrameAction::Submit
+            }
+        }
+        VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS => {
+            if frame.empty || !frame.valid_utf8 || frame.non_ascii || !frame.bounded {
+                FrameAction::Ignore
+            } else {
+                FrameAction::Submit
+            }
+        }
+        _ => FrameAction::Ignore,
+    }
+}
+
+fn frame_result(outcome: u32, purpose: u32) -> VaultCameraFrameResult {
+    VaultCameraFrameResult {
+        outcome,
+        purpose,
+        ..VaultCameraFrameResult::default()
+    }
+}
+
+fn frame_failure(status: VaultNativeStatus, error: u32, purpose: u32) -> VaultCameraFrameResult {
+    VaultCameraFrameResult {
+        status: status as u32,
+        outcome: VAULT_CAMERA_FRAME_FATAL,
+        error,
+        purpose,
+        ..VaultCameraFrameResult::default()
+    }
+}
+
+fn frame_lifecycle_result(
+    outcome: u32,
+    purpose: u32,
+    claim: u64,
+    lifecycle: VaultLifecycleResult,
+    error_status: VaultNativeStatus,
+    unique_fragments: u32,
+    expected_fragments: u32,
+) -> VaultCameraFrameResult {
+    VaultCameraFrameResult {
+        status: lifecycle.status as u32,
+        effects: lifecycle.effects,
+        reply: lifecycle.reply,
+        flags: lifecycle.flags,
+        ticket: lifecycle.ticket,
+        wake_ms: lifecycle.wake_ms,
+        outcome,
+        error: VAULT_CAMERA_FRAME_ERROR_NONE,
+        error_status: error_status as u32,
+        purpose,
+        claim,
+        unique_fragments,
+        expected_fragments,
+    }
+}
+
+/// Why this slot may admit a frame: zero admitted, one paused, two ignored.
+fn frame_slot_state(slot: &Slot, camera: u64, epoch: u64) -> u32 {
+    if slot.camera_id == 0
+        || u64::from(slot.camera_id) != camera
+        || slot.consumer_epoch != epoch
+        || !slot.live()
+        || slot.fault != VAULT_CAMERA_FAULT_NONE
+        || slot.close_pending
+    {
+        return 2;
+    }
+    if slot.phase == VAULT_CAMERA_PHASE_PAUSED {
+        return 1;
+    }
+    if !slot.running() { 2 } else { 0 }
+}
+
+fn frame_hash_claim(camera: u64, epoch: u64, purpose: u32, token: u64, hash: [u8; 32]) {
+    if let Ok(mut owner) = healthy_lock()
+        && let Some(slot) = owner.camera.slot.as_mut()
+        && slot.camera_id != 0
+        && u64::from(slot.camera_id) == camera
+        && slot.consumer_epoch == epoch
+        && slot.purpose == purpose
+        && slot
+            .frame_claim
+            .as_ref()
+            .is_some_and(|claim| claim.token == token)
+    {
+        slot.frame_hash = Some(hash);
+    }
+}
+
+fn frame_inner(
+    camera: u64,
+    consumer_epoch: u64,
+    bytes_ptr: *const u8,
+    len: usize,
+) -> VaultCameraFrameResult {
+    let _network_entry = crate::network_api::entry();
+    if camera == 0 || camera > u64::from(u32::MAX) || consumer_epoch == 0 {
+        return frame_result(VAULT_CAMERA_FRAME_IGNORED, 0);
+    }
+    let Ok(mut owner) = healthy_lock() else {
+        return frame_failure(
+            VaultNativeStatus::Internal,
+            VAULT_CAMERA_FRAME_ERROR_NATIVE,
+            0,
+        );
+    };
+    let Some(slot) = owner.camera.slot.as_mut() else {
+        return frame_result(VAULT_CAMERA_FRAME_IGNORED, 0);
+    };
+    let state = frame_slot_state(slot, camera, consumer_epoch);
+    if state == 2 {
+        return frame_result(VAULT_CAMERA_FRAME_IGNORED, slot.purpose);
+    }
+    if state == 1 {
+        return frame_result(VAULT_CAMERA_FRAME_PAUSED, slot.purpose);
+    }
+    if slot.frame_claim.is_some() {
+        return frame_result(VAULT_CAMERA_FRAME_BUSY, slot.purpose);
+    }
+    let seq = slot.frame_seq.wrapping_add(1);
+    let seq = if seq == 0 { 1 } else { seq };
+    slot.frame_seq = seq;
+    let token = (u64::from(slot.camera_id) << 32) | u64::from(seq);
+    let claim = FrameClaim {
+        token,
+        epoch: consumer_epoch,
+        purpose: slot.purpose,
+        owner_ticket: slot.owner_ticket,
+    };
+    slot.frame_claim = Some(claim);
+    drop(owner);
+
+    if len > MAX_CAMERA_FRAME_INPUT_BYTES || (bytes_ptr.is_null() && len != 0) {
+        let error = if len > MAX_CAMERA_FRAME_INPUT_BYTES {
+            VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT
+        } else {
+            VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME
+        };
+        let mut result = frame_failure(VaultNativeStatus::InvalidInput, error, claim.purpose);
+        result.claim = claim.token;
+        return result;
+    }
+    let raw = Zeroizing::new(if len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: The C ABI caller contract keeps these bytes readable for
+        // this synchronous call and the owned copy is zeroized on exit.
+        unsafe { std::slice::from_raw_parts(bytes_ptr, len) }.to_vec()
+    });
+    let frame = normalize_frame(raw.as_slice());
+    let action = decide_frame(claim.purpose, &frame);
+
+    let round_scan = {
+        let Ok(mut owner) = healthy_lock() else {
+            return frame_failure(
+                VaultNativeStatus::Internal,
+                VAULT_CAMERA_FRAME_ERROR_NATIVE,
+                claim.purpose,
+            );
+        };
+        let Some(slot) = owner.camera.slot.as_mut() else {
+            return frame_result(VAULT_CAMERA_FRAME_IGNORED, claim.purpose);
+        };
+        let current_claim = slot.frame_claim.as_ref().is_some_and(|current| {
+            current.token == claim.token
+                && current.epoch == claim.epoch
+                && current.purpose == claim.purpose
+                && current.owner_ticket == claim.owner_ticket
+        });
+        if !current_claim || u64::from(slot.camera_id) != camera {
+            return frame_result(VAULT_CAMERA_FRAME_IGNORED, claim.purpose);
+        }
+        let state = frame_slot_state(slot, camera, consumer_epoch);
+        if state != 0 {
+            slot.frame_claim = None;
+            return frame_result(
+                if state == 1 {
+                    VAULT_CAMERA_FRAME_PAUSED
+                } else {
+                    VAULT_CAMERA_FRAME_IGNORED
+                },
+                claim.purpose,
+            );
+        }
+        if slot.frame_hash == Some(frame.hash) {
+            slot.frame_claim = None;
+            return frame_result(VAULT_CAMERA_FRAME_DUPLICATE, claim.purpose);
+        }
+        match action {
+            FrameAction::Ignore => {
+                slot.frame_claim = None;
+                return frame_result(VAULT_CAMERA_FRAME_IGNORED, claim.purpose);
+            }
+            FrameAction::Fatal(error) => {
+                let mut result = frame_failure(VaultNativeStatus::Ok, error, claim.purpose);
+                result.claim = claim.token;
+                return result;
+            }
+            FrameAction::Unsupported | FrameAction::Submit => {}
+        }
+        if claim.purpose == VAULT_CAMERA_PURPOSE_REQUEST_REVIEW {
+            let Some(scan) = slot.round_scan.clone() else {
+                slot.frame_claim = None;
+                return frame_result(VAULT_CAMERA_FRAME_IGNORED, claim.purpose);
+            };
+            Some(scan)
+        } else {
+            None
+        }
+    };
+
+    let (outcome, lifecycle, error_status, unique, expected, consumed) = match claim.purpose {
+        VAULT_CAMERA_PURPOSE_UNIFIED => {
+            let marker = [0xff_u8];
+            let mut value = if action == FrameAction::Unsupported {
+                super::unified_flow::fragment_for_epoch(
+                    claim.owner_ticket,
+                    &marker,
+                    Some(consumer_epoch),
+                )
+            } else {
+                super::unified_flow::fragment_for_epoch(
+                    claim.owner_ticket,
+                    frame.bytes.as_slice(),
+                    Some(consumer_epoch),
+                )
+            };
+            follow_clocked(&mut value);
+            let outcome = if action == FrameAction::Unsupported {
+                VAULT_CAMERA_FRAME_UNSUPPORTED
+            } else {
+                match value.reply {
+                    VAULT_CAMERA_FRAME_TERMINAL => VAULT_CAMERA_FRAME_TERMINAL,
+                    VAULT_CAMERA_FRAME_PAUSED => VAULT_CAMERA_FRAME_PAUSED,
+                    VAULT_CAMERA_FRAME_IGNORED => VAULT_CAMERA_FRAME_IGNORED,
+                    _ => VAULT_CAMERA_FRAME_PROGRESS,
+                }
+            };
+            let consumed = value.status == VaultNativeStatus::Ok
+                && matches!(
+                    outcome,
+                    VAULT_CAMERA_FRAME_PROGRESS
+                        | VAULT_CAMERA_FRAME_TERMINAL
+                        | VAULT_CAMERA_FRAME_UNSUPPORTED
+                );
+            (outcome, value, VaultNativeStatus::Ok, 0, 0, consumed)
+        }
+        VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS => {
+            let mut value = super::address_flow::fragment_bytes(
+                claim.owner_ticket,
+                frame.bytes.as_slice(),
+                Some(consumer_epoch),
+            );
+            follow_clocked(&mut value);
+            let outcome = match value.reply {
+                VAULT_CAMERA_FRAME_TERMINAL => VAULT_CAMERA_FRAME_TERMINAL,
+                VAULT_CAMERA_FRAME_PAUSED => VAULT_CAMERA_FRAME_PAUSED,
+                VAULT_CAMERA_FRAME_IGNORED => VAULT_CAMERA_FRAME_IGNORED,
+                _ => VAULT_CAMERA_FRAME_PROGRESS,
+            };
+            let consumed = value.status == VaultNativeStatus::Ok
+                && matches!(
+                    outcome,
+                    VAULT_CAMERA_FRAME_PROGRESS | VAULT_CAMERA_FRAME_TERMINAL
+                );
+            (outcome, value, VaultNativeStatus::Ok, 0, 0, consumed)
+        }
+        VAULT_CAMERA_PURPOSE_REQUEST_REVIEW => {
+            let scan = round_scan.expect("validated round scan");
+            let text = match std::str::from_utf8(frame.bytes.as_slice()) {
+                Ok(text) => text,
+                Err(_) => {
+                    let mut result = frame_failure(
+                        VaultNativeStatus::Ok,
+                        VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME,
+                        claim.purpose,
+                    );
+                    result.claim = claim.token;
+                    return result;
+                }
+            };
+            match crate::round_api::scan_frame_for_epoch(&scan, text, Some(consumer_epoch)) {
+                Ok(result) => {
+                    let (outcome, unique, expected, consumed) = match result.status {
+                        crate::round_api::RoundScanFrameStatus::Refused { reply } => (
+                            if reply == VAULT_CAMERA_FRAME_PAUSED {
+                                VAULT_CAMERA_FRAME_PAUSED
+                            } else {
+                                VAULT_CAMERA_FRAME_IGNORED
+                            },
+                            0,
+                            0,
+                            false,
+                        ),
+                        crate::round_api::RoundScanFrameStatus::Incomplete {
+                            unique_fragments,
+                            expected_fragments,
+                        }
+                        | crate::round_api::RoundScanFrameStatus::Duplicate {
+                            unique_fragments,
+                            expected_fragments,
+                        } => (
+                            VAULT_CAMERA_FRAME_PROGRESS,
+                            unique_fragments,
+                            expected_fragments,
+                            true,
+                        ),
+                        crate::round_api::RoundScanFrameStatus::RequestReady {
+                            unique_fragments,
+                            expected_fragments,
+                        } => (
+                            VAULT_CAMERA_FRAME_TERMINAL,
+                            unique_fragments,
+                            expected_fragments,
+                            true,
+                        ),
+                    };
+                    let mut lifecycle = VaultLifecycleResult::new(0, 0);
+                    if outcome == VAULT_CAMERA_FRAME_TERMINAL {
+                        if let Ok(mut owner) = healthy_lock() {
+                            let _ = close_owned(
+                                &mut owner,
+                                claim.owner_ticket,
+                                consumer_epoch,
+                                VaultNativeStatus::Ok,
+                            );
+                        }
+                        follow_clocked(&mut lifecycle);
+                    }
+                    (
+                        outcome,
+                        lifecycle,
+                        VaultNativeStatus::Ok,
+                        unique,
+                        expected,
+                        consumed,
+                    )
+                }
+                Err(status) => {
+                    let mut result = frame_lifecycle_result(
+                        VAULT_CAMERA_FRAME_ERROR,
+                        claim.purpose,
+                        claim.token,
+                        VaultLifecycleResult::new(0, 0),
+                        status,
+                        0,
+                        0,
+                    );
+                    result.status = VaultNativeStatus::Ok as u32;
+                    return result;
+                }
+            }
+        }
+        _ => {
+            let result = frame_result(VAULT_CAMERA_FRAME_IGNORED, claim.purpose);
+            if let Ok(mut owner) = healthy_lock()
+                && let Some(slot) = owner.camera.slot.as_mut()
+                && slot
+                    .frame_claim
+                    .as_ref()
+                    .is_some_and(|current| current.token == claim.token)
+            {
+                slot.frame_claim = None;
+            }
+            return result;
+        }
+    };
+
+    if consumed {
+        // Commit the consecutive-duplicate hash only while this exact claim is
+        // still live; a terminal flow transition may already have reset it.
+        frame_hash_claim(
+            camera,
+            consumer_epoch,
+            claim.purpose,
+            claim.token,
+            frame.hash,
+        );
+    }
+    frame_lifecycle_result(
+        outcome,
+        claim.purpose,
+        claim.token,
+        lifecycle,
+        error_status,
+        unique,
+        expected,
+    )
+}
+
+/// One decoded QR frame for the exact live camera id and consumer epoch.
+///
+/// The return is the complete S8d decision: slot/epoch admission, the explicit
+/// outcome (`IGNORED`, `PAUSED`, `BUSY`, `DUPLICATE`, `UNSUPPORTED`, `PROGRESS`,
+/// `TERMINAL`, `FATAL`, `ERROR`), byte/charset/frame-size policy, consecutive
+/// duplicate/rate suppression, in-flight delivery claim and flow lifecycle
+/// fields. Callers treat the reply as authoritative without a live snapshot
+/// read. A nonzero `claim` is acknowledged with `vault_camera_frame_delivered`
+/// after the native outcome is applied or emitted; until then the next frame is
+/// `BUSY`. Every outcome is explicit and fail-closed.
+///
+/// # Safety
+/// `bytes` must be readable and unchanged for `len` bytes during this call.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_camera_frame(
+    camera: u64,
+    consumer_epoch: u64,
+    bytes: *const u8,
+    len: usize,
+) -> VaultCameraFrameResult {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        frame_inner(camera, consumer_epoch, bytes, len)
+    }))
+    .unwrap_or_else(|_| {
+        frame_failure(
+            VaultNativeStatus::Internal,
+            VAULT_CAMERA_FRAME_ERROR_NATIVE,
+            0,
+        )
+    })
+}
+
+/// Acknowledges the exact in-flight frame delivery claim. Stale or foreign
+/// claims are ignored; a failed delivery releases the consecutive duplicate
+/// hash so the same static QR can be read again.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_camera_frame_delivered(camera: u64, claim: u64, delivered: u32) -> u32 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if delivered != VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+            && delivered != VAULT_CAMERA_FRAME_DELIVERY_FAILED
+        {
+            return VaultNativeStatus::InvalidInput as u32;
+        }
+        let Ok(mut owner) = healthy_lock() else {
+            return VaultNativeStatus::Internal as u32;
+        };
+        let Some(slot) = owner.camera.slot.as_mut() else {
+            return VaultNativeStatus::Ok as u32;
+        };
+        if slot.camera_id == 0
+            || u64::from(slot.camera_id) != camera
+            || !slot
+                .frame_claim
+                .as_ref()
+                .is_some_and(|current| current.token == claim)
+        {
+            return VaultNativeStatus::Ok as u32;
+        }
+        slot.frame_claim = None;
+        if delivered == VAULT_CAMERA_FRAME_DELIVERY_FAILED {
+            slot.frame_hash = None;
+        }
+        VaultNativeStatus::Ok as u32
+    }))
+    .unwrap_or(VaultNativeStatus::Internal as u32)
 }
 
 #[cfg(test)]

@@ -193,38 +193,30 @@ internal sealed class SigningRoundLifecycle(
         resume?.invoke()
     }
 
-    @Synchronized fun scanFrame(alias: String, fragment: ByteArray): Result<SharedSpendScanProgress> = runCatching {
-        val scan = scan(alias)?.takeIf { scanning(alias) } ?: fail(VaultFailureCode.CANCELLED)
+    private fun scanProgress(
+        current: Operation, scan: Scan, terminal: Boolean, unique: Int, expected: Int,
+    ): SharedSpendScanProgress {
+        // Rust already consumed this frame. Inactivity that began meanwhile
+        // must not discard its result; the original ownership still applies.
+        if (!retained(current)) fail(VaultFailureCode.CANCELLED)
+        scan.unique = unique; scan.expected = expected
+        if (terminal) scan.finalProgress = unique to expected
+        else publishScanEvent(current, scan, "scanProgress", mapOf(
+            "uniqueFragments" to unique, "expectedFragments" to expected,
+        ))
+        return SharedSpendScanProgress(terminal, unique, expected)
+    }
+
+    private fun frameResult(
+        alias: String, eligible: (Scan) -> Boolean,
+        deliver: (Scan, Operation) -> SharedSpendScanProgress,
+    ): Result<SharedSpendScanProgress> = runCatching {
+        val scan = scan(alias)?.takeIf(eligible) ?: fail(VaultFailureCode.CANCELLED)
         val current = checkNotNull(operation)
         // Transient inactivity closes frame intake without retiring the scan.
         if (!foreground()) fail(VaultFailureCode.INACTIVE)
         if (!live(current)) fail(VaultFailureCode.EXPIRED)
-        val packet = native.frame(scan.token, fragment)
-        try {
-            if (packet.size != 52) fail(VaultFailureCode.NATIVE)
-            val value = ByteBuffer.wrap(packet)
-            val status = value.int
-            if (status !in roundProgressStatuses) throw statusFailure(status)
-            val matches = scan.token.indices.all { packet[it + 4] == scan.token[it] }
-            value.position(36)
-            val unique = value.int; val expected = value.int
-            val state = value.int
-            val frameReply = value.int
-            if (frameReply == CameraFrame.PAUSED || frameReply == CameraFrame.IGNORED) {
-                throw VaultFailure(VaultFailureCode.INACTIVE)
-            }
-            if (frameReply != CameraFrame.PROGRESS && frameReply != CameraFrame.TERMINAL) fail(VaultFailureCode.NATIVE)
-            if (!matches || (state == 3) != (status == 0)) fail(VaultFailureCode.NATIVE)
-            // Rust already consumed this frame. Inactivity that began meanwhile
-            // must not discard its result; the original ownership still applies.
-            if (!retained(current)) fail(VaultFailureCode.CANCELLED)
-            scan.unique = unique; scan.expected = expected
-            if (state == 3) scan.finalProgress = unique to expected
-            if (state != 3) publishScanEvent(current, scan, "scanProgress", mapOf(
-                "uniqueFragments" to unique, "expectedFragments" to expected,
-            ))
-            SharedSpendScanProgress(state == 3, unique, expected)
-        } finally { packet.fill(0) }
+        deliver(scan, current)
     }.onFailure { error ->
         val failed = scan(alias)
         if ((error as? VaultFailure)?.code != VaultFailureCode.INACTIVE && failed?.closing == false) {
@@ -235,6 +227,45 @@ internal sealed class SigningRoundLifecycle(
             }
         }
     }
+
+    @Synchronized fun scanFrame(alias: String, fragment: ByteArray): Result<SharedSpendScanProgress> =
+        frameResult(alias, { scanning(alias) }) { scan, current ->
+            val packet = native.frame(scan.token, fragment)
+            try {
+                if (packet.size != 52) fail(VaultFailureCode.NATIVE)
+                val value = ByteBuffer.wrap(packet)
+                val status = value.int
+                if (status !in roundProgressStatuses) throw statusFailure(status)
+                val matches = scan.token.indices.all { packet[it + 4] == scan.token[it] }
+                value.position(36)
+                val unique = value.int; val expected = value.int
+                val state = value.int
+                val frameReply = value.int
+                if (frameReply == CameraFrame.PAUSED || frameReply == CameraFrame.IGNORED) {
+                    throw VaultFailure(VaultFailureCode.INACTIVE)
+                }
+                if (frameReply != CameraFrame.PROGRESS && frameReply != CameraFrame.TERMINAL) fail(VaultFailureCode.NATIVE)
+                if (!matches || (state == 3) != (status == 0)) fail(VaultFailureCode.NATIVE)
+                scanProgress(current, scan, state == 3, unique, expected)
+            } finally { packet.fill(0) }
+        }
+
+    @Synchronized fun cameraFrameResult(alias: String, result: CameraFrameResult): Result<SharedSpendScanProgress> =
+        frameResult(alias, { !fault && !it.closing && native.phase() != RoundPhase.CLOSING }) { scan, current ->
+            when (result.outcome) {
+                CameraFrame.PAUSED, CameraFrame.IGNORED -> throw VaultFailure(VaultFailureCode.INACTIVE)
+                CameraFrame.PROGRESS, CameraFrame.TERMINAL -> scanProgress(
+                    current, scan, result.outcome == CameraFrame.TERMINAL,
+                    result.uniqueFragments, result.expectedFragments,
+                )
+                CameraFrame.ERROR -> throw statusFailure(result.errorStatus)
+                CameraFrame.FATAL -> throw VaultFailure(when (result.error) {
+                    CameraFrameError.RESOURCE_LIMIT -> VaultFailureCode.RESOURCE_LIMIT
+                    else -> VaultFailureCode.NATIVE
+                })
+                else -> fail(VaultFailureCode.NATIVE)
+            }
+        }
 
     @Synchronized fun readyProgress(id: String, handle: String): Pair<Int, Int>? =
         if (operation?.id == id) scan(handle)?.finalProgress else null

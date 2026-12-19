@@ -200,7 +200,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         conditional = gradle.split("if (sourcePartBoundaryE2e.get()) {", 1)[1]
         self.assertIn("addGeneratedSourceDirectory", conditional)
         self.assertIn('"source-part-boundary-fixtures"', gradle)
-        self.assertIn("CameraFramePolicy.nativePayload", view)
+        self.assertIn("E2ECameraFixturePolicy.nativePayload", view)
         self.assertIn("activity.dispatchCameraFrame(consumer, payload)", view)
         self.assertNotIn("NativeBridge.call(payload)", view)
         self.assertNotIn("boundaryErrorCaptured", view)

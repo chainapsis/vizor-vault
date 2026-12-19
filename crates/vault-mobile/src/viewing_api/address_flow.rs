@@ -565,14 +565,30 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
         }
         // SAFETY: The caller contract keeps the bounded region readable for `len` bytes.
         let input = unsafe { std::slice::from_raw_parts(bytes, len) };
-        return super::unified_flow::fragment(ticket, input);
+        return super::unified_flow::fragment_for_epoch(ticket, input, None);
     }
-    if len == 0 || len > address_api::MAX_CANDIDATE_BYTES {
+    // SAFETY: The caller contract keeps the region readable for `len` bytes.
+    let input = if len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(bytes, len) }
+    };
+    fragment_bytes(ticket, input, None)
+}
+
+/// One decoded address candidate against the exact flow ticket and, when
+/// provided, its live camera consumer epoch.
+pub(super) fn fragment_bytes(
+    ticket: u64,
+    bytes: &[u8],
+    epoch: Option<u64>,
+) -> VaultLifecycleResult {
+    let _network_entry = crate::network_api::entry();
+    let mut result = VaultLifecycleResult::new(0, 0);
+    if bytes.is_empty() || bytes.len() > address_api::MAX_CANDIDATE_BYTES {
         result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     }
-    // SAFETY: The bounded caller-owned bytes satisfy this function's contract.
-    let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
     if !bytes.iter().all(u8::is_ascii_graphic) {
         result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
@@ -597,7 +613,6 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
     } else {
         Zeroizing::new(bytes.to_vec())
     };
-    let _network_entry = crate::network_api::entry();
     let Ok(mut owner) = healthy_lock() else {
         if invalid_input {
             result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
@@ -625,7 +640,7 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
         &owner,
         ticket,
         super::camera::VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS,
-        None,
+        epoch,
         false,
     );
     let admitted = reply == super::camera::VAULT_CAMERA_FRAME_PROGRESS

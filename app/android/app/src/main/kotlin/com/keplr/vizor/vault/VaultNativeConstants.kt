@@ -970,6 +970,23 @@ internal object CameraFrame {
     const val PAUSED = 2
     const val PROGRESS = 3
     const val TERMINAL = 4
+    const val BUSY = 5
+    const val DUPLICATE = 6
+    const val UNSUPPORTED = 7
+    const val FATAL = 8
+    const val ERROR = 9
+}
+
+internal object CameraFrameError {
+    const val NONE = 0
+    const val INVALID_FRAME = 1
+    const val RESOURCE_LIMIT = 2
+    const val NATIVE = 3
+}
+
+internal object CameraFrameDelivery {
+    const val DELIVERED = 1
+    const val FAILED = 2
 }
 
 internal object PrivacyCommand {

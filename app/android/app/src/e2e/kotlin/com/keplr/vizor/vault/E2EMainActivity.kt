@@ -1021,7 +1021,7 @@ class E2EMainActivity : MainActivity() {
             before.getInt("requestOwnersAfter") == 1 && before.getInt("cameraOwnersAfter") == 1
         check(!isCameraActive(retired))
         val payload = checkNotNull(
-            CameraFramePolicy.nativePayload(retired.purpose, retired.handle, fixtureFrame),
+            E2ECameraFixturePolicy.nativePayload(retired.purpose, retired.handle, fixtureFrame),
         )
         val response = try {
             dispatchCameraFrame(retired, payload)

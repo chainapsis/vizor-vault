@@ -2345,3 +2345,571 @@ fn camera_fixture_matches_rust() {
     }
     assert_eq!(std::fs::read_to_string(path).unwrap(), expected);
 }
+
+fn boundary_vector(kind: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/qr-transport-boundaries.tsv");
+    let text = std::fs::read_to_string(path).unwrap();
+    text.lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .find(|fields| fields.get(1) == Some(&kind))
+        .map(|fields| fields[6].to_owned())
+        .unwrap()
+}
+
+#[test]
+fn shared_mixed_case_body_is_passed_unchanged_for_rust_to_refuse() {
+    let _guard = crate::global_c_abi_test_guard();
+    let mixed = boundary_vector("mixed_case");
+    let lower = mixed.to_lowercase();
+    let frame = normalize_frame(mixed.as_bytes());
+    assert!(mixed.starts_with("ur:vv-round-request/"));
+    assert_ne!(mixed, lower);
+    assert_eq!(*frame.bytes, mixed.as_bytes());
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &frame),
+        FrameAction::Submit
+    );
+    // The flow keeps the mixed-case bytes unchanged and refuses uppercase framing.
+    assert!(frame.bytes.iter().any(u8::is_ascii_uppercase));
+}
+
+#[test]
+fn shared_non_ascii_length_vector_cannot_reach_native_parsing() {
+    let _guard = crate::global_c_abi_test_guard();
+    let text = boundary_vector("non_ascii");
+    assert_eq!(text.chars().count(), 1500);
+    assert_eq!(text.len(), 4500);
+    let frame = normalize_frame(text.as_bytes());
+    assert!(!frame.empty && frame.non_ascii && !frame.bounded && frame.valid_utf8);
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &frame),
+        FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME)
+    );
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_UNIFIED, &frame),
+        FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME)
+    );
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, &frame),
+        FrameAction::Ignore
+    );
+
+    foreground_at(0);
+    let work = live_work(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, 7);
+    let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
+    let result = crate::vault_camera_frame(camera, epoch, text.as_ptr(), text.len());
+    assert_eq!(result.status, VaultNativeStatus::Ok as u32);
+    assert_eq!(result.outcome, VAULT_CAMERA_FRAME_FATAL);
+    assert_eq!(result.error, VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME);
+    assert_eq!(result.purpose, VAULT_CAMERA_PURPOSE_REQUEST_REVIEW);
+    assert_ne!(result.claim, 0);
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            result.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+    reset_slot();
+}
+
+#[test]
+fn fragment_policy_distinguishes_resource_limits_from_malformed_input() {
+    let _guard = crate::global_c_abi_test_guard();
+    let cases = [
+        (
+            "ur:test-request/abcd",
+            FrameAction::Submit,
+            FrameAction::Submit,
+            FrameAction::Submit,
+        ),
+        (
+            "",
+            FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME),
+            FrameAction::Ignore,
+            FrameAction::Ignore,
+        ),
+        (
+            "ur:test-request/한",
+            FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME),
+            FrameAction::Unsupported,
+            FrameAction::Ignore,
+        ),
+    ];
+    for (text, request, unified, address) in cases {
+        let frame = normalize_frame(text.as_bytes());
+        assert_eq!(
+            decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &frame),
+            request,
+            "{text:?}"
+        );
+        assert_eq!(
+            decide_frame(VAULT_CAMERA_PURPOSE_UNIFIED, &frame),
+            unified,
+            "{text:?}"
+        );
+        assert_eq!(
+            decide_frame(VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, &frame),
+            address,
+            "{text:?}"
+        );
+    }
+    let at_limit = "a".repeat(vault_protocol::MAX_UR_FRAGMENT_BYTES);
+    let over_limit = "a".repeat(vault_protocol::MAX_UR_FRAGMENT_BYTES + 1);
+    let limit = normalize_frame(at_limit.as_bytes());
+    let over = normalize_frame(over_limit.as_bytes());
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &limit),
+        FrameAction::Submit
+    );
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_UNIFIED, &limit),
+        FrameAction::Submit
+    );
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, &limit),
+        FrameAction::Submit
+    );
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &over),
+        FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT)
+    );
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_UNIFIED, &over),
+        FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT)
+    );
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, &over),
+        FrameAction::Ignore
+    );
+    let non_ascii_over = format!("{at_limit}é");
+    let frame = normalize_frame(non_ascii_over.as_bytes());
+    assert!(!frame.bounded && frame.non_ascii);
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &frame),
+        FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME)
+    );
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_UNIFIED, &frame),
+        FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME)
+    );
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS, &frame),
+        FrameAction::Ignore
+    );
+}
+
+#[test]
+fn only_a_ur_drawn_in_uppercase_is_lowercased() {
+    let _guard = crate::global_c_abi_test_guard();
+    let frame = normalize_frame(b"UR:TEST-REQUEST/1-2/ABCD");
+    assert_eq!(*frame.bytes, b"ur:test-request/1-2/abcd");
+    for text in [
+        "ur:test-request/ABCD",
+        "Ur:TEST",
+        "zcash:tmABC",
+        "tmABC",
+        "UR",
+        "",
+    ] {
+        let frame = normalize_frame(text.as_bytes());
+        assert_eq!(*frame.bytes, text.as_bytes(), "{text:?}");
+    }
+}
+
+#[test]
+fn shared_spend_sends_exact_bounded_raw_ur() {
+    let _guard = crate::global_c_abi_test_guard();
+    let fragment = b"ur:test-request/1-2/lpadamcscy";
+    let frame = normalize_frame(fragment);
+    assert_eq!(*frame.bytes, fragment);
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &frame),
+        FrameAction::Submit
+    );
+    let at_limit = vec![b'a'; vault_protocol::MAX_UR_FRAGMENT_BYTES];
+    let frame = normalize_frame(&at_limit);
+    assert_eq!(*frame.bytes, at_limit);
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &frame),
+        FrameAction::Submit
+    );
+    let over = vec![b'a'; vault_protocol::MAX_UR_FRAGMENT_BYTES + 1];
+    assert_eq!(
+        decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &normalize_frame(&over)),
+        FrameAction::Fatal(VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT)
+    );
+}
+
+#[test]
+fn frame_owner_gates_epoch_duplicate_backpressure_delivery_and_pause() {
+    let _guard = crate::global_c_abi_test_guard();
+    crate::install_viewing_for_test(crate::viewing_api::session::tests::payload().as_slice());
+    let ticket = crate::viewing_api::unified_flow::test_begin_unified(None);
+    let camera = crate::vault_camera_snapshot(0).ticket;
+    let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
+    let first = b"unrelated";
+    let wrong_epoch = crate::vault_camera_frame(camera, epoch + 1, first.as_ptr(), first.len());
+    assert_eq!(
+        (wrong_epoch.outcome, wrong_epoch.claim),
+        (VAULT_CAMERA_FRAME_IGNORED, 0)
+    );
+    let missing_camera = crate::vault_camera_frame(camera + 9, epoch, first.as_ptr(), first.len());
+    assert_eq!(
+        (missing_camera.outcome, missing_camera.claim),
+        (VAULT_CAMERA_FRAME_IGNORED, 0)
+    );
+
+    let first_result = crate::vault_camera_frame(camera, epoch, first.as_ptr(), first.len());
+    assert_eq!(first_result.status, VaultNativeStatus::Ok as u32);
+    assert_eq!(first_result.outcome, VAULT_CAMERA_FRAME_PROGRESS);
+    assert_eq!(first_result.purpose, VAULT_CAMERA_PURPOSE_UNIFIED);
+    assert_ne!(first_result.claim, 0);
+    assert_ne!(first_result.effects & LIFECYCLE_EFFECT_UNIFIED_CHANGED, 0);
+
+    let busy = crate::vault_camera_frame(camera, epoch, b"second".as_ptr(), 6);
+    assert_eq!((busy.outcome, busy.claim), (VAULT_CAMERA_FRAME_BUSY, 0));
+    assert_ne!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            first_result.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::InvalidInput as u32
+    );
+    // An old/foreign delivery claim never clears the live duplicate history.
+    let stale_claim = crate::vault_camera_frame_delivered(
+        camera,
+        first_result.claim + 1,
+        VAULT_CAMERA_FRAME_DELIVERY_DELIVERED,
+    );
+    assert_eq!(stale_claim, VaultNativeStatus::Ok as u32);
+
+    let duplicate = crate::vault_camera_frame(camera, epoch, first.as_ptr(), first.len());
+    assert_eq!(
+        (duplicate.outcome, duplicate.claim),
+        (VAULT_CAMERA_FRAME_DUPLICATE, 0)
+    );
+
+    let second = b"second";
+    let second_result = crate::vault_camera_frame(camera, epoch, second.as_ptr(), second.len());
+    assert_eq!(second_result.outcome, VAULT_CAMERA_FRAME_PROGRESS);
+    assert_ne!(second_result.claim, 0);
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            second_result.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_FAILED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+    let retry = crate::vault_camera_frame(camera, epoch, second.as_ptr(), second.len());
+    assert_eq!(retry.outcome, VAULT_CAMERA_FRAME_PROGRESS);
+    assert_ne!(retry.claim, 0);
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            retry.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+
+    let non_ascii = "한".as_bytes();
+    let unsupported = crate::vault_camera_frame(camera, epoch, non_ascii.as_ptr(), non_ascii.len());
+    assert_eq!(unsupported.outcome, VAULT_CAMERA_FRAME_UNSUPPORTED);
+    assert_ne!(unsupported.claim, 0);
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            unsupported.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+
+    let paused = at(LIFECYCLE_INACTIVE, 100, FRONT, 0);
+    assert_eq!(paused.status, VaultNativeStatus::Ok);
+    let paused_frame = crate::vault_camera_frame(camera, epoch, first.as_ptr(), first.len());
+    assert_eq!(
+        (paused_frame.outcome, paused_frame.claim),
+        (VAULT_CAMERA_FRAME_PAUSED, 0)
+    );
+    let resumed = at(LIFECYCLE_ACTIVE, 200, FRONT, 0);
+    assert_eq!(resumed.status, VaultNativeStatus::Ok);
+    let after_resume = crate::vault_camera_frame(camera, epoch, first.as_ptr(), first.len());
+    assert_eq!(after_resume.outcome, VAULT_CAMERA_FRAME_PROGRESS);
+    assert_ne!(after_resume.claim, 0);
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            after_resume.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+    assert_eq!(
+        crate::vault_camera_frame_delivered(camera, 0, 99),
+        VaultNativeStatus::InvalidInput as u32
+    );
+    crate::viewing_api::unified_flow::test_cancel_and_end(ticket);
+}
+
+#[test]
+fn address_frames_skip_non_ascii_and_measure_limit_in_utf8_bytes() {
+    let _guard = crate::global_c_abi_test_guard();
+    crate::install_viewing_for_test(crate::viewing_api::session::tests::payload().as_slice());
+    let ticket = crate::vault_work_begin(VAULT_WORK_ADDRESS_SCAN);
+    let started = at(
+        crate::viewing_api::address_flow::LIFECYCLE_SCAN_START,
+        1,
+        FRONT,
+        ticket,
+    );
+    assert_eq!(started.status, VaultNativeStatus::Ok);
+    let camera = crate::viewing_api::camera::test_start_flow_camera(
+        ticket,
+        VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS,
+    );
+    let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
+    let skipped = crate::vault_camera_frame(camera, epoch, "한".as_ptr(), "한".len());
+    assert_eq!(
+        (skipped.outcome, skipped.claim),
+        (VAULT_CAMERA_FRAME_IGNORED, 0)
+    );
+    let too_long = "a".repeat(vault_protocol::MAX_UR_FRAGMENT_BYTES + 1);
+    let skipped = crate::vault_camera_frame(camera, epoch, too_long.as_ptr(), too_long.len());
+    assert_eq!(
+        (skipped.outcome, skipped.claim),
+        (VAULT_CAMERA_FRAME_IGNORED, 0)
+    );
+    let invalid = b"unrelated";
+    let progress = crate::vault_camera_frame(camera, epoch, invalid.as_ptr(), invalid.len());
+    assert_eq!(progress.outcome, VAULT_CAMERA_FRAME_PROGRESS);
+    assert_ne!(progress.claim, 0);
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            progress.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+    let duplicate = crate::vault_camera_frame(camera, epoch, invalid.as_ptr(), invalid.len());
+    assert_eq!(
+        (duplicate.outcome, duplicate.claim),
+        (VAULT_CAMERA_FRAME_DUPLICATE, 0)
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn request_review_frames_are_fatal_before_round_lookup_and_keep_delivery_claims() {
+    let _guard = crate::global_c_abi_test_guard();
+    foreground_at(0);
+    let work = live_work(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, 7);
+    let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
+    let non_ascii = "song한".as_bytes();
+    let invalid = crate::vault_camera_frame(camera, epoch, non_ascii.as_ptr(), non_ascii.len());
+    assert_eq!(invalid.outcome, VAULT_CAMERA_FRAME_FATAL);
+    assert_eq!(invalid.error, VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME);
+    assert_eq!(invalid.purpose, VAULT_CAMERA_PURPOSE_REQUEST_REVIEW);
+    assert_ne!(invalid.claim, 0);
+    let busy = crate::vault_camera_frame(camera, epoch, b"a".as_ptr(), 1);
+    assert_eq!((busy.outcome, busy.claim), (VAULT_CAMERA_FRAME_BUSY, 0));
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            invalid.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+    let too_long = vec![b'a'; vault_protocol::MAX_UR_FRAGMENT_BYTES + 1];
+    let oversize = crate::vault_camera_frame(camera, epoch, too_long.as_ptr(), too_long.len());
+    assert_eq!(oversize.outcome, VAULT_CAMERA_FRAME_FATAL);
+    assert_eq!(oversize.error, VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT);
+    assert_ne!(oversize.claim, 0);
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            oversize.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+    // Valid ASCII with no bound round scan is ignored rather than guessed.
+    let ignored = crate::vault_camera_frame(camera, epoch, b"a".as_ptr(), 1);
+    assert_eq!(
+        (ignored.outcome, ignored.claim),
+        (VAULT_CAMERA_FRAME_IGNORED, 0)
+    );
+    reset_slot();
+}
+
+#[test]
+fn input_over_bridge_cap_is_a_claimed_resource_fatal() {
+    let _guard = crate::global_c_abi_test_guard();
+    foreground_at(0);
+    let work = live_work(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, 7);
+    let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
+    let oversize = crate::vault_camera_frame(
+        camera,
+        epoch,
+        std::ptr::null(),
+        crate::viewing_api::camera::MAX_CAMERA_FRAME_INPUT_BYTES + 1,
+    );
+    assert_eq!(oversize.status, VaultNativeStatus::InvalidInput as u32);
+    assert_eq!(oversize.outcome, VAULT_CAMERA_FRAME_FATAL);
+    assert_eq!(oversize.error, VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT);
+    assert_eq!(oversize.purpose, VAULT_CAMERA_PURPOSE_REQUEST_REVIEW);
+    assert_ne!(oversize.claim, 0);
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            oversize.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+    let null_input = crate::vault_camera_frame(camera, epoch, std::ptr::null(), 1);
+    assert_eq!(null_input.outcome, VAULT_CAMERA_FRAME_FATAL);
+    assert_eq!(null_input.error, VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME);
+    assert_ne!(null_input.claim, 0);
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            null_input.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+    reset_slot();
+}
+
+#[test]
+fn unified_adopted_request_review_frames_admit_only_at_handoff_epoch() {
+    use crate::viewing_api::private_work::VAULT_WORK_UNIFIED_SCAN;
+    let _guard = crate::global_c_abi_test_guard();
+    crate::install_viewing_for_test(crate::viewing_api::session::tests::payload().as_slice());
+    foreground_at(0);
+    let fragments = crate::round_api::intake_tests::abi_unified_fragments(80);
+    assert!(fragments.len() > 1);
+    let ticket = crate::vault_work_begin(VAULT_WORK_UNIFIED_SCAN);
+    assert_ne!(ticket, 0);
+    let started = at(LIFECYCLE_UNIFIED_SCAN_START, 1, FRONT, ticket);
+    assert_eq!(started.status, VaultNativeStatus::Ok);
+    let camera =
+        crate::viewing_api::camera::test_start_flow_camera(ticket, VAULT_CAMERA_PURPOSE_UNIFIED);
+    let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
+    let first = fragments[0].as_bytes();
+    let accepted = crate::vault_camera_frame(camera, epoch, first.as_ptr(), first.len());
+    assert_eq!(accepted.status, VaultNativeStatus::Ok as u32);
+    assert_eq!(accepted.outcome, VAULT_CAMERA_FRAME_TERMINAL);
+    assert_ne!(accepted.claim, 0);
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            accepted.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+    let fenced = crate::viewing_api::camera::test_camera_event(
+        crate::viewing_api::camera::LIFECYCLE_CAMERA_FENCED,
+        FRONT,
+    );
+    assert_eq!(fenced.status, VaultNativeStatus::Ok);
+    let quiet = at(
+        crate::viewing_api::unified_flow::LIFECYCLE_UNIFIED_CAMERA_QUIET,
+        2,
+        FRONT,
+        ticket,
+    );
+    assert_eq!(quiet.status, VaultNativeStatus::Ok);
+    let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
+    assert!(matches!(
+        adopted.status,
+        VaultNativeStatus::Ok | VaultNativeStatus::Pending
+    ));
+    assert!(with_owner(|owner| handoff(
+        owner,
+        ticket,
+        epoch,
+        VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
+    )));
+    let rebound = crate::viewing_api::camera::test_camera_event(
+        crate::viewing_api::camera::LIFECYCLE_CAMERA_REBOUND,
+        FRONT,
+    );
+    assert_eq!(rebound.status, VaultNativeStatus::Ok);
+    assert!(with_owner(|owner| selection_seen(owner, ticket, epoch + 1)));
+    let second = fragments[1].as_bytes();
+    let progress = crate::vault_camera_frame(camera, epoch + 1, second.as_ptr(), second.len());
+    assert_eq!(progress.status, VaultNativeStatus::Ok as u32);
+    assert_eq!(
+        progress.outcome, VAULT_CAMERA_FRAME_PROGRESS,
+        "outcome={} error={} error_status={} purpose={} claim={}",
+        progress.outcome, progress.error, progress.error_status, progress.purpose, progress.claim
+    );
+    assert_eq!(progress.purpose, VAULT_CAMERA_PURPOSE_REQUEST_REVIEW);
+    assert_ne!(progress.claim, 0);
+    assert!(progress.unique_fragments >= 1);
+    assert_eq!(
+        crate::vault_camera_frame_delivered(
+            camera,
+            progress.claim,
+            VAULT_CAMERA_FRAME_DELIVERY_DELIVERED
+        ),
+        VaultNativeStatus::Ok as u32
+    );
+    let scan = crate::round_api::RoundScanHandle::from_token(adopted.scan);
+    assert_eq!(crate::round_api::cancel_intake(&scan), Ok(()));
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn frame_result_layout_and_header_are_explicit() {
+    assert_eq!(std::mem::size_of::<VaultCameraFrameResult>(), 64);
+    assert_eq!(std::mem::align_of::<VaultCameraFrameResult>(), 8);
+    assert_eq!(std::mem::offset_of!(VaultCameraFrameResult, status), 0);
+    assert_eq!(std::mem::offset_of!(VaultCameraFrameResult, effects), 4);
+    assert_eq!(std::mem::offset_of!(VaultCameraFrameResult, reply), 8);
+    assert_eq!(std::mem::offset_of!(VaultCameraFrameResult, flags), 12);
+    assert_eq!(std::mem::offset_of!(VaultCameraFrameResult, ticket), 16);
+    assert_eq!(std::mem::offset_of!(VaultCameraFrameResult, wake_ms), 24);
+    assert_eq!(std::mem::offset_of!(VaultCameraFrameResult, outcome), 32);
+    assert_eq!(std::mem::offset_of!(VaultCameraFrameResult, error), 36);
+    assert_eq!(
+        std::mem::offset_of!(VaultCameraFrameResult, error_status),
+        40
+    );
+    assert_eq!(std::mem::offset_of!(VaultCameraFrameResult, purpose), 44);
+    assert_eq!(std::mem::offset_of!(VaultCameraFrameResult, claim), 48);
+    assert_eq!(
+        std::mem::offset_of!(VaultCameraFrameResult, unique_fragments),
+        56
+    );
+    assert_eq!(
+        std::mem::offset_of!(VaultCameraFrameResult, expected_fragments),
+        60
+    );
+    let header = include_str!("../../../include/vault_mobile.h")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for declaration in [
+        "typedef struct VaultCameraFrameResult { uint32_t status; /* VaultNativeStatus value */ uint32_t effects; /* lifecycle effects for the routed flow */ uint32_t reply; /* lifecycle reply */ uint32_t flags; /* lifecycle flags */ uint64_t ticket; /* lifecycle ticket, when any */ uint64_t wake_ms; /* lifecycle wake */ uint32_t outcome; /* VAULT_CAMERA_FRAME_*; 1 ignored, 2 paused, 3 progress, 4 terminal, 5 busy, 6 duplicate, 7 unsupported, 8 fatal, 9 error */ uint32_t error; /* VAULT_CAMERA_FRAME_ERROR_* for FATAL */ uint32_t error_status; /* VaultNativeStatus for round ERROR */ uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* admitted purpose or 0 */ uint64_t claim; /* nonzero exact in-flight delivery claim */ uint32_t unique_fragments; /* request-review progress when routed */ uint32_t expected_fragments; /* request-review progress when routed */ } VaultCameraFrameResult;",
+        "VaultCameraFrameResult vault_camera_frame(uint64_t camera, uint64_t consumer_epoch, const uint8_t *bytes, size_t len);",
+        "uint32_t vault_camera_frame_delivered(uint64_t camera, uint64_t claim, uint32_t delivered);",
+    ] {
+        assert!(header.contains(declaration), "{declaration}");
+    }
+}

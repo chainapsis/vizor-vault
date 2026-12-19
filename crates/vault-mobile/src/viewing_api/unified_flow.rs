@@ -1060,7 +1060,11 @@ pub(crate) fn fragment_too_large(ticket: u64) -> VaultLifecycleResult {
     result
 }
 
-pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
+pub(crate) fn fragment_for_epoch(
+    ticket: u64,
+    bytes: &[u8],
+    epoch: Option<u64>,
+) -> VaultLifecycleResult {
     let _network_entry = crate::network_api::entry();
     if bytes.len() > MAX_FRAGMENT_BYTES {
         return fragment_too_large(ticket);
@@ -1081,7 +1085,7 @@ pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
                 &owner,
                 ticket,
                 super::camera::VAULT_CAMERA_PURPOSE_UNIFIED,
-                None,
+                epoch,
                 false,
             )
         } else {
@@ -1119,7 +1123,7 @@ pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
         &owner,
         ticket,
         super::camera::VAULT_CAMERA_PURPOSE_UNIFIED,
-        None,
+        epoch,
         true,
     );
     if reply != super::camera::VAULT_CAMERA_FRAME_PROGRESS

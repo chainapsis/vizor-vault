@@ -38,7 +38,10 @@ pub use addition_flow::{
 pub use address_flow::{
     VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
 };
-pub use camera::{VaultCameraSnapshot, vault_camera_reserve, vault_camera_snapshot};
+pub use camera::{
+    VaultCameraFrameResult, VaultCameraSnapshot, vault_camera_frame, vault_camera_frame_delivered,
+    vault_camera_reserve, vault_camera_snapshot,
+};
 pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
 pub use extra_word::{
     VaultExtraWordSnapshot, vault_extra_word_ack, vault_extra_word_begin, vault_extra_word_cancel,

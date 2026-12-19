@@ -138,7 +138,7 @@ internal class CanonicalPairedSigningContract private constructor(
                 require(match.groupValues[2].toIntOrNull() == frames.size) {
                     "invalid_ur_frame_count"
                 }
-                require(CameraFramePolicy.fragmentError(frame) == null) { "invalid_ur_frame" }
+                require(E2ECameraFixturePolicy.fragmentError(frame) == null) { "invalid_ur_frame" }
             }
             require(frames.toSet().size == frames.size) { "duplicate_ur_frame" }
             return frames.toList()
