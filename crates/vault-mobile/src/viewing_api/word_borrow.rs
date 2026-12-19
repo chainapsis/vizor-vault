@@ -13,6 +13,7 @@
 /// one-based for the five quiz choices.
 pub const SETUP_BORROW_KIND_WORDS: u32 = 1;
 pub const SETUP_BORROW_KIND_QUIZ: u32 = 2;
+pub const SETUP_BORROW_KIND_PHRASE: u32 = 3;
 
 /// Native-reported reasons a protected display ended. Higher ranked causes win
 /// over lower ones; equal ranks keep the first cause that was recorded.
@@ -94,6 +95,7 @@ struct Borrow {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct BorrowView {
+    pub(super) ticket: u64,
     pub(super) kind: u32,
     pub(super) round: u32,
     pub(super) revision: u32,
@@ -119,10 +121,17 @@ pub(super) struct WordBorrows {
 impl WordBorrows {
     pub(super) fn view(&self) -> Option<BorrowView> {
         self.current.map(|borrow| BorrowView {
+            ticket: borrow.ticket,
             kind: borrow.kind,
             round: borrow.round,
             revision: borrow.revision,
         })
+    }
+
+    /// The borrow state for one exact owner ticket. Another flow's open
+    /// phrase borrow is not this ticket's borrow.
+    pub(super) fn view_for(&self, ticket: u64) -> Option<BorrowView> {
+        self.view().filter(|view| view.ticket == ticket)
     }
 
     pub(super) fn is_fenced(&self) -> bool {
@@ -181,14 +190,19 @@ impl WordBorrows {
         Ok(())
     }
 
-    /// The borrow for this exact ticket/revision is open and displays words.
-    pub(super) fn open_words_at(&self, ticket: u64, revision: u32) -> bool {
+    /// The borrow for this exact ticket/revision is open with this kind.
+    pub(super) fn open_at(&self, ticket: u64, revision: u32, kind: u32) -> bool {
         self.current.is_some_and(|borrow| {
             borrow.ticket == ticket
                 && borrow.revision == revision
-                && borrow.kind == SETUP_BORROW_KIND_WORDS
+                && borrow.kind == kind
                 && borrow.phase == Phase::Open
         })
+    }
+
+    /// The borrow for this exact ticket/revision is open and displays words.
+    pub(super) fn open_words_at(&self, ticket: u64, revision: u32) -> bool {
+        self.open_at(ticket, revision, SETUP_BORROW_KIND_WORDS)
     }
 
     /// Starts closing the current borrow and records the cause that ended it.
@@ -358,7 +372,32 @@ mod tests {
     }
 
     #[test]
-    fn uncertain_erasure_latches_the_fence_and_keeps_the_cause() {
+    fn phrase_kind_has_a_per_ticket_view_and_open_at_and_owner_gone_release() {
+        let mut borrows = WordBorrows::default();
+        let generation = borrows
+            .open(11, 2, SETUP_BORROW_KIND_PHRASE, 0)
+            .expect("phrase borrow");
+        assert!(!borrows.open_at(11, 2, SETUP_BORROW_KIND_PHRASE));
+        borrows.consume(11, 2, generation).unwrap();
+        assert!(borrows.open_at(11, 2, SETUP_BORROW_KIND_PHRASE));
+        assert!(!borrows.open_at(11, 2, SETUP_BORROW_KIND_WORDS));
+        assert_eq!(
+            borrows.view_for(11).expect("exact ticket view").kind,
+            SETUP_BORROW_KIND_PHRASE
+        );
+        assert!(borrows.view_for(12).is_none());
+        assert_eq!(borrows.view().expect("any borrow").ticket, 11);
+        let released = borrows.release_owner_gone(11).expect("owner gone release");
+        assert!(released.clean);
+        assert!(borrows.view().is_none());
+        assert!(!borrows.is_fenced());
+        assert!(borrows.release_owner_gone(11).is_none());
+        let next = borrows.open(12, 1, SETUP_BORROW_KIND_WORDS, 0).unwrap();
+        borrows.consume(12, 1, next).unwrap();
+        assert!(borrows.open_words_at(12, 1));
+    }
+
+
         let mut borrows = WordBorrows::default();
         let generation = borrows.open(4, 2, SETUP_BORROW_KIND_QUIZ, 3).unwrap();
         borrows.consume(4, 2, generation).unwrap();

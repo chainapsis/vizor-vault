@@ -388,6 +388,7 @@ internal object SetupCause {
 internal object SetupBorrowKind {
     const val WORDS = 1
     const val QUIZ = 2
+    const val PHRASE = 3
 }
 
 internal object FlowPhase {

@@ -1330,7 +1330,7 @@ fn revoke(flow: &mut SetupFlow, words: &mut WordBorrows, reason: RevokeReason, n
         Phase::Failed
     };
     let refusal = reason.refusal();
-    if words.view().is_some() {
+    if words.view_for(flow.ticket).is_some() {
         // Closing a displayed borrow is the first effect even when main is
         // blocked: wipe the native packet, report the actual result, then
         // retire the rest of the terminal owners.
@@ -1361,10 +1361,10 @@ fn terminal_after_deadline(flow: &mut SetupFlow, reason: RevokeReason) {
 }
 
 fn maybe_issue_erase(owner: &mut ViewingOwner, cause: u32, after: AfterErase) -> bool {
-    let Some(view) = owner.words.view() else {
+    let Some(ticket) = owner.setup.flow.as_ref().map(|flow| flow.ticket) else {
         return false;
     };
-    let Some(ticket) = owner.setup.flow.as_ref().map(|flow| flow.ticket) else {
+    let Some(view) = owner.words.view_for(ticket) else {
         return false;
     };
     if !owner.words.begin_erase(ticket, cause) {
@@ -1693,7 +1693,7 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
             let Ok(mut owner) = healthy_lock() else {
                 return refused_result(VAULT_SETUP_OUTCOME_STORAGE);
             };
-            let borrow_open = owner.words.view().is_some();
+            let borrow_open = owner.words.view_for(ticket).is_some();
             let Some(flow) = owner.setup.flow.as_mut() else {
                 return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
             };
@@ -1998,7 +1998,8 @@ fn setup_snapshot_inner(ticket: u64) -> VaultSetupSnapshot {
     else {
         return VaultSetupSnapshot::default();
     };
-    flow.snapshot(owner.words.view().is_some())
+    let borrow_open = owner.words.view_for(ticket).is_some();
+    flow.snapshot(borrow_open)
 }
 
 /// Acknowledges the exact ticket and action revision. An old or foreign
@@ -2237,7 +2238,7 @@ fn reveal_words(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> VaultLife
         let flow = owner.setup.flow.as_ref().expect("flow exists");
         flow.mode == VAULT_SETUP_MODE_CREATE
             && flow.phase == Phase::Introduction
-            && owner.words.view().is_none()
+            && owner.words.view_for(ticket).is_none()
     };
     if !valid {
         let flow = owner.setup.flow.as_mut().expect("flow exists");
@@ -2273,7 +2274,7 @@ fn show_words_again(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> Vault
         let flow = owner.setup.flow.as_ref().expect("flow exists");
         flow.mode == VAULT_SETUP_MODE_CREATE
             && flow.phase == Phase::Exhausted
-            && owner.words.view().is_none()
+            && owner.words.view_for(ticket).is_none()
     };
     if !valid {
         let flow = owner.setup.flow.as_mut().expect("flow exists");
@@ -2393,7 +2394,7 @@ fn begin_quiz(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> VaultLifecy
             && flow.phase == Phase::WordsReady
             && flow.released_words_revision == Some(flow.revision)
             && flow.quiz_protected
-            && owner.words.view().is_none()
+            && owner.words.view_for(ticket).is_none()
     };
     if !valid {
         let flow = owner.setup.flow.as_mut().expect("flow exists");
@@ -2421,7 +2422,9 @@ fn advance_words(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> VaultLif
             && flow.phase == Phase::WordsReady
             && flow.delivered_words_revision == Some(flow.revision)
             && flow.released_words_revision.is_none()
-            && owner.words.open_words_at(ticket, flow.revision)
+            && owner
+                .words
+                .open_at(ticket, flow.revision, SETUP_BORROW_KIND_WORDS)
     };
     if !valid {
         let flow = owner.setup.flow.as_mut().expect("flow exists");
@@ -2441,7 +2444,7 @@ fn advance_words(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> VaultLif
 
 fn choose_quiz(
     owner: &mut ViewingOwner,
-    _ticket: u64,
+    ticket: u64,
     position: u64,
     now_ms: u64,
 ) -> VaultLifecycleResult {
@@ -2452,7 +2455,7 @@ fn choose_quiz(
             && !flow.quiz_chosen
             && flow.pending_quiz.is_none()
             && position < 5
-            && owner.words.view().is_some_and(|view| {
+            && owner.words.view_for(ticket).is_some_and(|view| {
                 view.kind == SETUP_BORROW_KIND_QUIZ
                     && view.round == flow.quiz_round
                     && view.revision == flow.revision
@@ -2531,12 +2534,12 @@ fn choose_quiz(
     }
 }
 
-fn advance_quiz(owner: &mut ViewingOwner, _ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+fn advance_quiz(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     let valid = {
         let flow = owner.setup.flow.as_ref().expect("flow exists");
         flow.phase == Phase::QuizReady
             && flow.pending_quiz.is_some()
-            && owner.words.view().is_some_and(|view| {
+            && owner.words.view_for(ticket).is_some_and(|view| {
                 view.kind == SETUP_BORROW_KIND_QUIZ
                     && view.round == flow.quiz_round
                     && view.revision == flow.revision
@@ -2651,7 +2654,7 @@ fn resume_display(
                 Phase::WordsReady | Phase::QuizReady | Phase::Confirmed | Phase::Exhausted
             )
             && !flow.awaiting_erase
-            && owner.words.view().is_none()
+            && owner.words.view_for(ticket).is_none()
             && !owner.words.is_fenced()
     };
     if !valid {
@@ -3149,7 +3152,7 @@ fn setup_erased_inner(
             let flow = owner.setup.flow.as_ref().expect("flow exists");
             return with_reply(result_for(flow, outcome, now_ms), VAULT_SETUP_OUTCOME_STALE);
         }
-        let report = if owner.words.view().is_some() {
+        let report = if owner.words.view_for(ticket).is_some() {
             owner
                 .words
                 .report_erase(ticket, borrow_revision, cause, clean)
