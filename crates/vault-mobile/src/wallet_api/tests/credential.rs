@@ -2183,6 +2183,42 @@ fn terminal_flow_wipes_root_tokens_intent_and_session() {
 }
 
 #[test]
+fn refused_begin_keeps_the_previous_terminal_flow_receipt() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, session, ticket) = selected_phrase_flow();
+    finish_phrase_credential(ticket, &root, NOW);
+    let before = snapshot(ticket);
+    assert_eq!(before.outcome, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+    assert_eq!(before.action, 0);
+    assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
+    assert_eq!(
+        snapshot(ticket),
+        before,
+        "invalidating a terminal flow does not change its snapshot"
+    );
+    let next = credential_ticket();
+    let refused = begin_with(
+        next,
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &phrase_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_STALE);
+    assert_eq!(
+        snapshot(ticket),
+        before,
+        "refused begin keeps the previous flow receipt"
+    );
+    assert_eq!(snapshot(next), VaultCredentialSnapshot::default());
+    end_ticket(next);
+    end_ticket(ticket);
+}
+
+#[test]
 fn work_done_cleanup_unknown_before_commit_keeps_the_clean_outcome() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _session, ticket) = selected_phrase_flow();

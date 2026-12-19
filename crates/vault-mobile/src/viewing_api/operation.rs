@@ -1089,12 +1089,6 @@ fn begin_inner(
     {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_BUSY);
     }
-    if let Some(old) = owner.operation.flow.take()
-        && old.kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
-        && old.parent != 0
-    {
-        owner.operation.remember_parent(old.parent);
-    }
     let admission_identity = if reauthorize {
         let Some(identity) = selected_credential_identity(&owner) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE);
@@ -1103,6 +1097,12 @@ fn begin_inner(
     } else {
         None
     };
+    if let Some(old) = owner.operation.flow.take()
+        && old.kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+        && old.parent != 0
+    {
+        owner.operation.remember_parent(old.parent);
+    }
     let flow = CredentialFlow::new(
         ticket,
         kind,
