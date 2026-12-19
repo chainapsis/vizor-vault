@@ -138,6 +138,238 @@ pub unsafe extern "C" fn vault_passphrase_context_submit(
     .unwrap_or(VaultNativeStatus::Internal)
 }
 
+pub(super) fn parse_passphrase_pair(
+    first: Zeroizing<Vec<u8>>,
+    confirmation: Zeroizing<Vec<u8>>,
+) -> Result<NativePassphrase, VaultNativeStatus> {
+    let first = parse_passphrase(first)?;
+    let confirmation = parse_passphrase(confirmation)?;
+    if !first.equivalent(&confirmation) {
+        return Err(VaultNativeStatus::PassphraseMismatch);
+    }
+    drop(confirmation);
+    Ok(first)
+}
+
+pub(super) fn begin_and_install_authorization(
+    passphrase: NativePassphrase,
+) -> Result<Zeroizing<[u8; HANDLE_BYTES]>, VaultNativeStatus> {
+    let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
+    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let mut owner = healthy_lock()?;
+    if owner.base_ready.is_none() {
+        return Err(VaultNativeStatus::ViewingUnavailable);
+    }
+    if owner.pending.is_some()
+        || owner.pending_hidden.is_some()
+        || owner.active_hidden.is_some()
+        || owner.closing_hidden.is_some()
+        || super::network::mutation_pending(&owner)
+    {
+        return Err(VaultNativeStatus::Pending);
+    }
+    let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
+    if !session.is_idle() || owner.round.accepted.is_some() || owner.round.closing.is_some() {
+        return Err(VaultNativeStatus::Pending);
+    }
+    let target_generation = owner.generation.wrapping_add(1);
+    owner.locked_hidden_close = None;
+    let stored = Zeroizing::new(token.bytes);
+    owner.pending_hidden = Some(PendingHiddenContext {
+        opened_at: Instant::now(),
+        token: Zeroizing::new(token.bytes),
+        target_generation,
+        authorization: Some(Arc::new(HiddenAuthorization { passphrase })),
+        staged: None,
+    });
+    Ok(stored)
+}
+
+pub(super) fn prepare_inner(context: &VaultNativeToken, payload: &[u8]) -> VaultNativeStatus {
+    if payload.len() != PAYLOAD_BYTES {
+        return VaultNativeStatus::InvalidInput;
+    }
+    let _retirement = RetirementOnDrop;
+    let (authorization, retained_base, target_generation) = {
+        let owner = match healthy_lock() {
+            Ok(value) => value,
+            Err(_) => return VaultNativeStatus::Internal,
+        };
+        let Some(pending) = owner.pending_hidden.as_ref() else {
+            return VaultNativeStatus::ViewingStale;
+        };
+        if *pending.token != context.bytes {
+            return VaultNativeStatus::InvalidHandle;
+        }
+        if pending.staged.is_some() {
+            return VaultNativeStatus::Pending;
+        }
+        let Some(authorization) = pending.authorization.as_ref() else {
+            return VaultNativeStatus::Pending;
+        };
+        let Some(base) = owner.base_ready.as_ref() else {
+            return VaultNativeStatus::ViewingUnavailable;
+        };
+        (
+            Arc::clone(authorization),
+            Arc::clone(base),
+            pending.target_generation,
+        )
+    };
+    let identity = {
+        let material = match vault_api::selected_material(payload) {
+            Ok(value) => value,
+            Err(status) => return status,
+        };
+        let fresh_base = match material.process_viewing_identity() {
+            Ok(value) => value,
+            Err(_) => return VaultNativeStatus::Internal,
+        };
+        if !fresh_base.matches(&retained_base) {
+            return VaultNativeStatus::BindingMismatch;
+        }
+        match material.into_process_viewing_identity_with_passphrase(&authorization.passphrase) {
+            Ok(value) => Arc::new(value),
+            Err(_) => return VaultNativeStatus::Internal,
+        }
+    };
+    let mut owner = match healthy_lock() {
+        Ok(value) => value,
+        Err(_) => return VaultNativeStatus::Internal,
+    };
+    let expected = owner.generation.wrapping_add(1);
+    let Some(pending) = owner.pending_hidden.as_ref() else {
+        return VaultNativeStatus::ViewingStale;
+    };
+    if *pending.token != context.bytes
+        || pending.target_generation != expected
+        || pending.target_generation != target_generation
+        || pending
+            .authorization
+            .as_ref()
+            .is_none_or(|current| !Arc::ptr_eq(current, &authorization))
+    {
+        return VaultNativeStatus::ViewingStale;
+    }
+    if owner
+        .base_ready
+        .as_ref()
+        .is_none_or(|current| !Arc::ptr_eq(current, &retained_base))
+    {
+        return VaultNativeStatus::ViewingStale;
+    }
+    if pending.staged.is_some() {
+        return VaultNativeStatus::Pending;
+    }
+    let pending = owner.pending_hidden.as_mut().expect("validated above");
+    pending.staged = Some(identity);
+    VaultNativeStatus::Ok
+}
+
+pub(super) fn commit_inner(context: &VaultNativeToken) -> VaultNativeStatus {
+    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let mut owner = match healthy_lock() {
+        Ok(value) => value,
+        Err(status) => return status,
+    };
+    let Some(pending) = owner.pending_hidden.as_ref() else {
+        return VaultNativeStatus::ViewingStale;
+    };
+    if *pending.token != context.bytes {
+        return VaultNativeStatus::InvalidHandle;
+    }
+    if pending.target_generation != owner.generation.wrapping_add(1) {
+        owner.pending_hidden = None;
+        return VaultNativeStatus::ViewingStale;
+    }
+    if pending.authorization.is_none() || pending.staged.is_none() {
+        return VaultNativeStatus::Pending;
+    }
+    // Each prepare claim spans its protected material and derived seed.
+    // Ready cannot be published until every prepare caller has retired.
+    if pending
+        .authorization
+        .as_ref()
+        .is_some_and(|authorization| Arc::strong_count(authorization) != 1)
+    {
+        return VaultNativeStatus::Pending;
+    }
+    if owner.export_worker_claims != 0 {
+        return VaultNativeStatus::Pending;
+    }
+    if owner.base_ready.is_none() {
+        owner.pending_hidden = None;
+        return VaultNativeStatus::ViewingUnavailable;
+    }
+    let session = match session.lock() {
+        Ok(value) => value,
+        Err(_) => return VaultNativeStatus::Internal,
+    };
+    if !session.is_idle() || owner.round.accepted.is_some() || owner.round.closing.is_some() {
+        return VaultNativeStatus::Pending;
+    }
+    let Some(pending) = owner.pending_hidden.take() else {
+        return VaultNativeStatus::ViewingStale;
+    };
+    let (Some(identity), Some(authorization)) = (pending.staged, pending.authorization) else {
+        return VaultNativeStatus::Pending;
+    };
+    owner.generation = pending.target_generation;
+    owner.active_hidden = Some(ActiveHiddenContext {
+        token: pending.token,
+        identity,
+        authorization,
+        activity: None,
+    });
+    VaultNativeStatus::Ok
+}
+
+pub(super) fn cancel_inner(context: &VaultNativeToken) -> VaultNativeStatus {
+    let mut owner = match healthy_lock() {
+        Ok(value) => value,
+        Err(status) => return status,
+    };
+    if let Some(closing) = owner.closing_hidden.as_ref() {
+        if *closing.token != context.bytes {
+            return VaultNativeStatus::InvalidHandle;
+        }
+        // A close or Lock already took this context and owes its cleanup.
+        if closing.kind != ClosingKind::ContextCancel {
+            return VaultNativeStatus::ViewingStale;
+        }
+        if closing.has_claims() {
+            return VaultNativeStatus::Pending;
+        }
+        owner.closing_hidden = None;
+        return VaultNativeStatus::Ok;
+    }
+    match owner.pending_hidden.as_ref() {
+        Some(value) if *value.token == context.bytes => {
+            let Some(pending) = owner.pending_hidden.take() else {
+                return VaultNativeStatus::ViewingStale;
+            };
+            if pending
+                .authorization
+                .as_ref()
+                .is_some_and(|value| Arc::strong_count(value) != 1)
+            {
+                owner.closing_hidden = Some(ClosingHiddenContext {
+                    token: pending.token,
+                    authorization: pending.authorization,
+                    identity: pending.staged,
+                    kind: ClosingKind::ContextCancel,
+                    round_closing: None,
+                });
+                VaultNativeStatus::Pending
+            } else {
+                VaultNativeStatus::Ok
+            }
+        }
+        Some(_) => VaultNativeStatus::InvalidHandle,
+        None => VaultNativeStatus::ViewingStale,
+    }
+}
+
 /// Consumes custody material before staging only its derived viewing identity.
 /// # Safety
 /// The protected payload must remain valid, readable, and unchanged for exactly
@@ -153,87 +385,12 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
         if payload.is_null() || len != PAYLOAD_BYTES {
             return VaultNativeStatus::InvalidInput;
         }
-        let _retirement = RetirementOnDrop;
-        let (authorization, retained_base, target_generation) = {
-            let owner = match healthy_lock() {
-                Ok(value) => value,
-                Err(_) => return VaultNativeStatus::Internal,
-            };
-            let Some(pending) = owner.pending_hidden.as_ref() else {
-                return VaultNativeStatus::ViewingStale;
-            };
-            if *pending.token != context.bytes {
-                return VaultNativeStatus::InvalidHandle;
-            }
-            if pending.staged.is_some() {
-                return VaultNativeStatus::Pending;
-            }
-            let Some(authorization) = pending.authorization.as_ref() else {
-                return VaultNativeStatus::Pending;
-            };
-            let Some(base) = owner.base_ready.as_ref() else {
-                return VaultNativeStatus::ViewingUnavailable;
-            };
-            (
-                Arc::clone(authorization),
-                Arc::clone(base),
-                pending.target_generation,
-            )
-        };
-        let identity = {
-            // SAFETY: The exact length was checked above, and the caller
-            // contract keeps this payload valid and unchanged without concurrent
-            // mutation during this borrow.
-            let material = match vault_api::selected_material(unsafe {
-                std::slice::from_raw_parts(payload, len)
-            }) {
-                Ok(value) => value,
-                Err(status) => return status,
-            };
-            let fresh_base = match material.process_viewing_identity() {
-                Ok(value) => value,
-                Err(_) => return VaultNativeStatus::Internal,
-            };
-            if !fresh_base.matches(&retained_base) {
-                return VaultNativeStatus::BindingMismatch;
-            }
-            match material.into_process_viewing_identity_with_passphrase(&authorization.passphrase)
-            {
-                Ok(value) => Arc::new(value),
-                Err(_) => return VaultNativeStatus::Internal,
-            }
-        };
-        let mut owner = match healthy_lock() {
-            Ok(value) => value,
-            Err(_) => return VaultNativeStatus::Internal,
-        };
-        let expected = owner.generation.wrapping_add(1);
-        let Some(pending) = owner.pending_hidden.as_ref() else {
-            return VaultNativeStatus::ViewingStale;
-        };
-        if *pending.token != context.bytes
-            || pending.target_generation != expected
-            || pending.target_generation != target_generation
-            || pending
-                .authorization
-                .as_ref()
-                .is_none_or(|current| !Arc::ptr_eq(current, &authorization))
-        {
-            return VaultNativeStatus::ViewingStale;
-        }
-        if owner
-            .base_ready
-            .as_ref()
-            .is_none_or(|current| !Arc::ptr_eq(current, &retained_base))
-        {
-            return VaultNativeStatus::ViewingStale;
-        }
-        if pending.staged.is_some() {
-            return VaultNativeStatus::Pending;
-        }
-        let pending = owner.pending_hidden.as_mut().expect("validated above");
-        pending.staged = Some(identity);
-        VaultNativeStatus::Ok
+        // SAFETY: The exact length was checked above, and the caller
+        // contract keeps this payload valid and unchanged without concurrent
+        // mutation during this borrow.
+        prepare_inner(&context, unsafe {
+            std::slice::from_raw_parts(payload, len)
+        })
     }))
     .unwrap_or(VaultNativeStatus::Internal)
 }
@@ -241,57 +398,7 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
-    catch_unwind(|| {
-        let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-        let mut owner = healthy_lock()?;
-        let Some(pending) = owner.pending_hidden.as_ref() else {
-            return Err(VaultNativeStatus::ViewingStale);
-        };
-        if *pending.token != context.bytes {
-            return Err(VaultNativeStatus::InvalidHandle);
-        }
-        if pending.target_generation != owner.generation.wrapping_add(1) {
-            owner.pending_hidden = None;
-            return Err(VaultNativeStatus::ViewingStale);
-        }
-        if pending.authorization.is_none() || pending.staged.is_none() {
-            return Err(VaultNativeStatus::Pending);
-        }
-        // Each prepare claim spans its protected material and derived seed.
-        // Ready cannot be published until every prepare caller has retired.
-        if pending
-            .authorization
-            .as_ref()
-            .is_some_and(|authorization| Arc::strong_count(authorization) != 1)
-        {
-            return Err(VaultNativeStatus::Pending);
-        }
-        if owner.export_worker_claims != 0 {
-            return Err(VaultNativeStatus::Pending);
-        }
-        if owner.base_ready.is_none() {
-            owner.pending_hidden = None;
-            return Err(VaultNativeStatus::ViewingUnavailable);
-        }
-        let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
-        if !session.is_idle() || owner.round.accepted.is_some() || owner.round.closing.is_some() {
-            return Err(VaultNativeStatus::Pending);
-        }
-        let pending = owner
-            .pending_hidden
-            .take()
-            .ok_or(VaultNativeStatus::ViewingStale)?;
-        owner.generation = pending.target_generation;
-        owner.active_hidden = Some(ActiveHiddenContext {
-            token: pending.token,
-            identity: pending.staged.ok_or(VaultNativeStatus::Pending)?,
-            authorization: pending.authorization.ok_or(VaultNativeStatus::Pending)?,
-            activity: None,
-        });
-        Ok(VaultNativeStatus::Ok)
-    })
-    .unwrap_or(Err(VaultNativeStatus::Internal))
-    .unwrap_or_else(|status| status)
+    catch_unwind(|| commit_inner(&context)).unwrap_or(VaultNativeStatus::Internal)
 }
 
 #[unsafe(no_mangle)]
@@ -300,51 +407,7 @@ pub extern "C" fn vault_passphrase_context_cancel(context: VaultNativeToken) -> 
     if cleanup_if_poisoned() {
         return VaultNativeStatus::Internal;
     }
-    catch_unwind(|| {
-        let mut owner = healthy_lock()?;
-        if let Some(closing) = owner.closing_hidden.as_ref() {
-            if *closing.token != context.bytes {
-                return Err(VaultNativeStatus::InvalidHandle);
-            }
-            // A close or Lock already took this context and owes its cleanup.
-            if closing.kind != ClosingKind::ContextCancel {
-                return Err(VaultNativeStatus::ViewingStale);
-            }
-            if closing.has_claims() {
-                return Err(VaultNativeStatus::Pending);
-            }
-            owner.closing_hidden = None;
-            return Ok(VaultNativeStatus::Ok);
-        }
-        match owner.pending_hidden.as_ref() {
-            Some(value) if *value.token == context.bytes => {
-                let pending = owner
-                    .pending_hidden
-                    .take()
-                    .ok_or(VaultNativeStatus::ViewingStale)?;
-                if pending
-                    .authorization
-                    .as_ref()
-                    .is_some_and(|value| Arc::strong_count(value) != 1)
-                {
-                    owner.closing_hidden = Some(ClosingHiddenContext {
-                        token: pending.token,
-                        authorization: pending.authorization,
-                        identity: pending.staged,
-                        kind: ClosingKind::ContextCancel,
-                        round_closing: None,
-                    });
-                    Err(VaultNativeStatus::Pending)
-                } else {
-                    Ok(VaultNativeStatus::Ok)
-                }
-            }
-            Some(_) => Err(VaultNativeStatus::InvalidHandle),
-            None => Err(VaultNativeStatus::ViewingStale),
-        }
-    })
-    .unwrap_or(Err(VaultNativeStatus::Internal))
-    .unwrap_or_else(|status| status)
+    catch_unwind(|| cancel_inner(&context)).unwrap_or(VaultNativeStatus::Internal)
 }
 
 pub fn vault_passphrase_context_close_begin() -> VaultPassphraseContextCloseResult {

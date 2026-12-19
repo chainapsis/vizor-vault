@@ -152,6 +152,17 @@ pub(crate) fn lock() -> StepReply {
     call(6, [&[]; 8])
 }
 
+/// Command 16: the durable document's capacity hint (one byte 0 or 1).
+pub(crate) fn capacity() -> StepReply {
+    call(16, [&[]; 8])
+}
+
+/// Command 17: transfer the exact open selection into one-use setup permission.
+/// `PENDING` means the switch's old claims are still draining.
+pub(crate) fn begin_addition() -> StepReply {
+    call(17, [&[]; 8])
+}
+
 #[cfg(test)]
 #[derive(Clone, Copy)]
 pub(crate) enum TestStep {
