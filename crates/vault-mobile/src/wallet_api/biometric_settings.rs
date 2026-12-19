@@ -392,6 +392,11 @@ impl SettingsFlow {
         if !self.active() {
             return;
         }
+        // A removal already published to native must finish before the flow
+        // may report the remembered cancellation or expiry.
+        if self.phase == Phase::RetireEnrollment {
+            return;
+        }
         if self.phase == Phase::Cancel && self.action == VAULT_SETTINGS_ACTION_CANCEL {
             return;
         }
@@ -625,7 +630,10 @@ impl BiometricSettings {
         let Some(flow) = self.flow.as_mut() else {
             return false;
         };
-        if flow.active() && flow.expired(now_ms) {
+        if flow.active()
+            && flow.expired(now_ms)
+            && flow.phase != Phase::RetireEnrollment
+        {
             flow.now_ms = now_ms;
             flow.revoke(VAULT_SETTINGS_REASON_EXPIRED);
         }
@@ -666,7 +674,10 @@ impl BiometricSettings {
         };
         if let Some(reason) = reason {
             flow.revoke(reason);
-        } else if flow.active() && flow.expired(now_ms) {
+        } else if flow.active()
+            && flow.expired(now_ms)
+            && flow.phase != Phase::RetireEnrollment
+        {
             flow.revoke(VAULT_SETTINGS_REASON_EXPIRED);
         }
     }
@@ -1182,18 +1193,19 @@ fn work_done_inner(
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
         }
-        if flow.cancel_reason.is_some() && flow.phase != Phase::RetireEnrollment {
+        let retirement = flow.phase == Phase::RetireEnrollment;
+        if flow.cancel_reason.is_some() && !retirement {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_CANCELLED, now_ms);
         }
-        if !live && flow.phase != Phase::RetireEnrollment {
+        if !live && !retirement {
             flow.revoke(VAULT_SETTINGS_REASON_LOCK);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
-        if flow.expired(now_ms) {
+        if flow.expired(now_ms) && !retirement {
             flow.revoke(VAULT_SETTINGS_REASON_EXPIRED);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
-        if !binding_current && flow.phase != Phase::RetireEnrollment {
+        if !binding_current && !retirement {
             flow.revoke(VAULT_SETTINGS_REASON_SELECTION_REPLACED);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
@@ -2129,6 +2141,9 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
             previous.zeroize();
         }
         flow.challenge_token = None;
+        if flow.phase == Phase::RetireEnrollment {
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+        }
         if flow.bind_action_revision.is_some() {
             flow.phase = Phase::Cancel;
             flow.action = VAULT_SETTINGS_ACTION_CANCEL;

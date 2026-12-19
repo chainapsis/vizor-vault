@@ -789,6 +789,83 @@ fn late_enable_bind_after_lock_is_retired_and_never_completes() {
 }
 
 #[test]
+fn expired_late_bind_retirement_finishes_and_never_stays_busy() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(None);
+    let ticket = new_ticket();
+    let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let bind_snap = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+    let bind_revision = bind_snap.revision;
+    let expired = crate::vault_lifecycle_event(
+        LIFECYCLE_WAKE,
+        DEADLINE,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_ne!(
+        expired.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        0,
+        "expiry ends the bind wait at the deadline"
+    );
+    let late = work_done(
+        ticket,
+        VAULT_SETTINGS_WORK_BIOMETRIC_BIND,
+        VAULT_SETTINGS_WORK_RESULT_OK,
+        bind_revision,
+        &[],
+        DEADLINE,
+    );
+    assert_eq!(late.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let retiring = snapshot(ticket);
+    assert_eq!(retiring.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT);
+    assert_eq!(retiring.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+    // The deadline has already passed while the accepted retirement is
+    // outstanding; it must still finish and report the prepared expiry.
+    let after_deadline = crate::vault_lifecycle_event(
+        LIFECYCLE_WAKE,
+        DEADLINE.saturating_add(1),
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_eq!(after_deadline.status, VaultNativeStatus::Ok);
+    let still_retiring = snapshot(ticket);
+    assert_eq!(
+        still_retiring.action,
+        VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT,
+        "expiry never turns an issued retirement back into cancel"
+    );
+    let retired = work_done(
+        ticket,
+        VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE,
+        VAULT_SETTINGS_WORK_RESULT_OK,
+        still_retiring.revision,
+        &[],
+        DEADLINE.saturating_add(2),
+    );
+    assert_eq!(retired.reply, VAULT_SETTINGS_OUTCOME_EXPIRED);
+    let terminal = snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_EXPIRED);
+    h.record = None;
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    let next = new_ticket();
+    let next_started = begin_settings(
+        next,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(
+        next_started.reply, VAULT_SETTINGS_OUTCOME_NONE,
+        "the finished retirement no longer leaves settings busy"
+    );
+    assert_eq!(cancel(next, VAULT_SETTINGS_REASON_USER, NOW).reply, VAULT_SETTINGS_OUTCOME_CANCELLED);
+    assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn stale_action_revision_results_change_nothing() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(None);
