@@ -546,7 +546,10 @@ impl SetupFlow {
             return None;
         }
         let save = self.save.as_ref()?;
-        let deadline = save.deadline_ms.saturating_sub(now_ms).max(1);
+        if now_ms >= save.deadline_ms {
+            return None;
+        }
+        let deadline = save.deadline_ms - now_ms;
         if save.retry_at_ms > now_ms {
             Some(deadline.min(save.retry_at_ms - now_ms))
         } else {
@@ -620,8 +623,8 @@ impl SetupFlows {
             let deadline_passed = now_ms >= save.deadline_ms;
             if deadline_passed && save.committed {
                 complete_now = true;
-            } else if deadline_passed && save.cancel_reason.is_none() {
-                save.cancel_reason = Some(RevokeReason::Expired);
+            } else if deadline_passed {
+                save.cancel_reason.get_or_insert(RevokeReason::Expired);
                 save.retry_at_ms = 0;
                 if save.step < VAULT_SETUP_WORK_SAVE_COMMIT {
                     terminal_now = true;
@@ -962,10 +965,9 @@ fn revoke(flow: &mut SetupFlow, words: &mut WordBorrows, reason: RevokeReason, n
         && let Some(save) = flow.save.as_mut()
     {
         save.cancel_reason.get_or_insert(reason);
-        save.retry_at_ms = 0;
         if save.step >= VAULT_SETUP_WORK_SAVE_COMMIT {
-            // Keep the in-flight action revision: its worker result can
-            // still settle durably and must be accepted.
+            // Keep the in-flight action revision and any pending retry: its
+            // worker result can still settle durably and must be accepted.
             return;
         }
     }
@@ -1855,7 +1857,6 @@ fn cancel_action(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> VaultLif
         {
             save.cancel_reason.get_or_insert(RevokeReason::User);
             if save.step >= VAULT_SETUP_WORK_SAVE_COMMIT {
-                save.retry_at_ms = 0;
                 keep = true;
             }
         }

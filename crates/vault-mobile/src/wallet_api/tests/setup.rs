@@ -1535,6 +1535,113 @@ fn lost_commit_or_ack_reply_still_accepts_a_late_durable_settlement() {
 }
 
 #[test]
+fn cancel_or_lock_while_save_is_pending_keeps_the_retry_and_completes_or_ends_at_deadline() {
+    for scenario in ["cancel_commit", "lock_ack", "lock_commit_deadline"] {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        let commit_revision = drive_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+        let pending = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_COMMIT,
+            VAULT_SETUP_WORK_RESULT_PENDING,
+            commit_revision,
+            &[],
+            NOW,
+        );
+        assert_eq!(pending.reply, VAULT_SETUP_OUTCOME_NONE);
+        assert_eq!(pending.wake_ms, 10);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_SAVING);
+        assert_eq!(snap.action, 0);
+        if scenario == "cancel_commit" {
+            let cancel = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+            assert_eq!(cancel.reply, VAULT_SETUP_OUTCOME_NONE);
+        } else {
+            let _lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
+        }
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_SAVING);
+        assert_eq!(snapshot(ticket).action, 0);
+        if scenario == "lock_commit_deadline" {
+            let deadline = NOW + 300_000;
+            let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
+            assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+            assert_ne!(wake.wake_ms, 1, "no 1 ms wake after the deadline");
+            let snap = snapshot(ticket);
+            assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+            assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+            assert_eq!(snap.cleanup, 2);
+            assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+            let ack = crate::vault_setup_ack(ticket, snap.revision);
+            assert_eq!(ack.wake_ms, 0);
+            assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+            continue;
+        }
+        // The pending retry is kept through cancel or Lock: the timer reissues
+        // the step instead of leaving the save stuck with no action.
+        let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 10, FOREGROUND, 0);
+        assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+        let committed = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_COMMIT,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[1],
+            NOW + 10,
+        );
+        assert_eq!(committed.reply, VAULT_SETUP_OUTCOME_NONE);
+        if scenario == "lock_ack" {
+            let (kind, python_ack_revision, _) = work(ticket);
+            assert_eq!(kind, VAULT_SETUP_WORK_SAVE_ACK);
+            let ack_pending = work_done_with_revision(
+                ticket,
+                VAULT_SETUP_WORK_SAVE_ACK,
+                VAULT_SETUP_WORK_RESULT_PENDING,
+                python_ack_revision,
+                &[],
+                NOW + 11,
+            );
+            assert_eq!(ack_pending.wake_ms, 10);
+            let deadline = NOW + 300_000;
+            let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
+            assert_ne!(wake.wake_ms, 1, "no 1 ms wake after the deadline");
+            let snap = snapshot(ticket);
+            assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED);
+            assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_COMPLETED);
+        } else {
+            let (kind, ack_revision, _) = work(ticket);
+            assert_eq!(kind, VAULT_SETUP_WORK_SAVE_ACK);
+            let completed = work_done_with_revision(
+                ticket,
+                VAULT_SETUP_WORK_SAVE_ACK,
+                VAULT_SETUP_WORK_RESULT_OK,
+                ack_revision,
+                &[],
+                NOW + 11,
+            );
+            assert_eq!(completed.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+            assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_COMPLETED);
+            if scenario == "cancel_commit" {
+                // A finished setup retires cleanly and the next setup is not
+                // blocked until restart by a stuck save.
+                let done = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 12);
+                assert_eq!(done.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+                assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+                let next = begin_create();
+                assert_eq!(snapshot(next).phase, VAULT_SETUP_PHASE_CHOICE);
+                let _ = crate::vault_work_end(next);
+            }
+        }
+    }
+}
+
+#[test]
 fn secret_holders_are_empty_before_save() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
