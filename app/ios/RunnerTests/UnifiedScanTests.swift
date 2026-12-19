@@ -1420,10 +1420,15 @@ final class CameraHostDeviceTests: XCTestCase {
     let handle = try XCTUnwrap(started["handle"] as? String)
     let h = try reserveHost(f, handle: handle)
     startHost(f, h)
-    inject(h, try singlePartRequest())
-    let accepted = waitForCameraResult(f, h)
-    XCTAssertEqual(accepted["ok"] as? Bool, true, "\(accepted)")
-    XCTAssertEqual(accepted["status"] as? String, "sharedSpendAccepted", "\(accepted)")
+    let frames = try ordinaryFrames()
+    for (index, frame) in frames.enumerated() {
+      inject(h, frame)
+      let reply = waitForCameraResult(f, h, index: index)
+      XCTAssertEqual(reply["ok"] as? Bool, true, "\(reply)")
+      XCTAssertEqual(reply["status"] as? String,
+                     index == frames.count - 1 ? "sharedSpendAccepted" : "incomplete",
+                     "frame \(index + 1): \(reply)")
+    }
     waitForOutbound(f, "direct signing scanReady") { call in
       call.method == "sharedSpendEvent" &&
         (call.arguments as? [String: Any])?["id"] as? String == id &&
