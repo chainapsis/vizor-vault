@@ -255,8 +255,9 @@ pub(in crate::viewing_api) fn user_lock(now: u64, facts: u32, painted: bool) -> 
     let begun = (|| -> Result<Result<u64, u32>, VaultNativeStatus> {
         // Publish the fence under Viewing only. The worker's lock step takes
         // Gate when it drains, so a USER_LOCK during a durable commit returns
-        // without waiting on the main thread; the fence still makes every
-        // secret unusable immediately and the worker locks behind the commit.
+        // without waiting on the main thread. No new secret use can start
+        // after the fence; a read already past its last check can still return
+        // its record, as with automatic Lock. The worker locks behind the commit.
         let mut owner = healthy_lock()?;
         if user_lock_refused(facts, owner.private_work.kinds()) || owner.camera_permission.busy() {
             let fault =
