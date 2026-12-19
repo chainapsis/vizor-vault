@@ -547,7 +547,7 @@ extension SharedSpendTests {
       XCTAssertNotNil(drain)
       drain?(); drain = nil
       XCTAssertNotNil(answer, "The purpose callback must settle the credential operation")
-      XCTAssertNil(bridge.testCredentialPrompt)
+      XCTAssertNil(bridge.testRustCredentialRelay.pendingParentID)
       let retryable = exit != "capture"
       XCTAssertEqual(f.ends, retryable ? 0 : 1); XCTAssertEqual(f.rollbacks, retryable ? 1 : 0)
       peer.call("finishSharedSpend", arguments: request) { answer = $0 }

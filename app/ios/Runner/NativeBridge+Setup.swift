@@ -151,9 +151,6 @@ extension NativeBridge {
           parent: setupTicket, method: method,
           facts: self.flowContext.admissionFacts(foreground: self.lifecycleGate.ticketIfActive() != nil),
           completion: completion)
-      },
-      presentPIN: { _, _, _, _ in
-        throw IOSVaultFailure.unavailable
       })
     #if DEBUG
     concreteCommitter.testPrepareBiometricEnrollment = testPrepareSetupBiometricEnrollment
@@ -713,11 +710,7 @@ extension NativeBridge {
         }
       }
       do {
-        try flow.proceed(request, admitted: {
-          if self.flowContext.credentialOperations.operationID != nil {
-            self.flowContext.credentialOperations.didAdmitSecurityOwner()
-          }
-        }) { result($0) }
+        try flow.proceed(request, admitted: {}) { result($0) }
       }
       catch { result(Self.flutterError(code: "invalid_argument", message: "Setup step was not admitted.")) }
     }
@@ -728,7 +721,8 @@ extension NativeBridge {
       result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet lock request.")); return
     }
     guard !refuses(VAULT_ADMIT_START, result, "Wallet lock is unavailable now.") else { return }
-    guard let ticket = lifecycleGate.ticketIfActive(), !flowContext.credentialOperations.hasPrivateWork else {
+    guard let ticket = lifecycleGate.ticketIfActive(),
+          !flowContext.rustCredentialRelay.hasActiveFlow else {
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
     let root: IOSVaultStorageGate.Owner

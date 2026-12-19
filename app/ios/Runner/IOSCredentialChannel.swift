@@ -237,3 +237,34 @@ final class IOSCredentialChannel {
     didDetach()
   }
 }
+
+/// Wire helpers shared by the Rust credential, settings, setup, and word channels.
+enum IOSCredentialOperationOwner {
+  static func validID(_ value: String) -> Bool {
+    value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+  }
+  static func failure(_ id: String, _ code: String) -> [String: Any] {
+    ["version": 1, "operation": id, "next": "failed", "code": code]
+  }
+  static func donePayload(_ id: String, outcome: String, selectionSession: String?,
+                          value: [String: Any]?, retired: Bool) -> [String: Any] {
+    ["version": 1, "operation": id, "next": "done", "result": [
+      "outcome": outcome,
+      "selectionSession": (outcome == "completed" ? selectionSession : nil) as Any? ?? NSNull(),
+      "biometricEnrollmentRetired": retired && outcome == "completed",
+      "value": value as Any? ?? NSNull()]]
+  }
+  static func failureCode(_ code: String) -> String {
+    switch code {
+    case "invalid_argument", "vault_invalid_input": return "invalidRequest"
+    case "vault_busy": return "busy"
+    case "vault_inactive": return "inactive"
+    case "vault_denied": return "denied"
+    case "vault_expired": return "expired"
+    case "vault_custody_missing": return "custodyMissing"
+    case "vault_custody_corrupt": return "custodyCorrupt"
+    case "vault_storage": return "cleanupUncertain"
+    default: return "unavailable"
+    }
+  }
+}
