@@ -344,6 +344,27 @@ fn complete_delete_cleanup(ticket: u64, now_ms: u64) {
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
 }
 
+fn delete_flow_at_remove_enrollment() -> u64 {
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_DELETE,
+        VAULT_CREDENTIAL_PURPOSE_DELETE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    complete_delete_proof(ticket, &root, NOW);
+    let committed = crate::vault_credential_step(ticket, NOW);
+    assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(
+        snapshot(ticket).action,
+        VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT
+    );
+    ticket
+}
+
 fn complete_policy(ticket: u64, policy_bytes: &[u8], now_ms: u64) -> VaultCredentialSnapshot {
     let (work, identity) = work_bytes(ticket);
     assert_eq!(work, VAULT_CREDENTIAL_WORK_POLICY_READ);
@@ -946,6 +967,116 @@ fn reach_phrase_commit(ticket: u64, root: &[u8]) {
         VAULT_CREDENTIAL_OUTCOME_NONE
     );
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+}
+
+#[test]
+fn lock_before_enrollment_removal_still_hands_out_remove_work_and_reports_completed_changed() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = delete_flow_at_remove_enrollment();
+    let locked = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_LOCK_NOW,
+        NOW,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_eq!(locked.status, VaultNativeStatus::Ok);
+    let retired = crate::wallet_api::transition_gate()
+        .unwrap()
+        .invalidate_for_lock();
+    drop(retired);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT);
+    let (work, identity) = work_bytes(ticket);
+    assert_eq!(work, VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE);
+    assert_eq!(identity.len(), 17);
+    let worked = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &identity,
+        NOW,
+    );
+    assert_eq!(worked.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    let acked = crate::vault_credential_step(ticket, NOW);
+    assert_eq!(acked.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED);
+    assert_eq!(snap.action, 0);
+    end_ticket(ticket);
+}
+
+#[test]
+fn lock_before_ack_after_changed_settlement_reports_completed_changed() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = delete_flow_at_remove_enrollment();
+    complete_delete_cleanup(ticket, NOW);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    let locked = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_LOCK_NOW,
+        NOW,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_eq!(locked.status, VaultNativeStatus::Ok);
+    let retired = crate::wallet_api::transition_gate()
+        .unwrap()
+        .invalidate_for_lock();
+    drop(retired);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    let acked = crate::vault_credential_step(ticket, NOW);
+    assert_eq!(acked.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED);
+    assert_eq!(snap.action, 0);
+    end_ticket(ticket);
+}
+
+#[test]
+fn ack_storage_and_timeout_after_changed_settlement_report_completed_changed() {
+    // Default/storage ACK failure still reports a durable change as done.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = delete_flow_at_remove_enrollment();
+        complete_delete_cleanup(ticket, NOW);
+        crate::wallet_api::steps::set_next_reply(
+            crate::wallet_api::steps::TestStep::Acknowledge,
+            crate::wallet_api::steps::STEP_STORAGE,
+            0,
+            &[],
+        );
+        let acked = crate::vault_credential_step(ticket, NOW);
+        assert_eq!(acked.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED);
+        assert_eq!(snap.action, 0);
+        end_ticket(ticket);
+    }
+    // An ACK timeout also keeps the changed result.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = delete_flow_at_remove_enrollment();
+        complete_delete_cleanup(ticket, NOW);
+        let cleared = ack(ticket);
+        assert_eq!(cleared.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+        let timed_out = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, 0, 0);
+        assert_ne!(
+            timed_out.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+            0
+        );
+        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+        crate::wallet_api::steps::set_next_reply(
+            crate::wallet_api::steps::TestStep::Acknowledge,
+            crate::wallet_api::steps::STEP_PENDING,
+            0,
+            &[],
+        );
+        let finished = crate::vault_credential_step(ticket, DEADLINE);
+        assert_eq!(finished.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED);
+        assert_eq!(snap.action, 0);
+        end_ticket(ticket);
+    }
 }
 
 #[test]

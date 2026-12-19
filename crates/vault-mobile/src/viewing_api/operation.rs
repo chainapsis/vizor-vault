@@ -1307,6 +1307,15 @@ fn outcome_for_cancel(cancel: CancelOutcome, reason: u32, commit_sent: bool) -> 
     }
 }
 
+fn completed_outcome(settlement_changed: bool, biometric_retired: bool) -> u32 {
+    match (settlement_changed, biometric_retired) {
+        (true, true) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED,
+        (true, false) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
+        (false, true) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED,
+        (false, false) => VAULT_CREDENTIAL_OUTCOME_COMPLETED,
+    }
+}
+
 fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
     if crate::ensure_custody_healthy().is_err() {
         let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
@@ -2068,7 +2077,7 @@ pub extern "C" fn vault_credential_work(ticket: u64) -> VaultCredentialWork {
         let Some(flow) = owner.operation.current(ticket) else {
             return empty();
         };
-        if !flow.active() || !live {
+        if !flow.active() || (!live && flow.phase != Phase::RemoveEnrollment) {
             return empty();
         }
         let (work, bytes) = match flow.phase {
@@ -2396,7 +2405,11 @@ fn finish_ack_timeout(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         let outcome = flow.outcome;
         return result_for(flow, outcome, now_ms);
     }
-    let outcome = VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN;
+    let outcome = if flow.settlement_changed {
+        completed_outcome(flow.settlement_changed, flow.biometric_retired)
+    } else {
+        VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+    };
     flow.cancel_reason = Some(VAULT_CREDENTIAL_REASON_EXPIRED);
     flow.complete(outcome);
     result_for(flow, outcome, now_ms)
@@ -2583,12 +2596,7 @@ fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult
     }
     match reply.code {
         steps::STEP_OK => {
-            let outcome = match (flow.settlement_changed, flow.biometric_retired) {
-                (true, true) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED,
-                (true, false) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
-                (false, true) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED,
-                (false, false) => VAULT_CREDENTIAL_OUTCOME_COMPLETED,
-            };
+            let outcome = completed_outcome(flow.settlement_changed, flow.biometric_retired);
             if !flow.verification_only
                 && reply.token.len() == 32
                 && !reply.token_is_empty()
@@ -2629,12 +2637,18 @@ fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult
             result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
         }
         steps::STEP_STALE => {
-            let outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
+            let outcome = if flow.settlement_changed {
+                completed_outcome(flow.settlement_changed, flow.biometric_retired)
+            } else {
+                VAULT_CREDENTIAL_OUTCOME_STORAGE
+            };
             flow.complete(outcome);
             result_for(flow, outcome, now_ms)
         }
         _ => {
-            let outcome = if reply.extra.first().copied() == Some(2) {
+            let outcome = if flow.settlement_changed {
+                completed_outcome(flow.settlement_changed, flow.biometric_retired)
+            } else if reply.extra.first().copied() == Some(2) {
                 VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
             } else {
                 VAULT_CREDENTIAL_OUTCOME_STORAGE
