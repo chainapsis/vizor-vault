@@ -27,7 +27,7 @@ use super::{
     private_work::{VAULT_WORK_CREDENTIAL, VAULT_WORK_SETUP, VAULT_WORK_SIGNING_ROUND},
     *,
 };
-use crate::wallet_api::steps;
+use crate::wallet_api::{CancelOutcome, steps};
 use crate::{VaultMobileBuffer, VaultNativeStatus, into_buffer};
 use std::sync::Arc;
 use vault_store::multi_wallet::RootRecord;
@@ -1017,14 +1017,7 @@ impl CredentialOperations {
                     flow.ack_timeout_dispatched = true;
                     flow.cancel_reason
                         .get_or_insert(VAULT_CREDENTIAL_REASON_EXPIRED);
-                    flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP, now_ms);
-                } else {
-                    flow.retry_delay_ms = if flow.retry_delay_ms == 0 {
-                        10
-                    } else {
-                        (flow.retry_delay_ms * 2).min(1_000)
-                    };
-                    flow.retry_at_ms = now_ms.saturating_add(flow.retry_delay_ms);
+                    flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
                 }
             } else {
                 flow.revoke(VAULT_CREDENTIAL_REASON_EXPIRED);
@@ -1049,7 +1042,7 @@ impl CredentialOperations {
                     flow.ack_timeout_dispatched = true;
                     flow.cancel_reason
                         .get_or_insert(VAULT_CREDENTIAL_REASON_EXPIRED);
-                    flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP, now_ms);
+                    flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
                 }
             } else {
                 flow.revoke(VAULT_CREDENTIAL_REASON_EXPIRED);
@@ -1432,46 +1425,10 @@ fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
     difference == 0
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CancelOutcome {
-    NoToken,
-    Unchanged,
-    Changed,
-    Uncertain,
-    Unknown,
-}
-
-fn cancel_outcome(reply: &steps::StepReply) -> CancelOutcome {
-    match reply.extra.first().copied().unwrap_or(3) {
-        0 => CancelOutcome::Unchanged,
-        1 => CancelOutcome::Changed,
-        2 => CancelOutcome::Uncertain,
-        _ => CancelOutcome::Unknown,
-    }
-}
-
 fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
-    let Some(token) = token else {
-        return CancelOutcome::NoToken;
-    };
     #[cfg(test)]
     test_hooks::pause_before_cancel_wallet();
-    let started = std::time::Instant::now();
-    let mut delay_ms = 10u64;
-    loop {
-        let reply = steps::cancel(token.as_slice());
-        if reply.code == steps::STEP_OK {
-            return cancel_outcome(&reply);
-        }
-        if reply.code != steps::STEP_PENDING {
-            return CancelOutcome::Uncertain;
-        }
-        if started.elapsed() >= crate::SESSION_TIMEOUT {
-            return CancelOutcome::Uncertain;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-        delay_ms = (delay_ms * 2).min(100);
-    }
+    crate::wallet_api::cancel_wallet_with_retry(token)
 }
 
 fn reply_grant_token(token: &[u8]) -> Option<Arc<Zeroizing<Vec<u8>>>> {
@@ -1614,6 +1571,12 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
             flow.cancel_reason.get_or_insert(reason);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
+        if flow.release_in_flight {
+            // The running release decides the outcome; a second cancel must
+            // not complete the flow early and drop that result.
+            flow.cancel_reason.get_or_insert(reason);
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        }
         let commit_sent = flow.commit_sent;
         let token = flow.wallet_token.take();
         if token.is_none() {
@@ -1630,7 +1593,9 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
     };
     let canceled = cancel_wallet(token);
     let Ok(mut owner) = healthy_lock() else {
-        return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+        let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+        result.status = VaultNativeStatus::Internal;
+        return result;
     };
     let Some(flow) = owner.operation.current_mut(ticket) else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_ABSENT);
@@ -3264,7 +3229,9 @@ fn apply_ended_outcome(flow: &mut CredentialFlow, outcome: u32) {
         return;
     }
     flow.end_pending_decision = false;
-    if outcome != flow.outcome {
+    // NONE means "ask the credential again" for an unlock retry, never an
+    // ended flow's outcome; keep the stored terminal outcome.
+    if outcome != VAULT_CREDENTIAL_OUTCOME_NONE && outcome != flow.outcome {
         flow.complete(outcome);
     }
 }

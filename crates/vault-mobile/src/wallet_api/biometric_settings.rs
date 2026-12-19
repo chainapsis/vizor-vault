@@ -15,7 +15,7 @@
 //! runs the real wallet commands 2, 3, 33, 4 and releases its continuation with
 //! command 10 off the Viewing lock.
 
-use super::steps;
+use super::{CancelOutcome, steps};
 use crate::viewing_api::healthy_lock;
 use crate::viewing_api::lifecycle::VaultLifecycleResult;
 use crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
@@ -661,61 +661,13 @@ fn fallback_allowed(outcome: u32) -> bool {
     )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CancelOutcome {
-    NoToken,
-    Unchanged,
-    Changed,
-    Uncertain,
-    Unknown,
-}
-
 fn clean_before_commit(cancel: CancelOutcome, commit_sent: bool) -> bool {
     matches!(cancel, CancelOutcome::NoToken | CancelOutcome::Unchanged)
         || (cancel == CancelOutcome::Unknown && !commit_sent)
 }
 
-fn cancel_outcome(reply: &steps::StepReply) -> CancelOutcome {
-    match reply
-        .extra
-        .first()
-        .copied()
-        .filter(|_| reply.extra.len() == 1)
-    {
-        Some(0) => CancelOutcome::Unchanged,
-        Some(1) => CancelOutcome::Changed,
-        Some(2) => CancelOutcome::Uncertain,
-        Some(3) => CancelOutcome::Unknown,
-        _ => CancelOutcome::Uncertain,
-    }
-}
-
 fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
-    let Some(token) = token else {
-        return CancelOutcome::NoToken;
-    };
-    let started = std::time::Instant::now();
-    let mut budget = super::CleanupBudget::new(0, crate::SESSION_TIMEOUT.as_millis() as u64);
-    let mut delay_ms = super::CLEANUP_RETRY_FIRST_MS;
-    loop {
-        let reply = steps::cancel(token.as_slice());
-        if reply.code == steps::STEP_OK {
-            return cancel_outcome(&reply);
-        }
-        if reply.code != steps::STEP_PENDING {
-            return CancelOutcome::Uncertain;
-        }
-        let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        if budget.pending(now_ms) {
-            return CancelOutcome::Uncertain;
-        }
-        let sleep_ms = budget.sleep_ms(now_ms, delay_ms);
-        if sleep_ms == 0 {
-            continue;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
-        delay_ms = super::cleanup_next_retry_ms(delay_ms);
-    }
+    super::cancel_wallet_with_retry(token)
 }
 
 fn release_continuation(token: &[u8]) -> bool {

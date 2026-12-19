@@ -492,6 +492,64 @@ impl CleanupBudget {
     }
 }
 
+/// Result of one off-main command-10 release attempt with retries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CancelOutcome {
+    NoToken,
+    Unchanged,
+    Changed,
+    Uncertain,
+    Unknown,
+}
+
+fn cancel_reply_outcome(reply: &steps::StepReply) -> CancelOutcome {
+    match reply
+        .extra
+        .first()
+        .copied()
+        .filter(|_| reply.extra.len() == 1)
+    {
+        Some(0) => CancelOutcome::Unchanged,
+        Some(1) => CancelOutcome::Changed,
+        Some(2) => CancelOutcome::Uncertain,
+        Some(3) => CancelOutcome::Unknown,
+        _ => CancelOutcome::Uncertain,
+    }
+}
+
+/// The one shared command-10 release retry loop for credential, settings and
+/// presentation owners. PENDING retries use the 10 ms..1 s back-off inside a
+/// 120-second budget with one 10-second grace budget after a sleep gap.
+pub(crate) fn cancel_wallet_with_retry(
+    token: Option<std::sync::Arc<Zeroizing<Vec<u8>>>>,
+) -> CancelOutcome {
+    let Some(token) = token else {
+        return CancelOutcome::NoToken;
+    };
+    let started = std::time::Instant::now();
+    let mut budget = CleanupBudget::new(0, crate::SESSION_TIMEOUT.as_millis() as u64);
+    let mut delay_ms = CLEANUP_RETRY_FIRST_MS;
+    loop {
+        let reply = steps::cancel(token.as_slice());
+        if reply.code == steps::STEP_OK {
+            return cancel_reply_outcome(&reply);
+        }
+        if reply.code != steps::STEP_PENDING {
+            return CancelOutcome::Uncertain;
+        }
+        let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if budget.pending(now_ms) {
+            return CancelOutcome::Uncertain;
+        }
+        let sleep_ms = budget.sleep_ms(now_ms, delay_ms);
+        if sleep_ms == 0 {
+            continue;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+        delay_ms = cleanup_next_retry_ms(delay_ms);
+    }
+}
+
 #[cfg(test)]
 mod cleanup_budget_tests {
     use super::*;

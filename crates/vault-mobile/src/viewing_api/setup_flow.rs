@@ -1411,7 +1411,8 @@ fn maybe_issue_erase(owner: &mut ViewingOwner, cause: u32, after: AfterErase) ->
 /// released by the wallet layer after that lock is dropped.
 /// Rust decides renew or Lock for a claimed addition after terminal cleanup
 /// work has finished, then records the explicit result in the snapshot. Wallet
-/// work runs with no Viewing lock held.
+/// work runs on the shared cleanup worker with no Viewing lock held so a
+/// lifecycle event never waits on the wallet gate.
 pub(super) fn finalize_deferred(now_ms: u64) {
     loop {
         let pending = {
@@ -1426,28 +1427,61 @@ pub(super) fn finalize_deferred(now_ms: u64) {
                 && (flow.action == VAULT_SETUP_ACTION_RETIRE || flow.action == 0)
                 && let Some(next) = flow.addition_pending.take()
             {
-                Some(next)
+                Some((flow.ticket, next))
             } else {
                 None
             }
         };
-        let Some((attempt, allow_renew, lock_reason)) = pending else {
+        let Some((ticket, (attempt, allow_renew, lock_reason))) = pending else {
             return;
         };
-        let decision = crate::wallet_api::setup_finish_addition(attempt, allow_renew, lock_reason);
-        let flag = match decision {
-            crate::wallet_api::WalletSetupAddition::Renewed => VAULT_SETUP_FLAG_ADDITION_RENEWED,
-            crate::wallet_api::WalletSetupAddition::Locked => VAULT_SETUP_FLAG_ADDITION_LOCKED,
-        };
-        let Ok(mut owner) = healthy_lock() else {
-            return;
-        };
-        if let Some(flow) = owner.setup.flow.as_mut() {
-            flow.addition_result = flag;
-            flow.now_ms = now_ms;
-            if flow.action == VAULT_SETUP_ACTION_RETIRE {
-                flow.bump();
-            }
+        let started = crate::wallet_api::spawn_cleanup_worker(
+            "vault-setup-addition",
+            move || {
+                let decision =
+                    crate::wallet_api::setup_finish_addition(attempt, allow_renew, lock_reason);
+                apply_addition_result(ticket, now_ms, decision);
+            },
+            move || {
+                apply_addition_result(
+                    ticket,
+                    now_ms,
+                    crate::wallet_api::WalletSetupAddition::Locked,
+                );
+            },
+        );
+        if started.is_err() {
+            apply_addition_result(
+                ticket,
+                now_ms,
+                crate::wallet_api::WalletSetupAddition::Locked,
+            );
+        }
+    }
+}
+
+fn apply_addition_result(
+    ticket: u64,
+    now_ms: u64,
+    decision: crate::wallet_api::WalletSetupAddition,
+) {
+    let flag = match decision {
+        crate::wallet_api::WalletSetupAddition::Renewed => VAULT_SETUP_FLAG_ADDITION_RENEWED,
+        crate::wallet_api::WalletSetupAddition::Locked => VAULT_SETUP_FLAG_ADDITION_LOCKED,
+    };
+    let Ok(mut owner) = healthy_lock() else {
+        return;
+    };
+    if let Some(flow) = owner
+        .setup
+        .flow
+        .as_mut()
+        .filter(|flow| flow.ticket == ticket)
+    {
+        flow.addition_result = flag;
+        flow.now_ms = now_ms;
+        if flow.action == VAULT_SETUP_ACTION_RETIRE {
+            flow.bump();
         }
     }
 }

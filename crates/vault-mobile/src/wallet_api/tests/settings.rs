@@ -1283,10 +1283,19 @@ fn ending_ticket_never_waits_for_wallet_gate() {
     let fast = receiver
         .recv_timeout(std::time::Duration::from_millis(300))
         .ok();
+    let during = snapshot(ticket);
+    assert_ne!(
+        during.flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING,
+        0,
+        "the ended ticket reports that its release is still running"
+    );
     drop(gate);
     worker.join().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
+    while (crate::wallet_api::gate_entry_present_for_test()
+        || snapshot(ticket).flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING != 0)
+        && std::time::Instant::now() < deadline
+    {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1296,6 +1305,10 @@ fn ending_ticket_never_waits_for_wallet_gate() {
         "vault_work_end waited on the wallet gate instead of returning at once"
     );
     assert!(!crate::wallet_api::gate_entry_present_for_test());
+    assert_eq!(
+        snapshot(ticket).flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING,
+        0
+    );
 }
 
 #[test]
@@ -2926,5 +2939,92 @@ fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_118s_away() {
     let acked = step(ticket, NOW + 2_000);
     assert_eq!(acked.reply, VAULT_SETTINGS_OUTCOME_NONE);
     let _ = h.drive_to_terminal(ticket, NOW + 2_001);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn retry_delay_wake_clears_the_hold_while_deadline_is_still_ahead() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let _ = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Commit,
+        PENDING,
+        0,
+        &[],
+    );
+    let pending = step(ticket, NOW + 2_000);
+    assert_eq!(pending.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    assert_eq!(pending.wake_ms, 10);
+    assert_eq!(snapshot(ticket).retry_delay_ms, 10);
+    let wake = wake_now(ticket, NOW + 2_010);
+    assert_eq!(wake.status, VaultNativeStatus::Ok);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_SETTINGS_ACTION_STEP);
+    assert_eq!(snap.retry_delay_ms, 0, "WAKE consumes the retry hold");
+    let _ = cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 2_011);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn wake_only_driver_past_deadline_ends_the_settings_flow() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let _ = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Commit,
+        PENDING,
+        0,
+        &[],
+    );
+    let mut now = DEADLINE - 5;
+    let mut pending_seen = false;
+    let mut ended = false;
+    for _ in 0..24 {
+        let snap = snapshot(ticket);
+        if snap.action == 0
+            && snap.outcome != VAULT_SETTINGS_OUTCOME_NONE
+            && snap.flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING == 0
+        {
+            ended = true;
+            break;
+        }
+        if snap.retry_delay_ms > 0 {
+            now = now.saturating_add(snap.retry_delay_ms);
+            let wake = wake_now(ticket, now);
+            assert_eq!(wake.status, VaultNativeStatus::Ok);
+        } else {
+            let next = h.perform_action(ticket, now);
+            if !pending_seen && next.action == VAULT_SETTINGS_ACTION_STEP {
+                pending_seen = true;
+            }
+        }
+    }
+    assert!(
+        ended,
+        "the settings flow must end inside the WAKE-only driver"
+    );
+    assert_eq!(
+        snapshot(ticket).flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING,
+        0
+    );
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
 }
