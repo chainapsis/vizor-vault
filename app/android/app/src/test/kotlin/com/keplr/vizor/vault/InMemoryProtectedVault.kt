@@ -85,6 +85,10 @@ internal class InMemoryProtectedVault(
         } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
     }
 
+    fun prepareAuthorizedCreation(
+        @Suppress("UNUSED_PARAMETER") authorization: ByteArray,
+    ): VaultProtectedCreation = prepareCreation(AndroidVaultProfile.TEE)
+
     fun prepareCreation(
         profile: AndroidVaultProfile,
         @Suppress("UNUSED_PARAMETER") passcode: ByteArray = ByteArray(0),

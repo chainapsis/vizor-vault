@@ -134,28 +134,6 @@ class AndroidMultiWalletStoreTest {
             fixture.close()
         }
 
-        @Test fun successfulReadAuthorizationWithoutIdentityCannotReadOrSign() {
-            val fixture = fixture()
-            fixture.installRootAndDocument()
-            fixture.wallet.credentialIdentity = ByteArray(0)
-            val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x42 })
-            val lifetime = activeLifetime()
-            val ticket = lifetime.reserve()
-            try {
-                expect(VaultFailureCode.STORAGE) {
-                    prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
-                }
-                assertTrue(fixture.hasCleanupFault)
-                assertTrue(fixture.wallet.lockCount > 0)
-                assertEquals(0, fixture.wallet.authorizedSelectedReads)
-                assertEquals(0, fixture.native.roundFinishes)
-            } finally {
-                lifetime.cancel(ticket)
-                prepared.close()
-                fixture.close()
-            }
-        }
-
         @Test
         fun definitiveAckRemainsSuccessWhenLifecycleCancellationArrivesAfterTheAckCall() {
             val fixture = fixture()
@@ -184,7 +162,7 @@ class AndroidMultiWalletStoreTest {
             fixture.installRootAndDocument()
             fixture.wallet.beginAdditionTransfer(current = { true }, pause = {})
             fixture.wallet.claimAdditionRecovery()
-            val creation = fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf())
+            val creation = fixture.store.prepareAuthorizedCreation(ByteArray(32) { 0x19 })
             val lifetime = activeLifetime()
             val ticket = lifetime.reserve()
     
@@ -218,7 +196,7 @@ class AndroidMultiWalletStoreTest {
                 cleanupMaterial = { _, _ -> throw java.io.IOException("injected staged cleanup failure") },
                 blockCustody = { fixture.blockGate() },
             )
-            val creation = fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf())
+            val creation = fixture.store.prepareAuthorizedCreation(ByteArray(32) { 0x18 })
             creation.attachSetupBiometric(pending)
     
             expect(VaultFailureCode.STORAGE) { creation.close() }
@@ -251,9 +229,10 @@ class AndroidMultiWalletStoreTest {
             val lifetime = activeLifetime(); val ticket = lifetime.reserve()
             val read = fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 })
             try {
-                read.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                    assertTrue(attempt.commit(lifetime, ticket).isEmpty())
-                }
+                val grant = ByteArray(32) { 0x61 }
+                fixture.wallet.directGrant = grant.copyOf()
+                assertTrue(read.acceptGrant(grant, lifetime, ticket).isEmpty())
+                grant.fill(0)
                 assertEquals(0, fixture.wallet.selectedReadCalls)
                 assertTrue(fixture.native.phrasePackets.isEmpty())
                 val packet = read.consumeWords(lifetime, ticket)
@@ -272,9 +251,9 @@ class AndroidMultiWalletStoreTest {
                 val lifetime = activeLifetime(); val ticket = lifetime.reserve()
                 val read = fixture.store.preparePhraseReveal(ByteArray(32) { 0x31 })
                 try {
-                    read.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                        assertTrue(attempt.commit(lifetime, ticket).isEmpty())
-                    }
+                    val grant = ByteArray(32) { 0x62 }
+                    assertTrue(read.acceptGrant(grant, lifetime, ticket).isEmpty())
+                    grant.fill(0)
                     val cancelled = fixture.wallet.cancelCount
                     if (beforeRead) {
                         lifetime.cancel(ticket)
@@ -372,9 +351,10 @@ class AndroidMultiWalletStoreTest {
             val lifetime = activeLifetime()
             val ticket = lifetime.reserve()
             try {
-                phrase.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                    assertTrue(attempt.commit(lifetime, ticket).isEmpty())
-                }
+                val grant = ByteArray(32) { 0x63 }
+                fixture.wallet.directGrant = grant.copyOf()
+                assertTrue(phrase.acceptGrant(grant, lifetime, ticket).isEmpty())
+                grant.fill(0)
                 phrase.consumeWords(lifetime, ticket).fill(0)
             } finally {
                 lifetime.cancel(ticket)
@@ -404,7 +384,7 @@ class AndroidMultiWalletStoreTest {
             val reads = fixture.keys.protectedLoads
             fixture.setDeviceSecure(false)
     
-            fixture.finishAction(kind = 1).fill(0)
+            fixture.finishAction(kind = 3).fill(0)
     
             assertEquals(reads + 1, fixture.keys.protectedLoads)
             fixture.close()
@@ -413,7 +393,7 @@ class AndroidMultiWalletStoreTest {
         @Test fun rootReadDoesNotRequireAnAuthenticatedCryptoObject() {
             val fixture = fixture()
             fixture.installRootAndDocument()
-            val prepared = fixture.store.prepareWalletAction(1, PIN.copyOf(), ByteArray(0))
+            val prepared = fixture.store.prepareWalletAction(3, PIN.copyOf(), ByteArray(0))
             val lifetime = activeLifetime()
             val ticket = lifetime.reserve()
     
@@ -466,9 +446,11 @@ class AndroidMultiWalletStoreTest {
                 fixture.native.signingStatus = 15
                 val lifetime = activeLifetime()
                 val ticket = lifetime.reserve()
+                val grant = ByteArray(32) { 0x64 }
+                fixture.wallet.directGrant = grant.copyOf()
                 fixture.store.prepareRoundSigning(ByteArray(32) { 0x42 }).use { prepared ->
                     expect(VaultFailureCode.UNAVAILABLE) {
-                        prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
+                        (prepared as VaultSelectedAuthorization).acceptGrant(grant, lifetime, ticket)
                     }
                 }
                 lifetime.cancel(ticket)
@@ -481,24 +463,13 @@ class AndroidMultiWalletStoreTest {
             for (status in listOf(32, 33, 11)) {
                 fixture().use { fixture ->
                     fixture.installRootAndDocument()
+                    fixture.wallet.directGrant = ByteArray(32) { 7 }
                     fixture.native.viewingReady = true
                     fixture.native.signingStatus = status
                     val scheduler = RoundScheduler()
-                    var submit: (() -> Unit)? = null
-                    val presenter = object : WalletPasscodePresenter {
-                        override fun present(
-                            authorizationDetail: WalletPinAuthorizationDetail,
-                            presentationOwner: WalletPasscodePresentationOwner,
-                            attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
-                            completed: (Result<ByteArray?>) -> Unit,
-                        ): WalletCredentialHandle {
-                            assertEquals(WalletPinAuthorizationDetail.Sign, authorizationDetail)
-                            submit = { attempt(PIN.copyOf(), completed) }
-                            return object : WalletCredentialHandle {
-                                override fun close() { submit = null }
-                                override fun prepareBiometrics(ready: (Boolean) -> Unit) = ready(false)
-                            }
-                        }
+                    val driver = NativeCredentialTestDriver().also { driver ->
+                        driver.workerDispatch = { task -> scheduler.worker(task) }
+                        driver.mainDispatch = { task -> scheduler.main(task) }
                     }
                     val sessions = Proxy.newProxyInstance(
                         VaultNativeSessions::class.java.classLoader,
@@ -511,7 +482,6 @@ class AndroidMultiWalletStoreTest {
                         store = { exact -> check(exact === fixture.owner); fixture.store },
                         admission = AndroidRustAdmission(), scheduler = scheduler, sessions = sessions,
                         owner = { fixture.owner }, onCustodyAdmission = {}, nativeAccess = fixture.native,
-                        passcodePresenter = presenter,
                         biometricPresenter = object : WalletBiometricPresenter {
                             override fun captureSigningAuthorization() =
                                 WalletSigningAuthorization(null, WalletSigningPolicy.CREDENTIAL)
@@ -520,6 +490,7 @@ class AndroidMultiWalletStoreTest {
                                 completed: (AndroidVaultBiometrics.Outcome) -> Unit): AutoCloseable =
                                 error("Credential-only signing must not request biometrics")
                         },
+                        credentialOwner = { driver.owner },
                     )
                     coordinator.resume()
                     val results = mutableListOf<Result<ByteArray>>()
@@ -530,7 +501,9 @@ class AndroidMultiWalletStoreTest {
                     }
                     scheduler.drain()
                     assertEquals(0, fixture.native.roundFinishes)
-                    checkNotNull(submit).invoke()
+                    assertTrue(driver.steps.last() is CredentialOperationStep.Need)
+                    assertEquals(CredentialKind.SIGNING_APPROVAL, driver.currentKind)
+                    assertNull(driver.submit())
                     scheduler.drain()
                     val failure = results.single().exceptionOrNull() as VaultFailure
                     assertEquals(VaultFailureCode.NATIVE, failure.code)
@@ -563,8 +536,10 @@ class AndroidMultiWalletStoreTest {
                 val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x44 })
                 val lifetime = activeLifetime()
                 val ticket = lifetime.reserve()
+                val grant = ByteArray(32) { 0x65 }
+                fixture.wallet.directGrant = grant.copyOf()
                 try {
-                    prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
+                    (prepared as VaultSelectedAuthorization).acceptGrant(grant, lifetime, ticket)
                     fail("Expected native refusal for status $status")
                 } catch (failure: VaultFailure) {
                     assertEquals("status $status", status.toLong(), failure.nativeStatus)
@@ -581,89 +556,55 @@ class AndroidMultiWalletStoreTest {
                 androidVaultChannelCode(VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED))
         }
 
-        @Test fun accountVerificationUsesKindEightAndTheExactLeaseWithoutReadingSecretMaterial() {
-            val fixture = fixture(); fixture.installRootAndDocument()
-            val lease = ByteArray(32) { 0x43 }
-            val rootLoads = fixture.keys.protectedLoads
-            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
-            fixture.store.prepareAccountDisclosureAuthorization(lease).use { authorization ->
-                assertEquals(rootLoads + 1, fixture.keys.protectedLoads)
-                authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                    assertEquals(0, fixture.wallet.accountVerificationAcks)
-                    assertEquals(0, fixture.wallet.selectedReadCalls)
-                    assertTrue(attempt.commit(lifetime, ticket).isEmpty())
-                }
-            }
-            assertEquals(rootLoads + 2, fixture.keys.protectedLoads)
-            assertEquals(1, fixture.wallet.accountVerificationAcks)
-            assertArrayEquals(lease, fixture.wallet.lastSelectedIntent)
-            assertEquals(0, fixture.wallet.authorizedSelectedReads)
-            assertEquals(0, fixture.wallet.selectedReadCalls)
-            assertEquals(0, fixture.native.roundFinishes)
-            // The shielded-only account QR never derives keys from the seed.
-            assertEquals(0, fixture.native.pqAccountQrCalls)
-            fixture.close()
-        }
-
         @Test fun aSuccessfulCheckReportsClearedFailuresAndKeepsItsReplyChecks() {
             for (extra in listOf(ByteArray(0), byteArrayOf(5), byteArrayOf(-1))) {
-                val fixture = fixture(); fixture.installRootAndDocument()
-                fixture.wallet.ackExtra = extra
+                fixture().use { fixture ->
+                    fixture.installRootAndDocument()
+                    fixture.wallet.ackExtra = extra
+                    val packet = fixture.finishAction(kind = 3)
+                    assertEquals(0, ByteBuffer.wrap(packet).int)
+                    packet.fill(0)
+                    assertEquals(extra.map { it.toInt() and 255 }, fixture.clearedFailures)
+                }
+            }
+        }
+
+        @Test fun accountVerificationReleasesAnUnexpectedGrantInsteadOfCallingProtectedRead() {
+            fixture().use { fixture ->
+                fixture.installRootAndDocument()
+                val expected = ByteArray(32) { 0x31 }
+                val grant = expected.copyOf()
                 val lifetime = activeLifetime(); val ticket = lifetime.reserve()
-                fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x45 }).use { authorization ->
-                    authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                        assertTrue(attempt.commit(lifetime, ticket).isEmpty())
-                    }
+                fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x44 }).use { authorization ->
+                    assertTrue(authorization.acceptGrant(grant, lifetime, ticket).isEmpty())
                 }
-                assertEquals(extra.map { it.toInt() and 255 }, fixture.clearedFailures)
-                fixture.close()
+                assertEquals(1, fixture.wallet.releaseCount)
+                assertArrayEquals(expected, fixture.wallet.releasedTokens.single())
+                assertTrue(grant.all { it == 0.toByte() })
+                assertEquals(0, fixture.wallet.selectedReadCalls)
+                assertEquals(0, fixture.native.roundFinishes)
             }
         }
 
-        @Test fun accountVerificationRejectsAnUnexpectedGrantInsteadOfCallingProtectedRead() {
-            val fixture = fixture(); fixture.installRootAndDocument()
-            fixture.wallet.accountAckToken = ByteArray(32) { 0x31 }
-            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
-            fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x44 }).use { authorization ->
-                authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                    expect(VaultFailureCode.NATIVE) { attempt.commit(lifetime, ticket) }
-                }
-            }
-            assertEquals(0, fixture.wallet.selectedReadCalls)
-            assertEquals(0, fixture.native.roundFinishes)
-            fixture.close()
-        }
-
-        @Test fun throwingFailureReportErasesTheUntransferredReadGrant() = fixture().use { fixture ->
+        @Test fun throwingFailureReportErasesTheUntransferredActionReply() = fixture().use { fixture ->
             fixture.installRootAndDocument()
             fixture.wallet.ackExtra = byteArrayOf(1)
             fixture.onClearedFailures = { throw VaultFailure(VaultFailureCode.NATIVE) }
-            val lifetime = activeLifetime()
-            val ticket = lifetime.reserve()
-            val read = fixture.store.preparePhraseReveal(ByteArray(32) { 1 })
-            read.use {
-                (read as VaultWordRead).prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                    expect(VaultFailureCode.NATIVE) { attempt.commit(lifetime, ticket) }
-                }
-            }
+            expect(VaultFailureCode.NATIVE) { fixture.finishAction(kind = 3) }
             val reply = checkNotNull(fixture.wallet.ackReply)
             assertTrue(reply.token.all { it == 0.toByte() })
             assertTrue(reply.extra.all { it == 0.toByte() })
-            lifetime.cancel(ticket)
         }
 
-        @Test fun throwingCancellationErasesBothPreparedAttemptsBeforeTheParentCloses() {
-            for (selected in listOf(true, false)) fixture().use { fixture ->
+        @Test fun throwingCancellationErasesPreparedActionBeforeTheParentCloses() {
+            for (kind in listOf(3, 4)) fixture().use { fixture ->
                 fixture.installRootAndDocument()
                 val wallet = fixture.wallet
                 val lifetime = activeLifetime()
                 val ticket = lifetime.reserve()
-                val read = if (selected) fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 1 })
-                    else fixture.store.prepareWalletAction(1, PIN.copyOf(), ByteArray(0))
+                val read = fixture.store.prepareWalletAction(kind, PIN.copyOf(), ByteArray(0))
                 read.use {
-                    val attempt = if (selected) (read as VaultSelectedAuthorization)
-                        .prepareWithCredential(PIN.copyOf(), lifetime, ticket)
-                    else (read as VaultCredentialAction).prepareFirstFactor(null, lifetime, ticket)
+                    val attempt = (read as VaultCredentialAction).prepareFirstFactor(null, lifetime, ticket)
                     val identity = checkNotNull(attempt.binding).walletId
                     assertTrue(identity.any { it != 0.toByte() })
                     wallet.failCancellation = true
@@ -677,47 +618,46 @@ class AndroidMultiWalletStoreTest {
             }
         }
 
-        @Test fun cancellingPreparedAccountVerificationCancelsOnlyItsWalletAttempt() {
-            val fixture = fixture(); fixture.installRootAndDocument()
-            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
-            fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x45 }).use { authorization ->
-                authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).close()
+        @Test fun closingUnusedAccountAuthorizationStartsNoWalletAttempt() {
+            fixture().use { fixture ->
+                fixture.installRootAndDocument()
+                fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x45 }).close()
+                assertEquals(0, fixture.wallet.cancelCount)
+                assertEquals(0, fixture.wallet.accountVerificationAcks)
+                assertEquals(0, fixture.wallet.selectedReadCalls)
             }
-            assertEquals(1, fixture.wallet.cancelCount)
-            assertEquals(0, fixture.wallet.accountVerificationAcks)
-            assertEquals(0, fixture.wallet.selectedReadCalls)
-            fixture.close()
         }
 
         @Test fun quantumStorageAccountQrIsAPurposeSixReadBoundToTheRevealIdAndClearsTheRecord() {
-            val fixture = fixture(); fixture.installRootAndDocument()
-            val operation = ByteArray(32) { 0x48 }
-            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
-            val prepared = fixture.store.preparePqAccountQr(operation)
-            try {
-                expect(VaultFailureCode.INVALID_INPUT) {
-                    (prepared as VaultProtectedRead).finish(null, lifetime, ticket)
-                }
-                assertEquals(0, fixture.wallet.selectedAuthorizationReservations)
-                prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+            fixture().use { fixture ->
+                fixture.installRootAndDocument()
+                val operation = ByteArray(32) { 0x48 }
+                val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+                val grant = ByteArray(32) { 0x66 }
+                fixture.wallet.directGrant = grant.copyOf()
+                val prepared = fixture.store.preparePqAccountQr(operation)
+                try {
+                    expect(VaultFailureCode.INVALID_INPUT) {
+                        (prepared as VaultProtectedRead).finish(null, lifetime, ticket)
+                    }
+                    assertEquals(0, fixture.wallet.selectedAuthorizationReservations)
                     assertEquals(0, fixture.wallet.selectedReadCalls)
                     assertEquals(0, fixture.native.pqAccountQrCalls)
-                    val display = attempt.commit(lifetime, ticket)
+                    val display = prepared.acceptGrant(grant, lifetime, ticket)
                     assertArrayEquals(syntheticPqAccountQrDisplay(), display)
                     display.fill(0)
-                }
-            } finally { prepared.close(); lifetime.cancel(ticket) }
-            assertArrayEquals(byteArrayOf(6) + operation, fixture.wallet.lastSelectedIntent)
-            assertEquals(1, fixture.wallet.authorizedSelectedReads)
-            assertEquals(1, fixture.native.pqAccountQrCalls)
-            assertTrue("The record reached Rust only in a direct buffer", fixture.native.pqAccountQrRecordsMatched)
-            assertTrue(fixture.native.pqAccountQrBuffers.single().isDirect)
-            val cleared = ByteArray(fixture.native.pqAccountQrBuffers.single().capacity())
-            fixture.native.pqAccountQrBuffers.single().duplicate().apply { clear() }.get(cleared)
-            assertTrue(cleared.all { it == 0.toByte() })
-            assertTrue(fixture.native.pqAccountQrPackets.single().all { it == 0.toByte() })
-            assertEquals(0, fixture.native.roundFinishes)
-            fixture.close()
+                } finally { prepared.close(); lifetime.cancel(ticket) }
+                assertArrayEquals(byteArrayOf(6) + operation, fixture.wallet.lastSelectedIntent)
+                assertEquals(1, fixture.wallet.authorizedSelectedReads)
+                assertEquals(1, fixture.native.pqAccountQrCalls)
+                assertTrue("The record reached Rust only in a direct buffer", fixture.native.pqAccountQrRecordsMatched)
+                assertTrue(fixture.native.pqAccountQrBuffers.single().isDirect)
+                val cleared = ByteArray(fixture.native.pqAccountQrBuffers.single().capacity())
+                fixture.native.pqAccountQrBuffers.single().duplicate().apply { clear() }.get(cleared)
+                assertTrue(cleared.all { it == 0.toByte() })
+                assertTrue(fixture.native.pqAccountQrPackets.single().all { it == 0.toByte() })
+                assertEquals(0, fixture.native.roundFinishes)
+            }
         }
 
         @Test fun quantumStorageAccountQrRefusalsKeepTheirCauseAndEraseThePacket() {
@@ -731,11 +671,11 @@ class AndroidMultiWalletStoreTest {
                 val fixture = fixture(); fixture.installRootAndDocument()
                 fixture.native.pqAccountQrPacketOverride = packet
                 val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+                val grant = ByteArray(32) { 0x67 }
+                fixture.wallet.directGrant = grant.copyOf()
                 val prepared = fixture.store.preparePqAccountQr(ByteArray(32) { 0x49 })
                 try {
-                    prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                        expect(code) { attempt.commit(lifetime, ticket) }
-                    }
+                    expect(code) { prepared.acceptGrant(grant, lifetime, ticket) }
                 } finally { prepared.close(); lifetime.cancel(ticket) }
                 assertEquals(1, fixture.native.pqAccountQrCalls)
                 assertTrue(fixture.native.pqAccountQrPackets.single().all { it == 0.toByte() })
@@ -809,15 +749,15 @@ class AndroidMultiWalletStoreTest {
                     fixture.native.pqAccountQrPacketOverride = packet
                 }
                 val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+                val grant = ByteArray(32) { 0x68 }
+                fixture.wallet.directGrant = grant.copyOf()
                 val prepared = fixture.store.preparePqAccountQr(ByteArray(32) { 0x4b })
                 try {
-                    prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                        val cancelled = fixture.wallet.cancelCount
-                        if (refused) expect(VaultFailureCode.UNAVAILABLE) { attempt.commit(lifetime, ticket) }
-                        else attempt.commit(lifetime, ticket).fill(0)
-                        // Rust withdraws a reveal grant when its read's token is released.
-                        assertEquals(cancelled + 1, fixture.wallet.cancelCount)
-                    }
+                    val cancelled = fixture.wallet.cancelCount
+                    if (refused) expect(VaultFailureCode.UNAVAILABLE) { prepared.acceptGrant(grant, lifetime, ticket) }
+                    else prepared.acceptGrant(grant, lifetime, ticket).fill(0)
+                    // Rust withdraws a reveal grant when its read's token is released.
+                    assertEquals(cancelled + 1, fixture.wallet.cancelCount)
                 } finally { prepared.close(); lifetime.cancel(ticket) }
                 fixture.close()
             }
@@ -827,10 +767,10 @@ class AndroidMultiWalletStoreTest {
             val fixture = fixture(); fixture.installRootAndDocument()
             val operation = ByteArray(32) { 0x4a }
             val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+            val grant = ByteArray(32) { 0x69 }
+            fixture.wallet.directGrant = grant.copyOf()
             fixture.store.preparePqAccountQr(operation).use { prepared ->
-                prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                    attempt.commit(lifetime, ticket).fill(0)
-                }
+                prepared.acceptGrant(grant, lifetime, ticket).fill(0)
             }
             lifetime.cancel(ticket)
             assertArrayEquals(byteArrayOf(6) + operation, fixture.wallet.lastSelectedIntent)
@@ -893,63 +833,44 @@ class AndroidMultiWalletStoreTest {
     @Test
     fun setupCommandsFollowRustOrderAndReleaseCheckedToken() {
         fixture().use { f ->
+            f.installRootAndDocument()
             val lifetime = activeLifetime()
             val ticket = lifetime.reserve()
             val draft = ByteArray(32) { 0x19 }
-            lateinit var creation: VaultProtectedCreation
-            val creationValue = f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf())
-            creation = creationValue
-            assertEquals(listOf(34, 0), f.wallet.commandOrder.map { it.first })
-            assertEquals(WalletRootFact.ABSENT.toByte(), f.wallet.commandOrder[0].second[7][0])
-            assertEquals(WalletRootFact.ABSENT.toByte(), f.wallet.commandOrder[1].second[7][0])
+            val authorization = ByteArray(32) { 0x1a }
+            val creation = f.store.prepareAuthorizedCreation(authorization)
+            assertEquals(listOf(36), f.wallet.commandOrder.map { it.first })
             assertEquals(0, f.keys.deleteCalls)
 
             creation.confirmAndPersist(creation.cipher, draft, ByteArray(0), lifetime, ticket).fill(0)
             val commands = f.wallet.commandOrder.map { it.first }
-            assertEquals(listOf(34, 0, 35, 34, 1, 8, 2, 3, 33, 4, 14, 33, 4), commands)
+            assertEquals(listOf(36, 8, 34, 14, 33, 4), commands)
 
-            val rootRecord = f.wallet.commandPackets.getValue(35).single()
-            assertEquals(103, rootRecord[0].size)
-            assertEquals(16, rootRecord[7].size)
-            assertArrayEquals(f.wallet.root.copyOfRange(16, 32), rootRecord[7])
-            val createDocument = f.wallet.commandPackets.getValue(1).single()
-            assertArrayEquals(f.wallet.root, createDocument[0])
-            assertTrue(createDocument.filterIndexed { i, _ -> i != 0 }.all { it.isEmpty() })
+            val validate = f.wallet.commandPackets.getValue(8).single()
+            assertArrayEquals(f.wallet.root, validate[0])
+            assertArrayEquals(CLOCK, validate[5])
+            assertTrue(validate.filterIndexed { i, _ -> i != 0 && i != 5 }.all { it.isEmpty() })
 
-            val finishObserve = f.wallet.commandPackets.getValue(34).last()
-            assertEquals(WalletRootFact.WRAPPED_KEY.toByte(), finishObserve[7][0])
-            assertTrue(finishObserve.filterIndexed { i, _ -> i != 7 }.all { it.isEmpty() })
-
-            val reserve = f.wallet.commandPackets.getValue(2).single()
-            assertArrayEquals(f.wallet.root, reserve[0])
-            assertTrue(reserve[1].isEmpty() && reserve[2].isEmpty() && reserve[3].isEmpty() && reserve[4].isEmpty())
-            assertArrayEquals(CLOCK, reserve[5])
-            assertTrue(reserve[6].isEmpty())
-            assertArrayEquals(byteArrayOf(6), reserve[7])
-            val probe = f.wallet.commandPackets.getValue(3).single()
-            assertArrayEquals(f.wallet.root, probe[0])
-            assertArrayEquals(PIN, probe[3])
-            assertArrayEquals(CLOCK, probe[5])
-            assertTrue(probe[1].isEmpty() && probe[2].isEmpty() && probe[4].isEmpty() && probe[7].isEmpty())
-            assertEquals(2, f.wallet.commandPackets.getValue(33).size)
-            for (commit in f.wallet.commandPackets.getValue(33)) {
-                assertTrue(commit.filterIndexed { i, _ -> i != 6 }.all { it.isEmpty() })
-            }
             val setup = f.wallet.commandPackets.getValue(14).single()
             assertArrayEquals(f.wallet.root, setup[0])
             assertTrue(setup[1].isEmpty() && setup[2].isEmpty())
             assertTrue(setup[3].isEmpty())
             assertArrayEquals(draft, setup[4])
             assertTrue(setup[5].isEmpty())
-            assertEquals(32, setup[6].size)
-            assertTrue(setup[6].any { it != 0.toByte() })
+            assertArrayEquals(authorization, setup[6])
             assertEquals(1.toByte(), setup[7][0])
             assertEquals(VaultSetupMonth.local(), setup[7].copyOfRange(1, 8).decodeToString())
+
+            val commit = f.wallet.commandPackets.getValue(33).single()
+            val acknowledge = f.wallet.commandPackets.getValue(4).single()
+            assertTrue(commit.filterIndexed { i, _ -> i != 6 }.all { it.isEmpty() })
+            assertTrue(acknowledge.filterIndexed { i, _ -> i != 6 }.all { it.isEmpty() })
+            assertArrayEquals(commit[6], acknowledge[6])
 
             assertEquals(1, f.wallet.releaseCount)
             assertEquals(0, f.wallet.cancelChangeCount)
             assertTrue(f.wallet.releasedTokens.single().contentEquals(setup[6]))
-            assertTrue(f.wallet.acknowledgeCalls == 2)
+            assertEquals(1, f.wallet.acknowledgeCalls)
             creation.close()
             assertTrue(f.keys.contains())
         }
@@ -961,9 +882,7 @@ class AndroidMultiWalletStoreTest {
             f.installRootAndDocument()
             val lifetime = activeLifetime()
             val ticket = lifetime.reserve()
-            val authorization = f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
-                it.authorizeSetupPIN(lifetime, ticket)
-            }
+            val authorization = ByteArray(32) { 0x1b }
             val acksBefore = f.wallet.acknowledgeCalls
             f.wallet.commitOutcome = 5
             f.wallet.commitResult = WalletSettlementResult.COMMITTED_CHANGED
@@ -1001,9 +920,7 @@ class AndroidMultiWalletStoreTest {
             f.installRootAndDocument()
             val lifetime = activeLifetime()
             val ticket = lifetime.reserve()
-            val authorization = f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
-                it.authorizeSetupPIN(lifetime, ticket)
-            }
+            val authorization = ByteArray(32) { 0x1b }
             val acksBefore = f.wallet.acknowledgeCalls
             f.wallet.commitOutcome = 5
             f.wallet.commitResult = WalletSettlementResult.UNCHANGED
@@ -1059,13 +976,12 @@ class AndroidMultiWalletStoreTest {
                 onCustodyAdmission = {},
                 nativeAccess = fixture.native,
                 walletAuthorizationCancel = { true },
-                passcodePresenter = MissingWalletPasscodePresenter,
                 biometricPresenter = biometric,
             )
             coordinator.resume()
         }
 
-        fun start(kind: Int = 5) {
+        fun start(kind: Int = 3) {
             val passcode = PIN.copyOf()
             assertTrue(coordinator.walletAction(
                 kind, passcode,
@@ -1100,7 +1016,7 @@ class AndroidMultiWalletStoreTest {
     fun biometricPromptIsPresentedAfterProbeAndBeforeCommit() {
         val f = coordinatorFixture()
         try {
-            f.start(5)
+            f.start(3)
             assertEquals(1, f.biometric.presented)
             assertEquals(1, f.fixture.wallet.commandPackets.getValue(3).size)
             assertEquals(0, f.fixture.wallet.commitCalls)
@@ -1125,7 +1041,7 @@ class AndroidMultiWalletStoreTest {
         for ((outcome, code) in cases) {
             val f = coordinatorFixture()
             try {
-                f.start(5)
+                f.start(3)
                 assertEquals(1, f.biometric.presented)
                 val handle = f.fixture.wallet.lastReservedToken.copyOf()
                 assertTrue(handle.any { it != 0.toByte() })
@@ -1146,7 +1062,7 @@ class AndroidMultiWalletStoreTest {
     fun lockDuringBiometricPromptCancelsExactHandleWithoutCommit() {
         val f = coordinatorFixture()
         try {
-            f.start(5)
+            f.start(3)
             assertEquals(1, f.biometric.presented)
             val handle = f.fixture.wallet.lastReservedToken.copyOf()
             assertTrue(f.fixture.wallet.lock())
@@ -1168,7 +1084,7 @@ class AndroidMultiWalletStoreTest {
         fixture().use { f ->
             f.installRootAndDocument()
             f.wallet.ackPending = 2
-            val packet = f.finishAction(kind = 1)
+            val packet = f.finishAction(kind = 3)
             assertEquals(0, ByteBuffer.wrap(packet).int)
             assertEquals(3, f.wallet.acknowledgeCalls)
             assertEquals(3, f.wallet.ackHandles.size)
@@ -1176,29 +1092,6 @@ class AndroidMultiWalletStoreTest {
             assertTrue(expected.any { it != 0.toByte() })
             assertTrue(f.wallet.ackHandles.all { it.contentEquals(expected) })
             assertArrayEquals(f.wallet.lastReservedToken, expected)
-            packet.fill(0)
-        }
-    }
-
-    @Test
-    fun committedChangedAckRetiresOnlyAuthenticatedBiometricBeforeAcknowledgement() {
-        fixture().use { f ->
-            f.installRootAndDocument()
-            f.wallet.changeDocument = true
-            val expected = f.wallet.credentialIdentity.copyOf()
-            var retired = false
-            f.onRetireBiometricEnrollment = { binding ->
-                assertEquals(WalletCredentialMethod.PIN, binding.method)
-                assertArrayEquals(expected.copyOfRange(1, 17), binding.walletId)
-                assertEquals(0, f.wallet.acknowledgeCalls)
-                retired = true
-            }
-            f.wallet.afterAck = { assertTrue(retired) }
-            val packet = f.finishAction(kind = 5)
-            assertEquals(0, ByteBuffer.wrap(packet).int)
-            assertTrue(retired)
-            assertEquals(1, f.wallet.acknowledgeCalls)
-            assertEquals(0, f.wallet.cancelChangeCount)
             packet.fill(0)
         }
     }
@@ -1222,7 +1115,7 @@ class AndroidMultiWalletStoreTest {
                 f.wallet.commitOutcome = case.outcome
                 f.wallet.commitResult = case.result
                 f.wallet.omitCommitByte = case.omit
-                val prepared = f.store.prepareWalletAction(1, PIN.copyOf(), ByteArray(0))
+                val prepared = f.store.prepareWalletAction(3, PIN.copyOf(), ByteArray(0))
                 val lifetime = activeLifetime()
                 val ticket = lifetime.reserve()
                 try {
@@ -1241,28 +1134,6 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
-    fun deleteUncertainCommitDoesNotRetireBiometricEnrollmentAndBlocksCustody() {
-        data class Case(val result: Int?, val omit: Boolean)
-        val cases = listOf(
-            Case(WalletSettlementResult.UNCERTAIN, false),
-            Case(WalletSettlementResult.UNKNOWN_HANDLE, false),
-            Case(null, true),
-        )
-        for (case in cases) {
-            fixture().use { f ->
-                f.installRootAndDocument()
-                f.wallet.commitOutcome = 5
-                f.wallet.commitResult = case.result
-                f.wallet.omitCommitByte = case.omit
-                f.onRetireBiometricEnrollment = { fail("A failed delete must not retire biometrics") }
-                expect(VaultFailureCode.STORAGE) { f.finishAction(kind = 5) }
-                assertEquals(0, f.wallet.acknowledgeCalls)
-                assertTrue(f.wallet.lockCount > 0)
-            }
-        }
-    }
-
-    @Test
     fun setupCommitCallFailureWithNonUnchangedSettlementRetainsBoundBiometricFactor() {
         val cases = listOf(
             WalletSettlementResult.COMMITTED_CHANGED,
@@ -1275,9 +1146,7 @@ class AndroidMultiWalletStoreTest {
                 f.installRootAndDocument()
                 val lifetime = activeLifetime()
                 val ticket = lifetime.reserve()
-                val authorization = f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
-                    it.authorizeSetupPIN(lifetime, ticket)
-                }
+                val authorization = ByteArray(32) { 0x1b }
                 val acksBefore = f.wallet.acknowledgeCalls
                 f.wallet.commitThrows = VaultFailure(VaultFailureCode.NATIVE)
                 f.wallet.cancelChangeResult = result
@@ -1318,9 +1187,7 @@ class AndroidMultiWalletStoreTest {
             f.installRootAndDocument()
             val lifetime = activeLifetime()
             val ticket = lifetime.reserve()
-            val authorization = f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
-                it.authorizeSetupPIN(lifetime, ticket)
-            }
+            val authorization = ByteArray(32) { 0x1b }
             val acksBefore = f.wallet.acknowledgeCalls
             f.wallet.commitThrows = VaultFailure(VaultFailureCode.NATIVE)
             f.wallet.cancelChangeResult = WalletSettlementResult.UNCHANGED
@@ -1357,28 +1224,11 @@ class AndroidMultiWalletStoreTest {
             f.installRootAndDocument()
             f.wallet.commitOutcome = 5
             f.wallet.commitResult = WalletSettlementResult.UNCHANGED
-            expect(VaultFailureCode.STORAGE) { f.finishAction(kind = 1) }
+            expect(VaultFailureCode.STORAGE) { f.finishAction(kind = 3) }
             assertEquals(0, f.wallet.acknowledgeCalls)
             assertEquals(0, f.wallet.lockCount)
             assertEquals(1, f.wallet.cancelChangeCount)
             assertTrue(f.wallet.cancelChangeTokens.single().contentEquals(f.wallet.lastReservedToken))
-        }
-    }
-
-    @Test
-    fun deleteWithWrongPinReportsMismatchWithoutRetiringEnrollment() {
-        fixture().use { f ->
-            f.installRootAndDocument()
-            f.wallet.credentialIdentity = ByteArray(0)
-            f.wallet.commitResult = WalletSettlementResult.UNCHANGED
-            f.wallet.ackOutcome = 1
-            f.onRetireBiometricEnrollment = { fail("A wrong PIN must not retire biometrics") }
-            val packet = f.finishAction(kind = 5)
-            assertEquals(1, ByteBuffer.wrap(packet).int)
-            assertEquals(1, f.wallet.acknowledgeCalls)
-            assertEquals(0, f.wallet.lockCount)
-            assertEquals(0, f.wallet.cancelChangeCount)
-            packet.fill(0)
         }
     }
 
@@ -1399,7 +1249,7 @@ class AndroidMultiWalletStoreTest {
                 f.keys.install()
                 f.wallet.observeState = state
                 f.wallet.observeFlags = WalletObserveFlag.JOURNAL_PENDING
-                expect(code) { f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).close() }
+                expect(code) { f.store.credentialRoot(AndroidVaultProfile.TEE).fill(0) }
                 assertTrue("state $state must keep the key", f.keys.contains())
                 assertEquals(0, f.keys.deleteCalls)
             }
@@ -1411,10 +1261,7 @@ class AndroidMultiWalletStoreTest {
                 f.wallet.observeState = state
                 f.wallet.observeFlags = WalletObserveFlag.ROOT_RECORD
                 f.wallet.startupOccupied = state == WalletOrphanCode.BOTH
-                val creation = f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf())
-                assertTrue(f.keys.contains())
-                assertEquals(0, f.keys.deleteCalls)
-                creation.close()
+                f.store.credentialRoot(AndroidVaultProfile.TEE).fill(0)
                 assertTrue(f.keys.contains())
                 assertEquals(0, f.keys.deleteCalls)
             }
@@ -1425,7 +1272,7 @@ class AndroidMultiWalletStoreTest {
             f.wallet.observeState = WalletOrphanCode.INTERRUPTED_SETUP
             f.wallet.observeFlags = WalletObserveFlag.JOURNAL_PENDING
             expect(VaultFailureCode.UNAVAILABLE) {
-                f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).close()
+                f.store.credentialRoot(AndroidVaultProfile.TEE).fill(0)
             }
             assertTrue(f.keys.contains())
             assertEquals(0, f.keys.deleteCalls)
@@ -1434,11 +1281,10 @@ class AndroidMultiWalletStoreTest {
             f.keys.install()
             f.wallet.observeState = WalletOrphanCode.INTERRUPTED_SETUP
             f.wallet.observeFlags = WalletObserveFlag.JOURNAL_PENDING
-            val creation = f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf())
+            f.store.credentialRoot(AndroidVaultProfile.TEE).fill(0)
             assertEquals(1, f.keys.deleteCalls)
-            assertEquals(listOf(34, 0), f.wallet.commandOrder.map { it.first })
-            creation.close()
-            assertFalse(f.keys.contains())
+            assertEquals(listOf(34, 0, 35, 1), f.wallet.commandOrder.map { it.first })
+            assertTrue(f.keys.contains())
         }
     }
 
@@ -1450,7 +1296,7 @@ class AndroidMultiWalletStoreTest {
             f.wallet.observeFlags = WalletObserveFlag.ROOT_RECORD or WalletObserveFlag.COUNTER
             assertEquals(VaultInventoryState.MISSING, f.cleanupInventory().state)
             expect(VaultFailureCode.CUSTODY_MISSING) {
-                f.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).close()
+                f.store.credentialRoot(AndroidVaultProfile.TEE).fill(0)
             }
             assertTrue(f.keys.contains())
             assertEquals(0, f.keys.deleteCalls)
@@ -1642,7 +1488,6 @@ class AndroidMultiWalletStoreTest {
         val wallet = ScriptedWalletNative(native.expected)
         private val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
-        var onRetireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {}
         val clearedFailures = mutableListOf<Int>()
         var onClearedFailures: (Int) -> Unit = { clearedFailures += it }
         var store = createStore()
@@ -1742,9 +1587,10 @@ class AndroidMultiWalletStoreTest {
             val ticket = lifetime.reserve()
             return try {
                 val before = wallet.selectedReadCalls
-                prepared.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                    assertTrue(attempt.commit(lifetime, ticket).isEmpty())
-                }
+                val grant = ByteArray(32) { 0x71 }
+                wallet.directGrant = grant.copyOf()
+                assertTrue(prepared.acceptGrant(grant, lifetime, ticket).isEmpty())
+                grant.fill(0)
                 assertEquals(before, wallet.selectedReadCalls)
                 prepared.consumeWords(lifetime, ticket)
             } finally {
@@ -1780,7 +1626,6 @@ class AndroidMultiWalletStoreTest {
             clock = { CLOCK.copyOf() },
             ensureStorage = { true },
             selectionAdmission = TestSessionDriver().selection(),
-            retireBiometricEnrollment = { onRetireBiometricEnrollment(it) },
             clearedFailures = { onClearedFailures(it) },
         )
 
@@ -2015,6 +1860,8 @@ class AndroidMultiWalletStoreTest {
                     selectedReadNetworkTokens.add(field(6).copyOf())
                     if (field(4).isNotEmpty()) {
                         if (directGrant != null && field(7).contentEquals(directGrant)) {
+                            lastSelectedIntent?.fill(0)
+                            lastSelectedIntent = field(4).copyOf()
                             authorizedSelectedReads++
                             reply(extra = selectedPayload.copyOf())
                         } else if (!field(4).contentEquals(lastSelectedIntent) ||
