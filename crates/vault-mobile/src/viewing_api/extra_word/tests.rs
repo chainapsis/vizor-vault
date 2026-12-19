@@ -397,11 +397,17 @@ fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     let token = read_token(ticket);
     submit(ticket, &token, b"commit retry", b"commit retry", 1_001);
     let prep_rev = vault_extra_word_snapshot(ticket).revision;
+    let prepared = prepare(ticket, prep_rev, &payload, 1_002);
+    assert_eq!(prepared.reply, VAULT_EXTRA_WORD_OUTCOME_NONE);
+    assert!(prepared.wake_ms > 100_000);
+    let prepared_snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(prepared_snap.phase, VAULT_EXTRA_WORD_PHASE_COMMITTING);
+    assert_eq!(prepared_snap.action, VAULT_EXTRA_WORD_ACTION_COMMIT);
     assert_eq!(
-        prepare(ticket, prep_rev, &payload, 1_002).reply,
-        VAULT_EXTRA_WORD_OUTCOME_NONE
+        prepared_snap.retry_delay_ms, 0,
+        "the next commit action is due at once"
     );
-    let commit_rev = vault_extra_word_snapshot(ticket).revision;
+    let commit_rev = prepared_snap.revision;
     // A live export worker makes commit_inner answer Pending, not a failure.
     healthy_lock().unwrap().export_worker_claims = 1;
     let pending = vault_extra_word_commit(ticket, commit_rev, 1_003);
@@ -411,6 +417,7 @@ fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     let waiting = vault_extra_word_snapshot(ticket);
     assert_eq!(waiting.phase, VAULT_EXTRA_WORD_PHASE_COMMITTING);
     assert_eq!(waiting.action, VAULT_EXTRA_WORD_ACTION_COMMIT);
+    assert_eq!(waiting.retry_delay_ms, 10);
     assert_ne!(waiting.revision, commit_rev);
     assert!(healthy_lock().unwrap().pending_hidden.is_some());
     // A repeat before the back-off wake does not call commit again.
@@ -420,7 +427,9 @@ fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     healthy_lock().unwrap().export_worker_claims = 0;
     let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 1_013, FRONT, 0);
     assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
-    let retry_rev = vault_extra_word_snapshot(ticket).revision;
+    let ready_snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(ready_snap.retry_delay_ms, 0, "WAKE consumes the retry hold");
+    let retry_rev = ready_snap.revision;
     assert_ne!(retry_rev, waiting.revision);
     let opened = vault_extra_word_commit(ticket, retry_rev, 1_014);
     assert_eq!(opened.reply, VAULT_EXTRA_WORD_OUTCOME_OPENED);

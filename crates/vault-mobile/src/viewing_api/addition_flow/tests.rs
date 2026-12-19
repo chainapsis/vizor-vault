@@ -180,16 +180,27 @@ fn pending_transfer_waits_by_wake_with_backoff() {
     let ticket = setup_active_ticket(1_000);
     assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
     let cap_rev = vault_addition_snapshot(ticket).revision;
-    vault_addition_step(ticket, cap_rev, 1_001);
+    let capacity = vault_addition_step(ticket, cap_rev, 1_001);
+    assert_eq!(capacity.reply, VAULT_ADDITION_OUTCOME_NONE);
+    assert!(capacity.wake_ms > 100_000);
+    let transfer = vault_addition_snapshot(ticket);
+    assert_eq!(transfer.action, VAULT_ADDITION_ACTION_TRANSFER);
+    assert_eq!(
+        transfer.retry_delay_ms, 0,
+        "the next transfer is due at once"
+    );
     // Hold a real export claim so poll_switch stays Pending.
     healthy_lock().unwrap().export_worker_claims = 1;
-    let r1 = vault_addition_snapshot(ticket).revision;
+    let r1 = transfer.revision;
     let p1 = vault_addition_step(ticket, r1, 1_010);
     assert_eq!(p1.reply, VAULT_ADDITION_OUTCOME_NONE);
     assert_eq!(p1.wake_ms, 10);
+    assert_eq!(vault_addition_snapshot(ticket).retry_delay_ms, 10);
     let w1 = vault_lifecycle_event(LIFECYCLE_WAKE, 1_020, FRONT, 0);
     assert_ne!(w1.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
-    let r2 = vault_addition_snapshot(ticket).revision;
+    let ready = vault_addition_snapshot(ticket);
+    assert_eq!(ready.retry_delay_ms, 0, "WAKE consumes the retry hold");
+    let r2 = ready.revision;
     let p2 = vault_addition_step(ticket, r2, 1_020);
     assert_eq!(p2.wake_ms, 20);
     healthy_lock().unwrap().export_worker_claims = 0;

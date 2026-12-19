@@ -1068,6 +1068,10 @@ fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed()
     let _guard = crate::lock_process_owner_for_test();
     assert_eq!(std::mem::size_of::<VaultPresentationWriteSnapshot>(), 32);
     assert_eq!(
+        std::mem::offset_of!(VaultPresentationWriteSnapshot, flags),
+        20
+    );
+    assert_eq!(
         std::mem::offset_of!(VaultPresentationWriteSnapshot, retry_delay_ms),
         24
     );
@@ -1942,4 +1946,22 @@ fn presentation_ticket_end_never_waits_for_wallet_gate() {
         "vault_work_end waited on the wallet gate instead of returning at once"
     );
     assert!(!crate::wallet_api::gate_entry_present_for_test());
+}
+
+#[test]
+fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_118s_away() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = new_ticket();
+    let prepared = reach_prepared_presentation(ticket, &root, &session, NOW);
+    assert_eq!(prepared.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    assert_eq!(prepared.retry_delay_ms, 0, "the commit STEP is due at once");
+    let commit = p_step(ticket, NOW + 2_000);
+    assert_eq!(commit.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    assert_eq!(commit.wake_ms, 118_000);
+    let snap = p_snapshot(ticket);
+    assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    assert_eq!(snap.retry_delay_ms, 0, "the ACK STEP is due at once");
+    let _ = crate::vault_work_end(ticket);
 }

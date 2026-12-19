@@ -186,6 +186,10 @@ pub const VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT: u32 = 19;
 pub const VAULT_CREDENTIAL_OUTCOME_INVALID_LEASE: u32 = 20;
 pub const VAULT_CREDENTIAL_OUTCOME_CONSUMED: u32 = 21;
 
+/// Set while an off-main cleanup worker still owns a release and `outcome` is
+/// not final. Native latches a cleanup fault only when this bit is clear.
+pub const VAULT_CREDENTIAL_FLAG_RELEASE_PENDING: u32 = 1;
+
 /// Cancellation reasons. They are explicit so an expiry is never inferred
 /// from a later phase read.
 pub const VAULT_CREDENTIAL_REASON_USER: u32 = 1;
@@ -219,6 +223,7 @@ pub(crate) mod test_hooks {
     static PROBE_PAUSE: OnceLock<PauseCell> = OnceLock::new();
     static COMMIT_PAUSE: OnceLock<PauseCell> = OnceLock::new();
     static ACK_PAUSE: OnceLock<PauseCell> = OnceLock::new();
+    static CANCEL_WALLET_PAUSE: OnceLock<PauseCell> = OnceLock::new();
 
     fn reserve_pause() -> &'static PauseCell {
         RESERVE_PAUSE.get_or_init(|| (Mutex::new(Pause::default()), Condvar::new()))
@@ -234,6 +239,10 @@ pub(crate) mod test_hooks {
 
     fn ack_pause() -> &'static PauseCell {
         ACK_PAUSE.get_or_init(|| (Mutex::new(Pause::default()), Condvar::new()))
+    }
+
+    fn cancel_wallet_pause() -> &'static PauseCell {
+        CANCEL_WALLET_PAUSE.get_or_init(|| (Mutex::new(Pause::default()), Condvar::new()))
     }
 
     fn arm(cell: &'static PauseCell) {
@@ -337,6 +346,22 @@ pub(crate) mod test_hooks {
     pub(super) fn pause_after_ack() {
         pause(ack_pause());
     }
+
+    pub(crate) fn arm_before_cancel_wallet() {
+        arm(cancel_wallet_pause());
+    }
+
+    pub(crate) fn wait_before_cancel_wallet_reached() {
+        wait(cancel_wallet_pause());
+    }
+
+    pub(crate) fn release_before_cancel_wallet() {
+        release(cancel_wallet_pause());
+    }
+
+    pub(super) fn pause_before_cancel_wallet() {
+        pause(cancel_wallet_pause());
+    }
 }
 
 #[repr(C)]
@@ -352,6 +377,8 @@ pub struct VaultCredentialSnapshot {
     pub revision: u32,
     /// `VAULT_CREDENTIAL_OUTCOME_*`: zero while active, then one explicit code.
     pub outcome: u32,
+    /// `VAULT_CREDENTIAL_FLAG_*`; RELEASE_PENDING means outcome is not final.
+    pub flags: u32,
     /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
     pub retry_delay_ms: u64,
 }
@@ -754,6 +781,11 @@ impl CredentialFlow {
             action: self.action,
             revision: self.revision,
             outcome: self.outcome,
+            flags: if self.end_pending_decision || self.release_in_flight {
+                VAULT_CREDENTIAL_FLAG_RELEASE_PENDING
+            } else {
+                0
+            },
             retry_delay_ms: self.retry_remaining(),
         }
     }
@@ -1422,6 +1454,8 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     let Some(token) = token else {
         return CancelOutcome::NoToken;
     };
+    #[cfg(test)]
+    test_hooks::pause_before_cancel_wallet();
     let started = std::time::Instant::now();
     let mut delay_ms = 10u64;
     loop {
@@ -1581,7 +1615,7 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
         let commit_sent = flow.commit_sent;
-        let token = flow.wallet_token.clone();
+        let token = flow.wallet_token.take();
         if token.is_none() {
             let stored = *flow.cancel_reason.get_or_insert(reason);
             let outcome = outcome_for_cancel(CancelOutcome::NoToken, stored, commit_sent);

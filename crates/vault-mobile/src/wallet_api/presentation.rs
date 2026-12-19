@@ -101,6 +101,10 @@ pub const VAULT_RETIREMENT_OUTCOME_CLEANUP_UNCERTAIN: u32 = 11;
 pub const VAULT_RETIREMENT_OUTCOME_CONSUMED: u32 = 12;
 pub const VAULT_RETIREMENT_OUTCOME_UNAVAILABLE: u32 = 13;
 
+/// Set while an off-main cleanup worker still owns a release and `outcome` is
+/// not final. Native latches a cleanup fault only when this bit is clear.
+pub const VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING: u32 = 1;
+
 const PRESENTATION_TIMEOUT_MS: u64 = crate::SESSION_TIMEOUT.as_millis() as u64;
 const ROOT_RECORD_BYTES: usize = vault_store::multi_wallet::ROOT_RECORD_BYTES;
 const WALLET_COUNTER_BYTES: usize = vault_store::multi_wallet::COUNTER_BYTES;
@@ -114,6 +118,8 @@ pub struct VaultPresentationWriteSnapshot {
     pub action: u32,
     pub revision: u32,
     pub outcome: u32,
+    /// `VAULT_PRESENTATION_WRITE_FLAG_*`; RELEASE_PENDING means not final.
+    pub flags: u32,
     /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
     pub retry_delay_ms: u64,
 }
@@ -404,6 +410,11 @@ impl PresentationFlow {
             action: self.action,
             revision: self.revision,
             outcome: self.outcome,
+            flags: if self.end_pending_decision {
+                VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING
+            } else {
+                0
+            },
             retry_delay_ms: self.retry_remaining(),
         }
     }
