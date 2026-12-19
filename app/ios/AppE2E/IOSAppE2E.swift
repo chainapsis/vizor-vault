@@ -20,6 +20,18 @@ private func e2eStartupHint() -> Bool? {
   } catch { return nil }
 }
 
+private func e2eVaultFileExists(_ name: String) -> Bool {
+  let path = IOSWalletStorage.defaultDirectory.appendingPathComponent(name).path
+  guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else { return false }
+  return attributes[.type] as? FileAttributeType == .typeRegular
+}
+
+private func e2eVaultDirectoryEntries() -> [String]? {
+  guard let entries = try? FileManager.default.contentsOfDirectory(
+    atPath: IOSWalletStorage.defaultDirectory.path) else { return nil }
+  return entries.sorted()
+}
+
 private let iosBasicRecoveryGateCallback: CFNotificationCallback = { _, _, name, _, _ in
   guard let name else { return }
   let request = name.rawValue as String
@@ -1999,7 +2011,19 @@ private final class IOSObservedSystemKeychain: IOSVaultKeychain {
   }
 }
 
+private let iosSystemKeychainEvidenceCallback: CFNotificationCallback = { _, _, name, _, _ in
+  guard let name,
+        (name.rawValue as String) == IOSSystemKeychainE2E.evidenceRefreshRequest else { return }
+  DispatchQueue.global(qos: .userInitiated).async {
+    IOSSystemKeychainE2E.writeFreshEvidence()
+  }
+}
+
 private enum IOSSystemKeychainE2E {
+  static let evidenceRefreshRequest =
+    "com.keplr.vizor.vault.system-keychain-e2e.refresh-evidence"
+  static let evidenceRefreshWritten =
+    "com.keplr.vizor.vault.system-keychain-e2e.refresh-evidence-written"
   static var enabled: Bool {
     ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-e2e")
   }
@@ -2010,7 +2034,19 @@ private enum IOSSystemKeychainE2E {
   static var resumingStoredWallet: Bool {
     ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-resume-stored-e2e")
   }
+  static var resumingAfterReinstall: Bool {
+    ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-resume-reinstalled-e2e")
+  }
+  static var resumingLostDocument: Bool {
+    ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-resume-lost-document-e2e")
+  }
+  static var resumingStoppedSetup: Bool {
+    ProcessInfo.processInfo.arguments.contains("--vault-system-keychain-resume-stopped-setup-e2e")
+  }
+  private static let evidenceLock = NSLock()
   private static var inventoryHistory: [[String: Any]] = []
+  private static var observeInventory: (() -> IOSVaultInventoryObservation)?
+  private static var reinstalledRootPresentAtLaunch: Bool?
   static var completedCreatedQuizWordCount = 0
   static var runId: String {
     ProcessInfo.processInfo.environment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] ?? ""
@@ -2023,10 +2059,40 @@ private enum IOSSystemKeychainE2E {
     precondition(IOSSigningRoundE2E.lifecycleCase == nil)
     precondition(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
     precondition(!IOSCreationModeE2E.enabled)
+    precondition([
+      resumingAfterLastRemoval, resumingStoredWallet, resumingAfterReinstall,
+      resumingLostDocument, resumingStoppedSetup,
+    ].filter { $0 }.count <= 1, "At most one System Keychain start mode is allowed")
+  }
+
+  static func configureInventoryObserver(
+    _ observe: @escaping () -> IOSVaultInventoryObservation
+  ) {
+    guard enabled else { return }
+    evidenceLock.lock(); observeInventory = observe; evidenceLock.unlock()
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      iosSystemKeychainEvidenceCallback, evidenceRefreshRequest as CFString, nil,
+      .deliverImmediately)
+  }
+
+  static func recordReinstalledRootPresentAtLaunch(_ present: Bool?) {
+    evidenceLock.lock(); reinstalledRootPresentAtLaunch = present; evidenceLock.unlock()
+  }
+
+  static func writeFreshEvidence() {
+    guard enabled else { return }
+    evidenceLock.lock(); let observe = observeInventory; evidenceLock.unlock()
+    guard let observe else { return }
+    recordInventory(observe())
+    DispatchQueue.main.async {
+      CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName(evidenceRefreshWritten as CFString), nil, nil, true)
+    }
   }
 
   static func recordInventory(_ observation: IOSVaultInventoryObservation) {
     guard enabled else { return }
+    evidenceLock.lock(); defer { evidenceLock.unlock() }
     let entry: [String: Any] = ["inventory": observation.wire, "keychain": keychain.evidence]
     inventoryHistory.append(entry)
     var payload: [String: Any] = [
@@ -2034,10 +2100,17 @@ private enum IOSSystemKeychainE2E {
       "pid": ProcessInfo.processInfo.processIdentifier,
       "resumingAfterLastRemoval": resumingAfterLastRemoval,
       "resumingStoredWallet": resumingStoredWallet,
+      "resumingAfterReinstall": resumingAfterReinstall,
+      "resumingLostDocument": resumingLostDocument,
+      "resumingStoppedSetup": resumingStoppedSetup,
       "inventory": observation.wire, "keychain": keychain.evidence,
       "history": inventoryHistory,
       "retainedRootProtectionProfile": "ios-keychain-device-passcode",
     ]
+    if resumingAfterReinstall {
+      payload["reinstalledRootPresentAtLaunch"] =
+        reinstalledRootPresentAtLaunch.map { $0 as Any } ?? NSNull()
+    }
     if IOSCreationModeRecoveryNative.actualStore {
       payload["completedCreatedQuizWordCount"] = completedCreatedQuizWordCount
     }
@@ -4097,7 +4170,35 @@ enum IOSAppE2E {
     let syntheticRoot = IOSWalletRootStore(keychain: keychain)
     if IOSSystemKeychainE2E.enabled {
       let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
-      if IOSSystemKeychainE2E.resumingAfterLastRemoval || IOSSystemKeychainE2E.resumingStoredWallet {
+      if IOSSystemKeychainE2E.resumingAfterReinstall {
+        // After reinstall the container has no wallet folder; the Keychain root
+        // is left exactly as found and never deleted or synthesized here.
+        precondition(!FileManager.default.fileExists(atPath: directory.path),
+          "After reinstall must start without a wallet folder")
+        IOSSystemKeychainE2E.recordReinstalledRootPresentAtLaunch(try? root.present())
+      } else if IOSSystemKeychainE2E.resumingLostDocument {
+        // The host removed only wallets.bin; folder, counter and retained root
+        // remain exactly as left by the previous process.
+        precondition(FileManager.default.fileExists(atPath: directory.path),
+          "Lost-document start requires the existing wallet folder")
+        precondition(e2eVaultFileExists("attempts.bin"),
+          "Lost-document start requires attempts.bin")
+        precondition(!e2eVaultFileExists("wallets.bin"),
+          "Lost-document start requires wallets.bin to be absent")
+        precondition((try? root.present()) == true,
+          "Lost-document start requires the retained Keychain root")
+      } else if IOSSystemKeychainE2E.resumingStoppedSetup {
+        // Stopping at backup introduction leaves the Keychain root and only the
+        // empty document/counter files; the root journal already finished.
+        precondition(FileManager.default.fileExists(atPath: directory.path),
+          "Stopped-setup start requires the existing wallet folder")
+        precondition(e2eVaultDirectoryEntries() == ["attempts.bin", "wallets.bin"]
+          && e2eVaultFileExists("attempts.bin") && e2eVaultFileExists("wallets.bin"),
+          "Stopped-setup start requires exactly attempts.bin and wallets.bin")
+        precondition((try? root.present()) == true,
+          "Stopped-setup start requires the retained Keychain root")
+      } else if IOSSystemKeychainE2E.resumingAfterLastRemoval
+          || IOSSystemKeychainE2E.resumingStoredWallet {
         // This is a new process over the same real Keychain and files. Never
         // reset or synthesize an empty store to make the cold-entry check pass.
         precondition(FileManager.default.fileExists(atPath: directory.path))
@@ -4167,6 +4268,9 @@ enum IOSAppE2E {
         IOSSystemKeychainE2E.recordInventory(observation)
         return observation
       }, testMultiWallet: multiWallet)
+    if IOSSystemKeychainE2E.enabled {
+      IOSSystemKeychainE2E.configureInventoryObserver { multiWallet.observation() }
+    }
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSSigningRoundE2E.configureFinalHomeSnapshot { bridge.appE2ERuntimeSnapshot() }
     configureFixtureNetwork(bridge)
