@@ -336,7 +336,9 @@ pub(crate) enum ActivityTarget {
 }
 
 fn foreground_activity_admitted(owner: &ViewingOwner) -> bool {
-    owner.auto_lock.admitted() && !owner.session_control.cleanup_faulted()
+    owner.auto_lock.is_foreground()
+        && owner.auto_lock.admitted()
+        && !owner.session_control.cleanup_faulted()
 }
 
 /// Captures the active base or hidden security-log target atomically under the
