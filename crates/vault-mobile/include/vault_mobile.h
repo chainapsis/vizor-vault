@@ -1053,7 +1053,7 @@ VaultLifecycleResult vault_credential_cancel(uint64_t ticket, uint32_t reason,
 VaultLifecycleResult vault_credential_cancel_parent(uint64_t parent,
     uint32_t reason, uint64_t now_ms);
 /* Takes the one-use grant/continuation after a completed ACK exactly once. */
-uint32_t vault_credential_take_grant(uint64_t ticket, uint8_t *out);
+uint32_t vault_credential_take_grant(uint64_t ticket, uint8_t *out, uint64_t now_ms);
 
 /* The receive-address check uses the same entry, from SCAN_START to
  * EFFECTS_DONE. arg is the live work ticket native registered for the check,

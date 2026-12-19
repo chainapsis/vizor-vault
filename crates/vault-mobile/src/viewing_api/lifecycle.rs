@@ -538,6 +538,9 @@ fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
         ..VaultLifecycleResult::new(LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE, 0)
     };
     if let Ok(mut owner) = healthy_lock() {
+        owner
+            .operation
+            .revoke(operation::VAULT_CREDENTIAL_REASON_LOCK);
         if owner.session_control.keeps_frame() {
             result.effects = LIFECYCLE_EFFECT_RETIRE;
         }
