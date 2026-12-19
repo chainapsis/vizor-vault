@@ -1,11 +1,26 @@
 package com.keplr.vizor.vault
 
+
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** One admitted secret-channel purpose. The transport owns no decision of its own. */
+internal interface CredentialOperationSession : AutoCloseable {
+    val operation: String
+    val hasPrivateWork: Boolean
+    val completedSuccessfully: Boolean
+    fun submit(command: CredentialOperationCommand.Submit, reply: (CredentialOperationStep) -> Unit)
+    fun revoke(reply: (CredentialOperationStep) -> Unit)
+    fun retire(reason: String, interruptCredential: Boolean = true)
+    fun resume()
+    fun completed(outcome: String, selectionSession: String? = null,
+        biometricEnrollmentRetired: Boolean = false, value: Map<String, Any?>? = null)
+    fun settledFailure(code: CredentialOperationFailure)
+}
 
 /** Main-thread admitted native purpose. Its terminal receipt survives a late revoke observer. */
 internal class CredentialOperationOwner(
     workEffects: PrivateWorkEffects?,
-    val operation: String,
+    override val operation: String,
     initialReply: (CredentialOperationStep) -> Unit,
     private val current: () -> Boolean,
     private val safe: () -> Boolean,
@@ -13,7 +28,7 @@ internal class CredentialOperationOwner(
     private val revoked: (String, String) -> Unit,
     private val cancelParent: () -> Unit,
     private val settled: (CredentialOperationOwner) -> Unit = {},
-) : AutoCloseable {
+) : CredentialOperationSession {
     private var pending: ((CredentialOperationStep) -> Unit)? = initialReply
     private var cancellationReply: ((CredentialOperationStep) -> Unit)? = null
     private var credential: CredentialSecurityOwner? = null
@@ -39,9 +54,9 @@ internal class CredentialOperationOwner(
         })
     } ?: throw VaultFailure(VaultFailureCode.BUSY) }
 
-    val hasPrivateWork: Boolean get() = terminal == null && !disposed
+    override val hasPrivateWork: Boolean get() = terminal == null && !disposed
     /** Nonsecret native settlement fact; disposing transport bytes cannot rewrite the parent history. */
-    val completedSuccessfully: Boolean get() = completedFact
+    override val completedSuccessfully: Boolean get() = completedFact
     private val cleanupConfirmed: Boolean get() = terminal != null &&
         (terminal as? CredentialOperationStep.Failed)?.code != CredentialOperationFailure.CLEANUP_UNCERTAIN &&
         ownedValue?.get("code") != "vault_storage" &&
@@ -79,7 +94,7 @@ internal class CredentialOperationOwner(
         reply(step)
     }
 
-    fun submit(command: CredentialOperationCommand.Submit, reply: (CredentialOperationStep) -> Unit) {
+    override fun submit(command: CredentialOperationCommand.Submit, reply: (CredentialOperationStep) -> Unit) {
         try {
             if (disposed || command.operation != operation || retiring || terminal != null || !current()) {
                 reply(failed(CredentialOperationFailure.STALE_OPERATION)); return
@@ -104,7 +119,7 @@ internal class CredentialOperationOwner(
     }
 
     /** Ordinary Back is not an OS privacy transition. The parent supplies the exact rewind receipt. */
-    fun revoke(reply: (CredentialOperationStep) -> Unit) {
+    override fun revoke(reply: (CredentialOperationStep) -> Unit) {
         terminal?.let { reply(it); return }
         if (disposed) { reply(failed(CredentialOperationFailure.STALE_OPERATION)); return }
         if (cancellationReply != null) { reply(failed(CredentialOperationFailure.BUSY)); return }
@@ -119,7 +134,7 @@ internal class CredentialOperationOwner(
     }
 
     /** Native protection precedes notification and actual cancellation/drain. */
-    fun retire(reason: String, interruptCredential: Boolean = true) {
+    override fun retire(reason: String, interruptCredential: Boolean) {
         require(reason in CredentialOperationProtocol.revocationReasons)
         if (disposed || terminal != null || retiring) return
         nativeRevocationReason = reason
@@ -136,15 +151,15 @@ internal class CredentialOperationOwner(
         }
     }
 
-    fun resume() { if (!disposed && !retiring && terminal == null) credential?.resume() }
+    override fun resume() { if (!disposed && !retiring && terminal == null) credential?.resume() }
 
     fun recordBiometricEnrollmentRetired() {
         if (!disposed && terminal == null) enrollmentRetired = true
     }
 
     /** Invoke only after the purpose's real native completion/cleanup callback. */
-    fun completed(outcome: String, selectionSession: String? = null,
-        biometricEnrollmentRetired: Boolean = false, value: Map<String, Any?>? = null) {
+    override fun completed(outcome: String, selectionSession: String?,
+        biometricEnrollmentRetired: Boolean, value: Map<String, Any?>?) {
         if (disposed || terminal != null) return
         val owned = value?.let(::copyValue)
         val result = try {
@@ -162,7 +177,7 @@ internal class CredentialOperationOwner(
     fun failed(code: CredentialOperationFailure) = CredentialOperationStep.Failed(operation, code)
 
     /** A failed terminal is also published only after the admitted purpose has settled. */
-    fun settledFailure(code: CredentialOperationFailure) {
+    override fun settledFailure(code: CredentialOperationFailure) {
         if (!disposed && terminal == null) finish(failed(code))
     }
 
