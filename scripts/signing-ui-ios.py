@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -14,6 +16,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -884,7 +887,7 @@ def response_rows(rows: list[dict], profile: str, suffix: str, simulator: str) -
 def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
                           case: str, round_index: int, verifier: Path,
                           response_ur_type: str) -> dict:
-    frames = []
+    tasks = []
     screenshots = []
     for index, row in enumerate(rows, start=1):
         exported_name = row.get("exportedFileName")
@@ -895,8 +898,31 @@ def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
         if not pixels.startswith(b"\x89PNG\r\n\x1a\n"):
             raise AdapterError("response attachment is not PNG")
         decoded = output / f"decoded-{index:03}.json"
-        result = execute(["swift", ROOT / "scripts/decode-qr-screenshot.swift", screenshot, decoded],
-                         timeout=180)
+        tasks.append((index, screenshot, decoded))
+        screenshots.append({"sha256": sha256_bytes(pixels), "bytes": len(pixels)})
+    frames = []
+    with ExitStack() as stack:
+        decoder_script = ROOT / "scripts/decode-qr-screenshot.swift"
+        decoder_command = ["swift", decoder_script]
+        if len(tasks) > 4:
+            temp_dir = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            binary = temp_dir / "decode-qr-screenshot"
+            compiled = execute(["swiftc", "-O", decoder_script, "-o", binary], timeout=180)
+            if compiled.returncode:
+                raise AdapterError("QR screenshot decoder failed to compile")
+            decoder_command = [binary]
+
+        def decode_one(item):
+            index, screenshot, decoded = item
+            result = execute([*decoder_command, screenshot, decoded], timeout=180)
+            return index, result, decoded
+
+        if len(tasks) > 1:
+            with ThreadPoolExecutor(max_workers=min(6, len(tasks))) as executor:
+                results = list(executor.map(decode_one, tasks))
+        else:
+            results = [decode_one(item) for item in tasks]
+    for _, result, decoded in results:
         if result.returncode:
             raise AdapterError("actual response QR screenshot did not decode")
         value = strict_json(decoded, 16 * 1024)
@@ -905,7 +931,6 @@ def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
                 or len(value["frames"]) != 1):
             raise AdapterError("screenshot decoder output changed")
         frames.extend(value["frames"])
-        screenshots.append({"sha256": sha256_bytes(pixels), "bytes": len(pixels)})
     if (not frames or any(not isinstance(frame, str)
                           or not frame.startswith(f"ur:{response_ur_type}/")
                           or len(frame.encode()) > 4096 for frame in frames)):
