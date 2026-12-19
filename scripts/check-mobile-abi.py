@@ -997,6 +997,7 @@ def main():
         ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_uint32,
         ctypes.c_uint32,
     ]
+    library.vault_security_log_read.restype = FinishResult
     library.vault_unified_flow_snapshot.argtypes = [ctypes.c_uint64]
     library.vault_unified_flow_snapshot.restype = FlowSnapshot
     library.vault_custody_export_finish.argtypes = [Token]
