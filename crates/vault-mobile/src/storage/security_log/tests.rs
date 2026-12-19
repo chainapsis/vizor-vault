@@ -17,7 +17,7 @@ use crate::{
         },
     },
     wallet_api::{
-        COMMITTED_CHANGED, MISMATCH, OK, PENDING, STORAGE, UNCHANGED, UNCERTAIN,
+        COMMITTED_CHANGED, MISMATCH, OK, PENDING, STORAGE, UNCERTAIN, UNCHANGED,
         VAULT_WALLET_COMMAND_COMMIT, vault_wallet_call,
     },
 };
@@ -120,7 +120,7 @@ fn test_clock(ms: u64) -> [u8; 24] {
     bytes
 }
 
-fn synthetic_material(seed_offset: u16) -> Zeroizing<Vec<u8>> {
+fn synthetic_material(seed_offset: u16) -> Zeroizing<[u8; 80]> {
     // Public synthetic BIP-39 test words (all-zero words except checksum word).
     // Offset 0 -> checksum 102; iterate valid 24-word checksums for second wallet.
     let mut words = [0_u16; 24];
@@ -128,7 +128,11 @@ fn synthetic_material(seed_offset: u16) -> Zeroizing<Vec<u8>> {
     for last in 0..2048_u16 {
         words[23] = last;
         if let Ok(draft) = vault_store::native_vault::VaultDraft::restore(&words) {
-            return draft.complete_restore().unwrap();
+            return draft
+                .complete_restore()
+                .unwrap()
+                .protected_payload()
+                .unwrap();
         }
     }
     unreachable!("valid synthetic BIP-39 checksum exists");
@@ -162,7 +166,10 @@ fn add_wallet_and_open(root: &[u8], pin: &[u8], seed_offset: u16, now_ms: u64) -
     let auth = wallet_call(4, [&[], &[], &[], &[], &[], &[], &probed.token, &[]]);
     assert_eq!(auth.code, OK);
     let mat = synthetic_material(seed_offset);
-    let staged = wallet_call(9, [root, &[], &[], &[], &mat, &[], &auth.token, &[]]);
+    let staged = wallet_call(
+        9,
+        [root, &[], &[], &[], mat.as_slice(), &[], &auth.token, &[]],
+    );
     assert_eq!(staged.code, PENDING);
     assert_eq!(
         wallet_call(
@@ -297,7 +304,11 @@ fn close_hidden() {
     );
 }
 
-fn read_rows(session: &[u8; 8], day: u32, facts: u32) -> Result<Vec<(u8, u32, u8)>, VaultNativeStatus> {
+fn read_rows(
+    session: &[u8; 8],
+    day: u32,
+    facts: u32,
+) -> Result<Vec<(u8, u32, u8)>, VaultNativeStatus> {
     // SAFETY: `session` is a live 8-byte array for this call.
     let res = unsafe { vault_security_log_read(session.as_ptr(), session.len(), day, facts) };
     if res.status != VaultNativeStatus::Ok {
@@ -497,8 +508,13 @@ fn all_nine_sources_map_to_expected_kinds_and_invalid_inputs_are_refused() {
             VaultNativeStatus::InvalidInput
         );
         assert_eq!(
-            signal(VAULT_SECURITY_SOURCE_NETWORK, &next_session, bad_day, VAULT_FACT_FOREGROUND)
-                .status,
+            signal(
+                VAULT_SECURITY_SOURCE_NETWORK,
+                &next_session,
+                bad_day,
+                VAULT_FACT_FOREGROUND
+            )
+            .status,
             VaultNativeStatus::InvalidInput
         );
         assert_eq!(
@@ -507,16 +523,33 @@ fn all_nine_sources_map_to_expected_kinds_and_invalid_inputs_are_refused() {
         );
     }
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_ROUND_RESPONSE, &next_session, DAY, VAULT_FACT_FOREGROUND)
-            .status,
+        signal(
+            VAULT_SECURITY_SOURCE_ROUND_RESPONSE,
+            &next_session,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .status,
         VaultNativeStatus::InvalidInput
     );
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_NETWORK, &[0; 8], DAY, VAULT_FACT_FOREGROUND).status,
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &[0; 8],
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .status,
         VaultNativeStatus::InvalidInput
     );
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_NETWORK, &[1; 7], DAY, VAULT_FACT_FOREGROUND).status,
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &[1; 7],
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .status,
         VaultNativeStatus::InvalidInput
     );
     // SAFETY: null pointer check must reject without dereferencing.
@@ -607,8 +640,13 @@ fn capture_eligibility_duplicate_end_cancel_and_capture_cap() {
     );
     assert_ne!(cancelled.ticket, 0);
     assert_eq!(
-        vault_security_event(VAULT_SECURITY_EVENT_CANCEL, VAULT_FACT_FOREGROUND, cancelled.ticket, 0)
-            .status,
+        vault_security_event(
+            VAULT_SECURITY_EVENT_CANCEL,
+            VAULT_FACT_FOREGROUND,
+            cancelled.ticket,
+            0
+        )
+        .status,
         VaultNativeStatus::Ok
     );
     assert_eq!(
@@ -717,7 +755,11 @@ fn passcode_change_requires_exact_successor_session_and_same_wallet() {
         vault_security_event(VAULT_SECURITY_EVENT_END, VAULT_FACT_FOREGROUND, t_skip, DAY).flags,
         0
     );
-    assert!(read_rows(&session3, DAY, VAULT_FACT_FOREGROUND).unwrap().is_empty());
+    assert!(
+        read_rows(&session3, DAY, VAULT_FACT_FOREGROUND)
+            .unwrap()
+            .is_empty()
+    );
 
     // Exact +1 successor on same wallet succeeds, while non-passcode sources
     // captured before Lock/reopen or wallet switch are rejected.
@@ -767,7 +809,13 @@ fn passcode_change_requires_exact_successor_session_and_same_wallet() {
     lock_wallet();
     assert_eq!(unlock_wallet(&root, b"333333", 6_000).0, OK);
     assert_eq!(
-        vault_security_event(VAULT_SECURITY_EVENT_END, VAULT_FACT_FOREGROUND, t_cross, DAY).flags,
+        vault_security_event(
+            VAULT_SECURITY_EVENT_END,
+            VAULT_FACT_FOREGROUND,
+            t_cross,
+            DAY
+        )
+        .flags,
         0
     );
     assert_ne!(session_w2, current_session());
@@ -805,8 +853,13 @@ fn hidden_vault_logs_stay_in_memory_only_and_isolate_from_standard_log() {
 
     // Base ticket cannot complete while hidden is open.
     assert_eq!(
-        vault_security_event(VAULT_SECURITY_EVENT_END, VAULT_FACT_FOREGROUND, base_ticket, DAY)
-            .flags,
+        vault_security_event(
+            VAULT_SECURITY_EVENT_END,
+            VAULT_FACT_FOREGROUND,
+            base_ticket,
+            DAY
+        )
+        .flags,
         0
     );
 
@@ -854,11 +907,23 @@ fn hidden_vault_logs_stay_in_memory_only_and_isolate_from_standard_log() {
     .ticket;
     assert_ne!(signed_t, 0);
     assert_eq!(
-        vault_security_event(VAULT_SECURITY_EVENT_END, VAULT_FACT_FOREGROUND, signed_t, DAY).flags,
+        vault_security_event(
+            VAULT_SECURITY_EVENT_END,
+            VAULT_FACT_FOREGROUND,
+            signed_t,
+            DAY
+        )
+        .flags,
         VAULT_SECURITY_FLAG_LOG_FLUSH
     );
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_NETWORK, &session, DAY, VAULT_FACT_FOREGROUND).flags,
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &session,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .flags,
         VAULT_SECURITY_FLAG_LOG_FLUSH
     );
     let policy = vault_policy_setting_logged(
@@ -895,25 +960,44 @@ fn hidden_vault_logs_stay_in_memory_only_and_isolate_from_standard_log() {
     // Enqueue one hidden job, then close & reopen hidden BEFORE flushing:
     // the stale generation must not land in the replacement hidden context!
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_IGNORED, &session, DAY, VAULT_FACT_FOREGROUND).flags,
+        signal(
+            VAULT_SECURITY_SOURCE_IGNORED,
+            &session,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .flags,
         VAULT_SECURITY_FLAG_LOG_FLUSH
     );
     close_hidden();
 
     // Hidden ticket captured before close cannot complete on base.
     assert_eq!(
-        vault_security_event(VAULT_SECURITY_EVENT_END, VAULT_FACT_FOREGROUND, hidden_ticket, DAY)
-            .flags,
+        vault_security_event(
+            VAULT_SECURITY_EVENT_END,
+            VAULT_FACT_FOREGROUND,
+            hidden_ticket,
+            DAY
+        )
+        .flags,
         0
     );
     // Base log is completely empty and no file exists.
-    assert!(read_rows(&session, DAY, VAULT_FACT_FOREGROUND).unwrap().is_empty());
+    assert!(
+        read_rows(&session, DAY, VAULT_FACT_FOREGROUND)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(fs::read_dir(&dirs.log).unwrap().count(), 0);
 
     // Reopening hidden starts empty; the earlier stale queued job is dropped.
     open_hidden(b"extra-secret-word", 0);
     assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
-    assert!(read_rows(&session, DAY, VAULT_FACT_FOREGROUND).unwrap().is_empty());
+    assert!(
+        read_rows(&session, DAY, VAULT_FACT_FOREGROUND)
+            .unwrap()
+            .is_empty()
+    );
     close_hidden();
 }
 
@@ -926,9 +1010,15 @@ fn security_signal_requires_exact_open_session_and_valid_source() {
     let (_root, session) = setup_store_and_open_wallet(b"012345", 0);
 
     let mut wrong_session = session;
-    wrong_session[0] ^= 1;
+    wrong_session[1] ^= 1;
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_NETWORK, &wrong_session, DAY, VAULT_FACT_FOREGROUND).status,
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &wrong_session,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .status,
         VaultNativeStatus::Unavailable
     );
     assert_eq!(
@@ -948,11 +1038,23 @@ fn security_signal_requires_exact_open_session_and_valid_source() {
     assert_eq!(queue_len_for_test(), 0);
 
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_NETWORK, &session, DAY, VAULT_FACT_FOREGROUND).status,
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &session,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .status,
         VaultNativeStatus::Ok
     );
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_IGNORED, &session, DAY, VAULT_FACT_FOREGROUND).status,
+        signal(
+            VAULT_SECURITY_SOURCE_IGNORED,
+            &session,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .status,
         VaultNativeStatus::Ok
     );
     assert_eq!(
@@ -1136,7 +1238,13 @@ fn record_order_queue_cap_day_bounds_and_retention_rules() {
         VAULT_SECURITY_FLAG_LOG_FLUSH
     );
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_NETWORK, &session, 0, VAULT_FACT_FOREGROUND).flags,
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &session,
+            0,
+            VAULT_FACT_FOREGROUND
+        )
+        .flags,
         VAULT_SECURITY_FLAG_LOG_FLUSH
     );
     assert_eq!(
@@ -1147,8 +1255,17 @@ fn record_order_queue_cap_day_bounds_and_retention_rules() {
         ]
     );
     // 90 days kept, 91 days expired on read.
-    assert_eq!(read_rows(&session, 90, VAULT_FACT_FOREGROUND).unwrap().len(), 2);
-    assert!(read_rows(&session, 91, VAULT_FACT_FOREGROUND).unwrap().is_empty());
+    assert_eq!(
+        read_rows(&session, 90, VAULT_FACT_FOREGROUND)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        read_rows(&session, 91, VAULT_FACT_FOREGROUND)
+            .unwrap()
+            .is_empty()
+    );
 
     // Write at ACTIVITY_MAX_DAY; backward clock at DAY keeps it visible.
     assert_eq!(
@@ -1210,13 +1327,24 @@ fn waiting_cleared_failures_saturate_wait_across_hidden_and_respect_landed_rule(
     // failures into the hidden log or consume waiting_failures!
     open_hidden(b"extra", 0);
     assert_eq!(
-        vault_security_event(VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_FACT_FOREGROUND, 0, DAY)
-            .flags,
+        vault_security_event(
+            VAULT_SECURITY_EVENT_FLUSH_PENDING,
+            VAULT_FACT_FOREGROUND,
+            0,
+            DAY
+        )
+        .flags,
         0
     );
     assert_eq!(waiting_failures_for_test(), 3);
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_NETWORK, &session, DAY, VAULT_FACT_FOREGROUND).status,
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &session,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .status,
         VaultNativeStatus::Ok
     );
     assert_eq!(
@@ -1228,12 +1356,19 @@ fn waiting_cleared_failures_saturate_wait_across_hidden_and_respect_landed_rule(
 
     // Pre-rename failure restores waiting_failures so nothing is lost.
     assert_eq!(
-        vault_security_event(VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_FACT_FOREGROUND, 0, DAY)
-            .flags,
+        vault_security_event(
+            VAULT_SECURITY_EVENT_FLUSH_PENDING,
+            VAULT_FACT_FOREGROUND,
+            0,
+            DAY
+        )
+        .flags,
         VAULT_SECURITY_FLAG_LOG_FLUSH
     );
     assert_eq!(waiting_failures_for_test(), 0);
-    arm_fault(FaultStage::BeforeRename, || Err(io::Error::other("pre-rename")));
+    arm_fault(FaultStage::BeforeRename, || {
+        Err(io::Error::other("pre-rename"))
+    });
     assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
     clear_fault();
     assert_eq!(
@@ -1244,8 +1379,13 @@ fn waiting_cleared_failures_saturate_wait_across_hidden_and_respect_landed_rule(
 
     // Post-rename ("landed") failure does NOT restore waiting_failures.
     assert_eq!(
-        vault_security_event(VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_FACT_FOREGROUND, 0, DAY)
-            .flags,
+        vault_security_event(
+            VAULT_SECURITY_EVENT_FLUSH_PENDING,
+            VAULT_FACT_FOREGROUND,
+            0,
+            DAY
+        )
+        .flags,
         VAULT_SECURITY_FLAG_LOG_FLUSH
     );
     arm_fault(FaultStage::BeforeDirectorySync, || {
@@ -1318,7 +1458,13 @@ fn delete_commit_retires_log_before_document_and_releases_only_on_exact_unchange
     // Case A: log retire failure blocks removal commit BEFORE document changes;
     // cancel proves unchanged and releases retirement.
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_NETWORK, &session, DAY, VAULT_FACT_FOREGROUND).flags,
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &session,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .flags,
         VAULT_SECURITY_FLAG_LOG_FLUSH
     );
     let token_a = stage_removal(&root, b"012345", 2_000);
@@ -1340,6 +1486,32 @@ fn delete_commit_retires_log_before_document_and_releases_only_on_exact_unchange
     let cancel_a = wallet_call(10, [&[], &[], &[], &[], &[], &[], &token_a, &[]]);
     assert_eq!(cancel_a.code, OK);
     assert_eq!(cancel_a.extra.as_slice(), &[UNCHANGED]);
+    // Queue a pre-retire-like job with the old revision by staging a second
+    // signal before retire, cancelling without flushing in between, then flushing
+    // after release so only `revision != expected_revision` drops it.
+    assert_eq!(
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &session,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .flags,
+        VAULT_SECURITY_FLAG_LOG_FLUSH
+    );
+    let token_a2 = stage_removal(&root, b"012345", 2_500);
+    arm_fault(FaultStage::BeforeUnlink, || Err(io::Error::other("unlink")));
+    let commit_a2 = wallet_call(
+        VAULT_WALLET_COMMAND_COMMIT,
+        [&[], &[], &[], &[], &[], &[], &token_a2, &[]],
+    );
+    clear_fault();
+    assert_eq!(commit_a2.code, STORAGE);
+    assert_eq!(commit_a2.extra.as_slice(), &[UNCHANGED]);
+    let cancel_a2 = wallet_call(10, [&[], &[], &[], &[], &[], &[], &token_a2, &[]]);
+    assert_eq!(cancel_a2.code, OK);
+    assert_eq!(cancel_a2.extra.as_slice(), &[UNCHANGED]);
+    assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
     // Log is usable again; queued pre-retire write was dropped by revision fence.
     assert_eq!(
         read_rows(&session, DAY, VAULT_FACT_FOREGROUND).unwrap(),
@@ -1372,7 +1544,13 @@ fn delete_commit_retires_log_before_document_and_releases_only_on_exact_unchange
     assert_eq!(cancel_b.extra.as_slice(), &[UNCHANGED]);
     // Released: new writes succeed.
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_IGNORED, &session, DAY, VAULT_FACT_FOREGROUND).status,
+        signal(
+            VAULT_SECURITY_SOURCE_IGNORED,
+            &session,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .status,
         VaultNativeStatus::Ok
     );
     assert_eq!(
@@ -1397,7 +1575,13 @@ fn delete_commit_retires_log_before_document_and_releases_only_on_exact_unchange
     let cancel_c = wallet_call(10, [&[], &[], &[], &[], &[], &[], &token_c, &[]]);
     assert_eq!(cancel_c.code, OK);
     assert_eq!(cancel_c.extra.as_slice(), &[UNCERTAIN]);
-    assert!(LOG_STATE.lock().unwrap().retired.contains(&wallet_key(&wallet_id)));
+    assert!(
+        LOG_STATE
+            .lock()
+            .unwrap()
+            .retired
+            .contains(&wallet_key(&wallet_id))
+    );
 
     // Case D: clean removal commit deletes log and retains retirement permanently.
     crate::storage::reset_for_test();
@@ -1408,7 +1592,13 @@ fn delete_commit_retires_log_before_document_and_releases_only_on_exact_unchange
     let key2 = wallet_key(&wid2);
     let log_file2 = dirs2.log.join(key_hex(&key2));
     assert_eq!(
-        signal(VAULT_SECURITY_SOURCE_NETWORK, &session2, DAY, VAULT_FACT_FOREGROUND).status,
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &session2,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .status,
         VaultNativeStatus::Ok
     );
     assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
@@ -1462,7 +1652,11 @@ fn file_attacks_tampering_and_protection_callbacks_fail_closed() {
         verify: Some(probe_verify),
     };
     dirs.install(VAULT_STORAGE_AREA_VAULT, &dirs.vault, None);
-    dirs.install(VAULT_STORAGE_AREA_SECURITY_LOG, &dirs.log, Some(&protection));
+    dirs.install(
+        VAULT_STORAGE_AREA_SECURITY_LOG,
+        &dirs.log,
+        Some(&protection),
+    );
     dirs.install(VAULT_STORAGE_AREA_POLICY, &dirs.policy, None);
 
     let (_root, session) = setup_store_and_open_wallet(b"012345", 0);
@@ -1473,8 +1667,13 @@ fn file_attacks_tampering_and_protection_callbacks_fail_closed() {
     probe.apply_fail = true;
     note_cleared_failures(4);
     assert_eq!(
-        vault_security_event(VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_FACT_FOREGROUND, 0, DAY)
-            .flags,
+        vault_security_event(
+            VAULT_SECURITY_EVENT_FLUSH_PENDING,
+            VAULT_FACT_FOREGROUND,
+            0,
+            DAY
+        )
+        .flags,
         VAULT_SECURITY_FLAG_LOG_FLUSH
     );
     assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
@@ -1485,8 +1684,13 @@ fn file_attacks_tampering_and_protection_callbacks_fail_closed() {
     // Post-rename verify failure counts as landed (does not restore FailedUnlock).
     probe.verify_fail = true;
     assert_eq!(
-        vault_security_event(VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_FACT_FOREGROUND, 0, DAY)
-            .flags,
+        vault_security_event(
+            VAULT_SECURITY_EVENT_FLUSH_PENDING,
+            VAULT_FACT_FOREGROUND,
+            0,
+            DAY
+        )
+        .flags,
         VAULT_SECURITY_FLAG_LOG_FLUSH
     );
     assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
@@ -1602,15 +1806,21 @@ fn uninstalled_security_log_leaves_existing_commands_files_and_bytes_unchanged()
         wallet_call(25, [&[], &[], &[], &[], &[], &[], &session, &wallet_id]).code,
         OK
     );
-    let sealed = wallet_call(
-        28,
-        [&[], &[], &[], &[], &[], &event, &session, &wallet_id],
-    );
+    let sealed = wallet_call(28, [&[], &[], &[], &[], &[], &event, &session, &wallet_id]);
     assert_eq!(sealed.code, OK);
     assert_eq!(sealed.extra.len(), security_log_sealed_bytes());
     let plain = wallet_call(
         29,
-        [&[], &[], &[], &[], &sealed.extra, &day, &session, &wallet_id],
+        [
+            &[],
+            &[],
+            &[],
+            &[],
+            &sealed.extra,
+            &day,
+            &session,
+            &wallet_id,
+        ],
     );
     assert_eq!(plain.code, OK);
     assert_eq!(plain.extra.as_slice(), &[1, 1, 3, 0, 0, 0x4e, 0x20, 1]);
@@ -1680,7 +1890,10 @@ fn uninstalled_security_log_leaves_existing_commands_files_and_bytes_unchanged()
     let bg = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 6_002, VAULT_FACT_DEVICE_SAFE, 0);
     assert_eq!(bg.status, VaultNativeStatus::Ok);
     assert_eq!(bg.effects & !((1 << 23) - 1), 0);
-    assert!(!dirs.log.exists(), "uninstalled security log must create no directory");
+    assert!(
+        !dirs.log.exists(),
+        "uninstalled security log must create no directory"
+    );
 }
 
 fn record_fixture_json() -> String {
@@ -1802,8 +2015,12 @@ fn security_log_v1_fixture_matches_rust_owner() {
     if std::env::var_os("VAULT_WRITE_ADAPTER_CONTRACTS").is_some() {
         fs::write(&path, &generated).unwrap();
     }
-    let committed = fs::read_to_string(&path)
-        .unwrap_or_else(|_| panic!("missing {}; run with VAULT_WRITE_ADAPTER_CONTRACTS=1", path.display()));
+    let committed = fs::read_to_string(&path).unwrap_or_else(|_| {
+        panic!(
+            "missing {}; run with VAULT_WRITE_ADAPTER_CONTRACTS=1",
+            path.display()
+        )
+    });
     assert_eq!(
         committed, generated,
         "fixtures/app/security_log_v1.json drifted from Rust security log owner"
