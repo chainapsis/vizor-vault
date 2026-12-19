@@ -214,9 +214,13 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn("if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null", view)
         self.assertIn("check(activity.intakeBudgetInput == null && activity.byteBoundaryInput == null)", view)
         self.assertIn("fun sourcePartsSnapshot()", view)
+        self.assertIn(
+            "private val readSelected: (Long, String, String) -> Map<String, Any?> = E2ESelectedMailbox::read",
+            view,
+        )
         rebound = view.split("private fun sourcePartRebound", 1)[1].split("fun sourcePartFrameResult", 1)[0]
         self.assertIn("check(record === activeRecord)", rebound)
-        self.assertIn("E2ESelectedMailbox.read(ticket, binding.id, binding.handle)", rebound)
+        self.assertIn("val snapshot = readSelected(ticket, binding.id, binding.handle)", rebound)
         self.assertIn('snapshot["revision"] == 1', rebound)
         self.assertIn('progress["uniqueFragments"] == 1', rebound)
         self.assertIn("binding.captureGeneration == record.source.admission.generation", rebound)

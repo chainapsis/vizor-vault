@@ -307,11 +307,37 @@ class FinishResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("response", Buffer)]
 
 
+_PUBLIC_TESTNET_STORAGE = None
+
+
+def ensure_public_testnet_storage(library):
+    """Install one private temporary vault area for this fixture process."""
+    global _PUBLIC_TESTNET_STORAGE
+    if _PUBLIC_TESTNET_STORAGE is not None:
+        return _PUBLIC_TESTNET_STORAGE
+    wallet_storage = tempfile.mkdtemp(prefix="vault-wallet-abi-")
+    atexit.register(shutil.rmtree, wallet_storage, True)
+    storage_path = wallet_storage.encode()
+    storage_source = (ctypes.c_uint8 * len(storage_path)).from_buffer_copy(storage_path)
+    library.vault_storage_install.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_void_p,
+    ]
+    library.vault_storage_install.restype = ctypes.c_uint32
+    try:
+        assert library.vault_storage_install(1, storage_source, len(storage_path), None) == 0
+    finally:
+        ctypes.memset(storage_source, 0, len(storage_source))
+    _PUBLIC_TESTNET_STORAGE = wallet_storage
+    return wallet_storage
+
+
 def authorize_public_testnet_fixture(library):
     """Create a real selected public vault and ACK its exact Testnet credential proof.
 
-    Uses the installed temporary vault area; this is C ABI evidence, not OS storage evidence.
+    Installs one private temporary vault area for this process; this is C ABI
+    evidence, not OS storage evidence.
     """
+    ensure_public_testnet_storage(library)
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {
         "vault_wallet_call": ([ctypes.c_uint32, pointer, ctypes.c_size_t], FinishResult),
@@ -852,18 +878,7 @@ def main():
     assert (after_rejection.status, after_rejection.network, after_rejection.epoch) == (
         initial_network.status, initial_network.network, initial_network.epoch,
     )
-    wallet_storage = tempfile.mkdtemp(prefix="vault-wallet-abi-")
-    atexit.register(shutil.rmtree, wallet_storage, True)
-    storage_path = wallet_storage.encode()
-    storage_source = (ctypes.c_uint8 * len(storage_path)).from_buffer_copy(storage_path)
-    library.vault_storage_install.argtypes = [
-        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_void_p,
-    ]
-    library.vault_storage_install.restype = ctypes.c_uint32
-    try:
-        assert library.vault_storage_install(1, storage_source, len(storage_path), None) == 0
-    finally:
-        ctypes.memset(storage_source, 0, len(storage_source))
+    wallet_storage = ensure_public_testnet_storage(library)
 
     generation, authorization = authorize_public_testnet_fixture(library)
     assert library.vault_network_switch_begin(2, generation, 32, None, 0).status == 6

@@ -1,5 +1,12 @@
+use std::{
+    fs,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use vault_mobile::*;
 use vault_protocol::NetworkId;
+
+const VAULT_STORAGE_AREA_VAULT: u32 = 1;
 
 pub type Result<T> = std::result::Result<T, VaultNativeStatus>;
 pub fn check(status: VaultNativeStatus) -> Result<()> {
@@ -73,6 +80,38 @@ impl Drop for Buffer {
     }
 }
 
+/// One private host directory for this process's synthetic vault files.
+struct TempStorage {
+    path: PathBuf,
+}
+impl TempStorage {
+    fn install() -> Result<Self> {
+        let mut nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |value| value.as_nanos());
+        nonce ^= u128::from(std::process::id()) << 64;
+        let path =
+            std::env::temp_dir().join(format!("vault-simulator-{}-{nonce}", std::process::id()));
+        let bytes = path.as_os_str().as_encoded_bytes();
+        // SAFETY: The absolute path is live for this call and the host passes no
+        // platform protection callback.
+        check(unsafe {
+            vault_storage_install(
+                VAULT_STORAGE_AREA_VAULT,
+                bytes.as_ptr(),
+                bytes.len(),
+                std::ptr::null(),
+            )
+        })?;
+        Ok(Self { path })
+    }
+}
+impl Drop for TempStorage {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
 const INVALID: VaultNativeStatus = VaultNativeStatus::InvalidInput;
 struct Reply {
     data: Buffer,
@@ -82,29 +121,15 @@ impl Reply {
     fn token(&self) -> &[u8] {
         &self.data.bytes()[12..44]
     }
-    fn counter(&self) -> &[u8] {
-        &self.data.bytes()[self.fields[0].clone()]
-    }
-    fn document(&self) -> &[u8] {
-        &self.data.bytes()[self.fields[1].clone()]
-    }
     fn extra(&self) -> &[u8] {
         &self.data.bytes()[self.fields[2].clone()]
     }
     fn acknowledge(&self) -> Result<Self> {
-        call(
-            4,
-            [
-                &[],
-                self.document(),
-                self.counter(),
-                &[],
-                &[],
-                &[],
-                self.token(),
-                &[],
-            ],
-        )
+        let committed = call(33, [&[], &[], &[], &[], &[], &[], self.token(), &[]])?;
+        if committed.extra().len() != 1 || !matches!(committed.extra()[0], 0 | 1) {
+            return Err(INVALID);
+        }
+        call(4, [&[], &[], &[], &[], &[], &[], self.token(), &[]])
     }
 }
 
@@ -152,10 +177,10 @@ fn call(command: u32, fields: [&[u8]; 8]) -> Result<Reply> {
     Ok(Reply { data, fields })
 }
 
-// One in-memory installation. Only a compiled public BIP39 test vector is accepted.
+// One synthetic installation. Only a compiled public BIP39 test vector is accepted.
 pub struct Wallet {
     root: Reply,
-    current: Reply,
+    _storage: TempStorage,
 }
 impl Wallet {
     pub fn hidden(&self, extra: &'static str) -> Result<()> {
@@ -188,7 +213,7 @@ impl Wallet {
             5,
             [
                 self.root.extra(),
-                self.current.document(),
+                &[],
                 &[],
                 &[],
                 &[],
@@ -211,7 +236,7 @@ impl Wallet {
             5,
             [
                 self.root.extra(),
-                self.current.document(),
+                &[],
                 &[],
                 &[],
                 &intent[..],
@@ -265,22 +290,26 @@ impl Wallet {
     }
 
     pub fn open() -> Result<Self> {
+        let storage = TempStorage::install()?;
         let setup = Work::start(VAULT_WORK_SETUP)?;
         let mut words = [0u8; 48];
         words[47] = 102;
         // SAFETY: 24 big-endian dictionary indices remain immutable for restore.
         let draft = unsafe { vault_custody_restore(words.as_ptr(), words.len()) };
         check(draft.status)?;
-        let root = call(0, [&[]; 8])?;
-        let current = call(1, [root.extra(), &[], &[], &[], &[], &[], &[], &[]])?;
-        let mut wallet = Self { root, current };
+        let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])?;
+        call(1, [root.extra(), &[], &[], &[], &[], &[], &[], &[]])?;
+        let mut wallet = Self {
+            root,
+            _storage: storage,
+        };
         let addition = wallet.credential(6, &[], &[])?;
         let staged = call(
             14,
             [
                 wallet.root.extra(),
-                wallet.current.document(),
-                wallet.current.counter(),
+                &[],
+                &[],
                 &[],
                 &draft.lease.bytes,
                 &[],
@@ -289,7 +318,6 @@ impl Wallet {
             ],
         )?;
         staged.acknowledge()?;
-        wallet.current = staged;
 
         // Committing the selected document already installs viewing. As in
         // install_viewing_for_test, do not install again when it is ready.
@@ -304,26 +332,13 @@ impl Wallet {
         let mut clock = [0; 24];
         clock[..16].fill(1);
         let root = self.root.extra();
-        let doc = self.current.document();
-        let reserved = call(
-            2,
-            [
-                root,
-                doc,
-                self.current.counter(),
-                &[],
-                intent,
-                &clock,
-                session,
-                &[kind],
-            ],
-        )?;
+        let reserved = call(2, [root, &[], &[], &[], intent, &clock, session, &[kind]])?;
         let prepared = call(
             3,
             [
                 root,
-                doc,
-                reserved.counter(),
+                &[],
+                &[],
                 b"012345",
                 &[],
                 &clock,
@@ -332,7 +347,6 @@ impl Wallet {
             ],
         )?;
         let ack = prepared.acknowledge()?;
-        self.current = prepared;
         work.end()?;
         Ok(ack)
     }
