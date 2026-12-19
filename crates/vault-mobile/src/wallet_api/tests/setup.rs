@@ -970,6 +970,127 @@ fn capture_and_screenshot_have_their_own_outcomes_and_accept_a_native_wipe_once(
 }
 
 #[test]
+fn pending_release_retries_with_backoff_and_one_grace_budget_after_a_sleep_gap() {
+    // A sleep gap past the cleanup deadline gets one 10 s grace budget, with
+    // the same revision on the late attempt and no wake for the passed deadline.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
+        );
+        let (kind, revision, token) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(token.as_slice(), &AUTH);
+        let pending = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_PENDING,
+            revision,
+            &[],
+            NOW + 1,
+        );
+        assert_eq!(pending.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        assert_eq!(pending.wake_ms, 10, "first PENDING back-off is 10 ms");
+        assert_eq!(
+            crate::vault_work_faults() & (1 << crate::VAULT_WORK_SETUP),
+            0
+        );
+        // The process slept past the cleanup deadline: one late attempt is
+        // announced with the same revision, and no wake is set for it.
+        let before = snapshot(ticket);
+        let late = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 200_000, FOREGROUND, 0);
+        assert_ne!(late.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_eq!(late.wake_ms, 0, "no wake for a passed deadline");
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        assert_eq!(
+            snap.revision, before.revision,
+            "late attempt keeps revision"
+        );
+        let (kind, revision, token) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(token.as_slice(), &AUTH);
+        assert_eq!(revision, before.revision);
+        let pending = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_PENDING,
+            revision,
+            &[],
+            NOW + 200_000,
+        );
+        assert_eq!(pending.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        assert_eq!(
+            pending.wake_ms, 20,
+            "back-off doubles inside the grace budget"
+        );
+        assert_eq!(
+            crate::vault_work_faults() & (1 << crate::VAULT_WORK_SETUP),
+            0,
+            "sleep gap is not a fault while the new budget runs"
+        );
+        // A second gap inside that budget does not renew it.
+        let expired = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 210_000, FOREGROUND, 0);
+        assert_eq!(expired.wake_ms, 0);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+        assert_eq!(snap.cleanup, 2);
+        assert_ne!(
+            crate::vault_work_faults() & (1 << crate::VAULT_WORK_SETUP),
+            0
+        );
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    }
+    // Without a sleep gap, the original 120 s budget still latches at its end.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW);
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        let pending = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_PENDING,
+            revision,
+            &[],
+            NOW + 119_000,
+        );
+        assert_eq!(pending.wake_ms, 10);
+        let before = snapshot(ticket);
+        let retried = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 119_010, FOREGROUND, 0);
+        assert_ne!(retried.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_ne!(revision, before.revision);
+        let ended = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_PENDING,
+            revision,
+            &[],
+            NOW + 120_000,
+        );
+        assert_eq!(ended.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.cleanup, 2);
+        assert_ne!(
+            crate::vault_work_faults() & (1 << crate::VAULT_WORK_SETUP),
+            0
+        );
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    }
+}
+
+#[test]
 fn capture_during_commit_or_ack_lets_the_durable_result_decide() {
     // Capture while COMMIT is in flight waits for the settlement byte and
     // completes as saved; capture during ACK also completes as saved.
@@ -3477,7 +3598,8 @@ fn bound_biometric_factor_is_retired_only_after_proved_non_write() {
         let seen = drive_terminal_releases(ticket, NOW + 3);
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);
-        assert_eq!(snapshot(ticket).cleanup, 2);
+        assert_eq!(snapshot(ticket).outcome, VAULT_SETUP_OUTCOME_STORAGE);
+        assert_eq!(snapshot(ticket).cleanup, 0);
         assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
     }
 }
