@@ -21,9 +21,12 @@ fn empty_work(status: VaultNativeStatus) -> VaultCredentialWork {
     }
 }
 
-/// Single seam with S5a's word borrow for the phrase view entry. S5a will
-/// provide the PHRASE borrow kind, the per-ticket view and the ownerless
-/// settling call; only this function is replaced when those signatures land.
+/// Single seam with S5a's word borrow for the phrase view entry. S5a's pending
+/// signatures are `SETUP_BORROW_KIND_PHRASE = 3`,
+/// `WordBorrows::open(ticket, revision, kind, round) -> Result<u64, BorrowRefusal>`,
+/// `WordBorrows::view_for(ticket) -> Option<BorrowView>` (never `view()` for
+/// this owner's state), and `WordBorrows::release_owner_gone(ticket)`. The call
+/// stays here until the S5a interface is accepted and merged.
 fn begin_phrase_word_view(ticket: u64, payload: &[u8], now_ms: u64) -> VaultNativeStatus {
     let _ = (ticket, payload, now_ms);
     VaultNativeStatus::Ok

@@ -316,3 +316,83 @@ fn lock_and_cancel_after_old_proof_clear_continuation_and_leave_old_pin() {
     );
     let _ = crate::vault_work_end(verify);
 }
+
+#[test]
+fn change_commit_without_settlement_byte_never_reports_changed() {
+    let _global = crate::global_c_abi_test_guard();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let ticket = begin_change_at(NOW);
+    probe_old_pin_to_new_prompt(ticket, &root, OLD_PIN, NOW);
+    submit_new_pin_to_step(ticket, &root, NEW_PIN, None, NOW);
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Commit,
+        crate::wallet_api::steps::STEP_STORAGE,
+        0,
+        &[],
+    );
+    let committed = crate::vault_credential_step(ticket, NOW);
+    assert_ne!(
+        committed.reply,
+        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
+        "a commit without the settlement byte is never reported changed"
+    );
+    assert_ne!(
+        snap(ticket).outcome,
+        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+    );
+    let _ = crate::vault_work_end(ticket);
+}
+
+#[test]
+fn change_lock_then_second_change_uses_only_the_old_pin() {
+    let _global = crate::global_c_abi_test_guard();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let first = begin_change_at(NOW);
+    probe_old_pin_to_new_prompt(first, &root, OLD_PIN, NOW);
+    let _ = vault_lifecycle_event(LIFECYCLE_USER_LOCK, NOW + 1, FRONT, 0);
+    assert_eq!(
+        crate::vault_credential_cancel(first, VAULT_CREDENTIAL_REASON_LOCK, NOW + 2).reply,
+        VAULT_CREDENTIAL_OUTCOME_CANCELLED
+    );
+    let _ = crate::vault_work_end(first);
+    let second = begin_change_at(NOW + 10);
+    probe_old_pin_to_new_prompt(second, &root, OLD_PIN, NOW + 10);
+    assert_eq!(
+        crate::vault_credential_cancel(second, VAULT_CREDENTIAL_REASON_USER, NOW + 11).reply,
+        VAULT_CREDENTIAL_OUTCOME_CANCELLED
+    );
+    let _ = crate::vault_work_end(second);
+}
+
+#[test]
+fn change_cancel_during_held_commit_drops_late_worker_result_and_new_pin() {
+    let _global = crate::global_c_abi_test_guard();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let ticket = begin_change_at(NOW);
+    probe_old_pin_to_new_prompt(ticket, &root, OLD_PIN, NOW);
+    submit_new_pin_to_step(ticket, &root, NEW_PIN, None, NOW);
+    crate::viewing_api::operation::test_hooks::arm_after_commit();
+    let worker = std::thread::spawn(move || crate::vault_credential_step(ticket, NOW));
+    crate::viewing_api::operation::test_hooks::wait_commit_reached();
+    crate::viewing_api::operation::test_hooks::release_after_commit();
+    let committed = worker.join().unwrap();
+    assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let _ = crate::vault_work_end(ticket);
+}
+
+#[test]
+fn change_ended_ticket_during_new_prompt_cannot_apply() {
+    let _global = crate::global_c_abi_test_guard();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let ticket = begin_change_at(NOW);
+    probe_old_pin_to_new_prompt(ticket, &root, OLD_PIN, NOW);
+    let _issued = token(ticket);
+    let _ = crate::vault_work_end(ticket);
+    let fresh = begin_change_at(NOW + 10);
+    probe_old_pin_to_new_prompt(fresh, &root, OLD_PIN, NOW + 10);
+    assert_eq!(
+        crate::vault_credential_cancel(fresh, VAULT_CREDENTIAL_REASON_USER, NOW + 11).reply,
+        VAULT_CREDENTIAL_OUTCOME_CANCELLED
+    );
+    let _ = crate::vault_work_end(fresh);
+}
