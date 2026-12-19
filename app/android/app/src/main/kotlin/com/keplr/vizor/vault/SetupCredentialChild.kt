@@ -57,7 +57,7 @@ internal class SetupCredentialChild( workEffects: PrivateWorkEffects, override v
     override val completedSuccessfully: Boolean get() = completedFact
     val explicitUserRevoke: Boolean get() = retiring && cancelHint == null
     private fun apply(result: LifecycleResult): LifecycleResult = effects.apply(result)
-    fun start(parent: Long, method: WalletCredentialMethod, profile: AndroidVaultProfile?, rewind: () -> Unit, terminal: () -> Unit) { check(!started && !disposed && terminal == null)
+    fun start(parent: Long, method: WalletCredentialMethod, profile: AndroidVaultProfile?, rewind: () -> Unit, terminal: () -> Unit) { check(!started && !disposed && this.terminal == null)
         onRewind = rewind; onTerminal = terminal
         beginOnly(parent, method, profile)
         dispatch() }
