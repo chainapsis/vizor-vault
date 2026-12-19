@@ -917,9 +917,10 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
             if !preview.detach(session) { ok = false }
           }
           if ok {
-            self.channelRetirement.retire { [weak self] in
-              self?.finishPhysicalClose(true)
-            }
+            // Deliver the terminal response before retiring the view channel:
+            // address/shared-spend acceptance waits for this exact physical close.
+            self.finishPhysicalClose(true)
+            self.channelRetirement.retire()
           } else {
             self.finishPhysicalClose(false)
           }
@@ -948,6 +949,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     if ok {
       closeResult = true
       closed = true
+      adapter?.reportHiddenOnce(cameraId: hostCameraId)
     } else {
       // A failed close is never cached: a later attempt must stop the session.
       closeResult = nil
