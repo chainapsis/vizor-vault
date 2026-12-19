@@ -578,24 +578,12 @@ extension NativeBridge {
       catch {
         result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage, message: "Vault did not close.")); return
       }
-      guard bindWalletWork(routing.sessionCall, reserved), let ticket = reserved.privateWork?.ticket else {
+      guard bindWalletWork(routing.sessionCall, reserved) else {
         reserved.close()
         result(Self.flutterError(code: "vault_busy", message: "Vault did not close.")); return
       }
-      let closeRes = vault_extra_word_close(ticket, IOSMonotonicClock.milliseconds())
-      vault.lifecycleDriver.apply(closeRes)
-      if closeRes.reply != 0 {
-        reserved.close()
-        switch closeRes.reply {
-        case VAULT_EXTRA_WORD_OUTCOME_CLOSED: result(["version": 1, "id": id, "status": "closed"])
-        case VAULT_EXTRA_WORD_OUTCOME_ABSENT: result(["version": 1, "id": id, "status": "absent"])
-        default: result(Self.flutterError(failure: IOSExtraWordInputOwner.outcomeFailure(closeRes.reply), message: "Vault did not close."))
-        }
-        return
-      }
-      var answerRes = closeRes
-      answerRes.ticket = vault_extra_word_snapshot(ticket).close_ticket
-      vault.lifecycleDriver.answer(answerRes) { reply in
+      let closeRes = vault.lifecycleDriver.send(VAULT_LIFECYCLE_CLOSE_HIDDEN)
+      vault.lifecycleDriver.answer(closeRes) { reply in
         reserved.close()
         switch reply {
         case VAULT_LIFECYCLE_REPLY_CLOSED: result(["version": 1, "id": id, "status": "closed"])
