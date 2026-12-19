@@ -16,6 +16,8 @@ pub use protected_switch::{
     VaultSwitchSnapshot, vault_protected_switch_ack, vault_protected_switch_begin,
     vault_protected_switch_cancel, vault_protected_switch_snapshot, vault_protected_switch_step,
 };
+#[cfg(test)]
+pub(crate) use switch::arm_commit_window_hook_for_test;
 pub use switch::{
     vault_network_switch_begin, vault_network_switch_cancel, vault_network_switch_commit,
     vault_network_switch_prepare,

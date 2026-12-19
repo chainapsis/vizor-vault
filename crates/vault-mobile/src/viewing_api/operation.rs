@@ -926,6 +926,12 @@ impl CredentialOperations {
         self.flow.as_ref().is_some_and(CredentialFlow::active)
     }
 
+    pub(crate) fn busy(&self) -> bool {
+        self.flow
+            .as_ref()
+            .is_some_and(|flow| flow.active() || flow.release.running())
+    }
+
     fn current(&self, ticket: u64) -> Option<&CredentialFlow> {
         self.flow.as_ref().filter(|flow| flow.ticket == ticket)
     }
@@ -1252,7 +1258,10 @@ fn begin_inner(
     if kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL && owner.operation.approval_consumed(intent) {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_CONSUMED);
     }
-    if owner.operation.active()
+    // A credential that belongs to the active protected slot's own ticket is
+    // allowed; every other credential start is refused while the slot is busy.
+    if owner.protected.slot_busy_except(ticket)
+        || owner.operation.active()
         || owner.biometric_settings.active()
         || owner.presentation_write.active()
     {

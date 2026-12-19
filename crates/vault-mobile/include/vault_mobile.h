@@ -2000,8 +2000,17 @@ VaultLifecycleResult vault_addition_effects_done(uint64_t ticket, uint32_t revis
 
 /* Single-slot owner keeping protected operations mutually exclusive. Reuses
  * CREDENTIAL_CHANGED (bit 30). retry_delay_ms == 0 means act now; > 0 means
- * wait and send WAKE. While VAULT_PROTECTED_FLAG_RELEASE_PENDING is set, an
- * in-flight worker/release can still change or finalize the outcome. */
+ * wait and send WAKE; a held action is not acknowledged before it runs. While
+ * VAULT_PROTECTED_FLAG_RELEASE_PENDING is set, an in-flight worker/release can
+ * still change or finalize the outcome. The first cancel/expiry/background/
+ * Lock/detach reason wins. A 120-second sleep-inclusive total limit ends lost
+ * native work as VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN, requests Lock and
+ * frees the slot. CANCEL reports VAULT_PROTECTED_ACTION_CANCEL even when no
+ * worker was started; cancel reports the terminal outcome once no release is
+ * pending. Slot begin refuses while an ended credential/settings/rename release
+ * or the setup addition decision runs; credential, settings, rename, setup,
+ * extra-word and addition refuse while the slot is busy, except the credential
+ * belonging to the active slot ticket. */
 typedef struct VaultProtectedSnapshot {
   uint64_t ticket;
   uint32_t intent;
@@ -2027,7 +2036,14 @@ VaultLifecycleResult vault_protected_ack(uint64_t ticket, uint32_t revision,
 uint32_t vault_protected_is_slot_free(void);
 
 /* Protected network-switch coordinator over the single protected slot and
- * existing vault_credential_* kind-7 verification-only proof. Reuses bit 30. */
+ * existing vault_credential_* kind-7 verification-only proof. Reuses bit 30.
+ * AUTHORIZED checks the bound fresh proof before staging. BEGIN is held until
+ * ACTIVE and has no started worker while held; ACTIVE starts it. A cancel,
+ * Lock, background, deadline or ticket end while a worker runs reports
+ * VAULT_SWITCH_ACTION_CANCEL and the real commit refuses, including inside the
+ * post-retirement commit window. First cancel reason wins. Lost native work at
+ * the total limit ends CLEANUP_UNCERTAIN with Lock and a free slot; a durable
+ * commit settles as COMPLETED. */
 typedef struct VaultSwitchSnapshot {
   uint64_t ticket;
   uint32_t target;
@@ -2051,8 +2067,15 @@ VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
 
 /* Protected account and receive-address reveal coordinator over the single
  * protected slot. Reuses bit 30. One-time read erases the buffer on every exit.
- * Plain account QR output is capped at 1,536 bytes; receive-address and
- * Quantum-Safe display JSON are capped at 96 KiB. */
+ * Step AUTHORIZED checks the reveal proof itself and otherwise refuses DENIED:
+ * no proof, no account. A held RENDER while inactive owns no started worker;
+ * ACTIVE calls begin_work and marks release pending. Cancel, background, Lock,
+ * detach or deadline while held ends at once; first cancel reason wins. Lost
+ * native work at the total limit ends CLEANUP_UNCERTAIN with Lock and a free
+ * slot. A held action is not acknowledged before it runs. CANCEL reports
+ * VAULT_REVEAL_ACTION_CANCEL even when nothing started. Plain account QR output
+ * is capped at 1,536 bytes; receive-address and Quantum-Safe display JSON are
+ * capped at 96 KiB. */
 typedef struct VaultRevealSnapshot {
   uint64_t ticket;
   uint32_t intent;

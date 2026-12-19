@@ -482,6 +482,12 @@ impl PresentationWrite {
         self.flow.as_ref().is_some_and(PresentationFlow::active)
     }
 
+    pub(crate) fn busy(&self) -> bool {
+        self.flow
+            .as_ref()
+            .is_some_and(|flow| flow.active() || flow.release.running())
+    }
+
     fn current(&self, ticket: u64) -> Option<&PresentationFlow> {
         self.flow.as_ref().filter(|flow| flow.ticket == ticket)
     }
@@ -1237,6 +1243,7 @@ fn begin_inner(
         || owner.biometric_settings.active()
         || owner.extra_word.active()
         || owner.addition.active()
+        || owner.protected.slot_busy()
     {
         return refused(VAULT_PRESENTATION_WRITE_OUTCOME_BUSY, VaultNativeStatus::Ok);
     }

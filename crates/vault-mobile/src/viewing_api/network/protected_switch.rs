@@ -11,6 +11,15 @@
 //! `Lock`, expiry and replacement cancel and keep the former network selected
 //! unless commit already switched it.
 //!
+//! AUTHORIZED verifies the bound fresh proof before staging. BEGIN waits for
+//! ACTIVE and starts no worker while held. A cancel, Lock, background, deadline
+//! or ticket end while a worker runs reports CANCEL and sets the pending switch
+//! cancelled; `network::switch::commit` rechecks the exact pending switch and
+//! Lock fence after the retirement window before activation. The first cancel
+//! reason wins. Lost native work at the 120-second total limit ends
+//! `CLEANUP_UNCERTAIN`, requests Lock and frees the slot; a durable commit
+//! settles honestly as COMPLETED.
+//!
 //! State lives inside `ViewingNetworkState` (under `ViewingOwner`, no new
 //! mutex). Reuses `LIFECYCLE_EFFECT_CREDENTIAL_CHANGED` (bit 30).
 
@@ -32,7 +41,7 @@ use crate::viewing_api::{
         VAULT_PROTECTED_REASON_LOCK, VAULT_PROTECTED_REASON_USER, VAULT_PROTECTED_RESULT_FAILED,
         VAULT_PROTECTED_RESULT_OK_COMMITTED, VAULT_PROTECTED_RESULT_OK_PRE_COMMIT,
         VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN, next_retry_delay,
-        reason_outcome, reason_rank,
+        reason_outcome,
     },
 };
 
@@ -219,10 +228,8 @@ impl SwitchEntry {
     }
 
     fn record_reason(&mut self, reason: u32) -> bool {
-        let upgraded = match self.cancel_reason {
-            Some(current) => reason_rank(reason) > reason_rank(current),
-            None => true,
-        };
+        // First reason wins, matching the shared release state.
+        let upgraded = self.cancel_reason.is_none();
         if upgraded {
             self.cancel_reason = Some(reason);
         }
@@ -480,7 +487,13 @@ pub(in crate::viewing_api) fn observe(
                         && entry.retry_at_ms != 0
                         && now_ms >= entry.retry_at_ms
                     {
-                        entry.unacked = true;
+                        // F4: an early ACK clears a held SETTLE action; raise
+                        // it again when its delay is over.
+                        if entry.action == VAULT_SWITCH_ACTION_NONE {
+                            entry.touch(VAULT_SWITCH_ACTION_SETTLE);
+                        } else {
+                            entry.unacked = true;
+                        }
                     } else if entry.release_pending()
                         && entry.action == VAULT_SWITCH_ACTION_NONE
                         && (entry.retry_at_ms == 0 || now_ms >= entry.retry_at_ms)
@@ -550,11 +563,45 @@ fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
     let due = owner.network.switch_flow.entry.as_ref().is_some_and(|e| {
         e.phase != SwitchPhase::Terminal && !e.commit_completed && now_ms >= e.deadline_ms
     });
-    if due {
-        abort_entry(owner, VAULT_PROTECTED_REASON_EXPIRED, now_ms)
-    } else {
-        false
+    if !due {
+        return false;
     }
+    let lost_work = owner
+        .network
+        .switch_flow
+        .entry
+        .as_ref()
+        .is_some_and(SwitchEntry::release_pending);
+    if !lost_work {
+        return abort_entry(owner, VAULT_PROTECTED_REASON_EXPIRED, now_ms);
+    }
+    // 120 s total limit with native work lost: CLEANUP_UNCERTAIN, Lock, slot free.
+    let (source_epoch, ticket) = {
+        let Some(entry) = owner.network.switch_flow.entry.as_mut() else {
+            return false;
+        };
+        let source_epoch = entry.source_epoch;
+        entry.cleanup_uncertain = true;
+        entry.finish_terminal(VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN);
+        (source_epoch, entry.ticket)
+    };
+    if let Some(pending) = owner.network.pending.as_ref()
+        && pending.source_epoch == source_epoch
+    {
+        owner.network.pending = None;
+    }
+    drop_unused_network_state(owner, source_epoch);
+    let _ = ProtectedSlot::expire_if_due(owner, now_ms);
+    if owner.protected.snapshot(ticket).flags
+        & crate::viewing_api::protected::VAULT_PROTECTED_FLAG_HIDDEN_CLOSING
+        != 0
+        && let Some(entry) = owner.network.switch_flow.entry.as_mut()
+    {
+        entry.hidden_closing = true;
+    }
+    owner.session_control.request_lock();
+    crate::viewing_api::protected::request_timeout_lock();
+    true
 }
 
 fn binding_matches_source(owner: &ViewingOwner, entry: &SwitchEntry) -> bool {
@@ -573,6 +620,7 @@ fn maybe_panic_for_test() {
 }
 
 fn merge_result(now_ms: u64, mut result: VaultLifecycleResult) -> VaultLifecycleResult {
+    crate::viewing_api::protected::apply_timeout_lock();
     crate::viewing_api::lifecycle::merge_credential_result(now_ms, &mut result);
     result
 }
@@ -611,6 +659,7 @@ pub extern "C" fn vault_protected_switch_begin(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -697,6 +746,7 @@ pub extern "C" fn vault_protected_switch_begin(
 pub extern "C" fn vault_protected_switch_snapshot(ticket: u64) -> VaultSwitchSnapshot {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::ensure_custody_healthy().is_err() {
             return VaultSwitchSnapshot {
                 outcome: VAULT_PROTECTED_OUTCOME_STORAGE,
@@ -747,6 +797,7 @@ pub extern "C" fn vault_protected_switch_step(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -1111,6 +1162,7 @@ pub extern "C" fn vault_protected_switch_cancel(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -1145,6 +1197,7 @@ pub extern "C" fn vault_protected_switch_cancel(
         {
             return refused(VAULT_PROTECTED_OUTCOME_ABSENT);
         }
+        let _ = expire_if_due(&mut owner, now_ms);
         let _ = abort_entry(&mut owner, reason, now_ms);
         let reply = owner
             .network
@@ -1173,6 +1226,7 @@ pub extern "C" fn vault_protected_switch_ack(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;

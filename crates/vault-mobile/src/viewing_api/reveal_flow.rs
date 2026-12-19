@@ -20,6 +20,17 @@
 //! read, cancel, transient inactivity, background, Lock, detach, expiry, or
 //! binding change.
 //!
+//!
+//! `vault_protected_reveal_step(AUTHORIZED)` checks the configured proof itself
+//! before rendering: the verified account-export lease for plain account
+//! reveal, or the unused purpose-6 grant for Quantum-Safe account reveal.
+//! Without it the flow ends DENIED and shows no account. While RENDER is held
+//! for ACTIVE (transient inactivity), no worker has started; ACTIVE calls
+//! `begin_work_locked` and marks release pending. Cancel, background, Lock,
+//! detach, ticket end or deadline while held ends at once. The first cancel
+//! reason wins; lost native work at the 120-second total limit ends
+//! `CLEANUP_UNCERTAIN`, requests Lock and frees the slot.
+//!
 //! Reuses `LIFECYCLE_EFFECT_CREDENTIAL_CHANGED` (bit 30). No new mutex.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -45,7 +56,7 @@ use super::{
         VAULT_PROTECTED_REASON_EXPIRED, VAULT_PROTECTED_REASON_LOCK, VAULT_PROTECTED_REASON_USER,
         VAULT_PROTECTED_RESULT_FAILED, VAULT_PROTECTED_RESULT_OK_PRE_COMMIT,
         VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN, next_retry_delay,
-        reason_outcome, reason_rank,
+        reason_outcome,
     },
 };
 use crate::{NetworkId, VaultNativeStatus};
@@ -240,10 +251,8 @@ impl RevealEntry {
     }
 
     fn record_reason(&mut self, reason: u32) -> bool {
-        let upgraded = match self.cancel_reason {
-            Some(current) => reason_rank(reason) > reason_rank(current),
-            None => true,
-        };
+        // First reason wins, matching the shared release state.
+        let upgraded = self.cancel_reason.is_none();
         if upgraded {
             self.cancel_reason = Some(reason);
         }
@@ -429,16 +438,38 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
 }
 
 fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
-    let due = owner
-        .reveal
-        .entry
-        .as_ref()
-        .is_some_and(|e| e.phase != RevealPhase::Terminal && now_ms >= e.deadline_ms);
-    if due {
-        abort_entry(owner, VAULT_PROTECTED_REASON_EXPIRED, now_ms)
-    } else {
-        false
+    let (due, lost_work, entry_ticket) =
+        owner.reveal.entry.as_ref().map_or((false, false, 0), |e| {
+            (
+                e.phase != RevealPhase::Terminal && now_ms >= e.deadline_ms,
+                e.render_in_flight,
+                e.ticket,
+            )
+        });
+    if !due {
+        return false;
     }
+    if !lost_work {
+        return abort_entry(owner, VAULT_PROTECTED_REASON_EXPIRED, now_ms);
+    }
+    // 120 s total limit with native work lost: CLEANUP_UNCERTAIN, Lock, slot free.
+    if let Some(entry) = owner.reveal.entry.as_mut() {
+        entry.clear_payload();
+        entry.cleanup_uncertain = true;
+        entry.finish_terminal(VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN);
+        entry.hidden_closing = false;
+    }
+    let _ = ProtectedSlot::expire_if_due(owner, now_ms);
+    if owner.protected.snapshot(entry_ticket).flags
+        & crate::viewing_api::protected::VAULT_PROTECTED_FLAG_HIDDEN_CLOSING
+        != 0
+        && let Some(entry) = owner.reveal.entry.as_mut()
+    {
+        entry.hidden_closing = true;
+    }
+    owner.session_control.request_lock();
+    crate::viewing_api::protected::request_timeout_lock();
+    true
 }
 
 pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u64, lock: bool) {
@@ -449,11 +480,10 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
             // Keep reveal alive while still asking for credential (B1, e.g. Face ID);
             // discard immediately in RENDERING and READY.
             AutoLockEvent::Inactive => {
-                let keep = owner
-                    .reveal
-                    .entry
-                    .as_ref()
-                    .is_some_and(|e| e.phase == RevealPhase::Authorizing);
+                let keep = owner.reveal.entry.as_ref().is_some_and(|e| {
+                    e.phase == RevealPhase::Authorizing
+                        || (e.phase == RevealPhase::Rendering && e.awaiting_active)
+                });
                 if keep {
                     None
                 } else {
@@ -463,16 +493,34 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
             AutoLockEvent::Background => Some(VAULT_PROTECTED_REASON_BACKGROUND),
             AutoLockEvent::LockNow => Some(VAULT_PROTECTED_REASON_LOCK),
             AutoLockEvent::Active => {
-                if let Some(entry) = owner.reveal.entry.as_mut() {
-                    entry.last_now_ms = now_ms;
-                    if entry.awaiting_active
-                        && entry.phase == RevealPhase::Rendering
-                        && entry.cancel_reason.is_none()
-                        && now_ms < entry.deadline_ms
-                    {
-                        entry.awaiting_active = false;
-                        entry.touch(VAULT_REVEAL_ACTION_RENDER);
+                // R1: a held RENDER owns no worker yet; start the protected
+                // work and mark render_in_flight only when ACTIVE releases it.
+                let release = owner.reveal.entry.as_ref().and_then(|e| {
+                    (e.awaiting_active
+                        && e.phase == RevealPhase::Rendering
+                        && e.cancel_reason.is_none()
+                        && now_ms < e.deadline_ms)
+                        .then_some(e.ticket)
+                });
+                if let Some(ticket) = release {
+                    match ProtectedSlot::begin_work_locked(owner, ticket, false, now_ms) {
+                        Ok(()) => {
+                            if let Some(entry) = owner.reveal.entry.as_mut() {
+                                entry.last_now_ms = now_ms;
+                                entry.awaiting_active = false;
+                                entry.render_in_flight = true;
+                                entry.touch(VAULT_REVEAL_ACTION_RENDER);
+                            }
+                        }
+                        Err(reply) => {
+                            if let Some(entry) = owner.reveal.entry.as_mut() {
+                                entry.last_now_ms = now_ms;
+                                entry.finish_terminal(reply);
+                            }
+                        }
                     }
+                } else if let Some(entry) = owner.reveal.entry.as_mut() {
+                    entry.last_now_ms = now_ms;
                 }
                 None
             }
@@ -568,6 +616,7 @@ fn result_for(owner: &ViewingOwner, ticket: u64, reply: u32, now_ms: u64) -> Vau
 }
 
 fn merge_result(now_ms: u64, mut result: VaultLifecycleResult) -> VaultLifecycleResult {
+    crate::viewing_api::protected::apply_timeout_lock();
     super::lifecycle::merge_credential_result(now_ms, &mut result);
     result
 }
@@ -583,6 +632,7 @@ pub extern "C" fn vault_protected_reveal_begin(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() || !valid_reveal_intent(intent) {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -634,6 +684,7 @@ pub extern "C" fn vault_protected_reveal_begin(
 pub extern "C" fn vault_protected_reveal_snapshot(ticket: u64) -> VaultRevealSnapshot {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::ensure_custody_healthy().is_err() {
             return VaultRevealSnapshot {
                 outcome: VAULT_PROTECTED_OUTCOME_STORAGE,
@@ -683,6 +734,7 @@ pub extern "C" fn vault_protected_reveal_step(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -712,7 +764,16 @@ pub extern "C" fn vault_protected_reveal_step(
         let reply = match (phase, step) {
             (RevealPhase::Authorizing, VAULT_REVEAL_STEP_AUTHORIZED) => {
                 let valid = binding_matches(&owner, owner.reveal.entry.as_ref().unwrap());
-                if !valid {
+                let proof_valid = match owner.reveal.entry.as_ref().unwrap().intent {
+                    VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL => {
+                        crate::export_api::account_reveal_proof_valid(&owner)
+                    }
+                    VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL => {
+                        crate::pq_transparent_api::reveal_grant_ready(&owner)
+                    }
+                    _ => false,
+                };
+                if !valid || !proof_valid {
                     let entry = owner.reveal.entry.as_mut().unwrap();
                     entry.finish_terminal(VAULT_PROTECTED_OUTCOME_DENIED);
                     let _ = ProtectedSlot::cancel_locked(
@@ -722,21 +783,25 @@ pub extern "C" fn vault_protected_reveal_step(
                         now_ms,
                     );
                     VAULT_PROTECTED_OUTCOME_DENIED
-                } else if ProtectedSlot::begin_work_locked(&mut owner, ticket, false, now_ms)
-                    .is_ok()
-                {
-                    let is_active = owner.auto_lock.is_foreground();
-                    let entry = owner.reveal.entry.as_mut().unwrap();
-                    entry.last_now_ms = now_ms;
-                    entry.render_in_flight = true;
-                    entry.awaiting_active = !is_active;
-                    entry.phase = RevealPhase::Rendering;
-                    entry.touch(VAULT_REVEAL_ACTION_RENDER);
-                    VAULT_PROTECTED_OUTCOME_NONE
                 } else {
-                    let entry = owner.reveal.entry.as_mut().unwrap();
-                    entry.finish_terminal(VAULT_PROTECTED_OUTCOME_DENIED);
-                    VAULT_PROTECTED_OUTCOME_DENIED
+                    let is_active = owner.auto_lock.is_foreground();
+                    let started = !is_active
+                        || ProtectedSlot::begin_work_locked(&mut owner, ticket, false, now_ms)
+                            .is_ok();
+                    if started {
+                        let entry = owner.reveal.entry.as_mut().unwrap();
+                        entry.last_now_ms = now_ms;
+                        // R1: while RENDER is held for ACTIVE no worker owns it.
+                        entry.render_in_flight = is_active;
+                        entry.awaiting_active = !is_active;
+                        entry.phase = RevealPhase::Rendering;
+                        entry.touch(VAULT_REVEAL_ACTION_RENDER);
+                        VAULT_PROTECTED_OUTCOME_NONE
+                    } else {
+                        let entry = owner.reveal.entry.as_mut().unwrap();
+                        entry.finish_terminal(VAULT_PROTECTED_OUTCOME_DENIED);
+                        VAULT_PROTECTED_OUTCOME_DENIED
+                    }
                 }
             }
             (
@@ -796,6 +861,7 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() || bytes.is_null() || len == 0 {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -914,6 +980,7 @@ pub unsafe extern "C" fn vault_protected_reveal_read(
 ) -> VaultRevealReadResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() || out.is_null() || out_len.is_null()
         {
             return VaultRevealReadResult {
@@ -1054,6 +1121,7 @@ pub extern "C" fn vault_protected_reveal_cancel(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err()
             || !matches!(
                 reason,
@@ -1086,6 +1154,7 @@ pub extern "C" fn vault_protected_reveal_cancel(
         {
             return refused(VAULT_PROTECTED_OUTCOME_ABSENT);
         }
+        let _ = expire_if_due(&mut owner, now_ms);
         let _ = abort_entry(&mut owner, reason, now_ms);
         let reply = owner
             .reveal
@@ -1113,6 +1182,7 @@ pub extern "C" fn vault_protected_reveal_ack(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;

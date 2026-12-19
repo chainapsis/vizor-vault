@@ -61,6 +61,64 @@ pub(in crate::viewing_api) fn wallet_call(command: u32, f: [&[u8]; 8]) -> Wallet
     }
 }
 
+/// Runs the real export-begin + kind-8 verification-only credential flow for
+/// the selected real wallet. Returns the still-authorizing account export lease
+/// so callers can finish or cancel it after `reveal_step(AUTHORIZED)` has
+/// checked the proof.
+pub(in crate::viewing_api) fn authorize_account_reveal_via_wallet(
+    root_bytes: &[u8],
+    now_ms: u64,
+) -> crate::VaultNativeToken {
+    let intent = [0x5au8; 32];
+    // SAFETY: Fixed-size stack array lives across the synchronous call.
+    let begun = unsafe {
+        crate::export_api::vault_custody_export_begin(
+            crate::export_api::ACCOUNT_EXPORT_KIND,
+            intent.as_ptr(),
+            intent.len(),
+        )
+    };
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    let session = wallet_call(15, [&[]; 8]);
+    assert_eq!(session.code, crate::wallet_api::OK);
+    let clk = clock_bytes(now_ms);
+    let r2 = wallet_call(
+        2,
+        [
+            root_bytes,
+            &[],
+            &[],
+            &[],
+            &begun.lease.bytes,
+            &clk,
+            session.extra.as_slice(),
+            &[8],
+        ],
+    );
+    assert_eq!(r2.code, crate::wallet_api::OK);
+    crate::storage::with_wallet(|files| files.persist_counter(&r2.counter)).unwrap();
+    let r3 = wallet_call(
+        3,
+        [root_bytes, &[], &[], TEST_PIN, &[], &clk, &r2.token, &[]],
+    );
+    assert_eq!(r3.code, crate::wallet_api::PENDING);
+    assert_eq!(
+        wallet_call(33, [&[], &[], &[], &[], &[], &[], &r2.token, &[]]).code,
+        crate::wallet_api::OK
+    );
+    let r4 = wallet_call(4, [&[], &[], &[], &[], &[], &[], &r2.token, &[]]);
+    assert_eq!(r4.code, crate::wallet_api::OK);
+    begun.lease
+}
+
+/// Completes and frees the account export bytes after a proof-only step.
+pub(in crate::viewing_api) fn finish_account_reveal_proof(lease: crate::VaultNativeToken) {
+    let finished = crate::export_api::vault_custody_export_finish(lease);
+    assert_eq!(finished.status, VaultNativeStatus::Ok);
+    // SAFETY: Owned allocation returned by vault_custody_export_finish.
+    unsafe { crate::vault_mobile_free(finished.response) };
+}
+
 pub(in crate::viewing_api) fn clock_bytes(ms: u64) -> [u8; 24] {
     let mut out = [1u8; 24];
     out[16..].copy_from_slice(&ms.to_be_bytes());

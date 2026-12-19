@@ -20,13 +20,22 @@
 //! - `OK_COMMITTED` (a durable mutation already happened) always yields
 //!   `COMPLETED`, even if cancel/background/Lock/expiry raced with it.
 //! - `OK_PRE_COMMIT` yields `COMPLETED` only if no cancellation reason exists;
-//!   otherwise it publishes nothing and keeps the strongest cancel outcome.
+//!   otherwise it publishes nothing and keeps the first cancel outcome.
 //! - `FAILED` yields `FAILED` unless a stronger `UNCERTAIN`/`PANIC` arrived.
 //! - While any work or release is in flight, `RELEASE_PENDING` stays set, the
 //!   slot stays occupied, and a second cancel or ticket end cannot fabricate a
 //!   clean terminal outcome.
+//! - The first cancel/expiry/background/Lock/detach reason wins, matching the
+//!   shared release state.
+//! - The 120-second sleep-inclusive total limit ends lost native work as
+//!   `CLEANUP_UNCERTAIN`, requests a Lock and frees the slot; a late worker
+//!   result cannot resurrect it.
+//! - Slot begin refuses while an ended credential/settings/rename release or
+//!   the setup addition decision runs; every shared owner refuses while the
+//!   slot is busy, except the credential belonging to the active slot ticket.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{
     ViewingOwner,
@@ -98,17 +107,6 @@ pub const VAULT_PROTECTED_FLAG_SLOT_FREE: u32 = 16;
 pub(super) const PROTECTED_TIMEOUT_MS: u64 = crate::SESSION_TIMEOUT.as_millis() as u64;
 pub(in crate::viewing_api) use crate::wallet_api::release::{RETRY_FIRST_MS, next_retry_delay};
 
-pub(in crate::viewing_api) const fn reason_rank(reason: u32) -> u8 {
-    match reason {
-        VAULT_PROTECTED_REASON_USER => 1,
-        VAULT_PROTECTED_REASON_EXPIRED => 2,
-        VAULT_PROTECTED_REASON_BACKGROUND => 3,
-        VAULT_PROTECTED_REASON_DETACHED => 4,
-        VAULT_PROTECTED_REASON_LOCK => 5,
-        _ => 0,
-    }
-}
-
 pub(in crate::viewing_api) const fn reason_outcome(reason: u32) -> u32 {
     match reason {
         VAULT_PROTECTED_REASON_USER => VAULT_PROTECTED_OUTCOME_CANCELLED,
@@ -165,16 +163,6 @@ enum CancelReason {
 }
 
 impl CancelReason {
-    const fn rank(self) -> u8 {
-        match self {
-            Self::User => 1,
-            Self::Expired => 2,
-            Self::Background => 3,
-            Self::Detached => 4,
-            Self::Lock => 5,
-        }
-    }
-
     const fn outcome(self) -> u32 {
         match self {
             Self::User => VAULT_PROTECTED_OUTCOME_CANCELLED,
@@ -193,13 +181,6 @@ impl CancelReason {
             VAULT_PROTECTED_REASON_EXPIRED => Some(Self::Expired),
             VAULT_PROTECTED_REASON_DETACHED => Some(Self::Detached),
             _ => None,
-        }
-    }
-
-    fn stronger(existing: Option<Self>, next: Self) -> Self {
-        match existing {
-            Some(current) if current.rank() >= next.rank() => current,
-            _ => next,
         }
     }
 }
@@ -388,9 +369,11 @@ impl SlotEntry {
         if self.phase == Phase::Terminal && !self.release_pending() {
             return false;
         }
-        let next_reason = CancelReason::stronger(self.cancel_reason, reason);
-        let reason_upgraded = self.cancel_reason != Some(next_reason);
-        self.cancel_reason = Some(next_reason);
+        // First reason wins, matching the shared release state.
+        let reason_upgraded = self.cancel_reason.is_none();
+        if reason_upgraded {
+            self.cancel_reason = Some(reason);
+        }
         if self.release_pending() {
             // Never report a clean outcome while a worker/release is still in flight.
             let was_cancelling = self.phase == Phase::Cancelling;
@@ -463,11 +446,8 @@ impl SlotEntry {
                         VAULT_PROTECTED_ACTION_RETIRE,
                     );
                 } else if self.cancel_reason.is_some() || now_ms >= self.deadline_ms {
-                    if now_ms >= self.deadline_ms {
-                        self.cancel_reason = Some(CancelReason::stronger(
-                            self.cancel_reason,
-                            CancelReason::Expired,
-                        ));
+                    if now_ms >= self.deadline_ms && self.cancel_reason.is_none() {
+                        self.cancel_reason = Some(CancelReason::Expired);
                     }
                     let outcome = self.resolve_cancel_outcome();
                     self.finish_terminal(outcome, false, VAULT_PROTECTED_ACTION_RETIRE);
@@ -511,6 +491,13 @@ pub(crate) struct ProtectedSlot {
 impl ProtectedSlot {
     pub(crate) fn slot_busy(&self) -> bool {
         self.entry.as_ref().is_some_and(SlotEntry::slot_busy)
+    }
+
+    /// True while a slot is busy on a different ticket than `ticket`.
+    pub(crate) fn slot_busy_except(&self, ticket: u64) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|entry| entry.slot_busy() && (ticket == 0 || entry.ticket != ticket))
     }
 
     pub(super) fn has_hidden_closing(&self) -> bool {
@@ -575,8 +562,11 @@ impl ProtectedSlot {
     }
 
     /// Runs the non-round-sign expiry rule inside the caller's `ViewingOwner` lock.
-    fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
-        let (should_close_hidden, changed) = {
+    /// When the 120-second total limit passes while native work/release is
+    /// still lost, the slot ends CLEANUP_UNCERTAIN, requests a Lock and frees
+    /// itself instead of waiting for ever.
+    pub(in crate::viewing_api) fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
+        let (should_close_hidden, changed, timeout_lock) = {
             let Some(entry) = owner.protected.entry.as_mut() else {
                 return false;
             };
@@ -589,10 +579,25 @@ impl ProtectedSlot {
             }
             let first_expiry = !entry.expiry_handled;
             entry.expiry_handled = true;
-            let changed = entry.record_cancel(CancelReason::Expired, now_ms);
-            let close = first_expiry && entry.intent != VAULT_PROTECTED_INTENT_ROUND_SIGN;
-            (close, changed)
+            if entry.release_pending() {
+                entry.cleanup_uncertain = true;
+                entry.finish_terminal(
+                    VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN,
+                    false,
+                    VAULT_PROTECTED_ACTION_RETIRE,
+                );
+                let close = first_expiry && entry.intent != VAULT_PROTECTED_INTENT_ROUND_SIGN;
+                (close, true, true)
+            } else {
+                let changed = entry.record_cancel(CancelReason::Expired, now_ms);
+                let close = first_expiry && entry.intent != VAULT_PROTECTED_INTENT_ROUND_SIGN;
+                (close, changed, false)
+            }
         };
+        if timeout_lock {
+            owner.session_control.request_lock();
+            request_timeout_lock();
+        }
         if should_close_hidden {
             // Do not ask admission: same close path as background retirement.
             let closed = session::request_close_locked(owner, now_ms);
@@ -608,6 +613,16 @@ impl ProtectedSlot {
     }
 
     pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u64, lock: bool) {
+        // F5: the extra hidden-close wait applies only while a hidden context is
+        // still open, pending or closing, never to a later unrelated event.
+        if owner.active_hidden.is_none()
+            && owner.pending_hidden.is_none()
+            && owner.closing_hidden.is_none()
+            && owner.locked_hidden_close.is_none()
+            && let Some(entry) = owner.protected.entry.as_mut()
+        {
+            entry.hidden_closing = false;
+        }
         let changed = {
             let Some(entry) = owner.protected.entry.as_mut() else {
                 return;
@@ -725,11 +740,12 @@ impl ProtectedSlot {
             return Err(VAULT_PROTECTED_OUTCOME_INACTIVE);
         }
         if intent != VAULT_PROTECTED_INTENT_ROUND_SIGN
-            && (owner.operation.active()
-                || owner.biometric_settings.active()
-                || owner.presentation_write.active()
+            && (owner.operation.busy()
+                || owner.biometric_settings.busy()
+                || owner.presentation_write.busy()
                 || owner.extra_word.active()
-                || owner.addition.active())
+                || owner.addition.active()
+                || owner.setup.addition_running())
         {
             return Err(VAULT_PROTECTED_OUTCOME_BUSY);
         }
@@ -951,6 +967,7 @@ fn refused_result(outcome: u32) -> VaultLifecycleResult {
 }
 
 fn merge_result(now_ms: u64, mut result: VaultLifecycleResult) -> VaultLifecycleResult {
+    apply_timeout_lock();
     super::lifecycle::merge_credential_result(now_ms, &mut result);
     result
 }
@@ -980,6 +997,34 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     }
 }
 
+static TIMEOUT_LOCK_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+pub(in crate::viewing_api) fn request_timeout_lock() {
+    TIMEOUT_LOCK_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+pub(in crate::viewing_api) fn apply_timeout_lock() {
+    if TIMEOUT_LOCK_REQUESTED.swap(false, Ordering::SeqCst) {
+        lock_after_panic();
+    }
+}
+
+/// Applies a timeout Lock once the surrounding owner guard has dropped, even on
+/// early returns. Declare this before any `healthy_lock()` binding.
+pub(in crate::viewing_api) struct TimeoutLockGuard;
+
+impl TimeoutLockGuard {
+    pub(in crate::viewing_api) fn new() -> Self {
+        Self
+    }
+}
+
+impl Drop for TimeoutLockGuard {
+    fn drop(&mut self) {
+        apply_timeout_lock();
+    }
+}
+
 fn lock_after_panic() {
     let _ = crate::viewing_api::wallet_selection::lock();
 }
@@ -1002,6 +1047,7 @@ pub extern "C" fn vault_protected_begin(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut result = refused_result(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -1042,6 +1088,7 @@ pub extern "C" fn vault_protected_begin(
 pub extern "C" fn vault_protected_snapshot(ticket: u64) -> VaultProtectedSnapshot {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = TimeoutLockGuard::new();
         if crate::ensure_custody_healthy().is_err() {
             return VaultProtectedSnapshot {
                 outcome: VAULT_PROTECTED_OUTCOME_STORAGE,
@@ -1076,6 +1123,7 @@ pub extern "C" fn vault_protected_begin_work(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() || commit_sent > 1 {
             let mut result = refused_result(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -1116,6 +1164,7 @@ pub extern "C" fn vault_protected_work_done(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut reply = refused_result(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             reply.status = VaultNativeStatus::InvalidInput;
@@ -1169,6 +1218,7 @@ pub extern "C" fn vault_protected_cancel(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut reply = refused_result(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             reply.status = VaultNativeStatus::InvalidInput;
@@ -1217,6 +1267,7 @@ pub extern "C" fn vault_protected_ack(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut reply = refused_result(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             reply.status = VaultNativeStatus::InvalidInput;
@@ -1251,6 +1302,7 @@ pub extern "C" fn vault_protected_ack(
 pub extern "C" fn vault_protected_is_slot_free() -> u32 {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
+        let _timeout_lock = TimeoutLockGuard::new();
         if crate::ensure_custody_healthy().is_err() {
             return 0;
         }

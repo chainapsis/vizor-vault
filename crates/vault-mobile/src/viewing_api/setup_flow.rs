@@ -910,6 +910,10 @@ pub(crate) struct SetupFlows {
 }
 
 impl SetupFlows {
+    pub(super) fn addition_running(&self) -> bool {
+        self.addition.running()
+    }
+
     pub(super) fn pending_effect(&self) -> bool {
         self.flow.as_ref().is_some_and(SetupFlow::pending_effect)
     }
@@ -1976,6 +1980,7 @@ fn setup_begin_refusal(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<
         || owner.closing_hidden.is_some()
         || crate::viewing_api::network::mutation_pending(owner)
         || owner.setup.addition.running()
+        || owner.protected.slot_busy()
         || owner.private_work.kinds() != 1 << VAULT_WORK_SETUP
         || owner.private_work.kinds_of(&[ticket]) != 1 << VAULT_WORK_SETUP
         || owner.setup.flow.as_ref().is_some_and(|flow| {

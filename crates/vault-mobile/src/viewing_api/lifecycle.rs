@@ -248,6 +248,7 @@ pub extern "C" fn vault_lifecycle_event(
         result
     })
     .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
+    crate::viewing_api::protected::apply_timeout_lock();
     // An owner that cannot answer still may not leave private work running.
     if result.status != VaultNativeStatus::Ok
         && matches!(event, LIFECYCLE_ACTIVE..=LIFECYCLE_LOCK_NOW)

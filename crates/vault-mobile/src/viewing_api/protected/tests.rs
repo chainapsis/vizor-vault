@@ -243,13 +243,20 @@ impl RealSlotHarness {
         }
         let snap = vault_protected_snapshot(self.ticket);
         if self.work_pending {
-            assert_ne!(
-                snap.flags & VAULT_PROTECTED_FLAG_RELEASE_PENDING,
-                0,
-                "RELEASE_PENDING cleared while work in flight: {snap:?}"
-            );
-            assert_ne!(snap.phase, VAULT_PROTECTED_PHASE_TERMINAL);
-            assert_eq!(vault_protected_is_slot_free(), 0);
+            if snap.flags & VAULT_PROTECTED_FLAG_RELEASE_PENDING != 0 {
+                assert_ne!(snap.phase, VAULT_PROTECTED_PHASE_TERMINAL);
+                assert_eq!(vault_protected_is_slot_free(), 0);
+            } else {
+                // The 120 s total limit ended lost native work: CLEANUP_UNCERTAIN,
+                // RELEASE_PENDING cleared and the slot is free even though the
+                // native worker never answered.
+                assert_eq!(snap.phase, VAULT_PROTECTED_PHASE_TERMINAL, "{snap:?}");
+                assert_eq!(snap.outcome, VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN);
+                assert_ne!(snap.flags & VAULT_PROTECTED_FLAG_CLEANUP_UNCERTAIN, 0);
+                assert_eq!(vault_protected_is_slot_free(), 1);
+                self.work_pending = false;
+                self.saw_uncertain = true;
+            }
         }
     }
 
@@ -816,4 +823,385 @@ fn neutral_without_s6d_slot_leaves_existing_exports_unchanged() {
         )
     };
     assert_eq!(begun.status, VaultNativeStatus::ViewingUnavailable);
+}
+
+#[test]
+fn lost_native_work_at_total_limit_ends_uncertain_locks_and_frees_slot() {
+    let _guard = crate::global_c_abi_test_guard();
+    setup_active_lifecycle();
+    let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_protected_begin(
+            ticket,
+            VAULT_PROTECTED_INTENT_NETWORK_SWITCH,
+            NOW,
+            FOREGROUND
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    assert_eq!(
+        vault_protected_begin_work(ticket, 1, NOW).reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    // Only WAKE at the total limit; native never delivers work_done.
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
+    let snap = vault_protected_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_PROTECTED_PHASE_TERMINAL);
+    assert_eq!(snap.outcome, VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(snap.flags & VAULT_PROTECTED_FLAG_RELEASE_PENDING, 0);
+    assert_ne!(snap.flags & VAULT_PROTECTED_FLAG_CLEANUP_UNCERTAIN, 0);
+    assert_eq!(vault_protected_is_slot_free(), 1);
+    assert!(crate::viewing_api::wallet_locked_for_test());
+    // Late result cannot change the outcome.
+    let late = vault_protected_work_done(ticket, VAULT_PROTECTED_RESULT_OK_COMMITTED, DEADLINE + 5);
+    assert_eq!(late.reply, VAULT_PROTECTED_OUTCOME_ABSENT);
+    assert_eq!(
+        vault_protected_snapshot(ticket).outcome,
+        VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+    );
+    let _ = vault_work_end(ticket);
+}
+
+#[test]
+fn first_cancel_reason_wins_across_slot_events() {
+    let _guard = crate::global_c_abi_test_guard();
+    for (first, second, expected) in [
+        (
+            VAULT_PROTECTED_REASON_USER,
+            VAULT_PROTECTED_REASON_LOCK,
+            VAULT_PROTECTED_OUTCOME_CANCELLED,
+        ),
+        (
+            VAULT_PROTECTED_REASON_LOCK,
+            VAULT_PROTECTED_REASON_USER,
+            VAULT_PROTECTED_OUTCOME_LOCKED,
+        ),
+        (
+            VAULT_PROTECTED_REASON_BACKGROUND,
+            VAULT_PROTECTED_REASON_USER,
+            VAULT_PROTECTED_OUTCOME_INACTIVE,
+        ),
+    ] {
+        setup_active_lifecycle();
+        owner().lock().unwrap().auto_lock.set_delay_seconds(30);
+        let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+        assert_eq!(
+            vault_protected_begin(
+                ticket,
+                VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+                NOW,
+                FOREGROUND
+            )
+            .reply,
+            VAULT_PROTECTED_OUTCOME_NONE
+        );
+        assert_eq!(
+            vault_protected_begin_work(ticket, 0, NOW + 1).reply,
+            VAULT_PROTECTED_OUTCOME_NONE
+        );
+        if first == VAULT_PROTECTED_REASON_LOCK {
+            let _ = vault_lifecycle_event(LIFECYCLE_USER_LOCK, NOW + 2, FOREGROUND, 0);
+        } else if first == VAULT_PROTECTED_REASON_BACKGROUND {
+            let _ = vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW + 2, VAULT_FACT_DEVICE_SAFE, 0);
+        } else {
+            let _ = vault_protected_cancel(ticket, first, NOW + 2);
+        }
+        if second == VAULT_PROTECTED_REASON_LOCK {
+            let _ = vault_lifecycle_event(LIFECYCLE_USER_LOCK, NOW + 3, FOREGROUND, 0);
+        } else {
+            let _ = vault_protected_cancel(ticket, second, NOW + 3);
+        }
+        let done = vault_protected_work_done(ticket, VAULT_PROTECTED_RESULT_OK_PRE_COMMIT, NOW + 4);
+        assert_eq!(done.reply, expected);
+        assert_eq!(vault_protected_snapshot(ticket).outcome, expected);
+        let _ = vault_work_end(ticket);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SharedOwner {
+    Credential,
+    Settings,
+    Rename,
+    ExtraWord,
+    Addition,
+    Setup,
+}
+
+fn session_bytes_via_wallet() -> [u8; 8] {
+    let reply = test_support::wallet_call(15, [&[]; 8]);
+    assert_eq!(reply.code, crate::wallet_api::OK);
+    let bytes: [u8; 8] = reply.extra.as_slice().try_into().expect("8-byte session");
+    bytes
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_credential_for_pair(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    let clock = test_support::clock_bytes(now_ms);
+    // SAFETY: All pointers are null with zero lengths except the fixed 24-byte clock.
+    unsafe {
+        crate::vault_credential_begin(
+            ticket,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_KIND_UNLOCK,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            0,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_METHOD_PIN,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            now_ms,
+            FOREGROUND,
+            0,
+            clock.as_ptr(),
+            clock.len(),
+        )
+    }
+}
+
+fn begin_owner_for_pair(owner_kind: SharedOwner, now_ms: u64) -> u64 {
+    let facts = FOREGROUND | crate::viewing_api::admission::VAULT_FACT_UNCOVERED;
+    match owner_kind {
+        SharedOwner::Credential => {
+            let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+            assert_eq!(begin_credential_for_pair(ticket, now_ms).reply, 0);
+            ticket
+        }
+        SharedOwner::Settings => {
+            let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+            let session = session_bytes_via_wallet();
+            let clock = test_support::clock_bytes(now_ms);
+            // SAFETY: Fixed stack arrays live across the synchronous call.
+            let result = unsafe {
+                crate::vault_settings_begin(
+                    ticket,
+                    crate::wallet_api::biometric_settings::VAULT_SETTINGS_OPERATION_POLICY,
+                    crate::wallet_api::biometric_settings::VAULT_SETTINGS_POLICY_CREDENTIAL,
+                    session.as_ptr(),
+                    session.len(),
+                    now_ms,
+                    FOREGROUND,
+                    clock.as_ptr(),
+                    clock.len(),
+                )
+            };
+            assert_eq!(result.reply, 0);
+            ticket
+        }
+        SharedOwner::Rename => {
+            let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+            let session = session_bytes_via_wallet();
+            let clock = test_support::clock_bytes(now_ms);
+            // SAFETY: Fixed stack arrays live across the synchronous call.
+            let result = unsafe {
+                crate::vault_presentation_write_begin(
+                    ticket,
+                    session.as_ptr(),
+                    session.len(),
+                    b"Rename".as_ptr(),
+                    6,
+                    1,
+                    now_ms,
+                    FOREGROUND,
+                    clock.as_ptr(),
+                    clock.len(),
+                )
+            };
+            assert_eq!(result.reply, 0);
+            ticket
+        }
+        SharedOwner::ExtraWord => {
+            let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+            assert_eq!(
+                crate::vault_extra_word_begin(ticket, now_ms, facts).reply,
+                0
+            );
+            ticket
+        }
+        SharedOwner::Addition => {
+            let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+            assert_eq!(
+                crate::vault_addition_begin(ticket, 0, now_ms, facts).reply,
+                0
+            );
+            ticket
+        }
+        SharedOwner::Setup => {
+            let ticket = vault_work_begin(crate::viewing_api::private_work::VAULT_WORK_SETUP);
+            // With a non-empty selected store setup is itself refused; the
+            // table still checks that no setup and protected slot can overlap.
+            let result = crate::vault_setup_begin(
+                ticket,
+                crate::viewing_api::setup_flow::VAULT_SETUP_MODE_CREATE,
+                now_ms,
+                FOREGROUND,
+            );
+            assert_ne!(result.reply, 0);
+            ticket
+        }
+    }
+}
+
+#[test]
+fn all_pairs_slot_and_every_shared_owner_refuse_each_other() {
+    let _guard = crate::global_c_abi_test_guard();
+    for owner_kind in [
+        SharedOwner::Credential,
+        SharedOwner::Settings,
+        SharedOwner::Rename,
+        SharedOwner::ExtraWord,
+        SharedOwner::Addition,
+        SharedOwner::Setup,
+    ] {
+        let _root = test_support::setup_real_wallet(NOW, "Pairs");
+        let _owner_ticket = begin_owner_for_pair(owner_kind, NOW + 10);
+        let candidate = vault_work_begin(VAULT_WORK_CREDENTIAL);
+        assert_ne!(candidate, 0);
+        let refused = vault_protected_begin(
+            candidate,
+            VAULT_PROTECTED_INTENT_INSPECT,
+            NOW + 20,
+            FOREGROUND,
+        );
+        assert_eq!(
+            refused.reply, VAULT_PROTECTED_OUTCOME_BUSY,
+            "slot begin must refuse while {owner_kind:?} is active"
+        );
+        assert_eq!(vault_protected_is_slot_free(), 1);
+    }
+    for owner_kind in [
+        SharedOwner::Credential,
+        SharedOwner::Settings,
+        SharedOwner::Rename,
+        SharedOwner::ExtraWord,
+        SharedOwner::Addition,
+        SharedOwner::Setup,
+    ] {
+        let _root = test_support::setup_real_wallet(NOW, "Pairs");
+        let facts = FOREGROUND | crate::viewing_api::admission::VAULT_FACT_UNCOVERED;
+        let slot_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+        assert_eq!(
+            vault_protected_begin(
+                slot_ticket,
+                VAULT_PROTECTED_INTENT_INSPECT,
+                NOW + 10,
+                FOREGROUND
+            )
+            .reply,
+            VAULT_PROTECTED_OUTCOME_NONE
+        );
+        let now = NOW + 20;
+        let reply = match owner_kind {
+            SharedOwner::Credential => {
+                let other = vault_work_begin(VAULT_WORK_CREDENTIAL);
+                begin_credential_for_pair(other, now).reply
+            }
+            SharedOwner::Settings => {
+                let other = vault_work_begin(VAULT_WORK_CREDENTIAL);
+                let session = session_bytes_via_wallet();
+                let clock = test_support::clock_bytes(now);
+                // SAFETY: Fixed stack arrays live across the synchronous call.
+                unsafe {
+                    crate::vault_settings_begin(
+                        other,
+                        crate::wallet_api::biometric_settings::VAULT_SETTINGS_OPERATION_POLICY,
+                        crate::wallet_api::biometric_settings::VAULT_SETTINGS_POLICY_CREDENTIAL,
+                        session.as_ptr(),
+                        session.len(),
+                        now,
+                        FOREGROUND,
+                        clock.as_ptr(),
+                        clock.len(),
+                    )
+                }
+                .reply
+            }
+            SharedOwner::Rename => {
+                let other = vault_work_begin(VAULT_WORK_CREDENTIAL);
+                let session = session_bytes_via_wallet();
+                let clock = test_support::clock_bytes(now);
+                // SAFETY: Fixed stack arrays live across the synchronous call.
+                unsafe {
+                    crate::vault_presentation_write_begin(
+                        other,
+                        session.as_ptr(),
+                        session.len(),
+                        b"Rename".as_ptr(),
+                        6,
+                        1,
+                        now,
+                        FOREGROUND,
+                        clock.as_ptr(),
+                        clock.len(),
+                    )
+                }
+                .reply
+            }
+            SharedOwner::ExtraWord => {
+                let other = vault_work_begin(VAULT_WORK_CREDENTIAL);
+                crate::vault_extra_word_begin(other, now, facts).reply
+            }
+            SharedOwner::Addition => {
+                let other = vault_work_begin(VAULT_WORK_CREDENTIAL);
+                crate::vault_addition_begin(other, 0, now, facts).reply
+            }
+            SharedOwner::Setup => {
+                let other = vault_work_begin(crate::viewing_api::private_work::VAULT_WORK_SETUP);
+                crate::vault_setup_begin(
+                    other,
+                    crate::viewing_api::setup_flow::VAULT_SETUP_MODE_CREATE,
+                    now,
+                    FOREGROUND,
+                )
+                .reply
+            }
+        };
+        let expected_busy = match owner_kind {
+            SharedOwner::Credential => crate::viewing_api::operation::VAULT_CREDENTIAL_OUTCOME_BUSY,
+            SharedOwner::Settings => {
+                crate::wallet_api::biometric_settings::VAULT_SETTINGS_OUTCOME_BUSY
+            }
+            SharedOwner::Rename => {
+                crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_OUTCOME_BUSY
+            }
+            SharedOwner::ExtraWord => crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_BUSY,
+            SharedOwner::Addition => crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_BUSY,
+            SharedOwner::Setup => crate::viewing_api::setup_flow::VAULT_SETUP_OUTCOME_BUSY,
+        };
+        assert_eq!(
+            reply, expected_busy,
+            "{owner_kind:?} begin must refuse while the slot is busy"
+        );
+    }
+}
+
+#[test]
+fn credential_for_the_active_slot_ticket_is_still_allowed() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _root = test_support::setup_real_wallet(NOW, "PairCred");
+    let slot_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_protected_begin(
+            slot_ticket,
+            VAULT_PROTECTED_INTENT_INSPECT,
+            NOW + 10,
+            FOREGROUND
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let allowed = begin_credential_for_pair(slot_ticket, NOW + 20);
+    assert_eq!(
+        allowed.reply,
+        crate::viewing_api::operation::VAULT_CREDENTIAL_OUTCOME_NONE,
+        "credential belonging to the active slot ticket must not be refused as BUSY"
+    );
+    let _ = crate::vault_credential_cancel(
+        slot_ticket,
+        crate::viewing_api::operation::VAULT_CREDENTIAL_REASON_USER,
+        NOW + 30,
+    );
+    let _ = vault_protected_cancel(slot_ticket, VAULT_PROTECTED_REASON_USER, NOW + 30);
+    let _ = vault_work_end(slot_ticket);
 }

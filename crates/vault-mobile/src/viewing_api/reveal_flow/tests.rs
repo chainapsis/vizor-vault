@@ -5,8 +5,15 @@ use crate::viewing_api::lifecycle::{
     LIFECYCLE_WAKE, vault_lifecycle_event,
 };
 use crate::viewing_api::private_work::VAULT_WORK_CREDENTIAL;
-use crate::viewing_api::protected::VAULT_PROTECTED_OUTCOME_EXPIRED;
-use crate::viewing_api::protected::test_support::{TEST_PIN as PIN, clock_bytes, wallet_call};
+use crate::viewing_api::protected::test_support::{
+    TEST_PIN as PIN, authorize_account_reveal_via_wallet, clock_bytes, finish_account_reveal_proof,
+    wallet_call,
+};
+use crate::viewing_api::protected::{
+    VAULT_PROTECTED_OUTCOME_CANCELLED, VAULT_PROTECTED_OUTCOME_EXPIRED,
+    VAULT_PROTECTED_OUTCOME_INACTIVE, VAULT_PROTECTED_OUTCOME_INTERRUPTED,
+    VAULT_PROTECTED_OUTCOME_LOCKED,
+};
 use crate::viewing_api::{owner, vault_work_begin, vault_work_end};
 
 const NOW: u64 = 3_000_000;
@@ -303,7 +310,7 @@ fn end_to_end_quantum_account_reveal_purpose6_consumes_grant_once() {
 #[test]
 fn plain_account_reveal_enforces_1536_byte_cap() {
     let _guard = crate::global_c_abi_test_guard();
-    let _root = setup_real_wallet();
+    let root = setup_real_wallet();
     let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
         vault_protected_reveal_begin(
@@ -315,10 +322,12 @@ fn plain_account_reveal_enforces_1536_byte_cap() {
         .reply,
         VAULT_PROTECTED_OUTCOME_NONE
     );
+    let lease = authorize_account_reveal_via_wallet(&root[..], NOW + 5);
     assert_eq!(
         vault_protected_reveal_step(ticket, VAULT_REVEAL_STEP_AUTHORIZED, NOW + 10).reply,
         VAULT_PROTECTED_OUTCOME_NONE
     );
+    finish_account_reveal_proof(lease);
     let too_big = vec![0xABu8; ACCOUNT_REVEAL_MAX_BYTES + 1];
     // SAFETY: Owned slice lives across the call.
     let res =
@@ -469,4 +478,253 @@ fn every_protected_reveal_export_catches_panics() {
         vault_protected_reveal_ack(1, 1, NOW).status,
         VaultNativeStatus::Internal
     );
+}
+
+#[test]
+fn r1_reveal_cancelled_while_render_held_ends_without_worker() {
+    let _guard = crate::global_c_abi_test_guard();
+    for (name, end_event, expected, background_grace) in [
+        (
+            "background",
+            LIFECYCLE_BACKGROUND,
+            VAULT_PROTECTED_OUTCOME_INACTIVE,
+            true,
+        ),
+        (
+            "lock",
+            LIFECYCLE_USER_LOCK,
+            VAULT_PROTECTED_OUTCOME_LOCKED,
+            false,
+        ),
+        ("cancel", 0, VAULT_PROTECTED_OUTCOME_CANCELLED, false),
+        ("deadline", 1, VAULT_PROTECTED_OUTCOME_EXPIRED, false),
+        ("ticket_end", 2, VAULT_PROTECTED_OUTCOME_INTERRUPTED, false),
+    ] {
+        let root = setup_real_wallet();
+        if background_grace {
+            owner().lock().unwrap().auto_lock.set_delay_seconds(30);
+        }
+        let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
+        assert_eq!(
+            vault_protected_reveal_begin(t, VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL, NOW, FOREGROUND)
+                .reply,
+            VAULT_PROTECTED_OUTCOME_NONE
+        );
+        let lease = authorize_account_reveal_via_wallet(&root[..], NOW + 5);
+        let _ = vault_lifecycle_event(LIFECYCLE_INACTIVE, NOW + 10, VAULT_FACT_DEVICE_SAFE, 0);
+        assert_eq!(
+            vault_protected_reveal_step(t, VAULT_REVEAL_STEP_AUTHORIZED, NOW + 20).reply,
+            VAULT_PROTECTED_OUTCOME_NONE,
+            "{name}: AUTHORIZED while inactive enters the RENDER hold"
+        );
+        finish_account_reveal_proof(lease);
+        let held = vault_protected_reveal_snapshot(t);
+        assert_eq!(held.phase, VAULT_REVEAL_PHASE_RENDERING, "{name}");
+        assert_eq!(held.action, VAULT_REVEAL_ACTION_RENDER, "{name}");
+        assert!(held.retry_delay_ms > 0, "{name}: RENDER is held");
+        // F3: a second transient INACTIVE must not cancel the held render.
+        let _ = vault_lifecycle_event(LIFECYCLE_INACTIVE, NOW + 25, VAULT_FACT_DEVICE_SAFE, 0);
+        let still = vault_protected_reveal_snapshot(t);
+        assert_eq!(still.phase, VAULT_REVEAL_PHASE_RENDERING, "{name}");
+        assert_eq!(still.outcome, VAULT_PROTECTED_OUTCOME_NONE, "{name}");
+
+        match end_event {
+            0 => {
+                let _ = vault_protected_reveal_cancel(t, VAULT_PROTECTED_REASON_USER, NOW + 30);
+            }
+            1 => {
+                let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE + 1, FOREGROUND, 0);
+            }
+            2 => {
+                assert_eq!(vault_work_end(t), VaultNativeStatus::Ok);
+            }
+            _ => {
+                let facts = if end_event == LIFECYCLE_BACKGROUND {
+                    VAULT_FACT_DEVICE_SAFE
+                } else {
+                    FOREGROUND
+                };
+                let _ = vault_lifecycle_event(end_event, NOW + 20, facts, 0);
+            }
+        }
+        // Only WAKE afterwards must not change the terminal result.
+        let after = if end_event == 1 {
+            DEADLINE + 2
+        } else {
+            NOW + 30
+        };
+        let wake = vault_lifecycle_event(LIFECYCLE_WAKE, after, FOREGROUND, 0);
+        assert_eq!(wake.status, VaultNativeStatus::Ok, "{name}");
+        let end = vault_protected_reveal_snapshot(t);
+        assert_eq!(end.phase, VAULT_REVEAL_PHASE_TERMINAL, "{name}");
+        assert_eq!(end.outcome, expected, "{name}");
+        assert_ne!(end.action, 0, "{name}");
+        assert_eq!(
+            crate::viewing_api::protected::vault_protected_is_slot_free(),
+            1,
+            "{name}: slot must be free after held cancellation"
+        );
+        let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, after + 1, FOREGROUND, 0);
+        if end_event != 2 {
+            let _ = vault_work_end(t);
+        }
+        if end_event == LIFECYCLE_USER_LOCK {
+            // A real Lock blocks new work through admission; the slot itself
+            // is already free above.
+            continue;
+        }
+        let next = vault_work_begin(VAULT_WORK_CREDENTIAL);
+        assert_ne!(next, 0, "{name}");
+        assert_eq!(
+            vault_protected_reveal_begin(
+                next,
+                VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+                after + 2,
+                FOREGROUND
+            )
+            .reply,
+            VAULT_PROTECTED_OUTCOME_NONE,
+            "{name}: new reveal starts after ACTIVE"
+        );
+        let _ = vault_protected_reveal_cancel(next, VAULT_PROTECTED_REASON_USER, after + 3);
+        let _ = vault_work_end(next);
+    }
+}
+
+#[test]
+fn reveal_step_requires_its_own_proof_no_proof_no_account() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _root = setup_real_wallet();
+    for intent in [
+        VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+        VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL,
+    ] {
+        let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+        assert_eq!(
+            vault_protected_reveal_begin(ticket, intent, NOW, FOREGROUND).reply,
+            VAULT_PROTECTED_OUTCOME_NONE
+        );
+        // An account export lease alone is not a proof: it has no verified
+        // credential until the kind-8 proof finishes, and QS needs its grant.
+        if intent == VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL {
+            let raw_intent = [7u8; 32];
+            // SAFETY: Fixed array lives across the synchronous call.
+            let begun = unsafe {
+                crate::export_api::vault_custody_export_begin(
+                    crate::export_api::ACCOUNT_EXPORT_KIND,
+                    raw_intent.as_ptr(),
+                    raw_intent.len(),
+                )
+            };
+            assert_eq!(begun.status, VaultNativeStatus::Ok);
+        }
+        let denied = vault_protected_reveal_step(ticket, VAULT_REVEAL_STEP_AUTHORIZED, NOW + 10);
+        assert_eq!(
+            denied.reply, VAULT_PROTECTED_OUTCOME_DENIED,
+            "intent {intent}"
+        );
+        let snap = vault_protected_reveal_snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_REVEAL_PHASE_TERMINAL);
+        assert_eq!(snap.outcome, VAULT_PROTECTED_OUTCOME_DENIED);
+        let bytes = b"must-not-appear";
+        // SAFETY: Static slice lives across the call.
+        let stored =
+            unsafe { vault_protected_reveal_store(ticket, bytes.as_ptr(), bytes.len(), NOW + 20) };
+        assert_eq!(stored.reply, VAULT_PROTECTED_OUTCOME_ABSENT);
+        let mut out = [0u8; 64];
+        let mut out_len = 99usize;
+        // SAFETY: Writable stack buffers live across the call.
+        let read = unsafe {
+            vault_protected_reveal_read(ticket, out.as_mut_ptr(), out.len(), &mut out_len, NOW + 30)
+        };
+        assert_eq!(out_len, 0);
+        assert_ne!(read.outcome, VAULT_PROTECTED_OUTCOME_COMPLETED);
+        assert_eq!(
+            crate::viewing_api::protected::vault_protected_is_slot_free(),
+            1
+        );
+        let _ = vault_work_end(ticket);
+    }
+}
+
+#[test]
+fn reveal_lost_native_work_at_total_limit_ends_uncertain_locks_and_frees_slot() {
+    let _guard = crate::global_c_abi_test_guard();
+    let root = setup_real_wallet();
+    let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_protected_reveal_begin(
+            ticket,
+            VAULT_PROTECTED_INTENT_RECEIVE_ADDRESS_REVEAL,
+            NOW,
+            FOREGROUND
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    assert_ne!(
+        vault_protected_reveal_snapshot(ticket).flags & VAULT_REVEAL_FLAG_RELEASE_PENDING,
+        0
+    );
+    assert_ne!(root.len(), 0);
+    // Only WAKE at the sleep-inclusive total limit; native never reports the
+    // render worker.
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
+    let snap = vault_protected_reveal_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_REVEAL_PHASE_TERMINAL);
+    assert_eq!(snap.outcome, VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(snap.flags & VAULT_REVEAL_FLAG_RELEASE_PENDING, 0);
+    assert_ne!(snap.flags & VAULT_REVEAL_FLAG_CLEANUP_UNCERTAIN, 0);
+    assert_eq!(
+        crate::viewing_api::protected::vault_protected_is_slot_free(),
+        1
+    );
+    assert!(crate::viewing_api::wallet_locked_for_test());
+    // A late render result must not resurrect or change the terminal flow.
+    let late = vault_protected_reveal_step(ticket, VAULT_REVEAL_STEP_RENDER_FAILED, DEADLINE + 10);
+    assert_eq!(late.reply, VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
+    let after = vault_protected_reveal_snapshot(ticket);
+    assert_eq!(after.outcome, VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(after.phase, VAULT_REVEAL_PHASE_TERMINAL);
+    let _ = vault_work_end(ticket);
+}
+
+#[test]
+fn reveal_first_cancel_reason_wins_over_later_events() {
+    let _guard = crate::global_c_abi_test_guard();
+    for (first, second, expected) in [
+        (
+            crate::viewing_api::protected::VAULT_PROTECTED_REASON_USER,
+            crate::viewing_api::protected::VAULT_PROTECTED_REASON_LOCK,
+            VAULT_PROTECTED_OUTCOME_CANCELLED,
+        ),
+        (
+            crate::viewing_api::protected::VAULT_PROTECTED_REASON_LOCK,
+            crate::viewing_api::protected::VAULT_PROTECTED_REASON_USER,
+            VAULT_PROTECTED_OUTCOME_LOCKED,
+        ),
+    ] {
+        let _root = setup_real_wallet();
+        let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+        assert_eq!(
+            vault_protected_reveal_begin(
+                ticket,
+                VAULT_PROTECTED_INTENT_RECEIVE_ADDRESS_REVEAL,
+                NOW,
+                FOREGROUND
+            )
+            .reply,
+            VAULT_PROTECTED_OUTCOME_NONE
+        );
+        let _ = vault_protected_reveal_cancel(ticket, first, NOW + 5);
+        let _ = vault_protected_reveal_cancel(ticket, second, NOW + 6);
+        let payload = b"first-reason";
+        // SAFETY: Static slice lives across the synchronous call.
+        let stored = unsafe {
+            vault_protected_reveal_store(ticket, payload.as_ptr(), payload.len(), NOW + 10)
+        };
+        assert_eq!(stored.reply, expected);
+        assert_eq!(vault_protected_reveal_snapshot(ticket).outcome, expected);
+        let _ = vault_work_end(ticket);
+    }
 }

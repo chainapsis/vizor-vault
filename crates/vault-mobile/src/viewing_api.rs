@@ -423,7 +423,7 @@ impl SelectedDisclosureClaim {
         drop(owner);
         finish_named_export(self.identity(), name)
     }
-    fn is_current(&self, owner: &ViewingOwner) -> bool {
+    pub(super) fn is_current(&self, owner: &ViewingOwner) -> bool {
         !selection_mutation_pending(owner)
             && owner.generation == self.snapshot.generation
             && selected_origin(owner) == Some(self.snapshot.origin)

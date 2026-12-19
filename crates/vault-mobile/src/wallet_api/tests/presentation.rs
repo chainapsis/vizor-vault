@@ -1940,6 +1940,20 @@ fn presentation_ticket_end_never_waits_for_wallet_gate() {
         0,
         "the ended ticket reports that its release is still running"
     );
+    let slot_ticket = crate::vault_work_begin(crate::VAULT_WORK_CREDENTIAL);
+    assert_ne!(slot_ticket, 0);
+    let refused = crate::viewing_api::protected::vault_protected_begin(
+        slot_ticket,
+        crate::viewing_api::protected::VAULT_PROTECTED_INTENT_INSPECT,
+        NOW + 1,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+    );
+    assert_eq!(
+        refused.reply,
+        crate::viewing_api::protected::VAULT_PROTECTED_OUTCOME_BUSY,
+        "slot must refuse while an ended rename release is still running"
+    );
+    let _ = crate::vault_work_end(slot_ticket);
     drop(gate);
     worker.join().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);

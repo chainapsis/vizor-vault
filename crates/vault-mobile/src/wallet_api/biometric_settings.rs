@@ -748,6 +748,12 @@ impl BiometricSettings {
         self.flow.as_ref().is_some_and(SettingsFlow::active)
     }
 
+    pub(crate) fn busy(&self) -> bool {
+        self.flow
+            .as_ref()
+            .is_some_and(|flow| flow.active() || flow.release.running())
+    }
+
     fn current(&self, ticket: u64) -> Option<&SettingsFlow> {
         self.flow.as_ref().filter(|flow| flow.ticket == ticket)
     }
@@ -987,6 +993,7 @@ fn begin_inner(
         || owner.presentation_write.active()
         || owner.extra_word.active()
         || owner.addition.active()
+        || owner.protected.slot_busy()
     {
         return refused(VAULT_SETTINGS_OUTCOME_BUSY, VaultNativeStatus::Ok);
     }
