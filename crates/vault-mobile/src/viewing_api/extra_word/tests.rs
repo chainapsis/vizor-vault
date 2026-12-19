@@ -1115,6 +1115,104 @@ fn commit_with_a_late_retired_ticket_closes_the_new_context() {
     finish_clean(ticket);
 }
 
+fn drive_until_hidden_closed(mut now_ms: u64) {
+    for _ in 0..64 {
+        let _ = vault_lifecycle_event(LIFECYCLE_DRAIN, now_ms, FRONT, 0);
+        let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now_ms + 5, FRONT, 0);
+        let owner = healthy_lock().unwrap();
+        if owner.active_hidden.is_none() && owner.closing_hidden.is_none() {
+            return;
+        }
+        now_ms += 20;
+    }
+    panic!("hidden context did not close");
+}
+
+#[test]
+fn ending_a_ticket_with_a_cancelled_active_validates_starts_session_close() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"raced open", b"raced open", 1_001);
+    let prep_rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(prepare(ticket, prep_rev, &payload, 1_002).reply, 0);
+    let commit_rev = vault_extra_word_snapshot(ticket).revision;
+    AFTER_COMMIT_INNER.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            assert_eq!(vault_extra_word_cancel(ticket, 1_005).reply, 0);
+        }));
+    });
+    let committed = vault_extra_word_commit(ticket, commit_rev, 1_003);
+    assert_eq!(committed.status, VaultNativeStatus::Ok);
+    assert_ne!(
+        vault_extra_word_snapshot(ticket).flags & VAULT_EXTRA_WORD_FLAG_CONTEXT_ACTIVE,
+        0
+    );
+    assert!(healthy_lock().unwrap().active_hidden.is_some());
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    drive_until_hidden_closed(1_010);
+    assert_eq!(vault_passphrase_context_status().kind, 1);
+    assert_eq!(vault_work_faults(), 0);
+}
+
+#[test]
+fn ending_a_ticket_right_after_commit_inner_still_closes_the_active_context() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"late end", b"late end", 1_001);
+    let prep_rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(prepare(ticket, prep_rev, &payload, 1_002).reply, 0);
+    let commit_rev = vault_extra_word_snapshot(ticket).revision;
+    AFTER_COMMIT_INNER.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+        }));
+    });
+    let committed = vault_extra_word_commit(ticket, commit_rev, 1_003);
+    assert_eq!(committed.reply, VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+    assert!(healthy_lock().unwrap().active_hidden.is_some());
+    drive_until_hidden_closed(1_010);
+    assert_eq!(vault_passphrase_context_status().kind, 1);
+    assert_eq!(vault_work_faults(), 0);
+}
+
+#[test]
+fn ending_a_ticket_while_closing_clears_the_owed_close_for_settle() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"owed close", b"owed close", 1_001);
+    let prep_rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(prepare(ticket, prep_rev, &payload, 1_002).reply, 0);
+    let commit_rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(
+        vault_extra_word_commit(ticket, commit_rev, 1_003).reply,
+        VAULT_EXTRA_WORD_OUTCOME_OPENED
+    );
+    let close = vault_extra_word_close(ticket, 1_010);
+    assert_eq!(close.status, VaultNativeStatus::Ok);
+    let snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT);
+    assert_ne!(snap.close_ticket, 0);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    let mut now = 1_020;
+    for _ in 0..16 {
+        let _ = vault_lifecycle_event(LIFECYCLE_DRAIN, now, FRONT, 0);
+        now += 20;
+    }
+    let owner = healthy_lock().unwrap();
+    assert!(owner.active_hidden.is_none());
+    assert!(owner.closing_hidden.is_none());
+    drop(owner);
+    let settled = vault_lifecycle_event(LIFECYCLE_SETTLE, now, FRONT, 0);
+    assert_eq!(settled.reply, LIFECYCLE_REPLY_SETTLED);
+    assert_eq!(vault_work_faults(), 0);
+}
+
 #[test]
 fn legacy_lifecycle_never_emits_bit_31_without_an_s5b_flow() {
     let _global = crate::global_c_abi_test_guard();

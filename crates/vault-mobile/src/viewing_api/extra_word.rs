@@ -1131,9 +1131,26 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
         .cancel_deadline_ms
         .unwrap_or_else(|| now_ms.saturating_add(CANCEL_TIMEOUT_MS));
     let token = flow.context_token.take().map(|value| *value);
+    let closing_ticket = (flow.phase == Phase::ClosingContext && flow.close_ticket != 0)
+        .then_some(flow.close_ticket);
+    if let Some(close_ticket) = closing_ticket {
+        owner.session_control.answered(close_ticket);
+    }
+    let active_ours = token.is_some_and(|token| {
+        owner
+            .active_hidden
+            .as_ref()
+            .is_some_and(|active| *active.token == token)
+    });
+    if active_ours && session::request_close_locked(owner, now_ms).is_err() {
+        owner.session_control.report_cleanup_fault();
+    }
     // The registered work is gone, so the visible flow ends at once. A context
     // a worker still claims stays in the closing slot until that claim drains.
     owner.extra_word.flow = None;
+    if active_ours {
+        return;
+    }
     let Some(token) = token else {
         return;
     };
