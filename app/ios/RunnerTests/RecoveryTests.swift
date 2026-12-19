@@ -283,6 +283,12 @@ final class RecoveryFaultNative: IOSRecoveryNative {
   func reset() -> Bool { resets += 1; return resetSucceeds && direct.reset() }
 }
 
+extension IOSRecoverySession {
+  fileprivate func quizOption(_ position: Int) -> String? {
+    quizOptionIndex(position).map { dictionary[$0] }
+  }
+}
+
 final class RecoveryTests: XCTestCase {
   func testBundledFlutterYoungSerifFontKeepsItsExpectedBytes() throws {
     let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
