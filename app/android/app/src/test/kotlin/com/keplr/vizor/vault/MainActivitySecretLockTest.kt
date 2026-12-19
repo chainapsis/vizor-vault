@@ -180,11 +180,6 @@ class MainActivitySecretLockTest {
             receiver.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
         }
         fun showWindow() { controller.visible() }
-        fun showRecovery(overlay: AndroidRecoveryOwner, checkedSetup: CheckedRecoverySetup) {
-            // Credential transitions wait for a drawn frame on an attached window.
-            controller.visible()
-            checkedSetup.present(overlay, parent)
-        }
     }
 
     private fun setImeVisible(activity: MainActivity, visible: Boolean) {
@@ -211,56 +206,6 @@ class MainActivitySecretLockTest {
 
 
 
-    @Test fun restoreInputWakeHoldReturnsOnlyForTheSameLiveFocusedInput() {
-        for (prior in listOf(false, true)) {
-            val f = Fixture()
-            val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-            if (prior) f.activity.window.addFlags(flag)
-            fun awake() = f.activity.window.attributes.flags and flag != 0
-            val idle = MainActivity::class.java.getDeclaredField("idlePreferences")
-                .apply { isAccessible = true }.get(f.activity) as AndroidIdlePreferenceController
-            val parent = SetupFlowOwner(testSetupPrivateWork(), "ab".repeat(32), "Biometrics",
-                AndroidVaultBiometrics.Availability.NO_HARDWARE, { _, _ -> }, {},
-                mode = AndroidRecoverySession.Mode.RESTORE)
-            parent.continueFlow(SetupFlowRequest(parent.id, parent.generation, 1,
-                method = WalletCredentialMethod.PIN)) {}
-            val checked = CheckedRecoverySetup()
-            var sessions = 0
-            val overlay = AndroidRecoveryOwner(f.work.effects, f.activity,
-                { sessions++; AndroidRecoverySession(SyntheticRecoveryNative(), { 100L }, AndroidRecoverySession.Mode.RESTORE) },
-                AndroidVaultProfile.TEE, checked.coordinator, mode = AndroidRecoverySession.Mode.RESTORE,
-                safe = { true }, publicPhase = { phase -> parent.publishPublic(phase) }) {}
-            try {
-                f.showRecovery(overlay, checked)
-                set(f.activity, "setupFlow", parent)
-                set(f.activity, "recoveryOwner", overlay)
-                assertTrue(overlay.restoreInputActive)
-                idle.beginSecret(parent)
-                assertTrue(awake())
-                f.activity.onWindowFocusChanged(false)
-                assertEquals("Focus loss restores the previous OS policy", prior, awake())
-                assertTrue(overlay.restoreInputActive)
-                set(f.activity, "isForeground", false)
-                f.activity.onWindowFocusChanged(true)
-                assertEquals("Focus without foreground cannot acquire a hold", prior, awake())
-                set(f.activity, "isForeground", true)
-                f.activity.onWindowFocusChanged(true)
-                val liveReturnAwake = awake()
-                assertEquals(1, sessions)
-                overlay.close()
-                parent.finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
-                idle.endSecret(parent)
-                f.activity.onWindowFocusChanged(true)
-                assertEquals("A retired input cannot acquire a hold", prior, awake())
-                assertTrue("Safe focused return must reacquire the live input hold", liveReturnAwake)
-            } finally {
-                overlay.close()
-                parent.finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
-                idle.endSecret(parent)
-                checked.close()
-            }
-        }
-    }
 
     @Test fun screenOffReleasesQrAndScanWakeGrantsWithoutActivityPause() {
         val f = Fixture()
@@ -281,40 +226,6 @@ class MainActivitySecretLockTest {
         assertFalse(qr.end("public-response"))
     }
 
-    @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
-    fun legacyBackForwardsEveryDetachedPublicBackupPhaseToFlutter() {
-        for (phase in listOf(SetupBackupPhase.INTRODUCTION, SetupBackupPhase.CONFIRMED, SetupBackupPhase.EXHAUSTED)) {
-            val f = Fixture()
-            val native = SyntheticRecoveryNative()
-            val checkedSetup = CheckedRecoverySetup()
-            val session by lazy {
-                AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.CREATE).also { session ->
-                    if (phase != SetupBackupPhase.INTRODUCTION) {
-                        session.startQuiz()
-                        repeat(if (phase == SetupBackupPhase.CONFIRMED) 24 else 3) {
-                            session.chooseQuiz(session.quizGeneration, if (phase == SetupBackupPhase.CONFIRMED) 0 else 1)
-                        }
-                    }
-                }
-            }
-            lateinit var overlay: AndroidRecoveryOwner
-            overlay = AndroidRecoveryOwner(f.work.effects, f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
-                mode = AndroidRecoverySession.Mode.CREATE, safe = { true },
-                publicPhase = { actual ->
-                    assertEquals(phase, actual)
-                    assertTrue(overlay.detachForPublic())
-                }) {}
-            try {
-                f.showRecovery(overlay, checkedSetup)
-                set(f.activity, "recoveryOwner", overlay)
-                assertTrue(overlay.isPubliclyDetached)
-                RecoveryFlutterBackShadow.forwarded = 0
-                f.activity.onBackPressed()
-                assertEquals(1, RecoveryFlutterBackShadow.forwarded)
-                assertEquals(0, native.aborts)
-            } finally { overlay.close(); checkedSetup.close() }
-        }
-    }
 
     @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
     fun wordDisplayBackLeavesSynchronousDisposalAndNavigationToFlutter() {
@@ -334,38 +245,6 @@ class MainActivitySecretLockTest {
         } finally { display.close(WordDisplayEnd.CANCELLED) }
     }
 
-    @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
-    fun legacyBackStillBlocksPublicSavingAndLetsAttachedRecoveryConsumeBack() {
-        val f = Fixture()
-        val owner = SetupFlowOwner(testSetupPrivateWork(), "ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
-            { _, _ -> }, {})
-        val request = SetupFlowRequest(owner.id, owner.generation, 1,
-            method = WalletCredentialMethod.PIN)
-        owner.continueFlow(request) {}
-        owner.publishPublic(SetupBackupPhase.SAVING)
-        set(f.activity, "setupFlow", owner)
-        RecoveryFlutterBackShadow.forwarded = 0
-        f.activity.onBackPressed()
-        assertEquals(0, RecoveryFlutterBackShadow.forwarded)
-        assertTrue(owner.isSaving)
-
-        owner.finish(Result.success(Unit))
-        val native = SyntheticRecoveryNative()
-        val checkedSetup = CheckedRecoverySetup()
-        val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
-        val overlay = AndroidRecoveryOwner(f.work.effects, f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
-            mode = AndroidRecoverySession.Mode.RESTORE, safe = { true },
-            publicPhase = { phase -> assertEquals(SetupBackupPhase.RESTORE_INPUT, phase) }) {}
-        f.showRecovery(overlay, checkedSetup)
-        set(f.activity, "recoveryOwner", overlay)
-        f.activity.onBackPressed()
-        assertEquals(1, RecoveryFlutterBackShadow.forwarded)
-        assertEquals(AndroidRecoverySession.Phase.ENTERING, session.phase)
-        assertEquals(0, native.creates)
-        assertEquals("An empty restore editor has no custody token to abort", 0, native.aborts)
-        overlay.close()
-        checkedSetup.close()
-    }
 
     private fun engineIdentity(): FlutterEngine {
         // Identity-only fixture: do not load the native engine or start an unrelated Dart isolate.
@@ -377,88 +256,6 @@ class MainActivitySecretLockTest {
     private fun cover(activity: MainActivity) =
         (MainActivity::class.java.getDeclaredField("appPrivacyCover\$delegate").apply { isAccessible = true }
             .get(activity) as Lazy<*>).value as AppPrivacyCover
-
-    @Test fun inactivePreservesALiveSetupParentWithoutAChildButActualStopCancelsIt() =
-        checkIdleSetupEngineBoundary()
-
-    @Test fun engineDetachCancelsIdleSetupLockChoiceWithoutAChild() =
-        checkIdleSetupEngineBoundary(engineBoundary = "detach")
-
-    @Test fun engineReplacementCancelsIdleSetupBackupWithoutAChild() =
-        checkIdleSetupEngineBoundary(engineBoundary = "replace", backup = true)
-
-    private fun checkIdleSetupEngineBoundary(engineBoundary: String? = null, backup: Boolean = false) {
-        val f = Fixture()
-        val engine = engineIdentity()
-        set(f.activity, "credentialFlutterEngine", engine)
-        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
-        org.robolectric.Shadows.shadowOf(f.activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
-        val gate = AndroidVaultStorageGate()
-        val owner = gate.reserveOwner()
-        var cancellations = 0
-        lateinit var parent: SetupFlowOwner
-        val registration = f.work.bind(PrivateWorkCode.SETUP, owner) { parent.cancel(VaultFailureCode.RECOVERY_INTERRUPTED) }
-        assertTrue(registration.phase(PrivateWorkPhase.RETAINED))
-        parent = SetupFlowOwner(registration, "a".repeat(64), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
-            { _, _ -> check(backup) }, {
-                if (engineBoundary != null) assertTrue("Cover precedes native parent cancellation", cover(f.activity).held)
-                cancellations++
-            })
-        if (backup) {
-            parent.continueFlow(SetupFlowRequest(parent.id, parent.generation, 1,
-                method = WalletCredentialMethod.PIN)) {}
-            parent.credentialAccepted()
-            parent.publishPublic(SetupBackupPhase.INTRODUCTION)
-        }
-        val snapshot = parent.snapshot()
-        val kindClass = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
-        val kind = kindClass.enumConstants!!.single { (it as Enum<*>).name == "RECOVERY" }
-        val scopeClass = MainActivity::class.java.declaredClasses.single { it.simpleName == "NativeScope" }
-        val scope = scopeClass.declaredConstructors.single().apply { isAccessible = true }
-            .newInstance(kind, parent.id, owner, 1L)
-        set(f.activity, "nativeScope", scope)
-        set(f.activity, "setupScope", scope)
-        set(f.activity, "setupFlow", parent)
-        try {
-            if (engineBoundary != null) {
-                f.activity.cleanUpFlutterEngine(engineIdentity())
-                assertEquals(0, cancellations)
-                assertEquals(snapshot, parent.snapshot())
-                if (engineBoundary == "detach") f.activity.cleanUpFlutterEngine(engine)
-                else {
-                    ReflectionHelpers.callInstanceMethod<Void>(f.activity, "retireCredentialEngine",
-                        ReflectionHelpers.ClassParameter.from(FlutterEngine::class.java, engine))
-                    set(f.activity, "credentialFlutterEngine", engineIdentity())
-                }
-                assertEquals(1, cancellations)
-                assertEquals(VaultFailureCode.CANCELLED, (runCatching {
-                    parent.continueFlow(SetupFlowRequest(parent.id, parent.generation, snapshot["revision"] as Long,
-                        method = if (backup) null else WalletCredentialMethod.PIN,
-                        action = if (backup) "revealWords" else null)) {}
-                }.exceptionOrNull() as? VaultFailure)?.code)
-                f.activity.cleanUpFlutterEngine(engine)
-                assertEquals(1, cancellations)
-            } else {
-                f.lifecycle("onPause")
-            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(0, cancellations)
-            assertEquals(snapshot, parent.snapshot())
-            ReflectionHelpers.callInstanceMethod<Void>(f.activity, "onResume")
-            assertEquals(0, cancellations)
-            assertTrue(owner.isCurrent)
-            assertEquals(snapshot, parent.snapshot())
-            f.lifecycle("onStop")
-            f.scheduler.drain()
-            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(1, cancellations)
-            }
-            parent.finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
-        } finally {
-            for (field in listOf("setupFlow", "setupScope", "nativeScope"))
-                ReflectionHelpers.setField(f.activity, field, null)
-            owner.close()
-        }
-    }
 
     @Test fun screenOffLocksAndStopsTheScreenEvenWithoutAnActiveCredentialTicket() {
         val f = Fixture()
@@ -484,83 +281,7 @@ class MainActivitySecretLockTest {
         assertFalse(AndroidAutoLock.deviceSafe(f.activity))
     }
 
-    @Test fun rejectedExplicitLockRetiresTheRegisteredSetupGrantBeforeReportingFailure() {
-        val f = Fixture()
-        val id = "a".repeat(64)
-        val scope = f.reserveScope("RECOVERY", id)
-        val registration = MainActivity::class.java.getDeclaredMethod("bindScopeWork",
-            scope.javaClass, Int::class.javaPrimitiveType).apply { isAccessible = true }
-            .invoke(f.activity, scope, PrivateWorkCode.SETUP) as PrivateWorkRegistration
-        var ended = 0
-        registration.whenEnded { if (it) ended++ }
-        CheckedRecoverySetup().use { checked ->
-            var interrupted: VaultFailureCode? = null
-            val overlay = AndroidRecoveryOwner(f.work.effects, f.activity,
-                { AndroidRecoverySession(SyntheticRecoveryNative(), { 100L }, AndroidRecoverySession.Mode.RESTORE) },
-                AndroidVaultProfile.TEE, checked.coordinator, mode = AndroidRecoverySession.Mode.RESTORE,
-                safe = { true }, publicPhase = {}) { outcome ->
-                interrupted = (outcome.exceptionOrNull() as? VaultFailure)?.code
-                f.finishScope(scope)
-            }
-            try {
-                val parent = SetupFlowOwner(registration, id, "Biometrics",
-                    AndroidVaultBiometrics.Availability.NO_HARDWARE, { _, _ -> }, overlay::cancelSetup)
-                set(f.activity, "setupScope", scope)
-                set(f.activity, "setupFlow", parent)
-                f.showRecovery(overlay, checked)
-                assertEquals(0, checked.releases)
-                assertTrue(registration.live)
-                f.activity.lifecycleDriver = AndroidLifecycleDriver({ true }, f.scheduler) { event, _, _, _ ->
-                    assertEquals(LifecycleEvent.USER_LOCK, event)
-                    f.work.retire(PrivateWorkRetirement.LOCK)
-                    LifecycleResult(LifecycleEffect.COVER or LifecycleEffect.RETIRE, LifecycleReply.STORAGE)
-                }.also { it.attach(f.activity.lifecycleHost) }
-                val errors = mutableListOf<String>()
-                val reply = object : MethodChannel.Result {
-                    override fun success(result: Any?) = fail("A rejected claim cannot succeed")
-                    override fun notImplemented() = fail("Expected a storage failure")
-                    override fun error(code: String, message: String?, details: Any?) {
-                        errors.add(code)
-                        assertEquals(1, checked.releases)
-                    }
-                }
-                (f.activity.lifecycleHost as AndroidWalletSession).lockWallet(reply, publicFramePainted = false)
-                assertEquals(listOf("vault_storage"), errors)
-                assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, interrupted)
-                assertEquals(1, ended)
-                f.work.effects.applyRetirements()
-                assertEquals(1, checked.releases)
-            } finally {
-                overlay.close()
-                f.finishScope(scope)
-            }
-        }
-    }
 
-    @Test fun screenOffRevokesCredentialThenClearsRecoveryWithoutActivityPause() {
-        val f = Fixture()
-        val native = SyntheticRecoveryNative()
-        val checkedSetup = CheckedRecoverySetup()
-        val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
-        var completions = 0
-        val overlay = AndroidRecoveryOwner(f.work.effects, f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
-            mode = AndroidRecoverySession.Mode.RESTORE, safe = { true }, publicPhase = { _ -> }) {
-            assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, (it.exceptionOrNull() as VaultFailure).code)
-            completions++
-        }
-        f.showRecovery(overlay, checkedSetup)
-        set(f.activity, "recoveryOwner", overlay)
-        val token = overlay.beginInput("9".repeat(64))
-        f.lock()
-        assertFalse(overlay.restoreInputActive)
-        assertFalse(overlay.cancelInput("9".repeat(64)))
-        token.fill(0)
-        assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
-        assertFalse(overlay.isPubliclyDetached)
-        f.lock()
-        assertEquals(1, completions)
-        checkedSetup.close()
-    }
 
 
 

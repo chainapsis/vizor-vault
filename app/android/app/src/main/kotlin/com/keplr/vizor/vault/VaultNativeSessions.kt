@@ -10,16 +10,6 @@ internal interface VaultNativeSessions {
     fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray
     fun finishAccountExport(token: ByteArray): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
     fun cancelAccountExport(token: ByteArray): Int
-    fun beginPassphrase(): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun submitPassphrase(
-        token: ByteArray,
-        first: ByteBuffer,
-        firstLength: Int,
-        confirmation: ByteBuffer,
-        confirmationLength: Int,
-    ): Int = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun commitPassphrase(token: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun cancelPassphrase(token: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
     fun sessionTransition(command: Int, ticket: Long): SessionTransitionResult =
         RustSessionTransitionDriver.call(command, ticket)
     fun closeHidden(reply: (Int) -> Unit)
@@ -48,16 +38,6 @@ internal class ActivityVaultNativeSessions(private val activity: Activity) : Vau
         NativeBridge.vaultExportBegin(kind, intent)
     override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)
     override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
-    override fun beginPassphrase() = consumeNativeBeginPacket(NativeBridge.passphraseBegin())
-    override fun submitPassphrase(
-        token: ByteArray,
-        first: ByteBuffer,
-        firstLength: Int,
-        confirmation: ByteBuffer,
-        confirmationLength: Int,
-    ) = NativeBridge.passphraseSubmit(token, first, firstLength, confirmation, confirmationLength)
-    override fun commitPassphrase(token: ByteArray) = NativeBridge.passphraseCommit(token)
-    override fun cancelPassphrase(token: ByteArray) = NativeBridge.passphraseCancel(token)
     override fun passphraseStatus() = NativeBridge.passphraseStatus()
     override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)

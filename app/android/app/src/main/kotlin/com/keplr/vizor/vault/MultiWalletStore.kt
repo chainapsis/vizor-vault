@@ -19,6 +19,8 @@ internal class AndroidMultiWalletStore(
     owner, keys, native, wallet, clock, ensureStorage, selectionAdmission,
     onClearedFailures, rustAuthorizedRead = native === DirectVaultNativeAccess,
 ) {
+    internal val setupWallet: WalletNativeClient get() = wallet
+
     private fun ensureDocument(
         root: ByteArray,
         lifetime: AndroidVaultLifetime,

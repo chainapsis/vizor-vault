@@ -407,6 +407,74 @@ final class IOSVaultBiometrics {
     }
   }
 
+  /// Rust S6a biometric evaluation: never retires an invalidated record inside
+  /// the prompt callback. Rust decides whether to issue `RETIRE_BIOMETRIC`.
+  func evaluateForRust(
+    _ identity: IOSWalletCredentialIdentity,
+    current: @escaping () -> Bool
+  ) -> UInt32 {
+    let enrollment: BindingRecord
+    do {
+      guard let record = try marker(identity) else {
+        return VAULT_CREDENTIAL_BIOMETRIC_NOT_CONFIGURED
+      }
+      enrollment = record
+    } catch {
+      return VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+    }
+    guard current() else { return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED }
+    let context = authenticationContext()
+    let watch = ContextWatch()
+    watch.start(context, current: current)
+    defer { watch.finish() }
+    context.localizedFallbackTitle = ""
+    context.localizedReason = "Confirm this Vizor Vault action"
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    var policyError: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError) else {
+      switch Self.policyAvailabilityDisposition(policyError, current: current()) {
+      case .retireEnrollment:
+        return VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED
+      case .cancelled:
+        return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED
+      case .unavailable:
+        return policyError?.code == LAError.biometryLockout.rawValue
+          ? VAULT_CREDENTIAL_BIOMETRIC_LOCKED_OUT
+          : VAULT_CREDENTIAL_BIOMETRIC_UNAVAILABLE
+      case .storage:
+        return VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+      }
+    }
+    guard let currentState = try? Self.validatedPolicyDomainState(context.evaluatedPolicyDomainState) else {
+      return VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+    }
+    if currentState != enrollment.domainState {
+      return VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED
+    }
+    guard let account = try? account(identity.walletID) else {
+      return VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+    }
+    var attributes = query(service: protectedService, account: account)
+    attributes[kSecMatchLimit as String] = kSecMatchLimitOne
+    attributes[kSecReturnData as String] = true
+    attributes[kSecUseAuthenticationContext as String] = context
+    guard current() else { return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED }
+    var result: CFTypeRef?
+    let status = copyItem(attributes as CFDictionary, &result)
+    guard current() else { return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED }
+    switch status {
+    case errSecSuccess:
+      return Self.protectedItemLength(result) == 32
+        ? VAULT_CREDENTIAL_BIOMETRIC_SUCCESS : VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+    case errSecItemNotFound:
+      return VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED
+    case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
+      return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED
+    default:
+      return VAULT_CREDENTIAL_BIOMETRIC_STORAGE
+    }
+  }
+
   /// Proves the enrolled factor before its explicit removal. Unlike ordinary
   /// second-factor checks, invalidation does not retire it before a credential
   /// fallback has been verified for the same open vault.
@@ -497,52 +565,6 @@ final class IOSVaultBiometrics {
     try storeEnrollment(identity, domainState: pending.domainState)
   }
 
-  func configure(
-    _ identity: IOSWalletCredentialIdentity,
-    enable: Bool,
-    current: @escaping () -> Bool,
-    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
-  ) {
-    if !enable {
-      guard current() else { completion(.failure(.cancelled)); return }
-      do { try retire(identity); completion(.success(())) }
-      catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)) }
-      return
-    }
-    let context = LAContext()
-    let watch = ContextWatch()
-    watch.start(context, current: current)
-    context.localizedFallbackTitle = ""
-    context.touchIDAuthenticationAllowableReuseDuration = 0
-    var error: NSError?
-    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
-      watch.finish()
-      completion(.failure(Self.enrollmentFailure(error, current: current()))); return
-    }
-    context.evaluatePolicy(
-      .deviceOwnerAuthenticationWithBiometrics,
-      localizedReason: "Turn on biometric confirmation for this vault"
-    ) { success, error in
-      watch.finish()
-      guard current() else { completion(.failure(.cancelled)); return }
-      guard success else {
-        completion(.failure(Self.enrollmentFailure(error as NSError?, current: true))); return
-      }
-      do {
-        let state = try Self.validatedPolicyDomainState(context.evaluatedPolicyDomainState)
-        try self.storeEnrollment(identity, domainState: state)
-        guard current() else {
-          try self.retire(identity)
-          completion(.failure(.cancelled))
-          return
-        }
-        completion(.success(()))
-      } catch {
-        completion(.failure((error as? IOSVaultFailure) ?? .storage))
-      }
-    }
-  }
-
   func retire(_ identity: IOSWalletCredentialIdentity) throws {
     let account = try account(identity.walletID)
     for service in [protectedService, markerService] {
@@ -552,6 +574,72 @@ final class IOSVaultBiometrics {
       }
     }
     guard try marker(identity) == nil else { throw IOSVaultFailure.storage }
+  }
+
+  /// Evaluates OS biometrics for `vault_settings_biometric_done`, returning the
+  /// raw OS outcome and optional domain state for `BIOMETRIC_BIND`.
+  func evaluateForSettings(
+    _ identity: IOSWalletCredentialIdentity,
+    operation: UInt32,
+    current: @escaping () -> Bool
+  ) -> (outcome: UInt32, domainState: Data?) {
+    if operation == VAULT_SETTINGS_OPERATION_ENABLE {
+      let context = LAContext()
+      context.localizedFallbackTitle = ""
+      var error: NSError?
+      guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+        return (Self.settingsBiometricOutcome(error), nil)
+      }
+      let semaphore = DispatchSemaphore(value: 0)
+      var succeeded = false
+      var evalError: NSError?
+      let watcher = ContextWatch()
+      watcher.start(context, current: current)
+      context.evaluatePolicy(
+        .deviceOwnerAuthenticationWithBiometrics,
+        localizedReason: "Enable \(Self.displayName()) for this wallet"
+      ) { ok, err in
+        watcher.finish()
+        succeeded = ok
+        evalError = err as NSError?
+        semaphore.signal()
+      }
+      semaphore.wait()
+      guard current() else { return (VAULT_SETTINGS_BIOMETRIC_CANCELLED, nil) }
+      guard succeeded else { return (Self.settingsBiometricOutcome(evalError), nil) }
+      guard let state = try? Self.validatedPolicyDomainState(context.evaluatedPolicyDomainState) else {
+        return (VAULT_SETTINGS_BIOMETRIC_STORAGE, nil)
+      }
+      return (VAULT_SETTINGS_BIOMETRIC_SUCCESS, state)
+    }
+    do {
+      switch try authorizeRemoval(identity, current: current) {
+      case .authorized: return (VAULT_SETTINGS_BIOMETRIC_SUCCESS, nil)
+      case .credentialRequired: return (VAULT_SETTINGS_BIOMETRIC_UNAVAILABLE, nil)
+      }
+    } catch IOSVaultFailure.cancelled {
+      return (VAULT_SETTINGS_BIOMETRIC_CANCELLED, nil)
+    } catch IOSVaultFailure.unavailable {
+      return (VAULT_SETTINGS_BIOMETRIC_UNAVAILABLE, nil)
+    } catch {
+      return (VAULT_SETTINGS_BIOMETRIC_STORAGE, nil)
+    }
+  }
+
+  private static func settingsBiometricOutcome(_ error: NSError?) -> UInt32 {
+    guard let error, error.domain == LAError.errorDomain,
+          let code = LAError.Code(rawValue: error.code) else {
+      return VAULT_SETTINGS_BIOMETRIC_ERROR
+    }
+    switch code {
+    case .userCancel, .appCancel, .systemCancel: return VAULT_SETTINGS_BIOMETRIC_CANCELLED
+    case .authenticationFailed: return VAULT_SETTINGS_BIOMETRIC_MISMATCH
+    case .notInteractive: return VAULT_SETTINGS_BIOMETRIC_NONINTERACTIVE
+    case .biometryNotAvailable, .biometryNotEnrolled, .passcodeNotSet:
+      return VAULT_SETTINGS_BIOMETRIC_UNAVAILABLE
+    case .biometryLockout: return VAULT_SETTINGS_BIOMETRIC_LOCKOUT
+    default: return VAULT_SETTINGS_BIOMETRIC_ERROR
+    }
   }
 
   func storeEnrollment(

@@ -21,7 +21,7 @@ class RecoveryLaunchTest {
     }
 
     @Test fun onlyDrainedUnsavedCreationInterruptionCanBeRetained() {
-        for (mode in AndroidRecoverySession.Mode.entries) {
+        for (mode in RecoveryMode.entries) {
             for (code in VaultFailureCode.entries) for (released in listOf(false, true)) {
                 val actual = RecoverySetupInterruption.confirmed(mode, Result.failure(VaultFailure(code)), released)
                 val eligible = released && RecoveryLaunch.isCreation(mode) && code == VaultFailureCode.RECOVERY_INTERRUPTED

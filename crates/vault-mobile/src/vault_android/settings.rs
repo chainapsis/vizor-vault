@@ -169,12 +169,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_settingsSubmit<'l
         let value = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: Bounded zeroizing token lives across this synchronous call.
             unsafe {
-                crate::vault_settings_submit(
-                    ticket as u64,
-                    token.as_ptr(),
-                    token.len(),
-                    now as u64,
-                )
+                crate::vault_settings_submit(ticket as u64, token.as_ptr(), token.len(), now as u64)
             }
         }))
         .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));

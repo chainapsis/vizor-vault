@@ -13,6 +13,7 @@ mod authorized_read;
 mod camera;
 mod credential;
 mod network;
+mod owners;
 mod protected;
 mod qr;
 mod session;

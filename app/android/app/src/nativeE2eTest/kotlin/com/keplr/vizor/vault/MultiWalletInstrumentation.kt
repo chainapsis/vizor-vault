@@ -570,7 +570,7 @@ class MultiWalletInstrumentation : Instrumentation() {
         }
         fun testSetupRetirement(stage: String, background: Boolean) {
             val restoring = stage in setOf("restore-entry", "restore-all-entered")
-            val mode = if (restoring) AndroidRecoverySession.Mode.RESTORE else AndroidRecoverySession.Mode.CREATE
+            val mode = if (restoring) RecoveryMode.RESTORE else RecoveryMode.CREATE
             var result: Result<Unit>? = null
             val case = "setup-retire-$stage-${if (background) "background" else "cancel"}"
             step = "$case-show-pad"
@@ -1526,9 +1526,9 @@ class MultiWalletInstrumentation : Instrumentation() {
         }
     }
 
-    private fun recoveryOwner(activity: E2EMainActivity): AndroidRecoveryOwner? =
-        MainActivity::class.java.getDeclaredField("recoveryOwner")
-            .apply { isAccessible = true }.get(activity) as? AndroidRecoveryOwner
+    private fun recoveryOwner(activity: E2EMainActivity): SetupFlowRelay? =
+        MainActivity::class.java.getDeclaredField("setupFlow")
+            .apply { isAccessible = true }.get(activity) as? SetupFlowRelay
 
     private fun <T> runOnMainValue(body: () -> T): T {
         var result: Result<T>? = null

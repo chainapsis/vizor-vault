@@ -69,7 +69,7 @@ internal class EntryWaitingCapture(
             !gate.hasForeignOwner(null) && !gate.removalPending && !gate.hasCleanupFault &&
             activity.admissionRefusal(Admit.START) == null && !mainFlag("getCustodyFault") &&
             !privacy().held && (mainField("credentialOperations") as? CredentialOperationRegistry)?.hasPrivateWork != true &&
-            mainField("recoveryOwner") == null && !RecoveryInputUi(actor, activity).isVisible() &&
+            mainField("setupFlow") == null && !RecoveryInputUi(actor, activity).isVisible() &&
             !ExtraWordUi(actor, activity).isVisible()
     }
 

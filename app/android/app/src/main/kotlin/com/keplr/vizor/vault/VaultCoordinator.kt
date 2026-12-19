@@ -246,10 +246,6 @@ internal sealed class VaultOperationLifecycle(
             val whenDisplaySafe: (() -> Unit) -> Unit) : Intent
         /** No Rust session: the purpose-6 read grant is bound to [operation], the reveal id. */
         class PqReveal(val kind: AndroidPqReveal, val operation: ByteArray, val admissionTicket: Long, val onAuthorized: () -> Unit = {}) : Intent
-        class PassphraseOpen(
-            val id: String,
-            val token: ByteArray,
-        ) : Intent
         fun erase() {
             when (this) {
                 is Create -> {
@@ -266,7 +262,6 @@ internal sealed class VaultOperationLifecycle(
                 is PhraseReveal -> handle.fill(0)
                 is AccountExport -> token.fill(0)
                 is PqReveal -> operation.fill(0)
-                is PassphraseOpen -> token.fill(0)
             }
         }
     }
@@ -276,22 +271,12 @@ internal sealed class VaultOperationLifecycle(
     protected class UntimedCustody(
         val owner: AndroidVaultStorageGate.Owner, val use: AndroidVaultStorageGate.Use,
     )
-    protected enum class PassphrasePhase { EDITING, OPENING, CLOSING, CLOSED }
-    protected class PassphraseOwner(
-        val intent: Intent.PassphraseOpen,
-        var custody: UntimedCustody?,
-        var completion: ((Result<ByteArray?>) -> Unit)?,
-    ) {
-        var phase = PassphrasePhase.EDITING
-        var prepared: AutoCloseable? = null
-    }
     protected class PhraseDisplay(
         val intent: Intent.PhraseReveal, val packet: ByteArray, val custody: UntimedCustody,
     )
     protected class Operation(
         val reservation: Reservation, val intent: Intent,
         var completion: ((Result<ByteArray?>) -> Unit)?,
-        val passphrase: PassphraseOwner? = null,
         val signingAuthorization: WalletSigningAuthorization? = null,
     ) {
         val ticket get() = reservation.ticket
@@ -305,9 +290,6 @@ internal sealed class VaultOperationLifecycle(
     }
     protected val lifetime = AndroidVaultLifetime { scheduler.now() }
     protected var operation: Operation? = null
-    protected var passphraseOwner: PassphraseOwner? = null
-    protected var retiringPassphrase: PassphraseOwner? = null
-        private set
     protected var phraseDisplay: PhraseDisplay? = null
         private set
     // Hidden closes whose answer has not arrived yet.
@@ -319,7 +301,7 @@ internal sealed class VaultOperationLifecycle(
     // Retain them behind a process fault; never erase their input concurrently.
     private val unverifiedCleanup = mutableListOf<Any>()
     val hasCleanupFault: Boolean get() = cleanupFault || sessionState().faulted
-    val isBusy: Boolean get() = passphraseOwner != null || phraseDisplay != null ||
+    val isBusy: Boolean get() = phraseDisplay != null ||
         lifetime.hasPending() || cleanupsPending != 0 ||
         closeReplies != 0 || sessionState().closePending
     fun resume() { scheduler.requireMain(); lifetime.resume() }
@@ -366,8 +348,6 @@ internal sealed class VaultOperationLifecycle(
             current != null -> retire(current, VaultFailure(
                 if (current.intent is Intent.RoundSign) VaultFailureCode.INACTIVE else VaultFailureCode.CANCELLED),
                 credentialReason = credentialReason)
-            passphraseOwner != null -> closePassphraseInput(checkNotNull(passphraseOwner),
-                VaultFailure(VaultFailureCode.CANCELLED))
             phraseDisplay != null -> retirePhraseDisplay(checkNotNull(phraseDisplay))
             else -> notifyCleanupWaiters()
         }
@@ -379,51 +359,9 @@ internal sealed class VaultOperationLifecycle(
             completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
         } else retire(current, null, completion)
     }
-    protected fun deliverPassphrase(parent: PassphraseOwner, result: Result<ByteArray?>) {
-        parent.phase = PassphrasePhase.CLOSED
-        if (retiringPassphrase === parent) retiringPassphrase = null
-        val callback = parent.completion
-        parent.completion = null
-        callback?.invoke(result)
-    }
     protected fun closeUntimedCustody(custody: UntimedCustody) {
         if (hasCleanupFault) custody.use.block()
         custody.use.close()
-    }
-    protected fun closePassphraseInput(parent: PassphraseOwner, failure: VaultFailure) {
-        if (passphraseOwner !== parent) return
-        operation?.takeIf { it.passphrase === parent }?.let { retire(it, failure); return }
-        cleanupsPending++
-        passphraseOwner = null
-        retiringPassphrase = parent
-        parent.phase = PassphrasePhase.CLOSING
-        val custody = checkNotNull(parent.custody)
-        parent.custody = null
-        val prepared = parent.prepared
-        parent.prepared = null
-        fun finished() {
-            cleanupsPending--
-            try { deliverPassphrase(parent, Result.failure(if (hasCleanupFault)
-                VaultFailure(VaultFailureCode.STORAGE) else failure)) }
-            finally { notifyCleanupWaiters() }
-        }
-        try {
-            scheduler.worker {
-                if (runCatching {
-                    prepared?.close()
-                    val status = admission.transition { sessions.cancelPassphrase(parent.intent.token) }
-                    check(status in passphraseCancelStatuses)
-                }.isFailure) cleanupFault = true
-                parent.intent.erase()
-                closeUntimedCustody(custody)
-                scheduler.main { finished() }
-            }
-        } catch (_: Exception) {
-            retainUnverified(parent, custody.owner)
-            prepared?.let(unverifiedCleanup::add)
-            closeUntimedCustody(custody)
-            finished()
-        }
     }
     protected fun installPhraseDisplay(display: PhraseDisplay) {
         phraseDisplay = display
@@ -522,13 +460,6 @@ internal sealed class VaultOperationLifecycle(
         lifetime.cancel(current.ticket)
         val uncertainCreation=(current.prepared.get() as? VaultProtectedCreation)?.durableMutation==true || (current.prepared.get() as? VaultProtectedRead)?.durableMutation==true
         val terminalFailure = if (uncertainCreation) VaultFailure(VaultFailureCode.STORAGE) else failure
-        current.passphrase?.let { parent ->
-            if (passphraseOwner === parent) {
-                parent.phase = PassphrasePhase.CLOSING
-                passphraseOwner = null
-                retiringPassphrase = parent
-            }
-        }
         operation = null
         current.phase = Phase.FINISHED
         current.timer?.close()
@@ -559,8 +490,7 @@ internal sealed class VaultOperationLifecycle(
             VaultFailureCode.UNAVAILABLE -> 3
             else -> 1
         }
-        val released = if (current.intent is Intent.PassphraseOpen) true
-        else releaseNative(current.intent, reason)
+        val released = releaseNative(current.intent, reason)
         if (!released) cleanupFault = true
         // The serial worker owns any already-running derivation and its answers.
         // Queue erasure after that worker, never race zeroization with JNI.
@@ -575,10 +505,6 @@ internal sealed class VaultOperationLifecycle(
                 (prepared as? VaultProtectedRead)?.durableMutation == true
             current.signingAuthorization?.close()
             if (runCatching { prepared?.close() }.isFailure) cleaned = false
-            val passphrase = current.intent as? Intent.PassphraseOpen
-            if (passphrase != null && runCatching {
-                    admission.transition { sessions.cancelPassphrase(passphrase.token) }
-                }.getOrNull() !in passphraseCancelStatuses) cleaned = false
             if (!eraseIntent(current.intent, current.reservation.owner)) cleaned = false
             if (!cleaned) cleanupFault = true
             closeReservation(current.reservation)
@@ -621,9 +547,6 @@ internal sealed class VaultOperationLifecycle(
         if (intent is Intent.PhraseReveal) {
             return@transition runCatching { sessions.cancelHandle(intent.handle) in releasedStatuses }.getOrDefault(false)
         }
-        if (intent is Intent.PassphraseOpen) {
-            return@transition false
-        }
         // Expired means the native owner has already removed its state. Other
         // nonzero statuses are not proof of cleanup, including a consumed draft.
         val released = runCatching {
@@ -639,7 +562,6 @@ internal sealed class VaultOperationLifecycle(
                 is Intent.NetworkAuthorization -> error("Network authorization uses exact cleanup")
                 is Intent.AccountExport -> error("Account exports use exact cleanup")
                 is Intent.PqReveal -> error("A Quantum-Safe reveal has no native session")
-                is Intent.PassphraseOpen -> error("Passphrase opening uses exact cleanup")
             }
             status in draftReleasedStatuses
         }.getOrDefault(false)
@@ -647,7 +569,7 @@ internal sealed class VaultOperationLifecycle(
     }
     private fun protectedCustodyFault(intent: Intent, code: VaultFailureCode): Boolean {
         val freshRead = intent is Intent.RoundSign || intent is Intent.PhraseReveal ||
-            intent is Intent.PassphraseOpen || intent is Intent.PqReveal
+            intent is Intent.PqReveal
         return freshRead && code in setOf(
             VaultFailureCode.CUSTODY_MISSING,
             VaultFailureCode.CUSTODY_CORRUPT,
@@ -737,7 +659,7 @@ internal sealed class VaultOperationExecution(
         reserved: Reservation? = null,
         deadline: Long = scheduler.now() + VaultLimits.PROTECTED_ACTION_MS,
     ): Boolean {
-        if (hasCleanupFault || cleanupsPending != 0 || passphraseOwner != null ||
+        if (hasCleanupFault || cleanupsPending != 0 ||
             phraseDisplay != null || sessionState().closePending) {
             reserved?.let { lifetime.cancel(it.ticket) }
             if (reserved != null && !releaseNative(intent)) cleanupFault = true
@@ -857,7 +779,6 @@ internal sealed class VaultOperationExecution(
                         AndroidPqReveal.ACCOUNT_QR -> store.preparePqAccountQr(intent.operation, intent.onAuthorized)
                     }
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
-                    is Intent.PassphraseOpen -> store.preparePassphraseOpen(intent.token)
                 }
                 current.prepared.set(prepared)
                 if (intent is Intent.Create && intent.setupBiometric != null) {
@@ -1130,11 +1051,6 @@ internal sealed class VaultOperationExecution(
                     retire(current, stableFailure(failure))
                     return
                 }
-                if (current.intent is Intent.PassphraseOpen) {
-                    result.getOrNull()?.fill(0)
-                    finishPassphraseOpen(current)
-                    return
-                }
                 if (current.intent is Intent.NetworkEntry || current.intent is Intent.NetworkAuthorization) {
                     result.getOrNull()?.fill(0)
                     complete(current, result.map { null })
@@ -1184,65 +1100,6 @@ internal sealed class VaultOperationExecution(
                 } else {
                     complete(current, result)
                 }
-    }
-    private fun finishPassphraseOpen(current: Operation) {
-        val intent = current.intent as? Intent.PassphraseOpen ?: return
-        val prepared = current.prepared.getAndSet(null)
-        cleanupsPending++
-        try {
-            scheduler.worker {
-                val cleanup = runCatching { prepared?.close() }
-                scheduler.main {
-                    cleanupsPending--
-                    if (operation !== current) {
-                        if (cleanup.isFailure) cleanupFault = true
-                        notifyCleanupWaiters()
-                        return@main
-                    }
-                    if (cleanup.isFailure) {
-                        cleanupFault = true
-                        retire(current, VaultFailure(VaultFailureCode.STORAGE))
-                        notifyCleanupWaiters()
-                        return@main
-                    }
-                    activeFailure(current.ticket)?.let {
-                        retire(current, it)
-                        notifyCleanupWaiters()
-                        return@main
-                    }
-                    val status = try { admission.transition { sessions.commitPassphrase(intent.token) } }
-                    catch (_: Exception) { -1 }
-                    if (status != 0) {
-                        val failure = vaultPassphraseCommitFailure(status)
-                        retire(current, VaultFailure(failure))
-                        notifyCleanupWaiters()
-                        return@main
-                    }
-                    current.passphrase?.let { parent ->
-                        check(passphraseOwner === parent)
-                        passphraseOwner = null
-                    }
-                    operation = null
-                    lifetime.cancel(current.ticket)
-                    current.phase = Phase.FINISHED
-                    current.timer?.close()
-                    current.prompt?.close()
-                    current.prompt = null
-                    val callback = current.completion
-                    current.completion = null
-                    eraseIntent(current.intent, current.reservation.owner)
-                    closeReservation(current.reservation)
-                    callback?.invoke(Result.success(null))
-                    notifyCleanupWaiters()
-                }
-            }
-        } catch (_: Exception) {
-            cleanupsPending--
-            retainUnverified(current, current.reservation.owner)
-            prepared?.let(::retainCleanupCompanion)
-            retire(current, VaultFailure(VaultFailureCode.STORAGE))
-            notifyCleanupWaiters()
-        }
     }
     private fun completeViewingInstall(current: Operation) {
         operation = null
@@ -1553,136 +1410,5 @@ internal sealed class VaultDisclosureOperations(
     }
     fun walletContext(): WalletContext? = runCatching { WalletContext.consume(sessions.passphraseStatus()) }.getOrNull()
     fun passphraseContextKind(): AndroidPassphraseContextKind = walletContext()?.kind ?: AndroidPassphraseContextKind.UNAVAILABLE
-    fun closePassphraseContext(deadline: Long, completion: (Result<Boolean>) -> Unit) {
-        scheduler.requireMain()
-        val now = scheduler.now()
-        if (deadline <= now || deadline - now > VaultLimits.PROTECTED_ACTION_MS) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
-            return
-        }
-        requestContextClose(completion)
-        notifyCleanupWaiters()
-    }
-    fun beginPassphrase(
-        id: String,
-        completion: (Result<ByteArray?>) -> Unit,
-    ): Boolean {
-        scheduler.requireMain()
-        val failure = when {
-            hasCleanupFault -> VaultFailureCode.STORAGE
-            isBusy -> VaultFailureCode.BUSY
-            id.length != 64 || id.any { it !in '0'..'9' && it !in 'a'..'f' } -> VaultFailureCode.NATIVE
-            else -> null
-        }
-        if (failure != null) { completion(Result.failure(VaultFailure(failure))); return false }
-        var custody: UntimedCustody? = null
-        var beginAttempted = false
-        try {
-            val parent = admission.transition {
-                lifetime.requireForeground()
-                val root = owner()
-                custody = UntimedCustody(root, root.acquireUse())
-                onCustodyAdmission()
-                beginAttempted = true
-                val intent = Intent.PassphraseOpen(id, sessions.beginPassphrase())
-                PassphraseOwner(intent, custody, completion)
-            }
-            passphraseOwner = parent
-            return true
-        } catch (error: Exception) {
-            if (beginAttempted && error !is VaultBeginRejection) cleanupFault = true
-            custody?.let(::closeUntimedCustody)
-            completion(Result.failure(when {
-                hasCleanupFault -> VaultFailure(VaultFailureCode.STORAGE)
-                error is VaultBeginRejection -> VaultFailure(error.code)
-                else -> stableFailure(error)
-            }))
-            return false
-        }
-    }
-    fun submitPassphrase(
-        id: String, first: ByteBuffer, firstLength: Int,
-        confirmation: ByteBuffer, confirmationLength: Int,
-        completion: (Result<AndroidPassphraseSubmitResult>) -> Unit,
-    ) {
-        scheduler.requireMain()
-        val parent = passphraseOwner
-        if (parent == null || parent.intent.id != id || parent.phase != PassphrasePhase.EDITING ||
-            !first.isDirect || !confirmation.isDirect || firstLength !in 0..first.capacity() ||
-            confirmationLength !in 0..confirmation.capacity()) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))); return
-        }
-        var submitAttempted = false
-        val status = try {
-            lifetime.requireForeground()
-            admission.transition {
-                submitAttempted = true
-                sessions.submitPassphrase(parent.intent.token, first, firstLength, confirmation, confirmationLength)
-            }
-        } catch (failure: Exception) {
-            if (submitAttempted) cleanupFault = true
-            val stable = if (submitAttempted) VaultFailure(VaultFailureCode.STORAGE) else stableFailure(failure)
-            completion(Result.failure(stable))
-            closePassphraseInput(parent, stable)
-            return
-        }
-        when (status) {
-            0 -> {
-                val current = try { passphraseAttempt(parent) }
-                catch (failure: Exception) {
-                    val stable = stableFailure(failure)
-                    completion(Result.failure(stable))
-                    closePassphraseInput(parent, stable)
-                    return
-                }
-                completion(Result.success(AndroidPassphraseSubmitResult.ACCEPTED))
-                if (operation === current && passphraseOwner === parent) prepare(current)
-            }
-            VaultStatusCode.INVALID_INPUT -> completion(Result.success(AndroidPassphraseSubmitResult.INVALID_INPUT))
-            VaultStatusCode.RESOURCE_LIMIT -> completion(Result.success(AndroidPassphraseSubmitResult.RESOURCE_LIMIT))
-            VaultStatusCode.PASSPHRASE_MISMATCH -> completion(Result.success(AndroidPassphraseSubmitResult.MISMATCH))
-            VaultStatusCode.PENDING -> completion(Result.failure(VaultFailure(vaultPassphraseSubmitFailure(status))))
-            else -> {
-                val failure = VaultFailure(vaultPassphraseSubmitFailure(status))
-                completion(Result.failure(failure))
-                closePassphraseInput(parent, failure)
-            }
-        }
-    }
-    private fun passphraseAttempt(parent: PassphraseOwner): Operation {
-        check(passphraseOwner === parent && operation == null)
-        val custody = checkNotNull(parent.custody)
-        val ticket = lifetime.reserve(scheduler.now() + VaultLimits.PROTECTED_ACTION_MS)
-        val current = Operation(Reservation(ticket, custody.owner, custody.use, credentialOwner(custody.owner)), parent.intent,
-            { deliverPassphrase(parent, it) }, parent)
-        // A single counted use moves between the untimed parent and exact attempt.
-        parent.custody = null
-        parent.phase = PassphrasePhase.OPENING
-        current.prepared.set(parent.prepared)
-        parent.prepared = null
-        operation = current
-        try {
-            current.timer = scheduler.timeout(maxOf(0, ticket.deadline - scheduler.now())) {
-                if (operation === current && passphraseOwner === parent) {
-                    expire(current)
-                }
-            }
-        } catch (failure: Exception) {
-            retire(current, stableFailure(failure))
-            throw failure
-        }
-        return current
-    }
-    fun cancelPassphrase(id: String, completion: (Result<Unit>) -> Unit) {
-        scheduler.requireMain()
-        val parent = passphraseOwner
-        if (parent?.intent?.id != id) {
-            if (sessionState().closePending ||
-                (retiringPassphrase?.intent?.id == id && cleanupsPending != 0)) cleanupWaiters.add(completion)
-            else completion(cleanupResult())
-            return
-        }
-        cleanupWaiters.add(completion)
-        closePassphraseInput(parent, VaultFailure(VaultFailureCode.CANCELLED))
-    }
+
 }

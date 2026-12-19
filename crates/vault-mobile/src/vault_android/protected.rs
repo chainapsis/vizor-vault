@@ -48,22 +48,46 @@ fn snapshot_packet(
 
 fn protected_bytes(env: &JNIEnv<'_>, s: VaultProtectedSnapshot) -> jbyteArray {
     snapshot_packet(
-        env, s.ticket, s.intent, s.phase, s.action, s.revision, s.outcome, s.flags,
-        s.deadline_ms, s.retry_delay_ms,
+        env,
+        s.ticket,
+        s.intent,
+        s.phase,
+        s.action,
+        s.revision,
+        s.outcome,
+        s.flags,
+        s.deadline_ms,
+        s.retry_delay_ms,
     )
 }
 
 fn switch_bytes(env: &JNIEnv<'_>, s: VaultSwitchSnapshot) -> jbyteArray {
     snapshot_packet(
-        env, s.ticket, s.target, s.phase, s.action, s.revision, s.outcome, s.flags,
-        s.deadline_ms, s.retry_delay_ms,
+        env,
+        s.ticket,
+        s.target,
+        s.phase,
+        s.action,
+        s.revision,
+        s.outcome,
+        s.flags,
+        s.deadline_ms,
+        s.retry_delay_ms,
     )
 }
 
 fn reveal_bytes(env: &JNIEnv<'_>, s: VaultRevealSnapshot) -> jbyteArray {
     snapshot_packet(
-        env, s.ticket, s.intent, s.phase, s.action, s.revision, s.outcome, s.flags,
-        s.deadline_ms, s.retry_delay_ms,
+        env,
+        s.ticket,
+        s.intent,
+        s.phase,
+        s.action,
+        s.revision,
+        s.outcome,
+        s.flags,
+        s.deadline_ms,
+        s.retry_delay_ms,
     )
 }
 
@@ -71,76 +95,115 @@ fn reveal_bytes(env: &JNIEnv<'_>, s: VaultRevealSnapshot) -> jbyteArray {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedBegin<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, intent: jint, now_ms: jlong, facts: jint,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    intent: jint,
+    now_ms: jlong,
+    facts: jint,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(i), Some(n), Some(f)) = (u64_arg(ticket), u32_arg(intent), u64_arg(now_ms), u32_arg(facts)) else {
+        let (Some(t), Some(i), Some(n), Some(f)) = (
+            u64_arg(ticket),
+            u32_arg(intent),
+            u64_arg(now_ms),
+            u32_arg(facts),
+        ) else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_begin(t, i, n, f))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedSnapshot<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         protected_bytes(&env, vault_protected_snapshot(u64_arg(ticket).unwrap_or(0)))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedBeginWork<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, commit_sent: jint, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    commit_sent: jint,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(c), Some(n)) = (u64_arg(ticket), u32_arg(commit_sent), u64_arg(now_ms)) else {
+        let (Some(t), Some(c), Some(n)) = (u64_arg(ticket), u32_arg(commit_sent), u64_arg(now_ms))
+        else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_begin_work(t, c, n))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedWorkDone<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, result: jint, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    result: jint,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(result), u64_arg(now_ms)) else {
+        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(result), u64_arg(now_ms))
+        else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_work_done(t, r, n))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedCancel<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, reason: jint, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    reason: jint,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(reason), u64_arg(now_ms)) else {
+        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(reason), u64_arg(now_ms))
+        else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_cancel(t, r, n))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedAck<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, revision: jint, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    revision: jint,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(revision), u64_arg(now_ms)) else {
+        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(revision), u64_arg(now_ms))
+        else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_ack(t, r, n))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedIsSlotFree(
-    _env: JNIEnv<'_>, _o: JObject<'_>,
+    _env: JNIEnv<'_>,
+    _o: JObject<'_>,
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| vault_protected_is_slot_free() as jint)).unwrap_or(0)
 }
@@ -149,99 +212,165 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedIsSlotFr
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedSwitchBegin<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, target: jint, now_ms: jlong, facts: jint,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    target: jint,
+    now_ms: jlong,
+    facts: jint,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(tg), Some(n), Some(f)) = (u64_arg(ticket), u32_arg(target), u64_arg(now_ms), u32_arg(facts)) else {
+        let (Some(t), Some(tg), Some(n), Some(f)) = (
+            u64_arg(ticket),
+            u32_arg(target),
+            u64_arg(now_ms),
+            u32_arg(facts),
+        ) else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_switch_begin(t, tg, n, f))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedSwitchSnapshot<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        switch_bytes(&env, vault_protected_switch_snapshot(u64_arg(ticket).unwrap_or(0)))
-    })).unwrap_or(ptr::null_mut())
+        switch_bytes(
+            &env,
+            vault_protected_switch_snapshot(u64_arg(ticket).unwrap_or(0)),
+        )
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedSwitchStep<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, step: jint, status: jint, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    step: jint,
+    status: jint,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(st), Some(su), Some(n)) = (u64_arg(ticket), u32_arg(step), u32_arg(status), u64_arg(now_ms)) else {
+        let (Some(t), Some(st), Some(su), Some(n)) = (
+            u64_arg(ticket),
+            u32_arg(step),
+            u32_arg(status),
+            u64_arg(now_ms),
+        ) else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_switch_step(t, st, su, n))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedSwitchCancel<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, reason: jint, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    reason: jint,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(reason), u64_arg(now_ms)) else {
+        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(reason), u64_arg(now_ms))
+        else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_switch_cancel(t, r, n))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedSwitchAck<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, revision: jint, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    revision: jint,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(revision), u64_arg(now_ms)) else {
+        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(revision), u64_arg(now_ms))
+        else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_switch_ack(t, r, n))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 // --- Protected account and receive-address reveal coordinator ---
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedRevealBegin<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, intent: jint, now_ms: jlong, facts: jint,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    intent: jint,
+    now_ms: jlong,
+    facts: jint,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(i), Some(n), Some(f)) = (u64_arg(ticket), u32_arg(intent), u64_arg(now_ms), u32_arg(facts)) else {
+        let (Some(t), Some(i), Some(n), Some(f)) = (
+            u64_arg(ticket),
+            u32_arg(intent),
+            u64_arg(now_ms),
+            u32_arg(facts),
+        ) else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_reveal_begin(t, i, n, f))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedRevealSnapshot<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        reveal_bytes(&env, vault_protected_reveal_snapshot(u64_arg(ticket).unwrap_or(0)))
-    })).unwrap_or(ptr::null_mut())
+        reveal_bytes(
+            &env,
+            vault_protected_reveal_snapshot(u64_arg(ticket).unwrap_or(0)),
+        )
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedRevealStep<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, step: jint, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    step: jint,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let (Some(t), Some(s), Some(n)) = (u64_arg(ticket), u32_arg(step), u64_arg(now_ms)) else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_reveal_step(t, s, n))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedRevealStore<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, bytes: JByteArray<'local>, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    bytes: JByteArray<'local>,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let (Some(t), Some(n)) = (u64_arg(ticket), u64_arg(now_ms)) else {
@@ -270,12 +399,16 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedRevealSt
         // SAFETY: `owned` stays valid and immutable for the duration of the call.
         let res = unsafe { vault_protected_reveal_store(t, owned.as_ptr(), owned.len(), n) };
         lifecycle_packet(&env, &res)
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedRevealRead<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let (Some(t), Some(n)) = (u64_arg(ticket), u64_arg(now_ms)) else {
@@ -302,29 +435,42 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedRevealRe
             Ok(()) => array.into_raw(),
             Err(_) => ptr::null_mut(),
         }
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedRevealCancel<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, reason: jint, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    reason: jint,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(reason), u64_arg(now_ms)) else {
+        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(reason), u64_arg(now_ms))
+        else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_reveal_cancel(t, r, n))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedRevealAck<'local>(
-    env: JNIEnv<'local>, _o: JObject<'local>, ticket: jlong, revision: jint, now_ms: jlong,
+    env: JNIEnv<'local>,
+    _o: JObject<'local>,
+    ticket: jlong,
+    revision: jint,
+    now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(revision), u64_arg(now_ms)) else {
+        let (Some(t), Some(r), Some(n)) = (u64_arg(ticket), u32_arg(revision), u64_arg(now_ms))
+        else {
             return ptr::null_mut();
         };
         lifecycle_packet(&env, &vault_protected_reveal_ack(t, r, n))
-    })).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }

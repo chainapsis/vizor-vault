@@ -198,9 +198,8 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         self.assertNotIn("VaultTests/testSetupPrivateWork()", self.selectors)
 
     def test_required_suite_cases_cannot_be_replaced_by_unrelated_passes(self):
-        suites = {"AppThemePreferencesTests", "PrivateCredentialWorkTests", "PrivateWorkEffectsTests",
-                  "PrivateWorkRootDrainTests", "QrBoundaryVectorTests", "WalletPresentationChannelTests",
-                  "WalletSettingsChannelTests"}
+        suites = {"AppThemePreferencesTests", "PrivateWorkEffectsTests",
+                  "PrivateWorkRootDrainTests", "QrBoundaryVectorTests", "WalletPresentationChannelTests"}
         for suite in sorted(suites):
             names = {name for name in self.selectors if name.startswith(suite + "/")}
             self.assertTrue(names, suite)
@@ -244,7 +243,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
 
     def test_partial_suite_cannot_pass_even_when_every_critical_selector_passes(self):
         summary, tree = self.inventory()
-        suite = "BiometricSettingsTests"
+        suite = "RustCredentialUnlockTests"
         tree["testNodes"] = [row for row in tree["testNodes"] if not row["nodeIdentifier"].startswith(suite + "/")]
         summary["passedTests"] = len(tree["testNodes"])
         with self.assertRaisesRegex(AssertionError, "partial native suite"):

@@ -43,7 +43,6 @@ extension IOSVaultCoordinator {
     var timer: DispatchWorkItem?
     var ready: Result<IOSVaultReadResult, IOSVaultFailure>?
     var response: IOSVaultReadResult?
-    var passphraseAttempt: PassphraseAttempt?
     let diagnostics: IOSPhraseDiagnosticTrace?
     var delivered = false
     var responseStage = ResponseStage.raw
@@ -61,30 +60,6 @@ extension IOSVaultCoordinator {
       self.custody = custody
       self.completion = completion
       self.diagnostics = diagnostics
-    }
-  }
-
-  final class PassphraseAttempt {
-    let id = UUID()
-    let deadline: TimeInterval
-    private let lock = NSLock()
-    private var active = true
-    var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
-    var timer: DispatchWorkItem?
-
-    init(deadline: TimeInterval, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-      self.deadline = deadline
-      self.completion = completion
-    }
-
-    func isCurrent(now: () -> TimeInterval) -> Bool {
-      lock.lock(); defer { lock.unlock() }
-      return active && now() < deadline
-    }
-
-    func cancel() {
-      lock.lock(); active = false; lock.unlock()
-      timer?.cancel()
     }
   }
 

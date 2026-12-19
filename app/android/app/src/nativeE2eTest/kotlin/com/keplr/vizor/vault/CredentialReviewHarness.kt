@@ -741,9 +741,9 @@ internal class CredentialReviewHarness(
         checkNotNull(a.recoveryResult).getOrThrow()
     }
 
-    private fun recoveryOwner(a: E2EMainActivity): AndroidRecoveryOwner? =
-        MainActivity::class.java.getDeclaredField("recoveryOwner")
-            .apply { isAccessible = true }.get(a) as? AndroidRecoveryOwner
+    private fun recoveryOwner(a: E2EMainActivity): SetupFlowRelay? =
+        MainActivity::class.java.getDeclaredField("setupFlow")
+            .apply { isAccessible = true }.get(a) as? SetupFlowRelay
 
     private fun homeVisible(): Boolean =
         !ui.isVisible() && (

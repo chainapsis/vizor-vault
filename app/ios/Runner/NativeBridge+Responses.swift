@@ -6,25 +6,6 @@ extension NativeBridge {
     failure == .resourceLimit ? "vault_wallet_full" : failure.channelCode
   }
 
-  static func biometricSettingsResponse(
-    _ configured: Result<Void, IOSVaultFailure>,
-    settingsUse: IOSVaultStorageGate.Use? = nil
-  ) -> Any {
-    switch configured {
-    case .success:
-      return ["version": 1, "status": "configured"]
-    case .failure(.cancelled):
-      return ["version": 1, "status": "cancelled"]
-    case .failure(.storage):
-      settingsUse?.block()
-      return flutterError(
-        code: "vault_storage", message: "Biometric settings could not be changed.")
-    case .failure(let failure):
-      return flutterError(
-        failure: failure, message: "Biometric settings could not be changed.")
-    }
-  }
-
   static func experimentalResponse(_ status: UInt32, _ value: UInt32) -> Any {
     if status == UInt32(VAULT_STATUS_OK) { return ["version": 1, "enabled": value == 1] }
     if status == UInt32(VAULT_STATUS_PENDING) {
