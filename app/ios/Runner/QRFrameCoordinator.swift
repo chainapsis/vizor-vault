@@ -451,12 +451,19 @@ final class IOSQrFrameCoordinator {
     }
   }
 
-  func invalidate() {
+  func invalidate(preservePendingTerminal: Bool = false) {
     dispatchPrecondition(condition: .onQueue(.main))
     guard active || inFlight || currentRelease != nil || addressStopPending else { return }
     active = false
     inFlight = false
     lastSubmittedFragment = nil
+    if preservePendingTerminal {
+      // A physical close is the terminal path for an accepted address or
+      // shared-spend scan. Stop new frames without cancelling its delivery.
+      currentRelease?.run()
+      currentRelease = nil
+      return
+    }
     generation &+= 1
     addressStopPending = false
     currentRelease?.run()

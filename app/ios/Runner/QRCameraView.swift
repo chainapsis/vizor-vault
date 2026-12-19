@@ -890,7 +890,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     #endif
     retireFirstVideoFrame()
     frameAdmission.close()
-    coordinator.invalidate()
+    coordinator.invalidate(preservePendingTerminal: true)
     var concealed = true
     if previewAttached {
       if unifiedCaptureOrigin {

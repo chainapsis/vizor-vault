@@ -456,6 +456,19 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(deliveries, 0)
   }
 
+  func testPhysicalCloseInvalidationPreservesPendingTerminalDelivery() {
+    let accepted = try! JSONSerialization.data(withJSONObject: ["ok": true, "handle": String(repeating: "a", count: 64), "status": "addressAccepted"])
+    var finishStop: (() -> Void)?
+    var deliveries = 0, releases = 0
+    let coordinator = IOSQrFrameCoordinator(submit: { _, done in done(accepted) },
+      emit: { _, _ in deliveries += 1 }, stop: {}, stopAddress: { finishStop = $0 })
+    coordinator.receive("plain-public-address") { releases += 1 }
+    coordinator.invalidate(preservePendingTerminal: true)
+    finishStop?()
+    XCTAssertEqual(releases, 1)
+    XCTAssertEqual(deliveries, 1)
+  }
+
   func testSharedSpendAcceptanceWaitsForPhysicalStopBeforeDelivery() {
     let handle = String(repeating: "b", count: 64)
     let accepted = try! JSONSerialization.data(withJSONObject: [

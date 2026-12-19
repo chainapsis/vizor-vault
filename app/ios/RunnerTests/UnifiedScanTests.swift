@@ -1725,9 +1725,9 @@ final class CameraHostDeviceTests: XCTestCase {
         !h.host.testSessionRunning && h.host.testPreviewHidden &&
         h.preview.testSession == nil
     }
-    waitFor("delayed second detached preview retry", timeout: 5) {
-      h.host.testCloseAttemptCount >= 3
-    }
+    Thread.sleep(forTimeInterval: 0.5)
+    let attempts = cameraOnMain { h.host.testCloseAttemptCount }
+    XCTAssertEqual(attempts, 2, "failed close recursed or retried without bound")
     XCTAssertEqual(cameraOnMain { f.bridge.cameraAdapter.testCloseFailureReports }, 1,
                    "cleanup fault report repeated across retries")
     let snap = cameraOnMain { f.bridge.cameraAdapter.snapshot(0) }
