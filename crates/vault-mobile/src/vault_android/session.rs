@@ -376,3 +376,155 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_policySetting(
     }))
     .unwrap_or(((VaultNativeStatus::Internal as u64) << 32) as jlong)
 }
+
+/// Twelve big-endian bytes: status, value, flags.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_policySettingLogged<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    setting: jint,
+    op: jint,
+    value: jint,
+    facts: jint,
+    local_day: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = match (
+            u32::try_from(setting),
+            u32::try_from(op),
+            u32::try_from(value),
+            u32::try_from(facts),
+        ) {
+            (Ok(setting), Ok(op), Ok(value), Ok(facts)) => {
+                let day = u32::try_from(local_day).unwrap_or(u32::MAX);
+                vault_policy_setting_logged(setting, op, value, facts, day)
+            }
+            _ => VaultPolicyResult {
+                status: VaultNativeStatus::InvalidInput,
+                value: 0,
+                flags: 0,
+            },
+        };
+        let mut packet = [0_u8; 12];
+        packet[..4].copy_from_slice(&(result.status as u32).to_be_bytes());
+        packet[4..8].copy_from_slice(&result.value.to_be_bytes());
+        packet[8..12].copy_from_slice(&result.flags.to_be_bytes());
+        let Ok(output) = env.new_byte_array(12) else {
+            return ptr::null_mut();
+        };
+        env.set_byte_array_region(&output, 0, &packet.map(|byte| byte as i8))
+            .map_or(ptr::null_mut(), |()| output.into_raw())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+fn security_packet(env: &JNIEnv<'_>, result: &VaultLifecycleResult) -> jbyteArray {
+    let mut payload = [0_u8; 28];
+    payload[..4].copy_from_slice(&result.effects.to_be_bytes());
+    payload[4..8].copy_from_slice(&result.reply.to_be_bytes());
+    payload[8..12].copy_from_slice(&result.flags.to_be_bytes());
+    payload[12..20].copy_from_slice(&result.ticket.to_be_bytes());
+    payload[20..].copy_from_slice(&result.wake_ms.to_be_bytes());
+    native_packet(env, result.status, &payload).unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_securityEvent<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    event: jint,
+    facts: jint,
+    arg: jlong,
+    local_day: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = match (
+            u32::try_from(event),
+            u32::try_from(facts),
+            u64::try_from(arg),
+        ) {
+            (Ok(event), Ok(facts), Ok(arg)) => {
+                let day = u32::try_from(local_day).unwrap_or(u32::MAX);
+                vault_security_event(event, facts, arg, day)
+            }
+            _ => VaultLifecycleResult {
+                status: VaultNativeStatus::InvalidInput,
+                effects: 0,
+                reply: 0,
+                flags: 0,
+                ticket: 0,
+                wake_ms: 0,
+            },
+        };
+        security_packet(&env, &result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_securitySignal<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    source: jint,
+    session: JByteArray<'local>,
+    local_day: jint,
+    facts: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = match (
+            u32::try_from(source),
+            fixed_bytes::<8>(&env, &session),
+            u32::try_from(facts),
+        ) {
+            (Ok(source), Ok(session), Ok(facts)) => {
+                let day = u32::try_from(local_day).unwrap_or(u32::MAX);
+                // SAFETY: `session` is an owned 8-byte buffer live for this call.
+                unsafe { vault_security_signal(source, session.as_ptr(), session.len(), day, facts) }
+            }
+            _ => VaultLifecycleResult {
+                status: VaultNativeStatus::InvalidInput,
+                effects: 0,
+                reply: 0,
+                flags: 0,
+                ticket: 0,
+                wake_ms: 0,
+            },
+        };
+        security_packet(&env, &result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_securityLogFlush(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| vault_security_log_flush() as jint))
+        .unwrap_or(VaultNativeStatus::Internal as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_securityLogRead<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    session: JByteArray<'local>,
+    local_day: jint,
+    facts: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = match (fixed_bytes::<8>(&env, &session), u32::try_from(facts)) {
+            (Ok(session), Ok(facts)) => {
+                let day = u32::try_from(local_day).unwrap_or(u32::MAX);
+                // SAFETY: `session` is an owned 8-byte buffer live for this call.
+                unsafe { vault_security_log_read(session.as_ptr(), session.len(), day, facts) }
+            }
+            _ => VaultNativeFinishResult {
+                status: VaultNativeStatus::InvalidInput,
+                response: VaultMobileBuffer::empty(),
+            },
+        };
+        buffer_packet(&env, result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
