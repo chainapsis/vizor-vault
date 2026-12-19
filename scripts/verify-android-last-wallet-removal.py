@@ -117,33 +117,45 @@ def main() -> None:
 
     if args.setup_retirement:
         rows = []
+        failures = []
         for stage in RETIREMENT_STAGES:
             for event in ("cancel", "background"):
-                # Each canceled PIN was a real, durable guess. Give each case
-                # its own root and checkpoint so prior cases cannot arm a wait.
-                command_output(target + ["shell", "pm", "clear", PACKAGE])
-                namespace = "h1-" + secrets.token_hex(16)
                 name = f"{stage}-{event}"
-                value = run_phase("setup-retirement", namespace, name,
-                                  ["-e", "stage", stage, "-e", "retire", event])
-                expected = {
-                    "phase": "setup-retirement", "namespace": namespace, "stage": stage,
-                    "background": event == "background", "emptyAfterRetirement": True,
-                    "privateViewsAbsent": True, "generatedWordsExported": False,
-                }
-                pid = value.get("pid")
-                if type(pid) is not int or pid <= 0 or \
-                        json.dumps(value, sort_keys=True) != json.dumps(dict(expected, pid=pid), sort_keys=True):
-                    raise RuntimeError(f"Unexpected retirement evidence for {name}")
-                rows.append(value)
-                (args.output / f"{name}.json").write_text(json.dumps(value, indent=2) + "\n")
+                try:
+                    # Each canceled PIN was a real, durable guess. Give each case
+                    # its own root and checkpoint so prior cases cannot arm a wait.
+                    command_output(target + ["shell", "pm", "clear", PACKAGE])
+                    namespace = "h1-" + secrets.token_hex(16)
+                    value = run_phase("setup-retirement", namespace, name,
+                                      ["-e", "stage", stage, "-e", "retire", event])
+                    expected = {
+                        "phase": "setup-retirement", "namespace": namespace, "stage": stage,
+                        "background": event == "background", "emptyAfterRetirement": True,
+                        "privateViewsAbsent": True, "generatedWordsExported": False,
+                    }
+                    pid = value.get("pid")
+                    if type(pid) is not int or pid <= 0 or \
+                            json.dumps(value, sort_keys=True) != json.dumps(dict(expected, pid=pid), sort_keys=True):
+                        raise RuntimeError(f"Unexpected retirement evidence for {name}")
+                    rows.append(value)
+                    (args.output / f"{name}.json").write_text(json.dumps(value, indent=2) + "\n")
+                except Exception as error:
+                    failures.append({"name": name, "error": f"{type(error).__name__}: {error}"})
+                    (args.output / f"{name}.failure.json").write_text(
+                        json.dumps(failures[-1], indent=2) + "\n")
+                    continue
         if ANDROID["source_identity"]() != source:
             raise RuntimeError("Source changed during the setup-retirement matrix")
-        receipt = {"schema": "vault.android.actual-keystore.setup-retirement.v1", "status": "PASS",
+        receipt = {"schema": "vault.android.actual-keystore.setup-retirement.v1",
+                   "status": "FAIL" if failures else "PASS",
                    "source": source, "resourcesSha256": resource_sha, "device": device,
                    "artifacts": apks, "installed": installed, "cases": rows,
-                   "physicalDevicesUsed": False}
+                   "failures": failures, "physicalDevicesUsed": False}
         (args.output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        if failures:
+            raise RuntimeError(
+                f"{len(failures)} native setup case(s) failed after running all cases: "
+                + ", ".join(item["name"] for item in failures))
         print(f"PASS: {len(rows)} native setup cancellation/background cases")
         return
 
