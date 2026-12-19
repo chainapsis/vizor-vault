@@ -12,15 +12,7 @@ fn extra_word_prepare_uses_the_payload_read_through_the_real_wallet() {
     assert_eq!(call(6, [&[]; 8]).code, OK);
     let root = call(0, [&[]; 8]).extra.to_vec();
     let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-    let (mut current, done) = round(
-        &root,
-        &empty,
-        &[],
-        b"012345",
-        material().as_slice(),
-        6,
-        &[],
-    );
+    let (mut current, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
     assert_eq!(done.code, OK);
     // The 80-byte prepare record comes from the real command 5 protected read,
     // after a fresh passcode authorization, rather than a hand-built payload.
@@ -87,13 +79,7 @@ fn extra_word_prepare_uses_the_payload_read_through_the_real_wallet() {
     let prepare_rev = crate::vault_extra_word_snapshot(ticket).revision;
     // SAFETY: The read payload remains readable for this exact call.
     let prepared = unsafe {
-        crate::vault_extra_word_prepare(
-            ticket,
-            prepare_rev,
-            payload.as_ptr(),
-            payload.len(),
-            1_002,
-        )
+        crate::vault_extra_word_prepare(ticket, prepare_rev, payload.as_ptr(), payload.len(), 1_002)
     };
     assert_eq!(prepared.reply, 0);
     let commit_rev = crate::vault_extra_word_snapshot(ticket).revision;

@@ -73,17 +73,15 @@ fn effects_done_requires_the_exact_revision_for_clean_and_fault_reports() {
     );
     assert_eq!(vault_addition_snapshot(ticket), active);
     assert_eq!(
-        vault_addition_effects_done(
-            ticket,
-            active.revision + 1,
-            VAULT_FACT_CLEANUP_FAULT,
-            1_001
-        )
-        .reply,
+        vault_addition_effects_done(ticket, active.revision + 1, VAULT_FACT_CLEANUP_FAULT, 1_001)
+            .reply,
         VAULT_ADDITION_OUTCOME_STALE
     );
     assert_eq!(vault_work_faults(), 0);
-    assert_eq!(vault_addition_cancel(ticket, 1_002).reply, VAULT_ADDITION_OUTCOME_CANCELLED);
+    assert_eq!(
+        vault_addition_cancel(ticket, 1_002).reply,
+        VAULT_ADDITION_OUTCOME_CANCELLED
+    );
     let terminal = vault_addition_snapshot(ticket);
     assert_eq!(terminal.phase, VAULT_ADDITION_PHASE_CANCELLED);
     assert_eq!(
@@ -743,8 +741,14 @@ fn detached_revokes_every_pending_owner_without_short_circuit() {
     let detached = vault_lifecycle_event(LIFECYCLE_DETACHED, 1_010, SHARED_FACTS, 0);
     assert_ne!(detached.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     let extra = crate::vault_extra_word_snapshot(extra_ticket);
-    assert_eq!(extra.phase, crate::viewing_api::extra_word::VAULT_EXTRA_WORD_PHASE_CANCELLING);
-    assert_eq!(extra.flags & crate::viewing_api::extra_word::VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY, 0);
+    assert_eq!(
+        extra.phase,
+        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_PHASE_CANCELLING
+    );
+    assert_eq!(
+        extra.flags & crate::viewing_api::extra_word::VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY,
+        0
+    );
     let addition = vault_addition_snapshot(addition_ticket);
     assert_eq!(addition.phase, VAULT_ADDITION_PHASE_FAILED);
     assert_eq!(addition.outcome, VAULT_ADDITION_OUTCOME_INACTIVE);

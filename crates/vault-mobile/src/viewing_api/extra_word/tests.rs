@@ -419,7 +419,10 @@ fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     assert_ne!(retry_rev, waiting.revision);
     let opened = vault_extra_word_commit(ticket, retry_rev, 1_014);
     assert_eq!(opened.reply, VAULT_EXTRA_WORD_OUTCOME_OPENED);
-    assert_eq!(vault_extra_word_snapshot(ticket).phase, VAULT_EXTRA_WORD_PHASE_OPENED);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_OPENED
+    );
     assert_eq!(vault_work_faults(), 0);
     finish_clean(ticket);
 }
@@ -568,10 +571,7 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
     // The claimed context is still owned and drained; only its absence ends.
     assert_eq!(snap2.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
     assert_eq!(snap2.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
-    assert_ne!(
-        snap2.flags & VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN,
-        0
-    );
+    assert_ne!(snap2.flags & VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN, 0);
     assert!(healthy_lock().unwrap().pending_hidden.is_none());
     assert!(healthy_lock().unwrap().closing_hidden.is_some());
     assert_ne!(vault_work_faults(), 0);
@@ -580,7 +580,10 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
     let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 122_030, FRONT, 0);
     let final_snap = vault_extra_word_snapshot(ticket2);
     assert_eq!(final_snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
-    assert_eq!(final_snap.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(
+        final_snap.outcome,
+        VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN
+    );
     assert!(healthy_lock().unwrap().closing_hidden.is_none());
     finish_clean(ticket2);
 }
@@ -994,10 +997,7 @@ fn commit_with_a_late_retired_ticket_closes_the_new_context() {
     assert_eq!(after.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
     assert_eq!(after.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
     assert!(healthy_lock().unwrap().active_hidden.is_some());
-    assert_eq!(
-        effects_done(ticket, 0, 1_004).reply,
-        0
-    );
+    assert_eq!(effects_done(ticket, 0, 1_004).reply, 0);
     let closing = vault_extra_word_snapshot(ticket);
     assert_eq!(closing.phase, VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT);
     assert_ne!(closing.close_ticket, 0);

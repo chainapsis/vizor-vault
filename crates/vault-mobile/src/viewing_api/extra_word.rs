@@ -517,11 +517,7 @@ pub(super) fn merge_direct_result(
     result
 }
 
-fn merge_direct_in_lock(
-    owner: &mut ViewingOwner,
-    now_ms: u64,
-    result: &mut VaultLifecycleResult,
-) {
+fn merge_direct_in_lock(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult) {
     let earlier = result.wake_ms;
     merge_owner_result(owner, now_ms, result);
     lifecycle::keep_earlier_wake(result, earlier);
@@ -837,15 +833,10 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
             let Ok(mut owner) = healthy_lock() else {
                 return;
             };
-            let Some(flow) = owner
-                .extra_word
-                .flow
-                .as_mut()
-                .filter(|flow| {
-                    flow.ticket == ticket
-                        && matches!(flow.phase, Phase::Cancelling | Phase::RetryCleanup)
-                })
-            else {
+            let Some(flow) = owner.extra_word.flow.as_mut().filter(|flow| {
+                flow.ticket == ticket
+                    && matches!(flow.phase, Phase::Cancelling | Phase::RetryCleanup)
+            }) else {
                 return;
             };
             if flow.retired {
@@ -2009,15 +2000,10 @@ pub extern "C" fn vault_extra_word_effects_done(
                     Phase::Opened => {
                         flow.unacked = false;
                         flow.resend = false;
-                        immediate = Some(result_for(
-                            flow,
-                            VAULT_EXTRA_WORD_OUTCOME_OPENED,
-                            now_ms,
-                        ));
+                        immediate = Some(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_OPENED, now_ms));
                     }
                     Phase::ClosingContext => {
-                        immediate =
-                            Some(result_for(flow, flow.current_reply(), now_ms));
+                        immediate = Some(result_for(flow, flow.current_reply(), now_ms));
                     }
                     // Keep the context token until the context is actually
                     // gone; drain and only then write the terminal state.

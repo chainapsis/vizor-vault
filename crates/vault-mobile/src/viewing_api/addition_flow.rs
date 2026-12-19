@@ -433,9 +433,7 @@ pub(super) fn detached(now_ms: u64) -> bool {
         return false;
     };
     flow.now_ms = now_ms;
-    if !flow.retired
-        && (flow.active() || flow.phase == Phase::Locked && flow.pending_effect())
-    {
+    if !flow.retired && (flow.active() || flow.phase == Phase::Locked && flow.pending_effect()) {
         flow.revoke(RevokeReason::Destroy, now_ms);
     }
     flow.pending_effect()
