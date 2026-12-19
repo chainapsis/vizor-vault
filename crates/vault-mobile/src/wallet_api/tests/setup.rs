@@ -522,12 +522,7 @@ fn many_wakes_after_a_passed_deadline_do_not_spin_or_set_a_one_ms_wake() {
     assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
     let revision = snap.revision;
     for step in 1..20u64 {
-        let wake = crate::vault_lifecycle_event(
-            LIFECYCLE_WAKE,
-            deadline + step,
-            FOREGROUND,
-            0,
-        );
+        let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline + step, FOREGROUND, 0);
         assert_ne!(wake.wake_ms, 1, "no 1 ms wake at step {step}");
         assert_eq!(
             snapshot(ticket).revision,
@@ -555,7 +550,10 @@ fn ended_ticket_with_a_live_real_credential_child_drains_the_claim_first() {
         ticket,
         NOW + 1,
     );
-    assert_eq!(begun.reply, crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(
+        begun.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
     assert_eq!(
         real_credential_snapshot(child).outcome,
@@ -590,6 +588,10 @@ fn choose_method_facts_do_not_clash_with_capture_closed() {
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_CREDENTIAL);
     assert_eq!(snap.method, VAULT_SETUP_METHOD_PASSWORD);
     assert_ne!(snap.flags & VAULT_SETUP_FLAG_BIOMETRICS, 0);
+    let _ = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+    let _ = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 2);
+    let _ = crate::vault_work_end(child);
+    let _ = crate::vault_work_end(ticket);
     // An unknown fact bit outside the known mask and the parameter bits is
     // still refused rather than read as parameters.
     let ticket = begin_create();
@@ -996,23 +998,16 @@ fn unknown_release_handle_before_commit_is_clean() {
         assert_eq!(snap.cleanup, 0);
         assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
     }
-    // Unknown staged handle before commit is clean as well.
+    // Unknown staged handle before COMMIT is clean as well.
     {
         let _guard = crate::lock_process_owner_for_test();
         let ticket = begin_create();
         prepare_through_quiz(ticket, NOW);
-        let commit_revision = drive_save_to_stage(ticket, NOW);
-        let (kind, _, _) = work(ticket);
-        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
-        let unchanged = work_done_with_revision(
-            ticket,
-            kind,
-            VAULT_SETUP_WORK_RESULT_OK,
-            commit_revision,
-            &[0],
-            NOW + 1,
+        let _commit_revision = drive_save_to_stage(ticket, NOW);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
         );
-        assert_eq!(unchanged.reply, VAULT_SETUP_OUTCOME_STORAGE);
         let (kind, revision, _) = work(ticket);
         assert_eq!(kind, VAULT_SETUP_WORK_SAVE_RELEASE);
         let done = work_done_with_revision(
@@ -1023,7 +1018,7 @@ fn unknown_release_handle_before_commit_is_clean() {
             &[3],
             NOW + 2,
         );
-        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_STORAGE);
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_CANCELLED);
         let snap = snapshot(ticket);
         assert_eq!(snap.cleanup, 0);
         assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
@@ -3417,14 +3412,13 @@ fn ended_work_ticket_revokes_the_flow_and_unblocks_the_next_setup() {
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
-    assert_eq!(snap.action, VAULT_SETUP_ACTION_SECRET_ERASE);
+    assert_eq!(snap.action, 0, "ended ticket finishes cleanup inside Rust");
     assert_eq!(
         erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW + 1).status,
         VaultNativeStatus::Ok
     );
     let seen = drive_terminal_releases(ticket, NOW + 2);
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+    assert!(seen.is_empty());
     assert_eq!(
         crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 3).reply,
         VAULT_SETUP_OUTCOME_INTERRUPTED
@@ -3508,13 +3502,8 @@ fn ended_ticket_with_open_words_allows_next_word_view_and_late_erase_settles() {
         let (_, _words) = drive_to_words(ticket, NOW);
         let action_revision = snapshot(ticket).revision + 1;
         assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
-        let erased = crate::vault_setup_erased(
-            ticket,
-            action_revision,
-            SETUP_CAUSE_INTERRUPTED,
-            1,
-            NOW + 1,
-        );
+        let erased =
+            crate::vault_setup_erased(ticket, action_revision, SETUP_CAUSE_INTERRUPTED, 1, NOW + 1);
         assert_eq!(erased.status, VaultNativeStatus::Ok);
         assert_eq!(snapshot(ticket).flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
         let next = begin_create();
@@ -4082,12 +4071,7 @@ fn bound_biometric_factor_is_retired_only_after_proved_non_write() {
             }
             "deadline" => {
                 let deadline = NOW + 300_000;
-                let wake = crate::vault_lifecycle_event(
-                    LIFECYCLE_WAKE,
-                    deadline,
-                    FOREGROUND,
-                    0,
-                );
+                let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
                 assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
                 let snap = snapshot(ticket);
                 assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);

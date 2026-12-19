@@ -13,6 +13,13 @@
 /// one-based for the five quiz choices.
 pub const SETUP_BORROW_KIND_WORDS: u32 = 1;
 pub const SETUP_BORROW_KIND_QUIZ: u32 = 2;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "phrase view borrow kind generated into the C header for S6b"
+    )
+)]
 pub const SETUP_BORROW_KIND_PHRASE: u32 = 3;
 
 /// Native-reported reasons a protected display ended. Higher ranked causes win
@@ -200,11 +207,6 @@ impl WordBorrows {
         })
     }
 
-    /// The borrow for this exact ticket/revision is open and displays words.
-    pub(super) fn open_words_at(&self, ticket: u64, revision: u32) -> bool {
-        self.open_at(ticket, revision, SETUP_BORROW_KIND_WORDS)
-    }
-
     /// Starts closing the current borrow and records the cause that ended it.
     /// A borrow can enter erasing once; a later cause only strengthens the
     /// recorded one for the eventual report.
@@ -318,7 +320,7 @@ mod tests {
             Err(BorrowRefusal::Stale),
             "a consumed borrow cannot be consumed twice"
         );
-        assert!(borrows.open_words_at(7, 3));
+        assert!(borrows.open_at(7, 3, SETUP_BORROW_KIND_WORDS));
         assert!(borrows.begin_erase(7, SETUP_CAUSE_INTERRUPTED));
         assert!(
             borrows.open(7, 4, SETUP_BORROW_KIND_WORDS, 0).is_err(),
@@ -400,13 +402,13 @@ mod tests {
     #[test]
     fn orphan_report_matches_the_ticket_not_the_newer_action_revision() {
         let mut borrows = WordBorrows::default();
-        let generation = borrows
-            .open(21, 4, SETUP_BORROW_KIND_PHRASE, 0)
-            .unwrap();
+        let generation = borrows.open(21, 4, SETUP_BORROW_KIND_PHRASE, 0).unwrap();
         borrows.consume(21, 4, generation).unwrap();
-        assert!(borrows
-            .report_erase(21, 5, SETUP_CAUSE_INTERRUPTED, true)
-            .is_err());
+        assert!(
+            borrows
+                .report_erase(21, 5, SETUP_CAUSE_INTERRUPTED, true)
+                .is_err()
+        );
         assert!(borrows.view_for(21).is_some());
         let report = borrows
             .report_erase_orphan(21, SETUP_CAUSE_INTERRUPTED, false)
@@ -439,7 +441,7 @@ mod tests {
         assert!(borrows.release_owner_gone(11).is_none());
         let next = borrows.open(12, 1, SETUP_BORROW_KIND_WORDS, 0).unwrap();
         borrows.consume(12, 1, next).unwrap();
-        assert!(borrows.open_words_at(12, 1));
+        assert!(borrows.open_at(12, 1, SETUP_BORROW_KIND_WORDS));
     }
 
     #[test]

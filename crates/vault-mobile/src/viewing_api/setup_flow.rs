@@ -191,10 +191,6 @@ impl CleanupDeadline {
         now_ms >= self.due_ms()
     }
 
-    fn in_grace(&self) -> bool {
-        self.grace_until_ms.is_some()
-    }
-
     fn pending(&mut self, now_ms: u64) -> bool {
         let gap = now_ms.saturating_sub(self.last_attempt_ms) > WAKE_GAP_MS;
         self.last_attempt_ms = now_ms;
@@ -881,8 +877,6 @@ impl SetupFlow {
             }
             if self.action == 0 && self.terminal_retry_at_ms > now_ms {
                 Some((self.terminal_retry_at_ms - now_ms).min(due - now_ms))
-            } else if self.action == 0 && self.terminal_retry_at_ms > 0 {
-                Some(due - now_ms)
             } else {
                 Some(due - now_ms)
             }
@@ -960,8 +954,7 @@ impl SetupFlows {
                     .terminal_deadline
                     .as_ref()
                     .is_some_and(|deadline| deadline.due(now_ms));
-                if deadline_due && flow.terminal_late_announced && flow.terminal_final_announced
-                {
+                if deadline_due && flow.terminal_late_announced && flow.terminal_final_announced {
                     terminal_uncertain_flow(flow, now_ms);
                     self.fault_owed = true;
                 } else if deadline_due {
@@ -1884,8 +1877,7 @@ fn setup_begin_refusal(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<
         || owner.private_work.kinds() != 1 << VAULT_WORK_SETUP
         || owner.private_work.kinds_of(&[ticket]) != 1 << VAULT_WORK_SETUP
         || owner.setup.flow.as_ref().is_some_and(|flow| {
-            flow.active()
-                || (flow.action != 0 && owner.private_work.kinds_of(&[flow.ticket]) != 0)
+            flow.active() || (flow.action != 0 && owner.private_work.kinds_of(&[flow.ticket]) != 0)
         })
     {
         return Some(VAULT_SETUP_OUTCOME_BUSY);
@@ -3982,9 +3974,7 @@ fn terminal_work_done(
                     Some(0) if status == VAULT_SETUP_WORK_RESULT_OK => {
                         unchanged_proof = true;
                     }
-                    Some(3)
-                        if status == VAULT_SETUP_WORK_RESULT_OK && !flow.commit_taken =>
-                    {
+                    Some(3) if status == VAULT_SETUP_WORK_RESULT_OK && !flow.commit_taken => {
                         // Unknown handle is clean only before COMMIT was taken.
                     }
                     _ => uncertain = true,
@@ -4040,9 +4030,7 @@ fn terminal_work_done(
                 flow.cleanup = 0;
             }
             if flow.terminal_identity.is_some()
-                && !flow
-                    .terminal_plan
-                    .contains(&TerminalStep::RetireBiometric)
+                && !flow.terminal_plan.contains(&TerminalStep::RetireBiometric)
             {
                 flow.terminal_plan.push_front(TerminalStep::RetireBiometric);
             }
