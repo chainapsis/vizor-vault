@@ -65,7 +65,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             removalPhase = arguments?.getString("phase").also {
                 check(it in setOf("create", "remove", "reopen", "restore", "open-restored",
                     "remove-restored", "create-again", "open-created", "setup-retirement", "duplicate-pin",
-                    "setup-kill"))
+                    "setup-kill", "full-store"))
             }
             if (removalPhase == "setup-kill") {
                 setupKillStage = arguments?.getString("stage").also {
@@ -712,6 +712,107 @@ class MultiWalletInstrumentation : Instrumentation() {
             if (phase == "setup-kill") {
                 val target = checkNotNull(removalNamespace)
                 testSetupKill(target)
+            }
+            if (phase == "full-store") {
+                step = "full-store-create-base"
+                ordinarySetup(true)
+                enterSetAndConfirmPasscode(activity)
+                awaitCondition("full-store-words") { SetupBackupUi(this).introductionVisible() }
+                SetupBackupUi(this).revealWords()
+                WordDisplayUi(this).awaitVisible()
+                primary()
+                for (question in 1..24) {
+                    awaitCondition("full-store-question-$question") { SetupBackupUi(this).quizReady() }
+                    check(SetupBackupUi(this).answerGeneratedQuiz(activity) == question)
+                    waitForIdleSync()
+                }
+                awaitCondition("full-store-confirmed") { SetupBackupUi(this).confirmedVisible() }
+                SetupBackupUi(this).save()
+                openCompletedVault()
+                val additions = listOf(123457, 123458, 123459, 123460)
+                for ((index, pin) in additions.withIndex()) {
+                    step = "full-store-add-$index-settings"
+                    android.util.Log.i("VaultE2E", "full-store-add-$index-start")
+                    clickFlutter("vault.settings.entry")
+                    awaitCondition("full-store-add-$index-settings-visible") {
+                        flutterNode("vault.screen.settings") != null
+                    }
+                    clickFlutter("vault.settings.add_wallet", scrollToReveal = true)
+                    awaitCondition("full-store-add-$index-intro") {
+                        flutterNode("vault.setup.how_continue") != null
+                    }
+                    clickFlutter("vault.setup.how_continue")
+                    awaitCondition("full-store-add-$index-welcome") {
+                        flutterNode("vault.setup.restore") != null
+                    }
+                    clickFlutter("vault.setup.restore")
+                    awaitCondition("full-store-add-$index-prepare") {
+                        flutterNode("vault.setup.check_protection") != null
+                    }
+                    for (check in listOf("vault.setup.confirm_phone_passcode", "vault.setup.confirm_offline",
+                        "vault.setup.confirm_airplane", "vault.setup.confirm_wifi",
+                        "vault.setup.confirm_bluetooth", "vault.setup.confirm_location")) {
+                        if (flutterNode(check) != null) clickFlutter(check)
+                    }
+                    for (check in listOf("vault.setup.confirm_update", "vault.setup.confirm_paper")) {
+                        clickFlutter(check, scrollToReveal = true)
+                    }
+                    clickFlutter("vault.setup.check_protection")
+                    awaitCondition("full-store-add-$index-ready") {
+                        flutterNode("vault.setup.restore")?.isEnabled == true
+                    }
+                    clickFlutter("vault.setup.restore")
+                    awaitCondition("full-store-add-$index-lock") { SetupLockUi(this).isVisible() }
+                    SetupLockUi(this).select()
+                    val credentials = CredentialUi(this)
+                    val digits = pin.toString().map { it.digitToInt() }.toIntArray()
+                    awaitCondition("full-store-add-$index-set-pin") { credentials.hasLabel("Set a PIN") }
+                    credentials.enterPin(digits)
+                    awaitCondition("full-store-add-$index-confirm-pin") { credentials.hasLabel("Confirm PIN") }
+                    credentials.enterPin(digits)
+                    awaitCondition("full-store-add-$index-restore") {
+                        RecoveryInputUi(this, activity).isVisible() &&
+                            recoveryOwner(activity)?.restoreInputActive == true
+                    }
+                    fillPublicRestore()
+                    primary()
+                    openedHome()
+                    android.util.Log.i("VaultE2E", "full-store-add-$index-complete")
+                }
+                step = "full-store-settings-full"
+                clickFlutter("vault.settings.entry")
+                awaitCondition("full-store-row-visible") { flutterNode("vault.settings.add_wallet") != null }
+                fun accessibilityLabels(): List<String> {
+                    val labels = mutableListOf<String>()
+                    fun visit(node: android.view.accessibility.AccessibilityNodeInfo) {
+                        node.text?.toString()?.let(labels::add)
+                        node.contentDescription?.toString()?.let(labels::add)
+                        repeat(node.childCount) { index -> node.getChild(index)?.let(::visit) }
+                    }
+                    uiAutomation.rootInActiveWindow?.let(::visit)
+                    return labels
+                }
+                check(accessibilityLabels().any { it.contains("5 of 5") }) {
+                    "Full store did not show 5 of 5 in Settings: ${accessibilityLabels().filter { it.contains("Add another") || it.contains("5") }}"
+                }
+                val row = checkNotNull(flutterNode("vault.settings.add_wallet"))
+                step = "full-store-disabled-tap"
+                row.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                waitForIdleSync()
+                android.os.SystemClock.sleep(500)
+                check(flutterNode("vault.setup.how_continue") == null &&
+                    flutterNode("vault.settings.add_wallet") != null) {
+                    "Full store accepted an addition tap"
+                }
+                val wire = activity.inspectNativeInventory().wire()
+                path.writeText(JSONObject().put("phase", phase).put("namespace", namespace)
+                    .put("pid", android.os.Process.myPid()).put("inventory", JSONObject(wire))
+                    .put("walletCount", 5).put("settingsRow", "5 of 5").put("additionDisabled", true)
+                    .put("realAndroidKeyStore", true).put("testOnlySoftwareAdmission", true).toString(2))
+                rows.put(JSONObject().put("name", "actual-keystore-full-store")
+                    .put("pass", true).put("phase", phase).put("walletCount", 5)
+                    .put("settingsRow", "5 of 5").put("additionDisabled", true))
+                return
             }
             if (phase == "setup-retirement") {
                 val stage = checkNotNull(retirementStage)
