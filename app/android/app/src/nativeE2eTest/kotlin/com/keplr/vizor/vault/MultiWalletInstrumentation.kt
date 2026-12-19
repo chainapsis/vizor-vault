@@ -861,7 +861,6 @@ class MultiWalletInstrumentation : Instrumentation() {
         }
         val expected = when (scenario) {
             "attempts" -> VaultInventoryState.LOCKED
-            "wallets" -> VaultInventoryState.EMPTY
             else -> VaultInventoryState.MISSING
         }
         try {
@@ -875,11 +874,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                 step = "custody-$scenario-unlock-prompt"
                 awaitCondition("custody-$scenario-unlock-prompt") { CredentialUi(this).isVisible() }
                 check(flutterNode("vault.setup.create") == null)
-            } else if (scenario == "wallets") {
-                step = "custody-$scenario-root-only-setup-presented"
-                awaitCondition("custody-$scenario-root-only-setup") {
-                    flutterNode("vault.setup.create") != null
-                }
             } else {
                 step = "custody-$scenario-setup-hidden"
                 android.os.SystemClock.sleep(1_000)
@@ -905,7 +899,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                 .put("pid", android.os.Process.myPid()).put("inventory", observed.name)
                 .put("keyPresentBefore", keyBefore).put("keyPresentAfter", keyAfter)
                 .put("remainingFilesUnchanged", true).put("removedItemStillAbsent", true)
-                .put("realAndroidKeyStore", true).put("setupShown", scenario == "wallets")
+                .put("realAndroidKeyStore", true).put("setupShown", false)
                 .put("unlockPromptShown", scenario == "attempts")
             java.io.File(location, "custody-$scenario.json").writeText(metadata.toString(2))
             rows.put(JSONObject().put("name", "actual-keystore-custody-$scenario")

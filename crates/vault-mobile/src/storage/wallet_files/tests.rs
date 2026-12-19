@@ -214,35 +214,47 @@ fn observe_contract_table_covers_key_root_document_counter_and_journal() {
                             counter_present,
                             journal_state,
                         ) {
-                            // Today's behaviour before the isolated rule change: any
-                            // document-less rooted store is RootOnly and may continue setup.
+                            // No root fact: lost key/record custody stays missing; a
+                            // finished journal without document/counter/record is the
+                            // resumable step before the first document.
                             (RootFact::Absent, _, true, _, _) => OrphanState::DocumentOnly,
-                            (RootFact::Absent, true, false, _, _) => OrphanState::RootOnly,
-                            (RootFact::Absent, false, false, _, "finished") => OrphanState::Corrupt,
-                            (RootFact::Absent, false, false, _, "pending") if !counter_present => {
+                            (RootFact::Absent, true, false, _, _) => OrphanState::CustodyMissing,
+                            (RootFact::Absent, false, false, false, "pending" | "finished") => {
                                 OrphanState::PrepareOnly
                             }
                             (RootFact::Absent, false, false, false, "none") => OrphanState::Absent,
                             (RootFact::Absent, false, false, true, _) => OrphanState::Unavailable,
+                            // External Keychain root: only a document-less, counter-free
+                            // pending/finished journal is resumable setup.
                             (RootFact::Keychain, _, true, _, "pending") => OrphanState::Corrupt,
                             (RootFact::Keychain, _, true, _, _) => OrphanState::Both,
-                            (RootFact::Keychain, _, false, _, _) => OrphanState::RootOnly,
+                            (RootFact::Keychain, _, false, false, "pending" | "finished") => {
+                                OrphanState::RootOnly
+                            }
+                            (RootFact::Keychain, _, false, _, _) => OrphanState::CustodyMissing,
+                            // Wrapped root: root.bin must exist. A missing document next
+                            // to root.bin with a counter or absent journal is lost custody.
                             (RootFact::WrappedKey, true, true, _, "pending") => {
                                 OrphanState::Corrupt
                             }
                             (RootFact::WrappedKey, true, true, _, _) => OrphanState::Both,
-                            (RootFact::WrappedKey, true, false, _, _) => OrphanState::RootOnly,
+                            (RootFact::WrappedKey, true, false, false, "pending" | "finished") => {
+                                OrphanState::RootOnly
+                            }
+                            (RootFact::WrappedKey, true, false, _, _) => {
+                                OrphanState::CustodyMissing
+                            }
                             (RootFact::WrappedKey, false, true, _, "pending") => {
                                 OrphanState::Corrupt
                             }
                             (RootFact::WrappedKey, false, true, _, _) => {
                                 OrphanState::CustodyMissing
                             }
-                            (RootFact::WrappedKey, false, false, _, "finished") => {
-                                OrphanState::Corrupt
-                            }
                             (RootFact::WrappedKey, false, false, false, "pending") => {
                                 OrphanState::InterruptedSetup
+                            }
+                            (RootFact::WrappedKey, false, false, _, "finished") => {
+                                OrphanState::Corrupt
                             }
                             (RootFact::WrappedKey, false, false, _, _) => OrphanState::Unavailable,
                             _ => unreachable!(),

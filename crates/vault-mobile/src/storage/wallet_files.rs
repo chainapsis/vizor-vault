@@ -402,6 +402,13 @@ impl WalletFiles {
     /// mutating storage. Malformed files stay distinct from unavailable reads,
     /// and the counter is reported as present without turning a usable store
     /// corrupt. An interrupted wrapped setup with no counter can be cleaned up.
+    ///
+    /// A root without a document is resumable setup only while no counter
+    /// exists and the journal is pending or finished. A counter or a missing
+    /// journal means setup finished, so a missing document is lost custody,
+    /// never a fresh setup. `Absent` with a finished journal, no document, no
+    /// root record and no counter is the step between journal finish and the
+    /// first document, which command 0 may clear as PrepareOnly.
     pub(crate) fn observe(&mut self, root_fact: RootFact) -> OrphanObservation {
         let root_record = match self.read_root_record() {
             Ok(value) => value,
@@ -455,6 +462,7 @@ impl WalletFiles {
         }
         let journal_pending = journal.as_ref().is_some_and(|journal| journal[8] == 0);
         let journal_finished = journal.as_ref().is_some_and(|journal| journal[8] == 1);
+        let journal_present = journal_pending || journal_finished;
         let has_document = document.is_some();
         let has_record = root_record.is_some();
         let mut state = match root_fact {
@@ -462,15 +470,13 @@ impl WalletFiles {
                 if has_document {
                     OrphanState::DocumentOnly
                 } else if has_record {
-                    OrphanState::RootOnly
-                } else if journal_finished {
-                    OrphanState::Corrupt
-                } else if counter_present {
-                    OrphanState::Unavailable
-                } else if journal_pending {
-                    OrphanState::PrepareOnly
+                    OrphanState::CustodyMissing
                 } else {
-                    OrphanState::Absent
+                    match (journal_pending, journal_finished, counter_present) {
+                        (_, true, false) | (true, _, false) => OrphanState::PrepareOnly,
+                        (false, false, false) => OrphanState::Absent,
+                        _ => OrphanState::Unavailable,
+                    }
                 }
             }
             RootFact::Keychain => {
@@ -480,8 +486,10 @@ impl WalletFiles {
                     } else {
                         OrphanState::Both
                     }
-                } else {
+                } else if journal_present && !counter_present {
                     OrphanState::RootOnly
+                } else {
+                    OrphanState::CustodyMissing
                 }
             }
             RootFact::WrappedKey => {
@@ -492,8 +500,10 @@ impl WalletFiles {
                         } else {
                             OrphanState::Both
                         }
-                    } else {
+                    } else if journal_present && !counter_present {
                         OrphanState::RootOnly
+                    } else {
+                        OrphanState::CustodyMissing
                     }
                 } else if has_document {
                     OrphanState::CustodyMissing
