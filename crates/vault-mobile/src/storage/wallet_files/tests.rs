@@ -224,14 +224,13 @@ fn observe_contract_table_covers_key_root_document_counter_and_journal() {
                             }
                             (RootFact::Absent, false, false, false, "none") => OrphanState::Absent,
                             (RootFact::Absent, false, false, true, _) => OrphanState::Unavailable,
-                            // External Keychain root: only a document-less, counter-free
-                            // pending/finished journal is resumable setup.
+                            // External Keychain root: a document-less, counter-free
+                            // store is resumable setup, with or without a journal. A
+                            // surviving counter makes a missing document lost custody.
                             (RootFact::Keychain, _, true, _, "pending") => OrphanState::Corrupt,
                             (RootFact::Keychain, _, true, _, _) => OrphanState::Both,
-                            (RootFact::Keychain, _, false, false, "pending" | "finished") => {
-                                OrphanState::RootOnly
-                            }
-                            (RootFact::Keychain, _, false, _, _) => OrphanState::CustodyMissing,
+                            (RootFact::Keychain, _, false, false, _) => OrphanState::RootOnly,
+                            (RootFact::Keychain, _, false, true, _) => OrphanState::CustodyMissing,
                             // Wrapped root: root.bin must exist. A missing document next
                             // to root.bin with a counter or absent journal is lost custody.
                             (RootFact::WrappedKey, true, true, _, "pending") => {

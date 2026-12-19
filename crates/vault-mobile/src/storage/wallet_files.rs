@@ -403,12 +403,15 @@ impl WalletFiles {
     /// and the counter is reported as present without turning a usable store
     /// corrupt. An interrupted wrapped setup with no counter can be cleaned up.
     ///
-    /// A root without a document is resumable setup only while no counter
-    /// exists and the journal is pending or finished. A counter or a missing
-    /// journal means setup finished, so a missing document is lost custody,
-    /// never a fresh setup. `Absent` with a finished journal, no document, no
-    /// root record and no counter is the step between journal finish and the
-    /// first document, which command 0 may clear as PrepareOnly.
+    /// A rooted store without a document is resumable setup only while no
+    /// attempt counter exists. For the external Keychain root this holds with
+    /// or without a journal: after app deletion/reinstall the files disappear
+    /// while the Keychain item survives, and reusing that root is setup, not
+    /// lost custody. A counter means setup already finished, so a missing
+    /// document is custody missing. Wrapped-key roots additionally require a
+    /// pending or finished journal. `Absent` with a finished journal, no
+    /// document, no root record and no counter is the step between journal
+    /// finish and the first document, which command 0 may clear as PrepareOnly.
     pub(crate) fn observe(&mut self, root_fact: RootFact) -> OrphanObservation {
         let root_record = match self.read_root_record() {
             Ok(value) => value,
@@ -486,7 +489,7 @@ impl WalletFiles {
                     } else {
                         OrphanState::Both
                     }
-                } else if journal_present && !counter_present {
+                } else if !counter_present {
                     OrphanState::RootOnly
                 } else {
                     OrphanState::CustodyMissing

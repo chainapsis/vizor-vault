@@ -166,9 +166,12 @@ wallet files. Commit holds GATE across the counter compare and both storage
 writes with only storage-leaf protection callbacks inside, following GATE ->
 storage leaf order and never reverse, re-entering Rust or hopping threads. A
 rooted store without a document is resumable setup only while no attempt counter
-exists and the setup journal is pending or finished; a counter or missing
-journal means setup already finished, so a missing document is reported as
-custody missing with setup hidden and nothing deleted or replaced. A setup
+exists. For an external Keychain root this holds with or without a setup journal:
+app reinstall removes files while the Keychain item survives, so that root is
+reused for a fresh setup. For a wrapped root the journal must be pending or
+finished. A surviving counter means setup already finished, so a missing
+document is reported as custody missing with setup hidden and nothing deleted
+or replaced. A setup
 retry rereads a rooted store with no document, validates the journal, store id
 and any wrapped root, and continues or reports the stored definite state
 without deleting the root. Deleting the last wallet keeps the empty document
