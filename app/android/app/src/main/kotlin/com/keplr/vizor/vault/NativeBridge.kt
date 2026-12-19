@@ -33,7 +33,11 @@ internal object NativeBridge {
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String
     external fun storageInstall(area: Int, path: ByteArray): Int
-    external fun policySetting(setting: Int, op: Int, value: Int, facts: Int): Long
+    external fun policySettingLogged(setting: Int, op: Int, value: Int, facts: Int, localDay: Int): ByteArray?
+    external fun securityEvent(event: Int, facts: Int, arg: Long, localDay: Int): ByteArray?
+    external fun securitySignal(source: Int, session: ByteArray, localDay: Int, facts: Int): ByteArray?
+    external fun securityLogFlush(): Int
+    external fun securityLogRead(session: ByteArray, localDay: Int, facts: Int): ByteArray?
     external fun lifecycleEvent(event: Int, nowMs: Long, facts: Int, arg: Long): ByteArray?
     external fun sessionTransition(event: Int, ticket: Long): ByteArray?
     external fun sessionSnapshot(nativeFault: Int): ByteArray?

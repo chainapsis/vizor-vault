@@ -29,7 +29,7 @@ internal sealed class MultiWalletOperations(
     protected val clock: () -> ByteArray,
     private val ensureStorage: () -> Boolean,
     private val selectionAdmission: SessionSelection,
-    private val clearedFailures: (Int) -> Unit,
+    private val onClearedFailures: () -> Unit = {},
 ) : VaultProtectedStore {
     protected fun acquireUse(): AndroidVaultStorageGate.Use {
         if (!ensureStorage()) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
@@ -166,13 +166,12 @@ internal sealed class MultiWalletOperations(
             lifetime.requireActive(ticket)
             val empty = ByteArray(0)
             val reply = wallet.call(4, *WalletPackets.acknowledge(handle))
-            if (reply.outcome == 0 && reply.extra.size == 1) {
+            if (reply.outcome == 0) {
                 var transferred = false
                 try {
-                    clearedFailures(reply.extra[0].toInt() and 255)
-                    reply.extra.fill(0)
-                    return WalletReply(reply.outcome, reply.waitMs, reply.token, reply.counter, reply.document, ByteArray(0))
-                        .also { transferred = true }
+                    onClearedFailures()
+                    transferred = true
+                    return reply
                 } finally {
                     if (!transferred) reply.close()
                 }

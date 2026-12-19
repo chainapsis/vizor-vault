@@ -141,7 +141,7 @@ class AndroidMultiWalletStoreTest {
             fixture.wallet.changeDocument = true
             val lifetime = activeLifetime()
             fixture.wallet.afterAck = { lifetime.background() }
-            val prepared = fixture.store.prepareWalletAction(5, PIN.copyOf(), ByteArray(0))
+            val prepared = fixture.store.prepareWalletAction(3, PIN.copyOf(), ByteArray(0))
             val ticket = lifetime.reserve()
     
             val packet = try {
@@ -556,16 +556,14 @@ class AndroidMultiWalletStoreTest {
                 androidVaultChannelCode(VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED))
         }
 
-        @Test fun aSuccessfulCheckReportsClearedFailuresAndKeepsItsReplyChecks() {
-            for (extra in listOf(ByteArray(0), byteArrayOf(5), byteArrayOf(-1))) {
-                fixture().use { fixture ->
-                    fixture.installRootAndDocument()
-                    fixture.wallet.ackExtra = extra
-                    val packet = fixture.finishAction(kind = 3)
-                    assertEquals(0, ByteBuffer.wrap(packet).int)
-                    packet.fill(0)
-                    assertEquals(extra.map { it.toInt() and 255 }, fixture.clearedFailures)
-                }
+        @Test fun aSuccessfulCheckNotifiesClearedFailuresWithoutAnExtraByte() {
+            fixture().use { fixture ->
+                fixture.installRootAndDocument()
+                val packet = fixture.finishAction(kind = 3)
+                assertEquals(0, ByteBuffer.wrap(packet).int)
+                packet.fill(0)
+                assertEquals(1, fixture.clearedFailureSignals)
+                assertTrue(checkNotNull(fixture.wallet.ackReply).extra.isEmpty())
             }
         }
 
@@ -991,6 +989,37 @@ class AndroidMultiWalletStoreTest {
             scheduler.drain()
         }
         override fun close() = fixture.close()
+    }
+
+    @Test
+    fun cancelLockOrBackgroundWhileCommitIsHeldReportsStorageInsteadOfCancelled() {
+        for (action in listOf("cancel", "lock", "background")) {
+            val f = coordinatorFixture()
+            try {
+                val entered = java.util.concurrent.CountDownLatch(1)
+                val release = java.util.concurrent.CountDownLatch(1)
+                f.fixture.wallet.commitEntered = entered
+                f.fixture.wallet.commitRelease = release
+                f.start(3)
+                f.biometric.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+                val worker = f.scheduler.workers.removeFirst()
+                val commitThread = Thread { worker() }.also { it.start() }
+                assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                when (action) {
+                    "cancel" -> f.coordinator.cancel()
+                    "lock" -> { assertTrue(f.fixture.wallet.lock()); f.coordinator.cancel() }
+                    "background" -> f.coordinator.stop()
+                }
+                release.countDown()
+                commitThread.join(2000)
+                assertFalse(commitThread.isAlive)
+                f.scheduler.drain()
+                val failure = checkNotNull(checkNotNull(f.result).exceptionOrNull()) as VaultFailure
+                assertEquals(action, VaultFailureCode.STORAGE, failure.code)
+                assertEquals(1, f.fixture.wallet.commitCalls)
+                assertTrue(action, f.coordinator.hasCleanupFault)
+            } finally { f.close() }
+        }
     }
 
     private fun coordinatorFixture(): CoordinatorFixture = CoordinatorFixture()
@@ -1488,8 +1517,8 @@ class AndroidMultiWalletStoreTest {
         val wallet = ScriptedWalletNative(native.expected)
         private val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
-        val clearedFailures = mutableListOf<Int>()
-        var onClearedFailures: (Int) -> Unit = { clearedFailures += it }
+        var clearedFailureSignals = 0
+        var onClearedFailures: () -> Unit = { clearedFailureSignals++ }
         var store = createStore()
             private set
 
@@ -1626,7 +1655,7 @@ class AndroidMultiWalletStoreTest {
             clock = { CLOCK.copyOf() },
             ensureStorage = { true },
             selectionAdmission = TestSessionDriver().selection(),
-            clearedFailures = { onClearedFailures(it) },
+            onClearedFailures = { onClearedFailures() },
         )
 
         override fun close() {
@@ -1772,6 +1801,8 @@ class AndroidMultiWalletStoreTest {
         var commitThrows: Throwable? = null
         var omitCommitByte = false
         var commitCalls = 0
+        var commitEntered: java.util.concurrent.CountDownLatch? = null
+        var commitRelease: java.util.concurrent.CountDownLatch? = null
         val ackHandles = mutableListOf<ByteArray>()
         var lastReservedToken = ByteArray(0)
         val commandOrder = mutableListOf<Pair<Int, List<ByteArray>>>()
@@ -1935,6 +1966,8 @@ class AndroidMultiWalletStoreTest {
                 }
                 33 -> {
                     commitCalls++
+                    commitEntered?.countDown()
+                    commitRelease?.await(2, java.util.concurrent.TimeUnit.SECONDS)
                     commitThrows?.let { throw it }
                     val result = commitResult ?: if (changeDocument || currentChangesDocument)
                         WalletSettlementResult.COMMITTED_CHANGED else WalletSettlementResult.UNCHANGED

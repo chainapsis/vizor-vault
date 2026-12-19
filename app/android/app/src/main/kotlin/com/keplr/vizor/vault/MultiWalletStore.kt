@@ -14,10 +14,10 @@ internal class AndroidMultiWalletStore(
     clock: () -> ByteArray = { wallet.clock(context) },
     ensureStorage: () -> Boolean = { AndroidWalletStorage.ensureInstalled(context) },
     selectionAdmission: SessionSelection = AndroidSessionSelection.process,
-    clearedFailures: (Int) -> Unit = ClearedFailureReports::publish,
+    onClearedFailures: () -> Unit = {},
 ) : MultiWalletOperations(
     owner, keys, native, wallet, clock, ensureStorage, selectionAdmission,
-    clearedFailures,
+    onClearedFailures,
 ) {
     private fun ensureDocument(
         root: ByteArray,

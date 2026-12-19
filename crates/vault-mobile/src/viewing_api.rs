@@ -23,7 +23,9 @@ pub(super) mod presentation;
 pub(super) mod privacy;
 pub(super) mod private_work;
 pub(super) mod session;
+pub(super) mod setup_flow;
 pub mod unified_flow;
+pub(super) mod word_borrow;
 pub use address_flow::{
     VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
 };
@@ -31,6 +33,11 @@ pub use camera::{VaultCameraSnapshot, vault_camera_reserve, vault_camera_snapsho
 pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
 pub use operation::*;
 pub(crate) use session::pay_retirement_owed;
+pub use setup_flow::{
+    VaultSetupSnapshot, VaultSetupWork, vault_setup_ack, vault_setup_action, vault_setup_begin,
+    vault_setup_effects_done, vault_setup_erased, vault_setup_snapshot, vault_setup_submit,
+    vault_setup_token, vault_setup_work, vault_setup_work_done,
+};
 
 #[cfg(test)]
 use installation::stage_base_identity;
@@ -219,6 +226,8 @@ pub(super) struct ViewingOwner {
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,
     pub(super) operation: operation::CredentialOperations,
+    words: word_borrow::WordBorrows,
+    pub(super) setup: setup_flow::SetupFlows,
     presentation: presentation::Presentation,
 }
 
@@ -586,6 +595,7 @@ fn erase_terminal_owned_state() {
     // Round/authorization destructors may reenter the viewing owner.
     drop(retired_session);
     drop(retired_viewing);
+    crate::storage::security_log::retire_all_hidden();
     vault_api::reset_draft();
 }
 

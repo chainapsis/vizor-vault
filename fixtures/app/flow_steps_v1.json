@@ -41,11 +41,6 @@
       "value": 1024
     },
     {
-      "bit": 11,
-      "name": "RETIRE_LOG",
-      "value": 2048
-    },
-    {
       "bit": 12,
       "name": "REMOVE_ENROLLMENT",
       "value": 4096
@@ -244,23 +239,9 @@
           ],
           "facts": 1,
           "snapshot": {
-            "action": 2048,
-            "outcome": 0,
-            "revision": 5,
-            "ticket": 1
-          },
-          "work": 6
-        },
-        {
-          "call": "work_done",
-          "effects": [
-            "CREDENTIAL_CHANGED"
-          ],
-          "facts": 1,
-          "snapshot": {
             "action": 256,
             "outcome": 0,
-            "revision": 6,
+            "revision": 5,
             "ticket": 1
           },
           "work": 0
@@ -274,7 +255,7 @@
           "snapshot": {
             "action": 4096,
             "outcome": 0,
-            "revision": 7,
+            "revision": 6,
             "ticket": 1
           },
           "work": 7
@@ -288,7 +269,7 @@
           "snapshot": {
             "action": 256,
             "outcome": 0,
-            "revision": 8,
+            "revision": 7,
             "ticket": 1
           },
           "work": 0
@@ -302,7 +283,7 @@
           "snapshot": {
             "action": 0,
             "outcome": 2,
-            "revision": 9,
+            "revision": 8,
             "ticket": 1
           },
           "work": 0
@@ -314,7 +295,7 @@
           "snapshot": {
             "action": 0,
             "outcome": 2,
-            "revision": 9,
+            "revision": 8,
             "ticket": 1
           },
           "work": 0
@@ -660,11 +641,6 @@
       "bytes": 0,
       "name": "BIOMETRIC_RETIRE",
       "value": 5
-    },
-    {
-      "bytes": 17,
-      "name": "LOG_RETIRE",
-      "value": 6
     },
     {
       "bytes": 17,

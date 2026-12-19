@@ -429,23 +429,8 @@ fn complete_delete_proof(ticket: u64, root: &[u8], now_ms: u64) {
     );
     assert_eq!(
         complete_policy(ticket, &policy(false, 1), now_ms).action,
-        VAULT_CREDENTIAL_ACTION_RETIRE_LOG
+        VAULT_CREDENTIAL_ACTION_STEP
     );
-    let (work, identity) = work_bytes(ticket);
-    assert_eq!(work, VAULT_CREDENTIAL_WORK_LOG_RETIRE);
-    assert_eq!(identity.len(), 17);
-    assert_eq!(
-        work_done(
-            ticket,
-            VAULT_CREDENTIAL_WORK_LOG_RETIRE,
-            VAULT_CREDENTIAL_WORK_RESULT_OK,
-            &identity,
-            now_ms,
-        )
-        .reply,
-        VAULT_CREDENTIAL_OUTCOME_NONE
-    );
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
 }
 
 fn complete_delete_cleanup(ticket: u64, now_ms: u64) {
@@ -735,6 +720,60 @@ fn undelivered_result_without_a_credential_flow_never_sets_credential_effect() {
         0,
         "bit 30 stays absent after a delivery failure without a flow"
     );
+}
+
+#[test]
+fn no_flow_started_keeps_todays_native_results_for_swift_and_kotlin() {
+    let _guard = crate::lock_process_owner_for_test();
+    assert_eq!(crate::vault_work_pending(), 0);
+    assert_eq!(
+        crate::vault_credential_snapshot(0),
+        VaultCredentialSnapshot::default()
+    );
+    assert_eq!(
+        crate::vault_credential_snapshot(999),
+        VaultCredentialSnapshot::default()
+    );
+    assert_eq!(
+        crate::vault_credential_prompt(0),
+        VaultCredentialPrompt::default()
+    );
+    assert_eq!(
+        crate::vault_setup_snapshot(0),
+        VaultSetupSnapshot::default()
+    );
+    assert_eq!(
+        crate::vault_setup_snapshot(999),
+        VaultSetupSnapshot::default()
+    );
+    // Existing wallet commands and lifecycle calls work unchanged with no new
+    // setup or credential flow present.
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra;
+    assert!(!root.is_empty());
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(empty.code, OK);
+    assert!(!empty.doc.is_empty());
+    assert_eq!(call(7, [&[]; 8]).extra.as_slice(), &[0]);
+    let facts = FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+    let active = crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW, facts, 0);
+    assert_eq!(active.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        active.effects
+            & (LIFECYCLE_EFFECT_CREDENTIAL_CHANGED
+                | crate::viewing_api::setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED),
+        0
+    );
+    let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW, facts, 0);
+    assert_eq!(wake.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        wake.effects
+            & (LIFECYCLE_EFFECT_CREDENTIAL_CHANGED
+                | crate::viewing_api::setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED),
+        0
+    );
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    assert_eq!(crate::vault_work_pending(), 0);
 }
 
 #[test]
@@ -1279,6 +1318,9 @@ fn delete_flow_refused_before_step_ends_cancelled_without_retrying_commit() {
     assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     complete_delete_proof(ticket, &root, NOW);
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    let document_before = crate::storage::with_wallet(|files| files.document())
+        .unwrap()
+        .map(|value| value.to_vec());
     // Native refuses to start the delete step (for example a refused log-area
     // install) and cancels instead of sending a commit that would retry on
     // STORAGE/Unchanged until the 120 s deadline.
@@ -1292,6 +1334,10 @@ fn delete_flow_refused_before_step_ends_cancelled_without_retrying_commit() {
     assert_eq!(late_step.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
     assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
     assert_eq!(snapshot(ticket).action, 0);
+    let document_after = crate::storage::with_wallet(|files| files.document())
+        .unwrap()
+        .map(|value| value.to_vec());
+    assert_eq!(document_after, document_before);
     end_ticket(ticket);
 }
 
@@ -1761,79 +1807,6 @@ fn setup_and_signing_children_require_a_live_parent_of_the_right_kind() {
 }
 
 #[test]
-fn delete_retires_log_before_commit_and_enrollment_only_after_changed() {
-    let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
-    let start_delete = || {
-        begin(
-            VAULT_CREDENTIAL_KIND_DELETE,
-            VAULT_CREDENTIAL_PURPOSE_DELETE,
-            0,
-            VAULT_CREDENTIAL_METHOD_PIN,
-            &[],
-            &[],
-        )
-    };
-    let (ticket, result) = start_delete();
-    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    drive_to_prompt(ticket, &root, &[]);
-    drive_to_counter_write(ticket, &root, NOW);
-    assert_eq!(
-        probe(ticket, PIN, &[], NOW).reply,
-        VAULT_CREDENTIAL_OUTCOME_NONE
-    );
-    assert_eq!(
-        complete_policy(ticket, &policy(false, 1), NOW).action,
-        VAULT_CREDENTIAL_ACTION_RETIRE_LOG
-    );
-    let (work, identity) = work_bytes(ticket);
-    assert_eq!(work, VAULT_CREDENTIAL_WORK_LOG_RETIRE);
-    assert_eq!(identity.len(), 17);
-    let failed_log = work_done(
-        ticket,
-        VAULT_CREDENTIAL_WORK_LOG_RETIRE,
-        VAULT_CREDENTIAL_WORK_RESULT_FAILED,
-        &identity,
-        NOW,
-    );
-    assert_eq!(failed_log.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
-    assert_eq!(snapshot(ticket).action, 0);
-    assert!(!crate::wallet_api::gate_entry_present_for_test());
-    end_ticket(ticket);
-
-    let (ticket, result) = start_delete();
-    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    complete_delete_proof(ticket, &root, NOW);
-    assert_eq!(
-        crate::vault_credential_step(ticket, NOW).reply,
-        VAULT_CREDENTIAL_OUTCOME_NONE
-    );
-    assert_eq!(
-        snapshot(ticket).action,
-        VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT
-    );
-    let (work, identity) = work_bytes(ticket);
-    assert_eq!(work, VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE);
-    assert_eq!(identity.len(), 17);
-    let failed_remove = work_done(
-        ticket,
-        VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE,
-        VAULT_CREDENTIAL_WORK_RESULT_FAILED,
-        &identity,
-        NOW,
-    );
-    assert_eq!(
-        failed_remove.reply,
-        VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
-    );
-    assert_eq!(
-        snapshot(ticket).outcome,
-        VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
-    );
-    end_ticket(ticket);
-}
-
-#[test]
 fn account_reveal_verification_uses_kind_8_and_issues_no_grant() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _current) = open_account_wallet(NetworkId::Mainnet);
@@ -2188,16 +2161,6 @@ fn record_delete_flow() -> serde_json::Value {
         NOW,
     );
     steps.push(recorded_flow_step("work_done", result, ticket));
-    let (work, identity) = work_bytes(ticket);
-    assert_eq!(work, VAULT_CREDENTIAL_WORK_LOG_RETIRE);
-    let result = work_done(
-        ticket,
-        work,
-        VAULT_CREDENTIAL_WORK_RESULT_OK,
-        &identity,
-        NOW,
-    );
-    steps.push(recorded_flow_step("work_done", result, ticket));
     let result = crate::vault_credential_step(ticket, NOW);
     steps.push(recorded_flow_step("step", result, ticket));
     let (work, identity) = work_bytes(ticket);
@@ -2402,7 +2365,6 @@ fn flow_steps_fixture_is_recorded_from_the_state_machine() {
         json!({"name": "RETIRE_BIOMETRIC", "bit": 7, "value": VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC}),
         json!({"name": "STEP", "bit": 8, "value": VAULT_CREDENTIAL_ACTION_STEP}),
         json!({"name": "CANCEL", "bit": 10, "value": VAULT_CREDENTIAL_ACTION_CANCEL}),
-        json!({"name": "RETIRE_LOG", "bit": 11, "value": VAULT_CREDENTIAL_ACTION_RETIRE_LOG}),
         json!({"name": "REMOVE_ENROLLMENT", "bit": 12, "value": VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT}),
     ];
     let work = vec![
@@ -2410,7 +2372,6 @@ fn flow_steps_fixture_is_recorded_from_the_state_machine() {
         json!({"name": "ROOT_READ", "value": VAULT_CREDENTIAL_WORK_ROOT_READ, "bytes": 64}),
         json!({"name": "POLICY_READ", "value": VAULT_CREDENTIAL_WORK_POLICY_READ, "bytes": 2}),
         json!({"name": "BIOMETRIC_RETIRE", "value": VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE, "bytes": 0}),
-        json!({"name": "LOG_RETIRE", "value": VAULT_CREDENTIAL_WORK_LOG_RETIRE, "bytes": 17}),
         json!({"name": "ENROLLMENT_REMOVE", "value": VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE, "bytes": 17}),
     ];
     let value = json!({
@@ -4484,7 +4445,7 @@ fn deadline_wake_during_ack_discards_the_late_ack_result() {
 }
 
 #[test]
-fn work_done_after_deadline_expires_at_policy_log_and_biometric_retirement() {
+fn work_done_after_deadline_expires_at_policy_and_biometric_retirement() {
     // Policy work arriving at the deadline expires.
     {
         let _guard = crate::lock_process_owner_for_test();
@@ -4504,45 +4465,6 @@ fn work_done_after_deadline_expires_at_policy_log_and_biometric_retirement() {
             VAULT_CREDENTIAL_WORK_POLICY_READ,
             VAULT_CREDENTIAL_WORK_RESULT_OK,
             &policy(true, 1),
-            DEADLINE,
-        );
-        assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
-        let snap = snapshot(ticket);
-        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
-        assert_eq!(snap.action, 0);
-        end_ticket(ticket);
-    }
-    // Delete log retirement arriving at the deadline expires.
-    {
-        let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
-        let (ticket, result) = begin(
-            VAULT_CREDENTIAL_KIND_DELETE,
-            VAULT_CREDENTIAL_PURPOSE_DELETE,
-            0,
-            VAULT_CREDENTIAL_METHOD_PIN,
-            &[],
-            &[],
-        );
-        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-        drive_to_prompt(ticket, &root, &[]);
-        drive_to_counter_write(ticket, &root, NOW);
-        assert_eq!(
-            probe(ticket, PIN, &[], NOW).reply,
-            VAULT_CREDENTIAL_OUTCOME_NONE
-        );
-        assert_eq!(
-            complete_policy(ticket, &policy(false, 1), NOW).action,
-            VAULT_CREDENTIAL_ACTION_RETIRE_LOG
-        );
-        let (work, identity) = work_bytes(ticket);
-        assert_eq!(work, VAULT_CREDENTIAL_WORK_LOG_RETIRE);
-        assert_eq!(identity.len(), 17);
-        let expired = work_done(
-            ticket,
-            VAULT_CREDENTIAL_WORK_LOG_RETIRE,
-            VAULT_CREDENTIAL_WORK_RESULT_OK,
-            &identity,
             DEADLINE,
         );
         assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);

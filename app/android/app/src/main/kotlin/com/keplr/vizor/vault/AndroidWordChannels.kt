@@ -296,7 +296,8 @@ internal class AndroidWordChannels(
         scope.credential = child
         scope.committed = true
         val request = WordDisplayRequest(id)
-        val securityLogTicket = activity.captureSecurityLogTicket()
+        val securityLogTicket = activity.beginPhraseViewLog()
+        var phrasePublished = false
         var authorized = false
         lateinit var display: WordDisplayOwner
         display = WordDisplayOwner(host.privateWorkEffects, request, engine,
@@ -316,16 +317,14 @@ internal class AndroidWordChannels(
                         val words = AndroidPhraseWords(checkNotNull(packet))
                         WordDisplayReply.Words(request, phraseDictionary, words::wordIndex, words::close,
                             published = {
-                                securityLogTicket?.let { ticket ->
-                                    WalletSecurityLog.forApp(activity).record(ticket, SecurityEventKind.PHRASE_VIEWED) {
-                                        activity.securityLogWorkerCurrent(ticket)
-                                    }
-                                }
+                                phrasePublished = true
+                                activity.endPhraseViewLog(securityLogTicket)
                             })
                     })
                 }
             },
             closeNative = { _, done ->
+                if (!phrasePublished) activity.cancelPhraseViewLog(securityLogTicket)
                 if (host.wordDisplay === display) host.phraseAuthorizationReady = null
                 activity.nativeVault.closePhrase(id) { cleanup ->
                     val clean = cleanup.isSuccess && !host.custodyFault

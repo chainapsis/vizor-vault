@@ -150,7 +150,7 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
             completed(CredentialBiometric.SUCCESS); return null
         }
         override fun retireBiometric() = true
-        override fun retireLog(identity: ByteArray) = true
+        override fun ensureSecurityLog() = true
         override fun removeEnrollment(identity: ByteArray) = true
     }
     val owner: NativeCredentialOperation by lazy {

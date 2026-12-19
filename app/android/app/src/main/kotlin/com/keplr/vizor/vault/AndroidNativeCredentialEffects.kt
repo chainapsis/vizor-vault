@@ -25,6 +25,8 @@ internal class AndroidNativeCredentialEffects(
     override fun worker(block: () -> Unit) = AndroidCredentialWork.execute(block)
     override fun apply(result: LifecycleResult) = activity.credentialApply(result)
     override fun ensureStorage(): Boolean = AndroidWalletStorage.ensureInstalled(activity)
+    override fun ensureSecurityLog(): Boolean =
+        WalletSecurityLog.forApp(activity).ensureInstalled()
     override fun releaseGrant(token: ByteArray): Boolean = WalletNative.release(token)
     override fun readRoot(profile: AndroidVaultProfile?): ByteArray = activity.credentialReadRoot(profile)
     override fun readPolicy(identity: ByteArray): ByteArray = activity.credentialReadPolicy(identity)
@@ -68,18 +70,6 @@ internal class AndroidNativeCredentialEffects(
                 biometricWalletId = null
             }
             owned.fill(0)
-        }
-    }
-
-    override fun retireLog(identity: ByteArray): Boolean {
-        val walletId = walletIdFromIdentity(identity) ?: return false
-        return try {
-            WalletSecurityLog.forApp(activity).retire(walletId)
-            true
-        } catch (_: Exception) {
-            false
-        } finally {
-            walletId.fill(0)
         }
     }
 

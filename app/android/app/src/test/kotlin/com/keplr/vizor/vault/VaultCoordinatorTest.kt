@@ -14,7 +14,7 @@ private fun ByteBuffer.isZeroedDirectBuffer(): Boolean {
     return bytes.all { it == 0.toByte() }
 }
 
-private class ManualVaultScheduler : VaultScheduler {
+internal class ManualVaultScheduler : VaultScheduler {
     class Timer(val milliseconds: Long, val body: () -> Unit) : AutoCloseable {
         var cancelled = false
         override fun close() { cancelled = true }
@@ -108,7 +108,7 @@ private class TestWalletPasscodePresenter {
     val pending get() = pendingDriver?.let { !it.owner.terminalDeliveredNow } == true
 }
 
-private class TestWalletBiometricPresenter : WalletBiometricPresenter {
+internal class TestWalletBiometricPresenter : WalletBiometricPresenter {
     var policy = WalletSigningPolicy.CREDENTIAL
     override fun captureSigningAuthorization() = WalletSigningAuthorization(null, policy)
     private var completed: ((AndroidVaultBiometrics.Outcome) -> Unit)? = null

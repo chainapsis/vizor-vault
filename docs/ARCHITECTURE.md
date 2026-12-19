@@ -218,8 +218,10 @@ flowchart TD
   PIN/app-password input under the protocol below. Custody retrieval and
   read-grant consumption remain separate operations under
   [security authorization](SECURITY.md#wallet-custody-and-authorization).
-- Security log observers are bounded, best-effort observers. They cannot
-  authorize or delay signing; see [local security activity](SECURITY.md#local-security-activity).
+- Rust owns security-log decisions, queue, delete fence and sealed storage.
+  Native relays bounded events and signals through one serial log worker and runs
+  the iOS protection callbacks on that worker. Logging cannot authorize or delay
+  signing; see [local security activity](SECURITY.md#local-security-activity).
 
 Storage observation is triggered by cold entry, protected-storage return,
 actual foreground return or explicit retry. Cold entry retains the launch

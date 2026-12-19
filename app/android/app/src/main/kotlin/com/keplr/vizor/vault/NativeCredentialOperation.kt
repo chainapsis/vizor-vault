@@ -198,7 +198,7 @@ internal interface NativeCredentialEffects {
     fun selectedSession(): ByteArray
     fun presentBiometric(completed: (Int) -> Unit): AutoCloseable?
     fun retireBiometric(): Boolean
-    fun retireLog(identity: ByteArray): Boolean
+    fun ensureSecurityLog(): Boolean
     fun removeEnrollment(identity: ByteArray): Boolean
 }
 
@@ -710,7 +710,7 @@ internal class NativeCredentialOperation(
                 }
                 CredentialAction.ROOT_READ, CredentialAction.POLICY_READ,
                 CredentialAction.RETIRE_BIOMETRIC, CredentialAction.STEP,
-                CredentialAction.RETIRE_LOG, CredentialAction.REMOVE_ENROLLMENT -> {
+                CredentialAction.REMOVE_ENROLLMENT -> {
                     lastRepeatableAction = if (snap.action == CredentialAction.STEP) CredentialAction.STEP else 0
                     runWork(snap.action, snap.revision)
                 }
@@ -887,17 +887,6 @@ internal class NativeCredentialOperation(
                                 )
                             } else failedWork(work.work, revision)
                         }
-                        CredentialAction.RETIRE_LOG -> {
-                            if (status == VaultStatusCode.OK && work.work == CredentialWork.LOG_RETIRE &&
-                                revisionMatches && workBytes.size == 17) {
-                                val ok = runCatching { effects.retireLog(workBytes) }.getOrDefault(false)
-                                backend.workDone(
-                                    ticket, work.work,
-                                    if (ok) CredentialWorkResult.OK else CredentialWorkResult.FAILED,
-                                    revision, ByteArray(0), effects.now(),
-                                )
-                            } else failedWork(work.work, revision)
-                        }
                         CredentialAction.REMOVE_ENROLLMENT -> {
                             if (status == VaultStatusCode.OK && work.work == CredentialWork.ENROLLMENT_REMOVE &&
                                 revisionMatches && workBytes.size == 17) {
@@ -911,6 +900,8 @@ internal class NativeCredentialOperation(
                         }
                         CredentialAction.STEP -> {
                             if (!effects.ensureStorage()) {
+                                backend.cancel(ticket, CredentialReason.USER, effects.now())
+                            } else if (request?.kind == CredentialKind.DELETE && !effects.ensureSecurityLog()) {
                                 backend.cancel(ticket, CredentialReason.USER, effects.now())
                             } else backend.step(ticket, effects.now())
                         }

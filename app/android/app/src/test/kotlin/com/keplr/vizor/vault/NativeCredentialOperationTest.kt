@@ -46,8 +46,8 @@ class NativeCredentialOperationTest {
         var biometricClosed = 0
         var retireBiometricCalls = 0
         var retireBiometricResult = true
-        var retireLogCalls = 0
-        var retireLogResult = true
+        var ensureSecurityLogCalls = 0
+        var ensureSecurityLogResult = true
         val retiredLogIdentities = mutableListOf<ByteArray>()
         var removeEnrollmentCalls = 0
         var removeEnrollmentResult = true
@@ -91,10 +91,9 @@ class NativeCredentialOperationTest {
             retireBiometricCalls++
             return retireBiometricResult
         }
-        override fun retireLog(identity: ByteArray): Boolean {
-            retireLogCalls++
-            retiredLogIdentities += identity.copyOf()
-            return retireLogResult
+        override fun ensureSecurityLog(): Boolean {
+            ensureSecurityLogCalls++
+            return ensureSecurityLogResult
         }
         override fun removeEnrollment(identity: ByteArray): Boolean {
             removeEnrollmentCalls++
@@ -478,6 +477,25 @@ class NativeCredentialOperationTest {
             assertEquals(steps, f.backend.stepCalls)
             owner.close()
         }
+    }
+
+    @Test fun deleteSecurityLogInstallRefusalCancelsBeforeStep() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.start(owner, kind = CredentialKind.DELETE, purpose = CredentialPurpose.DELETE)
+        f.backend.submitBehavior = { ticket, _, _ ->
+            f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        f.effects.ensureSecurityLogResult = false
+        f.submit(owner) {}
+        f.drain()
+        assertEquals(1, f.effects.ensureSecurityLogCalls)
+        assertEquals(0, f.backend.stepCalls)
+        assertEquals(listOf(CredentialReason.USER), f.backend.cancelReasons)
+        assertEquals(listOf(CredentialOutcome.CANCELLED), f.terminals)
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
     }
 
     @Test fun biometricInvalidationRetiresOnlyThroughTheExplicitWorkAction() {
