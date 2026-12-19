@@ -436,7 +436,7 @@ extension IOSVaultCoordinator {
 
   /// Reserves the sole pending native context before the modal accepts input.
   /// The completion is terminal for this id; attempt-level credential failures
-  /// are returned by `submitPassphrase`/`retryPassphraseAuthentication`.
+  /// are returned by `submitPassphrase`.
   func beginPassphrase(
     id: String,
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
@@ -523,22 +523,6 @@ extension IOSVaultCoordinator {
       default: requests.retire(operation, failure: failure)
       }
     }
-  }
-
-  func retryPassphraseAuthentication(
-    id: String, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
-  ) {
-    precondition(Thread.isMainThread)
-    guard let operation = requests.operation, case .read(.passphrase(let owner)) = operation.intent,
-          owner.id == id, owner.canRetryAuthentication,
-          operation.passphraseAttempt == nil else {
-      completion(.failure(.cancelled)); return
-    }
-    guard requests.lifetime.currentFailure(operation.ticket) == nil else {
-      requests.retire(operation, failure: .cancelled); return
-    }
-    let attempt = beginPassphraseAttempt(operation, completion: completion)
-    startPassphraseAuthentication(operation, attempt: attempt)
   }
 
   private func beginPassphraseAttempt(

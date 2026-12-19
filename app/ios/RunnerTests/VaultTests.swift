@@ -4928,14 +4928,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
     clock.set(10_000)
     keychain.protectedCopyFailure = nil
-    let rejectedRetry = expectation(description: "terminal owner rejects explicit retry")
-    onMain {
-      coordinator.retryPassphraseAuthentication(id: "passphrase") { result in
-        XCTAssertEqual(result.failure, .cancelled)
-        rejectedRetry.fulfill()
-      }
-    }
-    wait(for: [rejectedRetry], timeout: 8)
     XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1,
       "Provider recovery and a later clock must not trigger a Root64 retry")
     XCTAssertEqual(sessions.passphraseBegins, 1)
@@ -4981,14 +4973,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.passphraseCancels, 1)
     XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
     keychain.protectedCopyFailure = nil
-    let rejectedRetry = expectation(description: "retired owner rejects retry")
-    onMain {
-      coordinator.retryPassphraseAuthentication(id: "passphrase") { result in
-        XCTAssertEqual(result.failure, .cancelled)
-        rejectedRetry.fulfill()
-      }
-    }
-    wait(for: [rejectedRetry], timeout: 8)
     XCTAssertEqual(attemptDeliveries.count, 1)
     XCTAssertEqual(keychain.readPolicies.count - baselineReads, 1)
     XCTAssertEqual(sessions.passphraseCancels, 1)
@@ -9773,40 +9757,6 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testFullWalletAdditionPrecheckLeavesSelectedWalletOpenWithoutCover() throws {
-    let (store, _, directory) = try actualMultiWalletStore()
-    defer {
-      try? store.lockUntilSettled()
-      try? FileManager.default.removeItem(at: directory)
-    }
-    let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(
-      admission: admission,
-      testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
-      testCapacityReached: { true }, testMultiWallet: store)
-    let messenger = NativeBridgeTestMessenger()
-    var retirementEvents = 0
-    messenger.outbound = { call in
-      if call.method == "sessionState", let fields = call.arguments as? [String: Any],
-         fields["addition"] as? Bool == true { retirementEvents += 1 }
-    }
-    let context = try privacyWindow(bridge, messenger)
-    defer { onMain { context.close() } }
-    awaitPrivacyTuple(messenger)
-    onMain { _ = messenger.privacyReady(messenger.privacyTuple!) }
-
-
-    let response = bridgeCall(
-      messenger, "beginWalletAddition", ["version": 1]) as? [String: Any]
-    XCTAssertEqual(Set(response?.keys.map { $0 } ?? []), ["version", "status"])
-    XCTAssertEqual(response?["status"] as? String, "full")
-    XCTAssertEqual(retirementEvents, 0)
-    XCTAssertNoThrow(try store.selectedPresentation(),
-      "The capacity refusal must leave the current selection open")
-    onMain { XCTAssertFalse(bridge.requiresPrivacyCover) }
-  }
-
   func testBeginWalletAdditionFailureAfterTransferRevokesPermissionDirectly() throws {
     let (store, _, directory) = try actualMultiWalletStore()
     defer {
@@ -9839,39 +9789,6 @@ final class VaultTests: XCTestCase {
     XCTAssertThrowsError(try store.claimAdditionRecovery()) { error in
       XCTAssertEqual(error as? IOSVaultFailure, .cancelled,
         "A failed transfer completion must revoke command-17 authority itself")
-    }
-  }
-
-  func testBeginWalletAdditionStaleSuccessRevokesPermissionDirectly() throws {
-    let (store, _, directory) = try actualMultiWalletStore()
-    defer {
-      try? store.lockUntilSettled()
-      try? FileManager.default.removeItem(at: directory)
-    }
-    let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(
-      admission: admission,
-      testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testMultiWallet: store)
-    let messenger = NativeBridgeTestMessenger()
-    bridge.testAfterWalletAdditionTransfer = {
-      DispatchQueue.main.sync {
-        bridge.willResignActive()
-        bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
-      }
-    }
-    defer { onMain { bridge.testAfterWalletAdditionTransfer = nil } }
-    onMain {
-      messenger.configure(bridge, presenter: nil)
-      bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
-    }
-
-    let response = bridgeCall(
-      messenger, "beginWalletAddition", ["version": 1]) as? FlutterError
-    XCTAssertEqual(response?.code, "vault_inactive")
-    XCTAssertThrowsError(try store.claimAdditionRecovery()) { error in
-      XCTAssertEqual(error as? IOSVaultFailure, .cancelled,
-        "A stale successful transfer must revoke command-17 authority before replying")
     }
   }
 

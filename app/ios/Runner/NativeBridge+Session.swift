@@ -345,6 +345,8 @@ extension NativeBridge {
       unifiedScans.effect(effect)
     case VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED:
       cameraAdapter.sync()
+    case VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED:
+      handleSetupChanged()
     default:
       // Unknown or retired bits never execute an unrelated flow effect.
       break
