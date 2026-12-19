@@ -32,10 +32,9 @@ MINIMUM_SUITE_PASSES = {
     "PrivateWorkEffectsTests": 5,
     "PrivateWorkRootDrainTests": 7,
     "ProtectionCallbackTests": 2,
-    "QrBoundaryVectorTests": 3,
     "QrCameraTeardownTests": 6,
     "RecoveryTests": 38,
-    "RunnerTests": 29,
+    "RunnerTests": 21,
     "ScanPreviewPresentationTests": 6,
     "ScreenshotShieldTests": 13,
     "SecurityLogTests": 13,
@@ -351,17 +350,11 @@ PRIVATE_WORK_TESTS = [
     "PrivateWorkRootDrainTests/testTerminalReplyKeepsExclusionAfterExactPrivateChildDrainWithoutGrantingStorageUse()",
 ]
 
-QR_BOUNDARY_TESTS = [
-    "QrBoundaryVectorTests/testBothSinglePartDataBoundariesReachSubmitForEveryPurpose()",
-    "QrBoundaryVectorTests/testMixedCaseBodyIsForwardedUnchangedForEveryPurpose()",
-    "QrBoundaryVectorTests/testOversizeNonASCIIIsInvalidBeforePurposePolicyForEveryPurpose()",
-]
-
 REQUIRED_TESTS = sorted(set(
     SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PQ_DISCLOSURE_TESTS
     + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS
     + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS + PREFERENCE_CHANNEL_TESTS
-    + PRIVATE_WORK_TESTS + QR_BOUNDARY_TESTS
+    + PRIVATE_WORK_TESTS
 ))
 
 

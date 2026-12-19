@@ -199,7 +199,8 @@ final class UnifiedScanTests: XCTestCase {
     var response: [String: Any] = [:]
     let replied = expectation(description: "unified address frame")
     onMain {
-      bridge.submitScanFrame(cameraId: camera.cameraId, handle: sourceHandle, fragment: frame) { data in
+      bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: sourceHandle, fragment: frame) { data, claim in
+        bridge.finishScanFrame(cameraId: camera.cameraId, claim: claim, delivered: true)
         response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         replied.fulfill()
       }
@@ -353,8 +354,9 @@ final class UnifiedScanTests: XCTestCase {
     var response: [String: Any] = [:]
     let replied = expectation(description: "malformed request classified as candidate")
     onMain {
-      fixture.bridge.submitScanFrame(cameraId: started.lease.cameraId, handle: started.handle,
-        fragment: malformedSinglePartRequest) { data in
+      fixture.bridge.submitScanFrame(cameraId: started.lease.cameraId, consumerEpoch: started.lease.consumerEpoch, handle: started.handle,
+        fragment: malformedSinglePartRequest) { data, claim in
+        fixture.bridge.finishScanFrame(cameraId: started.lease.cameraId, claim: claim, delivered: true)
         response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         replied.fulfill()
       }
@@ -638,7 +640,8 @@ final class UnifiedScanTests: XCTestCase {
     var firstResponse: [String: Any] = [:]
     let firstReplied = expectation(description: "first unified frame")
     onMain {
-      bridge.submitScanFrame(cameraId: camera.cameraId, handle: sourceHandle, fragment: frames[0]) { data in
+      bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: sourceHandle, fragment: frames[0]) { data, claim in
+        bridge.finishScanFrame(cameraId: camera.cameraId, claim: claim, delivered: true)
         firstResponse = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         firstReplied.fulfill()
       }
@@ -676,8 +679,9 @@ final class UnifiedScanTests: XCTestCase {
         var response: [String: Any] = [:]
         let replied = expectation(description: "request frame \(index)")
         onMain {
-          bridge.submitScanFrame(cameraId: camera.cameraId, handle: selectedHandle,
-            fragment: frames[index]) { data in
+          bridge.submitScanFrame(cameraId: camera.cameraId, consumerEpoch: camera.consumerEpoch, handle: selectedHandle,
+            fragment: frames[index]) { data, claim in
+            bridge.finishScanFrame(cameraId: camera.cameraId, claim: claim, delivered: true)
             response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             replied.fulfill()
           }
@@ -835,8 +839,9 @@ final class UnifiedScanTests: XCTestCase {
     var response: [String: Any] = [:]
     let replied = expectation(description: "unified partial request candidate")
     onMain {
-      bridge.submitScanFrame(cameraId: opened.lease.cameraId, handle: opened.handle,
-        fragment: frames[0]) { data in
+      bridge.submitScanFrame(cameraId: opened.lease.cameraId, consumerEpoch: opened.lease.consumerEpoch, handle: opened.handle,
+        fragment: frames[0]) { data, claim in
+        bridge.finishScanFrame(cameraId: opened.lease.cameraId, claim: claim, delivered: true)
         response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         replied.fulfill()
       }

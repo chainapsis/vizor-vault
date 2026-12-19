@@ -26,6 +26,13 @@ enum IOSAppE2ECameraPurpose: CustomStringConvertible {
   }
 }
 
+extension IOSQrFrameValidator {
+  /// Test-fixture precondition only; production validation lives in Rust S8d.
+  static func isValidFragment(_ fragment: String) -> Bool {
+    !fragment.isEmpty && fragment.utf8.count <= 4096 && fragment.utf8.allSatisfy { $0 < 128 }
+  }
+}
+
 struct IOSAppE2ECameraAdmission {
   var handle: String
   let purpose: IOSAppE2ECameraPurpose
@@ -6227,17 +6234,21 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
 
   private func makeCoordinator() -> IOSQrFrameCoordinator {
     IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
-      guard let self else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
+      guard let self else { completion(IOSQrCameraResponse.error("camera_inactive"), 0); return }
       let capture = self.capture
       let neutralSourcePart = IOSAppE2E.isSourcePartBoundaryEnabled && self.admission.purpose == .unified
-      self.bridge.submitScanFrame(cameraId: self.cameraId, handle: self.handle, fragment: frame) { response in
+      let epoch = self.bridge.cameraAdapter.lease?.consumerEpoch ?? self.admission.generation
+      self.bridge.submitScanFrame(cameraId: self.cameraId, consumerEpoch: epoch, handle: self.handle, fragment: frame) { response, claim in
         if neutralSourcePart {
           IOSAppE2E.recordSourcePartNeutralCompletion(response)
         } else if IOSAppE2E.recordsIntakeFrameCompletions {
           IOSAppE2E.record(response, index: capture)
         }
-        completion(response)
+        completion(response, claim)
       }
+    }, deliver: { [weak self] claim, delivered in
+      guard let self else { return }
+      self.bridge.finishScanFrame(cameraId: self.cameraId, claim: claim, delivered: delivered)
     }, emit: { [weak self] response, delivered in
       guard let self else { delivered(); return }
       if self.unifiedCaptureOrigin,
@@ -6256,9 +6267,6 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           "result", arguments: FlutterStandardTypedData(bytes: response),
           result: { _ in delivered() })
       }
-    }, onResourceLimit: { [weak self] in
-      guard let self else { return }
-      _ = self.bridge.rejectSharedSpendCameraResource(cameraId: self.cameraId, handle: self.handle)
     }, stop: { [weak self] in
       guard let self else { return }
       self.bridge.cameraAdapter.failCamera(cameraId: self.cameraId)
@@ -6286,13 +6294,6 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       self.bridge.unifiedScans.awaitCameraStop(ownerTicket: self.ownerTicket) { ok in
         if ok { stopped() } else { self.coordinator.invalidate() }
       }
-    }, nonASCIIFrame: { [weak self] in
-      guard let self else { return .fail }
-      switch self.admission.purpose {
-      case .unified: return .submit
-      case .receiveAddress: return .ignore
-      default: return .fail
-      }
     })
   }
 
@@ -6318,8 +6319,11 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       }
     } else if let retiredAdmission = self.retiredAdmission, let retiredFrame = self.retiredFrame {
       self.bridge.submitScanFrame(cameraId: retiredAdmission.cameraId,
-        handle: retiredAdmission.handle, fragment: retiredFrame) { [weak self] response in
-        guard let self, !self.closed else { return }
+        consumerEpoch: retiredAdmission.generation,
+        handle: retiredAdmission.handle, fragment: retiredFrame) { [weak self] response, claim in
+        guard let self else { return }
+        self.bridge.finishScanFrame(cameraId: retiredAdmission.cameraId, claim: claim, delivered: true)
+        guard !self.closed else { return }
         IOSAppE2E.recordIntakeFaultStale(
           response, retired: retiredAdmission, replacement: self.admission)
         self.submit(0)
