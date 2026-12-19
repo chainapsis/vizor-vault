@@ -543,6 +543,13 @@ fn words_borrow_is_consumed_once_and_blocks_the_next_borrow_until_erasure() {
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_WORDS_READY);
     let _ = release_words(ticket, NOW);
     assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_QUIZ_READY);
+    // The quiz packet moved to native in work(); Rust keeps no copy.
+    assert_eq!(
+        crate::viewing_api::setup_flow::retained_secret_lengths_for_test(ticket)
+            .unwrap()
+            .0,
+        0
+    );
 }
 
 #[test]
@@ -775,7 +782,8 @@ fn restore_input_capability_is_one_use_and_checksum_failure_spends_it() {
         crate::vault_setup_submit(ticket, wrong.as_ptr(), 32, out_of_range.as_ptr(), 48, NOW)
     };
     assert_eq!(stale.reply, VAULT_SETUP_OUTCOME_STALE);
-    // Checksum failure spends the token and leaves no draft behind.
+    // Checksum failure spends the token and wipes any previous draft.
+    crate::vault_api::setup_draft_create().unwrap();
     let bad_words = [0u8; 48];
     let invalid = unsafe {
         crate::vault_setup_submit(ticket, token.as_ptr(), 32, bad_words.as_ptr(), 48, NOW)
@@ -1277,8 +1285,14 @@ fn lock_during_ack_lets_a_late_durable_commit_answer() {
 fn work_done_with_a_stale_revision_or_wrong_kind_changes_nothing() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
-    let (_, _) = drive_to_words(ticket, NOW);
+    let child = credential_ticket();
+    choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    child_done(ticket, child, 1, Some(AUTH), NOW);
+    let _ = crate::vault_work_end(child);
+    let revealed = action(ticket, VAULT_SETUP_COMMAND_REVEAL_WORDS, 0, NOW);
+    assert_eq!(revealed.reply, VAULT_SETUP_OUTCOME_NONE);
     let before = snapshot(ticket);
+    assert_eq!(before.action, VAULT_SETUP_ACTION_WORK);
     let wrong_kind = work_done(
         ticket,
         VAULT_SETUP_WORK_QUIZ_CHOICES,
@@ -1296,8 +1310,20 @@ fn work_done_with_a_stale_revision_or_wrong_kind_changes_nothing() {
         NOW + 1,
     );
     assert_eq!(stale.reply, VAULT_SETUP_OUTCOME_STALE);
-    assert_eq!(snapshot(ticket).revision, before.revision);
-    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_WORDS_READY);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.revision, before.revision);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_WORDS_READY);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+    // The exact revision still completes the step.
+    let done = work_done(
+        ticket,
+        VAULT_SETUP_WORK_DRAFT_WORDS,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        NOW + 1,
+    );
+    assert_eq!(done.reply, VAULT_SETUP_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, 0);
 }
 
 #[test]

@@ -90,10 +90,7 @@ impl RecoveryInput {
         self.token = None;
         match setup_draft_restore(words.as_slice()) {
             Ok(()) => RecoverySubmit::Accepted,
-            Err(VaultNativeStatus::InvalidInput) => {
-                setup_draft_reset();
-                RecoverySubmit::InvalidWords
-            }
+            Err(VaultNativeStatus::InvalidInput) => RecoverySubmit::InvalidWords,
             Err(_) => {
                 setup_draft_reset();
                 RecoverySubmit::Failed

@@ -88,6 +88,8 @@ struct Borrow {
     round: u32,
     generation: u64,
     phase: Phase,
+    /// Strongest reason reported while this borrow was closing.
+    cause: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -111,7 +113,6 @@ pub(super) struct WordBorrows {
     generation: u64,
     /// Sticky after an uncertain erasure report: no later borrow may open.
     fenced: bool,
-    last_cause: u32,
 }
 
 impl Default for WordBorrows {
@@ -120,7 +121,6 @@ impl Default for WordBorrows {
             current: None,
             generation: 0,
             fenced: false,
-            last_cause: SETUP_CAUSE_NONE,
         }
     }
 }
@@ -162,6 +162,7 @@ impl WordBorrows {
             round,
             generation,
             phase: Phase::Reading,
+            cause: SETUP_CAUSE_NONE,
         });
         Ok(generation)
     }
@@ -210,7 +211,7 @@ impl WordBorrows {
             return false;
         }
         borrow.phase = Phase::Erasing;
-        self.last_cause = stronger_cause(self.last_cause, cause);
+        borrow.cause = stronger_cause(borrow.cause, cause);
         true
     }
 
@@ -230,8 +231,7 @@ impl WordBorrows {
         if borrow.ticket != ticket || borrow.revision != revision {
             return Err(BorrowRefusal::Stale);
         }
-        let cause = stronger_cause(self.last_cause, cause);
-        self.last_cause = cause;
+        let cause = stronger_cause(borrow.cause, cause);
         if !clean {
             self.fenced = true;
         }
@@ -356,7 +356,7 @@ mod tests {
         assert_eq!(report.cause, SETUP_CAUSE_EXPOSURE);
         assert!(!report.clean);
         assert!(borrows.is_fenced());
-        assert_eq!(borrows.last_cause, SETUP_CAUSE_EXPOSURE);
+        assert!(borrows.is_fenced());
         assert_eq!(
             borrows.open(4, 3, SETUP_BORROW_KIND_WORDS, 0),
             Err(BorrowRefusal::Fenced)
