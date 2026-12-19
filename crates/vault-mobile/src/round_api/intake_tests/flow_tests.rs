@@ -93,7 +93,8 @@ fn camera_stopped_locked_runs_under_the_held_viewing_owner() {
     let (sender, receiver) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         let mut viewing = crate::viewing_api::owner().lock().unwrap();
-        let (result, deferred) = crate::round_api::camera_stopped_locked(&mut viewing, &scan);
+        let (result, deferred) =
+            crate::round_api::intake::camera_stopped_locked(&mut viewing, &scan);
         let status = result.map(|hidden| hidden.hidden.0);
         drop(viewing);
         drop(deferred);

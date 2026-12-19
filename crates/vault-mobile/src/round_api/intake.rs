@@ -809,13 +809,6 @@ pub fn camera_stopped(scan: &RoundScanHandle) -> Result<RoundHiddenResult, Vault
 /// Stops the round's camera while the caller already holds the viewing owner,
 /// in Viewing-then-Session lock order. The returned retirement, if any, owns
 /// payloads and must be dropped after releasing the viewing owner.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "first camera event 64 caller in the native switch"
-    )
-)]
 pub(crate) fn camera_stopped_locked(
     viewing: &mut viewing_api::ViewingOwner,
     scan: &RoundScanHandle,
