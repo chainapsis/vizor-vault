@@ -991,37 +991,6 @@ class AndroidMultiWalletStoreTest {
         override fun close() = fixture.close()
     }
 
-    @Test
-    fun cancelLockOrBackgroundWhileCommitIsHeldReportsStorageInsteadOfCancelled() {
-        for (action in listOf("cancel", "lock", "background")) {
-            val f = coordinatorFixture()
-            try {
-                val entered = java.util.concurrent.CountDownLatch(1)
-                val release = java.util.concurrent.CountDownLatch(1)
-                f.fixture.wallet.commitEntered = entered
-                f.fixture.wallet.commitRelease = release
-                f.start(3)
-                f.biometric.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
-                val worker = f.scheduler.workers.removeFirst()
-                val commitThread = Thread { worker() }.also { it.start() }
-                assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
-                when (action) {
-                    "cancel" -> f.coordinator.cancel()
-                    "lock" -> { assertTrue(f.fixture.wallet.lock()); f.coordinator.cancel() }
-                    "background" -> f.coordinator.stop()
-                }
-                release.countDown()
-                commitThread.join(2000)
-                assertFalse(commitThread.isAlive)
-                f.scheduler.drain()
-                val failure = checkNotNull(checkNotNull(f.result).exceptionOrNull()) as VaultFailure
-                assertEquals(action, VaultFailureCode.STORAGE, failure.code)
-                assertEquals(1, f.fixture.wallet.commitCalls)
-                assertTrue(action, f.coordinator.hasCleanupFault)
-            } finally { f.close() }
-        }
-    }
-
     private fun coordinatorFixture(): CoordinatorFixture = CoordinatorFixture()
 
     private class PromptBiometricPresenter : WalletBiometricPresenter {

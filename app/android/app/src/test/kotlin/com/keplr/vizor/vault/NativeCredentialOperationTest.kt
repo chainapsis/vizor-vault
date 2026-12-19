@@ -511,7 +511,7 @@ class NativeCredentialOperationTest {
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.BIOMETRIC, 2, CredentialOutcome.NONE)
             LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
         }
-        f.backend.biometricDoneBehavior = { ticket, revision, outcome ->
+        f.backend.biometricDoneBehavior = { ticket, revision, outcome, _ ->
             assertEquals(CredentialBiometric.INVALIDATED, outcome)
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.RETIRE_BIOMETRIC, 3, CredentialOutcome.NONE)
             LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
@@ -1126,7 +1126,7 @@ class NativeCredentialOperationTest {
             val retries = mutableListOf<CredentialOperationStep>()
             assertNull(f.submit(owner) { retries += it })
             assertEquals(1, f.effects.biometricPrompts)
-            f.backend.biometricDoneBehavior = { ticket, _, done ->
+            f.backend.biometricDoneBehavior = { ticket, _, done, _ ->
                 assertEquals(outcome, done)
                 f.backend.prompt = NativeCredentialPrompt(
                     CredentialPurpose.UNLOCK, CredentialMethod.PIN, expected.first, 0,

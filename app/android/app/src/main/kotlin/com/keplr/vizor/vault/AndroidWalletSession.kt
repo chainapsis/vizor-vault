@@ -109,7 +109,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                         } else if (scope.kind == ScopeKind.PASSPHRASE) extraWordInput?.close()
                     }
                     else -> activity.scanSession.interruptScanOwners()
-                } } } })
+                } } })
 
     fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) {
         if (nativeScope !== scope) { runCatching(delivery); return }
