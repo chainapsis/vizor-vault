@@ -523,6 +523,8 @@ class MainActivityRecoveryEntryTest {
     @Test fun destroyingActivityDuringSetupBeginRechecksAdmissionAndReleasesStorage() {
         val controller = testMainActivityController(HeldSetupBeginActivity::class.java)
         val activity = controller.get()
+        (activity.lifecycle as androidx.lifecycle.LifecycleRegistry)
+            .handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_CREATE)
         setField(activity, "credentialFlutterEngine", engineIdentity())
         setField(activity, "isForeground", true)
         val reply = Reply()
