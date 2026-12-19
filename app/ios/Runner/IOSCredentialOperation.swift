@@ -39,6 +39,7 @@ final class IOSCredentialOperationOwner {
   // Only settled public receipts survive replacement; no input or capability does.
   private var terminals: [(String, [String: Any])] = []
 
+  var activeWorkTicket: UInt64 { active?.work?.ticket ?? 0 }
   init(workEffects: IOSPrivateWorkEffects, safe: @escaping () -> Bool, selectedSession: @escaping () -> String?,
        now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        sendRevoked: @escaping (String, String) -> Void) {

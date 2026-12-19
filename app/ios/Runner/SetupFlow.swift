@@ -103,6 +103,7 @@ final class IOSSetupFlowOwner {
   private let start: Start
   private let resumeCredential: Start
   private let continueBackup: (IOSSetupBackupAction) throws -> Void
+  private let credentialChildTicket: () -> UInt64
   private let cancelPresentation: () -> Void
   private var pendingContinue: Reply?
   private var completionWaiter: Reply?
@@ -154,6 +155,7 @@ final class IOSSetupFlowOwner {
 
   init(work: IOSPrivateWorkRegistration, id: String, generation: Int64, mode: IOSRecoverySession.Mode,
        lifecycle: IOSLifecycleDriver? = nil,
+       credentialChildTicket: @escaping () -> UInt64 = { 0 },
        capability: IOSVaultBiometrics.SetupCapability,
        idle: IOSIdlePreferenceController = .shared,
        start: @escaping Start, resumeCredential: @escaping Start = { _, _, _ in throw IOSVaultFailure.invalidInput },
@@ -161,7 +163,8 @@ final class IOSSetupFlowOwner {
        cancel: @escaping () -> Void) {
     precondition(generation > 0)
     self.work = work; self.id = id; self.generation = generation; self.mode = mode
-    self.lifecycle = lifecycle; self.capability = capability; self.idle = idle
+    self.lifecycle = lifecycle; self.credentialChildTicket = credentialChildTicket
+    self.capability = capability; self.idle = idle
     self.start = start; self.resumeCredential = resumeCredential
     self.continueBackup = continueBackup; self.cancelPresentation = cancel
   }
@@ -329,8 +332,6 @@ final class IOSSetupFlowOwner {
     pendingContinue = reply
     let methodBits: UInt32 = (method == .pin ? 0 : 1) << 17
     let bioBit: UInt32 = useBiometrics ? (1 << 19) : 0
-    lifecycle?.apply(vault_setup_action(ticket, VAULT_SETUP_COMMAND_CHOOSE_METHOD,
-      UInt32(rev), 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND | methodBits | bioBit))
     do {
       try start(method, useBiometrics) { [weak self] in
         guard let self else { return }
@@ -338,6 +339,11 @@ final class IOSSetupFlowOwner {
           self.rawSnapshot.revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
         let cb = self.pendingContinue; self.pendingContinue = nil
         cb?(self.snapshot)
+      }
+      let childTicket = credentialChildTicket()
+      if childTicket != 0 {
+        lifecycle?.apply(vault_setup_action(ticket, VAULT_SETUP_COMMAND_CHOOSE_METHOD,
+          UInt32(rev), childTicket, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND | methodBits | bioBit))
       }
     } catch { interrupt((error as? IOSVaultFailure) ?? .native) }
   }

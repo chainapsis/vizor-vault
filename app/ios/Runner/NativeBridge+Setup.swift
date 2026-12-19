@@ -346,6 +346,7 @@ extension NativeBridge {
         }
         let owner = IOSSetupFlowOwner(work: setupWork, id: request.id, generation: generation, mode: mode,
           lifecycle: self.vault.lifecycleDriver,
+          credentialChildTicket: { [weak self] in self?.flowContext.credentialOperations.activeWorkTicket ?? 0 },
           capability: self.setupCapability(),
           start: { [weak self, weak presenter, weak window, weak scene] method, useBiometrics, returned in
             guard let self, let presenter, let window, let scene, self.flowContext.setupFlow?.generation == generation,
