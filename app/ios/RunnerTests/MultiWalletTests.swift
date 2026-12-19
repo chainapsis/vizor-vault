@@ -4789,12 +4789,15 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertThrowsError(try store.prepareEmptyStore()) {
       XCTAssertEqual($0 as? IOSVaultFailure, .storage)
     }
-    // The Keychain root was already added before the document write failed;
-    // no document or counter may be published and the retry finishes setup.
-    XCTAssertNotNil(keychain.root)
+    // The first synced write is command 0's root journal, so the failed sync
+    // leaves no Keychain root, journal, document or counter, and a retry starts
+    // setup from absent without falling back to fsync.
+    XCTAssertNil(keychain.root)
+    XCTAssertFalse(FileManager.default.fileExists(
+      atPath: directory.appendingPathComponent("root.prepare").path))
     XCTAssertNil(try TestWalletFiles.snapshot(in: directory).document)
     XCTAssertNil(try TestWalletFiles.snapshot(in: directory).counter)
-    XCTAssertEqual(try store.state(), .rootOnly)
+    XCTAssertEqual(try store.state(), .absent)
     XCTAssertNoThrow(try store.prepareEmptyStore())
     XCTAssertEqual(try store.state(), .both)
   }
