@@ -4,9 +4,12 @@ mod account_name;
 mod account_network;
 mod addition;
 mod authorization;
+mod credential;
+mod extra_word;
 mod identity_activity;
 mod mutation;
 mod retirement;
+mod setup;
 
 #[derive(Default)]
 struct RetirementPause {

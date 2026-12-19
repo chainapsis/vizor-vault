@@ -18,6 +18,13 @@ pub(super) fn begin_invalidation(
     if !wallet_lock {
         owner.locked_hidden_close = None;
     }
+    if switch_epoch.is_none() || wallet_lock {
+        owner.operation.revoke(if wallet_lock {
+            operation::VAULT_CREDENTIAL_REASON_LOCK
+        } else {
+            operation::VAULT_CREDENTIAL_REASON_SELECTION_REPLACED
+        });
+    }
     if let Some(epoch) = switch_epoch {
         if owner.session_control.lock_pending()
             || !owner.wallet_transition
@@ -181,7 +188,7 @@ pub(super) fn invalidate_viewing(
     if cleanup_if_poisoned() {
         return VaultNativeStatus::Internal;
     }
-    catch_unwind(|| {
+    let status = catch_unwind(|| {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let retirement = {
             let mut owner = healthy_lock()?;
@@ -197,5 +204,7 @@ pub(super) fn invalidate_viewing(
         finish_invalidation(&mut owner, retirement, switch_epoch)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal))
-    .unwrap_or_else(|status| status)
+    .unwrap_or_else(|status| status);
+    super::operation::release_pending_grants();
+    status
 }

@@ -58,6 +58,12 @@ pub(super) fn decide_start(owner: &ViewingOwner, facts: u32) -> u32 {
     decide(owner, VAULT_ADMIT_START, facts)
 }
 
+/// A credential child borrows its live setup or signing-round parent's
+/// admission instead of asking for a second exclusive start.
+pub(super) fn decide_child(owner: &ViewingOwner, facts: u32) -> u32 {
+    decide(owner, VAULT_ADMIT_OWNED, facts)
+}
+
 pub const VAULT_ADMISSION_OK: u32 = 0;
 pub const VAULT_ADMISSION_STORAGE: u32 = 1;
 pub const VAULT_ADMISSION_INACTIVE: u32 = 2;

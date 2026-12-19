@@ -1506,3 +1506,45 @@ fn background_retirement_closes_an_open_scan_and_drops_the_neutral_owner() {
     drop(session);
     assert_eq!(end_work(ticket), VaultNativeStatus::Ok);
 }
+
+#[test]
+fn credential_result_carries_pending_unified_and_camera_effects() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let (ticket, started) = start(false);
+    assert_eq!(started.status, VaultNativeStatus::Ok);
+    {
+        let mut owner = crate::viewing_api::healthy_lock().unwrap();
+        super::super::camera::register(
+            &mut owner,
+            ticket,
+            crate::viewing_api::camera::VAULT_CAMERA_PURPOSE_UNIFIED,
+        )
+        .unwrap();
+    }
+    let reserved = crate::vault_camera_reserve(ticket, 7, 0, FRONT);
+    assert_eq!(reserved.status, VaultNativeStatus::Ok);
+    assert_ne!(reserved.ticket, 0);
+    {
+        let mut owner = crate::viewing_api::healthy_lock().unwrap();
+        super::undelivered(&mut owner);
+    }
+    super::close_camera_after_follow_for_test();
+    let credential = crate::vault_credential_cancel(
+        0xdead,
+        crate::viewing_api::VAULT_CREDENTIAL_REASON_USER,
+        10,
+    );
+    assert_eq!(credential.status, VaultNativeStatus::Ok);
+    assert_ne!(
+        credential.effects & LIFECYCLE_EFFECT_UNIFIED_CHANGED,
+        0,
+        "camera and credential entries must publish a pending unified change"
+    );
+    assert_ne!(credential.effects & LIFECYCLE_EFFECT_UNIFIED_RETIRE, 0);
+    assert_ne!(
+        credential.effects & crate::viewing_api::address_flow::LIFECYCLE_EFFECT_CAMERA_CLOSE,
+        0,
+        "camera follow runs last and adds its pending close effect"
+    );
+}

@@ -1,0 +1,1092 @@
+{
+  "actions": [
+    {
+      "bit": 0,
+      "name": "PROMPT",
+      "value": 1
+    },
+    {
+      "bit": 1,
+      "name": "WORK",
+      "value": 2
+    },
+    {
+      "bit": 2,
+      "name": "SECRET_ERASE",
+      "value": 4
+    },
+    {
+      "bit": 5,
+      "name": "RETIRE",
+      "value": 32
+    }
+  ],
+  "effectBits": [
+    {
+      "bit": 31,
+      "name": "SETUP_CHANGED",
+      "value": 2147483648
+    }
+  ],
+  "events": [
+    {
+      "handler": "setup",
+      "name": "SETUP_FLOW_END",
+      "number": 81
+    },
+    {
+      "handler": "setup",
+      "name": "SETUP_SUSPEND",
+      "number": 82
+    },
+    {
+      "handler": "setup",
+      "name": "SETUP_RESUME",
+      "number": 83
+    }
+  ],
+  "flows": [
+    {
+      "name": "setup.create",
+      "steps": [
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "vault_setup_begin",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [],
+            "outcome": "NONE",
+            "phase": "CHOICE",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 1,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "command.CHOOSE_METHOD",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [],
+            "outcome": "NONE",
+            "phase": "CREDENTIAL",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 2,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "child_finished.COMPLETED",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "INTRODUCTION",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 3,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "command.REVEAL_WORDS",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "WORDS_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 4,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
+          "op": "work.DRAFT_WORDS",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "WORDS_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 4,
+            "round": 0,
+            "tries_left": 0
+          },
+          "work": {
+            "bytes": 48,
+            "kind": "DRAFT_WORDS"
+          }
+        },
+        {
+          "effects": [],
+          "op": "work_done.DRAFT_WORDS",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "NONE",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "WORDS_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 4,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "command.ADVANCE_WORDS",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "SECRET_ERASE",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "WORDS_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 5,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "vault_setup_erased.clean",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "WORDS_RELEASED",
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "WORDS_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 6,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "command.BEGIN_QUIZ",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 7,
+            "round": 1,
+            "tries_left": 3
+          }
+        },
+        {
+          "effects": [],
+          "op": "work.QUIZ_CHOICES",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 7,
+            "round": 1,
+            "tries_left": 3
+          },
+          "work": {
+            "bytes": 22,
+            "kind": "QUIZ_CHOICES"
+          }
+        },
+        {
+          "effects": [],
+          "op": "work_done.QUIZ_CHOICES",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "NONE",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 7,
+            "round": 1,
+            "tries_left": 3
+          }
+        },
+        {
+          "effects": [],
+          "op": "command.CHOOSE_QUIZ.wrong",
+          "reply": "CHOICE_WRONG",
+          "snapshot": {
+            "action": "NONE",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 7,
+            "round": 1,
+            "tries_left": 2
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "command.ADVANCE_QUIZ",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "SECRET_ERASE",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 8,
+            "round": 1,
+            "tries_left": 2
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "vault_setup_erased.clean",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 9,
+            "round": 1,
+            "tries_left": 2
+          }
+        },
+        {
+          "effects": [],
+          "op": "work.QUIZ_CHOICES",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 9,
+            "round": 1,
+            "tries_left": 2
+          },
+          "work": {
+            "bytes": 22,
+            "kind": "QUIZ_CHOICES"
+          }
+        },
+        {
+          "effects": [],
+          "op": "work_done.QUIZ_CHOICES",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "NONE",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 9,
+            "round": 1,
+            "tries_left": 2
+          }
+        },
+        {
+          "effects": [],
+          "op": "command.CHOOSE_QUIZ.correct",
+          "reply": "CHOICE_CORRECT",
+          "snapshot": {
+            "action": "NONE",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 9,
+            "round": 1,
+            "tries_left": 2
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "command.ADVANCE_QUIZ",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "SECRET_ERASE",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 10,
+            "round": 1,
+            "tries_left": 2
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "vault_setup_erased.clean",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 11,
+            "round": 2,
+            "tries_left": 2
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "command.CANCEL",
+          "reply": "CANCELLED",
+          "snapshot": {
+            "action": "SECRET_ERASE",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "CANCELLED",
+            "phase": "CANCELLED",
+            "quiz_end": "CANCELLED",
+            "refusal": "NONE",
+            "revision": 12,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "vault_setup_erased.clean",
+          "reply": "CANCELLED",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "CANCELLED",
+            "phase": "CANCELLED",
+            "quiz_end": "CANCELLED",
+            "refusal": "NONE",
+            "revision": 13,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
+          "op": "work.RELEASE_GRANT",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "CANCELLED",
+            "phase": "CANCELLED",
+            "quiz_end": "CANCELLED",
+            "refusal": "NONE",
+            "revision": 13,
+            "round": 0,
+            "tries_left": 0
+          },
+          "work": {
+            "bytes": 32,
+            "kind": "RELEASE_GRANT"
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "work_done.RELEASE_GRANT",
+          "reply": "CANCELLED",
+          "snapshot": {
+            "action": "RETIRE",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "CANCELLED",
+            "phase": "CANCELLED",
+            "quiz_end": "CANCELLED",
+            "refusal": "NONE",
+            "revision": 14,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
+          "op": "vault_setup_effects_done.clean",
+          "reply": "CANCELLED",
+          "snapshot": {
+            "action": "NONE",
+            "cleanup": "SETTLED",
+            "flags": [
+              "CREDENTIAL_ACCEPTED",
+              "RETIRED"
+            ],
+            "outcome": "CANCELLED",
+            "phase": "CANCELLED",
+            "quiz_end": "CANCELLED",
+            "refusal": "NONE",
+            "revision": 14,
+            "round": 0,
+            "tries_left": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "setup.restore",
+      "steps": [
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "vault_setup_begin",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [],
+            "outcome": "NONE",
+            "phase": "CHOICE",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 1,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "command.CHOOSE_METHOD",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [],
+            "outcome": "NONE",
+            "phase": "CREDENTIAL",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 2,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "child_finished.COMPLETED",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "RESTORE_INPUT",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 3,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
+          "op": "vault_setup_token",
+          "reply": "OK",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [
+              "INPUT_ACTIVE",
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "RESTORE_INPUT",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 3,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "event.SETUP_SUSPEND",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [
+              "SUSPENDED",
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "RESTORE_INPUT",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 4,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "event.SETUP_RESUME",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "RESTORE_INPUT",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 5,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
+          "op": "vault_setup_token",
+          "reply": "OK",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [
+              "INPUT_ACTIVE",
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "RESTORE_INPUT",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 5,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "vault_setup_submit.invalid_checksum",
+          "reply": "INVALID_WORDS",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "RESTORE_INPUT",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 6,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "vault_setup_submit.accepted",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "SAVING",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 7,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
+          "op": "work.SAVE_PREPARE",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "SAVING",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 7,
+            "round": 0,
+            "tries_left": 0
+          },
+          "work": {
+            "bytes": 0,
+            "kind": "SAVE_PREPARE"
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "work_done.SAVE_PREPARE",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "SAVING",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 8,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
+          "op": "work.SAVE_STAGE",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "SAVING",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 8,
+            "round": 0,
+            "tries_left": 0
+          },
+          "work": {
+            "bytes": 64,
+            "kind": "SAVE_STAGE"
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "work_done.SAVE_STAGE",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "SAVING",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 9,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
+          "op": "work.SAVE_COMMIT",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "NONE",
+            "phase": "SAVING",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 9,
+            "round": 0,
+            "tries_left": 0
+          },
+          "work": {
+            "bytes": 32,
+            "kind": "SAVE_COMMIT"
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "work_done.SAVE_COMMIT.settlement1",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED",
+              "SAVE_COMMITTED"
+            ],
+            "outcome": "NONE",
+            "phase": "SAVING",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 10,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
+          "op": "work.SAVE_ACK",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED",
+              "SAVE_COMMITTED"
+            ],
+            "outcome": "NONE",
+            "phase": "SAVING",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 10,
+            "round": 0,
+            "tries_left": 0
+          },
+          "work": {
+            "bytes": 32,
+            "kind": "SAVE_ACK"
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "work_done.SAVE_ACK.settlement1",
+          "reply": "COMPLETED",
+          "snapshot": {
+            "action": "RETIRE",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED",
+              "SAVE_COMMITTED"
+            ],
+            "outcome": "COMPLETED",
+            "phase": "COMPLETED",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 11,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
+          "op": "vault_setup_effects_done.clean",
+          "reply": "COMPLETED",
+          "snapshot": {
+            "action": "NONE",
+            "cleanup": "SETTLED",
+            "flags": [
+              "CREDENTIAL_ACCEPTED",
+              "SAVE_COMMITTED",
+              "RETIRED"
+            ],
+            "outcome": "COMPLETED",
+            "phase": "COMPLETED",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 11,
+            "round": 0,
+            "tries_left": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "setup.teardown",
+      "steps": [
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "vault_setup_begin",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "PROMPT",
+            "cleanup": "NONE",
+            "flags": [],
+            "outcome": "NONE",
+            "phase": "CHOICE",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 1,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [
+            "SETUP_CHANGED"
+          ],
+          "op": "event.SETUP_FLOW_END",
+          "reply": "INTERRUPTED",
+          "snapshot": {
+            "action": "RETIRE",
+            "cleanup": "NONE",
+            "flags": [],
+            "outcome": "INTERRUPTED",
+            "phase": "FAILED",
+            "quiz_end": "CANCELLED",
+            "refusal": "INACTIVE",
+            "revision": 2,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
+          "op": "vault_setup_effects_done.fault",
+          "reply": "STORAGE",
+          "snapshot": {
+            "action": "NONE",
+            "cleanup": "UNCERTAIN",
+            "flags": [
+              "RETIRED"
+            ],
+            "outcome": "STORAGE",
+            "phase": "FAILED",
+            "quiz_end": "CANCELLED",
+            "refusal": "STORAGE",
+            "revision": 2,
+            "round": 0,
+            "tries_left": 0
+          }
+        }
+      ]
+    }
+  ],
+  "schema": "vault.setup-steps.v1",
+  "syntheticOnly": true,
+  "work": [
+    {
+      "bytes": 0,
+      "name": "NONE",
+      "value": 0
+    },
+    {
+      "bytes": 48,
+      "name": "DRAFT_WORDS",
+      "value": 1
+    },
+    {
+      "bytes": 22,
+      "name": "QUIZ_CHOICES",
+      "value": 2
+    },
+    {
+      "bytes": 0,
+      "name": "SAVE_PREPARE",
+      "value": 3
+    },
+    {
+      "bytes": 64,
+      "name": "SAVE_STAGE",
+      "value": 4
+    },
+    {
+      "bytes": 17,
+      "name": "BIOMETRIC_BIND",
+      "value": 5
+    },
+    {
+      "bytes": 32,
+      "name": "SAVE_COMMIT",
+      "value": 6
+    },
+    {
+      "bytes": 32,
+      "name": "SAVE_ACK",
+      "value": 7
+    },
+    {
+      "bytes": 17,
+      "name": "BIOMETRIC_RETIRE",
+      "value": 8
+    },
+    {
+      "bytes": 32,
+      "name": "SAVE_RELEASE",
+      "value": 9
+    },
+    {
+      "bytes": 32,
+      "name": "RELEASE_GRANT",
+      "value": 10
+    }
+  ]
+}
