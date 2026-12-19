@@ -582,18 +582,87 @@ class SigningUiGateTest(unittest.TestCase):
                          "syntheticOsAuthenticationPromptDelta": 0}
         signing = {"profile": profile, "scanCount": 2, "reviewCalls": 2, "approveCalls": 2,
                    "finishCalls": 2, "finalHome": self.result["completion"]["nativeFinalHome"],
+                   "pairingSha256": "a" * 64,
                    "selectedAuthorizations": [authorization, authorization], "unifiedHandoffs": records[:2]}
         value = {"schema": "vault.ios-signing-round-app-e2e.v2", "network": "testnet",
                  "syntheticOnly": ios["SIGNING_SYNTHETIC_ONLY"], "signingRound": signing}
         validate = ios["validate_app_evidence"]
         with mock.patch.dict(validate.__globals__, validate_ios_request_handoff=mock.Mock()):
-            validate(value, profile, [8, 3])
+            validate(value, profile, [8, 3], "a" * 64)
             signing["unifiedHandoffs"] = records[:1]
             with self.assertRaises(ios["AdapterError"]):
-                validate(value, profile, [8])
+                validate(value, profile, [8], "a" * 64)
             signing["unifiedHandoffs"] = [records[0], records[0]]
             with self.assertRaises(ios["AdapterError"]):
-                validate(value, profile, [8, 3])
+                validate(value, profile, [8, 3], "a" * 64)
+
+    def test_ios_observed_pairing_digest_and_final_home_count_are_checked(self):
+        ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
+        validate = ios["validate_app_evidence"]
+        signing = {
+            "profile": "ordinary", "scanCount": 1, "reviewCalls": 1,
+            "approveCalls": 1, "finishCalls": 1, "pairingSha256": "a" * 64,
+            "finalHome": copy.deepcopy(self.result["completion"]["nativeFinalHome"]),
+            "selectedAuthorizations": [{
+                "rootRecordReadDelta": 2, "selectedPasscodePromptDelta": 1,
+                "syntheticOsAuthenticationPromptDelta": 0,
+            }],
+            "unifiedHandoffs": [{"sourceHandle": "1", "selectedHandle": "2"}],
+        }
+        value = {"schema": "vault.ios-signing-round-app-e2e.v2", "network": "testnet",
+                 "syntheticOnly": ios["SIGNING_SYNTHETIC_ONLY"], "signingRound": signing}
+        with mock.patch.dict(validate.__globals__, validate_ios_request_handoff=mock.Mock()):
+            validate(value, "ordinary", [8], "a" * 64)
+            changed = copy.deepcopy(value)
+            changed["signingRound"]["pairingSha256"] = "b" * 64
+            with self.assertRaisesRegex(ios["AdapterError"], "pairing digest differs"):
+                validate(changed, "ordinary", [8], "a" * 64)
+            changed = copy.deepcopy(value)
+            changed["signingRound"].pop("pairingSha256")
+            with self.assertRaisesRegex(ios["AdapterError"], "pairing digest differs"):
+                validate(changed, "ordinary", [8], "a" * 64)
+            with self.assertRaisesRegex(ios["AdapterError"], "pairing digest differs"):
+                validate(value, "ordinary", [8], "b" * 64)
+            for observations in (0, 2, True, "1", None):
+                changed = copy.deepcopy(value)
+                changed["signingRound"]["finalHome"]["observations"] = observations
+                with self.subTest(observations=observations), \
+                        self.assertRaisesRegex(ios["AdapterError"], "owner-zero observation"):
+                    validate(changed, "ordinary", [8], "a" * 64)
+
+    def test_android_second_request_cancellation_observation_is_checked(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        validate = android["validate_second_request_cancellation"]
+        observed = {
+            "selectedPayloadReadsBefore": 1,
+            "selectedPayloadReadsAfter": 1,
+            "selectedPayloadReadDelta": 0,
+            "backActionReturned": True,
+        }
+        validate(observed, "ordinary")
+        for invocation in ("independent", "pq16", "voting-single", "voting-multi"):
+            validate(None, invocation)
+            with self.assertRaises(android["AdapterError"]):
+                validate(observed, invocation)
+        for field, value in (
+            ("selectedPayloadReadsBefore", 0), ("selectedPayloadReadsBefore", 2),
+            ("selectedPayloadReadsBefore", True), ("selectedPayloadReadsAfter", 0),
+            ("selectedPayloadReadsAfter", 2), ("selectedPayloadReadDelta", 1),
+            ("backActionReturned", False), ("backActionReturned", 1),
+            ("backActionReturned", None),
+        ):
+            changed = copy.deepcopy(observed)
+            changed[field] = value
+            with self.subTest(field=field, value=value), \
+                    self.assertRaises(android["AdapterError"]):
+                validate(changed, "ordinary")
+        for mutated in (
+            None,
+            {key: value for key, value in observed.items() if key != "backActionReturned"},
+            {**observed, "extra": 0},
+        ):
+            with self.subTest(mutated=mutated), self.assertRaises(android["AdapterError"]):
+                validate(mutated, "ordinary")
 
     def test_valid_exact_result_passes(self):
         GATE["validate_result"](self.result, self.case, self.invocation, self.identity)
