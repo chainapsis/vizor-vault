@@ -283,6 +283,10 @@ internal object SetupOutcome {
     const val INVALID_WORDS = 15
     const val ABSENT = 16
     const val CLOSED = 17
+    const val SCREEN_CAPTURE = 18
+    const val SCREENSHOT_EXPOSURE = 19
+    const val CHOICE_CORRECT = 20
+    const val CHOICE_WRONG = 21
 }
 
 internal object SetupRefusal {
@@ -292,6 +296,8 @@ internal object SetupRefusal {
     const val INACTIVE = 3
     const val UNAVAILABLE = 4
     const val DENIED = 5
+    const val SCREEN_CAPTURE = 6
+    const val SCREENSHOT_EXPOSURE = 7
 }
 
 internal object SetupAction {
@@ -313,6 +319,7 @@ internal object SetupCommand {
     const val BACK = 9
     const val CANCEL = 10
     const val INPUT_CANCEL = 11
+    const val ADVANCE_QUIZ = 12
 }
 
 internal object SetupWork {
@@ -324,6 +331,9 @@ internal object SetupWork {
     const val BIOMETRIC_BIND = 5
     const val SAVE_COMMIT = 6
     const val SAVE_ACK = 7
+    const val BIOMETRIC_RETIRE = 8
+    const val SAVE_RELEASE = 9
+    const val RELEASE_GRANT = 10
 }
 
 internal object SetupWorkResult {
@@ -356,6 +366,8 @@ internal object SetupFeedback {
     const val NONE = 0
     const val INVALID_WORDS = 1
     const val BIOMETRIC_SKIPPED = 2
+    const val QUIZ_CORRECT = 3
+    const val QUIZ_WRONG = 4
 }
 
 internal object SetupMethod {

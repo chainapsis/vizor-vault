@@ -24,8 +24,8 @@ pub(super) mod privacy;
 pub(super) mod private_work;
 pub(super) mod session;
 pub(super) mod setup_flow;
-pub(super) mod word_borrow;
 pub mod unified_flow;
+pub(super) mod word_borrow;
 pub use address_flow::{
     VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
 };

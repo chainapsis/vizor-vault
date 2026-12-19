@@ -290,10 +290,31 @@
           }
         },
         {
+          "effects": [],
+          "op": "command.CHOOSE_QUIZ.wrong",
+          "reply": "CHOICE_WRONG",
+          "snapshot": {
+            "action": "NONE",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 7,
+            "round": 1,
+            "tries_left": 2
+          }
+        },
+        {
           "effects": [
             "SETUP_CHANGED"
           ],
-          "op": "command.CHOOSE_QUIZ.wrong",
+          "op": "command.ADVANCE_QUIZ",
           "reply": "NONE",
           "snapshot": {
             "action": "SECRET_ERASE",
@@ -382,10 +403,31 @@
           }
         },
         {
+          "effects": [],
+          "op": "command.CHOOSE_QUIZ.correct",
+          "reply": "CHOICE_CORRECT",
+          "snapshot": {
+            "action": "NONE",
+            "cleanup": "NONE",
+            "flags": [
+              "QUIZ_PROTECTED",
+              "CREDENTIAL_ACCEPTED",
+              "BORROW_OPEN"
+            ],
+            "outcome": "NONE",
+            "phase": "QUIZ_READY",
+            "quiz_end": "NONE",
+            "refusal": "NONE",
+            "revision": 9,
+            "round": 1,
+            "tries_left": 2
+          }
+        },
+        {
           "effects": [
             "SETUP_CHANGED"
           ],
-          "op": "command.CHOOSE_QUIZ.correct",
+          "op": "command.ADVANCE_QUIZ",
           "reply": "NONE",
           "snapshot": {
             "action": "SECRET_ERASE",
@@ -400,7 +442,7 @@
             "quiz_end": "NONE",
             "refusal": "NONE",
             "revision": 10,
-            "round": 2,
+            "round": 1,
             "tries_left": 2
           }
         },

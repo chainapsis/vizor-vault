@@ -289,6 +289,62 @@ fn drive_to_quiz(ticket: u64, now_ms: u64) -> (Vec<u8>, Vec<u8>) {
     (words, packet)
 }
 
+fn choose_quiz_feedback(
+    ticket: u64,
+    position: u64,
+    correct: bool,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let before = snapshot(ticket);
+    let chosen = action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, position, now_ms);
+    assert_eq!(
+        chosen.reply,
+        if correct {
+            VAULT_SETUP_OUTCOME_CHOICE_CORRECT
+        } else {
+            VAULT_SETUP_OUTCOME_CHOICE_WRONG
+        }
+    );
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_QUIZ_READY);
+    assert_eq!(snap.round, before.round);
+    assert_eq!(
+        snap.revision, before.revision,
+        "feedback keeps the revision"
+    );
+    assert_eq!(snap.action, before.action, "feedback keeps the choices");
+    assert_eq!(
+        snap.feedback,
+        if correct {
+            VAULT_SETUP_FEEDBACK_QUIZ_CORRECT
+        } else {
+            VAULT_SETUP_FEEDBACK_QUIZ_WRONG
+        }
+    );
+    assert_ne!(
+        snap.flags & VAULT_SETUP_FLAG_BORROW_OPEN,
+        0,
+        "feedback keeps the current read open"
+    );
+    chosen
+}
+
+fn advance_quiz_and_erase(
+    ticket: u64,
+    cause: u32,
+    clean: bool,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let advanced = action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, now_ms);
+    assert_eq!(advanced.reply, VAULT_SETUP_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_SECRET_ERASE);
+    let done = erased(ticket, cause, clean, now_ms);
+    if clean && matches!(cause, SETUP_CAUSE_NONE) {
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_NONE);
+    }
+    done
+}
+
 fn answer_all_quiz(ticket: u64, words: &[u8], mut packet: Vec<u8>, now_ms: u64) {
     for question in 0..24 {
         let snap = snapshot(ticket);
@@ -298,10 +354,9 @@ fn answer_all_quiz(ticket: u64, words: &[u8], mut packet: Vec<u8>, now_ms: u64) 
         );
         assert_eq!(snap.round, question + 1);
         let answer = correct_position(&packet, words);
-        let chosen = action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, answer, now_ms);
-        assert_eq!(chosen.reply, VAULT_SETUP_OUTCOME_NONE);
-        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_SECRET_ERASE);
-        let done = erased(ticket, SETUP_CAUSE_NONE, true, now_ms);
+        let chosen = choose_quiz_feedback(ticket, answer, true, now_ms);
+        assert_eq!(chosen.reply, VAULT_SETUP_OUTCOME_CHOICE_CORRECT);
+        let done = advance_quiz_and_erase(ticket, SETUP_CAUSE_NONE, true, now_ms);
         assert_eq!(done.reply, VAULT_SETUP_OUTCOME_NONE);
         if question == 23 {
             assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CONFIRMED);
@@ -658,33 +713,25 @@ fn wrong_quiz_answer_retries_same_question_with_fewer_tries_and_exhaustion_retur
     let (words, packet) = drive_to_quiz(ticket, NOW);
     let correct = correct_position(&packet, &words);
     let wrong = (correct + 1) % 5;
-    // First wrong answer: same question, two tries left.
-    assert_eq!(
-        action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, wrong, NOW).reply,
-        VAULT_SETUP_OUTCOME_NONE
-    );
-    assert_eq!(
-        erased(ticket, SETUP_CAUSE_NONE, true, NOW).reply,
-        VAULT_SETUP_OUTCOME_NONE
-    );
+    // First wrong answer: feedback first, same question, two tries left.
+    choose_quiz_feedback(ticket, wrong, false, NOW);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_QUIZ_READY);
+    assert_eq!(snap.round, 1);
+    assert_eq!(snap.tries_left, 2);
+    advance_quiz_and_erase(ticket, SETUP_CAUSE_NONE, true, NOW);
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_QUIZ_READY);
     assert_eq!(snap.round, 1);
     assert_eq!(snap.tries_left, 2);
     let packet = quiz_packet(ticket, NOW);
     let wrong = (correct_position(&packet, &words) + 1) % 5;
-    assert_eq!(
-        action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, wrong, NOW).reply,
-        VAULT_SETUP_OUTCOME_NONE
-    );
-    erased(ticket, SETUP_CAUSE_NONE, true, NOW);
+    choose_quiz_feedback(ticket, wrong, false, NOW);
+    advance_quiz_and_erase(ticket, SETUP_CAUSE_NONE, true, NOW);
     let packet = quiz_packet(ticket, NOW);
     let wrong = (correct_position(&packet, &words) + 1) % 5;
-    assert_eq!(
-        action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, wrong, NOW).reply,
-        VAULT_SETUP_OUTCOME_NONE
-    );
-    erased(ticket, SETUP_CAUSE_NONE, true, NOW);
+    choose_quiz_feedback(ticket, wrong, false, NOW);
+    advance_quiz_and_erase(ticket, SETUP_CAUSE_NONE, true, NOW);
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_EXHAUSTED);
     assert_eq!(snap.tries_left, 0);
@@ -705,20 +752,232 @@ fn wrong_quiz_answer_retries_same_question_with_fewer_tries_and_exhaustion_retur
 }
 
 #[test]
+fn quiz_feedback_keeps_revision_and_read_until_advance_then_changes_once() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let (words, packet) = drive_to_quiz(ticket, NOW);
+    let before = snapshot(ticket);
+    let correct = correct_position(&packet, &words);
+    let wrong = (correct + 1) % 5;
+    choose_quiz_feedback(ticket, wrong, false, NOW);
+    let feedback = snapshot(ticket);
+    assert_eq!(feedback.revision, before.revision);
+    assert_eq!(feedback.round, 1);
+    assert_eq!(feedback.tries_left, 2);
+    assert_eq!(feedback.feedback, VAULT_SETUP_FEEDBACK_QUIZ_WRONG);
+    assert_no_setup_work(ticket);
+    // A second choose during feedback is refused; the read stays open.
+    assert_eq!(
+        action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, correct, NOW).reply,
+        VAULT_SETUP_OUTCOME_INVALID_REQUEST
+    );
+    let advanced = action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, NOW);
+    assert_eq!(advanced.reply, VAULT_SETUP_OUTCOME_NONE);
+    assert_ne!(snapshot(ticket).revision, before.revision);
+    assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_SECRET_ERASE);
+    assert_eq!(
+        erased(ticket, SETUP_CAUSE_NONE, true, NOW).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let packet = quiz_packet(ticket, NOW);
+    let correct = correct_position(&packet, &words);
+    let before_correct = snapshot(ticket);
+    choose_quiz_feedback(ticket, correct, true, NOW);
+    let feedback = snapshot(ticket);
+    assert_eq!(feedback.revision, before_correct.revision);
+    assert_eq!(feedback.round, 1);
+    assert_eq!(feedback.tries_left, 2);
+    assert_eq!(feedback.feedback, VAULT_SETUP_FEEDBACK_QUIZ_CORRECT);
+    assert_eq!(
+        action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, NOW).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    assert_eq!(
+        erased(ticket, SETUP_CAUSE_NONE, true, NOW).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let next = snapshot(ticket);
+    assert_eq!(next.phase, VAULT_SETUP_PHASE_QUIZ_READY);
+    assert_eq!(next.round, 2);
+    assert_eq!(next.tries_left, 2);
+}
+
+#[test]
+fn cover_during_quiz_feedback_resumes_the_next_challenge_without_replaying_choose() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let (words, packet) = drive_to_quiz(ticket, NOW);
+    let correct = correct_position(&packet, &words);
+    let wrong = (correct + 1) % 5;
+    choose_quiz_feedback(ticket, wrong, false, NOW);
+    let snap = snapshot(ticket);
+    let suspended_revision = snap.revision;
+    let _ = setup_suspend(ticket, NOW + 1);
+    assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_SECRET_ERASE);
+    assert_eq!(
+        erased(ticket, SETUP_CAUSE_NONE, true, NOW + 2).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let _ = setup_resume(ticket, NOW + 3);
+    let resumed = action_with(
+        ticket,
+        VAULT_SETUP_COMMAND_RESUME_DISPLAY,
+        suspended_revision,
+        0,
+        NOW + 4,
+        FOREGROUND,
+    );
+    assert_eq!(resumed.reply, VAULT_SETUP_OUTCOME_NONE);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_QUIZ_READY);
+    assert_eq!(snap.round, 1);
+    assert_eq!(snap.tries_left, 2);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+    let (kind, _, next_packet) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_QUIZ_CHOICES);
+    assert_eq!(next_packet.len(), 22);
+    assert_eq!(
+        next_packet[1], 5,
+        "resume increments the challenge generation"
+    );
+    assert_eq!(
+        work_done(
+            ticket,
+            VAULT_SETUP_WORK_QUIZ_CHOICES,
+            VAULT_SETUP_WORK_RESULT_OK,
+            &[],
+            NOW + 4,
+        )
+        .reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    // A fresh answer is accepted after the resume; choose was never replayed.
+    let next_wrong = (correct_position(&next_packet, &words) + 1) % 5;
+    choose_quiz_feedback(ticket, next_wrong, false, NOW + 5);
+    assert_eq!(
+        action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, NOW + 5).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    assert_eq!(
+        erased(ticket, SETUP_CAUSE_NONE, true, NOW + 5).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_QUIZ_READY);
+    assert_eq!(snap.round, 1);
+    assert_eq!(snap.tries_left, 1);
+}
+
+#[test]
+fn unknown_release_handle_before_commit_is_clean() {
+    // Unknown grant release handle is clean when no commit ran.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[3],
+            NOW + 2,
+        );
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.cleanup, 0);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    }
+    // Unknown staged handle before commit is clean as well.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        let commit_revision = drive_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+        let unchanged = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            commit_revision,
+            &[0],
+            NOW + 1,
+        );
+        assert_eq!(unchanged.reply, VAULT_SETUP_OUTCOME_STORAGE);
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_RELEASE);
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[3],
+            NOW + 2,
+        );
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_STORAGE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.cleanup, 0);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    }
+}
+
+#[test]
+fn capture_and_screenshot_have_their_own_outcomes_and_accept_a_native_wipe_once() {
+    // A clean capture wipe started by native is accepted without a Rust erase order.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let (_words, _packet) = drive_to_quiz(ticket, NOW);
+        let revision = snapshot(ticket).revision;
+        let captured = crate::vault_setup_erased(ticket, revision, SETUP_CAUSE_CAPTURE, 1, NOW + 1);
+        assert_eq!(captured.reply, VAULT_SETUP_OUTCOME_SCREEN_CAPTURE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_SCREEN_CAPTURE);
+        assert_eq!(snap.refusal, VAULT_SETUP_REFUSAL_SCREEN_CAPTURE);
+        assert_eq!(snap.cleanup, 1);
+        assert_eq!(snap.quiz_end, SETUP_CAUSE_CAPTURE);
+        assert_eq!(snap.flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
+        crate::vault_api::assert_draft_empty_for_test();
+        // The self-started wipe is accepted exactly once.
+        let again = crate::vault_setup_erased(ticket, revision, SETUP_CAUSE_CAPTURE, 1, NOW + 2);
+        assert_eq!(again.reply, VAULT_SETUP_OUTCOME_STALE);
+        let seen = drive_terminal_releases(ticket, NOW + 3);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+    }
+    // An unclean screenshot/exposure report keeps its own outcome and marks cleanup uncertain.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let (_, _) = drive_to_words(ticket, NOW);
+        let revision = snapshot(ticket).revision;
+        let exposed = crate::vault_setup_erased(ticket, revision, SETUP_CAUSE_EXPOSURE, 0, NOW + 1);
+        assert_eq!(exposed.reply, VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE);
+        assert_eq!(snap.refusal, VAULT_SETUP_REFUSAL_SCREENSHOT_EXPOSURE);
+        assert_eq!(snap.cleanup, 2);
+        crate::vault_api::assert_draft_empty_for_test();
+    }
+}
+
+#[test]
 fn cancel_after_quiz_exhaustion_reports_the_exhausted_outcome() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
     let (words, mut packet) = drive_to_quiz(ticket, NOW);
     for _ in 0..3 {
         let wrong = (correct_position(&packet, &words) + 1) % 5;
-        assert_eq!(
-            action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, wrong, NOW).reply,
-            VAULT_SETUP_OUTCOME_NONE
-        );
-        assert_eq!(
-            erased(ticket, SETUP_CAUSE_NONE, true, NOW).reply,
-            VAULT_SETUP_OUTCOME_NONE
-        );
+        choose_quiz_feedback(ticket, wrong, false, NOW);
+        advance_quiz_and_erase(ticket, SETUP_CAUSE_NONE, true, NOW);
         if snapshot(ticket).phase == VAULT_SETUP_PHASE_QUIZ_READY {
             packet = quiz_packet(ticket, NOW);
         }
@@ -736,13 +995,19 @@ fn cancel_after_quiz_exhaustion_reports_the_exhausted_outcome() {
 fn quiz_cleanup_uncertain_keeps_cause_and_fences_the_process() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
-    let (_words, _packet) = drive_to_quiz(ticket, NOW);
-    let chosen = action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, 0, NOW);
-    assert_eq!(chosen.reply, VAULT_SETUP_OUTCOME_NONE);
+    let (words, packet) = drive_to_quiz(ticket, NOW);
+    let answer = correct_position(&packet, &words);
+    choose_quiz_feedback(ticket, answer, true, NOW);
+    assert_eq!(
+        action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, NOW).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
     let failed = erased(ticket, SETUP_CAUSE_EXPOSURE, false, NOW);
-    assert_eq!(failed.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(failed.reply, VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE);
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE);
+    assert_eq!(snap.refusal, VAULT_SETUP_REFUSAL_SCREENSHOT_EXPOSURE);
     assert_eq!(snap.quiz_end, SETUP_CAUSE_EXPOSURE);
     assert_eq!(snap.cleanup, 2);
     // The fence stays latched for the process: no new work registration opens.
@@ -754,31 +1019,32 @@ fn cause_ranking_keeps_the_strongest_and_never_downgrades() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
     let (words, packet) = drive_to_quiz(ticket, NOW);
-    // First erase reports capture; the next lower-ranked expiry cannot replace it.
+    // First erase reports expired; the later exposure still outranks it and
+    // keeps its own screenshot exposure outcome.
     let answer = correct_position(&packet, &words);
-    action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, answer, NOW);
+    choose_quiz_feedback(ticket, answer, true, NOW);
     assert_eq!(
-        erased(ticket, SETUP_CAUSE_CAPTURE, true, NOW).reply,
+        action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, NOW).reply,
         VAULT_SETUP_OUTCOME_NONE
     );
-    assert_eq!(snapshot(ticket).quiz_end, SETUP_CAUSE_CAPTURE);
-    let packet = quiz_packet(ticket, NOW);
-    let answer = correct_position(&packet, &words);
-    action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, answer, NOW);
-    erased(ticket, SETUP_CAUSE_EXPIRED, true, NOW);
     assert_eq!(
-        snapshot(ticket).quiz_end,
-        SETUP_CAUSE_CAPTURE,
-        "expiry must not downgrade an earlier capture"
+        erased(ticket, SETUP_CAUSE_EXPIRED, true, NOW).reply,
+        VAULT_SETUP_OUTCOME_NONE
     );
+    assert_eq!(snapshot(ticket).quiz_end, SETUP_CAUSE_EXPIRED);
     let packet = quiz_packet(ticket, NOW);
     let answer = correct_position(&packet, &words);
-    action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, answer, NOW);
-    erased(ticket, SETUP_CAUSE_EXPOSURE, true, NOW);
+    choose_quiz_feedback(ticket, answer, true, NOW);
+    assert_eq!(
+        action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, NOW).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let exposed = erased(ticket, SETUP_CAUSE_EXPOSURE, true, NOW);
+    assert_eq!(exposed.reply, VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE);
     assert_eq!(
         snapshot(ticket).quiz_end,
         SETUP_CAUSE_EXPOSURE,
-        "exposure outranks capture"
+        "exposure outranks expiry"
     );
 }
 
@@ -869,17 +1135,24 @@ fn drive_terminal_releases(ticket: u64, now_ms: u64) -> Vec<(u32, Vec<u8>)> {
                 assert!(
                     matches!(
                         kind,
-                        VAULT_SETUP_WORK_RELEASE_GRANT | VAULT_SETUP_WORK_SAVE_RELEASE
+                        VAULT_SETUP_WORK_RELEASE_GRANT
+                            | VAULT_SETUP_WORK_SAVE_RELEASE
+                            | VAULT_SETUP_WORK_BIOMETRIC_RETIRE
                     ),
                     "unexpected terminal work {kind}"
                 );
                 seen.push((kind, bytes));
+                let result_bytes: &[u8] = if kind == VAULT_SETUP_WORK_BIOMETRIC_RETIRE {
+                    &[]
+                } else {
+                    &[0]
+                };
                 let done = work_done_with_revision(
                     ticket,
                     kind,
                     VAULT_SETUP_WORK_RESULT_OK,
                     revision,
-                    &[0],
+                    result_bytes,
                     now_ms,
                 );
                 assert_eq!(done.status, VaultNativeStatus::Ok);
@@ -1075,8 +1348,9 @@ fn cover_during_pending_word_or_quiz_erase_opens_nothing_until_resume_display() 
         let ticket = begin_create();
         let (words, packet) = drive_to_quiz(ticket, NOW);
         let answer = correct_position(&packet, &words);
+        choose_quiz_feedback(ticket, answer, true, NOW);
         assert_eq!(
-            action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, answer, NOW).reply,
+            action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, NOW).reply,
             VAULT_SETUP_OUTCOME_NONE
         );
         let suspended_revision = snapshot(ticket).revision;
@@ -1483,6 +1757,66 @@ fn save_deadline_after_commit_proof_completes_the_saved_wallet() {
 }
 
 #[test]
+fn cancel_or_lock_before_commit_work_starts_writes_nothing() {
+    for lock in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        drive_save_to_stage(ticket, NOW);
+        let before = snapshot(ticket);
+        assert_eq!(before.action, VAULT_SETUP_ACTION_WORK);
+        if lock {
+            let _ = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
+            let snap = snapshot(ticket);
+            assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+            assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+        } else {
+            let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+            assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+            let snap = snapshot(ticket);
+            assert_eq!(snap.phase, VAULT_SETUP_PHASE_CANCELLED);
+            assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CANCELLED);
+        }
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let seen = drive_terminal_releases(ticket, NOW + 2);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);
+        assert_eq!(seen[0].1, vec![0x11u8; 32]);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+        let late = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_COMMIT,
+            VAULT_SETUP_WORK_RESULT_OK,
+            before.revision,
+            &[1],
+            NOW + 3,
+        );
+        assert_ne!(late.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+        assert_ne!(snapshot(ticket).phase, VAULT_SETUP_PHASE_COMPLETED);
+    }
+}
+
+#[test]
+fn deadline_before_commit_work_starts_expires_without_cleanup_uncertainty() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    drive_save_to_stage(ticket, NOW);
+    let deadline = NOW + 300_000;
+    let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
+    assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_EXPIRED);
+    assert_eq!(snap.cleanup, 0);
+    let seen = drive_terminal_releases(ticket, deadline + 1);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);
+    assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+}
+
+#[test]
 fn save_deadline_before_commit_expires_without_a_durable_write() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
@@ -1882,6 +2216,9 @@ fn direct_setup_result_carries_the_shorter_wake_of_another_owner() {
     let ticket = begin_create();
     prepare_through_quiz(ticket, NOW);
     drive_save_to_stage(ticket, NOW);
+    // Fetch the commit work so the write has started and Lock keeps it saving.
+    let (kind, _, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
     let lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
     assert_eq!(lock.status, VaultNativeStatus::Ok);
     assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_SAVING);
@@ -2288,11 +2625,12 @@ fn recovery_phrase_draft_is_erased_after_failed_word_work_unclean_erase_and_dead
         let ticket = begin_create();
         let (_words, packet) = drive_to_quiz(ticket, NOW);
         let answer = correct_position(&packet, &_words);
+        choose_quiz_feedback(ticket, answer, true, NOW);
         assert_eq!(
-            action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, answer, NOW).reply,
+            action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, NOW).reply,
             VAULT_SETUP_OUTCOME_NONE
         );
-        let unclean = erased(ticket, SETUP_CAUSE_EXPOSURE, false, NOW + 1);
+        let unclean = erased(ticket, SETUP_CAUSE_EXPIRED, false, NOW + 1);
         assert_eq!(unclean.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
         crate::vault_api::assert_draft_empty_for_test();
         assert_eq!(snapshot(ticket).cleanup, 2);
@@ -2587,8 +2925,12 @@ fn effects_done_fault_keeps_cleanup_uncertain_outcome() {
     let ticket = begin_create();
     let (_words, packet) = drive_to_quiz(ticket, NOW);
     let answer = correct_position(&packet, &_words);
-    action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, answer, NOW);
-    let failed = erased(ticket, SETUP_CAUSE_EXPOSURE, false, NOW + 1);
+    choose_quiz_feedback(ticket, answer, true, NOW);
+    assert_eq!(
+        action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, NOW).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let failed = erased(ticket, SETUP_CAUSE_EXPIRED, false, NOW + 1);
     assert_eq!(failed.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
     let fault = crate::vault_setup_effects_done(
         ticket,
@@ -2661,6 +3003,241 @@ fn late_cleanup_of_first_setup_never_erases_the_second_setup_draft() {
     let (kind, _, words) = work(second);
     assert_eq!(kind, VAULT_SETUP_WORK_DRAFT_WORDS);
     assert_eq!(words.len(), 48, "second setup still reads its own draft");
+}
+
+fn prepare_biometric_save_to_stage(ticket: u64, now_ms: u64) {
+    let child = credential_ticket();
+    assert_eq!(
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, true, now_ms).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    assert_eq!(
+        child_done(ticket, child, 1, Some(AUTH), now_ms).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let words = words_for_create(ticket, now_ms);
+    let packet = release_words(ticket, now_ms);
+    answer_all_quiz(ticket, &words, packet, now_ms);
+    let _ = crate::vault_work_end(child);
+    start_save(ticket, now_ms, true);
+    assert_eq!(
+        work_done(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_PREPARE,
+            VAULT_SETUP_WORK_RESULT_OK,
+            &[],
+            now_ms,
+        )
+        .reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+}
+
+fn finish_biometric_stage(ticket: u64, identity: &[u8], now_ms: u64) -> VaultLifecycleResult {
+    let mut staged = vec![0x11u8; 32];
+    staged.extend_from_slice(identity);
+    work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_STAGE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &staged,
+        now_ms,
+    )
+}
+
+#[test]
+fn chosen_biometrics_fail_closed_on_missing_identity_failed_bind_or_mismatch() {
+    for case in [
+        "no_identity",
+        "zero_identity",
+        "bind_failed",
+        "bind_mismatch",
+        "bind_storage",
+        "bind_uncertain",
+        "bind_lost",
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_biometric_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+        let result = match case {
+            "no_identity" => finish_biometric_stage(ticket, &[], NOW),
+            "zero_identity" => finish_biometric_stage(ticket, &[0u8; 17], NOW),
+            _ => {
+                let next = finish_biometric_stage(ticket, &[0x22u8; 17], NOW);
+                assert_eq!(next.reply, VAULT_SETUP_OUTCOME_NONE);
+                let (kind, revision, identity) = work(ticket);
+                assert_eq!(kind, VAULT_SETUP_WORK_BIOMETRIC_BIND);
+                assert_eq!(identity, vec![0x22u8; 17]);
+                let status = match case {
+                    "bind_failed" => VAULT_SETUP_WORK_RESULT_FAILED,
+                    "bind_mismatch" => VAULT_SETUP_WORK_RESULT_MISMATCH,
+                    "bind_storage" => VAULT_SETUP_WORK_RESULT_STORAGE,
+                    "bind_uncertain" => VAULT_SETUP_WORK_RESULT_UNCERTAIN,
+                    "bind_lost" => VAULT_SETUP_WORK_RESULT_LOST,
+                    _ => unreachable!(),
+                };
+                work_done_with_revision(ticket, kind, status, revision, &[], NOW + 1)
+            }
+        };
+        assert_eq!(result.reply, VAULT_SETUP_OUTCOME_STORAGE, "case {case}");
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED, "case {case}");
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_STORAGE);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(
+            kind, VAULT_SETUP_WORK_SAVE_RELEASE,
+            "case {case}: no commit may start"
+        );
+        crate::vault_api::assert_draft_empty_for_test();
+    }
+}
+
+#[test]
+fn skipped_biometric_prompt_continues_without_biometrics() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_biometric_save_to_stage(ticket, NOW);
+    let (kind, _, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+    assert_eq!(
+        finish_biometric_stage(ticket, &[0x22u8; 17], NOW).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let (kind, revision, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_BIOMETRIC_BIND);
+    let skipped = work_done_with_revision(
+        ticket,
+        kind,
+        VAULT_SETUP_WORK_RESULT_SKIPPED,
+        revision,
+        &[],
+        NOW + 1,
+    );
+    assert_eq!(skipped.reply, VAULT_SETUP_OUTCOME_NONE);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_SAVING);
+    assert_eq!(snap.feedback, VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED);
+    assert_eq!(snap.flags & VAULT_SETUP_FLAG_BIOMETRICS, 0);
+    let (kind, _, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+}
+
+#[test]
+fn bound_biometric_factor_is_retired_only_after_proved_non_write() {
+    // Commit proved unchanged (non-write): release staged handle, retire factor, retire.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_biometric_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+        finish_biometric_stage(ticket, &[0x33u8; 17], NOW);
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_BIOMETRIC_BIND);
+        assert_eq!(
+            work_done_with_revision(
+                ticket,
+                kind,
+                VAULT_SETUP_WORK_RESULT_OK,
+                revision,
+                &[],
+                NOW + 1,
+            )
+            .reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let (kind, commit_revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+        let unchanged = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_COMMIT,
+            VAULT_SETUP_WORK_RESULT_OK,
+            commit_revision,
+            &[0],
+            NOW + 2,
+        );
+        assert_eq!(unchanged.reply, VAULT_SETUP_OUTCOME_STORAGE);
+        let seen = drive_terminal_releases(ticket, NOW + 3);
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);
+        assert_eq!(seen[0].1, vec![0x11u8; 32]);
+        assert_eq!(seen[1].0, VAULT_SETUP_WORK_BIOMETRIC_RETIRE);
+        assert_eq!(seen[1].1, vec![0x33u8; 17]);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
+    // Cancel before commit starts is also a proved non-write.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_biometric_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+        finish_biometric_stage(ticket, &[0x44u8; 17], NOW);
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_BIOMETRIC_BIND);
+        work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[],
+            NOW + 1,
+        );
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 2).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
+        );
+        let seen = drive_terminal_releases(ticket, NOW + 3);
+        let kinds: Vec<u32> = seen.iter().map(|entry| entry.0).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                VAULT_SETUP_WORK_SAVE_RELEASE,
+                VAULT_SETUP_WORK_BIOMETRIC_RETIRE,
+            ]
+        );
+        assert_eq!(seen[1].1, vec![0x44u8; 17]);
+        assert_eq!(snapshot(ticket).outcome, VAULT_SETUP_OUTCOME_CANCELLED);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
+    // An uncertain commit is never treated as proved non-write.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_biometric_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+        finish_biometric_stage(ticket, &[0x55u8; 17], NOW);
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_BIOMETRIC_BIND);
+        work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[],
+            NOW + 1,
+        );
+        let (kind, commit_revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+        let uncertain = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            commit_revision,
+            &[2],
+            NOW + 2,
+        );
+        assert_eq!(uncertain.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+        let seen = drive_terminal_releases(ticket, NOW + 3);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);
+        assert_eq!(snapshot(ticket).cleanup, 2);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
 }
 
 #[test]
@@ -2810,6 +3387,8 @@ fn map_wallet_reply_to_work_status(code: u32) -> u32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RealSaveTwist {
     None,
+    CancelBeforeCommit,
+    LockBeforeCommit,
     LockAfterCommit,
     CancelAfterCommit,
     LostCommitReply,
@@ -2878,6 +3457,51 @@ fn drive_real_save(
     );
     assert_eq!(next.reply, VAULT_SETUP_OUTCOME_NONE);
     let _ = revision;
+    // Cancel or Lock before the commit call writes nothing and releases the
+    // staged handle through the real wallet command 10.
+    if matches!(
+        twist,
+        RealSaveTwist::CancelBeforeCommit | RealSaveTwist::LockBeforeCommit
+    ) {
+        let (expected_outcome, expected_phase, expected_reply) =
+            if twist == RealSaveTwist::CancelBeforeCommit {
+                let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, now_ms + 1);
+                assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+                (
+                    VAULT_SETUP_OUTCOME_CANCELLED,
+                    VAULT_SETUP_PHASE_CANCELLED,
+                    VAULT_SETUP_OUTCOME_CANCELLED,
+                )
+            } else {
+                let _ = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, now_ms + 1, 0, 0);
+                (
+                    VAULT_SETUP_OUTCOME_INTERRUPTED,
+                    VAULT_SETUP_PHASE_FAILED,
+                    VAULT_SETUP_OUTCOME_INTERRUPTED,
+                )
+            };
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, expected_outcome);
+        assert_eq!(snap.phase, expected_phase);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let (kind, release_revision, staged) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_RELEASE);
+        assert_eq!(staged, staged_handle);
+        let release = raw_call(10, [&[], &[], &[], &[], &[], &[], &staged, &[]]);
+        assert_eq!(release.code, OK, "wallet command 10 cancels staged");
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            release_revision,
+            &release.extra,
+            now_ms + 2,
+        );
+        assert_eq!(done.reply, expected_reply);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+        let saved = crate::storage::with_wallet(|files| files.document_required()).unwrap();
+        return (done, saved.to_vec());
+    }
     // Work SAVE_COMMIT: real wallet command 33 persists the staged document.
     let (kind, commit_revision, handle) = work(ticket);
     assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
@@ -3062,6 +3686,8 @@ fn real_wallet_cancel_releases_the_setup_grant_in_the_wallet() {
 #[test]
 fn real_wallet_save_reports_completed_around_commit_and_ack_errors() {
     for twist in [
+        RealSaveTwist::CancelBeforeCommit,
+        RealSaveTwist::LockBeforeCommit,
         RealSaveTwist::LockAfterCommit,
         RealSaveTwist::CancelAfterCommit,
         RealSaveTwist::LostCommitReply,
@@ -3076,18 +3702,204 @@ fn real_wallet_save_reports_completed_around_commit_and_ack_errors() {
         assert_eq!(initial.code, OK);
         let ticket = begin_create();
         let (completed, saved) = drive_real_save(ticket, &root, b"123456", NOW, twist);
-        assert_eq!(
-            completed.reply, VAULT_SETUP_OUTCOME_COMPLETED,
-            "twist {twist:?}"
-        );
         let snap = snapshot(ticket);
-        assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED, "twist {twist:?}");
-        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_COMPLETED);
-        assert_ne!(saved.as_slice(), initial.doc.as_slice());
+        if matches!(
+            twist,
+            RealSaveTwist::CancelBeforeCommit | RealSaveTwist::LockBeforeCommit
+        ) {
+            let (outcome, phase) = if twist == RealSaveTwist::CancelBeforeCommit {
+                (VAULT_SETUP_OUTCOME_CANCELLED, VAULT_SETUP_PHASE_CANCELLED)
+            } else {
+                (VAULT_SETUP_OUTCOME_INTERRUPTED, VAULT_SETUP_PHASE_FAILED)
+            };
+            assert_eq!(completed.reply, outcome, "twist {twist:?}");
+            assert_eq!(snap.phase, phase, "twist {twist:?}");
+            assert_eq!(snap.outcome, outcome);
+            assert_eq!(
+                saved.as_slice(),
+                initial.doc.as_slice(),
+                "cancel or Lock before commit writes nothing"
+            );
+        } else {
+            assert_eq!(
+                completed.reply, VAULT_SETUP_OUTCOME_COMPLETED,
+                "twist {twist:?}"
+            );
+            assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED, "twist {twist:?}");
+            assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_COMPLETED);
+            assert_ne!(saved.as_slice(), initial.doc.as_slice());
+        }
         crate::vault_api::assert_draft_empty_for_test();
         let _ = crate::vault_work_end(ticket);
         assert_eq!(call(6, [&[]; 8]).code, OK);
     }
+}
+
+fn prepare_occupied_addition() -> zeroize::Zeroizing<Vec<u8>> {
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (_, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    assert_eq!(
+        call(17, [&[]; 8]).code,
+        OK,
+        "addition transfer becomes pending"
+    );
+    root
+}
+
+fn retire_setup_for_next(ticket: u64, now_ms: u64) {
+    let snap = snapshot(ticket);
+    if snap.action != 0 && snap.action != VAULT_SETUP_ACTION_RETIRE {
+        let _ = drive_terminal_releases(ticket, now_ms);
+    }
+    if snapshot(ticket).action == VAULT_SETUP_ACTION_RETIRE {
+        let _ = crate::vault_setup_effects_done(ticket, FOREGROUND, now_ms + 1);
+    }
+    let _ = crate::vault_work_end(ticket);
+}
+
+#[test]
+fn occupied_addition_claims_on_entry_and_renews_after_cancel() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _root = prepare_occupied_addition();
+    let ticket = begin_create();
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_CHOICE);
+    assert_eq!(snap.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED, 0);
+    let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_CANCELLED);
+    assert_ne!(
+        snap.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED,
+        0,
+        "Rust renewed the cancelled addition"
+    );
+    assert_eq!(snap.flags & VAULT_SETUP_FLAG_ADDITION_LOCKED, 0);
+    retire_setup_for_next(ticket, NOW + 2);
+    // The renewed one-use permission is claimable by the successor entry.
+    let successor = begin_create();
+    assert_eq!(snapshot(successor).phase, VAULT_SETUP_PHASE_CHOICE);
+    let cancelled = action(successor, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 4);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    assert_ne!(
+        snapshot(successor).flags & VAULT_SETUP_FLAG_ADDITION_RENEWED,
+        0
+    );
+    retire_setup_for_next(successor, NOW + 5);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+}
+
+#[test]
+fn stale_addition_claim_is_refused() {
+    // Occupied store without a pending transfer: claim of a stale addition fails.
+    let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (_, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let ticket = setup_ticket();
+    let refused = begin(ticket, VAULT_SETUP_MODE_CREATE, NOW);
+    assert_eq!(refused.status, VaultNativeStatus::Ok);
+    assert_eq!(refused.reply, VAULT_SETUP_OUTCOME_STALE);
+    let _ = crate::vault_work_end(ticket);
+    // A pending transfer revoked by Lock is stale too.
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (_, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    assert_eq!(call(17, [&[]; 8]).code, OK);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let ticket = setup_ticket();
+    let refused = begin(ticket, VAULT_SETUP_MODE_CREATE, NOW + 1);
+    assert_eq!(refused.reply, VAULT_SETUP_OUTCOME_STALE);
+    let _ = crate::vault_work_end(ticket);
+}
+
+#[test]
+fn addition_lock_at_each_step_records_locked_and_revokes_the_claim() {
+    for stage in ["choice", "introduction", "words", "quiz", "confirmed"] {
+        let _guard = crate::global_c_abi_test_guard();
+        let _root = prepare_occupied_addition();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        if stage != "choice" {
+            choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        }
+        if matches!(stage, "introduction" | "words" | "quiz" | "confirmed") {
+            child_done(ticket, child, 1, Some(AUTH), NOW);
+        }
+        let words;
+        let mut packet = Vec::new();
+        if matches!(stage, "words" | "quiz" | "confirmed") {
+            words = words_for_create(ticket, NOW);
+        } else {
+            words = Vec::new();
+        }
+        if matches!(stage, "quiz" | "confirmed") {
+            packet = release_words(ticket, NOW);
+        }
+        if stage == "confirmed" {
+            answer_all_quiz(ticket, &words, packet, NOW);
+        }
+        let _ = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED, "stage {stage}");
+        assert_eq!(
+            snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED,
+            "stage {stage}"
+        );
+        if snap.action == VAULT_SETUP_ACTION_SECRET_ERASE {
+            assert_eq!(
+                erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW + 2).status,
+                VaultNativeStatus::Ok,
+                "stage {stage}"
+            );
+        }
+        let _ = drive_terminal_releases(ticket, NOW + 3);
+        let snap = snapshot(ticket);
+        assert_ne!(
+            snap.flags & VAULT_SETUP_FLAG_ADDITION_LOCKED,
+            0,
+            "stage {stage}: Rust locked the addition"
+        );
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE, "stage {stage}");
+        let _ = crate::vault_work_end(child);
+        retire_setup_for_next(ticket, NOW + 4);
+        assert_eq!(
+            call(18, [&[]; 8]).code,
+            STALE,
+            "stage {stage}: the claimed addition permission is revoked"
+        );
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+}
+
+#[test]
+fn ordinary_first_setup_has_no_addition_decision_and_stays_unchanged() {
+    let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra;
+    let initial = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(initial.code, OK);
+    let ticket = begin_create();
+    let snap = snapshot(ticket);
+    assert_eq!(snap.mode, VAULT_SETUP_MODE_CREATE);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_CHOICE);
+    let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED, 0);
+    assert_eq!(snap.flags & VAULT_SETUP_FLAG_ADDITION_LOCKED, 0);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    let _ = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 2);
+    let _ = crate::vault_work_end(ticket);
+    let doc = crate::storage::with_wallet(|files| files.document_required()).unwrap();
+    assert_eq!(doc.as_slice(), initial.doc.as_slice());
 }
 
 fn rec_action_name(action: u32) -> &'static str {
@@ -3139,6 +3951,10 @@ fn rec_outcome_name(outcome: u32) -> &'static str {
         VAULT_SETUP_OUTCOME_INVALID_WORDS => "INVALID_WORDS",
         VAULT_SETUP_OUTCOME_ABSENT => "ABSENT",
         VAULT_SETUP_OUTCOME_CLOSED => "CLOSED",
+        VAULT_SETUP_OUTCOME_SCREEN_CAPTURE => "SCREEN_CAPTURE",
+        VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE => "SCREENSHOT_EXPOSURE",
+        VAULT_SETUP_OUTCOME_CHOICE_CORRECT => "CHOICE_CORRECT",
+        VAULT_SETUP_OUTCOME_CHOICE_WRONG => "CHOICE_WRONG",
         _ => "UNKNOWN",
     }
 }
@@ -3151,6 +3967,8 @@ fn rec_refusal_name(refusal: u32) -> &'static str {
         VAULT_SETUP_REFUSAL_INACTIVE => "INACTIVE",
         VAULT_SETUP_REFUSAL_UNAVAILABLE => "UNAVAILABLE",
         VAULT_SETUP_REFUSAL_DENIED => "DENIED",
+        VAULT_SETUP_REFUSAL_SCREEN_CAPTURE => "SCREEN_CAPTURE",
+        VAULT_SETUP_REFUSAL_SCREENSHOT_EXPOSURE => "SCREENSHOT_EXPOSURE",
         _ => "UNKNOWN",
     }
 }
@@ -3389,6 +4207,14 @@ fn setup_steps_fixture_is_recorded_from_the_state_machine() {
         &chosen,
         None,
     );
+    let advanced = action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, NOW);
+    rec_result(
+        &mut create_steps,
+        "command.ADVANCE_QUIZ",
+        ticket,
+        &advanced,
+        None,
+    );
     let erased_clean = erased(ticket, SETUP_CAUSE_NONE, true, NOW);
     rec_result(
         &mut create_steps,
@@ -3405,6 +4231,14 @@ fn setup_steps_fixture_is_recorded_from_the_state_machine() {
         "command.CHOOSE_QUIZ.correct",
         ticket,
         &chosen,
+        None,
+    );
+    let advanced = action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ, 0, NOW);
+    rec_result(
+        &mut create_steps,
+        "command.ADVANCE_QUIZ",
+        ticket,
+        &advanced,
         None,
     );
     let erased_clean = erased(ticket, SETUP_CAUSE_NONE, true, NOW);
