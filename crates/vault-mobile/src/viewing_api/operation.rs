@@ -311,7 +311,7 @@ pub struct VaultCredentialSnapshot {
     /// Ordered `VAULT_CREDENTIAL_ACTION_*` bits. Zero after acknowledgement or
     /// while waiting for the user or a worker result.
     pub action: u32,
-    /// Action revision acknowledged by `vault_credential_ack`. Older
+    /// Action revision acknowledged by `vault_credential_ack_action`. Older
     /// acknowledgements are ignored.
     pub revision: u32,
     /// `VAULT_CREDENTIAL_OUTCOME_*`: zero while active, then one explicit code.
