@@ -211,6 +211,8 @@ pub extern "C" fn vault_lifecycle_event(
         camera_permission::follow(event, &mut result);
         operation::credential_follow(now_ms, &mut result);
         setup_flow::follow(now_ms, &mut result);
+        extra_word::follow(now_ms, &mut result);
+        addition_flow::follow(now_ms, &mut result);
         result
     })
     .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
@@ -264,7 +266,10 @@ fn lifecycle_event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecy
                 } else {
                     0
                 }
-                | if setup_flow::detached(now_ms, arg != 0) {
+                | if setup_flow::detached(now_ms, arg != 0)
+                    || extra_word::detached(now_ms)
+                    || addition_flow::detached(now_ms)
+                {
                     setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED
                 } else {
                     0
@@ -294,6 +299,8 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
         .observe(event, now_ms, decision.lock);
     owner.operation.observe(event, now_ms, decision.lock);
     setup_flow::observe(owner, event, now_ms, decision.lock);
+    extra_word::observe(owner, event, now_ms, decision.lock);
+    addition_flow::observe(owner, event, now_ms, decision.lock);
     let control = &mut owner.session_control;
     let mut flags = 0;
     if decision.admitted {
@@ -331,7 +338,10 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     if owner.operation.pending_effect() {
         result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }
-    if owner.setup.pending_effect() {
+    if owner.setup.pending_effect()
+        || owner.extra_word.pending_effect()
+        || owner.addition.pending_effect()
+    {
         result.effects |= setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED;
     }
     if event == AutoLockEvent::Wake {
@@ -437,6 +447,8 @@ fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
         .chain(owner.camera_permission.wake(now_ms))
         .chain(owner.operation.wake(now_ms))
         .chain(owner.setup.wake(now_ms))
+        .chain(owner.extra_word.wake(now_ms))
+        .chain(owner.addition.wake(now_ms))
         .chain(crate::round_api::approval_wake(owner))
         .chain(crate::round_api::flow::next_wake(owner, now_ms))
         .min()
@@ -558,6 +570,8 @@ fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
             result.effects = LIFECYCLE_EFFECT_RETIRE;
         }
         setup_flow::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
+        extra_word::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
+        addition_flow::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
         wait(&mut owner, now_ms, &mut result);
     }
     result
@@ -618,6 +632,8 @@ pub(crate) fn lifecycle_delivery_failed() {
         address_flow::undelivered(&mut owner);
         owner.operation.undelivered();
         owner.setup.undelivered();
+        owner.extra_word.undelivered();
+        owner.addition.undelivered();
     }
 }
 

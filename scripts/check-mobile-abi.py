@@ -172,6 +172,19 @@ class SetupWork(ctypes.Structure):
                 ("bytes", Buffer)]
 
 
+class ExtraWordSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64)] + [
+        (name, ctypes.c_uint32) for name in (
+            "phase", "action", "revision", "outcome", "feedback", "flags")] + [
+        ("close_ticket", ctypes.c_uint64), ("reserved", ctypes.c_uint64)]
+
+
+class AdditionSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64)] + [
+        (name, ctypes.c_uint32) for name in (
+            "phase", "action", "revision", "outcome", "flags", "reserved")]
+
+
 class AddressFlow:
     """Drives one address check the way native does: events, then effects."""
 
@@ -532,6 +545,78 @@ def check_setup_abi(library):
     assert library.vault_setup_action(0xDEAD, 1, 1, 0, 1_000_000, 1).reply == 16  # ABSENT
     assert library.vault_setup_erased(0xDEAD, 1, 0, 1, 1_000_000).reply == 16
     assert library.vault_setup_begin(0, 1, 1_000_000, 1).status == 1  # INVALID_INPUT
+
+
+def check_extra_word_abi(library):
+    """Check the additive extra-word ABI's geometry and refusal decoders."""
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    functions = {
+        "vault_extra_word_begin": ([ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32],
+                                   LifecycleResult),
+        "vault_extra_word_snapshot": ([ctypes.c_uint64], ExtraWordSnapshot),
+        "vault_extra_word_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
+        "vault_extra_word_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+                                     pointer, ctypes.c_size_t, pointer, ctypes.c_size_t,
+                                     ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
+        "vault_extra_word_prepare": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
+                                      ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),
+        "vault_extra_word_commit": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                    LifecycleResult),
+        "vault_extra_word_fail": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                   ctypes.c_uint64], LifecycleResult),
+        "vault_extra_word_cancel": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_extra_word_close": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_extra_word_ack": ([ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
+        "vault_extra_word_effects_done": ([ctypes.c_uint64, ctypes.c_uint32,
+                                           ctypes.c_uint64], LifecycleResult),
+    }
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(ExtraWordSnapshot) == 48
+    assert ExtraWordSnapshot.action.offset == 12
+    assert ExtraWordSnapshot.revision.offset == 16
+    assert ExtraWordSnapshot.outcome.offset == 20
+    assert ExtraWordSnapshot.close_ticket.offset == 32
+    unknown = library.vault_extra_word_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.phase, unknown.action, unknown.revision,
+            unknown.outcome) == (0, 0, 0, 0, 0)
+    assert library.vault_extra_word_token(0xDEAD, None) == 1  # INVALID_INPUT
+    assert library.vault_extra_word_begin(0, 1_000_000, 1).status == 1
+    assert library.vault_extra_word_ack(0xDEAD, 1).reply == 4  # ABSENT
+    assert library.vault_extra_word_cancel(0xDEAD, 1_000_000).reply == 4
+    assert library.vault_extra_word_effects_done(0xDEAD, 0, 1_000_000).reply == 4
+
+
+def check_addition_abi(library):
+    """Check the additive addition hand-over ABI's geometry and refusal decoders."""
+    functions = {
+        "vault_addition_begin": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64,
+                                  ctypes.c_uint32], LifecycleResult),
+        "vault_addition_snapshot": ([ctypes.c_uint64], AdditionSnapshot),
+        "vault_addition_step": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                LifecycleResult),
+        "vault_addition_cancel": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_addition_ack": ([ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
+        "vault_addition_effects_done": ([ctypes.c_uint64, ctypes.c_uint32,
+                                         ctypes.c_uint64], LifecycleResult),
+    }
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(AdditionSnapshot) == 32
+    assert AdditionSnapshot.action.offset == 12
+    assert AdditionSnapshot.revision.offset == 16
+    assert AdditionSnapshot.outcome.offset == 20
+    assert AdditionSnapshot.flags.offset == 24
+    unknown = library.vault_addition_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.phase, unknown.action, unknown.revision,
+            unknown.outcome) == (0, 0, 0, 0, 0)
+    assert library.vault_addition_begin(0, 0, 1_000_000, 1).status == 1
+    assert library.vault_addition_step(0xDEAD, 1, 1_000_000).reply == 10  # ABSENT
+    assert library.vault_addition_cancel(0xDEAD, 1_000_000).reply == 10
+    assert library.vault_addition_ack(0xDEAD, 1).reply == 10
+    assert library.vault_addition_effects_done(0xDEAD, 0, 1_000_000).reply == 10
 
 
 def check_simulator(public_symbols):
@@ -962,6 +1047,8 @@ def main():
 
     generation, authorization = authorize_public_testnet_fixture(library)
     check_setup_abi(library)
+    check_extra_word_abi(library)
+    check_addition_abi(library)
     check_credential_abi(library)
     assert library.vault_network_switch_begin(2, generation, 32, None, 0).status == 6
     switch = library.vault_network_switch_begin(2, generation, 32, authorization.bytes, 32)

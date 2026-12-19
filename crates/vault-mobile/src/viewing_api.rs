@@ -8,10 +8,12 @@ use vault_store::{
     passphrase::NativePassphrase,
 };
 
+pub(super) mod addition_flow;
 pub(super) mod address_flow;
 pub(super) mod admission;
 pub(crate) mod auto_lock;
 pub(super) mod camera_permission;
+pub(super) mod extra_word;
 mod installation;
 mod invalidation;
 pub(super) mod lifecycle;
@@ -24,10 +26,20 @@ pub(super) mod private_work;
 pub(super) mod session;
 pub(super) mod setup_flow;
 pub(super) mod word_borrow;
+pub use addition_flow::{
+    VaultAdditionSnapshot, vault_addition_ack, vault_addition_begin, vault_addition_cancel,
+    vault_addition_effects_done, vault_addition_snapshot, vault_addition_step,
+};
 pub use address_flow::{
     VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
 };
 pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
+pub use extra_word::{
+    VaultExtraWordSnapshot, vault_extra_word_ack, vault_extra_word_begin, vault_extra_word_cancel,
+    vault_extra_word_close, vault_extra_word_commit, vault_extra_word_effects_done,
+    vault_extra_word_fail, vault_extra_word_prepare, vault_extra_word_snapshot,
+    vault_extra_word_submit, vault_extra_word_token,
+};
 pub use operation::*;
 pub(crate) use session::pay_retirement_owed;
 pub use setup_flow::{
@@ -223,6 +235,8 @@ pub(super) struct ViewingOwner {
     pub(super) operation: operation::CredentialOperations,
     words: word_borrow::WordBorrows,
     pub(super) setup: setup_flow::SetupFlows,
+    pub(super) extra_word: extra_word::ExtraWordFlows,
+    pub(super) addition: addition_flow::AdditionFlows,
     presentation: presentation::Presentation,
 }
 

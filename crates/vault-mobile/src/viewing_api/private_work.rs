@@ -65,6 +65,12 @@ impl Registry {
             .any(|work| work.ticket == ticket && ticket != 0 && work.retirement == 0)
     }
 
+    pub(super) fn live_kind(&self, ticket: u64, kind: u32) -> bool {
+        self.pending.iter().any(|work| {
+            work.ticket == ticket && ticket != 0 && work.kind == kind && work.retirement == 0
+        })
+    }
+
     /// Registered kinds, `1 << kind`, until each exact cleanup settles.
     pub(super) fn kinds(&self) -> u32 {
         self.pending
@@ -254,6 +260,8 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
     match found {
         Some(index) => {
             registry.pending.swap_remove(index);
+            super::extra_word::work_ended(&mut viewing, ticket);
+            super::addition_flow::work_ended(&mut viewing, ticket);
             let session = super::address_flow::ended(&mut viewing, ticket);
             drop(viewing);
             drop(session);
