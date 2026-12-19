@@ -890,6 +890,24 @@ class SigningUiGateTest(unittest.TestCase):
             with self.assertRaises(GateError):
                 GATE["load_manifest"](path)
 
+    def test_ios_prebuilt_command_matches_accepts_other_simulator_uuid_only(self):
+        ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
+        dest_a = "platform=iOS Simulator,id=8CC0263E-C675-41E1-94C9-4C6FD1AA4277"
+        dest_b = "platform=iOS Simulator,id=4D6E641D-9432-4166-9E7B-BF0C38C748BB"
+        derived = Path("/private/tmp/shared-dd")
+        cmd_a = ios["build_command"](dest_a, derived)
+        self.assertTrue(ios["prebuilt_command_matches"](cmd_a, dest_a, derived))
+        self.assertTrue(ios["prebuilt_command_matches"](cmd_a, dest_b, derived))
+        # Different derived data path must be rejected.
+        self.assertFalse(ios["prebuilt_command_matches"](cmd_a, dest_b, Path("/private/tmp/other-dd")))
+        # Changed signing or extra build arg must be rejected.
+        unsigned = [item.replace("CODE_SIGNING_ALLOWED=YES", "CODE_SIGNING_ALLOWED=NO") for item in cmd_a]
+        self.assertFalse(ios["prebuilt_command_matches"](unsigned, dest_b, derived))
+        self.assertFalse(ios["prebuilt_command_matches"](cmd_a + ["-jobs", "4"], dest_b, derived))
+        # Non-UUID destination must be rejected.
+        generic = ios["build_command"]("generic/platform=iOS Simulator", derived)
+        self.assertFalse(ios["prebuilt_command_matches"](generic, dest_b, derived))
+
 
 if __name__ == "__main__":
     unittest.main()
