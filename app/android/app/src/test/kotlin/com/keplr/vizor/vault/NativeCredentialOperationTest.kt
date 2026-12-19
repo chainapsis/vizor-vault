@@ -512,7 +512,7 @@ class NativeCredentialOperationTest {
         assertEquals(1, f.effects.retireBiometricCalls)
         assertEquals(listOf(2 to CredentialBiometric.INVALIDATED), f.backend.biometricDoneRecords)
         assertEquals(listOf(CredentialOutcome.UNAVAILABLE_RETIRED), f.terminals)
-        assertEquals(VaultFailureCode.UNAVAILABLE,
+        assertEquals(VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
             credentialFailure(CredentialOutcome.UNAVAILABLE_RETIRED).code)
         assertTrue(f.work.pending.isEmpty())
         owner.close()
@@ -928,7 +928,11 @@ class NativeCredentialOperationTest {
         assertEquals(VaultFailureCode.DENIED, credentialFailure(CredentialOutcome.DENIED).code)
         assertEquals(VaultFailureCode.DENIED, credentialFailure(CredentialOutcome.CONSUMED).code)
         assertEquals(VaultFailureCode.UNAVAILABLE, credentialFailure(CredentialOutcome.UNAVAILABLE).code)
-        assertEquals(VaultFailureCode.UNAVAILABLE, credentialFailure(CredentialOutcome.UNAVAILABLE_RETIRED).code)
+        assertEquals(VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
+            credentialFailure(CredentialOutcome.UNAVAILABLE_RETIRED).code)
+        assertEquals(VaultFailureCode.BIOMETRIC_POLICY_CHANGED_FINGERPRINT,
+            credentialFailure(CredentialOutcome.UNAVAILABLE_RETIRED,
+                policyChangedFailureCode = VaultFailureCode.BIOMETRIC_POLICY_CHANGED_FINGERPRINT).code)
         assertEquals(VaultFailureCode.INVALID_INPUT, credentialFailure(CredentialOutcome.INVALID_REQUEST).code)
         assertEquals(VaultFailureCode.INVALID_INPUT, credentialFailure(CredentialOutcome.INVALID_LEASE).code)
         assertEquals(VaultFailureCode.CUSTODY_MISSING, credentialFailure(CredentialOutcome.CUSTODY_MISSING).code)

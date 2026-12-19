@@ -256,7 +256,8 @@ internal sealed class VaultOperationExecution(
                     releaseUnusedGrant(prepared, grant)
                     val failure = if (code == CredentialOutcome.CANCELLED && owner.systemRevoked)
                         VaultFailure(VaultFailureCode.INACTIVE)
-                    else credentialFailure(code, owner.explicitUserRevoke)
+                    else credentialFailure(code, owner.explicitUserRevoke,
+                        biometricPresenter.policyChangedFailureCode)
                     retire(current, failure)
                     return@NativeCredentialRequest
                 }

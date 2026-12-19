@@ -81,8 +81,8 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
                 if (outcome == CredentialBiometric.SUCCESS) CredentialOutcome.COMPLETED
                 else when (outcome) {
                     CredentialBiometric.STORAGE, CredentialBiometric.NOT_CONFIGURED -> CredentialOutcome.STORAGE
-                    CredentialBiometric.UNAVAILABLE, CredentialBiometric.LOCKED_OUT,
-                    CredentialBiometric.INVALIDATED -> CredentialOutcome.UNAVAILABLE
+                    CredentialBiometric.UNAVAILABLE, CredentialBiometric.LOCKED_OUT -> CredentialOutcome.UNAVAILABLE
+                    CredentialBiometric.INVALIDATED -> CredentialOutcome.UNAVAILABLE_RETIRED
                     else -> CredentialOutcome.CANCELLED
                 })
             return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)

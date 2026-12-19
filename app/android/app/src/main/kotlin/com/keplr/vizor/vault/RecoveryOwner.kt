@@ -263,7 +263,8 @@ internal class AndroidRecoveryOwner(
                     credentialCancelled()
                 } else {
                     grant?.fill(0)
-                    finish(Result.failure(credentialFailure(code)))
+                    finish(Result.failure(credentialFailure(code,
+                        policyChangedFailureCode = AndroidVaultBiometrics.policyChangedFailureCode(activity))))
                 }
             },
         )

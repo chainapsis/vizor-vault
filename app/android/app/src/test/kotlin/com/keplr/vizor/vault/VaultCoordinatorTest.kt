@@ -1884,7 +1884,7 @@ class VaultCoordinatorTest {
             assertTrue(result!!.isFailure)
             assertEquals(when (outcome) {
                 AndroidVaultBiometrics.Outcome.NOT_CONFIGURED -> VaultFailureCode.STORAGE
-                AndroidVaultBiometrics.Outcome.INVALIDATED,
+                AndroidVaultBiometrics.Outcome.INVALIDATED -> VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS
                 AndroidVaultBiometrics.Outcome.UNAVAILABLE,
                 AndroidVaultBiometrics.Outcome.LOCKED_OUT -> VaultFailureCode.UNAVAILABLE
                 else -> VaultFailureCode.CANCELLED
@@ -1924,8 +1924,7 @@ class VaultCoordinatorTest {
         fun start() = f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, results::add)
         start(); f.scheduler.drain(); f.passcodePresenter.submit(); f.scheduler.drain()
         f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.INVALIDATED); f.scheduler.drain()
-        // Rust retires the changed enrollment and reports UNAVAILABLE_RETIRED.
-        assertEquals(VaultFailureCode.UNAVAILABLE,
+        assertEquals(VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
             (results.single().exceptionOrNull() as VaultFailure).code)
         assertEquals(0, commits)
         assertEquals(0, f.native.roundFinishes)

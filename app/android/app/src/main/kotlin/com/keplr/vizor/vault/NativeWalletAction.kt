@@ -38,7 +38,8 @@ internal class NativeWalletAction(
                 val completed = credentialCompleted(code)
                 val failure = if (code == CredentialOutcome.CANCELLED && owner.systemRevoked)
                     VaultFailure(VaultFailureCode.INACTIVE)
-                else credentialFailure(code)
+                else credentialFailure(code,
+                    policyChangedFailureCode = AndroidVaultBiometrics.policyChangedFailureCode(activity))
                 val result = if (completed) Result.success(Unit) else Result.failure(failure)
                 finish(result, lockUnlock = kind == 1 && !completed && owner.retireReason != "lock")
             },

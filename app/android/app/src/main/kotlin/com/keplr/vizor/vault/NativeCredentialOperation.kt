@@ -227,7 +227,11 @@ internal fun credentialCompleted(code: Int): Boolean = code in
 internal fun credentialBiometricRetired(code: Int): Boolean = code in
     setOf(CredentialOutcome.COMPLETED_RETIRED, CredentialOutcome.COMPLETED_CHANGED_RETIRED)
 
-internal fun credentialFailure(code: Int, cancelledByUser: Boolean = false): VaultFailure = when (code) {
+internal fun credentialFailure(
+    code: Int,
+    cancelledByUser: Boolean = false,
+    policyChangedFailureCode: VaultFailureCode = VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
+): VaultFailure = when (code) {
     CredentialOutcome.CANCELLED -> VaultFailure(VaultFailureCode.CANCELLED, cancelledByUser = cancelledByUser)
     CredentialOutcome.ABSENT, CredentialOutcome.STALE, CredentialOutcome.STALE_OPERATION ->
         VaultFailure(VaultFailureCode.CANCELLED)
@@ -237,8 +241,8 @@ internal fun credentialFailure(code: Int, cancelledByUser: Boolean = false): Vau
     CredentialOutcome.BUSY -> VaultFailure(VaultFailureCode.BUSY)
     CredentialOutcome.INACTIVE -> VaultFailure(VaultFailureCode.INACTIVE)
     CredentialOutcome.DENIED, CredentialOutcome.CONSUMED -> VaultFailure(VaultFailureCode.DENIED)
-    CredentialOutcome.UNAVAILABLE, CredentialOutcome.UNAVAILABLE_RETIRED ->
-        VaultFailure(VaultFailureCode.UNAVAILABLE)
+    CredentialOutcome.UNAVAILABLE -> VaultFailure(VaultFailureCode.UNAVAILABLE)
+    CredentialOutcome.UNAVAILABLE_RETIRED -> VaultFailure(policyChangedFailureCode)
     CredentialOutcome.INVALID_REQUEST, CredentialOutcome.INVALID_LEASE ->
         VaultFailure(VaultFailureCode.INVALID_INPUT)
     CredentialOutcome.CUSTODY_MISSING -> VaultFailure(VaultFailureCode.CUSTODY_MISSING)
