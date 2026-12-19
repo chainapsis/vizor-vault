@@ -511,7 +511,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertIn("intakeFault != nil || sourcePartBoundary != nil", source)
         self.assertIn("recordSourcePartSigningRoundReview(value)", bridge)
         self.assertIn("recordSourcePartSigningRoundTermination(value)", bridge)
-        handler = bridge.split("private func handleSigningRoundEvent", 1)[1].split(
+        handler = bridge.split("func handleSigningRoundEvent", 1)[1].split(
             "private func completeUnifiedSelectedCleanup", 1,
         )[0]
         self.assertIn("IOSAppE2E.recordSharedSpendEvent(event)", handler)
