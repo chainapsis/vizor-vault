@@ -152,6 +152,11 @@ pub(crate) fn lock() -> StepReply {
     call(6, [&[]; 8])
 }
 
+/// Command 5: bounded authorized read bound to the exact intent and grant.
+pub(crate) fn authorized_read(root: &[u8], intent: &[u8], grant: &[u8]) -> StepReply {
+    call(5, [root, &[], &[], &[], intent, &[], &[], grant])
+}
+
 /// Command 16: the durable document's capacity hint (one byte 0 or 1).
 pub(crate) fn capacity() -> StepReply {
     call(16, [&[]; 8])

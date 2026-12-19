@@ -594,6 +594,9 @@ def check_credential_abi(library):
                                     LifecycleResult),
         "vault_credential_take_grant": ([ctypes.c_uint64, pointer, ctypes.c_uint64],
                                         ctypes.c_uint32),
+        "vault_credential_authorized_read": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+                                              pointer, ctypes.c_size_t, ctypes.c_uint64],
+                                             CredentialWork),
     }
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
@@ -615,6 +618,9 @@ def check_credential_abi(library):
     assert library.vault_credential_cancel(0xDEAD, 1, 1).reply == 6  # ABSENT
     grant = (ctypes.c_uint8 * 32)()
     assert library.vault_credential_take_grant(0xDEAD, grant, 1) == 2  # InvalidHandle
+    refused_read = library.vault_credential_authorized_read(0, None, 0, None, 0, 1_000_000)
+    assert refused_read.status == 1  # InvalidInput
+    assert refused_read.work == 0 and refused_read.bytes.len == 0
 
     ticket = library.vault_work_begin(5)
     assert ticket != 0

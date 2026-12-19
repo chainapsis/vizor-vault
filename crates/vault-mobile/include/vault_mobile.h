@@ -162,6 +162,7 @@ enum {
 #define VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL 5u
 #define VAULT_CREDENTIAL_KIND_PHRASE_VIEW 6u
 #define VAULT_CREDENTIAL_KIND_NETWORK_SWITCH 7u
+#define VAULT_CREDENTIAL_KIND_CHANGE 8u
 #define VAULT_CREDENTIAL_PURPOSE_UNLOCK 1u
 #define VAULT_CREDENTIAL_PURPOSE_CURRENT 2u
 #define VAULT_CREDENTIAL_PURPOSE_SET 3u
@@ -1522,6 +1523,15 @@ VaultLifecycleResult vault_credential_cancel(uint64_t ticket, uint32_t reason,
     uint64_t now_ms);
 /* Takes the one-use grant/continuation after a completed step exactly once. */
 uint32_t vault_credential_take_grant(uint64_t ticket, uint8_t *out, uint64_t now_ms);
+/* Bounded authorized read for a completed selected-wallet re-authorization
+ * (kinds 4..=7): consumes the flow's terminal one-use grant with wallet
+ * command 5, releases it with command 10 after dropping the Viewing lock, and
+ * returns the bounded 80-byte protected record in bytes. Free with
+ * vault_mobile_free. */
+VaultCredentialWork vault_credential_authorized_read(uint64_t ticket,
+    const uint8_t *root, size_t root_len,
+    const uint8_t *intent, size_t intent_len,
+    uint64_t now_ms);
 /* The process camera slot. One slot exists; native never names a scan alias.
  * vault_camera_reserve registers a view by live work ticket and view id and
  * returns the camera id in ticket. CAMERA_CHANGED tells native to read the

@@ -3,11 +3,12 @@
 //! The accepted S6a flow owns authentication, the grant and every ending. This
 //! module consumes that terminal one-use grant on the worker: wallet command 5
 //! performs the bounded authorized read, then command 10 releases the grant
-//! after the Viewing lock is dropped. Lock, expiry and cancel reach the terminal
-//! flow through the existing credential owner and drop its grant before this
-//! module can take it.
+//! after the Viewing lock is dropped. Lock, expiry, cancel and ending the work
+//! ticket reach the terminal flow through the existing credential owner and
+//! drop its grant before this module can take it, or refuse the late result.
 
 use super::*;
+use crate::viewing_api::word_borrow::SETUP_BORROW_KIND_PHRASE;
 use crate::wallet_api::steps;
 use zeroize::Zeroizing;
 
@@ -21,14 +22,72 @@ fn empty_work(status: VaultNativeStatus) -> VaultCredentialWork {
     }
 }
 
-/// Single seam with S5a's word borrow for the phrase view entry. S5a's pending
-/// signatures are `SETUP_BORROW_KIND_PHRASE = 3`,
-/// `WordBorrows::open(ticket, revision, kind, round) -> Result<u64, BorrowRefusal>`,
-/// `WordBorrows::view_for(ticket) -> Option<BorrowView>` (never `view()` for
-/// this owner's state), and `WordBorrows::release_owner_gone(ticket)`. The call
-/// stays here until the S5a interface is accepted and merged.
+/// Holds the consumed grant for the whole read. Command 10 runs exactly once
+/// on every return, early refusal and panic; the in-flight mark it clears lets
+/// a concurrent Lock, expiry or cancel reach the terminal flow.
+struct AuthorizedReadGrant {
+    ticket: u64,
+    grant: Arc<Zeroizing<Vec<u8>>>,
+}
+
+impl Drop for AuthorizedReadGrant {
+    fn drop(&mut self) {
+        if let Ok(mut owner) = healthy_lock()
+            && let Some(flow) = owner.operation.current_mut(self.ticket)
+        {
+            flow.post_grant_read = false;
+        }
+        let _ = cancel_wallet(Some(Arc::clone(&self.grant)));
+    }
+}
+
+/// Single seam with S5a's process word borrow for the phrase view entry.
+/// `vault_work_end` settles a dead owner through
+/// `WordBorrows::release_owner_gone(ticket)`, so this side only opens and
+/// consumes the exact ticket's borrow once after the authorized read.
 fn begin_phrase_word_view(ticket: u64, payload: &[u8], now_ms: u64) -> VaultNativeStatus {
-    let _ = (ticket, payload, now_ms);
+    if payload.len() != vault_store::native_vault::PAYLOAD_BYTES || ticket == 0 {
+        return VaultNativeStatus::InvalidInput;
+    }
+    let Ok(mut owner) = healthy_lock() else {
+        return VaultNativeStatus::Internal;
+    };
+    let revision = {
+        let Some(flow) = owner.operation.current(ticket) else {
+            return VaultNativeStatus::InvalidHandle;
+        };
+        if flow.kind != VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+            || flow.active()
+            || flow.release.reason().is_some()
+            || flow.expired(now_ms)
+        {
+            return VaultNativeStatus::ViewingStale;
+        }
+        if owner.words.view_for(ticket).is_some() {
+            return VaultNativeStatus::ViewingStale;
+        }
+        flow.revision
+    };
+    let generation = match owner
+        .words
+        .open(ticket, revision, SETUP_BORROW_KIND_PHRASE, 0)
+    {
+        Ok(generation) => generation,
+        Err(crate::viewing_api::word_borrow::BorrowRefusal::Busy)
+        | Err(crate::viewing_api::word_borrow::BorrowRefusal::Stale) => {
+            return VaultNativeStatus::ViewingStale;
+        }
+        Err(crate::viewing_api::word_borrow::BorrowRefusal::Fenced) => {
+            return VaultNativeStatus::Internal;
+        }
+    };
+    if owner.words.consume(ticket, revision, generation).is_err()
+        || !owner
+            .words
+            .open_at(ticket, revision, SETUP_BORROW_KIND_PHRASE)
+    {
+        return VaultNativeStatus::Internal;
+    }
     VaultNativeStatus::Ok
 }
 
@@ -92,44 +151,53 @@ pub(super) unsafe fn authorized_read(
             || flow.verification_only
             || !live
             || !completed
-            || flow.cancel_reason.is_some()
+            || flow.release.reason().is_some()
             || flow.expired(now_ms)
         {
             flow.drop_grant();
-            let dropped = std::mem::take(&mut flow.dropped_grants);
-            let status = VaultNativeStatus::InvalidHandle;
+            let ticket = flow.ticket;
+            let dropped = flow.release.take_grants();
             drop(owner);
-            release_dropped_grants(dropped);
-            return empty_work(status);
+            release_credential_grants_off_main(ticket, dropped);
+            return empty_work(VaultNativeStatus::InvalidHandle);
         }
         let Some(grant) = flow.grant.take() else {
             return empty_work(VaultNativeStatus::InvalidHandle);
         };
+        flow.post_grant_read = true;
         (flow.kind, grant, flow.revision)
     };
     let grant = Arc::new(grant);
-    let reply = steps::authorized_read(
-        root.as_slice(),
-        intent.as_slice(),
-        grant.as_slice(),
-    );
-    // Command 5 consumed the read authorization when it succeeded. Command 10
-    // verifies or releases the same one-use token after the Viewing lock was
-    // dropped; both the success and failure paths clear it exactly once.
-    let _ = cancel_wallet(Some(Arc::clone(&grant)));
+    let _release = AuthorizedReadGrant {
+        ticket,
+        grant: Arc::clone(&grant),
+    };
+    #[cfg(test)]
+    if test_hooks::take_panic_before_read() {
+        panic!("test-only authorized read panic");
+    }
+    let reply = steps::authorized_read(root.as_slice(), intent.as_slice(), grant.as_slice());
     drop(root);
     if reply.code != steps::STEP_OK || reply.extra.len() != 80 {
         return empty_work(VaultNativeStatus::ViewingStale);
     }
     let payload = Zeroizing::new(reply.extra.to_vec());
-    let Ok(owner) = healthy_lock() else {
-        return empty_work(VaultNativeStatus::Internal);
-    };
-    let Some(flow) = owner.operation.current(ticket) else {
-        return empty_work(VaultNativeStatus::ViewingStale);
-    };
-    if flow.active() || flow.cancel_reason.is_some() || flow.expired(now_ms) {
-        return empty_work(VaultNativeStatus::ViewingStale);
+    {
+        let Ok(owner) = healthy_lock() else {
+            return empty_work(VaultNativeStatus::Internal);
+        };
+        let live = owner.private_work.live(ticket);
+        let Some(flow) = owner.operation.current(ticket) else {
+            return empty_work(VaultNativeStatus::ViewingStale);
+        };
+        if !live
+            || flow.kind != kind
+            || flow.active()
+            || flow.release.reason().is_some()
+            || flow.expired(now_ms)
+        {
+            return empty_work(VaultNativeStatus::ViewingStale);
+        }
     }
     if kind == VAULT_CREDENTIAL_KIND_PHRASE_VIEW {
         let status = begin_phrase_word_view(ticket, payload.as_slice(), now_ms);
@@ -143,5 +211,31 @@ pub(super) unsafe fn authorized_read(
         revision,
         reserved: 0,
         bytes: into_buffer(payload.to_vec()),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn phrase_borrow_for_test(ticket: u64) -> Option<(u32, u32, u32)> {
+    let owner = healthy_lock().ok()?;
+    owner
+        .words
+        .view_for(ticket)
+        .map(|view| (view.kind, view.round, view.revision))
+}
+
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::cell::Cell;
+
+    thread_local! {
+        static PANIC_BEFORE_READ: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) fn panic_before_authorized_read() {
+        PANIC_BEFORE_READ.with(|flag| flag.set(true));
+    }
+
+    pub(super) fn take_panic_before_read() -> bool {
+        PANIC_BEFORE_READ.with(|flag| flag.replace(false))
     }
 }
