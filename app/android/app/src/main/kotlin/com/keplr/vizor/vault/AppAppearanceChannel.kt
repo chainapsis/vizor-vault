@@ -10,6 +10,20 @@ import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
+/** Thin relay over Rust `vault_appearance_begin` / `vault_appearance_finish`. */
+internal interface AppearanceTicketBackend {
+    fun begin(nowMs: Long): ByteArray?
+    fun finish(ticket: Long, workStatus: Int, theme: Int, nowMs: Long): ByteArray?
+}
+
+internal object RustAppearanceTicketBackend : AppearanceTicketBackend {
+    override fun begin(nowMs: Long): ByteArray? = NativeBridge.appearanceBegin(nowMs)
+    override fun finish(ticket: Long, workStatus: Int, theme: Int, nowMs: Long): ByteArray? =
+        NativeBridge.appearanceFinish(ticket, workStatus, theme, nowMs)
+}
+
+internal var appearanceTicketBackend: AppearanceTicketBackend = RustAppearanceTicketBackend
+
 /** Only public display preferences cross this channel; no wallet/session authority. */
 internal class AppAppearanceChannel(
     activity: Activity,
@@ -20,12 +34,10 @@ internal class AppAppearanceChannel(
     private val channel = MethodChannel(messenger, "com.keplr.vizor.vault/app_appearance")
     private var repaint: (() -> Unit)? = changed
     private val main = Handler(Looper.getMainLooper())
-    private var request = 0L
 
     private companion object {
         // Serialize across engine replacement, including failed-commit rollback.
         val storage = Executors.newSingleThreadExecutor()
-        const val REQUEST_MS = 1500L
         const val PASSWORD_KEYBOARD_DEFAULT = true
     }
 
@@ -83,27 +95,57 @@ internal class AppAppearanceChannel(
             result.error("invalid_argument", "Invalid theme request.", null); return
         }
         val context = currentActivity()?.applicationContext ?: return unavailable(result)
-        val ticket = ++request
-        val deadline = SystemClock.elapsedRealtime() + REQUEST_MS
+        val begun = appearanceTicketBackend.begin(SystemClock.elapsedRealtime())
+        if (begun == null || begun.size != 20) return unavailable(result)
+        val b = java.nio.ByteBuffer.wrap(begun).order(java.nio.ByteOrder.BIG_ENDIAN)
+        val beginStatus = b.int
+        val ticket = b.long
+        val deadline = b.long
+        if (beginStatus != VaultStatusCode.OK || ticket == 0L) return unavailable(result)
         storage.execute {
-            val observed = try {
-                if (SystemClock.elapsedRealtime() >= deadline) null
-                else if (theme != null) AppThemePreferences.write(context, theme)
-                else AppThemePreferences.read(context)
-            } catch (_: Exception) { null }
+            var workStatus = AppearanceWork.FAILED
+            var observed: AppTheme? = null
+            try {
+                if (SystemClock.elapsedRealtime() < deadline) {
+                    observed = if (theme != null) AppThemePreferences.write(context, theme)
+                    else AppThemePreferences.read(context)
+                    workStatus = AppearanceWork.OK
+                }
+            } catch (_: Exception) {
+                workStatus = AppearanceWork.FAILED
+            }
+            val themeCode = when (observed) {
+                AppTheme.LIGHT -> AppearanceTheme.LIGHT
+                AppTheme.DARK -> AppearanceTheme.DARK
+                else -> AppearanceTheme.SYSTEM
+            }
             main.post {
+                val finished = appearanceTicketBackend.finish(
+                    ticket, workStatus, themeCode, SystemClock.elapsedRealtime(),
+                )
                 val activity = currentActivity()
-                if (activity == null || ticket != request || observed == null ||
-                    SystemClock.elapsedRealtime() >= deadline) {
+                if (activity == null || finished == null || finished.size != 16) {
+                    return@post unavailable(result)
+                }
+                val f = java.nio.ByteBuffer.wrap(finished).order(java.nio.ByteOrder.BIG_ENDIAN)
+                val status = f.int
+                val outcome = f.int
+                val approvedTheme = when (f.int) {
+                    AppearanceTheme.LIGHT -> AppTheme.LIGHT
+                    AppearanceTheme.DARK -> AppTheme.DARK
+                    else -> AppTheme.SYSTEM
+                }
+                val apply = f.int
+                if (status != VaultStatusCode.OK || outcome != AppearanceOutcome.COMPLETED || apply != 1) {
                     return@post unavailable(result)
                 }
                 try {
-                    AppAppearance.apply(activity, observed)
+                    AppAppearance.apply(activity, approvedTheme)
                     repaint?.invoke()
                 } catch (_: Exception) {
                     return@post unavailable(result)
                 }
-                result.success(mapOf("version" to 1, "theme" to observed.wire))
+                result.success(mapOf("version" to 1, "theme" to approvedTheme.wire))
             }
         }
     }

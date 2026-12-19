@@ -31,17 +31,6 @@ internal data class NativeAdditionSnapshot( val ticket: Long, val phase: Int, va
             source.int
             val retry = source.long
             return NativeAdditionSnapshot(ticket, phase, action, revision, outcome, flags, retry) } } }
-internal data class NativeCredentialSnapshot( val ticket: Long, val action: Int, val revision: Int, val outcome: Int, val flags: Int, val retryDelayMs: Long, ) { companion object { fun decode(packet: ByteArray?): NativeCredentialSnapshot { if (packet == null || packet.size != 32) throw VaultFailure(VaultFailureCode.NATIVE)
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            return NativeCredentialSnapshot( source.long, source.int, source.int, source.int, source.int, source.long, ) } } }
-internal data class NativeCredentialPrompt( val purpose: Int, val method: Int, val feedback: Int, val delayMs: Long, ) { companion object { fun decode(packet: ByteArray?): NativeCredentialPrompt { if (packet == null || packet.size != 24) throw VaultFailure(VaultFailureCode.NATIVE)
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            val purpose = source.int
-            val method = source.int
-            val feedback = source.int
-            source.int
-            return NativeCredentialPrompt(purpose, method, feedback, source.long) } } }
-internal class NativeCredentialWork( val status: Int, val work: Int, val revision: Int, val reserved: Int, val bytes: ByteArray, ) : AutoCloseable { override fun close() = bytes.fill(0) }
 internal fun decodeSnapshotWork(packet: ByteArray?, limit: Int = 128): Pair<ByteArray, ByteBuffer>? { if (packet == null) return null
     return try { if (packet.size < 20) return null
         val packetCopy = packet.copyOf()

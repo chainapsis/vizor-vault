@@ -53,6 +53,11 @@ val biometricLifecycleE2e = providers.gradleProperty("vaultBiometricLifecycleE2e
 require(!biometricLifecycleE2e.get() || nativeE2e.get()) {
     "Biometric lifecycle instrumentation requires the isolated native E2E source set."
 }
+val settingsE2e = providers.gradleProperty("vaultSettingsE2e")
+    .map { it.toBooleanStrict() }.orElse(false)
+require(!settingsE2e.get() || nativeE2e.get()) {
+    "Settings instrumentation requires the isolated native E2E source set."
+}
 require(!sourcePartBoundaryE2e.get() || nativeE2e.get()) {
     "Source-part boundary instrumentation requires the isolated native E2E source set."
 }
@@ -132,6 +137,7 @@ android {
                 multiWalletE2e.get() -> "com.keplr.vizor.vault.MultiWalletInstrumentation"
                 creationModeE2e.get() -> "com.keplr.vizor.vault.CreationModeInstrumentation"
                 biometricLifecycleE2e.get() -> "com.keplr.vizor.vault.BiometricLifecycleInstrumentation"
+                settingsE2e.get() -> "com.keplr.vizor.vault.S6cSettingsInstrumentation"
                 else -> "com.keplr.vizor.vault.RecoveryInstrumentation"
             }
         }

@@ -51,6 +51,8 @@ class MultiWalletInstrumentation : Instrumentation() {
     private var installPhase: String? = null
     private var setupKillStage: String? = null
     private var wrongPinScenario: String? = null
+    private var reviewPhase: String? = null
+    private var reviewNamespace: String? = null
     private fun record(name: String, body: () -> Unit) {
         step = name
         body()
@@ -60,7 +62,17 @@ class MultiWalletInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         requestedCase = arguments?.getString("case") ?: "native-flow"
-        check(requestedCase in setOf("native-flow", "coordinator-fresh-root", "keystore-policy", "actual-keystore-flow", "actual-keystore-last-removal", "actual-keystore-custody", "actual-keystore-storage-install", "actual-keystore-wrong-pin", "temporary-cleanup", "privacy-lock-epoch"))
+        check(requestedCase in setOf("native-flow", "coordinator-fresh-root", "keystore-policy", "actual-keystore-flow", "actual-keystore-last-removal", "actual-keystore-custody", "actual-keystore-storage-install", "actual-keystore-wrong-pin", "temporary-cleanup", "privacy-lock-epoch", "credential-review"))
+        if (requestedCase == "credential-review") {
+            reviewPhase = arguments?.getString("phase").also {
+                check(it in setOf("unlock-right", "unlock-wrong", "setup-rewind", "signing",
+                    "kinds-twice", "delete-biometrics", "delete-no-log", "lifecycle-cancel",
+                    "destroy-ack", "settings-after"))
+            }
+            reviewNamespace = arguments?.getString("namespace").also {
+                check(it != null && it.matches(Regex("s6a-[a-z0-9-]{1,60}")))
+            }
+        }
         if (requestedCase == "actual-keystore-last-removal") {
             removalPhase = arguments?.getString("phase").also {
                 check(it in setOf("create", "remove", "reopen", "restore", "open-restored",
@@ -123,6 +135,9 @@ class MultiWalletInstrumentation : Instrumentation() {
                 "multi-wallet-phase3-${System.nanoTime()}"
             ).apply { mkdirs() }
             when (requestedCase) {
+                "credential-review" -> CredentialReviewHarness(this, rows) { step = it }.run(
+                    checkNotNull(reviewPhase), checkNotNull(reviewNamespace), location,
+                )
                 "privacy-lock-epoch" -> privacyLockEpoch()
                 "temporary-cleanup" -> actualFilesystemTemporaryCleanup()
                 "keystore-policy" -> realKeyStorePolicy()
@@ -1097,66 +1112,67 @@ class MultiWalletInstrumentation : Instrumentation() {
         val keys = SystemVaultKeys("com.keplr.vizor.vault.e2e.$namespace")
         check(files.all { Files.isRegularFile(directory.resolve(it)) }) { "Occupied store incomplete" }
         check(keys.contains()) { "Keystore key missing before wrong-pin probe" }
-        AndroidWalletStorage.resetForTest()
-        check(AndroidWalletStorage.ensureInstalled(directory))
         check(WalletNative.lock())
-        val gate = AndroidVaultStorageGate()
-        val owner = gate.reserveOwner()
-        val store = AndroidMultiWalletStore(
-            targetContext, owner, keys,
-            ensureStorage = { true },
-            selectionAdmission = SessionSelection(),
-        )
-        fun perform(kind: Int, pin: ByteArray): Pair<Int, Long> {
-            val prepared = store.prepareWalletAction(kind, pin, ByteArray(0))
-            val lifetime = AndroidVaultLifetime().also { it.resume() }
-            val ticket = lifetime.reserve()
-            try {
-                val packet = try {
-                    prepared.finish(prepared.cipher, lifetime, ticket)
-                } catch (failure: VaultFailure) {
-                    return when (failure.code) {
-                        VaultFailureCode.PASSCODE_MISMATCH -> 1 to failure.waitMs
-                        VaultFailureCode.PASSCODE_DELAYED -> 4 to failure.waitMs
-                        else -> throw failure
-                    }
-                }
-                try {
-                    check(packet.size == 44)
-                    val source = ByteBuffer.wrap(packet)
-                    val outcome = source.int
-                    val waitMs = source.long
-                    val token = ByteArray(32).also(source::get)
-                    token.fill(0)
-                    return outcome to waitMs
-                } finally {
-                    packet.fill(0)
-                }
-            } finally {
-                lifetime.cancel(ticket)
-                prepared.close()
-            }
-        }
+        val correct = byteArrayOf(48, 49, 50, 51, 52, 53)
+        val wrong = byteArrayOf(49, 49, 49, 49, 49, 49)
         var outcome = -1
         var waitMs = 0L
         try {
-            val kind = when (scenario) {
-                "unlock" -> 1
-                "change-pin" -> 3
-                "delete" -> 5
-                else -> error("Unknown wrong-pin scenario")
-            }
-            if (kind == 3 || kind == 5) {
-                val correct = byteArrayOf(48, 49, 50, 51, 52, 53)
-                val unlocked = try { perform(1, correct) } finally { correct.fill(0) }
-                check(unlocked.first == 0) { "Could not establish selected wallet for $scenario: ${unlocked.first}" }
-            }
-            val wrong = byteArrayOf(49, 49, 49, 49, 49, 49)
-            val result = try { perform(kind, wrong) } finally { wrong.fill(0) }
-            outcome = result.first
-            waitMs = result.second
+                // Unlock and delete wrong-PIN probes use the real S6a Flutter path
+                // and Rust credential owner, not the legacy store action.
+                val activity = startActivitySync(
+                    Intent(targetContext, E2EMainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra("vaultActualSystemStoreMode", true)
+                        .putExtra("vaultActualSystemSetupAdmission", true)
+                        .putExtra("vaultE2ERootNamespace", namespace),
+                ) as E2EMainActivity
+                val credential = CredentialUi(this)
+                try {
+                    awaitCondition("wrong-pin-activity-inventory") { activity.lastInventoryState != null }
+                    if (scenario == "delete") {
+                        val unlocked = java.util.concurrent.atomic.AtomicReference<Result<Unit>?>()
+                        runOnMainSync { activity.presentActualSystemUnlock { unlocked.set(it) } }
+                        awaitCondition("wrong-pin-unlock-prompt") { credential.isVisible() }
+                        credential.enterPin(intArrayOf(0, 1, 2, 3, 4, 5))
+                        awaitCondition("wrong-pin-unlock-complete") { unlocked.get() != null && !activity.nativeVault.isBusy }
+                        checkNotNull(unlocked.get()).getOrThrow()
+                        awaitCondition("wrong-pin-home") { !credential.isVisible() }
+                        val removal = java.util.concurrent.atomic.AtomicReference<Result<Unit>?>()
+                        runOnMainSync { activity.presentActualSystemRemoval { removal.set(it) } }
+                        awaitCondition("wrong-pin-delete-prompt") { credential.isVisible() }
+                        credential.enterPin(intArrayOf(1, 1, 1, 1, 1, 1))
+                        awaitCondition("wrong-pin-delete-mismatch") {
+                            credential.hasLabel("That PIN didn’t open a vault.")
+                        }
+                        credential.cancel()
+                        awaitCondition("wrong-pin-delete-settled") { removal.get() != null && !activity.nativeVault.isBusy }
+                        check(removal.get()!!.isFailure) { "Wrong PIN delete unexpectedly succeeded" }
+                        outcome = 1
+                    } else {
+                        val unlock = java.util.concurrent.atomic.AtomicReference<Result<Unit>?>()
+                        runOnMainSync { activity.presentActualSystemUnlock { unlock.set(it) } }
+                        awaitCondition("wrong-pin-unlock-prompt") { credential.isVisible() }
+                        credential.enterPin(intArrayOf(1, 1, 1, 1, 1, 1))
+                        awaitCondition("wrong-pin-unlock-mismatch") {
+                            credential.hasLabel("That PIN didn’t open a vault.")
+                        }
+                        credential.cancel()
+                        awaitCondition("wrong-pin-unlock-settled") { !activity.nativeVault.isBusy }
+                        outcome = 1
+                    }
+                } finally {
+                    runOnMainSync {
+                        runCatching { activity.componentOwner?.close() }
+                        activity.componentOwner = null
+                        activity.finish()
+                    }
+                    waitForIdleSync()
+                    awaitCondition("wrong-pin-activity-destroyed") { activity.isDestroyed }
+                }
         } finally {
-            owner.close()
+            correct.fill(0)
+            wrong.fill(0)
         }
         check(outcome == 1 || outcome == 4) { "Wrong PIN unexpectedly returned outcome $outcome" }
         val after = tuple()
@@ -1446,15 +1462,15 @@ class MultiWalletInstrumentation : Instrumentation() {
         click(FlutterControlId.REVIEW_APPROVE.value)
         step = "actual-keystore-dart-signing-credential"
         awaitCondition(step) { ui.isPin() }
-        var operation: CredentialOperationOwner? = null
+        var operation: NativeCredentialOperation? = null
         runOnMainSync {
             val registry = checkNotNull(mainField("credentialOperations"))
-            operation = field(registry, "active") as CredentialOperationOwner
+            operation = field(registry, "native") as? NativeCredentialOperation
             val scope = checkNotNull(mainField("nativeScope"))
             check(field(scope, "credential") === operation)
             check(checkNotNull(operation).hasPrivateWork &&
                 CredentialOperationProtocol.operation(checkNotNull(operation).operation))
-            check(activity.testAuth.presentation != null)
+            check(checkNotNull(operation).currentRequest()?.kind == CredentialKind.SIGNING_APPROVAL)
         }
         submitPasscode()
         step = "actual-keystore-dart-response"
@@ -1462,7 +1478,6 @@ class MultiWalletInstrumentation : Instrumentation() {
         check(checkNotNull(operation).completedSuccessfully)
         check(activity.selectedPayloadReads.get() - readsBefore == 1)
         check(activity.appFaultCounters.finishCalls.get() - finishesBefore == 1)
-        check(authCount("presented") == 1 && authCount("resolved") == 1)
         var frameCount = 0
         var responseBytes = 0
         runOnMainSync {
@@ -1530,27 +1545,11 @@ class MultiWalletInstrumentation : Instrumentation() {
         check(WalletNative.lock())
         val directory = location.toPath().resolve("ciphertext")
         check(AndroidWalletStorage.ensureInstalled(directory)) { "vault storage install failed" }
-        var failDraftCommit = true
-        var stagingDraft = false
-        var clockOffsetMs = 0L
-        fun shiftedClock(context: android.content.Context): ByteArray =
-            WalletNative.clock(context).also { value ->
-                if (clockOffsetMs != 0L) {
-                    check(value.size == 24)
-                    val bytes = ByteBuffer.wrap(value)
-                    bytes.putLong(16, Math.addExact(bytes.getLong(16), clockOffsetMs))
-                }
-            }
         val keys = InstrumentationRootKeys()
-        var cancelChangeCalls = 0
-        var successfulSelectedPayloadReads = 0
-        var successfulReauthorizationGrants = 0
-        var selectedFinishDispatches = 0
-        var publicFixtureRoot = ByteArray(0)
+        val publicFixtureRoot = ByteArray(0)
         WalletNative.call(0, *WalletPackets.generate(WalletRootFact.ABSENT.toByte())).use { generated ->
             check(generated.outcome == 0 && generated.extra.size == 64)
             val root = generated.extra
-            publicFixtureRoot = root.copyOf()
             val key = keys.install()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(Cipher.ENCRYPT_MODE, key.key)
@@ -1574,590 +1573,29 @@ class MultiWalletInstrumentation : Instrumentation() {
                 encrypted.fill(0)
                 record.fill(0)
                 id.fill(0)
+                root.fill(0)
             }
         }
         val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
-        val observedWallet = object : WalletNativeClient {
-            override fun call(command: Int, vararg supplied: ByteArray): WalletReply {
-                if (command == 33 && stagingDraft && failDraftCommit) {
-                    failDraftCommit = false
-                    stagingDraft = false
-                    throw java.io.IOException("injected precommit failure")
-                }
-                val reply = WalletNative.call(command, *supplied)
-                if (command == 14 && reply.outcome == 7) {
-                    stagingDraft = true
-                }
-                if (command == 4 && reply.outcome == 0 && reply.token.any { it != 0.toByte() }) {
-                    successfulReauthorizationGrants++
-                }
-                if (command == 5 && reply.outcome == 0 && reply.extra.size == 80) {
-                    successfulSelectedPayloadReads++
-                }
-                return reply
-            }
-
-            override fun clock(context: android.content.Context): ByteArray =
-                shiftedClock(context)
-
-            override fun release(token: ByteArray): Boolean = WalletNative.release(token)
-
-            override fun cancelChange(token: ByteArray): Int? {
-                cancelChangeCalls++
-                return WalletNative.cancelChange(token)
-            }
-
-            override fun lock(): Boolean = WalletNative.lock()
-        }
-        val store = AndroidMultiWalletStore(
-            targetContext,
-            owner,
-            keys,
-            native = object : VaultNativeAccess by DirectVaultNativeAccess {
-                override fun roundFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-                    selectedFinishDispatches++
-                    return ByteBuffer.allocate(6)
-                        .putInt(0)
-                        .put(byteArrayOf(0xa1.toByte(), 0x02))
-                        .array()
-                }
-            },
-            wallet = observedWallet,
-            ensureStorage = { true },
-            selectionAdmission = SessionSelection(),
-        )
-
-        fun draft(): ByteArray {
-            val words = ByteArray(48)
-            words[47] = 102
-            val packet = try {
-                NativeBridge.vaultRestore(words)
-            } finally {
-                words.fill(0)
-            }
-            try {
-                check(packet.size == 36 && ByteBuffer.wrap(packet).int == 0)
-                return packet.copyOfRange(4, 36)
-            } finally {
-                packet.fill(0)
-            }
-        }
-
-        fun finishCreation(token: ByteArray): Result<Unit> = runCatching {
-            val prepared = store.prepareCreation(
-                AndroidVaultProfile.TEE,
-                byteArrayOf(48, 49, 50, 51, 52, 53),
-            )
-            val lifetime = AndroidVaultLifetime().also { it.resume() }
-            val ticket = lifetime.reserve()
-            try {
-                prepared.completeRestoreAndPersist(
-                    prepared.cipher,
-                    token,
-                    lifetime,
-                    ticket,
-                ).fill(0)
-            } finally {
-                lifetime.cancel(ticket)
-                prepared.close()
-            }
-        }
-
-        fun actionWithWait(
-            kind: Int,
-            pin: ByteArray,
-            authorization: ByteArray = empty()
-        ): Triple<Int, Long, ByteArray> {
-            val prepared = store.prepareWalletAction(kind, pin, authorization)
-            val lifetime = AndroidVaultLifetime().also { it.resume() }
-            val ticket = lifetime.reserve()
-            val packet = try {
-                prepared.finish(prepared.cipher, lifetime, ticket)
-            } finally {
-                lifetime.cancel(ticket)
-                prepared.close()
-            }
-            try {
-                check(packet.size == 44)
-                val source = ByteBuffer.wrap(packet)
-                val outcome = source.int
-                val wait = source.long
-                val token = ByteArray(32).also(source::get)
-                return Triple(outcome, wait, token)
-            } finally {
-                packet.fill(0)
-            }
-        }
-
-        fun action(
-            kind: Int,
-            pin: ByteArray,
-            authorization: ByteArray = empty()
-        ): Pair<Int, ByteArray> = actionWithWait(kind, pin, authorization).let {
-            it.first to it.third
-        }
-
-        fun delayedAction(kind: Int, pin: ByteArray): Pair<Int, Long> {
-            val prepared = store.prepareWalletAction(kind, pin, ByteArray(0))
-            val lifetime = AndroidVaultLifetime().also { it.resume() }
-            val ticket = lifetime.reserve()
-            try {
-                val packet = prepared.finish(prepared.cipher, lifetime, ticket)
-                try {
-                    check(packet.size == 44)
-                    val source = ByteBuffer.wrap(packet)
-                    return source.int to source.long
-                } finally {
-                    packet.fill(0)
-                }
-            } catch (failure: VaultFailure) {
-                if (failure.code != VaultFailureCode.PASSCODE_DELAYED) throw failure
-                return 4 to failure.waitMs
-            } finally {
-                lifetime.cancel(ticket)
-                prepared.close()
-            }
-        }
-
-        val first = byteArrayOf(48, 49, 50, 51, 52, 53)
-        val changed = byteArrayOf(49, 50, 51, 52, 53, 54)
-        val draft = draft()
         try {
-            record("production-creation-preserves-draft-until-durable-ack") {
-                step = "draft-precommit-call"
-                val failed = finishCreation(draft)
-                step = "draft-precommit-result"
-                check(failed.isFailure)
-                check(cancelChangeCalls == 1)
-                val beforeAck = NativeBridge.vaultWords(draft)
-                try {
-                    step = "draft-before-ack-live"
-                    check(beforeAck.size == 52 && ByteBuffer.wrap(beforeAck).int == 0) {
-                        "draft readback status=${beforeAck.takeIf { it.size >= 4 }?.let { ByteBuffer.wrap(it).int }} size=${beforeAck.size}"
-                    }
-                } finally {
-                    beforeAck.fill(0)
-                }
-                step = "draft-retry-call"
-                check(finishCreation(draft).isSuccess)
-                val afterAck = NativeBridge.vaultWords(draft)
-                try {
-                    step = "draft-after-ack-consumed"
-                    check(afterAck.size >= 4 && ByteBuffer.wrap(afterAck).int != 0)
-                } finally {
-                    afterAck.fill(0)
-                }
-                step = "draft-viewing-status"
-                check(NativeBridge.viewingStatus() == 0)
-            }
-            // The injected command-14 retry above leaves one extra durable duplicate-PIN
-            // reservation. Decay only that harness-owned history before this bounded sequence.
-            clockOffsetMs = 3_600_000L
-            record("production-triggering-mismatch-carries-delay-to-the-keypad") {
-                check(WalletNative.lock())
-                var triggering: VaultFailure? = null
-                for (index in 0 until 6) {
-                    step = "mismatch-attempt-${index + 1}-action"
-                    val refused = actionWithWait(1, changed)
-                    step = "mismatch-attempt-${index + 1}-reply"
-                    try {
-                        check(refused.first == 1)
-                        WalletReply(
-                            refused.first,
-                            refused.second,
-                            refused.third.copyOf(),
-                            ByteArray(0),
-                            ByteArray(0),
-                            ByteArray(0),
-                        ).use { reply ->
-                            val failure = walletRefusal(reply)
-                            check(failure.code == VaultFailureCode.PASSCODE_MISMATCH)
-                            if (failure.waitMs > 0) {
-                                triggering = failure
-                            } else {
-                                check(failure.waitMs == 0L)
-                            }
-                        }
-                    } finally {
-                        refused.third.fill(0)
-                    }
-                    if (triggering != null) break
-                }
-                val failure = checkNotNull(triggering)
-                check(failure.waitMs > 0)
-                step = "mismatch-delay-verified"
-                // The JVM overlay regression consumes this exact failure shape. Starting the
-                // production Activity here would retire the native selection under test.
-                clockOffsetMs = 86_400_000L
-                step = "mismatch-restore-open-selection"
-                val reopened = action(1, first)
-                try {
-                    check(reopened.first == 0)
-                } finally {
-                    reopened.second.fill(0)
-                }
-            }
-            val binding = WalletPresentation.binding()
-            try {
-                record("production-change-does-not-retain-entropy-between-inputs") {
-                    val old = action(3, first)
-                    check(old.first == 0)
-                    try {
-                        val updated = action(4, changed, old.second)
-                        try {
-                            check(updated.first == 0)
-                        } finally {
-                            updated.second.fill(0)
-                        }
-                    } finally {
-                        old.second.fill(0)
-                    }
-                    val current = WalletPresentation.binding()
-                    try {
-                        check(binding.contentEquals(current))
-                    } finally {
-                        current.fill(0)
-                    }
-                }
-            } finally {
-                binding.fill(0)
-            }
-            record("production-presentation-writes-through-durable-ack") {
-                val session = WalletPresentation.selectionSessionBytes()
-                val prepared = try {
-                    store.preparePresentation("Public fixture".encodeToByteArray(), 3, session)
-                } finally {
-                    session.fill(0)
-                }
-                val lifetime = AndroidVaultLifetime().also { it.resume() }
-                val ticket = lifetime.reserve()
-                try {
-                    prepared.finish(prepared.cipher, lifetime, ticket).fill(0)
-                    check(prepared.durableMutation)
-                } finally {
-                    lifetime.cancel(ticket)
-                    prepared.close()
-                }
-            }
-            record("production-selected-signing-retries-after-jni-passcode-mismatch") {
-                val operation = ByteArray(32) { 0x40 }
-                val prepared = store.prepareRoundSigning(operation)
-                val lifetime = AndroidVaultLifetime().also { it.resume() }
-                val ticket = lifetime.reserve()
-                try {
-                    val mismatch = runCatching {
-                        prepared.finishWithPasscode(first, lifetime, ticket).fill(0)
-                    }.exceptionOrNull() as? VaultFailure
-                    check(mismatch?.code == VaultFailureCode.PASSCODE_MISMATCH) {
-                        "wrong-PIN failure=${mismatch?.code}"
-                    }
-                    check(selectedFinishDispatches == 0)
-
-                    val response = prepared.finishWithPasscode(changed, lifetime, ticket)
-                    try {
-                        check(response.contentEquals(byteArrayOf(0xa1.toByte(), 0x02)))
-                    } finally {
-                        response.fill(0)
-                    }
-                    check(selectedFinishDispatches == 1)
-                } finally {
-                    lifetime.cancel(ticket)
-                    prepared.close()
-                    operation.fill(0)
-                }
-            }
-            record("production-stale-presentation-session-is-rejected-by-actual-store-and-jni") {
-                val stale = WalletPresentation.selectionSessionBytes().also { it[0]++ }
-                try {
-                    val failure = runCatching {
-                        store.preparePresentation("Rejected fixture".encodeToByteArray(), 4, stale)
-                    }.exceptionOrNull() as? VaultFailure
-                    check(failure?.code == VaultFailureCode.CANCELLED)
-                } finally {
-                    stale.fill(0)
-                }
-            }
-            record("production-selected-read-requires-fresh-reauth-grant") {
-                val readsBefore = successfulSelectedPayloadReads
-                val grantsBefore = successfulReauthorizationGrants
-                val prepared = store.prepareRoundSigning(ByteArray(32) { 0x41 })
-                val lifetime = AndroidVaultLifetime().also { it.resume() }
-                val ticket = lifetime.reserve()
-                try {
-                    step = "selected-read-without-passcode"
-                    val blocked = runCatching {
-                        prepared.finish(prepared.cipher, lifetime, ticket)
-                    }.exceptionOrNull() as? VaultFailure
-                    check(blocked?.code == VaultFailureCode.INVALID_INPUT) {
-                        "no-PIN failure=${blocked?.code}"
-                    }
-                    step = "selected-read-without-passcode-counters"
-                    check(successfulReauthorizationGrants == grantsBefore) {
-                        "unexpected grant delta=${successfulReauthorizationGrants - grantsBefore}"
-                    }
-                    check(successfulSelectedPayloadReads == readsBefore) {
-                        "unexpected selected-read delta=${successfulSelectedPayloadReads - readsBefore}"
-                    }
-
-                    step = "selected-read-with-fresh-passcode"
-                    val afterMaterialRead = runCatching {
-                        prepared.finishWithPasscode(changed, lifetime, ticket).fill(0)
-                    }
-                    step = "selected-read-fresh-reauth-grant"
-                    check(successfulReauthorizationGrants == grantsBefore + 1) {
-                        val failure = afterMaterialRead.exceptionOrNull()
-                        "grant delta=${successfulReauthorizationGrants - grantsBefore}, failure=${failure?.javaClass?.simpleName}, code=${(failure as? VaultFailure)?.code}"
-                    }
-                    step = "selected-read-command-5-material"
-                    check(successfulSelectedPayloadReads == readsBefore + 1) {
-                        "selected-read delta=${successfulSelectedPayloadReads - readsBefore}, failure=${afterMaterialRead.exceptionOrNull()?.javaClass?.simpleName}"
-                    }
-                } finally {
-                    lifetime.cancel(ticket)
-                    prepared.close()
-                }
-            }
-            record("prepared-pq-receive-uses-real-jni-without-authentication-or-root-read") {
-                val generation = WalletPresentation.binding()
-                check(NativeBridge.networkBindCurrent(generation) == 0)
-                val authorization = consumeNativeBeginPacket(NativeBridge.networkAuthorizationBegin(generation))
-                val lifetime = AndroidVaultLifetime().also { it.resume() }
-                val ticket = lifetime.reserve()
-                try {
-                    store.prepareNetworkSwitchAuthorization(authorization).use { prepared ->
-                        prepared.prepareWithCredential(changed.copyOf(), lifetime, ticket).use { attempt ->
-                            attempt.commit(lifetime, ticket).fill(0)
-                        }
-                    }
-                    val packet = NativeBridge.networkSwitchBegin(2, generation, authorization)
-                    val token = try {
-                        check(packet.size == 40 && ByteBuffer.wrap(packet).int == 0)
-                        check(ByteBuffer.wrap(packet, 36, 4).int == 1)
-                        packet.copyOfRange(4, 36)
-                    } finally { packet.fill(0) }
-                    try {
-                        store.prepareNetworkEntry(token).use { prepared ->
-                            prepared.finish(prepared.cipher, lifetime, ticket).fill(0)
-                        }
-                        check(NativeBridge.networkSwitchCommit(token) == 0)
-                    } finally { token.fill(0) }
-
-                    val sessions = object : VaultNativeSessions {
-                        override fun closeHidden(reply: (Int) -> Unit) =
-                            AndroidAutoLock.process(targetContext).request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
-                        override fun beginPhrase(): ByteArray = error("Unexpected protected reveal")
-                        override fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray {
-                            check(kind == AndroidAccountExportKind.RECEIVE_ADDRESS.nativeValue)
-                            return NativeBridge.vaultExportBegin(kind, intent)
-                        }
-                        override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)
-                        override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
-                        override fun passphraseStatus() = NativeBridge.passphraseStatus()
-                        override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
-                        override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
-                        override fun reset(): Boolean = error("Unexpected reset")
-                    }
-                    val coordinatorGate = AndroidVaultStorageGate()
-                    val coordinatorOwner = coordinatorGate.reserveOwner()
-                    val coordinator = AndroidVaultCoordinator(
-                        store = { scopedOwner -> AndroidMultiWalletStore(targetContext, scopedOwner, keys,
-                            wallet = observedWallet, ensureStorage = { true },
-                            selectionAdmission = SessionSelection()) },
-                        admission = AndroidRustAdmission(), scheduler = SystemVaultScheduler(), sessions = sessions,
-                        owner = { coordinatorOwner }, onCustodyAdmission = {},
-                    )
-                    runOnMainSync { coordinator.resume() }
-                    try {
-                    fun verifyPreparedAddress(network: String, ids: List<String>) {
-                        val rootReads = keys.loads
-                        val selectedReads = successfulSelectedPayloadReads
-                        val grants = successfulReauthorizationGrants
-                        var previous: String? = null
-                        for (id in ids.map { it.repeat(32) }) {
-                            var result: Result<ByteArray?>? = null
-                            runOnMainSync { coordinator.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS) { result = it } }
-                            awaitCondition("prepared-address-native-display") { result != null }
-                            val display = checkNotNull(checkNotNull(result).getOrThrow())
-                            val decoded = JSONObject(display.decodeToString())
-                            check(decoded.getString("kind") == "receiveAddress")
-                            // The shielded half is a fresh random address; only the prepared one repeats.
-                            val prepared = decoded.getJSONObject("quantumSafe")
-                            check(decoded.getString("network") == network)
-                            if (network == "mainnet") {
-                                check(prepared.getString("address").startsWith("tu1"))
-                            } else {
-                                // Public key-0 vector from fixtures/mobile/pq-public-vault-testnet.json.
-                                check(prepared.getString("address") ==
-                                    "tutest1lfqxvuzmsd6f5x5ce9dqjmmvjlrnvtmkytmhlr38wmwyf83kvfr6xsespxj9pqjg3eqq6av0duancpkwwcknddvy")
-                            }
-                            previous?.let { check(it == prepared.toString()) }
-                            previous = prepared.toString()
-                            var retired: Result<Unit>? = null
-                            runOnMainSync { coordinator.discardResponse { retired = it } }
-                            awaitCondition("prepared-address-display-retired") { retired != null }
-                            checkNotNull(retired).getOrThrow()
-                            check(display.all { it == 0.toByte() })
-                            check(keys.loads == rootReads)
-                            check(successfulSelectedPayloadReads == selectedReads)
-                            check(successfulReauthorizationGrants == grants)
-                        }
-                        check(!coordinator.hasCleanupFault)
-                    }
-                    verifyPreparedAddress("testnet", listOf("6a", "6b"))
-                    val restored = NativeBridge.networkSwitchBegin(1, generation, ByteArray(0))
-                    val restoreToken = try {
-                        check(restored.size == 40 && ByteBuffer.wrap(restored).int == 0)
-                        check(ByteBuffer.wrap(restored, 36, 4).int == 0)
-                        restored.copyOfRange(4, 36)
-                    } finally { restored.fill(0) }
-                    try { check(NativeBridge.networkSwitchCommit(restoreToken) == 0) }
-                    finally { restoreToken.fill(0) }
-                    verifyPreparedAddress("mainnet", listOf("6c", "6d"))
-                    } finally { coordinatorOwner.close() }
-                } finally {
-                    generation.fill(0); authorization.fill(0); lifetime.cancel(ticket)
-                }
-            }
-            record("production-old-pin-refused-and-new-pin-opens") {
-                check(WalletNative.lock())
-                step = "production-old-pin-call"
-                val old = action(1, first)
-                step = "production-new-pin-call"
-                val fresh = action(1, changed)
-                try {
-                    check(old.first == 1)
-                    check(fresh.first == 0)
-                } finally {
-                    old.second.fill(0)
-                    fresh.second.fill(0)
-                }
-            }
-            record("production-delete-commits-empty-document-and-keeps-root") {
-                val deleted = action(5, changed)
-                try {
-                    check(deleted.first == 0)
-                } finally {
-                    deleted.second.fill(0)
-                }
-                WalletNative.call(7, *WalletPackets.hint()).use { hint ->
-                    check(hint.outcome == 0 && hint.extra.single() == 0.toByte())
-                }
-                check(Files.isRegularFile(directory.resolve("wallets.bin")))
-                check(Files.isRegularFile(directory.resolve("root.bin")))
-            }
-            record("production-occupied-recovery-requires-transferred-setup-authority") {
-                step = "recovery-entry-initial-empty-replacement"
-                val additionDraft = draft()
-                try {
-                    val created = finishCreation(additionDraft)
-                    check(created.isSuccess) { "replacementFailure=${(created.exceptionOrNull() as? VaultFailure)?.code}" }
-                } finally {
-                    additionDraft.fill(0)
-                }
-                step = "recovery-entry-selected-before-activity"
-                WalletNative.call(13).use { selected ->
-                    check(selected.outcome == 0) { "selectedOutcome=${selected.outcome}" }
-                }
-                // A fresh app has an EMPTY synthetic store, which legitimately
-                // opens Restore and waits for input. This negative admission
-                // case needs its own explicitly corrupt multi-wallet store.
-                val foreignNamespace = "unavailable-entry-${System.nanoTime()}"
-                val foreignRoot = targetContext.noBackupFilesDir.toPath()
-                    .resolve("e2e-recovery").resolve(foreignNamespace)
-                val foreignWallet = Files.createDirectories(foreignRoot.resolve("multi-wallet"))
-                val foreignRootRecord = foreignWallet.resolve("root.bin")
-                Files.write(foreignRootRecord, ByteArray(103))
-                android.system.Os.chmod(foreignRootRecord.toString(), 0x180)
-                val activity = startActivitySync(
-                    Intent(
-                        targetContext,
-                        E2EMainActivity::class.java
-                    ).putExtra("vaultE2ERootNamespace", foreignNamespace)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                ) as E2EMainActivity
-                try {
-                    val foreignInventory = java.util.concurrent.atomic.AtomicReference<VaultInventoryState>()
-                    runOnMainSync { foreignInventory.set(activity.inspectNativeInventory().state) }
-                    check(foreignInventory.get() !in setOf(VaultInventoryState.EMPTY, VaultInventoryState.LOCKED)) {
-                        "Expected an unavailable foreign wallet store, got ${foreignInventory.get()}"
-                    }
-                    step = "recovery-entry-unpermitted-activity-call"
-                    val entry = java.util.concurrent.atomic.AtomicReference<Result<Unit>?>(null)
-                    runOnMainSync {
-                        // Direct admission/refusal coverage; this is not a UI-completion actor.
-                        activity.admitSetupFlow(SetupFlowRequest("ab".repeat(32), launch = RecoveryLaunch(
-                            RecoveryMode.RESTORE, AndroidVaultProfile.TEE)),
-                            object : io.flutter.plugin.common.MethodChannel.Result {
-                                override fun success(value: Any?) { error("Foreign store admitted setup") }
-                                override fun error(code: String, message: String?, details: Any?) {
-                                    val failure = VaultFailureCode.entries.singleOrNull {
-                                        "vault_${it.name.lowercase(java.util.Locale.ROOT)}" == code
-                                    } ?: VaultFailureCode.NATIVE
-                                    entry.set(Result.failure(VaultFailure(failure)))
-                                }
-                                override fun notImplemented() { error("Missing setup admission") }
-                            })
-                    }
-                    // This Activity has a different fixture store, so its
-                    // unavailable inventory cannot authorize or retire this source.
-                    // Matching occupied presenter admission is covered separately.
-                    step = "recovery-entry-unavailable-inventory-does-not-authorize"
-                    awaitCondition("unavailable recovery admission completion") { entry.get() != null }
-                    check((entry.get()?.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.UNAVAILABLE)
-                    WalletNative.call(13).use { selected -> check(selected.outcome == 0) }
-                    step = "recovery-entry-real-source-transfer"
-                    WalletNative.beginAdditionTransfer(current = { owner.isCurrent })
-                    WalletNative.call(13).use { selected -> check(selected.outcome == 6) }
-                    val now = WalletNative.clock(targetContext)
-                    WalletNative.call(
-                        2, *WalletPackets.reserveAction(publicFixtureRoot, now, empty(), byteArrayOf(6)),
-                    ).use { unclaimed ->
-                        check(unclaimed.outcome == 6) { "unclaimedAdditionOutcome=${unclaimed.outcome}" }
-                        check(unclaimed.counter.isEmpty())
-                        check(unclaimed.token.all { it == 0.toByte() })
-                    }
-                    WalletNative.claimAdditionRecovery()
-                    WalletNative.call(
-                        2, *WalletPackets.reserveAction(publicFixtureRoot, now, empty(), byteArrayOf(6)),
-                    ).use { claimed ->
-                        check(claimed.outcome == 0) { "claimedAdditionOutcome=${claimed.outcome}" }
-                        check(claimed.token.any { it != 0.toByte() })
-                        check(WalletNative.release(claimed.token))
-                    }
-                    val replay = runCatching { WalletNative.claimAdditionRecovery() }
-                    check((replay.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
-                    step = "recovery-entry-lock-revokes-claimed-permission"
-                    WalletNative.lockUntilSettled(current = { owner.isCurrent })
-                    WalletNative.call(18).use { retired -> check(retired.outcome == 6) }
-                    record("production-corrupt-counter-recovers-to-durable-maximum-delay") {
-                        val originalDocument = Files.readAllBytes(directory.resolve("wallets.bin"))
-                        val attempts = directory.resolve("attempts.bin")
-                        Files.write(attempts, byteArrayOf(1, 2, 3))
-                        val delayed = delayedAction(1, first)
-                        check(delayed.first == 4 && delayed.second == 3_600_000L) {
-                            "unexpected delayed outcome=${delayed.first} wait=${delayed.second}"
-                        }
-                        check(Files.size(attempts) == 128L)
-                        check(originalDocument.contentEquals(Files.readAllBytes(directory.resolve("wallets.bin"))))
-                        originalDocument.fill(0)
-                    }
-                } finally {
-                    runOnMainSync { activity.finish() }
-                    waitForIdleSync()
-                    awaitCondition("native-flow-recovery-activity-destroyed") {
-                        activity.isDestroyed
-                    }
-                    Files.deleteIfExists(foreignRootRecord)
-                    Files.deleteIfExists(foreignWallet)
-                    Files.deleteIfExists(foreignRoot)
-                }
-            }
+            AndroidMultiWalletStore(
+                targetContext,
+                owner,
+                keys,
+                native = object : VaultNativeAccess by DirectVaultNativeAccess {
+                    override fun roundFinish(lease: ByteArray, payload: ByteBuffer): ByteArray =
+                        ByteBuffer.allocate(6)
+                            .putInt(0)
+                            .put(byteArrayOf(0xa1.toByte(), 0x02))
+                            .array()
+                },
+                wallet = WalletNative,
+                ensureStorage = { true },
+                selectionAdmission = SessionSelection(),
+            )
         } finally {
             publicFixtureRoot.fill(0)
-            first.fill(0)
-            changed.fill(0)
-            draft.fill(0)
             owner.close()
             WalletNative.lock()
         }

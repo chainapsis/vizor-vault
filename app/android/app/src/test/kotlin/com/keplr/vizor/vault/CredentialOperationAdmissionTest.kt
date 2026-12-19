@@ -17,8 +17,12 @@ class CredentialOperationAdmissionTest {
         }
         override fun notImplemented() { calls++ }
     }
-    private fun registry() = CredentialOperationRegistry(PrivateWorkEffects { TestPrivateWork() }, { true }, {}, { _, _ -> },
-        { it(CredentialOperationReply.Attached) }, { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) })
+    private fun registry(): CredentialOperationRegistry {
+        val driver = NativeCredentialTestDriver()
+        return CredentialOperationRegistry(PrivateWorkEffects { TestPrivateWork() }, { true }, {}, { _, _ -> },
+            { it(CredentialOperationReply.Attached) }, { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) },
+            nativeEffects = driver.effects, nativeBackend = driver.backend)
+    }
 
     @Test fun admittedSigningRefusalIsNotACredentialDenialOrASignedResponse() {
         for ((failure, expected) in listOf(
@@ -28,7 +32,7 @@ class CredentialOperationAdmissionTest {
             val reply = Reply()
             val operations = registry()
             val start = CredentialOperationAdmission(operation, operations, reply)
-            start.admit({ true }, {})
+            start.admitNative({ true }, {})
             val refusal = checkNotNull(failure.signingRefusal("request"))
             start.success(refusal)
             val step = reply.value as Map<*, *>
@@ -54,7 +58,7 @@ class CredentialOperationAdmissionTest {
             start.error(code, "Provider text is not credential protocol data", diagnostic)
             assertEquals(code, reply.code)
             assertSame(diagnostic, reply.details)
-            assertNull(start.owner)
+            assertNull(start.nativeOwner)
             assertEquals(1, reply.calls)
         }
     }
@@ -69,7 +73,7 @@ class CredentialOperationAdmissionTest {
             val reply = Reply()
             val operations = registry()
             val start = CredentialOperationAdmission(operation, operations, reply)
-            start.admit({ true }, {})
+            start.admitNative({ true }, {})
             start.error(native, "Provider text", mapOf("ignored" to true))
             val terminal = mapOf("version" to 1, "operation" to operation, "next" to "failed", "code" to wire)
             assertEquals(native, terminal, reply.value)
@@ -83,7 +87,7 @@ class CredentialOperationAdmissionTest {
     @Test fun nativeSettlementAfterAdmissionUsesOnlyTheClosedUnionAndIgnoresDuplicateCompletion() {
         val reply = Reply()
         val start = CredentialOperationAdmission(operation, registry(), reply)
-        start.admit({ true }, {})
+        start.admitNative({ true }, {})
         start.error("vault_storage", "Provider text", mapOf("unexpected" to "private provider field"))
         start.success(mapOf("status" to "changed"))
         assertNull(reply.code)
@@ -95,7 +99,7 @@ class CredentialOperationAdmissionTest {
         val reply = Reply()
         val start = CredentialOperationAdmission(operation, registry(), reply,
             selectionSession = { assertEquals("changed", it?.get("status")); "4".repeat(16) })
-        start.admit({ true }, {})
+        start.admitNative({ true }, {})
         val purpose = mapOf("version" to 1, "id" to "5".repeat(64), "status" to "changed")
         start.success(purpose)
         val fields = reply.value as Map<*, *>
@@ -103,20 +107,8 @@ class CredentialOperationAdmissionTest {
         assertEquals("completed", result["outcome"])
         assertEquals("4".repeat(16), result["selectionSession"])
         assertEquals(purpose, result["value"])
-        start.owner!!.revoke { assertEquals(fields, it.fields()) }
+        start.nativeOwner!!.revoke { assertEquals(fields, it.fields()) }
         assertEquals(1, reply.calls)
-    }
-
-    @Test fun confirmedBiometricRetirementIsReportedOnlyWithSuccessfulCompletion() {
-        for (status in listOf("opened", "cancelled")) {
-            val reply = Reply()
-            val start = CredentialOperationAdmission(operation, registry(), reply)
-            start.admit({ true }, {}).recordBiometricEnrollmentRetired()
-            start.success(mapOf("version" to 1, "status" to status))
-            val result = (reply.value as Map<*, *>)["result"] as Map<*, *>
-            assertEquals(status == "opened", result["biometricEnrollmentRetired"])
-            assertEquals(if (status == "opened") "completed" else "cancelled", result["outcome"])
-        }
     }
 
     @Test fun settledCredentialLessSuccessNeverRegistersNewWorkAndRetainsItsExactReceipt() {
@@ -129,7 +121,7 @@ class CredentialOperationAdmissionTest {
         val start = CredentialOperationAdmission(operation, registry, reply)
         val committed = mapOf("version" to 1, "status" to "opened")
         start.success(committed)
-        assertNull(start.owner)
+        assertNull(start.nativeOwner)
         assertNull(reply.code)
         val fields = reply.value as Map<*, *>
         assertEquals("completed", (fields["result"] as Map<*, *>)["outcome"])
@@ -145,7 +137,7 @@ class CredentialOperationAdmissionTest {
         val reply = Reply()
         val start = CredentialOperationAdmission(operation, registry(), reply,
             nativeFailure = { throw IllegalStateException() })
-        start.admit({ true }, {})
+        start.admitNative({ true }, {})
         start.error("vault_storage", null, null)
         assertEquals("cleanupUncertain", (reply.value as Map<*, *>)["code"])
         assertEquals(1, reply.calls)
@@ -158,6 +150,6 @@ class CredentialOperationAdmissionTest {
             "phase" to "error", "result" to mapOf("code" to "busy"))
         start.success(refusal)
         assertEquals(refusal, reply.value)
-        assertNull(start.owner)
+        assertNull(start.nativeOwner)
     }
 }

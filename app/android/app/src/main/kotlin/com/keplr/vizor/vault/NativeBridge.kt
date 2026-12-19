@@ -10,6 +10,53 @@ internal object NativeBridge {
     external fun call(payload: ByteArray): ByteArray
     // Native-only PIN/root custody; never forwarded through MethodChannel.
     external fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray?
+    external fun credentialToken(ticket: Long): ByteArray?
+    external fun credentialBegin(ticket: Long, kind: Int, purpose: Int, parent: Long, method: Int,
+        intent: ByteArray, session: ByteArray, nowMs: Long, facts: Int, expectedSigningPolicy: Int,
+        clock: ByteArray): ByteArray?
+    external fun credentialSubmit(ticket: Long, token: ByteArray, nowMs: Long): ByteArray?
+    external fun credentialProbe(ticket: Long, credential: ByteBuffer, credentialLength: Int,
+        candidate: ByteBuffer, candidateLength: Int, nowMs: Long): ByteArray?
+    external fun credentialWork(ticket: Long): ByteArray?
+    external fun credentialWorkDone(ticket: Long, work: Int, status: Int, revision: Int,
+        bytes: ByteArray, nowMs: Long): ByteArray?
+    external fun credentialPromptDone(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun credentialBiometricDone(ticket: Long, revision: Int, outcome: Int,
+        nowMs: Long): ByteArray?
+    external fun credentialStep(ticket: Long, nowMs: Long): ByteArray?
+    external fun credentialAckAction(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun credentialCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun credentialTakeGrant(ticket: Long, nowMs: Long): ByteArray?
+    external fun credentialSnapshot(ticket: Long): ByteArray?
+    external fun credentialPrompt(ticket: Long): ByteArray?
+    external fun settingsToken(ticket: Long): ByteArray?
+    external fun settingsBegin(ticket: Long, operation: Int, target: Int, session: ByteArray,
+        nowMs: Long, facts: Int, clock: ByteArray): ByteArray?
+    external fun settingsSubmit(ticket: Long, token: ByteArray, nowMs: Long): ByteArray?
+    external fun settingsProbe(ticket: Long, credential: ByteBuffer, credentialLength: Int,
+        nowMs: Long): ByteArray?
+    external fun settingsWork(ticket: Long): ByteArray?
+    external fun settingsWorkDone(ticket: Long, work: Int, status: Int, revision: Int,
+        bytes: ByteArray, nowMs: Long): ByteArray?
+    external fun settingsBiometricDone(ticket: Long, revision: Int, outcome: Int,
+        nowMs: Long): ByteArray?
+    external fun settingsStep(ticket: Long, nowMs: Long): ByteArray?
+    external fun settingsCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun settingsAckAction(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun settingsSnapshot(ticket: Long): ByteArray?
+    external fun settingsPrompt(ticket: Long): ByteArray?
+    external fun presentationWriteBegin(ticket: Long, session: ByteArray, name: ByteArray,
+        avatar: Int, nowMs: Long, facts: Int, clock: ByteArray): ByteArray?
+    external fun presentationWriteSnapshot(ticket: Long): ByteArray?
+    external fun presentationWriteWork(ticket: Long): ByteArray?
+    external fun presentationWriteWorkDone(ticket: Long, work: Int, status: Int, revision: Int,
+        bytes: ByteArray, nowMs: Long): ByteArray?
+    external fun presentationWriteStep(ticket: Long, nowMs: Long): ByteArray?
+    external fun presentationWriteCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun presentationWriteAckAction(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun appearanceBegin(nowMs: Long): ByteArray?
+    external fun appearanceFinish(ticket: Long, workStatus: Int, theme: Int, nowMs: Long): ByteArray?
+    external fun retirementResult(outcome: Int, targetCurrent: Int): ByteArray?
     external fun urMessageType(fragment: ByteArray): Int
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String
@@ -48,22 +95,6 @@ internal object NativeBridge {
     external fun additionCancel(ticket: Long, nowMs: Long): ByteArray?
     external fun additionAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
     external fun additionEffectsDone(ticket: Long, revision: Int, facts: Int, nowMs: Long): ByteArray?
-    external fun credentialSnapshot(ticket: Long): ByteArray?
-    external fun credentialPrompt(ticket: Long): ByteArray?
-    external fun credentialToken(ticket: Long): ByteArray?
-    external fun credentialBegin(ticket: Long, kind: Int, purpose: Int, parent: Long, method: Int,
-        intent: ByteArray, session: ByteArray, nowMs: Long, facts: Int, expectedPolicy: Int,
-        clock: ByteArray): ByteArray?
-    external fun credentialSubmit(ticket: Long, token: ByteArray, nowMs: Long): ByteArray?
-    external fun credentialProbe(ticket: Long, credential: ByteBuffer, credentialLength: Int,
-        candidate: ByteBuffer, candidateLength: Int, nowMs: Long): ByteArray?
-    external fun credentialWork(ticket: Long): ByteArray?
-    external fun credentialWorkDone(ticket: Long, work: Int, status: Int, revision: Int,
-        bytes: ByteArray, nowMs: Long): ByteArray?
-    external fun credentialPromptDone(ticket: Long, reason: Int, nowMs: Long): ByteArray?
-    external fun credentialStep(ticket: Long, nowMs: Long): ByteArray?
-    external fun credentialAckAction(ticket: Long, revision: Int, nowMs: Long): ByteArray?
-    external fun credentialCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
     external fun cameraReserve(ticket: Long, viewId: Long, nowMs: Long, facts: Int): ByteArray?
     external fun cameraSnapshot(camera: Long): ByteArray?
     external fun sessionTransition(event: Int, ticket: Long): ByteArray?
@@ -79,6 +110,29 @@ internal object NativeBridge {
     external fun networkSwitchPrepare(token: ByteArray, authenticated: ByteArray): Int
     external fun networkSwitchCommit(token: ByteArray): Int
     external fun networkSwitchCancel(token: ByteArray): Int
+
+    // Rust-owned protected slot, network switch, and reveal coordinators.
+    external fun protectedBegin(ticket: Long, intent: Int, nowMs: Long, facts: Int): ByteArray?
+    external fun protectedSnapshot(ticket: Long): ByteArray?
+    external fun protectedBeginWork(ticket: Long, commitSent: Int, nowMs: Long): ByteArray?
+    external fun protectedWorkDone(ticket: Long, result: Int, nowMs: Long): ByteArray?
+    external fun protectedCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun protectedAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun protectedIsSlotFree(): Int
+    external fun protectedSwitchBegin(ticket: Long, target: Int, nowMs: Long, facts: Int): ByteArray?
+    external fun protectedSwitchSnapshot(ticket: Long): ByteArray?
+    external fun protectedSwitchStep(ticket: Long, step: Int, status: Int, nowMs: Long): ByteArray?
+    external fun protectedSwitchCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun protectedSwitchAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun protectedRevealBegin(ticket: Long, intent: Int, nowMs: Long, facts: Int): ByteArray?
+    external fun protectedRevealSnapshot(ticket: Long): ByteArray?
+    external fun protectedRevealStep(ticket: Long, step: Int, nowMs: Long): ByteArray?
+    external fun protectedRevealStore(ticket: Long, bytes: ByteArray, nowMs: Long): ByteArray?
+    external fun protectedRevealRead(ticket: Long, nowMs: Long): ByteArray?
+    external fun protectedRevealCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun protectedRevealAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    // Post-grant bounded authorized read (kinds 4..=7, including phrase borrow seam).
+    external fun credentialAuthorizedRead(ticket: Long, root: ByteArray, intent: ByteArray, nowMs: Long): ByteArray?
 
     fun signerNetworkName(): String = when (signerNetwork()) {
         1 -> "mainnet"

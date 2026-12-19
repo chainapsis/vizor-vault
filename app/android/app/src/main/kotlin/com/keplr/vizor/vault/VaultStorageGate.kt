@@ -221,6 +221,16 @@ internal class PrivateWorkEffects(private val makeWork: (Int) -> PrivateWork) {
             .also { owners.add(it) }
     }
 
+    fun adopt(registration: PrivateWorkRegistration, root: AndroidVaultStorageGate.Owner,
+        dispatch: (() -> Unit) -> Unit, protect: () -> Unit): Boolean {
+        if (root.privateWork != null || registration !in owners) return false
+        root.privateWork = registration
+        root.whenDrained { clean -> dispatch {
+            if (!registration.end(confirmed = clean)) protect()
+        } }
+        return true
+    }
+
     fun bind(kind: Int, root: AndroidVaultStorageGate.Owner,
         dispatch: (() -> Unit) -> Unit, protect: () -> Unit,
         retire: (PrivateWorkRetirement) -> Unit): PrivateWorkRegistration? {

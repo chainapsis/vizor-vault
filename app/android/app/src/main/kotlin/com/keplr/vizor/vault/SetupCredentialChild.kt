@@ -15,7 +15,7 @@ internal interface SetupCredentialEffects { fun now(): Long
     fun readRoot(profile: AndroidVaultProfile?): ByteArray
     fun schedule(delayMs: Long, block: () -> Unit): AutoCloseable
     fun wake() }
-private class DirectSecretBuffer { val buffer: ByteBuffer = ByteBuffer.allocateDirect(64)
+private class SetupSecretBuffer { val buffer: ByteBuffer = ByteBuffer.allocateDirect(64)
     var length = 0
         private set
     fun put(bytes: ByteArray) { if (bytes.size > buffer.capacity()) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
@@ -51,8 +51,8 @@ internal class SetupCredentialChild( workEffects: PrivateWorkEffects, override v
     private var retryTimer: AutoCloseable? = null
     private var retryWait = 0L
     private var workEnded = false
-    private val candidate = DirectSecretBuffer()
-    private val credential = DirectSecretBuffer()
+    private val candidate = SetupSecretBuffer()
+    private val credential = SetupSecretBuffer()
     override val hasPrivateWork: Boolean get() = terminal == null && !disposed
     override val completedSuccessfully: Boolean get() = completedFact
     val explicitUserRevoke: Boolean get() = retiring && cancelHint == null
