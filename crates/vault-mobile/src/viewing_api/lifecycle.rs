@@ -639,6 +639,9 @@ fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
         owner
             .operation
             .revoke(operation::VAULT_CREDENTIAL_REASON_LOCK);
+        setup_flow::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
+        extra_word::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
+        addition_flow::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
         if owner.session_control.keeps_frame() {
             result.effects = LIFECYCLE_EFFECT_RETIRE;
         }
