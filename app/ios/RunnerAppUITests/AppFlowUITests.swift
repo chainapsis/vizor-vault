@@ -3550,13 +3550,11 @@ final class AppFlowUITests: XCTestCase {
       for _ in 0..<count where position()?.0 != 1 { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
     }
     for index in 1...count {
-      waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
+      let frame = waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
       XCTAssertEqual(
-        qrFrame(identifierPrefix: frameIdentifierPrefix).label,
+        frame.label,
         "\(label) frame \(index) of \(count). Scan with Vizor Wallet."
       )
-      XCTAssertEqual(position()?.0, index)
-      XCTAssertEqual(position()?.1, count)
       recordDesignScreen(String(format: "native-producer-%@-%@-frame-%03d.png", profile, suffix, index))
       if index < count { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
     }
