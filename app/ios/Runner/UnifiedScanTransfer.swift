@@ -359,7 +359,7 @@ extension IOSUnifiedScanCoordinator {
     guard let selection = IOSUnifiedScanCommand.Selection(rawValue: command.selection),
           let info = selectedPresentation, info.id == command.id,
           info.selection == selection, info.handle == command.handle else { return false }
-    return hasCleanupFault
+    return retainedPresentationCleanup || hasCleanupFault
   }
 
   func ownsSelectedCapture(handle: String) -> Bool {
