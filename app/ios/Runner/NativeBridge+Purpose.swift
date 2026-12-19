@@ -424,6 +424,8 @@ extension NativeBridge {
         routing.accountRevealObservation = nil
         NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
         if routing.accountStorageOwner === root { routing.accountStorageOwner = nil }
+        let settled = root?.privateWork?.end(confirmed: true) ?? true
+        if !settled { root?.block() }
         root?.close()
         result(["version": 1, "status": "closed"])
         return
@@ -726,9 +728,19 @@ extension NativeBridge {
     default: revealIntent = VAULT_PROTECTED_INTENT_RECEIVE_ADDRESS_REVEAL
     }
     let facts = routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil)
-    guard let work = routing.privateWorkEffects.begin(VAULT_WORK_CREDENTIAL, retire: { [weak self] _ in
-      self?.revokeAccountDisplay(cancelPending: true)
-    }) else {
+    var createdRoot: IOSVaultStorageGate.Owner?
+    let work = routing.privateWorkEffects.begin(VAULT_WORK_CREDENTIAL, retire: { [weak self] _ in
+      guard let self else { return }
+      if let expected = createdRoot, self.routing.accountStorageOwner !== expected { return }
+      if self.routing.accountRevealId == id {
+        self.handlePurpose(FlutterMethodCall(
+          methodName: "cancelAccountReveal",
+          arguments: ["version": 1, "id": id])) { _ in }
+      } else {
+        self.revokeAccountDisplay(cancelPending: true)
+      }
+    })
+    guard let work else {
       result(Self.flutterError(failure: .busy, message: "Account reveal is unavailable now.")); return
     }
     let slotTicket = work.ticket
@@ -748,6 +760,7 @@ extension NativeBridge {
       result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
         message: "Account reveal is unavailable now.")); return
     }
+    createdRoot = root
     root.privateWork = work
     routing.rustCredentialRelay.setActiveSlotWork(work)
     routing.accountStorageOwner = root
@@ -765,9 +778,10 @@ extension NativeBridge {
         root.close()
       }
     }
+    let workIsLive = work.liveReceipt()
     let cleared = rustAdmission.transition {
       NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
-      return root.isCurrent
+      return root.isCurrent && workIsLive()
     }
     guard cleared else { routing.recoveryAdmission.latchFault(); failed(.storage); return }
     let reveal: (@escaping IOSVaultCoordinator.AccountExportCompletion) -> Void

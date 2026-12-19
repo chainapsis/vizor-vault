@@ -1227,6 +1227,9 @@ final class VaultTests: XCTestCase {
     let sessionBytes = kind == VAULT_CREDENTIAL_KIND_UNLOCK ? Data() : (try store.selectionSession()).bytes
     let clock = try IOSWalletNative.clock()
     let now = IOSMonotonicClock.milliseconds
+    if kind == VAULT_CREDENTIAL_KIND_UNLOCK {
+      _ = vault_lifecycle_event(VAULT_LIFECYCLE_ACTIVE, now(), VAULT_FACT_FOREGROUND, 0)
+    }
     let createdParent = (kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL && parentTicket == 0)
       ? vault_work_begin(VAULT_WORK_SIGNING_ROUND) : 0
     let effectiveParent = parentTicket != 0 ? parentTicket : createdParent
