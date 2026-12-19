@@ -191,6 +191,50 @@ class AdditionSnapshot(ctypes.Structure):
             "phase", "action", "revision", "outcome", "flags", "reserved")]
 
 
+class SettingsSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64)] + [
+        (name, ctypes.c_uint32) for name in (
+            "operation", "action", "target", "revision", "outcome")]
+
+
+class SettingsPrompt(ctypes.Structure):
+    _fields_ = [("method", ctypes.c_uint32), ("feedback", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32), ("reserved2", ctypes.c_uint32),
+                ("delay_ms", ctypes.c_uint64)]
+
+
+class SettingsWork(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("work", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+                ("bytes", Buffer)]
+
+
+class PresentationWriteSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64), ("action", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("outcome", ctypes.c_uint32)]
+
+
+class PresentationWriteWork(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("work", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+                ("bytes", Buffer)]
+
+
+class AppearanceTicket(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("ticket", ctypes.c_uint64),
+                ("deadline_ms", ctypes.c_uint64)]
+
+
+class AppearanceResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
+                ("theme", ctypes.c_uint32), ("apply", ctypes.c_uint32)]
+
+
+class RetirementResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32)]
+
+
 class AddressFlow:
     """Drives one address check the way native does: events, then effects."""
 
@@ -722,6 +766,119 @@ def check_addition_abi(library):
     assert library.vault_addition_effects_done(0xDEAD, 1, 0, 1_000_000).reply == 9
 
 
+def check_settings_abi(library):
+    """Check the additive settings ABI's geometry and refusal decoders."""
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    functions = {
+        "vault_settings_snapshot": ([ctypes.c_uint64], SettingsSnapshot),
+        "vault_settings_prompt": ([ctypes.c_uint64], SettingsPrompt),
+        "vault_settings_work": ([ctypes.c_uint64], SettingsWork),
+        "vault_settings_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
+        "vault_settings_begin": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                  pointer, ctypes.c_size_t, ctypes.c_uint64,
+                                  ctypes.c_uint32, pointer, ctypes.c_size_t],
+                                 LifecycleResult),
+        "vault_settings_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+                                   ctypes.c_uint64], LifecycleResult),
+        "vault_settings_probe": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+                                  ctypes.c_uint64], LifecycleResult),
+        "vault_settings_work_done": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                      ctypes.c_uint32, pointer, ctypes.c_size_t,
+                                      ctypes.c_uint64], LifecycleResult),
+        "vault_settings_biometric_done": ([ctypes.c_uint64, ctypes.c_uint32,
+                                           ctypes.c_uint32, ctypes.c_uint64],
+                                          LifecycleResult),
+        "vault_settings_step": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_settings_cancel": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                  LifecycleResult),
+        "vault_settings_ack_action": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                      LifecycleResult),
+    }
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert set(functions) <= declared, sorted(set(functions) - declared)
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(SettingsSnapshot) == 32
+    assert SettingsSnapshot.operation.offset == 8
+    assert SettingsSnapshot.action.offset == 12
+    assert SettingsSnapshot.target.offset == 16
+    assert SettingsSnapshot.revision.offset == 20
+    assert SettingsSnapshot.outcome.offset == 24
+    assert ctypes.sizeof(SettingsPrompt) == 24
+    assert SettingsPrompt.delay_ms.offset == 16
+    assert ctypes.sizeof(SettingsWork) == 32
+    assert SettingsWork.bytes.offset == 16
+    unknown = library.vault_settings_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.operation, unknown.action, unknown.target,
+            unknown.revision, unknown.outcome) == (0, 0, 0, 0, 0, 0)
+    prompt = library.vault_settings_prompt(0xDEAD)
+    assert (prompt.method, prompt.feedback, prompt.delay_ms) == (0, 0, 0)
+    assert library.vault_settings_work(0xDEAD).status == 2  # InvalidHandle
+    assert library.vault_settings_token(0xDEAD, None) == 1  # InvalidInput
+    assert library.vault_settings_cancel(0xDEAD, 1, 1_000_000).reply == 3  # ABSENT
+    invalid = library.vault_settings_begin(0, 1, 0, None, 0, 1_000_000, 1, None, 0)
+    assert invalid.status == 1  # InvalidInput
+
+
+def check_presentation_abi(library):
+    """Check the additive presentation/appearance/retirement ABI geometry."""
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    functions = {
+        "vault_presentation_write_begin": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+                                            pointer, ctypes.c_size_t, ctypes.c_uint32,
+                                            ctypes.c_uint64, ctypes.c_uint32, pointer,
+                                            ctypes.c_size_t], LifecycleResult),
+        "vault_presentation_write_snapshot": ([ctypes.c_uint64], PresentationWriteSnapshot),
+        "vault_presentation_write_work": ([ctypes.c_uint64], PresentationWriteWork),
+        "vault_presentation_write_work_done": ([ctypes.c_uint64, ctypes.c_uint32,
+                                                ctypes.c_uint32, ctypes.c_uint32,
+                                                pointer, ctypes.c_size_t, ctypes.c_uint64],
+                                               LifecycleResult),
+        "vault_presentation_write_step": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_presentation_write_cancel": ([ctypes.c_uint64, ctypes.c_uint32,
+                                             ctypes.c_uint64], LifecycleResult),
+        "vault_presentation_write_ack_action": ([ctypes.c_uint64, ctypes.c_uint32,
+                                                 ctypes.c_uint64], LifecycleResult),
+        "vault_appearance_begin": ([ctypes.c_uint64], AppearanceTicket),
+        "vault_appearance_finish": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                     ctypes.c_uint64], AppearanceResult),
+        "vault_retirement_result": ([ctypes.c_uint32, ctypes.c_uint32], RetirementResult),
+    }
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert set(functions) <= declared, sorted(set(functions) - declared)
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(PresentationWriteSnapshot) == 24
+    assert PresentationWriteSnapshot.action.offset == 8
+    assert PresentationWriteSnapshot.revision.offset == 12
+    assert PresentationWriteSnapshot.outcome.offset == 16
+    assert ctypes.sizeof(PresentationWriteWork) == 32
+    assert PresentationWriteWork.bytes.offset == 16
+    assert ctypes.sizeof(AppearanceTicket) == 24
+    assert AppearanceTicket.ticket.offset == 8
+    assert AppearanceTicket.deadline_ms.offset == 16
+    assert ctypes.sizeof(AppearanceResult) == 16
+    assert ctypes.sizeof(RetirementResult) == 12
+    unknown = library.vault_presentation_write_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.action, unknown.revision, unknown.outcome) == (0, 0, 0, 0)
+    assert library.vault_presentation_write_work(0xDEAD).status == 2  # InvalidHandle
+    absent = library.vault_presentation_write_cancel(0xDEAD, 1, 1_000_000)
+    assert absent.reply == 3  # ABSENT
+    invalid_appearance = library.vault_appearance_begin(0xFFFFFFFFFFFFFFFF)
+    assert invalid_appearance.status == 1 and invalid_appearance.ticket == 0
+    refused_appearance = library.vault_appearance_finish(0, 0, 0, 1_000_000)
+    assert refused_appearance.status == 1 and refused_appearance.apply == 0
+    assert library.vault_retirement_result(5, 1).outcome == 2  # CANCELLED
+    assert library.vault_retirement_result(5, 0).outcome == 3  # ABSENT
+    assert library.vault_retirement_result(0, 1).outcome == 6  # STORAGE
+
+
 def check_simulator(public_symbols):
     # Rust linkage alone would allow an entry point absent from the platform header.
     sources = ROOT / "crates/vault-simulator"
@@ -1207,6 +1364,8 @@ def main():
 
     generation, authorization = authorize_public_testnet_fixture(library)
     check_setup_abi(library)
+    check_settings_abi(library)
+    check_presentation_abi(library)
     check_extra_word_abi(library)
     check_addition_abi(library)
     check_credential_abi(library)

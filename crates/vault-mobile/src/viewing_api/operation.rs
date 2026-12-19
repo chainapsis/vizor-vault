@@ -860,6 +860,10 @@ pub(crate) struct CredentialOperations {
 }
 
 impl CredentialOperations {
+    pub(crate) fn active(&self) -> bool {
+        self.flow.as_ref().is_some_and(CredentialFlow::active)
+    }
+
     fn current(&self, ticket: u64) -> Option<&CredentialFlow> {
         self.flow.as_ref().filter(|flow| flow.ticket == ticket)
     }
@@ -874,10 +878,6 @@ impl CredentialOperations {
                 .flow
                 .as_ref()
                 .is_some_and(CredentialFlow::pending_effect)
-    }
-
-    pub(super) fn active(&self) -> bool {
-        self.flow.as_ref().is_some_and(CredentialFlow::active)
     }
 
     pub(super) fn snapshot(&self, ticket: u64) -> VaultCredentialSnapshot {
@@ -1187,11 +1187,9 @@ fn begin_inner(
     if kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL && owner.operation.approval_consumed(intent) {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_CONSUMED);
     }
-    if owner
-        .operation
-        .flow
-        .as_ref()
-        .is_some_and(CredentialFlow::active)
+    if owner.operation.active()
+        || owner.biometric_settings.active()
+        || owner.presentation_write.active()
     {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_BUSY);
     }

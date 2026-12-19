@@ -244,6 +244,91 @@ pub(super) struct ViewingOwner {
     pub(super) extra_word: extra_word::ExtraWordFlows,
     pub(super) addition: addition_flow::AdditionFlows,
     presentation: presentation::Presentation,
+    pub(crate) biometric_settings: crate::wallet_api::biometric_settings::BiometricSettings,
+    pub(crate) presentation_write: crate::wallet_api::presentation::PresentationWrite,
+    pub(crate) appearance_tickets: crate::wallet_api::presentation::AppearanceTickets,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WalletSettingsBinding {
+    pub(crate) identity: [u8; 17],
+    pub(crate) epoch: u64,
+}
+
+fn wallet_identity(selected: &vault_store::multi_wallet::SelectedWallet) -> [u8; 17] {
+    let mut identity = [0u8; 17];
+    identity[0] = selected.credential_method() as u8;
+    identity[1..].copy_from_slice(&selected.selection().wallet_id());
+    identity
+}
+
+pub(crate) fn wallet_settings_binding(
+    owner: &ViewingOwner,
+    session: &[u8],
+) -> Option<WalletSettingsBinding> {
+    if selection_mutation_pending(owner) || owner.active_hidden.is_some() {
+        return None;
+    }
+    if session != owner.wallet_epoch.to_le_bytes() {
+        return None;
+    }
+    let selected = owner.wallet.as_ref()?;
+    Some(WalletSettingsBinding {
+        identity: wallet_identity(selected),
+        epoch: owner.wallet_epoch,
+    })
+}
+
+pub(crate) fn wallet_settings_binding_current(
+    owner: &ViewingOwner,
+    identity: &[u8; 17],
+    epoch: u64,
+) -> bool {
+    if selection_mutation_pending(owner) || owner.active_hidden.is_some() {
+        return false;
+    }
+    owner.wallet_epoch == epoch
+        && owner
+            .wallet
+            .as_ref()
+            .is_some_and(|selected| wallet_identity(selected) == *identity)
+}
+
+pub(crate) fn wallet_settings_identity_current(owner: &ViewingOwner, identity: &[u8; 17]) -> bool {
+    if selection_mutation_pending(owner) || owner.active_hidden.is_some() {
+        return false;
+    }
+    !owner.session_control.lock_pending()
+        && owner
+            .wallet
+            .as_ref()
+            .is_some_and(|selected| wallet_identity(selected) == *identity)
+}
+
+pub(crate) fn wallet_settings_current_session(owner: &ViewingOwner) -> Option<[u8; 8]> {
+    if selection_mutation_pending(owner) || owner.active_hidden.is_some() || owner.wallet.is_none()
+    {
+        return None;
+    }
+    Some(owner.wallet_epoch.to_le_bytes())
+}
+
+pub(crate) fn wallet_settings_work_live(owner: &ViewingOwner, ticket: u64) -> bool {
+    owner.private_work.live(ticket)
+        && owner.private_work.kinds_of(&[ticket])
+            == 1 << crate::viewing_api::private_work::VAULT_WORK_CREDENTIAL
+}
+
+pub(crate) fn wallet_settings_facts_known(facts: u32) -> bool {
+    facts & !admission::KNOWN_FACTS == 0
+}
+
+pub(crate) fn wallet_settings_foreground(owner: &ViewingOwner) -> bool {
+    owner.auto_lock.is_foreground()
+}
+
+pub(crate) fn wallet_settings_start_admission(owner: &ViewingOwner, facts: u32) -> u32 {
+    admission::decide_start(owner, facts)
 }
 
 #[derive(Clone)]
@@ -949,6 +1034,15 @@ pub extern "C" fn vault_test_reset_session_state() -> VaultNativeStatus {
         return VaultNativeStatus::Pending;
     }
     VaultNativeStatus::Ok
+}
+
+#[cfg(test)]
+pub(crate) fn bump_wallet_session_for_test() -> bool {
+    let Ok(mut owner) = healthy_lock() else {
+        return false;
+    };
+    owner.wallet_epoch = owner.wallet_epoch.wrapping_add(1);
+    true
 }
 
 #[cfg(test)]

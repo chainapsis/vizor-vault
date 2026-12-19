@@ -359,6 +359,96 @@ class SigningUiGateTest(unittest.TestCase):
             with self.assertRaises(ios["AdapterError"]):
                 select(invalid)
 
+    def test_ios_verify_response_cycle_parallel_preserves_order_and_rejects_bad_frames(self):
+        ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
+        verify = ios["verify_response_cycle"]
+        png_bytes = b"\x89PNG\r\n\x1a\n"
+        expected_frames = [f"ur:vv-res/1-{n}-part" for n in range(1, 7)]
+
+        def run_cycle(file_map, *, fail_index=None, override_ur=None,
+                      reject_order=False, remove_index=None):
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                exported = root / "att"
+                output = root / "out"
+                exported.mkdir()
+                output.mkdir()
+                rows = []
+                for n, payload in enumerate(file_map, start=1):
+                    name = f"frame-{n:03d}.png"
+                    if n != remove_index:
+                        (exported / name).write_bytes(png_bytes + payload.encode())
+                    rows.append({"exportedFileName": name})
+
+                def fake_execute(arguments, *, timeout, stdout_path=None):
+                    cmd = [str(part) for part in arguments]
+                    if cmd[0] == "swiftc":
+                        Path(cmd[cmd.index("-o") + 1]).write_text("binary")
+                        return argparse.Namespace(returncode=0, stdout="", stderr="")
+                    if cmd[-3].endswith("decode-qr-screenshot.swift") or Path(cmd[0]).name == "decode-qr-screenshot":
+                        screenshot = Path(cmd[-2])
+                        decoded = Path(cmd[-1])
+                        idx = int(screenshot.stem.split("-")[1])
+                        if idx == fail_index:
+                            return argparse.Namespace(returncode=1, stdout="", stderr="bad qr")
+                        # Finish later frames earlier to prove parallel output stays ordered.
+                        time.sleep(max(0.0, (len(file_map) - idx) * 0.005))
+                        frame = screenshot.read_bytes()[len(png_bytes):].decode()
+                        if override_ur and idx == override_ur[0]:
+                            frame = override_ur[1]
+                        decoded.write_text(json.dumps({
+                            "synthetic": True,
+                            "decoder": "stub",
+                            "width": 100,
+                            "height": 100,
+                            "frames": [frame],
+                        }))
+                        return argparse.Namespace(returncode=0, stdout="", stderr="")
+                    # Original-PCZT verifier stub
+                    frames = json.loads(Path(cmd[-1]).read_text())
+                    if reject_order and frames != expected_frames:
+                        return argparse.Namespace(returncode=1, stdout="", stderr="swapped")
+                    receipt = {
+                        "case": "ordinary",
+                        "roundIndex": 0,
+                        "responseSha256": "a" * 64,
+                        "childCount": 1,
+                        "signatureCount": 1,
+                    }
+                    return argparse.Namespace(returncode=0, stdout=json.dumps(receipt), stderr="")
+
+                with mock.patch.dict(verify.__globals__, {"execute": fake_execute}):
+                    result = verify(rows, exported, output, "ordinary", 0,
+                                    root / "verifier", "vv-res")
+                decoded_frames = json.loads((output / "decoded-frames.json").read_text())
+                verification = json.loads(Path(result["path"]).read_text())
+                return decoded_frames, verification
+
+        import time
+        decoded_frames, verification = run_cycle(expected_frames, reject_order=True)
+        self.assertEqual(decoded_frames, expected_frames)
+        self.assertEqual(len(verification["screenshots"]), len(expected_frames))
+        self.assertEqual(
+            [item["bytes"] for item in verification["screenshots"]],
+            [len(png_bytes) + len(f.encode()) for f in expected_frames],
+        )
+
+        # Wrong frame: decoder failure and wrong UR type must both fail.
+        with self.assertRaises(ios["AdapterError"]):
+            run_cycle(expected_frames, fail_index=3)
+        with self.assertRaises(ios["AdapterError"]):
+            run_cycle(expected_frames, override_ur=(2, "ur:wrong/1-2-part"))
+
+        # Missing frame: missing screenshot attachment must fail.
+        with self.assertRaises(FileNotFoundError):
+            run_cycle(expected_frames, remove_index=4)
+
+        # Swapped frame: verifier receives the swapped order and rejects it.
+        swapped = list(expected_frames)
+        swapped[0], swapped[1] = swapped[1], swapped[0]
+        with self.assertRaises(ios["AdapterError"]):
+            run_cycle(swapped, reject_order=True)
+
     def test_android_pq16_requires_all_signatures_and_the_bound_response(self):
         android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
         verify = android["verify_original_pczt"]

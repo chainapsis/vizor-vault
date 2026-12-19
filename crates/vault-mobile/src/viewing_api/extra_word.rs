@@ -433,7 +433,7 @@ pub(crate) struct ExtraWordFlows {
 }
 
 impl ExtraWordFlows {
-    pub(super) fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         self.flow.as_ref().is_some_and(ExtraWordFlow::active)
     }
 
@@ -571,7 +571,10 @@ pub(super) fn merge_owner_result(
     {
         result.effects |= camera_permission::LIFECYCLE_EFFECT_PERMISSION_CHANGED;
     }
-    if owner.operation.pending_effect() {
+    if owner.operation.pending_effect()
+        || owner.biometric_settings.pending_effect()
+        || owner.presentation_write.pending_effect()
+    {
         result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }
     if owner.setup.pending_effect()
@@ -1290,6 +1293,8 @@ pub extern "C" fn vault_extra_word_begin(
         if owner.extra_word.active()
             || owner.addition.active()
             || owner.operation.active()
+            || owner.biometric_settings.active()
+            || owner.presentation_write.active()
             || owner.pending_hidden.is_some()
             || owner.active_hidden.is_some()
             || owner.closing_hidden.is_some()
