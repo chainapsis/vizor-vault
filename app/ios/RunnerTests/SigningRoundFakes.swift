@@ -219,6 +219,8 @@ final class IOSTestRustCameraHost: IOSRustCameraHost {
   var paused = false
   var pendingClose: ((Bool) -> Void)?
   var holdClose = false
+  var holdActions = false
+  var pendingActions: [() -> Void] = []
 
   init(bridge: NativeBridge, adapter: IOSRustCameraAdapter, lease: IOSRustCameraLease,
        use: IOSVaultStorageGate.Use, autoStream: Bool = true) {
@@ -231,7 +233,6 @@ final class IOSTestRustCameraHost: IOSRustCameraHost {
   func executeCameraAction(_ action: UInt32, snapshot: VaultCameraSnapshot,
                            selectedHandle: String?, completion: @escaping () -> Void) {
     precondition(Thread.isMainThread)
-    defer { completion() }
     actions.append(action)
     switch action {
     case VAULT_CAMERA_ACTION_RUN:
@@ -256,6 +257,7 @@ final class IOSTestRustCameraHost: IOSRustCameraHost {
     default:
       break
     }
+    if holdActions { pendingActions.append(completion) } else { completion() }
   }
 
   func closeCameraPhysically(completion: @escaping (Bool) -> Void) {

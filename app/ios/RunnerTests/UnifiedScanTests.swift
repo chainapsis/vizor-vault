@@ -212,21 +212,24 @@ final class UnifiedScanTests: XCTestCase {
 
   private func startOpenUnifiedScan(
     _ fixture: UnifiedBridgeFixture, scanId: String, viewId: Int64 = 903
-  ) throws -> (handle: String, generation: Int64, lease: IOSRustCameraLease) {
+  ) throws -> (handle: String, generation: Int64, lease: IOSRustCameraLease,
+               host: IOSTestRustCameraHost) {
     let started = try XCTUnwrap(channelCall(fixture.messenger, "startUnifiedScan",
       ["version": 2, "id": scanId, "purpose": "any"]) as? [String: Any])
     fixture.ticket = onMain { fixture.bridge.unifiedScans.operation?.ticket }
     let handle = try XCTUnwrap(started["handle"] as? String)
     let generation = try XCTUnwrap(started["generation"] as? Int64)
     var lease: IOSRustCameraLease?
+    var host: IOSTestRustCameraHost?
     onMain {
       guard let reserved = reserveTestCamera(fixture.bridge, viewId: viewId, handle: handle) else {
         XCTFail("reserve open unified camera"); return
       }
       lease = reserved.lease
+      host = reserved.host
       XCTAssertEqual(startTestCamera(fixture.bridge, cameraId: reserved.lease.cameraId), 0)
     }
-    return (handle, generation, try XCTUnwrap(lease))
+    return (handle, generation, try XCTUnwrap(lease), try XCTUnwrap(host))
   }
 
   func testCancelledUnifiedAddressAdoptionReleasesAddressOwner() throws {
@@ -702,6 +705,117 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertFalse(bridge.cameraAdapter.hasCamera)
     XCTAssertFalse(bridge.unifiedScans.hasOwner)
     try afterHidden?(bridge, messenger)
+  }
+
+
+  private func finishAdapterCamera(
+    _ fixture: UnifiedBridgeFixture, _ host: IOSTestRustCameraHost,
+    handle: String, generation: Int64
+  ) {
+    let command = unifiedCommand(id: id, handle: handle, generation: generation)
+    onMain {
+      host.holdActions = false
+      let pending = host.pendingActions
+      host.pendingActions.removeAll()
+      pending.forEach { $0() }
+    }
+    if fixture.bridge.unifiedScans.hasOwner {
+      _ = channelCall(fixture.messenger, "cancelUnifiedScan", command)
+      _ = channelCall(fixture.messenger, "acknowledgeUnifiedScanCancelledHidden", command)
+    }
+  }
+
+  func testRustCameraAdapterAcksPauseAndResumeOnlyAfterBothActionsComplete() throws {
+    let fixture = try makeUnifiedBridgeFixture()
+    let opened = try startOpenUnifiedScan(fixture, scanId: id)
+    defer {
+      finishAdapterCamera(fixture, opened.host, handle: opened.handle,
+                           generation: opened.generation)
+      tearDownUnifiedBridgeFixture(fixture)
+    }
+    let bridge = fixture.bridge
+    onMain {
+      XCTAssertEqual(bridge.cameraAdapter.snapshot(0).actions, 0)
+      opened.host.holdActions = true
+      _ = bridge.cameraSendEvent(VAULT_LIFECYCLE_INACTIVE, camera: 0)
+    }
+    onMain {
+      let snap = bridge.cameraAdapter.snapshot(0)
+      XCTAssertEqual(snap.phase, VAULT_CAMERA_PHASE_PAUSED)
+      XCTAssertEqual(snap.actions & (VAULT_CAMERA_ACTION_PAUSE | VAULT_CAMERA_ACTION_TORCH),
+                     VAULT_CAMERA_ACTION_PAUSE | VAULT_CAMERA_ACTION_TORCH)
+      XCTAssertEqual(Array(opened.host.actions.suffix(2)),
+                     [VAULT_CAMERA_ACTION_PAUSE, VAULT_CAMERA_ACTION_TORCH])
+      XCTAssertEqual(opened.host.pendingActions.count, 2)
+      let pause = opened.host.pendingActions[0], torch = opened.host.pendingActions[1]
+      opened.host.pendingActions.removeAll()
+      torch()
+      XCTAssertNotEqual(bridge.cameraAdapter.snapshot(0).actions, 0,
+                        "Torch completion alone cannot acknowledge the revision")
+      pause()
+      XCTAssertEqual(bridge.cameraAdapter.snapshot(0).actions, 0)
+      _ = bridge.cameraSendEvent(VAULT_LIFECYCLE_ACTIVE, camera: 0)
+    }
+    onMain {
+      let snap = bridge.cameraAdapter.snapshot(0)
+      XCTAssertEqual(snap.phase, VAULT_CAMERA_PHASE_STREAMING)
+      XCTAssertEqual(snap.actions & (VAULT_CAMERA_ACTION_RESUME | VAULT_CAMERA_ACTION_TORCH),
+                     VAULT_CAMERA_ACTION_RESUME | VAULT_CAMERA_ACTION_TORCH)
+      XCTAssertEqual(Array(opened.host.actions.suffix(2)),
+                     [VAULT_CAMERA_ACTION_RESUME, VAULT_CAMERA_ACTION_TORCH])
+      XCTAssertEqual(opened.host.pendingActions.count, 2)
+      let resume = opened.host.pendingActions[0], torch = opened.host.pendingActions[1]
+      opened.host.pendingActions.removeAll()
+      torch()
+      XCTAssertNotEqual(bridge.cameraAdapter.snapshot(0).actions, 0,
+                        "Torch completion alone cannot acknowledge the resume revision")
+      resume()
+      XCTAssertEqual(bridge.cameraAdapter.snapshot(0).actions, 0)
+    }
+  }
+
+  func testRustCameraAdapterJoinsConcurrentCloseWaitersAndDisposeDuringClose() throws {
+    let fixture = try makeUnifiedBridgeFixture()
+    let opened = try startOpenUnifiedScan(fixture, scanId: id)
+    defer {
+      finishAdapterCamera(fixture, opened.host, handle: opened.handle,
+                           generation: opened.generation)
+      tearDownUnifiedBridgeFixture(fixture)
+    }
+    let bridge = fixture.bridge, host = opened.host
+    onMain {
+      host.holdClose = true
+      var first: Bool?, second: Bool?
+      bridge.cameraAdapter.closeAfterTerminalFrame { first = $0 }
+      bridge.cameraAdapter.closeAfterTerminalFrame { second = $0 }
+      XCTAssertEqual(host.closeCount, 1)
+      XCTAssertNil(first); XCTAssertNil(second)
+      bridge.cameraAdapter.hostDisposed(cameraId: opened.lease.cameraId)
+      host.finishHeldClose(true)
+      XCTAssertEqual(first, true)
+      XCTAssertEqual(second, true)
+      XCTAssertEqual(host.closeCount, 1)
+      XCTAssertFalse(bridge.cameraAdapter.hasCamera)
+    }
+  }
+
+  func testRustCameraAdapterRefusesSecondReservationWhileSlotIsHeld() throws {
+    let fixture = try makeUnifiedBridgeFixture()
+    let opened = try startOpenUnifiedScan(fixture, scanId: id)
+    defer {
+      finishAdapterCamera(fixture, opened.host, handle: opened.handle,
+                           generation: opened.generation)
+      tearDownUnifiedBridgeFixture(fixture)
+    }
+    let bridge = fixture.bridge
+    onMain {
+      let second = bridge.cameraAdapter.reserve(
+        bridge: bridge, viewId: 999, handle: opened.handle,
+        preview: IOSQrPreviewView(frame: .zero), messenger: NativeBridgeTestMessenger())
+      XCTAssertNil(second)
+      XCTAssertEqual(bridge.cameraAdapter.lease?.cameraId, opened.lease.cameraId)
+      XCTAssertEqual(opened.host.closeCount, 0)
+    }
   }
 
 }
