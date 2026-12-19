@@ -1236,6 +1236,35 @@ fn pause_during_fence_resumes_to_fenced_and_reject_former_owner_epoch() {
 }
 
 #[test]
+fn fence_during_pause_keeps_pause_pending() {
+    let _guard = crate::global_c_abi_test_guard();
+    foreground_at(0);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
+    let paused = at(LIFECYCLE_INACTIVE, 100, FRONT, 0);
+    assert_eq!(paused.status, VaultNativeStatus::Ok);
+    assert!(with_owner(|owner| fence(owner, work, epoch)));
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_PAUSED);
+    assert_eq!(
+        snap.actions,
+        VAULT_CAMERA_ACTION_PAUSE | VAULT_CAMERA_ACTION_TORCH | VAULT_CAMERA_ACTION_FENCE,
+        "a fence during pause keeps PAUSE pending"
+    );
+    assert_eq!(
+        at(LIFECYCLE_CAMERA_FENCED, 101, FRONT, camera).status,
+        VaultNativeStatus::Ok
+    );
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_PAUSED);
+    assert_eq!(
+        snap.actions,
+        VAULT_CAMERA_ACTION_PAUSE | VAULT_CAMERA_ACTION_TORCH
+    );
+}
+
+#[test]
 fn handoff_and_selection_seen_survive_pause_and_require_rebound() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);

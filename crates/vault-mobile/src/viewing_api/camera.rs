@@ -712,9 +712,14 @@ impl Slot {
         {
             return false;
         }
+        let paused = self.phase == VAULT_CAMERA_PHASE_PAUSED;
         self.start_deadline = 0;
         self.set_phase(VAULT_CAMERA_PHASE_FENCING);
-        self.replace_actions(VAULT_CAMERA_ACTION_FENCE);
+        if paused {
+            self.add_actions(VAULT_CAMERA_ACTION_FENCE);
+        } else {
+            self.replace_actions(VAULT_CAMERA_ACTION_FENCE);
+        }
         true
     }
 
