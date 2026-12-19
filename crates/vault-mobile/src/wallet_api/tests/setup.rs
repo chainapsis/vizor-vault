@@ -3279,6 +3279,96 @@ fn ended_work_ticket_revokes_the_flow_and_unblocks_the_next_setup() {
 }
 
 #[test]
+fn ended_ticket_releases_grant_and_does_not_block_next_setup() {
+    // Active grant: ending the ticket releases the exact token once and the
+    // next setup starts without driving the old ticket.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        crate::wallet_api::steps::reset_cancel_records();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert_eq!(records.len(), 1, "ended ticket releases its grant");
+        assert_eq!(records[0].0.as_slice(), &AUTH);
+        assert!(records[0].1, "command 10 runs after the Viewing lock drops");
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, 0);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+        assert_eq!(crate::vault_work_end(child), VaultNativeStatus::Ok);
+        let next = begin_create();
+        assert_eq!(snapshot(next).phase, VAULT_SETUP_PHASE_CHOICE);
+        assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
+    }
+    // An acknowledged terminal action still releases its held grant on end.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        crate::wallet_api::steps::reset_cancel_records();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
+        );
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let _ = crate::vault_setup_ack(ticket, snap.revision);
+        assert_eq!(snapshot(ticket).action, 0);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert_eq!(records.len(), 1, "acked release still releases on end");
+        assert_eq!(records[0].0.as_slice(), &AUTH);
+        assert_eq!(crate::vault_work_end(child), VaultNativeStatus::Ok);
+        let next = begin_create();
+        assert_eq!(snapshot(next).phase, VAULT_SETUP_PHASE_CHOICE);
+        assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
+fn ended_ticket_with_open_words_allows_next_word_view_and_late_erase_settles() {
+    // Ending the ticket while words are open does not block the next view,
+    // even when the old erase report never arrives.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let (_, _words) = drive_to_words(ticket, NOW);
+        assert_ne!(snapshot(ticket).flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let next = begin_create();
+        let (_, words) = drive_to_words(next, NOW + 1);
+        assert_eq!(words.len(), 48, "next setup reads its own words");
+        assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
+    }
+    // A late erase report for the ended ticket still settles the borrow.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let (_, _words) = drive_to_words(ticket, NOW);
+        let old_revision = snapshot(ticket).revision;
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let erased = crate::vault_setup_erased(
+            ticket,
+            old_revision,
+            SETUP_CAUSE_INTERRUPTED,
+            1,
+            NOW + 1,
+        );
+        assert_eq!(erased.status, VaultNativeStatus::Ok);
+        assert_eq!(snapshot(ticket).flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
+        let next = begin_create();
+        let (_, words) = drive_to_words(next, NOW + 2);
+        assert_eq!(words.len(), 48);
+        assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
 fn effects_done_requires_a_terminal_flow_and_changes_nothing_while_active() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();

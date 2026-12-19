@@ -262,11 +262,12 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
             registry.pending.swap_remove(index);
             let address_session = super::address_flow::ended(&mut viewing, ticket);
             let unified_session = super::unified_flow::ended(&mut viewing, ticket);
-            super::setup_flow::work_ended(&mut viewing, ticket);
+            let abandoned = super::setup_flow::work_ended(&mut viewing, ticket);
             drop(viewing);
             drop(address_session);
             drop(unified_session);
             super::operation::parent_work_ended(ticket);
+            super::setup_flow::release_abandoned(abandoned);
             VaultNativeStatus::Ok
         }
         None => {

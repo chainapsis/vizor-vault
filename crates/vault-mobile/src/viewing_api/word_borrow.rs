@@ -206,6 +206,28 @@ impl WordBorrows {
         true
     }
 
+    /// Releases a borrow whose owning ticket ended without a native erasure
+    /// report. This is the bounded end for a dead owner; it never fences the
+    /// next flow.
+    pub(super) fn release_owner_gone(&mut self, ticket: u64) -> Option<EraseReport> {
+        let borrow = self.current?;
+        if borrow.ticket != ticket {
+            return None;
+        }
+        self.current = None;
+        let cause = if borrow.cause == SETUP_CAUSE_NONE {
+            SETUP_CAUSE_INTERRUPTED
+        } else {
+            borrow.cause
+        };
+        Some(EraseReport {
+            kind: borrow.kind,
+            round: borrow.round,
+            cause,
+            clean: true,
+        })
+    }
+
     /// Native reported what erasing actually did. Only the exact active borrow
     /// closes it; an unknown or repeated report changes nothing. An unclean
     /// report latches the process fence, so no later borrow can open.

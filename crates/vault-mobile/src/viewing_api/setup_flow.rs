@@ -1422,22 +1422,78 @@ pub(super) fn finalize_deferred(now_ms: u64) {
     }
 }
 
-/// Hook from `vault_work_end`: ending the setup work ticket ends its active
-/// flow at once and erases the phrase draft without touching a newer flow.
-pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
+/// Replaces pending terminal cleanup with owned tokens that must be released
+/// after the Viewing lock drops. No wallet command runs under the lock.
+fn take_abandoned_tokens(flow: &mut SetupFlow) -> Vec<Zeroizing<Vec<u8>>> {
+    let mut tokens = Vec::new();
+    if let Some(token) = flow.terminal_grant.take()
+        && token.len() == 32
+        && token.iter().any(|byte| *byte != 0)
+    {
+        tokens.push(token);
+    }
+    if let Some(token) = flow.terminal_staged.take()
+        && token.len() == 32
+        && token.iter().any(|byte| *byte != 0)
+    {
+        tokens.push(token);
+    }
+    if let Some(mut identity) = flow.terminal_identity.take() {
+        identity.zeroize();
+    }
+    flow.authorization.zeroize();
+    if let Some(save) = flow.save.take() {
+        save.clear_secrets();
+    }
+    flow.terminal_plan.clear();
+    flow.terminal_deadline = None;
+    flow.terminal_retry_at_ms = 0;
+    flow.action = 0;
+    flow.unacked = false;
+    flow.pending_work = VAULT_SETUP_WORK_NONE;
+    flow.awaiting_erase = false;
+    flow.after_erase = AfterErase::None;
+    flow.work_issued = false;
+    flow.retired = true;
+    crate::vault_api::setup_draft_reset();
+    tokens
+}
+
+/// Hook from `vault_work_end`: ending the setup work ticket ends its flow at
+/// once, returns any wallet grants/staged handles for release after the lock
+/// drops, and never touches a newer flow.
+pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) -> Vec<Zeroizing<Vec<u8>>> {
     let now = {
         let ViewingOwner { setup, .. } = &*owner;
         let Some(flow) = setup.flow.as_ref() else {
-            return;
+            return Vec::new();
         };
-        if flow.ticket != ticket || !flow.active() {
-            return;
+        if flow.ticket != ticket {
+            return Vec::new();
         }
         flow.now_ms
     };
     let ViewingOwner { setup, words, .. } = owner;
-    if let Some(flow) = setup.flow.as_mut() {
+    let Some(flow) = setup.flow.as_mut() else {
+        return Vec::new();
+    };
+    if flow.active() {
         revoke(flow, words, RevokeReason::Destroy, now);
+    }
+    // An in-flight write keeps its late result path; everything else is final.
+    if !flow.active() {
+        take_abandoned_tokens(flow)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Releases tokens left by an ended setup ticket. Called with no Viewing lock
+/// held from the main-thread `vault_work_end`, so it never waits, sleeps or
+/// retries; one command 10 per token is the bounded release attempt.
+pub(super) fn release_abandoned(tokens: Vec<Zeroizing<Vec<u8>>>) {
+    for token in tokens {
+        let _ = crate::wallet_api::steps::cancel(token.as_slice());
     }
 }
 
@@ -1791,11 +1847,9 @@ fn setup_begin_refusal(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<
         || crate::viewing_api::network::mutation_pending(owner)
         || owner.private_work.kinds() != 1 << VAULT_WORK_SETUP
         || owner.private_work.kinds_of(&[ticket]) != 1 << VAULT_WORK_SETUP
-        || owner
-            .setup
-            .flow
-            .as_ref()
-            .is_some_and(|flow| flow.active() || flow.action != 0)
+        || owner.setup.flow.as_ref().is_some_and(|flow| {
+            flow.active() || (flow.action != 0 && owner.private_work.live(flow.ticket))
+        })
     {
         return Some(VAULT_SETUP_OUTCOME_BUSY);
     }
@@ -1863,11 +1917,31 @@ fn setup_begin_inner(ticket: u64, mode: u32, now_ms: u64, facts: u32) -> VaultLi
         }
         return refused_result(reply);
     }
+    let mut abandoned = Vec::new();
+    {
+        let ViewingOwner {
+            setup,
+            words,
+            private_work,
+            ..
+        } = &mut *owner;
+        if let Some(old) = setup.flow.as_mut()
+            && !old.active()
+            && old.ticket != ticket
+            && !private_work.live(old.ticket)
+        {
+            let old_ticket = old.ticket;
+            let _ = words.release_owner_gone(old_ticket);
+            abandoned = take_abandoned_tokens(old);
+        }
+    }
     owner.setup.generation = owner.setup.generation.wrapping_add(1).max(1);
     let generation = owner.setup.generation;
     let flow = SetupFlow::new(ticket, mode, now_ms, generation, entry);
     let result = result_for(&flow, VAULT_SETUP_OUTCOME_NONE, now_ms);
     owner.setup.flow = Some(flow);
+    drop(owner);
+    release_abandoned(abandoned);
     result
 }
 
@@ -2990,15 +3064,19 @@ fn setup_erased_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     };
+    let flow_matches = owner
+        .setup
+        .flow
+        .as_ref()
+        .is_some_and(|flow| flow.ticket == ticket);
+    if !flow_matches {
+        // A late report for an older ticket still settles its orphaned word
+        // borrow even after the flow is gone or replaced.
+        let _ = owner.words.report_erase(ticket, revision, cause, clean);
+        return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
+    }
     let (active, awaiting, current_revision, outcome, borrow_revision, after) = {
-        let Some(flow) = owner
-            .setup
-            .flow
-            .as_mut()
-            .filter(|flow| flow.ticket == ticket)
-        else {
-            return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
-        };
+        let flow = owner.setup.flow.as_mut().expect("checked above");
         flow.now_ms = now_ms;
         (
             flow.active(),
@@ -3113,6 +3191,7 @@ fn setup_erased_inner(
         return result_for(flow, reply, now_ms);
     }
     if !active && !awaiting {
+        let _ = owner.words.report_erase(ticket, revision, cause, clean);
         let flow = owner.setup.flow.as_ref().expect("flow exists");
         return result_for(flow, outcome, now_ms);
     }
