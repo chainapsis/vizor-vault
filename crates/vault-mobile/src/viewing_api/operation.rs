@@ -186,6 +186,10 @@ pub const VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT: u32 = 19;
 pub const VAULT_CREDENTIAL_OUTCOME_INVALID_LEASE: u32 = 20;
 pub const VAULT_CREDENTIAL_OUTCOME_CONSUMED: u32 = 21;
 
+/// Set while an off-main cleanup worker still owns a release and `outcome` is
+/// not final. Native latches a cleanup fault only when this bit is clear.
+pub const VAULT_CREDENTIAL_FLAG_RELEASE_PENDING: u32 = 1;
+
 /// Cancellation reasons. They are explicit so an expiry is never inferred
 /// from a later phase read.
 pub const VAULT_CREDENTIAL_REASON_USER: u32 = 1;
@@ -373,6 +377,8 @@ pub struct VaultCredentialSnapshot {
     pub revision: u32,
     /// `VAULT_CREDENTIAL_OUTCOME_*`: zero while active, then one explicit code.
     pub outcome: u32,
+    /// `VAULT_CREDENTIAL_FLAG_*`; RELEASE_PENDING means outcome is not final.
+    pub flags: u32,
     /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
     pub retry_delay_ms: u64,
 }
@@ -775,6 +781,11 @@ impl CredentialFlow {
             action: self.action,
             revision: self.revision,
             outcome: self.outcome,
+            flags: if self.end_pending_decision || self.release_in_flight {
+                VAULT_CREDENTIAL_FLAG_RELEASE_PENDING
+            } else {
+                0
+            },
             retry_delay_ms: self.retry_remaining(),
         }
     }

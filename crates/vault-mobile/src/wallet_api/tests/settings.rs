@@ -1539,6 +1539,7 @@ fn settings_surface_is_neutral_without_a_flow_and_exports_have_geometry() {
     assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, action), 12);
     assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, revision), 20);
     assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, outcome), 24);
+    assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, flags), 28);
     assert_eq!(
         std::mem::offset_of!(VaultSettingsSnapshot, retry_delay_ms),
         32

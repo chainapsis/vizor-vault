@@ -808,6 +808,7 @@ fn credential_numbers_are_additive_and_keep_old_events_bits() {
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, action), 8);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, revision), 12);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, outcome), 16);
+    assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, flags), 20);
     assert_eq!(
         std::mem::offset_of!(VaultCredentialSnapshot, retry_delay_ms),
         24

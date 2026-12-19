@@ -95,6 +95,7 @@ fn snapshot_prompt_and_work_geometry_and_no_secret_fields() {
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, action), 8);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, revision), 12);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, outcome), 16);
+    assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, flags), 20);
     assert_eq!(
         std::mem::offset_of!(VaultCredentialSnapshot, retry_delay_ms),
         24
@@ -106,6 +107,7 @@ fn snapshot_prompt_and_work_geometry_and_no_secret_fields() {
         action: VAULT_CREDENTIAL_ACTION_PROMPT,
         revision: 3,
         outcome: VAULT_CREDENTIAL_OUTCOME_NONE,
+        flags: 0,
         retry_delay_ms: 0,
     };
     let debug = format!("{snapshot:?}");
