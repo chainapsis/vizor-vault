@@ -810,6 +810,29 @@ fn lock_after_panic() {
     let _ = crate::wallet_selection::lock();
 }
 
+fn abort_active_on_panic() {
+    let token = {
+        let Ok(mut owner) = healthy_lock() else {
+            return;
+        };
+        let Some(flow) = owner.biometric_settings.flow.as_mut() else {
+            return;
+        };
+        if !flow.active() {
+            return;
+        }
+        let token = flow.wallet_token.take();
+        let outcome = if flow.commit_sent {
+            VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+        } else {
+            VAULT_SETTINGS_OUTCOME_STORAGE
+        };
+        flow.complete(outcome);
+        token
+    };
+    let _ = cancel_wallet(token);
+}
+
 fn guarded(now_ms: u64, call: impl FnOnce() -> VaultLifecycleResult) -> VaultLifecycleResult {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut result = call();
@@ -819,6 +842,7 @@ fn guarded(now_ms: u64, call: impl FnOnce() -> VaultLifecycleResult) -> VaultLif
         Ok(result) => result,
         Err(_) => {
             lock_after_panic();
+            abort_active_on_panic();
             refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal)
         }
     }

@@ -1537,6 +1537,45 @@ fn ending_the_work_ticket_finishes_a_never_reported_bind_wait() {
 }
 
 #[test]
+fn panic_inside_commit_clears_in_flight_state_and_releases_the_token() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let commit = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    assert_eq!(commit.action, VAULT_SETTINGS_ACTION_STEP);
+    crate::wallet_api::steps::reset_cancel_records();
+    crate::wallet_api::steps::panic_next_commit();
+    let panicked = step(ticket, NOW + 1);
+    assert_eq!(panicked.status, VaultNativeStatus::Internal);
+    assert_eq!(panicked.reply, VAULT_SETTINGS_OUTCOME_STORAGE);
+    let terminal = snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert!(
+        !records.is_empty()
+            && records
+                .iter()
+                .all(|(token, free)| token.iter().any(|byte| *byte != 0) && *free),
+        "panic recovery releases the owned token outside the Viewing lock"
+    );
+    assert_eq!(
+        cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 2).reply,
+        VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
+        "the panicked flow is no longer busy"
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn settings_exports_are_panic_wrapped_by_behavior_on_invalid_inputs() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = new_ticket();

@@ -725,6 +725,66 @@ fn presentation_begin_without_foreground_fact_is_inactive_not_invalid() {
 }
 
 #[test]
+fn panic_inside_commit_clears_presentation_in_flight_state_and_token() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let session = selected_session();
+    let ticket = new_ticket();
+    let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    let root_snap = p_snapshot(ticket);
+    let (work, revision, _) = p_work(ticket);
+    assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
+    assert_eq!(revision, root_snap.revision);
+    assert_eq!(
+        p_work_done(
+            ticket,
+            work,
+            VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+            revision,
+            &root,
+            NOW,
+        )
+        .reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    assert_eq!(
+        p_step(ticket, NOW).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+        "command 12 stages the rewrite before the panic"
+    );
+    crate::wallet_api::steps::reset_cancel_records();
+    crate::wallet_api::steps::panic_next_commit();
+    let panicked = p_step(ticket, NOW + 1);
+    assert_eq!(panicked.status, VaultNativeStatus::Internal);
+    assert_eq!(panicked.reply, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE);
+    let terminal = p_snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(
+        terminal.outcome,
+        VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+    );
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert!(
+        !records.is_empty()
+            && records
+                .iter()
+                .all(|(token, free)| token.iter().any(|byte| *byte != 0) && *free),
+        "panic recovery releases the staged token outside the Viewing lock"
+    );
+    assert_eq!(
+        p_cancel(ticket, VAULT_PRESENTATION_WRITE_REASON_USER, NOW + 2).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN,
+        "the panicked flow no longer leaves presentation busy"
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed() {
     let _guard = crate::lock_process_owner_for_test();
     assert_eq!(std::mem::size_of::<VaultPresentationWriteSnapshot>(), 24);
