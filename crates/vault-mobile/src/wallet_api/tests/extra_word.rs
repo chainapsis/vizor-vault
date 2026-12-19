@@ -94,3 +94,29 @@ fn extra_word_prepare_uses_the_payload_read_through_the_real_wallet() {
     crate::vault_extra_word_effects_done(ticket, terminal_rev, 0, 1_004);
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 }
+
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[test]
+fn worker_step_raw_reply_bytes_are_wiped_after_parse() {
+    let _global = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra.to_vec();
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let (_, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+    assert_eq!(done.code, OK);
+    // Command 16 returns a 57-byte raw reply: 56 framing bytes + one hint byte.
+    let layout = std::alloc::Layout::from_size_align(57, 1).unwrap();
+    let (reply, region) =
+        crate::vault_api::RetainedRegion::capture(layout, || crate::wallet_api::steps::capacity());
+    assert_eq!(reply.code, crate::wallet_api::steps::STEP_OK);
+    assert_eq!(reply.extra.as_slice(), &[0]);
+    assert!(region.deallocation_requested());
+    // SAFETY: the synchronous half held the only reference and no worker can
+    // touch this retained raw reply allocation now.
+    let raw = unsafe { region.snapshot() };
+    assert_eq!(raw.len(), 57);
+    assert!(
+        raw.iter().all(|byte| *byte == 0),
+        "the raw wallet reply must be zeroized before its allocation returns"
+    );
+}
