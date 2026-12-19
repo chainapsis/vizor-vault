@@ -564,10 +564,18 @@ final class NativeBridge {
   static let accountDisplayClosed = Notification.Name("com.keplr.vizor.vault.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.keplr.vizor.vault.accountDisplayRevoked")
   func admitScanApproval() {
-    if credentialOperations.operationID != nil { credentialOperations.didAdmitSecurityOwner() }
+    if rustCredentialRelay.ownsPendingParent(method: "finishSharedSpend") {
+      rustCredentialRelay.didAdmitParent()
+    } else if credentialOperations.operationID != nil {
+      credentialOperations.didAdmitSecurityOwner()
+    }
   }
   func refuseScanApproval() {
-    if credentialOperations.operationID != nil { credentialOperations.requireTerminalStartReply() }
+    if rustCredentialRelay.ownsPendingParent(method: "finishSharedSpend") {
+      rustCredentialRelay.requireTerminalStartReply()
+    } else if credentialOperations.operationID != nil {
+      credentialOperations.requireTerminalStartReply()
+    }
   }
   func protectScanRetirement() { privacyCover.require() }
   func endSigningApproval(expired: Bool) {
@@ -1085,11 +1093,16 @@ final class NativeBridge {
     guard recoveryPresentationSource() != nil else {
       completion(.failure(.inactive)); return
     }
+    // Account reveal, phrase view, and network switch pass VAULT_ADMIT_START
+    // before reserving their own storage root. Do not report that own root
+    // back to Rust's decide_start as a conflicting owner.
+    let selfOwnedFacts = parent == 0 && !storageGate.removalPending
+      ? (VAULT_FACT_ROOT | VAULT_FACT_OPERATION) : 0
     rustCredentialRelay.beginReauthorization(
       kind: kind, parent: parent, method: identity.method,
       intent: material, session: selectedSession.bytes,
       expectedSigningPolicy: policy,
-      facts: nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil),
+      facts: nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil) & ~selfOwnedFacts,
       verificationOnly: verificationOnly,
       completion: completion)
   }

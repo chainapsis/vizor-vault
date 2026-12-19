@@ -530,25 +530,18 @@ extension SharedSpendTests {
       let peer = NativeBridgeTestMessenger(); peer.configure(bridge, presenter: host); bridge.didBecomeActive()
       let review = f.review(f.scanned())!
       var drain: (() -> Void)?
-      // The prompt belongs to the approval that the fake just admitted.
+      // The pending approval belongs to the Rust parent that the fake just admitted.
       f.onAdmitted = {
-        let prompt = IOSCredentialPrompt(purpose: .authorize) { result in
-          guard case .failure(let failure) = result else {
-            if case .success(let input) = result { input.erase() }
-            return XCTFail("No credential is submitted")
-          }
-          drain = { f.finished?(.failure(exit == "expired" ? .expired : failure)) }
-        }
-        try! bridge.requestCredential(prompt, from: host, current: { true })
+        drain = { f.finished?(.failure(exit == "expired" ? .expired : .cancelled)) }
       }
       let request: [String: Any] = ["version": 1, "id": f.id, "reviewId": review["reviewId"]!, "binding": review["binding"]!]
       var answer: Any?
       XCTAssertTrue(f.rounds.hasSigningDisplay)
       peer.call("finishSharedSpend", arguments: request) { answer = $0 }
       XCTAssertFalse(f.rounds.hasSigningDisplay)
-      XCTAssertEqual(peer.credentialChallenge?["purpose"] as? String, "authorize")
+      let firstOp = try! XCTUnwrap(bridge.testRustCredentialRelay.pendingParentID)
       if exit == "capture" { bridge.revokePrivatePresentation() }
-      else { XCTAssertEqual(peer.credentialAction(.back), .accepted) }
+      else { XCTAssertEqual(peer.secretCall("revoke", arguments: ["version": 1, "operation": firstOp]), .accepted) }
       XCTAssertNil(answer, "Revocation must wait for accepted native work")
       XCTAssertEqual(f.ends, 0, "The authorizing parent must survive until its callback")
       XCTAssertNotNil(drain)
@@ -560,7 +553,7 @@ extension SharedSpendTests {
       peer.call("finishSharedSpend", arguments: request) { answer = $0 }
       XCTAssertEqual(f.approvals, retryable ? 2 : 1, "Only a kept review can be approved again")
       if retryable {
-        XCTAssertEqual(peer.credentialChallenge?["purpose"] as? String, "authorize")
+        XCTAssertNotNil(bridge.testRustCredentialRelay.pendingParentID)
         bridge.revokePrivatePresentation(); drain?(); drain = nil
         XCTAssertEqual(f.ends, 1)
       }

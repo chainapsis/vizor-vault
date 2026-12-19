@@ -80,6 +80,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private var setupWantsBiometrics = false
   private var setupMethod: IOSWalletCredentialMethod = .pin
   private var setupMethodBack: (() -> Void)?
+  private var setupAttemptGeneration: UInt64 = 0
+  private var waitingOnRustSetup = false
 
   #if DEBUG
   var testPrepareBiometricEnrollment: ((
@@ -171,10 +173,14 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private func runRustSetupAuthorization(
     _ authorizeSetup: (IOSWalletCredentialMethod, @escaping (Result<Data, IOSVaultFailure>) -> Void) -> Void
   ) {
+    setupAttemptGeneration &+= 1
+    let attempt = setupAttemptGeneration
     running = true
+    waitingOnRustSetup = true
     authorizeSetup(setupMethod) { [weak self] result in
       DispatchQueue.main.async {
-        guard let self else { return }
+        guard let self, self.setupAttemptGeneration == attempt else { return }
+        self.waitingOnRustSetup = false
         self.running = false
         switch result {
         case .success(let grant):
@@ -226,6 +232,9 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
           setupReady != nil, lifetime.isCurrent, use?.isCurrent == true,
           let setupMethodBack else { return false }
     if running && authorizeSetup == nil { return false }
+    setupAttemptGeneration &+= 1
+    waitingOnRustSetup = false
+    running = false
     firstPIN?.erase(); firstPIN = nil
     let prompt = pinController
     pinController = nil
@@ -240,6 +249,10 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
           setupReady != nil, lifetime.isCurrent, use?.isCurrent == true else { return false }
     if authorizeSetup == nil {
       guard !running, firstPIN != nil, pinController?.purpose == .confirm else { return false }
+    } else {
+      setupAttemptGeneration &+= 1
+      waitingOnRustSetup = false
+      running = false
     }
     firstPIN?.erase(); firstPIN = nil
     let prompt = pinController; pinController = nil
@@ -523,7 +536,12 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     if closed { return }
     lifetime.revoke()
     pinController?.interrupt()
-    if !running { finish(.failure(.cancelled)) }
+    if !running || waitingOnRustSetup {
+      setupAttemptGeneration &+= 1
+      waitingOnRustSetup = false
+      running = false
+      finish(.failure(.cancelled))
+    }
   }
 
   private func finish(_ result: Result<Void, IOSVaultFailure>) {

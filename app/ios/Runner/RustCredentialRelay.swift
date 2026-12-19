@@ -36,9 +36,12 @@ final class IOSRustCredentialRelay {
     let cancel: (Bool, String?) -> Bool
     var reply: Reply?
     var revocationWaiters: [Reply] = []
+    var admitted = false
+    var terminalStartReplyRequired = false
     var revoked = false
     var revocationNotified = false
     var retired = false
+    var deferredDelivery: ([String: Any], Any?, Bool)?
 
     init(id: String, method: String, parentID: String?, current: @escaping () -> Bool,
          cancel: @escaping (Bool, String?) -> Bool, reply: @escaping Reply) {
@@ -100,12 +103,14 @@ final class IOSRustCredentialRelay {
   private let readSnapshot: (UInt64) -> VaultCredentialSnapshot
   private let onSettlement: () -> Void
 
-  // Guards cross-thread PIN/candidate ownership and cancel seen by biometric watch.
+  // Guards cross-thread PIN/candidate ownership and cancel seen by workers.
   private let stateLock = NSLock()
   private var pendingPIN: IOSWalletPIN?
   private var candidatePIN: IOSWalletPIN?
   private var cancelledTicket: UInt64 = 0
   private var activeCancelReason: UInt32?
+  private var trackedParentID: String?
+  private var trackedParentRevoked = false
 
   private var active: ActiveFlow?
   private var pendingParent: PendingParent?
@@ -160,11 +165,28 @@ final class IOSRustCredentialRelay {
     return pendingParent?.method == method
   }
 
-  func isParentRevoked(id: String) -> Bool {
+  func didAdmitParent() {
     precondition(Thread.isMainThread)
-    if let flow = active, flow.id == id { return cancelReason(for: flow.ticket) != nil }
-    guard let parent = pendingParent, parent.id == id else { return true }
-    return parent.revoked
+    pendingParent?.admitted = true
+  }
+
+  func requireTerminalStartReply() {
+    precondition(Thread.isMainThread)
+    pendingParent?.terminalStartReplyRequired = true
+  }
+
+  /// Safe from worker threads (networkSwitch/accountReveal currentness closures).
+  func isParentRevoked(id: String) -> Bool {
+    stateLock.lock(); defer { stateLock.unlock() }
+    guard trackedParentID == id else { return true }
+    return trackedParentRevoked
+  }
+
+  private func trackParent(id: String?, revoked: Bool) {
+    stateLock.lock()
+    trackedParentID = id
+    trackedParentRevoked = revoked
+    stateLock.unlock()
   }
 
   // MARK: - Rust ABI mappings (unknown codes never become success or "none")
@@ -347,46 +369,65 @@ final class IOSRustCredentialRelay {
     }
     pendingParent = PendingParent(id: id, method: method, parentID: parentID,
                                   current: current, cancel: cancel, reply: reply)
+    trackParent(id: id, revoked: false)
     return true
   }
 
   func completeParent(id: String, value: Any?, cancelledChild: Bool = false) {
     precondition(Thread.isMainThread)
     guard let parent = pendingParent, parent.id == id else { return }
-    if let flow = active, flow.id == id {
-      // Parent finished while the credential flow is still winding down.
-      cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER)
+    let payload = value as? [String: Any]
+    let purposeError = payload.flatMap { dict -> String? in
+      guard dict["phase"] as? String == "error",
+            let result = dict["result"] as? [String: Any] else { return nil }
+      return result["code"] as? String
     }
-    pendingParent = nil
     let terminal: [String: Any]
     if let error = value as? FlutterError {
-      let code: String
-      switch error.code {
-      case "invalid_argument": code = "invalidRequest"
-      case "vault_busy": code = "busy"
-      case "vault_inactive": code = "inactive"
-      case "vault_expired": code = "expired"
-      case "vault_denied": code = "denied"
-      case "vault_storage": code = "cleanupUncertain"
-      case "vault_cancelled":
+      if error.code == "vault_cancelled" {
         terminal = IOSCredentialOperationOwner.donePayload(
-          id, outcome: "cancelled", selectionSession: nil, value: nil, retired: parent.retired)
-        deliverParentTerminal(parent, terminal); return
-      default: code = "unavailable"
+          id, outcome: "cancelled", selectionSession: nil, value: nil, retired: false)
+      } else {
+        terminal = IOSCredentialOperationOwner.failure(
+          id, IOSCredentialOperationOwner.failureCode(error.code))
       }
-      terminal = IOSCredentialOperationOwner.failure(id, code)
-    } else if cancelledChild || parent.revoked {
-      terminal = IOSCredentialOperationOwner.donePayload(
-        id, outcome: "cancelled", selectionSession: nil, value: value as? [String: Any], retired: parent.retired)
-    } else {
+    } else if let purposeError, payload?["kind"] as? String == "sharedSpend",
+              IOSVaultFailure.rustRefusalCauses.contains(purposeError) {
       terminal = IOSCredentialOperationOwner.donePayload(
         id, outcome: "completed", selectionSession: effects.selectedSession(),
-        value: value as? [String: Any], retired: parent.retired)
+        value: payload, retired: parent.retired)
+    } else if let purposeError {
+      terminal = purposeError == "cancelled"
+        ? IOSCredentialOperationOwner.donePayload(
+            id, outcome: "cancelled", selectionSession: nil, value: nil, retired: false)
+        : IOSCredentialOperationOwner.failure(
+            id, IOSCredentialOperationOwner.failureCode("vault_" + purposeError))
+    } else {
+      let cancelled = cancelledChild || parent.revoked || payload?["status"] as? String == "cancelled"
+      terminal = IOSCredentialOperationOwner.donePayload(
+        id, outcome: cancelled ? "cancelled" : "completed",
+        selectionSession: cancelled ? nil : effects.selectedSession(),
+        value: payload, retired: !cancelled && parent.retired)
     }
-    deliverParentTerminal(parent, terminal)
+    let sendRaw = !parent.admitted && !parent.terminalStartReplyRequired &&
+      (value is FlutterError || purposeError != nil)
+    let expiredNotice = payload?["kind"] as? String == "sharedSpend" && purposeError == "expired"
+    if let flow = active, flow.id == id {
+      // Wait until the active Rust credential flow finishes cancelling and
+      // ends its work ticket before replying to Flutter (so a follow-up
+      // continueSetupFlow never races active != nil as busy).
+      parent.deferredDelivery = (terminal, sendRaw ? value : nil, expiredNotice)
+      cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER)
+      return
+    }
+    pendingParent = nil
+    trackParent(id: nil, revoked: false)
+    deliverParentTerminal(parent, terminal, rawStartReply: sendRaw ? value : nil,
+                          expiredNotice: expiredNotice)
   }
 
-  private func deliverParentTerminal(_ parent: PendingParent, _ rawTerminal: [String: Any]) {
+  private func deliverParentTerminal(_ parent: PendingParent, _ rawTerminal: [String: Any],
+                                     rawStartReply: Any? = nil, expiredNotice: Bool = false) {
     let terminal = FlutterStandardMethodCodec.sharedInstance()
       .encodeSuccessEnvelope(rawTerminal).count <= IOSCredentialWirePacket.maximumBytes
       ? rawTerminal : IOSCredentialOperationOwner.failure(parent.id, "unavailable")
@@ -397,11 +438,11 @@ final class IOSRustCredentialRelay {
     let waiters = parent.revocationWaiters
     parent.revocationWaiters.removeAll()
     if reply == nil && !parent.revocationNotified &&
-      (terminal["next"] as? String == "failed" || parent.revoked) {
+      (expiredNotice || terminal["next"] as? String == "failed" || parent.revoked) {
       parent.revocationNotified = true
-      effects.sendRevoked(parent.id, "user")
+      effects.sendRevoked(parent.id, expiredNotice ? "expired" : "user")
     }
-    reply?(terminal)
+    reply?(rawStartReply ?? terminal)
     waiters.forEach { $0(terminal) }
   }
 
@@ -422,6 +463,7 @@ final class IOSRustCredentialRelay {
       completion(.failure(active != nil ? .busy : .cancelled)); return
     }
     parentOp.reply = nil
+    parentOp.admitted = true
     let rustMethod = method == .password ? VAULT_CREDENTIAL_METHOD_PASSWORD : VAULT_CREDENTIAL_METHOD_PIN
     begin(id: parentOp.id, kind: kind, purpose: VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
           parent: parent, method: rustMethod, intent: intent, session: session,
@@ -442,6 +484,7 @@ final class IOSRustCredentialRelay {
       completion(.failure(active != nil ? .busy : .cancelled)); return
     }
     parentOp.reply = nil
+    parentOp.admitted = true
     let rustMethod = method == .password ? VAULT_CREDENTIAL_METHOD_PASSWORD : VAULT_CREDENTIAL_METHOD_PIN
     begin(id: parentOp.id, kind: VAULT_CREDENTIAL_KIND_SETUP, purpose: VAULT_CREDENTIAL_PURPOSE_SET,
           parent: parent, method: rustMethod, intent: nil, session: nil,
@@ -472,7 +515,7 @@ final class IOSRustCredentialRelay {
     precondition(Thread.isMainThread)
     func failStart(_ code: String, _ outcome: UInt32 = VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE) {
       if let parentCompletion {
-        if pendingParent?.id == id { pendingParent = nil }
+        if pendingParent?.id == id { pendingParent = nil; trackParent(id: nil, revoked: false) }
         reply(IOSCredentialOperationOwner.failure(id, code))
         parentCompletion(.failure(Self.vaultFailure(outcome)))
       } else {
@@ -632,8 +675,10 @@ final class IOSRustCredentialRelay {
       }
       if let terminal = terminals.first(where: { $0.0 == id })?.1 { reply(terminal); return }
       if active == nil, let parent = pendingParent, parent.id == id {
-        parent.revoked = true
         parent.revocationWaiters.append(reply)
+        guard !parent.revoked, parent.deferredDelivery == nil else { return }
+        parent.revoked = true
+        trackParent(id: id, revoked: true)
         _ = parent.cancel(true, nil)
         return
       }
@@ -642,8 +687,12 @@ final class IOSRustCredentialRelay {
         return
       }
       flow.revocationWaiters.append(reply)
+      if let parent = pendingParent, parent.id == id, parent.deferredDelivery != nil {
+        return
+      }
       if flow.kind == VAULT_CREDENTIAL_KIND_SETUP, let parent = pendingParent, parent.id == id,
          parent.cancel(true, nil) {
+        cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER)
         return
       }
       cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER)
@@ -746,9 +795,14 @@ final class IOSRustCredentialRelay {
   func cancel(reason: UInt32) {
     precondition(Thread.isMainThread)
     if let flow = active {
+      if pendingParent?.id == flow.id {
+        pendingParent?.revoked = true
+        trackParent(id: flow.id, revoked: true)
+      }
       cancel(ticket: flow.ticket, reason: reason)
     } else if let parent = pendingParent {
       parent.revoked = true
+      trackParent(id: parent.id, revoked: true)
       if !parent.revocationNotified {
         parent.revocationNotified = true
         effects.sendRevoked(parent.id, Self.revocationReason(reason))
@@ -760,6 +814,10 @@ final class IOSRustCredentialRelay {
   private func cancel(ticket: UInt64, reason: UInt32) {
     precondition(Thread.isMainThread)
     guard let flow = active, flow.ticket == ticket else { return }
+    if let flow = active, flow.ticket == ticket, pendingParent?.id == flow.id {
+      pendingParent?.revoked = true
+      trackParent(id: flow.id, revoked: true)
+    }
     markCancelled(ticket: ticket, reason: reason)
     let sendReason = cancelReason(for: ticket) ?? reason
     setPendingPIN(nil)
@@ -1112,6 +1170,23 @@ final class IOSRustCredentialRelay {
     let finalConfirmed = confirmed && workSettled
 
     if let parentCompletion = flow.parentCompletion {
+      if let parent = pendingParent, parent.id == flow.id,
+         let (deferredTerminal, rawStartReply, expiredNotice) = parent.deferredDelivery {
+        parent.deferredDelivery = nil
+        pendingParent = nil
+        trackParent(id: nil, revoked: false)
+        parent.revocationWaiters.append(contentsOf: flow.revocationWaiters)
+        flow.revocationWaiters.removeAll()
+        parent.revocationNotified = parent.revocationNotified || flow.revocationNotified
+        if parent.reply == nil { parent.reply = flow.pendingReply }
+        flow.pendingReply = nil
+        active = nil
+        deliverParentTerminal(parent, deferredTerminal, rawStartReply: rawStartReply,
+                              expiredNotice: expiredNotice)
+        parentCompletion(.failure(.cancelled))
+        onSettlement()
+        return
+      }
       if Self.isCompleted(outcome), wasCancelled == nil, finalConfirmed,
          let parent = pendingParent, parent.id == flow.id,
          (flow.verificationOnly || handedGrant.count == 32) {
@@ -1139,6 +1214,21 @@ final class IOSRustCredentialRelay {
       else if Self.isCompleted(outcome) && !flow.verificationOnly && handedGrant.count != 32 {
         failure = .storage
       } else { failure = Self.vaultFailure(outcome) }
+      if finalConfirmed, let parent = pendingParent, parent.id == flow.id {
+        // Keep the Flutter waiter attached until the parent finishes draining
+        // (e.g. closing phrase/account/signing leases), matching completeParent.
+        parent.reply = flow.pendingReply
+        flow.pendingReply = nil
+        parent.revocationWaiters.append(contentsOf: flow.revocationWaiters)
+        flow.revocationWaiters.removeAll()
+        parent.revocationNotified = parent.revocationNotified || flow.revocationNotified
+        parent.revoked = parent.revoked || wasCancelled != nil ||
+          outcome == VAULT_CREDENTIAL_OUTCOME_CANCELLED || outcome == VAULT_CREDENTIAL_OUTCOME_ABSENT
+        active = nil
+        parentCompletion(.failure(failure))
+        onSettlement()
+        return
+      }
       let rawTerminal: [String: Any]
       if !finalConfirmed {
         rawTerminal = IOSCredentialOperationOwner.failure(flow.id, "cleanupUncertain")
@@ -1154,7 +1244,7 @@ final class IOSRustCredentialRelay {
       let terminal = FlutterStandardMethodCodec.sharedInstance()
         .encodeSuccessEnvelope(rawTerminal).count <= IOSCredentialWirePacket.maximumBytes
         ? rawTerminal : IOSCredentialOperationOwner.failure(flow.id, "unavailable")
-      if pendingParent?.id == flow.id { pendingParent = nil }
+      if pendingParent?.id == flow.id { pendingParent = nil; trackParent(id: nil, revoked: false) }
       active = nil
       terminals.append((flow.id, terminal))
       if terminals.count > 8 { terminals.removeFirst() }

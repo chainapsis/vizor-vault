@@ -210,11 +210,13 @@ extension NativeBridge {
         if routing.credentialPrompt?.purpose == .set, recovery.returnCredentialChildToChoice() { return true }
         if routing.rustCredentialRelay.ownsPendingParent(method: "continueSetupFlow") {
           let promptPurpose = routing.rustCredentialRelay.currentPromptPurpose
-          if promptPurpose == VAULT_CREDENTIAL_PURPOSE_CONFIRM {
+          if promptPurpose == VAULT_CREDENTIAL_PURPOSE_CONFIRM,
+             recovery.rewindCredentialConfirmation() {
             flow.completeCredentialRewind()
             return true
           }
-          if promptPurpose == VAULT_CREDENTIAL_PURPOSE_SET {
+          if promptPurpose == VAULT_CREDENTIAL_PURPOSE_SET,
+             recovery.returnCredentialChildToChoice() {
             return true
           }
         }
@@ -848,7 +850,13 @@ extension NativeBridge {
       protect: { [weak self] in self?.routing.recoveryAdmission.latchFault(); self?.routing.privacyCover.require() },
       retire: { [weak self, weak root] _ in
         guard let self, self.routing.accountStorageOwner === root else { return }
-        self.revokeAccountDisplay(cancelPending: true)
+        if self.routing.accountRevealId == id {
+          self.handlePurpose(FlutterMethodCall(
+            methodName: "cancelAccountReveal",
+            arguments: ["version": 1, "id": id])) { _ in }
+        } else {
+          self.revokeAccountDisplay(cancelPending: true)
+        }
       }) != nil else { failed(.busy); return }
     let cleared = rustAdmission.transition {
       NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)

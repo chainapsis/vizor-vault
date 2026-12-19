@@ -346,7 +346,7 @@ final class IOSCredentialOperationOwner {
 
   private static let requestRefusalCodes = IOSVaultFailure.rustRefusalCauses
 
-  private static func failureCode(_ code: String) -> String {
+  static func failureCode(_ code: String) -> String {
     switch code {
     case "invalid_argument", "vault_invalid_input": return "invalidRequest"
     case "vault_busy": return "busy"

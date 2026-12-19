@@ -1229,8 +1229,10 @@ final class VaultTests: XCTestCase {
     pin: IOSWalletPIN,
     policy: IOSSigningAuthorizationPolicy = .credential,
     verificationOnly: Bool,
-    parentTicket: UInt64 = 0
+    parentTicket: UInt64 = 0,
+    onAdmit: (() -> Void)? = nil
   ) throws -> Data {
+    if let onAdmit { DispatchQueue.main.async(execute: onAdmit) }
     let session = try store.selectionSession()
     let clock = try IOSWalletNative.clock()
     let now = IOSMonotonicClock.milliseconds
@@ -1271,6 +1273,9 @@ final class VaultTests: XCTestCase {
               snap.outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED ||
               snap.outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED ||
               snap.outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED else {
+          if snap.outcome == VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED {
+            throw IOSVaultBiometrics.policyChangedFailure()
+          }
           throw IOSVaultFailure.cancelled
         }
         if verificationOnly { return Data() }
@@ -1297,7 +1302,7 @@ final class VaultTests: XCTestCase {
         if probeDone { throw IOSVaultFailure.cancelled }
         _ = vault_credential_submit(ticket, token.pointer, 32, now())
       } else if (snap.action & VAULT_CREDENTIAL_ACTION_ROOT_READ) != 0 {
-        try store.roots.withFreshRoot { root in
+        try store.readRootRecordForRust { root in
           _ = vault_credential_work_done(
             ticket, VAULT_CREDENTIAL_WORK_ROOT_READ, VAULT_CREDENTIAL_WORK_RESULT_OK,
             snap.revision, root.baseAddress, root.count, now())
@@ -1308,14 +1313,24 @@ final class VaultTests: XCTestCase {
           vault_credential_probe(ticket, bytes.baseAddress, bytes.count, nil, 0, now())
         }
       } else if (snap.action & VAULT_CREDENTIAL_ACTION_POLICY_READ) != 0 {
-        let payload: [UInt8] = [policy == .credentialThenBiometrics ? 1 : 0, rustPolicy == 2 ? 2 : 1]
+        let (enrolled, rustPol) = (try? store.readPolicyForRust(
+          store.selectedCredentialIdentity())) ?? (policy == .credentialThenBiometrics, rustPolicy == 2 ? 2 : 1)
+        let payload: [UInt8] = [enrolled ? 1 : 0, UInt8(rustPol)]
         payload.withUnsafeBufferPointer { buf in
           _ = vault_credential_work_done(
             ticket, VAULT_CREDENTIAL_WORK_POLICY_READ, VAULT_CREDENTIAL_WORK_RESULT_OK,
             snap.revision, buf.baseAddress, buf.count, now())
         }
       } else if (snap.action & VAULT_CREDENTIAL_ACTION_BIOMETRIC) != 0 {
-        _ = vault_credential_biometric_done(ticket, snap.revision, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, now())
+        let outcome = (try? store.evaluateBiometricForRust(
+          store.selectedCredentialIdentity(), current: { true })) ?? VAULT_CREDENTIAL_BIOMETRIC_SUCCESS
+        _ = vault_credential_biometric_done(ticket, snap.revision, outcome, now())
+      } else if (snap.action & VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC) != 0 {
+        let ok = (try? store.retireBiometricForRust(store.selectedCredentialIdentity())) != nil
+        _ = vault_credential_work_done(
+          ticket, VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE,
+          ok ? VAULT_CREDENTIAL_WORK_RESULT_OK : VAULT_CREDENTIAL_WORK_RESULT_FAILED,
+          snap.revision, nil, 0, now())
       } else if (snap.action & VAULT_CREDENTIAL_ACTION_STEP) != 0 {
         _ = vault_credential_step(ticket, now())
       } else if (snap.action & VAULT_CREDENTIAL_ACTION_CANCEL) != 0 {
@@ -1327,7 +1342,8 @@ final class VaultTests: XCTestCase {
 
   private func installFixedSelectedReauthorization(
     on coordinator: IOSVaultCoordinator,
-    store: IOSMultiWalletStore
+    store: IOSMultiWalletStore,
+    onAdmit: (() -> Void)? = nil
   ) {
     let worker = DispatchQueue(label: "vault-tests-selected-reauthorization")
     onMain {
@@ -1340,9 +1356,11 @@ final class VaultTests: XCTestCase {
             [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
             let kind: UInt32 = request.purpose == .networkSwitch
               ? VAULT_CREDENTIAL_KIND_NETWORK_SWITCH : VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
+            let policy = try store.signingPolicy(
+              for: store.selectedCredentialIdentity(), selectedSession: store.selectionSession())
             let grant = try Self.rustAuthorizeSelected(
               store: store, kind: kind, material: request.lease, pin: pin,
-              policy: .credential, verificationOnly: true)
+              policy: policy, verificationOnly: true, onAdmit: onAdmit)
             guard grant.isEmpty else { throw IOSVaultFailure.storage }
             outcome = .success(())
           } catch {
@@ -1365,9 +1383,12 @@ final class VaultTests: XCTestCase {
             case .pqAccountQr: kind = VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
             case .phrase: kind = VAULT_CREDENTIAL_KIND_PHRASE_VIEW
             }
+            let policy = request.purpose == .phrase ? .credential
+              : try store.signingPolicy(for: store.selectedCredentialIdentity(),
+                                        selectedSession: store.selectionSession())
             let grant = try Self.rustAuthorizeSelected(
               store: store, kind: kind, material: request.intent, pin: pin,
-              policy: .credential, verificationOnly: false)
+              policy: policy, verificationOnly: false, onAdmit: onAdmit)
             outcome = .success(grant)
           } catch {
             outcome = .failure((error as? IOSVaultFailure) ?? .storage)
@@ -2423,7 +2444,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
@@ -2465,12 +2486,13 @@ final class VaultTests: XCTestCase {
     }
     waitForWalletPIN(in: presenter)
     onMain {
-      let prompt = bridge.testCredentialPrompt
-      XCTAssertNotNil(prompt)
+      let operation = messenger.credentialChallenge?["operation"] as? String
+      XCTAssertNotNil(operation)
+      XCTAssertTrue(bridge.testRustCredentialRelay.hasActiveFlow)
       sceneDelegate.testScreenshotTaken()
       XCTAssertEqual(blocked, 2)
-      XCTAssertTrue(prompt?.isCurrent == true, "A confirmed shield keeps PIN entry")
-      XCTAssertTrue(bridge.testCredentialPrompt === prompt)
+      XCTAssertTrue(bridge.testRustCredentialRelay.hasActiveFlow, "A confirmed shield keeps PIN entry")
+      if let operation { XCTAssertTrue(bridge.testRustCredentialRelay.owns(operation: operation)) }
     }
     onMain { XCTAssertNil(receipt, "A confirmed shield keeps setup during PIN entry") }
     onMain {
@@ -2526,7 +2548,7 @@ final class VaultTests: XCTestCase {
     waitForWalletPIN(in: presenter)
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
     let confirming = expectation(for: NSPredicate { _, _ in
-      self.onMainValue { self.presentedWalletPIN(in: presenter)?.testPurpose == .confirm }
+      self.onMainValue { self.isConfirmingPIN(in: presenter) }
     }, evaluatedWith: presenter)
     wait(for: [confirming], timeout: 8)
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
@@ -2603,7 +2625,7 @@ final class VaultTests: XCTestCase {
     let recovery = try XCTUnwrap(onMainValue { bridge.testRecoveryOwner })
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
     let confirming = expectation(for: NSPredicate { _, _ in
-      self.onMainValue { self.presentedWalletPIN(in: presenter)?.testPurpose == .confirm }
+      self.onMainValue { self.isConfirmingPIN(in: presenter) }
     }, evaluatedWith: presenter)
     wait(for: [confirming], timeout: 8)
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
@@ -3232,15 +3254,13 @@ final class VaultTests: XCTestCase {
         }
         waitForWalletPIN(in: presenter)
         try onMain {
-          let pin = try XCTUnwrap(presentedWalletPIN(in: presenter))
-          XCTAssertEqual(pin.testMethod, method)
-          XCTAssertTrue(bridge.testCredentialInputIsActive)
+          XCTAssertTrue(bridge.testRustCredentialRelay.hasActiveFlow)
           XCTAssertEqual(messenger.credentialChallenge?["purpose"] as? String, "set")
           XCTAssertEqual(messenger.credentialChallenge?["method"] as? String, method == .pin ? "pin" : "password")
           let current = try XCTUnwrap(bridge.testRecoveryOwner)
           if let recovery { XCTAssertTrue(current === recovery) } else { recovery = current }
           XCTAssertFalse(current.testHasRecoverySession)
-          if revision < 7 { XCTAssertEqual(requestCredentialBack(pin), .accepted) }
+          if revision < 7 { XCTAssertEqual(messenger.credentialAction(.back), .accepted) }
         }
         expectRemovalBlocked(coordinator.storageGate, by: .busy)
         XCTAssertTrue(rootBefore == keychain.syntheticRecord())
@@ -6657,6 +6677,18 @@ final class VaultTests: XCTestCase {
         policy = .credential
         return true
       }, signingPolicyReader: { _ in policy })
+    store.testReadPolicyForRust = { _ in
+      (enrolled: policy == .credentialThenBiometrics,
+       policy: policy == .credentialThenBiometrics
+         ? VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS
+         : VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL)
+    }
+    store.testEvaluateBiometricForRust = { _, current in
+      XCTAssertTrue(current())
+      factorCalls += 1
+      policy = .credential
+      return VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED
+    }
     defer { try? FileManager.default.removeItem(at: directory) }
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
@@ -8878,7 +8910,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let native = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let native = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let peer = NativeBridgeTestMessenger()
     let context = try privacyWindow(native, peer)
@@ -9937,7 +9969,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     defer { onMain { XCTAssertTrue(bridge.testReleaseTerminalSetupFlow()) } }
     let messenger = NativeBridgeTestMessenger()
     let done = expectation(description: "claimed recovery cancelled after revocation")
@@ -10076,7 +10108,7 @@ final class VaultTests: XCTestCase {
     waitForWalletPIN(in: presenter)
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
     let confirming = expectation(for: NSPredicate { _, _ in
-      self.onMainValue { self.presentedWalletPIN(in: presenter)?.testPurpose == .confirm }
+      self.onMainValue { self.isConfirmingPIN(in: presenter) }
     }, evaluatedWith: presenter)
     wait(for: [confirming], timeout: 8)
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
@@ -10208,7 +10240,7 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(priorIdle, "The isolated input fixture starts without an OS wake hold")
       onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
       let confirming = expectation(for: NSPredicate { _, _ in
-        self.onMainValue { self.presentedWalletPIN(in: presenter)?.testPurpose == .confirm }
+        self.onMainValue { self.isConfirmingPIN(in: presenter) }
       }, evaluatedWith: presenter)
       wait(for: [confirming], timeout: 8)
       onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
@@ -10409,17 +10441,15 @@ final class VaultTests: XCTestCase {
       ]) { _, new in new }, completion: observe)
     }
     waitForWalletPIN(in: presenter)
-    var pin = try XCTUnwrap(onMainValue { self.presentedWalletPIN(in: presenter) })
-    try onMain {
+    onMain {
       enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter)
     }
     let confirming = expectation(for: NSPredicate { _, _ in
-      self.onMainValue { self.presentedWalletPIN(in: presenter)?.testPurpose == .confirm }
+      self.onMainValue { self.isConfirmingPIN(in: presenter) }
     }, evaluatedWith: presenter)
     wait(for: [confirming], timeout: 8)
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
     wait(for: [evaluationStarted], timeout: 8)
-    pin = try XCTUnwrap(onMainValue { self.presentedWalletPIN(in: presenter) })
     let recovery = try XCTUnwrap(onMainValue { bridge.testRecoveryOwner })
     onMain {
       bridge.willResignActive()
@@ -10856,7 +10886,10 @@ final class VaultTests: XCTestCase {
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.presenter) }
     wait(for: [compared], timeout: 8)
     let settledPrompt = expectation(for: NSPredicate { _, _ in
-      self.onMainValue { context.bridge.testCredentialPrompt == nil }
+      self.onMainValue {
+        context.bridge.testCredentialPrompt == nil &&
+          !context.bridge.testRustCredentialRelay.hasActiveFlow
+      }
     }, evaluatedWith: nil)
     wait(for: [settledPrompt], timeout: 8)
     context.keychain.onCopy = nil
@@ -10894,8 +10927,7 @@ final class VaultTests: XCTestCase {
     }
     waitForWalletPIN(in: context.presenter)
     onMain {
-      let controller = presentedWalletPIN(in: context.presenter)!
-      XCTAssertEqual(requestCredentialBack(controller), .accepted)
+      XCTAssertEqual(context.messenger.credentialAction(.back), .accepted)
     }
     wait(for: [replied], timeout: 8)
     let cancelled = response as? [String: Any]
@@ -11274,11 +11306,11 @@ final class VaultTests: XCTestCase {
     }
     waitForWalletPIN(in: context.presenter)
     try onMain {
-      let prompt = try XCTUnwrap(context.bridge.testCredentialPrompt)
+      XCTAssertTrue(context.bridge.testRustCredentialRelay.hasActiveFlow)
       let root = try XCTUnwrap(context.coordinator.storageGate.currentOwner)
       let ticket = try XCTUnwrap(root.privateWork?.ticket)
       context.bridge.willResignActive()
-      XCTAssertTrue(context.bridge.testCredentialPrompt === prompt)
+      XCTAssertTrue(context.bridge.testRustCredentialRelay.hasActiveFlow)
       XCTAssertEqual(vault_work_retirement(ticket), 0)
       context.bridge.didBecomeActive()
       NativeBridgeTestMessenger.resumeReadiness(for: context.bridge)
@@ -11312,7 +11344,7 @@ final class VaultTests: XCTestCase {
     }
     waitForWalletPIN(in: context.presenter)
     onMain {
-      XCTAssertNotNil(presentedWalletPIN(in: context.presenter))
+      XCTAssertNotNil(context.messenger.credentialChallenge)
       context.bridge.resetSensitiveState()
     }
     wait(for: [replied], timeout: 8)
@@ -11359,7 +11391,7 @@ final class VaultTests: XCTestCase {
     }
     let ticket = try XCTUnwrap(capturedTicket)
     onMain {
-      XCTAssertNotNil(context.bridge.testCredentialPrompt)
+      XCTAssertTrue(context.bridge.testRustCredentialRelay.hasActiveFlow)
       context.messenger.call("lockVaultWallet", arguments: ["version": 1]) {
         lockResponse = $0
         locked.fulfill()
@@ -11520,6 +11552,29 @@ final class VaultTests: XCTestCase {
         biometricCheck.fulfill()
         return false
       }, signingPolicyReader: { _ in .credentialThenBiometrics })
+    store.testReadPolicyForRust = { _ in
+      (enrolled: true, policy: VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS)
+    }
+    store.testEvaluateBiometricForRust = { _, current in
+      guard let bridge = biometricBridge else { return VAULT_CREDENTIAL_BIOMETRIC_UNAVAILABLE }
+      self.onMain {
+        bridge.willResignActive()
+        XCTAssertTrue(current(), "Temporary biometric inactivity must retain the exact Testnet intent")
+        if interruption == "background" { bridge.resetSensitiveState() }
+        if interruption == "capture" { bridge.revokePrivatePresentation() }
+        let resume = {
+          bridge.didBecomeActive()
+          DispatchQueue.main.async {
+            NativeBridgeTestMessenger.resumeReadiness(for: bridge, waitForRelease: false)
+          }
+          resumed.fulfill()
+        }
+        if returnWhileInactive { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: resume) }
+        else { resume() }
+      }
+      biometricCheck.fulfill()
+      return VAULT_CREDENTIAL_BIOMETRIC_SUCCESS
+    }
     defer {
       try? store.lockUntilSettled()
       try? FileManager.default.removeItem(at: directory)
@@ -12220,8 +12275,7 @@ final class VaultTests: XCTestCase {
     }
     waitForWalletPIN(in: context.presenter)
     onMain {
-      let controller = presentedWalletPIN(in: context.presenter)!
-      XCTAssertEqual(requestCredentialBack(controller), .accepted)
+      XCTAssertEqual(context.messenger.credentialAction(.back), .accepted)
     }
     wait(for: [replied], timeout: 8)
     let cancelled = response as? [String: Any]
@@ -12248,7 +12302,9 @@ final class VaultTests: XCTestCase {
     let context = try privacyWindow(bridge, messenger)
     defer { onMain { context.close() } }
     awaitPrivacyTuple(messenger)
-    installFixedSelectedReauthorization(on: coordinator, store: store)
+    installFixedSelectedReauthorization(on: coordinator, store: store, onAdmit: {
+      bridge.testRustCredentialRelay.didAdmitParent()
+    })
     sessions.pqAccountQrOverride = {
       VaultNativeFinishResult(status: 33, response: VaultMobileBuffer(data: nil, len: 0))
     }
@@ -12375,9 +12431,19 @@ final class VaultTests: XCTestCase {
 
   private func waitForWalletPIN(in presenter: UIViewController) {
     let shown = expectation(for: NSPredicate { _, _ in
-      self.onMainValue { self.presentedWalletPIN(in: presenter) != nil }
+      self.onMainValue {
+        if self.presentedWalletPIN(in: presenter) != nil { return true }
+        guard let peer = NativeBridgeTestMessenger.forPresenter(presenter) else { return false }
+        return peer.credentialChallenge != nil && peer.bridge?.testRustCredentialRelay.hasActiveFlow == true
+      }
     }, evaluatedWith: presenter)
     wait(for: [shown], timeout: 8)
+  }
+
+  private func isConfirmingPIN(in presenter: UIViewController) -> Bool {
+    if presentedWalletPIN(in: presenter)?.testPurpose == .confirm { return true }
+    guard let peer = NativeBridgeTestMessenger.forPresenter(presenter) else { return false }
+    return peer.credentialChallenge?["purpose"] as? String == "confirm"
   }
 
   private func presentedWalletPIN(in presenter: UIViewController) -> IOSCredentialPrompt? {
@@ -12401,7 +12467,8 @@ final class VaultTests: XCTestCase {
       XCTFail("Missing original engine test peer"); return
     }
     let ready = expectation(for: NSPredicate { _, _ in
-      peer.bridge?.testCredentialInputIsActive == true
+      peer.bridge?.testCredentialInputIsActive == true ||
+        (peer.credentialChallenge != nil && peer.bridge?.testRustCredentialRelay.hasActiveFlow == true)
     }, evaluatedWith: nil)
     wait(for: [ready], timeout: 2)
     guard digits.count == 6 else { return }

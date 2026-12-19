@@ -1713,7 +1713,10 @@ final class IOSMultiWalletStore {
   func readRootRecordForRust(
     _ body: (UnsafeBufferPointer<UInt8>) throws -> Void
   ) throws {
-    try roots.withFreshRoot(body)
+    try roots.withFreshRoot { root in
+      try authenticateStoredDocument(root: root)
+      try body(root)
+    }
   }
 
   func readPolicyForRust(

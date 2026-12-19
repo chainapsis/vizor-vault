@@ -118,11 +118,6 @@ extension NativeBridge {
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
   }
 
-  func selectedAuthorizationRequestCredential(_ prompt: IOSCredentialPrompt,
-    from presenter: UIViewController, current: @escaping () -> Bool) throws {
-    try requestCredential(prompt, from: presenter, current: current)
-  }
-
   func requestCredential(_ prompt: IOSCredentialPrompt, from presenter: UIViewController,
                          current: @escaping () -> Bool) throws {
     precondition(Thread.isMainThread)
