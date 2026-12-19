@@ -2530,6 +2530,26 @@ fn unclean_terminal_cleanup_keeps_completed_truth_and_reports_uncertain() {
 }
 
 #[test]
+fn detached_revokes_an_unacknowledged_setup_flow() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let before = snapshot(ticket);
+    assert_eq!(before.action, VAULT_SETUP_ACTION_PROMPT);
+    // Native has not acknowledged the pending prompt action yet.
+    let detached = crate::vault_lifecycle_event(LIFECYCLE_DETACHED, NOW + 1, 0, 1);
+    assert_ne!(
+        detached.effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        0,
+        "DETACHED must still report the revoked unacknowledged setup owner"
+    );
+    let after = snapshot(ticket);
+    assert_eq!(after.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(after.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+    assert_eq!(after.action, VAULT_SETUP_ACTION_RETIRE);
+    assert_ne!(after.revision, before.revision);
+}
+
+#[test]
 fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
     // Choice, introduction, words, quiz, confirmed and restore input.
     for stage in [

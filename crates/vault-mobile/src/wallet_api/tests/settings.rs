@@ -1698,6 +1698,16 @@ fn settings_require_foreground_admission_and_are_exclusive_with_other_flows() {
         NOW,
     );
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let s5b_facts =
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE | crate::viewing_api::admission::VAULT_FACT_UNCOVERED;
+    assert_eq!(
+        crate::vault_extra_word_begin(ticket, NOW, s5b_facts).reply,
+        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_BUSY
+    );
+    assert_eq!(
+        crate::vault_addition_begin(ticket, 0, NOW, s5b_facts).reply,
+        crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_BUSY
+    );
     let session: [u8; 8] = h.session.as_slice().try_into().unwrap();
     let presentation = unsafe {
         crate::vault_presentation_write_begin(
@@ -1804,6 +1814,95 @@ fn settings_require_foreground_admission_and_are_exclusive_with_other_flows() {
         crate::viewing_api::operation::VAULT_CREDENTIAL_OUTCOME_CANCELLED
     );
     assert_eq!(crate::vault_work_end(other), VaultNativeStatus::Ok);
+
+    let addition_ticket = new_ticket();
+    assert_eq!(
+        crate::vault_addition_begin(addition_ticket, 0, NOW, s5b_facts).reply,
+        0
+    );
+    let blocked_settings = begin_settings(
+        addition_ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(blocked_settings.reply, VAULT_SETTINGS_OUTCOME_BUSY);
+    let blocked_presentation = unsafe {
+        crate::vault_presentation_write_begin(
+            addition_ticket,
+            session.as_ptr(),
+            8,
+            b"Name".as_ptr(),
+            4,
+            1,
+            NOW,
+            FOREGROUND,
+            boot.as_ptr(),
+            24,
+        )
+    };
+    assert_eq!(
+        blocked_presentation.reply,
+        crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_OUTCOME_BUSY
+    );
+    assert_eq!(
+        crate::vault_addition_cancel(addition_ticket, NOW + 1).reply,
+        crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_CANCELLED
+    );
+    let addition_revision = crate::vault_addition_snapshot(addition_ticket).revision;
+    assert_eq!(
+        crate::vault_addition_effects_done(addition_ticket, addition_revision, 0, NOW + 2).reply,
+        crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_CANCELLED
+    );
+    assert_eq!(
+        crate::vault_work_end(addition_ticket),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn cleanup_worker_start_failure_and_panic_report_cleanup_uncertain() {
+    for panic in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        assert_eq!(ready.action, VAULT_SETTINGS_ACTION_STEP);
+        crate::wallet_api::steps::reset_cancel_records();
+        if panic {
+            crate::wallet_api::panic_next_cleanup_worker();
+        } else {
+            crate::wallet_api::fail_next_cleanup_spawn();
+        }
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        if panic {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while snapshot(ticket).outcome != VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        let terminal = snapshot(ticket);
+        assert_eq!(terminal.action, 0, "panic={panic}");
+        assert_eq!(
+            terminal.outcome, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
+            "panic={panic}: a failed start or worker panic is cleanup uncertainty"
+        );
+        assert!(
+            crate::wallet_api::steps::cancel_records_for_test().is_empty(),
+            "panic={panic}: no command 10 ran on a failed or panicked worker"
+        );
+    }
 }
 
 #[test]
@@ -2229,13 +2328,15 @@ fn ending_ticket_uses_command10_result_for_settings_commit_handle() {
         assert_eq!(ready.action, VAULT_SETTINGS_ACTION_STEP);
         assert!(crate::wallet_api::gate_entry_present_for_test());
         crate::wallet_api::steps::reset_cancel_records();
-        crate::wallet_api::steps::set_next_reply(
-            crate::wallet_api::steps::TestStep::Cancel,
-            OK,
-            0,
-            &extra,
-        );
+        crate::wallet_api::steps::set_next_cleanup_cancel_reply(OK, 0, &extra);
         assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while (snapshot(ticket).outcome != expected
+            || crate::wallet_api::steps::cancel_records_for_test().is_empty())
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let ended = snapshot(ticket);
         assert_eq!(ended.action, 0);
         assert_eq!(
@@ -2550,6 +2651,12 @@ fn settings_starts_a_second_flow_after_cancel_expiry_and_ended_ticket() {
                 let _ = h.drive_until_action(first, VAULT_SETTINGS_ACTION_STEP, NOW);
                 assert!(crate::wallet_api::gate_entry_present_for_test());
                 assert_eq!(crate::vault_work_end(first), VaultNativeStatus::Ok);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                while crate::wallet_api::gate_entry_present_for_test()
+                    && std::time::Instant::now() < deadline
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
                 let ended = snapshot(first);
                 assert_eq!(ended.action, 0);
                 assert_eq!(ended.outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);

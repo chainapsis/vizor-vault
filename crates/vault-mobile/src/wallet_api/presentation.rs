@@ -728,13 +728,24 @@ pub(crate) struct EndedPresentationRelease {
     proof: Option<EndedPresentationProof>,
 }
 
-fn apply_ended_release(ticket: u64, token: Arc<Zeroizing<Vec<u8>>>, cancel: CancelOutcome) {
+fn resolve_ended_cancel(ticket: u64, cancel: CancelOutcome) {
     if let Ok(mut owner) = healthy_lock() {
         owner
             .presentation_write
             .resolve_ended_after_cancel(ticket, cancel);
     }
-    drop(token);
+}
+
+fn resolve_ended_proof_outcome(ticket: u64, outcome: u32) {
+    if let Ok(mut owner) = healthy_lock() {
+        owner
+            .presentation_write
+            .resolve_ended_proof(ticket, outcome);
+    }
+}
+
+fn resolve_ended_proof_uncertain(ticket: u64) {
+    resolve_ended_proof_outcome(ticket, VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN);
 }
 
 pub(crate) fn release_ended_token(release: Option<EndedPresentationRelease>) {
@@ -747,29 +758,37 @@ pub(crate) fn release_ended_token(release: Option<EndedPresentationRelease>) {
         return;
     };
     if let Some(proof) = proof {
-        let _ = std::thread::spawn(move || {
-            let outcome = complete_ended_proof(token, &proof);
-            if let Ok(mut owner) = healthy_lock() {
-                owner
-                    .presentation_write
-                    .resolve_ended_proof(ticket, outcome);
-            }
-        });
+        let worker_token = token.clone();
+        let started = super::spawn_cleanup_worker(
+            "vault-presentation-proof",
+            move || {
+                let outcome = complete_ended_proof(worker_token, &proof);
+                resolve_ended_proof_outcome(ticket, outcome);
+            },
+            move || resolve_ended_proof_uncertain(ticket),
+        );
+        if started.is_err() {
+            resolve_ended_proof_uncertain(ticket);
+        }
+        drop(token);
         return;
     }
     let Some(token) = token else {
         return;
     };
-    if crate::wallet_api::wallet_gate_available_for_release()
-        && let Some(cancel) = release_presentation_token_once(token.as_slice())
-    {
-        apply_ended_release(ticket, token, cancel);
-        return;
+    let worker_token = Arc::clone(&token);
+    let started = super::spawn_cleanup_worker(
+        "vault-presentation-release",
+        move || {
+            let cancel = release_presentation_token(Some(worker_token), true);
+            resolve_ended_cancel(ticket, cancel);
+        },
+        move || resolve_ended_cancel(ticket, CancelOutcome::Uncertain),
+    );
+    if started.is_err() {
+        resolve_ended_cancel(ticket, CancelOutcome::Uncertain);
     }
-    let _ = std::thread::spawn(move || {
-        let cancel = release_presentation_token(Some(Arc::clone(&token)), true);
-        apply_ended_release(ticket, token, cancel);
-    });
+    drop(token);
 }
 
 fn lock_after_panic() {
@@ -1050,17 +1069,6 @@ fn release_presentation_token(
     }
 }
 
-fn release_presentation_token_once(token: &[u8]) -> Option<CancelOutcome> {
-    let reply = steps::cancel(token);
-    if reply.code == steps::STEP_OK {
-        Some(presentation_cancel_outcome(&reply))
-    } else if reply.code == steps::STEP_PENDING {
-        None
-    } else {
-        Some(CancelOutcome::Uncertain)
-    }
-}
-
 fn release_presentation_token_opt(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> Option<CancelOutcome> {
     token.map(|token| release_presentation_token(Some(token), true))
 }
@@ -1166,6 +1174,8 @@ fn begin_inner(
     if owner.presentation_write.active()
         || owner.operation.active()
         || owner.biometric_settings.active()
+        || owner.extra_word.active()
+        || owner.addition.active()
     {
         return refused(VAULT_PRESENTATION_WRITE_OUTCOME_BUSY, VaultNativeStatus::Ok);
     }

@@ -377,20 +377,62 @@ pub(crate) fn transition_gate() -> Result<WalletTransitionGate, VaultNativeStatu
         .map_err(|_| VaultNativeStatus::Internal)
 }
 
-/// Non-blocking check used by main-thread ticket endings: when another thread
-/// holds the wallet gate, the release is handed to a cleanup worker instead of
-/// waiting here.
-pub(crate) fn wallet_gate_available_for_release() -> bool {
-    match GATE.get() {
-        Some(gate) => match gate.try_lock() {
-            Ok(guard) => {
-                drop(guard);
-                true
-            }
-            Err(_) => false,
-        },
-        None => true,
+#[cfg(test)]
+static CLEANUP_SPAWN_FAILS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+static CLEANUP_WORKER_PANICS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) fn fail_next_cleanup_spawn() {
+    CLEANUP_SPAWN_FAILS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn panic_next_cleanup_worker() {
+    CLEANUP_WORKER_PANICS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn reset_cleanup_test_hooks() {
+    CLEANUP_SPAWN_FAILS.store(false, std::sync::atomic::Ordering::SeqCst);
+    CLEANUP_WORKER_PANICS.store(false, std::sync::atomic::Ordering::SeqCst);
+    steps::reset_cleanup_test_hooks();
+}
+
+/// Starts one off-main-thread cleanup worker from an extern "C" ticket ending.
+/// Spawn failure is returned to the caller; a worker panic is contained and
+/// reported to `on_panic` as cleanup uncertainty instead of aborting.
+pub(crate) fn spawn_cleanup_worker<F, P>(name: &str, body: F, on_panic: P) -> Result<(), ()>
+where
+    F: FnOnce() + Send + 'static,
+    P: FnOnce() + Send + 'static,
+{
+    #[cfg(test)]
+    if CLEANUP_SPAWN_FAILS.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return Err(());
     }
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(test)]
+                if CLEANUP_WORKER_PANICS.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    panic!("test-only cleanup worker panic");
+                }
+                body();
+            }));
+            if result.is_err() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_panic));
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    invalidate_pending();
+                    let _ = crate::wallet_selection::lock();
+                }));
+            }
+        })
+        .map(|_| ())
+        .map_err(|_| ())
 }
 
 pub(crate) const CLEANUP_SLEEP_GRACE_MS: u64 = 10_000;

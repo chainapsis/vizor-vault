@@ -680,19 +680,6 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     }
 }
 
-/// One non-waiting command-10 attempt for a main-thread ticket ending.
-/// `None` means the wallet gate was busy and a cleanup worker must retry.
-fn cancel_wallet_once(token: &[u8]) -> Option<CancelOutcome> {
-    let reply = steps::cancel(token);
-    if reply.code == steps::STEP_OK {
-        Some(cancel_outcome(&reply))
-    } else if reply.code == steps::STEP_PENDING {
-        None
-    } else {
-        Some(CancelOutcome::Uncertain)
-    }
-}
-
 fn release_continuation(token: &[u8]) -> bool {
     if token.len() != 32 || token.iter().all(|byte| *byte == 0) {
         return false;
@@ -891,29 +878,31 @@ pub(crate) struct EndedSettingsRelease {
     token: Arc<Zeroizing<Vec<u8>>>,
 }
 
-fn apply_ended_release(ticket: u64, token: Arc<Zeroizing<Vec<u8>>>, cancel: CancelOutcome) {
+fn resolve_ended_release(ticket: u64, cancel: CancelOutcome) {
     if let Ok(mut owner) = healthy_lock() {
         owner
             .biometric_settings
             .resolve_ended_after_cancel(ticket, cancel, false);
     }
-    drop(token);
 }
 
 pub(crate) fn release_ended_token(release: Option<EndedSettingsRelease>) {
     let Some(EndedSettingsRelease { ticket, token }) = release else {
         return;
     };
-    if crate::wallet_api::wallet_gate_available_for_release()
-        && let Some(cancel) = cancel_wallet_once(token.as_slice())
-    {
-        apply_ended_release(ticket, token, cancel);
-        return;
+    let worker_token = Arc::clone(&token);
+    let started = super::spawn_cleanup_worker(
+        "vault-settings-release",
+        move || {
+            let cancel = cancel_wallet(Some(worker_token));
+            resolve_ended_release(ticket, cancel);
+        },
+        move || resolve_ended_release(ticket, CancelOutcome::Uncertain),
+    );
+    if started.is_err() {
+        resolve_ended_release(ticket, CancelOutcome::Uncertain);
     }
-    let _ = std::thread::spawn(move || {
-        let cancel = cancel_wallet(Some(Arc::clone(&token)));
-        apply_ended_release(ticket, token, cancel);
-    });
+    drop(token);
 }
 
 fn lock_after_panic() {
@@ -985,6 +974,8 @@ fn begin_inner(
     if owner.biometric_settings.active()
         || owner.operation.active()
         || owner.presentation_write.active()
+        || owner.extra_word.active()
+        || owner.addition.active()
     {
         return refused(VAULT_SETTINGS_OUTCOME_BUSY, VaultNativeStatus::Ok);
     }

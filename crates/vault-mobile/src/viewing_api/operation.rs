@@ -1181,6 +1181,9 @@ fn begin_inner(
     {
         return invalid_input();
     }
+    if owner.extra_word.active() || owner.addition.active() {
+        return refused_result(VAULT_CREDENTIAL_OUTCOME_BUSY);
+    }
     if kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL && owner.operation.approval_consumed(intent) {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_CONSUMED);
     }

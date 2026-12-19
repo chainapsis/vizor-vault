@@ -458,6 +458,72 @@ enum {
 #define VAULT_SETUP_FLAG_RETIRED 512u
 #define VAULT_SETUP_FLAG_ADDITION_RENEWED 1024u
 #define VAULT_SETUP_FLAG_ADDITION_LOCKED 2048u
+#define VAULT_EXTRA_WORD_PHASE_INPUT 1u
+#define VAULT_EXTRA_WORD_PHASE_PREPARING 2u
+#define VAULT_EXTRA_WORD_PHASE_COMMITTING 3u
+#define VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP 4u
+#define VAULT_EXTRA_WORD_PHASE_CANCELLING 5u
+#define VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT 6u
+#define VAULT_EXTRA_WORD_PHASE_OPENED 7u
+#define VAULT_EXTRA_WORD_PHASE_CANCELLED 8u
+#define VAULT_EXTRA_WORD_PHASE_CLOSED 9u
+#define VAULT_EXTRA_WORD_PHASE_FAILED 10u
+#define VAULT_EXTRA_WORD_ACTION_INPUT 1u
+#define VAULT_EXTRA_WORD_ACTION_PREPARE 2u
+#define VAULT_EXTRA_WORD_ACTION_COMMIT 4u
+#define VAULT_EXTRA_WORD_ACTION_CANCEL 8u
+#define VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT 16u
+#define VAULT_EXTRA_WORD_ACTION_RETIRE 32u
+#define VAULT_EXTRA_WORD_FEEDBACK_NONE 0u
+#define VAULT_EXTRA_WORD_FEEDBACK_MISMATCH 1u
+#define VAULT_EXTRA_WORD_FEEDBACK_INVALID 2u
+#define VAULT_EXTRA_WORD_FEEDBACK_LIMIT 3u
+#define VAULT_EXTRA_WORD_OUTCOME_NONE 0u
+#define VAULT_EXTRA_WORD_OUTCOME_OPENED 1u
+#define VAULT_EXTRA_WORD_OUTCOME_CANCELLED 2u
+#define VAULT_EXTRA_WORD_OUTCOME_CLOSED 3u
+#define VAULT_EXTRA_WORD_OUTCOME_ABSENT 4u
+#define VAULT_EXTRA_WORD_OUTCOME_BUSY 5u
+#define VAULT_EXTRA_WORD_OUTCOME_INACTIVE 6u
+#define VAULT_EXTRA_WORD_OUTCOME_EXPIRED 7u
+#define VAULT_EXTRA_WORD_OUTCOME_DENIED 8u
+#define VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE 9u
+#define VAULT_EXTRA_WORD_OUTCOME_STORAGE 10u
+#define VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN 11u
+#define VAULT_EXTRA_WORD_OUTCOME_STALE 12u
+#define VAULT_EXTRA_WORD_OUTCOME_INVALID_REQUEST 13u
+#define VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY 1u
+#define VAULT_EXTRA_WORD_FLAG_CONTEXT_ACTIVE 2u
+#define VAULT_EXTRA_WORD_FLAG_RETRYING 4u
+#define VAULT_EXTRA_WORD_FLAG_CLOSING_AFTER_INPUT 8u
+#define VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN 16u
+#define VAULT_EXTRA_WORD_FLAG_RETIRED 32u
+#define VAULT_ADDITION_PHASE_CAPACITY 1u
+#define VAULT_ADDITION_PHASE_TRANSFERRING 2u
+#define VAULT_ADDITION_PHASE_LOCKING 3u
+#define VAULT_ADDITION_PHASE_LOCKED 4u
+#define VAULT_ADDITION_PHASE_FULL 5u
+#define VAULT_ADDITION_PHASE_CANCELLED 6u
+#define VAULT_ADDITION_PHASE_FAILED 7u
+#define VAULT_ADDITION_ACTION_CHECK_CAPACITY 1u
+#define VAULT_ADDITION_ACTION_TRANSFER 2u
+#define VAULT_ADDITION_ACTION_LOCK 4u
+#define VAULT_ADDITION_ACTION_RETIRE 8u
+#define VAULT_ADDITION_OUTCOME_NONE 0u
+#define VAULT_ADDITION_OUTCOME_LOCKED 1u
+#define VAULT_ADDITION_OUTCOME_FULL 2u
+#define VAULT_ADDITION_OUTCOME_CANCELLED 3u
+#define VAULT_ADDITION_OUTCOME_BUSY 4u
+#define VAULT_ADDITION_OUTCOME_INACTIVE 5u
+#define VAULT_ADDITION_OUTCOME_STALE 6u
+#define VAULT_ADDITION_OUTCOME_STORAGE 7u
+#define VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN 8u
+#define VAULT_ADDITION_OUTCOME_ABSENT 9u
+#define VAULT_ADDITION_OUTCOME_INVALID_REQUEST 10u
+#define VAULT_ADDITION_FLAG_PAINTED 1u
+#define VAULT_ADDITION_FLAG_CLEANUP_UNCERTAIN 2u
+#define VAULT_ADDITION_FLAG_LOCK_OWED 4u
+#define VAULT_ADDITION_FLAG_RETIRED 8u
 #define VAULT_SETUP_FEEDBACK_NONE 0u
 #define VAULT_SETUP_FEEDBACK_INVALID_WORDS 1u
 #define VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED 2u
@@ -1732,6 +1798,62 @@ typedef struct VaultAddressVerificationResult {
  * Only the FLOW_PRESENTING phase permits showing the result. Erase owned result
  * copies after use. No UFVK/diversifier index is returned. */
 VaultAddressVerificationResult vault_address_verify(uint64_t ticket);
+
+/* Extra-word input capability and hidden-context owner. A one-use 32-byte
+ * capability is copied to out[32] only in INPUT on a live ticket; snapshots,
+ * effects and replies carry numbers only. All bytes are borrowed for one call
+ * and zeroized by native on return. */
+typedef struct VaultExtraWordSnapshot {
+  uint64_t ticket;
+  uint32_t phase; /* VAULT_EXTRA_WORD_PHASE_* */
+  uint32_t action; /* VAULT_EXTRA_WORD_ACTION_* */
+  uint32_t revision;
+  uint32_t outcome; /* VAULT_EXTRA_WORD_OUTCOME_* */
+  uint32_t feedback; /* VAULT_EXTRA_WORD_FEEDBACK_* */
+  uint32_t flags; /* VAULT_EXTRA_WORD_FLAG_* */
+  uint64_t close_ticket;
+  uint64_t reserved;
+} VaultExtraWordSnapshot;
+typedef struct VaultAdditionSnapshot {
+  uint64_t ticket;
+  uint32_t phase; /* VAULT_ADDITION_PHASE_* */
+  uint32_t action; /* VAULT_ADDITION_ACTION_* */
+  uint32_t revision;
+  uint32_t outcome; /* VAULT_ADDITION_OUTCOME_* */
+  uint32_t flags; /* VAULT_ADDITION_FLAG_* */
+  uint32_t reserved;
+} VaultAdditionSnapshot;
+VaultExtraWordSnapshot vault_extra_word_snapshot(uint64_t ticket);
+VaultLifecycleResult vault_extra_word_begin(uint64_t ticket, uint64_t now_ms,
+    uint32_t facts);
+uint32_t vault_extra_word_token(uint64_t ticket, uint8_t *out);
+VaultLifecycleResult vault_extra_word_submit(uint64_t ticket,
+    const uint8_t *token, size_t token_len,
+    const uint8_t *first, size_t first_len,
+    const uint8_t *confirmation, size_t confirmation_len,
+    uint64_t now_ms, uint32_t facts);
+VaultLifecycleResult vault_extra_word_prepare(uint64_t ticket, uint32_t revision,
+    const uint8_t *payload, size_t len, uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_commit(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_fail(uint64_t ticket, uint32_t revision,
+    uint32_t outcome, uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_cancel(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_close(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_ack(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_effects_done(uint64_t ticket, uint32_t revision,
+    uint32_t facts, uint64_t now_ms);
+VaultAdditionSnapshot vault_addition_snapshot(uint64_t ticket);
+VaultLifecycleResult vault_addition_begin(uint64_t ticket, uint32_t painted,
+    uint64_t now_ms, uint32_t facts);
+VaultLifecycleResult vault_addition_step(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+VaultLifecycleResult vault_addition_cancel(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_addition_ack(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+VaultLifecycleResult vault_addition_effects_done(uint64_t ticket, uint32_t revision,
+    uint32_t facts, uint64_t now_ms);
 
 #ifdef __cplusplus
 }

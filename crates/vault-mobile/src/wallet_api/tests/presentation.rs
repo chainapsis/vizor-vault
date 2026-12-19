@@ -1285,14 +1285,18 @@ fn ending_ticket_reports_cancelled_when_nothing_sent_and_uses_command10_for_comm
         let _ = action;
         crate::wallet_api::steps::reset_cancel_records();
         if let Some(byte) = cancel_extra {
-            crate::wallet_api::steps::set_next_reply(
-                crate::wallet_api::steps::TestStep::Cancel,
-                OK,
-                0,
-                &[byte],
-            );
+            crate::wallet_api::steps::set_next_cleanup_cancel_reply(OK, 0, &[byte]);
         }
         assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        if cancel_extra.is_some() {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while (p_snapshot(ticket).outcome != expected
+                || crate::wallet_api::steps::cancel_records_for_test().is_empty())
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
         let ended = p_snapshot(ticket);
         assert_eq!(ended.action, 0);
         assert_eq!(
@@ -1813,4 +1817,125 @@ fn prepare_pending_without_token_retries_instead_of_storage() {
     assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED);
     assert!(!crate::wallet_api::gate_entry_present_for_test());
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn presentation_write_refuses_active_s5b_owners_and_their_flows_refuse_presentation() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let facts =
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE | crate::viewing_api::admission::VAULT_FACT_UNCOVERED;
+    let ticket = new_ticket();
+    let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    assert_eq!(
+        crate::vault_extra_word_begin(ticket, NOW, facts).reply,
+        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_BUSY
+    );
+    assert_eq!(
+        crate::vault_addition_begin(ticket, 0, NOW, facts).reply,
+        crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_BUSY
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+
+    let addition_ticket = new_ticket();
+    assert_eq!(
+        crate::vault_addition_begin(addition_ticket, 0, NOW, facts).reply,
+        0
+    );
+    let blocked = presentation_begin(addition_ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(blocked.reply, VAULT_PRESENTATION_WRITE_OUTCOME_BUSY);
+    assert_eq!(
+        crate::vault_addition_cancel(addition_ticket, NOW + 1).reply,
+        crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_CANCELLED
+    );
+    let addition_revision = crate::vault_addition_snapshot(addition_ticket).revision;
+    assert_eq!(
+        crate::vault_addition_effects_done(addition_ticket, addition_revision, 0, NOW + 2).reply,
+        crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_CANCELLED
+    );
+    assert_eq!(
+        crate::vault_work_end(addition_ticket),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn presentation_cleanup_worker_start_failure_and_panic_report_cleanup_uncertain() {
+    for proof_worker in [false, true] {
+        for panic in [false, true] {
+            let _guard = crate::lock_process_owner_for_test();
+            let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+            let session = selected_session();
+            let ticket = new_ticket();
+            let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+            assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+            if proof_worker {
+                assert_eq!(
+                    p_step(ticket, NOW + 1).reply,
+                    VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+                    "proof worker needs settlement 1 before ticket end"
+                );
+            }
+            crate::wallet_api::steps::reset_cancel_records();
+            if panic {
+                crate::wallet_api::panic_next_cleanup_worker();
+            } else {
+                crate::wallet_api::fail_next_cleanup_spawn();
+            }
+            assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+            if panic {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                while p_snapshot(ticket).outcome
+                    != VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+                    && std::time::Instant::now() < deadline
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            let terminal = p_snapshot(ticket);
+            assert_eq!(terminal.action, 0, "proof={proof_worker} panic={panic}");
+            assert_eq!(
+                terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN,
+                "proof={proof_worker} panic={panic}: failed start or worker panic is cleanup uncertainty"
+            );
+            assert!(
+                crate::wallet_api::steps::cancel_records_for_test().is_empty(),
+                "proof={proof_worker} panic={panic}: no command 10 ran on a failed or panicked worker"
+            );
+        }
+    }
+}
+
+#[test]
+fn presentation_ticket_end_never_waits_for_wallet_gate() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = new_ticket();
+    let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+    assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    assert!(crate::wallet_api::gate_entry_present_for_test());
+    crate::wallet_api::steps::reset_cancel_records();
+    let gate = crate::wallet_api::transition_gate().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = sender.send(crate::vault_work_end(ticket));
+    });
+    let fast = receiver
+        .recv_timeout(std::time::Duration::from_millis(300))
+        .ok();
+    drop(gate);
+    worker.join().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        fast,
+        Some(VaultNativeStatus::Ok),
+        "vault_work_end waited on the wallet gate instead of returning at once"
+    );
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
 }
