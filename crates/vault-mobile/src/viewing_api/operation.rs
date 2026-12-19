@@ -3,7 +3,7 @@
 //! Rust owns the one credential state machine: admission, the one-use token,
 //! prompt/retry/rewind state, the original 120-second deadline on the
 //! sleep-inclusive clock, the durable reservation order (probe, policy read,
-//! optional biometric, commit, wallet ACK, and any log/enrollment cleanup),
+//! optional biometric, commit, wallet ACK, and enrollment cleanup),
 //! explicit outcomes and the terminal receipt. Native keeps only input buffers,
 //! the OS biometric prompt, the Keychain/Keystore policy read, and the file
 //! work it reports back. A secret never enters a snapshot, effect, reply or
@@ -107,14 +107,12 @@ pub const VAULT_CREDENTIAL_ACTION_BIOMETRIC: u32 = 1 << 6;
 pub const VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC: u32 = 1 << 7;
 pub const VAULT_CREDENTIAL_ACTION_STEP: u32 = 1 << 8;
 pub const VAULT_CREDENTIAL_ACTION_CANCEL: u32 = 1 << 10;
-pub const VAULT_CREDENTIAL_ACTION_RETIRE_LOG: u32 = 1 << 11;
 pub const VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT: u32 = 1 << 12;
 
 pub const VAULT_CREDENTIAL_WORK_NONE: u32 = 0;
 pub const VAULT_CREDENTIAL_WORK_ROOT_READ: u32 = 1;
 pub const VAULT_CREDENTIAL_WORK_POLICY_READ: u32 = 2;
 pub const VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE: u32 = 5;
-pub const VAULT_CREDENTIAL_WORK_LOG_RETIRE: u32 = 6;
 pub const VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE: u32 = 7;
 
 pub const VAULT_CREDENTIAL_WORK_RESULT_OK: u32 = 0;
@@ -383,7 +381,6 @@ enum Phase {
     Probe,
     Biometric,
     RetireBiometric,
-    RetireLog,
     Commit,
     RemoveEnrollment,
     Ack,
@@ -804,12 +801,8 @@ impl CredentialFlow {
     }
 
     fn after_pin_proof(&mut self) {
-        if self.kind == VAULT_CREDENTIAL_KIND_DELETE {
-            if self.identity.is_some() {
-                self.advance(Phase::RetireLog, VAULT_CREDENTIAL_ACTION_RETIRE_LOG);
-            } else {
-                self.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-            }
+        if self.kind == VAULT_CREDENTIAL_KIND_DELETE && self.identity.is_none() {
+            self.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         } else {
             self.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
         }
@@ -2094,23 +2087,6 @@ unsafe fn credential_work_done_impl(
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 }
             }
-            Phase::RetireLog => {
-                if work != VAULT_CREDENTIAL_WORK_LOG_RETIRE {
-                    return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
-                }
-                if status != VAULT_CREDENTIAL_WORK_RESULT_OK {
-                    cleanup_requested = true;
-                    cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
-                    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-                } else if flow.expired(now_ms) {
-                    cleanup_requested = true;
-                    cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_EXPIRED;
-                    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-                } else {
-                    flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
-                    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-                }
-            }
             Phase::RemoveEnrollment => {
                 if work != VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE {
                     return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
@@ -2237,10 +2213,6 @@ pub extern "C" fn vault_credential_work(ticket: u64) -> VaultCredentialWork {
                 flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
             ),
             Phase::RetireBiometric => (VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE, Vec::new()),
-            Phase::RetireLog => (
-                VAULT_CREDENTIAL_WORK_LOG_RETIRE,
-                flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
-            ),
             Phase::RemoveEnrollment => (
                 VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE,
                 flow.identity.map_or_else(Vec::new, |value| value.to_vec()),

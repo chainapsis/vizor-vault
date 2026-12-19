@@ -157,7 +157,6 @@ internal object CredentialAction {
     const val RETIRE_BIOMETRIC = 128
     const val STEP = 256
     const val CANCEL = 1024
-    const val RETIRE_LOG = 2048
     const val REMOVE_ENROLLMENT = 4096
 }
 
@@ -166,7 +165,6 @@ internal object CredentialWork {
     const val ROOT_READ = 1
     const val POLICY_READ = 2
     const val BIOMETRIC_RETIRE = 5
-    const val LOG_RETIRE = 6
     const val ENROLLMENT_REMOVE = 7
 }
 
