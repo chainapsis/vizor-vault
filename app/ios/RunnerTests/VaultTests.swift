@@ -12543,11 +12543,10 @@ final class VaultTests: XCTestCase {
   }
 
   private func securityLogEventCount(_ store: IOSMultiWalletStore) throws -> Int {
-    let walletID = try store.selectedCredentialIdentity().walletID
-    let session = try store.selectionSession().wire
+    let session = try store.selectionSession().bytes
     let done = expectation(description: "security log read")
     var count = -1
-    IOSWalletSecurityLog.shared.read(IOSSecurityLogTicket(walletID: walletID, session: session)) {
+    IOSWalletSecurityLog.shared.read(session: session, facts: VAULT_FACT_FOREGROUND) {
       count = (try? $0.get())?.count ?? 0
       done.fulfill()
     }
@@ -12619,9 +12618,7 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(context.bridge.hasAccountReveal)
     }
     XCTAssertNoThrow(try context.coordinator.storageGate.reserveRemoval().close())
-    XCTAssertFalse(IOSSecurityLogSource.methods.contains("revealReceiveAddress"))
-    XCTAssertNil(IOSSecurityLogSource.event(
-      method: "revealReceiveAddress", arguments: arguments, response: value))
+    XCTAssertFalse(IOSWalletSecurityLogObserver.observes("revealReceiveAddress"))
     XCTAssertEqual(try securityLogEventCount(context.store), eventsBefore,
       "Showing the Quantum-Safe address leaves no Security log entry")
   }
@@ -12739,9 +12736,7 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(context.bridge.hasAccountReveal)
     }
     XCTAssertNoThrow(try context.coordinator.storageGate.reserveRemoval().close())
-    XCTAssertFalse(IOSSecurityLogSource.methods.contains("revealQuantumSafeAccount"))
-    XCTAssertNil(IOSSecurityLogSource.event(
-      method: "revealQuantumSafeAccount", arguments: arguments, response: value))
+    XCTAssertFalse(IOSWalletSecurityLogObserver.observes("revealQuantumSafeAccount"))
     XCTAssertEqual(try securityLogEventCount(context.store), eventsBefore,
       "Showing the account QR with keys leaves no Security log entry, like the account QR")
   }

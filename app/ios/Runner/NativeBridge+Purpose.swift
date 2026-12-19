@@ -612,15 +612,16 @@ extension NativeBridge {
         result(Self.flutterError(code: "vault_cancelled", message: "Phrase authorization is no longer current.")); return
       }
       var authenticated = false
+      var phrasePublished = false
       var presented: IOSPhraseDisplayOwner!
-      let securityLogTicket = captureSecurityLogTicket()
+      let securityLogTicket = routing.securityLogObserver.beginPhraseView()
       let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root, published: { [weak self] in
-        guard let self, let ticket = securityLogTicket else { return }
-        IOSWalletSecurityLog.shared.record(ticket, kind: .phraseViewed) { [weak self] in
-          self?.securityLogWorkerCurrent(ticket) == true
-        }
+        guard let self, !phrasePublished, securityLogTicket != 0 else { return }
+        phrasePublished = true
+        self.routing.securityLogObserver.endPhraseView(securityLogTicket)
       }) { [weak self] completion in
         guard let self else { return }
+        if !phrasePublished { self.routing.securityLogObserver.cancelPhraseView(securityLogTicket) }
         if self.routing.phrasePresenter === presented { self.routing.phrasePresenter = nil; self.routing.phraseAuthorizationReady = nil }
         self.routing.phraseAdmission.finish(completion)
         if self.routing.wordDisplayBorrow?.request.id == id {
