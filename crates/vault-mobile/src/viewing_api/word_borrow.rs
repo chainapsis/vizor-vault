@@ -13,13 +13,6 @@
 /// one-based for the five quiz choices.
 pub const SETUP_BORROW_KIND_WORDS: u32 = 1;
 pub const SETUP_BORROW_KIND_QUIZ: u32 = 2;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phrase view borrow kind generated into the C header for S6b"
-    )
-)]
 pub const SETUP_BORROW_KIND_PHRASE: u32 = 3;
 
 /// Native-reported reasons a protected display ended. Higher ranked causes win

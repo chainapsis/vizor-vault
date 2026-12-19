@@ -79,6 +79,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var wordCoverObserver: NSObjectProtocol?
   private var wordCoverReason: String?
   private var wordDisplayCleanupFault = false
+  private var activeSetupTicket: UInt64 = 0
+  private var activeExtraWordTicket: UInt64 = 0
+  private var activeAdditionTicket: UInt64 = 0
+  private var additionReply: FlutterResult?
+  private var additionRoot: IOSVaultStorageGate.Owner?
+  private var additionUse: IOSVaultStorageGate.Use?
+  private var additionWorking = false
   private var lifecycle: IOSLifecycleDriver { vault.lifecycleDriver }
   private var protectedDataAvailable: Bool {
     #if DEBUG
@@ -258,6 +265,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       get { owner.quizAdvancePending }
       nonmutating set { owner.quizAdvancePending = newValue }
     }
+    var activeSetupTicket: UInt64 { get { owner.activeSetupTicket } nonmutating set { owner.activeSetupTicket = newValue } }
+    var activeExtraWordTicket: UInt64 { get { owner.activeExtraWordTicket } nonmutating set { owner.activeExtraWordTicket = newValue } }
+    var activeAdditionTicket: UInt64 { get { owner.activeAdditionTicket } nonmutating set { owner.activeAdditionTicket = newValue } }
+    var additionReply: FlutterResult? { get { owner.additionReply } nonmutating set { owner.additionReply = newValue } }
+    var additionRoot: IOSVaultStorageGate.Owner? { get { owner.additionRoot } nonmutating set { owner.additionRoot = newValue } }
+    var additionUse: IOSVaultStorageGate.Use? { get { owner.additionUse } nonmutating set { owner.additionUse = newValue } }
+    var additionWorking: Bool { get { owner.additionWorking } nonmutating set { owner.additionWorking = newValue } }
     var quizCleanupResult: Bool? {
       get { owner.quizCleanupResult }
       nonmutating set { owner.quizCleanupResult = newValue }
@@ -1067,7 +1081,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           self.credentialOperations.handle(method, fields: fields, packet: packet, reply: reply)
         }
       }, didDetach: { [weak self] in
-        self?.extraWordInput?.close()
+        self?.extraWordInput?.cancel()
         self?.interruptWordDisplay("interrupted")
         self?.privacyCover.detach()
         self?.credentialOperations.revoke(reason: "detached")

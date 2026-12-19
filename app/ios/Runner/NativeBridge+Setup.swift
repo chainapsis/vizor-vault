@@ -25,28 +25,39 @@ extension NativeBridge {
       guard accountDisplayIsSafe, !flowContext.privacyCover.requiresCover else {
         reply(IOSExtraWordInputOwner.failure(id, .unavailable)); return
       }
+      let facts = cameraAdmissionFacts()
       let root: IOSVaultStorageGate.Owner
-      do { root = try storageGate.reserveOwner() }
-      catch {
+      let use: IOSVaultStorageGate.Use
+      do {
+        root = try storageGate.reserveOwner()
+        do { use = try root.acquireUse() } catch { root.close(); throw error }
+      } catch {
         reply(IOSExtraWordInputOwner.failure(id, (error as? IOSVaultFailure) ?? .storage)); return
       }
       if let failure = flowContext.passphraseAdmission.reserve() {
-        root.close(); reply(IOSExtraWordInputOwner.failure(id, failure)); return
+        use.close(); root.close(); reply(IOSExtraWordInputOwner.failure(id, failure)); return
       }
-      let owner = IOSExtraWordInputOwner(id: id, coordinator: vault, storageOwner: root) { [weak self] outcome in
+      guard flowContext.bindWalletWork(root), let ticket = root.privateWork?.ticket else {
+        flowContext.passphraseAdmission.finish(.failure(.busy))
+        use.close(); root.close()
+        reply(IOSExtraWordInputOwner.failure(id, .busy)); return
+      }
+      let owner = IOSExtraWordInputOwner(
+        id: id, ticket: ticket, lifecycle: vault.lifecycleDriver,
+        multiWallet: flowContext.multiWallet, worker: rustQueue,
+        storageOwner: root, storageUse: use
+      ) { [weak self] outcome in
         guard let self else { root.abandon(); return }
         if case .failure(.storage) = outcome { root.block() }
         self.flowContext.passphraseAdmission.finish(outcome)
+        self.flowContext.activeExtraWordTicket = 0
+        if self.flowContext.extraWordInput?.ticket == ticket { self.flowContext.extraWordInput = nil }
         root.close()
         self.notifyPrivacyCoverMayBeRemovedIfSafe()
       }
+      flowContext.activeExtraWordTicket = ticket
       rustAdmission.transition { flowContext.extraWordInput = owner }
-      guard flowContext.privateWorkEffects.bind(VAULT_WORK_CREDENTIAL, root: root,
-        protect: { [weak self] in self?.flowContext.passphraseAdmission.latchFault(); self?.flowContext.privacyCover.require() },
-        retire: { [weak owner] _ in owner?.close() }) != nil else {
-        owner.close { _ in reply(IOSExtraWordInputOwner.failure(id, .busy)) }; return
-      }
-      owner.begin { reply($0) }
+      owner.begin(facts: facts) { reply($0) }
       return
     }
     guard let owner = flowContext.extraWordInput, owner.id == id else {
@@ -57,16 +68,13 @@ extension NativeBridge {
     }
     switch method {
     case "extraWord.submit":
-      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, !flowContext.privacyCover.requiresCover else {
-        owner.close { _ in reply(IOSExtraWordInputOwner.failure(id, .inactive)) }; return
-      }
-      owner.submit(fields: fields, packet: packet) { reply($0) }
+      owner.submit(fields: fields, packet: packet, facts: cameraAdmissionFacts()) { reply($0) }
     case "extraWord.await": owner.awaitOpened { reply($0) }
     case "extraWord.cancel":
       guard !flowContext.passphraseAdmission.hasFault, !vault.hasCleanupFault else {
         reply(IOSExtraWordInputOwner.failure(id, .storage)); return
       }
-      owner.close { reply($0) }
+      owner.cancel { reply($0) }
     default: reply(IOSExtraWordInputOwner.failure(id, .storage))
     }
   }
@@ -717,14 +725,86 @@ extension NativeBridge {
     }
   }
 
+  /// Shared bit-31 (`VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED`) dispatcher.
+  /// Reads each active owner snapshot independently and routes every direct
+  /// result through `vault.lifecycleDriver.apply(_:)`.
+  func handleSetupChanged() {
+    precondition(Thread.isMainThread)
+    if flowContext.activeSetupTicket != 0 {
+      let s = vault_setup_snapshot(flowContext.activeSetupTicket)
+      if s.ticket == flowContext.activeSetupTicket && s.retry_delay_ms == 0 && s.action != 0 {
+        vault.lifecycleDriver.apply(vault_setup_ack(s.ticket, s.revision))
+      }
+    }
+    if flowContext.activeExtraWordTicket != 0 {
+      if let owner = flowContext.extraWordInput {
+        owner.drain()
+      } else {
+        let e = vault_extra_word_snapshot(flowContext.activeExtraWordTicket)
+        if e.ticket == flowContext.activeExtraWordTicket && e.retry_delay_ms == 0 && e.action != 0 {
+          vault.lifecycleDriver.apply(vault_extra_word_ack(e.ticket, e.revision, IOSMonotonicClock.milliseconds()))
+        }
+      }
+    }
+    drainAdditionSnapshot()
+  }
+
+  private func drainAdditionSnapshot() {
+    let ticket = flowContext.activeAdditionTicket
+    guard ticket != 0, !flowContext.additionWorking else { return }
+    let snap = vault_addition_snapshot(ticket)
+    guard snap.ticket == ticket, snap.retry_delay_ms == 0 else { return }
+    switch snap.action {
+    case VAULT_ADDITION_ACTION_CHECK_CAPACITY, VAULT_ADDITION_ACTION_TRANSFER, VAULT_ADDITION_ACTION_LOCK:
+      let isTransfer = snap.action == VAULT_ADDITION_ACTION_TRANSFER
+      if isTransfer {
+        flowContext.publishMultiWalletRetirement(publicFramePainted: (snap.flags & VAULT_ADDITION_FLAG_PAINTED) != 0)
+      }
+      flowContext.additionWorking = true
+      rustQueue.async {
+        #if DEBUG
+        if isTransfer { self.testBeforeWalletAdditionTransfer?() }
+        #endif
+        let res = vault_addition_step(ticket, snap.revision, IOSMonotonicClock.milliseconds())
+        DispatchQueue.main.async { self.flowContext.additionWorking = false; self.vault.lifecycleDriver.apply(res); self.drainAdditionSnapshot() }
+      }
+    case VAULT_ADDITION_ACTION_RETIRE:
+      let outcome = snap.outcome, uncertain = outcome == VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN
+      let reply = flowContext.additionReply; flowContext.additionReply = nil; flowContext.activeAdditionTicket = 0
+      let use = flowContext.additionUse; flowContext.additionUse = nil
+      let root = flowContext.additionRoot; flowContext.additionRoot = nil
+      if uncertain { root?.block() }
+      let now = IOSMonotonicClock.milliseconds()
+      vault.lifecycleDriver.apply(vault_addition_effects_done(ticket, snap.revision, uncertain ? UInt32(VAULT_FACT_CLEANUP_FAULT) : 0, now))
+      vault.lifecycleDriver.apply(vault_addition_ack(ticket, snap.revision, now))
+      use?.close(); root?.close()
+      deliverAdditionOutcome(outcome, to: reply)
+    default: break
+    }
+  }
+
+  private func deliverAdditionOutcome(_ outcome: UInt32, to result: FlutterResult?) {
+    guard let result else { return }
+    switch outcome {
+    case VAULT_ADDITION_OUTCOME_LOCKED: flowContext.privacyCover.observeOperationSettlement(); result(["version": 1, "status": "locked"])
+    case VAULT_ADDITION_OUTCOME_FULL: result(["version": 1, "status": "full"])
+    case VAULT_ADDITION_OUTCOME_CANCELLED, VAULT_ADDITION_OUTCOME_STALE: result(Self.flutterError(code: "vault_cancelled", message: "Wallet lock was cancelled."))
+    case VAULT_ADDITION_OUTCOME_BUSY: result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now."))
+    case VAULT_ADDITION_OUTCOME_INACTIVE: result(Self.flutterError(code: "vault_inactive", message: "Recovery was interrupted."))
+    default: flowContext.privacyCover.require(republish: true); result(Self.flutterError(code: "vault_storage", message: "Wallet lock did not complete."))
+    }
+  }
+
   func handleWalletAddition(_: SetupCall, _ call: FlutterMethodCall, result: @escaping FlutterResult) {
     guard let painted = IOSPresentationRequest.lockWallet(call.arguments) else {
       result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet lock request.")); return
     }
     guard !refuses(VAULT_ADMIT_START, result, "Wallet lock is unavailable now.") else { return }
-    guard let ticket = lifecycleGate.ticketIfActive(), !flowContext.credentialOperations.hasPrivateWork else {
+    guard lifecycleGate.ticketIfActive() != nil, !flowContext.credentialOperations.hasPrivateWork,
+          flowContext.activeAdditionTicket == 0 else {
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
+    let facts = cameraAdmissionFacts()
     let root: IOSVaultStorageGate.Owner
     let use: IOSVaultStorageGate.Use
     do {
@@ -734,107 +814,25 @@ extension NativeBridge {
       result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
         message: "Wallet lock is unavailable now.")); return
     }
-    guard flowContext.bindWalletWork(root) else {
+    guard flowContext.bindWalletWork(root), let ticket = root.privateWork?.ticket else {
       use.close(); root.close()
       result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now.")); return
     }
-    let ownerTicket = rustAdmission.ticket()
-    rustQueue.async {
-      let capacity = Result {
-        #if DEBUG
-        if let testCapacityReached = self.flowContext.testCapacityReached {
-          return try testCapacityReached()
-        }
-        #endif
-        return try self.flowContext.multiWallet.capacityReached()
-      }
-      DispatchQueue.main.async {
-        guard use.isCurrent, root.privateWork?.live == true, self.lifecycleGate.isCurrent(ticket),
-              self.rustAdmission.isCurrent(ownerTicket) else {
-          use.close(); root.close()
-          result(Self.flutterError(code: "vault_inactive", message: "Recovery was interrupted.")); return
-        }
-        switch capacity {
-        case .success(true):
-          use.close(); root.close()
-          result(["version": 1, "status": "full"])
-        case .failure(let error):
-          use.close(); root.close()
-          let failure = (error as? IOSVaultFailure) ?? .storage
-          result(Self.flutterError(failure: failure,
-            message: "Wallet lock is unavailable now."))
-        case .success(false):
-          // Fresh entry may already retain cleared public paint. A required
-          // OS/fault cover still wins; this hint grants no setup authority.
-          self.flowContext.publishMultiWalletRetirement(publicFramePainted: painted)
-          self.rustQueue.async {
-            #if DEBUG
-            self.testBeforeWalletAdditionTransfer?()
-            #endif
-            let isCurrent = {
-              use.isCurrent && root.privateWork?.live == true && self.lifecycleGate.isCurrent(ticket) &&
-                self.rustAdmission.isCurrent(ownerTicket)
-            }
-            var transfer = Result {
-              try self.flowContext.multiWallet.beginAdditionTransfer(current: {
-                isCurrent()
-              })
-            }
-            #if DEBUG
-            self.testAfterWalletAdditionTransfer?()
-            #endif
-            if case .failure = transfer {
-              do { try self.flowContext.multiWallet.lockUntilSettled() }
-              catch { transfer = .failure(IOSVaultFailure.storage) }
-            }
-            DispatchQueue.main.async {
-              let deliveredCurrent = use.isCurrent && root.privateWork?.live == true && self.lifecycleGate.isCurrent(ticket) &&
-                self.rustAdmission.isCurrent(ownerTicket)
-              if case .failure(let error) = transfer,
-                 (error as? IOSVaultFailure) == .storage {
-                root.block()
-              }
-              if case .success = transfer, !deliveredCurrent {
-                self.rustQueue.async {
-                  let revokeFailure: IOSVaultFailure?
-                  do {
-                    try self.flowContext.multiWallet.lockUntilSettled()
-                    revokeFailure = nil
-                  } catch {
-                    revokeFailure = .storage
-                  }
-                  DispatchQueue.main.async {
-                    if revokeFailure == .storage { root.block() }
-                    use.close(); root.close()
-                    if let revokeFailure {
-                      result(Self.flutterError(failure: revokeFailure,
-                        message: "Wallet lock did not complete."))
-                    } else {
-                      result(Self.flutterError(code: "vault_inactive",
-                        message: "Recovery was interrupted."))
-                    }
-                  }
-                }
-                return
-              }
-              use.close(); root.close()
-              switch transfer {
-              case .success where deliveredCurrent:
-                self.flowContext.privacyCover.observeOperationSettlement()
-                result(["version": 1, "status": "locked"])
-              case .success:
-                result(Self.flutterError(code: "vault_inactive",
-                  message: "Recovery was interrupted."))
-              case .failure(let error):
-                self.flowContext.privacyCover.require(republish: true)
-                let failure = (error as? IOSVaultFailure) ?? .storage
-                result(Self.flutterError(failure: failure,
-                  message: "Wallet lock did not complete."))
-              }
-            }
-          }
-        }
-      }
+    flowContext.activeAdditionTicket = ticket
+    flowContext.additionReply = result
+    flowContext.additionRoot = root
+    flowContext.additionUse = use
+    let begun = vault_addition_begin(ticket, painted ? 1 : 0, IOSMonotonicClock.milliseconds(), facts)
+    vault.lifecycleDriver.apply(begun)
+    if begun.reply != 0 {
+      flowContext.activeAdditionTicket = 0
+      flowContext.additionReply = nil
+      flowContext.additionUse = nil
+      flowContext.additionRoot = nil
+      use.close(); root.close()
+      deliverAdditionOutcome(begun.reply, to: result)
+      return
     }
+    drainAdditionSnapshot()
   }
 }

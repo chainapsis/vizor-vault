@@ -114,6 +114,7 @@ internal object CredentialKind {
     const val ACCOUNT_REVEAL = 5
     const val PHRASE_VIEW = 6
     const val NETWORK_SWITCH = 7
+    const val CHANGE = 8
 }
 
 internal object CredentialPurpose {
