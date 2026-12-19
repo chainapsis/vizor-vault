@@ -680,11 +680,11 @@ impl CredentialFlow {
     }
 
     fn identity_or_expected_mismatch(&self, identity: Option<[u8; 17]>) -> bool {
-        if identity.is_none() {
-            return true;
-        }
+        let Some(identity) = identity else {
+            return false;
+        };
         self.admission_identity
-            .is_some_and(|expected| identity != Some(expected))
+            .is_some_and(|expected| identity != expected)
     }
 
     fn snapshot(&self) -> VaultCredentialSnapshot {
@@ -1809,9 +1809,12 @@ unsafe fn credential_probe_impl(
         }
         flow.wallet_token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
         flow.identity = identity;
-        if kind_needs_policy(flow.kind) {
+        if flow.identity.is_some() && kind_needs_policy(flow.kind) {
             flow.advance(Phase::Policy, VAULT_CREDENTIAL_ACTION_POLICY_READ);
         } else {
+            // A failed credential probe has no identity. Let commit and ACK
+            // report the mismatch and remaining wait so the user can retry;
+            // policy and biometrics require a matched identity first.
             flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
         }
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);

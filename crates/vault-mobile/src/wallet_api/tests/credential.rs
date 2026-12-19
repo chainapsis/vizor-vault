@@ -389,6 +389,190 @@ fn selected_phrase_flow() -> (Vec<u8>, Vec<u8>, u64) {
     (root, session, ticket)
 }
 
+fn assert_wrong_pin_then_matching_retry(ticket: u64, root: &[u8]) {
+    const WRONG_PIN: &[u8] = b"999999";
+    for attempt in 0..6 {
+        let issued = token(ticket);
+        let submitted = submit(ticket, &issued, NOW);
+        assert_eq!(submitted.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_CREDENTIAL_ACTION_ROOT_READ
+        );
+        let rooted = work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_ROOT_READ,
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            root,
+            NOW,
+        );
+        assert_eq!(rooted.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROBE);
+        let probed = probe(ticket, WRONG_PIN, &[], NOW);
+        assert_eq!(
+            probed.reply, VAULT_CREDENTIAL_OUTCOME_NONE,
+            "wrong PIN attempt {attempt} must not end the flow"
+        );
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_eq!(
+            snap.action, VAULT_CREDENTIAL_ACTION_STEP,
+            "wrong PIN goes straight to commit without policy or biometrics"
+        );
+        let committed = crate::vault_credential_step(ticket, NOW);
+        assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        let acknowledged = crate::vault_credential_step(ticket, NOW);
+        assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_PROMPT);
+        assert_eq!(prompt(ticket).feedback, VAULT_CREDENTIAL_FEEDBACK_MISMATCH);
+        if attempt < 5 {
+            assert_eq!(prompt(ticket).delay_ms, 0);
+        } else {
+            assert!(prompt(ticket).delay_ms > 0);
+        }
+    }
+    let waited = prompt(ticket).delay_ms;
+    assert_eq!(waited, 60_000);
+    let early_token = token(ticket);
+    let early = submit(ticket, &early_token, NOW + 1_000);
+    assert_eq!(early.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
+    assert_eq!(prompt(ticket).delay_ms, waited - 1_000);
+    let retry_token = token(ticket);
+    let retry_at = NOW + waited;
+    let retried = submit(ticket, &retry_token, retry_at);
+    assert_eq!(retried.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ROOT_READ);
+    let rooted = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_ROOT_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        root,
+        retry_at,
+    );
+    assert_eq!(rooted.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let matching = probe(ticket, PIN, &[], retry_at);
+    assert_eq!(matching.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(
+        snap.action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ,
+        "the matching retry continues to policy read"
+    );
+    let cancelled =
+        crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, retry_at);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+}
+
+#[test]
+fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
+    // Unlock.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (ticket, result) = begin(
+            VAULT_CREDENTIAL_KIND_UNLOCK,
+            VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &[],
+            &[],
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_wrong_pin_then_matching_retry(ticket, &root);
+        end_ticket(ticket);
+    }
+    // Delete.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (ticket, result) = begin(
+            VAULT_CREDENTIAL_KIND_DELETE,
+            VAULT_CREDENTIAL_PURPOSE_DELETE,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &[],
+            &[],
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_wrong_pin_then_matching_retry(ticket, &root);
+        end_ticket(ticket);
+    }
+    // Signing approval.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let session = selected_session();
+        let parent = signing_parent();
+        let (ticket, result) = begin(
+            VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            parent,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &signing_intent(),
+            &session,
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_wrong_pin_then_matching_retry(ticket, &root);
+        end_ticket(ticket);
+        end_ticket(parent);
+    }
+    // Account reveal.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let session = selected_session();
+        let mut intent = phrase_intent();
+        intent[0] = 6;
+        let (ticket, result) = begin(
+            VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &intent,
+            &session,
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_wrong_pin_then_matching_retry(ticket, &root);
+        end_ticket(ticket);
+    }
+    // Phrase view.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, session, ticket) = selected_phrase_flow();
+        assert_wrong_pin_then_matching_retry(ticket, &root);
+        assert_eq!(session.len(), 8);
+        end_ticket(ticket);
+    }
+    // Network switch.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let generation = [1u8; 32];
+        // SAFETY: The fixture generation remains readable for this call.
+        let challenge = unsafe {
+            crate::vault_network_authorization_begin(generation.as_ptr(), generation.len())
+        };
+        assert_eq!(challenge.status, VaultNativeStatus::Ok);
+        let session = selected_session();
+        let (ticket, result) = begin(
+            VAULT_CREDENTIAL_KIND_NETWORK_SWITCH,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &challenge.token.bytes,
+            &session,
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_wrong_pin_then_matching_retry(ticket, &root);
+        end_ticket(ticket);
+    }
+}
+
 #[test]
 fn credential_numbers_are_additive_and_keep_old_events_bits() {
     assert_eq!(LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 1 << 30);
