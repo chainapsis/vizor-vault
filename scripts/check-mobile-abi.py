@@ -158,6 +158,20 @@ class CredentialWork(ctypes.Structure):
                 ("bytes", Buffer)]
 
 
+class SetupSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64)] + [
+        (name, ctypes.c_uint32) for name in (
+            "phase", "action", "revision", "outcome", "mode", "method", "feedback",
+            "round", "tries_left", "quiz_end", "cleanup", "refusal", "flags",
+            "saving_revision", "reserved")]
+
+
+class SetupWork(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("work", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+                ("bytes", Buffer)]
+
+
 class AddressFlow:
     """Drives one address check the way native does: events, then effects."""
 
@@ -476,6 +490,46 @@ def check_credential_abi(library):
         assert library.vault_credential_cancel(ticket, 1, 1_000_000).reply == 7
     finally:
         assert library.vault_work_end(ticket) == 0
+
+
+def check_setup_abi(library):
+    """Check the additive setup ABI's geometry and refusal decoders."""
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    functions = {
+        "vault_setup_snapshot": ([ctypes.c_uint64], SetupSnapshot),
+        "vault_setup_work": ([ctypes.c_uint64], SetupWork),
+        "vault_setup_begin": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64,
+                               ctypes.c_uint32], LifecycleResult),
+        "vault_setup_action": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32],
+                               LifecycleResult),
+        "vault_setup_ack": ([ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
+        "vault_setup_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
+        "vault_setup_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t, pointer,
+                                ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),
+        "vault_setup_work_done": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                   ctypes.c_uint32, pointer, ctypes.c_size_t,
+                                   ctypes.c_uint64], LifecycleResult),
+        "vault_setup_erased": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                ctypes.c_uint8, ctypes.c_uint64], LifecycleResult),
+    }
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(SetupSnapshot) == 68
+    assert ctypes.sizeof(SetupWork) == 32
+    assert SetupSnapshot.action.offset == 12
+    assert SetupSnapshot.revision.offset == 16
+    assert SetupSnapshot.outcome.offset == 20
+    assert SetupSnapshot.saving_revision.offset == 60
+    unknown = library.vault_setup_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.phase, unknown.action, unknown.revision,
+            unknown.outcome) == (0, 0, 0, 0, 0)
+    assert library.vault_setup_work(0xDEAD).status == 2
+    assert library.vault_setup_ack(0xDEAD, 1).status == 0
+    assert library.vault_setup_action(0xDEAD, 1, 1, 0, 1_000_000, 1).reply == 16  # ABSENT
+    assert library.vault_setup_erased(0xDEAD, 1, 0, 1, 1_000_000).reply == 16
+    assert library.vault_setup_begin(0, 1, 1_000_000, 1).status == 1  # INVALID_INPUT
 
 
 def check_simulator(public_symbols):
@@ -905,6 +959,7 @@ def main():
         ctypes.memset(storage_source, 0, len(storage_source))
 
     generation, authorization = authorize_public_testnet_fixture(library)
+    check_setup_abi(library)
     check_credential_abi(library)
     assert library.vault_network_switch_begin(2, generation, 32, None, 0).status == 6
     switch = library.vault_network_switch_begin(2, generation, 32, authorization.bytes, 32)

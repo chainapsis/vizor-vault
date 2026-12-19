@@ -1,6 +1,107 @@
 use super::*;
 use vault_store::native_vault::english_word;
 
+pub(crate) const RECOVERY_INPUT_TOKEN_BYTES: usize = 32;
+pub(crate) const RECOVERY_INPUT_INDEX_BYTES: usize = 48;
+
+/// Result of one restore-input submission. Only the exact capability token
+/// admits a submission; an out-of-range or short index list is refused before
+/// the token is spent; a checksum failure spends the token and leaves no draft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecoverySubmit {
+    Accepted,
+    InvalidWords,
+    OutOfRange,
+    Stale,
+    Failed,
+}
+
+/// One-use recovery-input capability owned by the live restore setup parent.
+/// Only a zeroizing comparison token is kept; native owns the input buffer.
+#[derive(Default)]
+pub(crate) struct RecoveryInput {
+    token: Option<Zeroizing<[u8; RECOVERY_INPUT_TOKEN_BYTES]>>,
+}
+
+fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut difference = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        difference |= a ^ b;
+    }
+    difference == 0
+}
+
+impl RecoveryInput {
+    pub(crate) fn active(&self) -> bool {
+        self.token.is_some()
+    }
+
+    /// Mints one fresh capability token for the restore input surface. The
+    /// caller copies it once into native memory; Rust keeps only its copy.
+    pub(crate) fn begin(&mut self) -> Result<[u8; RECOVERY_INPUT_TOKEN_BYTES], VaultNativeStatus> {
+        if self.token.is_some() {
+            return Err(VaultNativeStatus::Pending);
+        }
+        let mut bytes = [0u8; RECOVERY_INPUT_TOKEN_BYTES];
+        if getrandom::fill(&mut bytes).is_err() || bytes.iter().all(|byte| *byte == 0) {
+            bytes.zeroize();
+            return Err(VaultNativeStatus::Unavailable);
+        }
+        self.token = Some(Zeroizing::new(bytes));
+        Ok(bytes)
+    }
+
+    /// Clears one outstanding capability without a submission. Returns whether
+    /// one was active so native receives an explicit closed/absent reply.
+    pub(crate) fn cancel(&mut self) -> bool {
+        self.token.take().is_some()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.token = None;
+    }
+
+    /// Borrows the forty-eight index bytes for this call only. The indices are
+    /// copied into a zeroizing array for the draft checksum check and never
+    /// enter a snapshot, effect or log.
+    pub(crate) fn submit(&mut self, supplied: &[u8], indices: &[u8]) -> RecoverySubmit {
+        let Some(stored) = self.token.as_ref() else {
+            return RecoverySubmit::Stale;
+        };
+        if !constant_time_equal(stored.as_slice(), supplied) {
+            return RecoverySubmit::Stale;
+        }
+        if indices.len() != RECOVERY_INPUT_INDEX_BYTES {
+            return RecoverySubmit::OutOfRange;
+        }
+        let mut words = Zeroizing::new([0u16; WORD_COUNT]);
+        for (index, pair) in indices.chunks_exact(2).enumerate() {
+            let value = u16::from_be_bytes([pair[0], pair[1]]);
+            if value as usize >= 2048 {
+                return RecoverySubmit::OutOfRange;
+            }
+            words[index] = value;
+        }
+        // The one-use capability is spent before the checksum attempt; a
+        // checksum failure leaves neither token nor draft.
+        self.token = None;
+        match setup_draft_restore(words.as_slice()) {
+            Ok(()) => RecoverySubmit::Accepted,
+            Err(VaultNativeStatus::InvalidInput) => {
+                setup_draft_reset();
+                RecoverySubmit::InvalidWords
+            }
+            Err(_) => {
+                setup_draft_reset();
+                RecoverySubmit::Failed
+            }
+        }
+    }
+}
+
 fn begin(words: Option<&[u16]>) -> Result<VaultNativeToken, VaultNativeStatus> {
     // Serialize admission with Lock in Viewing -> Session -> Draft order.
     viewing_api::with_recovery_admission(|| {

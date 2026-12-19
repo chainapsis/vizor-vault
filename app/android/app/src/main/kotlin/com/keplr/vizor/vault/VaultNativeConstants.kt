@@ -57,6 +57,11 @@ internal object LifecycleEvent {
     const val CREDENTIAL_CANCEL = 72
     const val CREDENTIAL_REVOKE = 73
     const val CREDENTIAL_BIOMETRIC_DONE = 74
+    const val SETUP_EFFECTS_DONE = 80
+    const val SETUP_FLOW_END = 81
+    const val SETUP_SUSPEND = 82
+    const val SETUP_RESUME = 83
+    const val SETUP_WORK_FAILED = 84
 }
 
 internal object LifecycleEffect {
@@ -84,6 +89,7 @@ internal object LifecycleEffect {
     const val FLOW_CHANGED = 2097152
     const val PERMISSION_CHANGED = 4194304
     const val CREDENTIAL_CHANGED = 1073741824
+    const val SETUP_CHANGED = 2147483648
 }
 
 internal object CredentialKind {
@@ -216,6 +222,139 @@ internal object CredentialReason {
 internal object CredentialPromptDone {
     const val BACK = 1
     const val CANCEL = 2
+}
+
+internal object SetupMode {
+    const val CREATE = 1
+    const val RESTORE = 2
+}
+
+internal object SetupPhase {
+    const val CHOICE = 1
+    const val CREDENTIAL = 2
+    const val INTRODUCTION = 3
+    const val WORDS_READY = 4
+    const val QUIZ_READY = 5
+    const val EXHAUSTED = 6
+    const val CONFIRMED = 7
+    const val SAVING = 8
+    const val RESTORE_INPUT = 9
+    const val COMPLETED = 10
+    const val CANCELLED = 11
+    const val CANCELLED_AFTER_BACKUP_EXHAUSTION = 12
+    const val FAILED = 13
+}
+
+internal object SetupOutcome {
+    const val NONE = 0
+    const val COMPLETED = 1
+    const val CANCELLED = 2
+    const val BACKUP_EXHAUSTED = 3
+    const val STORAGE = 4
+    const val EXPIRED = 5
+    const val INACTIVE = 6
+    const val UNAVAILABLE = 7
+    const val BUSY = 8
+    const val STALE = 9
+    const val INVALID_REQUEST = 10
+    const val REWOUND = 11
+    const val DENIED = 12
+    const val INTERRUPTED = 13
+    const val CLEANUP_UNCERTAIN = 14
+    const val INVALID_WORDS = 15
+    const val ABSENT = 16
+    const val CLOSED = 17
+}
+
+internal object SetupRefusal {
+    const val NONE = 0
+    const val STORAGE = 1
+    const val EXPIRED = 2
+    const val INACTIVE = 3
+    const val UNAVAILABLE = 4
+    const val DENIED = 5
+}
+
+internal object SetupAction {
+    const val PROMPT = 1
+    const val WORK = 2
+    const val SECRET_ERASE = 4
+    const val RETIRE = 32
+}
+
+internal object SetupCommand {
+    const val CHOOSE_METHOD = 1
+    const val REVEAL_WORDS = 2
+    const val SHOW_WORDS_AGAIN = 3
+    const val BEGIN_QUIZ = 4
+    const val SAVE = 5
+    const val RESUME_DISPLAY = 6
+    const val ADVANCE_WORDS = 7
+    const val CHOOSE_QUIZ = 8
+    const val BACK = 9
+    const val CANCEL = 10
+    const val INPUT_CANCEL = 11
+}
+
+internal object SetupWork {
+    const val NONE = 0
+    const val DRAFT_WORDS = 1
+    const val QUIZ_CHOICES = 2
+    const val SAVE_PREPARE = 3
+    const val SAVE_STAGE = 4
+    const val BIOMETRIC_BIND = 5
+    const val SAVE_COMMIT = 6
+    const val SAVE_ACK = 7
+}
+
+internal object SetupWorkResult {
+    const val OK = 0
+    const val FAILED = 1
+    const val STORAGE = 2
+    const val UNCERTAIN = 3
+    const val LOST = 4
+    const val MISMATCH = 5
+    const val SKIPPED = 6
+    const val PENDING = 7
+}
+
+internal object SetupFlag {
+    const val SUSPENDED = 1
+    const val QUIZ_PROTECTED = 2
+    const val WORDS_RELEASED = 4
+    const val INPUT_ACTIVE = 8
+    const val BIOMETRICS = 16
+    const val CREDENTIAL_ACCEPTED = 32
+    const val CREDENTIAL_REWOUND = 64
+    const val BORROW_OPEN = 128
+    const val SAVE_COMMITTED = 256
+    const val RETIRED = 512
+}
+
+internal object SetupFeedback {
+    const val NONE = 0
+    const val INVALID_WORDS = 1
+    const val BIOMETRIC_SKIPPED = 2
+}
+
+internal object SetupMethod {
+    const val PIN = 1
+    const val PASSWORD = 2
+}
+
+internal object SetupCause {
+    const val NONE = 0
+    const val CANCELLED = 1
+    const val INTERRUPTED = 2
+    const val UNAVAILABLE = 3
+    const val EXPIRED = 4
+    const val CAPTURE = 5
+    const val EXPOSURE = 6
+}
+
+internal object SetupBorrowKind {
+    const val WORDS = 1
+    const val QUIZ = 2
 }
 
 internal object FlowPhase {
