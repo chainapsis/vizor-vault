@@ -1079,6 +1079,29 @@ fn ack_requires_exact_revision_and_wrong_work_kind_is_refused() {
 }
 
 #[test]
+fn panic_in_ack_erases_the_pending_hidden_context_and_latches_a_fault() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"ack panic", b"ack panic", 1_001);
+    assert!(healthy_lock().unwrap().pending_hidden.is_some());
+    AFTER_ACK_LOCK.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(|| panic!("ack panic hook")));
+    });
+    let revision = vault_extra_word_snapshot(ticket).revision;
+    let result = vault_extra_word_ack(ticket, revision, 1_002);
+    assert_eq!(result.status, VaultNativeStatus::Internal);
+    let owner = healthy_lock().unwrap();
+    assert!(owner.extra_word.flow.is_none());
+    assert!(owner.pending_hidden.is_none());
+    drop(owner);
+    assert_ne!(vault_work_faults(), 0);
+    // The work ticket still ends cleanly without a second fault.
+    finish_clean(ticket);
+}
+
+#[test]
 fn poisoned_owner_fails_closed_without_aborting() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, _payload) = setup_base(1_000);

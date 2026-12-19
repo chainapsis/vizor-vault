@@ -76,6 +76,8 @@ thread_local! {
         std::cell::RefCell::new(None);
     static AFTER_COMMIT_INNER: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         std::cell::RefCell::new(None);
+    static AFTER_ACK_LOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
 }
 
 const CAPABILITY_BYTES: usize = 32;
@@ -548,6 +550,23 @@ pub(super) fn merge_owner_result(
     lifecycle::wait(owner, now_ms, result);
 }
 
+fn erase_after_panic() {
+    if !cleanup_if_poisoned() {
+        // A panic outside a poisoned mutex still erases this owner's secrets
+        // and latches a cleanup fault instead of resuming.
+        let faulted = healthy_lock().ok().map(|mut owner| {
+            if let Some(flow) = owner.extra_word.flow.as_mut() {
+                flow.wipe_capability();
+                flow.feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
+            }
+            owner.extra_word.flow = None;
+            owner.pending_hidden = None;
+            owner.session_control.report_cleanup_fault();
+        });
+        let _ = faulted;
+    }
+}
+
 fn guarded<F>(now_ms: u64, body: F) -> VaultLifecycleResult
 where
     F: FnOnce() -> VaultLifecycleResult,
@@ -555,22 +574,7 @@ where
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(result) => merge_direct_result(now_ms, result),
         Err(_) => {
-            if !cleanup_if_poisoned() {
-                // A panic outside a poisoned mutex still erases this owner's
-                // secrets and latches a cleanup fault instead of resuming.
-                let faulted = healthy_lock().ok().map(|mut owner| {
-                    let now = owner.extra_word.flow.as_ref().map_or(0, |flow| flow.now_ms);
-                    if let Some(flow) = owner.extra_word.flow.as_mut() {
-                        flow.wipe_capability();
-                        flow.feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
-                    }
-                    owner.extra_word.flow = None;
-                    owner.pending_hidden = None;
-                    owner.session_control.report_cleanup_fault();
-                    now
-                });
-                let _ = faulted;
-            }
+            erase_after_panic();
             VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal)
         }
     }
@@ -1934,15 +1938,16 @@ pub extern "C" fn vault_extra_word_ack(
             flow.now_ms = now_ms;
             result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms)
         };
+        #[cfg(test)]
+        AFTER_ACK_LOCK.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
         merge_direct_result(now_ms, outcome)
     })
     .unwrap_or_else(|_| {
-        if !cleanup_if_poisoned() {
-            let _ = healthy_lock().map(|mut owner| {
-                owner.extra_word.flow = None;
-                owner.session_control.report_cleanup_fault();
-            });
-        }
+        erase_after_panic();
         VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal)
     })
 }
