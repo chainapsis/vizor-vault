@@ -9,6 +9,7 @@ use jni::{
 };
 use vault_store::native_vault::PAYLOAD_BYTES;
 
+mod authorized_read;
 mod camera;
 mod credential;
 mod network;

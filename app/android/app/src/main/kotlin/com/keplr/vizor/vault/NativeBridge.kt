@@ -103,6 +103,8 @@ internal object NativeBridge {
     external fun protectedRevealRead(ticket: Long, nowMs: Long): ByteArray?
     external fun protectedRevealCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
     external fun protectedRevealAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    // Post-grant bounded authorized read (kinds 4..=7, including phrase borrow seam).
+    external fun credentialAuthorizedRead(ticket: Long, root: ByteArray, intent: ByteArray, nowMs: Long): ByteArray?
 
     fun signerNetworkName(): String = when (signerNetwork()) {
         1 -> "mainnet"
