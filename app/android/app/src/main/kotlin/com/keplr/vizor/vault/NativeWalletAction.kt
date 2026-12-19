@@ -81,7 +81,7 @@ internal class NativeWalletAction(
         }
         if (!lockUnlock) { deliver(true); return }
         try {
-            activity.credentialWorker {
+            AndroidCredentialWork.execute {
                 val locked = runCatching { WalletNative.lockUntilSettled() }.isSuccess
                 main.post { deliver(locked) }
             }

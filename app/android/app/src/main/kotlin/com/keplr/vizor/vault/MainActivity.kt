@@ -319,7 +319,6 @@ open class MainActivity : FlutterActivity() {
             bit(AdmissionFact.DEVICE_SAFE, screenIsInteractive())
     }
     internal fun credentialClock(): ByteArray = WalletNative.clock(applicationContext)
-    internal fun credentialWorker(block: () -> Unit) = probeExecutor.execute(block)
     internal fun credentialApply(result: LifecycleResult) { lifecycleDriver.applyCredentialResult(result) }
     internal fun credentialReadRoot(profile: AndroidVaultProfile?): ByteArray {
         val owner = nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.CANCELLED)

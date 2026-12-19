@@ -3,6 +3,12 @@ package com.keplr.vizor.vault
 import android.os.Handler
 import android.os.Looper
 
+/** Process-lived single worker for Rust credential effects; Activity teardown never drops cancel. */
+internal object AndroidCredentialWork {
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    fun execute(block: () -> Unit) { worker.execute(block) }
+}
+
 /** Native-only OS/file effects for the Rust credential owner. No decision is made here. */
 internal class AndroidNativeCredentialEffects(
     private val activity: MainActivity,
@@ -16,7 +22,7 @@ internal class AndroidNativeCredentialEffects(
     override fun main(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
-    override fun worker(block: () -> Unit) = activity.credentialWorker(block)
+    override fun worker(block: () -> Unit) = AndroidCredentialWork.execute(block)
     override fun apply(result: LifecycleResult) = activity.credentialApply(result)
     override fun ensureStorage(): Boolean = AndroidWalletStorage.ensureInstalled(activity)
     override fun releaseGrant(token: ByteArray): Boolean = WalletNative.release(token)

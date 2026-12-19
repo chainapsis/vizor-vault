@@ -615,11 +615,36 @@ internal class NativeCredentialOperation(
 
     fun nativeChanged() = dispatch()
 
+    private fun submitWorker(block: () -> Unit): Boolean = try {
+        effects.worker(block)
+        true
+    } catch (_: java.util.concurrent.RejectedExecutionException) {
+        false
+    }
+
+    private fun refusedDispatch() {
+        if (disposed) return
+        credential.clear(); candidate.clear()
+        issuedToken?.fill(0); issuedToken = null
+        runCatching { biometricPrompt?.close() }
+        biometricPrompt = null
+        if (terminalDelivered) {
+            if (terminal == null) finish(failed(CredentialOperationFailure.CLEANUP_UNCERTAIN))
+            return
+        }
+        val active = request
+        if (active == null) {
+            finish(failed(CredentialOperationFailure.CLEANUP_UNCERTAIN))
+            return
+        }
+        deliverTerminal(active, CredentialOutcome.CLEANUP_UNCERTAIN, null)
+    }
+
     private fun startCancel(reason: Int) {
         if (cancelInFlight || disposed) return
         cancelInFlight = true
         cancelHint = reason
-        effects.worker {
+        if (!submitWorker {
             val result = try {
                 backend.cancel(ticket, reason, effects.now())
             } catch (_: Exception) {
@@ -629,6 +654,9 @@ internal class NativeCredentialOperation(
                 cancelInFlight = false
                 applyAndDispatch(result)
             }
+        }) {
+            cancelInFlight = false
+            refusedDispatch()
         }
     }
 
@@ -774,7 +802,7 @@ internal class NativeCredentialOperation(
 
     private fun runProbe(revision: Int) {
         workerBusy = true
-        effects.worker {
+        if (!submitWorker {
             val result = try {
                 backend.probe(
                     ticket, credential.buffer, credential.length,
@@ -792,12 +820,15 @@ internal class NativeCredentialOperation(
                 }
                 applyAndDispatch(result, snap)
             }
+        }) {
+            workerBusy = false
+            refusedDispatch()
         }
     }
 
     private fun runWork(action: Int, revision: Int) {
         workerBusy = true
-        effects.worker {
+        if (!submitWorker {
             var result: LifecycleResult
             try {
                 val work = backend.work(ticket)
@@ -883,6 +914,9 @@ internal class NativeCredentialOperation(
                 workerBusy = false
                 applyAndDispatch(result)
             }
+        }) {
+            workerBusy = false
+            refusedDispatch()
         }
     }
 
@@ -905,7 +939,7 @@ internal class NativeCredentialOperation(
             finish(failed(CredentialOperationFailure.UNAVAILABLE)); return
         }
         terminalScheduled = true
-        effects.worker {
+        if (!submitWorker {
             var grant: ByteArray? = null
             var releaseFailed = false
             try {
@@ -931,6 +965,9 @@ internal class NativeCredentialOperation(
                 }
                 deliverTerminal(active, if (releaseFailed) CredentialOutcome.CLEANUP_UNCERTAIN else outcome, grant)
             }
+        }) {
+            terminalScheduled = false
+            refusedDispatch()
         }
     }
 

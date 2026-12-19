@@ -28,6 +28,65 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 
+private class LifecycleCredentialBackend : NativeCredentialBackend {
+    private val lock = Any()
+    private var snap = NativeCredentialSnapshot(0, 0, 0, 0)
+    private var prompt = NativeCredentialPrompt(
+        CredentialPurpose.UNLOCK, CredentialMethod.PIN, CredentialFeedback.NONE, 0,
+    )
+    @Volatile var onCancel: (Long) -> Unit = {}
+    var cancels = 0
+        private set
+
+    override fun begin(
+        ticket: Long, kind: Int, purpose: Int, parent: Long, method: Int,
+        intent: ByteArray, session: ByteArray, nowMs: Long, facts: Int,
+        expectedPolicy: Int, clock: ByteArray,
+    ): LifecycleResult {
+        synchronized(lock) {
+            snap = NativeCredentialSnapshot(ticket, CredentialAction.PROMPT, 1, CredentialOutcome.NONE)
+            prompt = NativeCredentialPrompt(purpose,
+                if (method == CredentialMethod.PASSWORD) CredentialMethod.PASSWORD else CredentialMethod.PIN,
+                CredentialFeedback.NONE, 0)
+        }
+        return LifecycleResult()
+    }
+    override fun submit(ticket: Long, token: ByteArray, nowMs: Long) =
+        LifecycleResult(reply = CredentialOutcome.STALE_OPERATION)
+    override fun probe(ticket: Long, credential: ByteBuffer, credentialLength: Int,
+        candidate: ByteBuffer, candidateLength: Int, nowMs: Long) =
+        LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
+    override fun work(ticket: Long) =
+        NativeCredentialWork(VaultStatusCode.OK, CredentialWork.NONE, 0, 1, ByteArray(7))
+    override fun workDone(ticket: Long, work: Int, status: Int, revision: Int,
+        bytes: ByteArray, nowMs: Long) = LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
+    override fun promptDone(ticket: Long, reason: Int, nowMs: Long) = LifecycleResult()
+    override fun biometricDone(ticket: Long, revision: Int, outcome: Int, nowMs: Long) =
+        LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
+    override fun step(ticket: Long, nowMs: Long) =
+        LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
+    override fun ackAction(ticket: Long, revision: Int, nowMs: Long): LifecycleResult {
+        synchronized(lock) {
+            if (snap.ticket == ticket && snap.revision == revision) snap = snap.copy(action = 0)
+        }
+        return LifecycleResult()
+    }
+    override fun cancel(ticket: Long, reason: Int, nowMs: Long): LifecycleResult {
+        synchronized(lock) {
+            if (snap.ticket != ticket || snap.outcome != CredentialOutcome.NONE) return LifecycleResult()
+            snap = snap.copy(action = 0, revision = snap.revision + 1,
+                outcome = CredentialOutcome.CANCELLED)
+            cancels++
+        }
+        onCancel(ticket)
+        return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+    }
+    override fun snapshot(ticket: Long) = synchronized(lock) { snap }
+    override fun prompt(ticket: Long) = synchronized(lock) { prompt }
+    override fun token(ticket: Long) = ByteArray(32) { 1 }
+    override fun takeGrant(ticket: Long, nowMs: Long): Pair<Int, ByteArray?> = 2 to null
+}
+
 /** Synthetic component views/packets and credential entry; no JNI or physical lock evidence. */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35], shadows = [LockTestDictionaryBridge::class])
@@ -1256,6 +1315,86 @@ class MainActivitySecretLockTest {
         assertTrue("Settlement must publish a newer tuple: $evidence",
             checkNotNull(tuple).coverEpoch > beforeSettlement!!.coverEpoch)
         assertTrue("Cleanup fault must remain native custody failure", clean || f.activity.recoveryCustodyFault())
+    }
+
+    @Test fun destroyedActivityCannotDropCredentialCancelAndNextFlowStartsInSameProcess() {
+        val f = Fixture()
+        val effects = object : NativeCredentialEffects by AndroidNativeCredentialEffects(f.activity) {
+            override fun now() = 1_000L
+            override fun facts() = AdmissionFact.FOREGROUND or AdmissionFact.DEVICE_SAFE
+            override fun clock() = ByteArray(24) { 1 }
+            override fun apply(result: LifecycleResult) = Unit
+            override fun ensureStorage() = true
+            override fun releaseGrant(token: ByteArray): Boolean { token.fill(0); return true }
+        }
+        val backend = LifecycleCredentialBackend()
+        val firstId = "a".repeat(64)
+        var firstNeed = false
+        val firstCancel = CountDownLatch(1)
+        val firstTerminal = CountDownLatch(1)
+        backend.onCancel = { firstCancel.countDown() }
+        val first = NativeCredentialOperation(f.work.effects, firstId,
+            { step -> if (step is CredentialOperationStep.Need) firstNeed = true },
+            { true }, { true }, {}, { _, _ -> }, {}, {}, effects, backend)
+        first.start(NativeCredentialRequest(firstId, CredentialKind.UNLOCK, CredentialPurpose.UNLOCK, 0,
+            WalletCredentialMethod.PIN, grantUse = NativeCredentialGrantUse.RELEASE,
+            onTerminal = { code, grant ->
+                grant?.fill(0)
+                if (code == CredentialOutcome.CANCELLED) first.completed("cancelled")
+                else first.settledFailure(CredentialOperationFailure.UNAVAILABLE)
+                firstTerminal.countDown()
+            }))
+        assertTrue(firstNeed)
+
+        val probe = MainActivity::class.java.getDeclaredField("probeExecutor")
+            .apply { isAccessible = true }.get(f.activity) as java.util.concurrent.ExecutorService
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        probe.execute {
+            started.countDown()
+            try { release.await() } catch (_: InterruptedException) {}
+        }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        fun awaitOnMain(latch: CountDownLatch): Boolean {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (latch.count != 0L && System.nanoTime() < deadline) {
+                org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            return latch.count == 0L
+        }
+        try {
+            // Stop and destroy in one main-thread message: no cancel callback can run between them.
+            f.lifecycle("onStop")
+            ReflectionHelpers.callInstanceMethod<Void>(f.activity, "onDestroy")
+            assertTrue("The credential cancel must survive Activity destroy", firstCancel.await(5, TimeUnit.SECONDS))
+            assertTrue("The first flow must end after destroy", awaitOnMain(firstTerminal))
+            assertEquals(1, backend.cancels)
+        } finally {
+            release.countDown()
+        }
+
+        val secondId = "b".repeat(64)
+        var secondNeed = false
+        val secondCancel = CountDownLatch(1)
+        val secondTerminal = CountDownLatch(1)
+        val second = NativeCredentialOperation(f.work.effects, secondId,
+            { step -> if (step is CredentialOperationStep.Need) secondNeed = true },
+            { true }, { true }, {}, { _, _ -> }, {}, {}, effects, backend)
+        backend.onCancel = { if (it == second.ticket) secondCancel.countDown() }
+        second.start(NativeCredentialRequest(secondId, CredentialKind.UNLOCK, CredentialPurpose.UNLOCK, 0,
+            WalletCredentialMethod.PIN, grantUse = NativeCredentialGrantUse.RELEASE,
+            onTerminal = { code, grant ->
+                grant?.fill(0)
+                if (code == CredentialOutcome.CANCELLED) second.completed("cancelled")
+                else second.settledFailure(CredentialOperationFailure.UNAVAILABLE)
+                secondTerminal.countDown()
+            }))
+        assertTrue(secondNeed)
+        second.retire("background")
+        assertTrue(secondCancel.await(5, TimeUnit.SECONDS))
+        assertTrue("The second flow must work after Activity destroy", awaitOnMain(secondTerminal))
+        assertEquals(2, backend.cancels)
     }
 
 }
