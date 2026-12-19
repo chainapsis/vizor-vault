@@ -9513,7 +9513,7 @@ final class VaultTests: XCTestCase {
     let context = try privacyWindow(bridge, messenger)
     defer { onMain { context.close() } }
     awaitPrivacyTuple(messenger)
-    installFixedSelectedReauthorization(on: coordinator, store: store)
+    installFixedSelectedReauthorization(on: coordinator, store: store, slotTicket: { bridge.testRustProtectedRelay.activeTicket })
     let id = String(repeating: "c", count: 64)
     let arguments: [String: Any] = ["version": 1, "id": id]
     let reply = bridgeCall(messenger, "revealAccount", arguments) as! [String: Any]
