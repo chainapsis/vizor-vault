@@ -65,6 +65,28 @@ class AndroidMultiWalletStoreTest {
         }
 
         @Test
+        fun capacityFailsClosedForCorruptUnavailableUncertainAndMissingStates() {
+            val failures = mapOf(
+                WalletOrphanCode.CUSTODY_MISSING to VaultFailureCode.CUSTODY_MISSING,
+                WalletOrphanCode.DOCUMENT_ONLY to VaultFailureCode.CUSTODY_MISSING,
+                WalletOrphanCode.CORRUPT to VaultFailureCode.CORRUPT,
+                WalletOrphanCode.INTERRUPTED_SETUP to VaultFailureCode.UNAVAILABLE,
+                WalletOrphanCode.UNAVAILABLE to VaultFailureCode.UNAVAILABLE,
+                WalletOrphanCode.UNCERTAIN to VaultFailureCode.UNAVAILABLE,
+                99 to VaultFailureCode.CORRUPT,
+            )
+            for ((state, code) in failures) {
+                fixture().use { f ->
+                    f.installRootAndDocument()
+                    f.wallet.observeState = state
+                    f.wallet.observeFlags = 0
+                    expect(code) { f.capacityReached() }
+                    assertEquals(0, f.wallet.capacityHintCalls)
+                }
+            }
+        }
+
+        @Test
         fun additionTransferPollsItsDrainThenClaimIsSingleUse() {
             val fixture = fixture()
             fixture.wallet.additionBeginOutcomes.addAll(listOf(7, 0))
