@@ -88,6 +88,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var currentActivity: E2EMainActivity? = null
     private var appFlow = false
     private var cameraPath = false
+    private var cameraViewPath = false
+    private var cameraViewCase: String? = null
     private var sharedSpendPath = false
     private var unifiedSupplementPath = false
     private var receiveIssuancePath = false
@@ -217,6 +219,15 @@ class RecoveryInstrumentation : Instrumentation() {
         prepareSettingsPath = lane == "prepare-settings-round-trip"
         appFlow = lane == "app" || restoreEntryPath
         cameraPath = lane == "camera"
+        cameraViewPath = lane == "camera-view"
+        cameraViewCase = arguments?.getString("cameraCase")
+        if (cameraViewPath) {
+            check(cameraViewCase in setOf(
+                "unified_address_start_to_result", "direct_address_check", "direct_signing_scan_hidden_ack",
+                "multipart_request_scan_ready", "ingress_opens_only_at_active", "non_ascii_then_good_scan",
+                "failed_close_covered_fault", "second_scan_same_process", "resume_refused_start",
+            )) { "Unknown camera-view case" }
+        } else check(cameraViewCase == null)
         sharedSpendPath = lane == "shared-spend"
         unifiedSupplementPath = lane == "unified-scan"
         receiveIssuancePath = lane == "receive-issuance"
@@ -476,6 +487,10 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (cameraPath) {
                 runCameraPath(report)
+                return
+            }
+            if (cameraViewPath) {
+                runCameraViewDevice(report)
                 return
             }
             twoAppNamespace?.let { namespace ->
@@ -1962,7 +1977,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     handoff.getInt("closedCount") == 1)
                 check(handoff.getBoolean("samePhysicalAdmission"))
                 check(handoff.getBoolean("immutableOrigin"))
-                check(handoff.getString("selectedPurpose") == "SHARED_SPEND")
+                check(handoff.getString("selectedPurpose") == "REQUEST_REVIEW")
                 check(handoff.getLong("selectedToken") == handoff.getLong("physicalToken"))
                 check(handoff.getInt("selectedViewId") == handoff.getInt("physicalViewId"))
                 check(handoff.getLong("selectedGeneration") == handoff.getLong("physicalGeneration"))
@@ -5480,7 +5495,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(cameraXEvidence.getInt("viewCount") == 1)
             check(cameraXEvidence.getString("sourcePurpose") == "UNIFIED")
             check(cameraXEvidence.getString("sourceHandle") == activity.productionCameraHandle())
-            check(cameraXEvidence.getString("selectedPurpose") == "SHARED_SPEND")
+            check(cameraXEvidence.getString("selectedPurpose") == "REQUEST_REVIEW")
             check(cameraXEvidence.getString("selectedHandle") != cameraXEvidence.getString("sourceHandle"))
             check(cameraXEvidence.getBoolean("samePhysicalCapture"))
             check(cameraXEvidence.getLong("consumerEpoch") == 2L)
@@ -5610,6 +5625,29 @@ class RecoveryInstrumentation : Instrumentation() {
         } finally {
             header.fill(0)
         }
+    }
+
+    private fun runCameraViewDevice(report: Bundle) {
+        check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        clearSyntheticVault(root)
+        val activity = startActivitySync(
+            fixtureIntent()
+                .putExtra("vaultPublicRecoveryFixture", true)
+                .putExtra("vaultE2ERootNamespace", "camera-view-${java.util.UUID.randomUUID()}")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        stage = "camera-view public fixture restoration"
+        verifyAppNavigation(activity)
+        enterAndRestore(activity)
+        awaitLockedHome()
+        report.putString("cameraViewCase", checkNotNull(cameraViewCase))
+        stage = "camera-view ${cameraViewCase}"
+        CameraViewDeviceLane(this, activity).run(checkNotNull(cameraViewCase))
+        report.putString("cameraViewResult", "pass")
+        finish(Activity.RESULT_OK, report)
     }
 
     private fun sendCameraDiagnostic(activity: E2EMainActivity) {

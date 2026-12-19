@@ -346,7 +346,9 @@ impl ExtraWordFlow {
     }
 
     fn retry_remaining(&self) -> u64 {
-        if self.active() && !self.retired && self.retry_at_ms > self.now_ms {
+        // Only the Committing action is native's to repeat. CANCEL closes and
+        // wipes the input page at once and never waits for Rust's own drain.
+        if self.phase == Phase::Committing && !self.retired && self.retry_at_ms > self.now_ms {
             self.retry_at_ms - self.now_ms
         } else {
             0

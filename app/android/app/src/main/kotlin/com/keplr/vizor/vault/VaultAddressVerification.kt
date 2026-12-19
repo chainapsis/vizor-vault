@@ -82,8 +82,6 @@ internal class AndroidVaultAddressScan(
     private val scheduler: VaultScheduler,
     private val native: AddressFlowNative,
     private val foreground: () -> Boolean,
-    private val registerCamera: (String) -> Boolean,
-    private val clearCamera: (String) -> Unit,
     private val revoke: (String) -> Unit,
     private val protect: () -> Unit,
     private val work: PrivateWork,
@@ -97,7 +95,6 @@ internal class AndroidVaultAddressScan(
         val hidden = mutableListOf<(Result<Boolean>) -> Unit>()
     }
     private var flow: Flow? = null
-    private var closeCamera: () -> Boolean = { false }
     private fun phase(current: Flow) = (native.snapshot(current.ticket) ushr 32).toInt()
     private fun randomAlias(): String = unifiedIdentity(
         ByteArray(32).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
@@ -122,32 +119,31 @@ internal class AndroidVaultAddressScan(
     }
 
     /** Rust already moved the unified candidate into a check on the root's work. */
-    fun adoptCandidate(id: String, stopped: UnifiedStoppedTransfer): Result<Adoption> = runCatching {
+    fun adoptCandidate(id: String): Result<Adoption> = runCatching {
         scheduler.requireMain()
         val owner = root(id)
         val ticket = owner?.privateWork?.ticket ?: throw VaultFailure(VaultFailureCode.STORAGE)
         try {
             if (flow != null || !foreground()) throw VaultFailure(VaultFailureCode.CANCELLED)
             val current = Flow(id, randomAlias(), owner, ticket)
-            stopped.claim(current.alias)
             flow = current
             Adoption(current.alias)
         } catch (failure: Exception) { native.event(LifecycleEvent.FLOW_END, ticket, 0); throw failure }
     }
 
     fun ownsHandle(handle: String) = flow?.alias == handle
+    fun ticketForHandle(handle: String): Long? = flow?.takeIf { it.alias == handle }?.ticket
     fun owns(id: String, handle: String) = flow?.let { it.id == id && it.alias == handle && phase(it) < FlowPhase.CLOSING } == true
     fun allowsCamera(handle: String) = flow?.let { it.alias == handle && foreground() && phase(it) == FlowPhase.SCANNING } == true
 
-    fun acceptCandidate(handle: String, text: String, completeCamera: () -> Boolean): Boolean {
+    fun acceptCandidate(handle: String, text: String): Boolean {
         scheduler.requireMain()
         val current = flow?.takeIf { it.alias == handle } ?: return false
         val bytes = text.toByteArray()
-        closeCamera = completeCamera
         try {
             val result = native.fragment(current.ticket, bytes)
-            return result.effects and LifecycleEffect.CAMERA_CLOSE != 0 && phase(current) == FlowPhase.STOPPING
-        } finally { bytes.fill(0); closeCamera = { false } }
+            return result.status == VaultStatusCode.OK && result.reply == CameraFrame.TERMINAL && phase(current) == FlowPhase.STOPPING
+        } finally { bytes.fill(0) }
     }
     fun cameraStopped(handle: String): Boolean {
         scheduler.requireMain()
@@ -194,15 +190,12 @@ internal class AndroidVaultAddressScan(
     fun effect(effect: Int) {
         val current = flow ?: return
         when (effect) {
-            LifecycleEffect.CAMERA_REGISTER -> if (!attempt { registerCamera(current.alias) }) report(LifecycleEvent.WORK_FAILED, current)
-            LifecycleEffect.CAMERA_CLOSE -> if (!attempt(closeCamera)) report(LifecycleEvent.WORK_FAILED, current)
             LifecycleEffect.ADDRESS_VERIFY -> runVerify(current)
             LifecycleEffect.FLOW_COVER -> protect()
             LifecycleEffect.FLOW_RETIRE -> {
                 current.result?.close(); current.result = null
                 val revoked = attempt { revoke(current.id); true }
-                val cleared = attempt { clearCamera(current.alias); true }
-                report(LifecycleEvent.EFFECTS_DONE, current, fault = !revoked || !cleared)
+                report(LifecycleEvent.EFFECTS_DONE, current, fault = !revoked)
             }
             LifecycleEffect.FLOW_CHANGED -> changed(current)
         }

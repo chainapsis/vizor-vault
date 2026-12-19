@@ -28,7 +28,7 @@ fn prepare(
             VaultNativeStatus::Ok | VaultNativeStatus::Pending
         ));
     }
-    let hidden = vault_round_camera_stopped(scan.clone());
+    let hidden = crate::round_camera_stopped_test(scan.clone());
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let prepared = vault_round_prepare_hidden(hidden.hidden);
     assert_eq!(prepared.status, VaultNativeStatus::Ok);

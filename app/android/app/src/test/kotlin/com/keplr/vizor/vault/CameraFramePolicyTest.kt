@@ -32,7 +32,7 @@ class CameraFramePolicyTest {
         assertEquals(lower, CameraFramePolicy.lowercaseUr(mixed.uppercase()))
         assertNull(CameraFramePolicy.fragmentError(mixed))
         assertArrayEquals(mixed.encodeToByteArray(), CameraFramePolicy.nativePayload(
-            CameraPurpose.SHARED_SPEND, "0a".repeat(32), mixed,
+            CameraPurpose.REQUEST_REVIEW, "0a".repeat(32), mixed,
         ))
     }
 
@@ -49,7 +49,7 @@ class CameraFramePolicyTest {
         assertTrue(text.toByteArray(Charsets.UTF_8).size > CameraFramePolicy.MAX_FRAGMENT_BYTES)
         assertEquals("camera_invalid_fragment", CameraFramePolicy.fragmentError(text))
         assertEquals("camera_invalid_frame", CameraFramePolicy.channelError(text))
-        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, "0a".repeat(32), text))
+        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.REQUEST_REVIEW, "0a".repeat(32), text))
     }
 
     @Test
@@ -90,15 +90,15 @@ class CameraFramePolicyTest {
 
         assertArrayEquals(
             fragment.encodeToByteArray(),
-            CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle, fragment),
+            CameraFramePolicy.nativePayload(CameraPurpose.REQUEST_REVIEW, handle, fragment),
         )
-        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle.uppercase(), fragment))
-        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle, "ur:test-request/한"))
+        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.REQUEST_REVIEW, handle.uppercase(), fragment))
+        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.REQUEST_REVIEW, handle, "ur:test-request/한"))
         assertArrayEquals(
             "a".repeat(4096).encodeToByteArray(),
-            CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle, "a".repeat(4096)),
+            CameraFramePolicy.nativePayload(CameraPurpose.REQUEST_REVIEW, handle, "a".repeat(4096)),
         )
-        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.SHARED_SPEND, handle, "a".repeat(4097)))
+        assertNull(CameraFramePolicy.nativePayload(CameraPurpose.REQUEST_REVIEW, handle, "a".repeat(4097)))
     }
 
 }

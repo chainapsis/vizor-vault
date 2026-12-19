@@ -73,20 +73,23 @@ extension NativeBridge {
             diagnostics: diagnostics, completion: completion)
         }
       },
-      clearCamera: { [unowned self] in clearSigningRoundCamera($0) },
+      reportCameraHidden: { [unowned self] ticket in self.cameraAdapter.reportHidden(ownerTicket: ticket) },
       concealDisplay: { [unowned self] in concealScanResponse($0) },
       endKeepAwake: { [unowned self] in _ = requestKeepAwake.end(id: $0) },
-      event: { [unowned self] in handleSigningRoundEvent($0) }),
+      event: { [unowned self] in handleSigningRoundEvent($0) },
+      hasRoundScanAwaitingHidden: { token in
+        var copy = token
+        defer { withUnsafeMutableBytes(of: &copy) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+        let status = vault_round_scan_status(copy)
+        return status.status == 0 && status.phase == 4
+      }),
       workEffects: privateWorkEffects, retireRoot: { [weak self] in self?.retireScanRoot($0) })
   }
 
   func makeAddressScans(lifecycle: IOSLifecycleDriver, privateWorkEffects: IOSPrivateWorkEffects) -> IOSVaultAddressScan {
     IOSVaultAddressScan(storageGate: storageGate, lifecycle: lifecycle,
       foreground: { [unowned self] in self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe },
-      registerCamera: { [unowned self] handle in self.rustAdmission.transition { self.cameraAdmissions.beginScan(handle, purpose: .receiveAddress) } },
-      clearCamera: { [unowned self] handle in
-        let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }; close?()
-      },
+      reportCameraHidden: { [unowned self] ticket in self.cameraAdapter.reportHidden(ownerTicket: ticket) },
       revoke: { [unowned self] id in
         self.sendScanEvent(.privacyRevoked, arguments: ["version": 1, "kind": "addressScan", "id": id])
       },
@@ -94,7 +97,7 @@ extension NativeBridge {
       workEffects: privateWorkEffects)
   }
 
-  func makeUnifiedScans(privateWorkEffects: IOSPrivateWorkEffects, captureCleanupRegistry: IOSCaptureCleanupRegistry) -> IOSUnifiedScanCoordinator {
+  func makeUnifiedScans(privateWorkEffects: IOSPrivateWorkEffects) -> IOSUnifiedScanCoordinator {
     IOSUnifiedScanCoordinator(
       workEffects: privateWorkEffects, retireRoot: { [weak self] root in self?.retireScanRoot(root) },
       storageGate: storageGate,
@@ -129,51 +132,23 @@ extension NativeBridge {
       prepareRoundHandle: { [unowned self] in
         self.signingRounds.prepareUnifiedHandle()
       },
-      registerCamera: { [unowned self] handle in
-        self.rustAdmission.transition {
-          self.cameraAdmissions.beginScan(handle, purpose: .unified)
-        }
-      },
-      clearCamera: { [unowned self] handle in
-        let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }
-        close?()
-      },
-      closeCamera: { [unowned self] admission, completion in
-        self.closeUnifiedCamera(admission, completion: completion)
-      },
-      transferCamera: { [unowned self] admission, selected in
-        self.cameraAdmissions.transfer(
-          admission, to: selected, purpose: .requestReview) != nil
-      },
-      captureRegistry: captureCleanupRegistry,
-      releaseCaptureRoot: { [unowned self] record in
-        self.cameraAdmissions.releaseCapture(record.identity)
-      },
-      adoptAddress: { [unowned self] id, status, root, stopped, bindCapture in
+      adoptAddress: { [unowned self] id, status, root, bindCapture in
         self.addressScans.adoptUnified(
-          id: id, status: status, storageOwner: root, stopped: stopped, bindCapture: bindCapture)
+          id: id, status: status, storageOwner: root, bindCapture: bindCapture)
       },
-      adoptRound: { [unowned self] id, native, root, selectedHandle, stopped in
+      adoptRound: { [unowned self] id, native, root, selectedHandle in
         let adopted = self.signingRounds.adoptUnified(
-          id: id, result: native,
-          storageOwner: root, selectedHandle: selectedHandle, stopped: stopped,
-          registerCamera: { alias in
-            self.rustAdmission.transition {
-              self.cameraAdmissions.beginScan(alias, purpose: .requestReview)
-            }
-          },
-          cameraStoppedNative: { token in
-            self.rustAdmission.transition { vault_round_camera_stopped(token) }
-          })
+          id: id, result: native, storageOwner: root, selectedHandle: selectedHandle)
         guard case .success(let selected) = adopted else {
-          return adopted.map { ($0.session, $0.requestState) }
+          if case .failure(let failure) = adopted { return .failure(failure) }
+          return .failure(.native)
         }
         guard self.signingRounds.activateKeepAwake(
           id: id, begin: { self.requestKeepAwake.begin(id: $0) }) else {
           self.signingRounds.terminate(id: id) { _ in }
           return .failure(.busy)
         }
-        return .success((selected.session, selected.requestState))
+        return .success((session: selected.session, requestState: selected.requestState))
       },
       cancelSelected: { [unowned self] selection, id, handle, userCancelled, completion in
         switch selection {
@@ -188,6 +163,16 @@ extension NativeBridge {
       },
       acknowledgeSelectedHidden: { [unowned self] selection, id in
         if selection == .address { self.addressScans.acknowledgeHidden(id: id) { _ in } }
+      },
+      reportCameraHidden: { [unowned self] ticket in self.cameraAdapter.reportHidden(ownerTicket: ticket) },
+      closeCameraForTerminalFrame: { [unowned self] ticket, completion in
+        self.closeCameraAfterTerminalFrame(ownerTicket: ticket, completion: completion)
+      },
+      verifyRoundAwaitingHidden: { [unowned self] handle, emit in
+        self.signingRounds.cameraStopped(handle: handle, emitEvent: emit)
+      },
+      openCameraIngress: { [unowned self] ticket in
+        self.cameraAdapter.openIngress(ownerTicket: ticket)
       },
       selectedStateChanged: { [unowned self] value in
         #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
@@ -232,31 +217,13 @@ extension NativeBridge {
   ) {
     let hasUnifiedCleanup = unifiedScans.hasSelectedCleanup(selection, id: id)
     unifiedScans.beginSelectedCleanup(selection, id: id)
-    scanPreviewPresentation.clearAndDrain(id: id) {
-      guard hasUnifiedCleanup else { completion(true); return }
-      self.unifiedScans.finishSelectedCaptureCleanup(selection, id: id) { closed in
-        #if DEBUG
-        self.testUnifiedSelectedCleanupObserver?(selection, id, closed)
-        #endif
-        completion(closed)
-      }
+    guard hasUnifiedCleanup else { completion(true); return }
+    unifiedScans.finishSelectedCaptureCleanup(selection, id: id) { closed in
+      #if DEBUG
+      self.testUnifiedSelectedCleanupObserver?(selection, id, closed)
+      #endif
+      completion(closed)
     }
-  }
-
-  private func clearSigningRoundCamera(_ alias: String) {
-    let selected = unifiedScans.ownsSelectedCapture(handle: alias)
-    guard !selected, cameraAdmissions.ownedHandle == alias else {
-      // The camera already stopped or has another owner. Review preparation may
-      // be running, and waiting for it here would block the main thread and
-      // the delayed-cleanup notice.
-      rustAdmission.revoke()
-      return
-    }
-    let close = rustAdmission.transition {
-      IOSUnifiedSelectedCameraAdmission.clear(
-        alias, ownsSelectedCapture: selected, registry: cameraAdmissions)
-    }
-    close?()
   }
 
   // MARK: - Camera admission and retirement
@@ -284,14 +251,6 @@ extension NativeBridge {
       #endif
       AVCaptureDevice.requestAccess(for: .video, completionHandler: completed)
     }, reply: reply)
-  }
-
-  func cameraCanStart(_ handle: String) -> Bool {
-    guard accountDisplayIsSafe, cameraAuthorized, admissionFailure(VAULT_ADMIT_CAMERA) == nil else { return false }
-    if addressScans.hasOwner { return addressScans.allowsCamera(handle) }
-    if unifiedScans.ownsHandle(handle) { return unifiedScans.allowsCamera(handle) }
-    if signingRounds.ownsHandle(handle) { return signingRounds.allowsCamera(handle) }
-    return true
   }
 
   func revokeUnifiedScan() {
@@ -521,16 +480,16 @@ extension NativeBridge {
         do { root = try storageGate.reserveOwner() }
         catch { result(Self.sharedSpendError(id: id, code: "storage")); return }
       }
+      guard signingRounds.bindRoundWorkIfNeeded(storageOwner: root) else {
+        root.close()
+        result(Self.sharedSpendError(id: id, code: "busy")); return
+      }
       var begin = rustAdmission.transition { vault_custody_round_scan_begin() }
       defer { withUnsafeMutableBytes(of: &begin.scan) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
       switch signingRounds.adopt(id: id, begin: begin, storageOwner: root) {
       case .failure(let failure):
         result(Self.sharedSpendError(id: id, failure: failure))
       case .success(let accepted):
-        guard rustAdmission.transition({ cameraAdmissions.beginScan(accepted.handle, purpose: .requestReview) }) else {
-          signingRounds.cancelHandle(id: id, handle: accepted.handle)
-          result(Self.sharedSpendError(id: id, code: "busy")); return
-        }
         guard signingRounds.activateKeepAwake(
           id: id, begin: { self.requestKeepAwake.begin(id: $0) }
         ) else {
@@ -564,7 +523,8 @@ extension NativeBridge {
       guard let request = IOSSigningRoundRequest.finish(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid shared spend approval.")); return
       }
-      guard scanPreviewPresentation.isAbsent(id: request.id) else {
+      if let ticket = signingRounds.operation?.storageOwner.privateWork?.ticket,
+         cameraAdapter.lease(ownerTicket: ticket) != nil {
         result(Self.sharedSpendError(id: request.id, failure: .busy)); return
       }
       signingRounds.finish(id: request.id, reviewId: request.reviewId, binding: request.binding,
@@ -600,9 +560,6 @@ extension NativeBridge {
       guard let request = IOSSigningRoundRequest.cancelScan(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid signing cancellation.")); return
       }
-      let currentScan = signingRounds.ownsScanCancellation(id: request.id, handle: request.handle)
-      let ownsPresentation = scanPreviewPresentation.ownsRequestAssociation(
-        id: request.id, selectedHandle: request.handle)
       let ownsUnifiedCapture = unifiedScans.ownsSelectedCapture(handle: request.handle) &&
         unifiedScans.hasSelectedCleanup(.request, id: request.id)
       signingRounds.cancelScan(id: request.id, handle: request.handle) { cancelled in
@@ -623,8 +580,6 @@ extension NativeBridge {
               if closed { deliver() }
               else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
             }
-          } else if currentScan || ownsPresentation {
-            self.scanPreviewPresentation.clearAndDrain(id: request.id, handle: request.handle, completion: deliver)
           } else { deliver() }
         case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
         }
@@ -643,8 +598,6 @@ extension NativeBridge {
               if closed { result(value) }
               else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
             }
-          } else if let alias {
-            self.scanPreviewPresentation.clearAndDrain(id: request.id, handle: alias) { result(value) }
           } else { result(value) }
         case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
         }

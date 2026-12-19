@@ -45,7 +45,7 @@ internal class TestAddressFlow(private val work: PrivateWork = TestPrivateWork()
         val fault = facts and AdmissionFact.CLEANUP_FAULT != 0
         return when {
             event == LifecycleEvent.SCAN_START -> if (startStatus != 0) emit(startStatus) else {
-                adopt(); phase = FlowPhase.SCANNING; emit(0, LifecycleEffect.CAMERA_REGISTER)
+                adopt(); phase = FlowPhase.SCANNING; emit(0)
             }
             event == LifecycleEvent.CAMERA_CLOSED && phase == FlowPhase.STOPPING -> { phase = FlowPhase.CANDIDATE; emit(0) }
             event == LifecycleEvent.ADDRESS_VERIFY && phase == FlowPhase.CANDIDATE -> {
@@ -75,7 +75,7 @@ internal class TestAddressFlow(private val work: PrivateWork = TestPrivateWork()
     override fun fragment(ticket: Long, text: ByteArray): LifecycleResult {
         if (phase != FlowPhase.SCANNING || !text.contentEquals(syntheticReceiveAddress())) return emit(0)
         phase = FlowPhase.STOPPING
-        return emit(0, LifecycleEffect.CAMERA_CLOSE)
+        return LifecycleResult(effects = LifecycleEffect.CAMERA_CLOSE, reply = CameraFrame.TERMINAL)
     }
     override fun snapshot(ticket: Long) = phase.toLong() shl 32 or refusal.toLong()
     override fun verify(ticket: Long): ByteArray? { verifications++; duringVerify(); return packet?.copyOf() }
@@ -86,6 +86,6 @@ internal class TestAddressFlow(private val work: PrivateWork = TestPrivateWork()
 /** An address owner for fixtures that never scan an address. */
 internal fun idleAddressScans(scheduler: VaultScheduler = RoundScheduler()): AndroidVaultAddressScan {
     val flow = TestAddressFlow()
-    return AndroidVaultAddressScan(scheduler, flow, { false }, { false }, {}, {}, {}, TestPrivateWork(), { null })
+    return AndroidVaultAddressScan(scheduler, flow, { false }, {}, {}, TestPrivateWork(), { null })
         .also { flow.scans = it }
 }

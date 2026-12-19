@@ -41,23 +41,18 @@ fn append_round_response(output: &mut Vec<u8>, response: VaultRoundResponseHandl
 }
 
 fn round_scan_packet(env: &JNIEnv<'_>, result: VaultRoundScanResult) -> jbyteArray {
-    let mut output = Zeroizing::new([0u8; 44]);
+    let mut output = Zeroizing::new([0u8; 48]);
     output[..32].copy_from_slice(&result.scan.bytes);
     output[32..36].copy_from_slice(&result.unique_fragments.to_be_bytes());
     output[36..40].copy_from_slice(&result.expected_fragments.to_be_bytes());
     output[40..44].copy_from_slice(&result.frame_state.to_be_bytes());
+    output[44..48].copy_from_slice(&result.frame_reply.to_be_bytes());
     native_packet(env, result.status, output.as_slice()).unwrap_or_else(|_| {
         if result.status == VaultNativeStatus::Ok || result.status == VaultNativeStatus::Pending {
             let _ = vault_round_cancel_intake(result.scan);
         }
         ptr::null_mut()
     })
-}
-
-fn round_hidden_packet(env: &JNIEnv<'_>, result: VaultRoundHiddenResult) -> jbyteArray {
-    let mut output = Zeroizing::new([0u8; 32]);
-    output[..32].copy_from_slice(&result.hidden.bytes);
-    native_packet(env, result.status, output.as_slice()).unwrap_or(ptr::null_mut())
 }
 
 fn round_lease_packet(env: &JNIEnv<'_>, result: VaultRoundLeaseResult) -> jbyteArray {
@@ -341,19 +336,6 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundScanFrame<'l
         round_scan_packet(&env, unsafe {
             vault_round_scan_frame(scan, fragment.as_ptr(), fragment.len())
         })
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundCameraStopped<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    scan: JByteArray<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| match native_token(&env, &scan) {
-        Ok(scan) => round_hidden_packet(&env, vault_round_camera_stopped(scan)),
-        Err(status) => native_packet(&env, status, &[0; 32]).unwrap_or(ptr::null_mut()),
     }))
     .unwrap_or(ptr::null_mut())
 }

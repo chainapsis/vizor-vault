@@ -810,7 +810,6 @@ extension NativeBridge {
         guard let self, self.routing.accountStorageOwner === root else { return }
         self.revokeAccountDisplay(cancelPending: true)
       }) != nil else { failed(.busy); return }
-    cameraAdmissions.invalidate()?()
     let cleared = rustAdmission.transition {
       NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
       return root.isCurrent

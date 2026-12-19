@@ -15,8 +15,6 @@ internal sealed class SigningRoundLifecycle(
     /** Reports one round event to Rust on main. The reply may wait for a drain. */
     protected val request: (event: Int, arg: Long, reply: (Int) -> Unit) -> Unit,
     private val foreground: () -> Boolean,
-    private val registerCamera: (String) -> Boolean,
-    private val clearCamera: (String) -> Unit,
     protected val event: (Map<String, Any?>) -> Unit,
     jsonDecoder: ((ByteArray) -> Map<String, Any?>)?,
     private val beginKeepAwake: (String) -> Boolean,
@@ -35,12 +33,13 @@ internal sealed class SigningRoundLifecycle(
     /** One scan. Its alias may still cancel a review that never reached Flutter, so it stays until the first approval. */
     protected class Scan(val id: String, val alias: String, val token: ByteArray, val replacementCandidate: Boolean) {
         var capture: ScanCaptureRecord? = null
-        var captureBinding: SelectedScanBinding? = null
+        var unifiedCapture = false
         var unique = 0
         var expected = 0
         var finalProgress: Pair<Int, Int>? = null
         var ownerCurrent: () -> Boolean = { true }
         var closing = false
+        var stoppedReported = false
         var prepared: PreparedReview? = null
         var completion: ((Result<Map<String, Any?>>) -> Unit)? = null
         var failure: Throwable? = null
@@ -144,7 +143,7 @@ internal sealed class SigningRoundLifecycle(
         current.aborted = null
         current.response?.displayId = null
         current.scan = Scan(id, alias, token, replacementCandidate)
-        if (!registerCamera(alias) || !beginKeepAwake(id)) {
+        if (!beginKeepAwake(id)) {
             close(current, LifecycleEvent.ROUND_CANCEL)
             fail(VaultFailureCode.BUSY)
         }
@@ -171,12 +170,9 @@ internal sealed class SigningRoundLifecycle(
         scheduler.requireMain()
         if (operation != null || fault) { abandonScan(); fail(VaultFailureCode.STORAGE) }
         val alias = randomId()
-        // Install cleanup identity and mailbox before exposing or scheduling selected work.
-        val key = try { capture.selectRequest(capture.source, alias, first.unique, first.expected) }
-        catch (failure: Exception) { abandonScan(); throw failure }
         val current = Operation(id).also { operation = it }
         val scan = Scan(id, alias, first.scan.copyOf(), false).also { current.scan = it }
-        scan.captureBinding = key; scan.unique = first.unique; scan.expected = first.expected
+        scan.unifiedCapture = true; scan.unique = first.unique; scan.expected = first.expected
         adopt(scan, capture)
         // Partial stays on the same paused physical capture; no new reservation or view.
         val refusal = if (!activate || !foreground()) VaultFailureCode.CANCELLED
@@ -205,7 +201,7 @@ internal sealed class SigningRoundLifecycle(
         if (!live(current)) fail(VaultFailureCode.EXPIRED)
         val packet = native.frame(scan.token, fragment)
         try {
-            if (packet.size != 48) fail(VaultFailureCode.NATIVE)
+            if (packet.size != 52) fail(VaultFailureCode.NATIVE)
             val value = ByteBuffer.wrap(packet)
             val status = value.int
             if (status !in roundProgressStatuses) throw statusFailure(status)
@@ -213,6 +209,11 @@ internal sealed class SigningRoundLifecycle(
             value.position(36)
             val unique = value.int; val expected = value.int
             val state = value.int
+            val frameReply = value.int
+            if (frameReply == CameraFrame.PAUSED || frameReply == CameraFrame.IGNORED) {
+                throw VaultFailure(VaultFailureCode.INACTIVE)
+            }
+            if (frameReply != CameraFrame.PROGRESS && frameReply != CameraFrame.TERMINAL) fail(VaultFailureCode.NATIVE)
             if (!matches || (state == 3) != (status == 0)) fail(VaultFailureCode.NATIVE)
             // Rust already consumed this frame. Inactivity that began meanwhile
             // must not discard its result; the original ownership still applies.
@@ -228,7 +229,7 @@ internal sealed class SigningRoundLifecycle(
         val failed = scan(alias)
         if ((error as? VaultFailure)?.code != VaultFailureCode.INACTIVE && failed?.closing == false) {
             publishScanError(failed, error)
-            if (failed.captureBinding != null) {
+            if (failed.unifiedCapture) {
                 failed.capture?.close {}
                 operation?.let { close(it, LifecycleEvent.ROUND_CANCEL) }
             }
@@ -239,17 +240,19 @@ internal sealed class SigningRoundLifecycle(
         if (operation?.id == id) scan(handle)?.finalProgress else null
 
     @Synchronized fun cameraStopped(alias: String): Boolean {
-        val scan = scan(alias)?.takeIf { !it.closing && native.phase() == RoundPhase.STOPPING } ?: return false
+        val scan = scan(alias)?.takeIf { !it.closing && !it.stoppedReported &&
+            native.phase() == RoundPhase.STOPPED } ?: return false
         val current = checkNotNull(operation)
         return runCatching {
             scheduler.requireMain()
-            if (scan.capture?.closedAndDrained == false) fail(VaultFailureCode.STORAGE)
-            val packet = native.stopped(scan.token)
-            try { requirePacket(packet, 36) } finally { packet.fill(0) }
-            clearCamera(alias)
-            publishScanEvent(current, scan, "scanReady", mapOf("handle" to alias))
+            if (!scan.stoppedReported) {
+                scan.stoppedReported = true
+                publishScanEvent(current, scan, "scanReady", mapOf("handle" to alias))
+            }
         }.onFailure { publishScanError(scan, it); close(current, LifecycleEvent.ROUND_CANCEL) }.isSuccess
     }
+
+    @Synchronized fun cameraStoppedAfterEvent64(alias: String): Boolean = cameraStopped(alias)
 
     // MARK: Review
 
@@ -357,7 +360,6 @@ internal sealed class SigningRoundLifecycle(
                 done(LifecycleReply.ROUND_ABSENT)
             } else {
                 endKeepAwake(current.id)
-                scan?.let { clearCamera(it.alias) }
                 request(event, 0) { reply -> synchronized(this) { settle(current, reply, event) }; done(reply) }
             }
         }

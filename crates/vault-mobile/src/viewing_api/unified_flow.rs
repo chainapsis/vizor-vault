@@ -29,10 +29,6 @@ pub const LIFECYCLE_UNIFIED_SELECTED_RETIRED: u32 = 55;
 /// Native confirmed the retire effect completed, with the cleanup-fault fact.
 pub const LIFECYCLE_UNIFIED_EFFECTS_DONE: u32 = 56;
 
-/// Fence the request candidate's capture source, then report `CAMERA_QUIET`.
-pub const LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE: u32 = 1 << 23;
-/// Close and drain the address candidate's capture, then report `CAMERA_CLOSED`.
-pub const LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE: u32 = 1 << 24;
 /// Protect the scene from the failed or forced close.
 pub const LIFECYCLE_EFFECT_UNIFIED_COVER: u32 = 1 << 25;
 /// Revoke, cancel any selected owner, clear the alias and release wake, then
@@ -40,8 +36,6 @@ pub const LIFECYCLE_EFFECT_UNIFIED_COVER: u32 = 1 << 25;
 pub const LIFECYCLE_EFFECT_UNIFIED_RETIRE: u32 = 1 << 26;
 /// Read the unified snapshot and publish its event, change or hint.
 pub const LIFECYCLE_EFFECT_UNIFIED_CHANGED: u32 = 1 << 27;
-/// Register the scan's camera alias, then report a registration failure.
-pub const LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER: u32 = 1 << 28;
 
 pub const UNIFIED_PHASE_NONE: u32 = 0;
 pub const UNIFIED_PHASE_SCANNING: u32 = 1;
@@ -381,6 +375,7 @@ struct UnifiedFlow {
     selected_ready: bool,
     selected_initial_unique: u32,
     selected_initial_expected: u32,
+    capture_closed: bool,
     adopt_failure: Option<VaultNativeStatus>,
     adopt_pending_cancel: Option<u32>,
     mailbox: Option<Mailbox>,
@@ -412,6 +407,7 @@ impl UnifiedFlow {
             selected_ready: false,
             selected_initial_unique: 0,
             selected_initial_expected: 0,
+            capture_closed: false,
             adopt_failure: None,
             adopt_pending_cancel: None,
             mailbox: None,
@@ -556,31 +552,41 @@ fn close_flow(
     user: bool,
     failure_code: u32,
 ) -> u32 {
-    let Some(flow) = owner.unified_flows.current.as_mut() else {
-        return 0;
+    let ticket = match owner.unified_flows.current.as_ref() {
+        Some(flow) if flow.open() => flow.ticket,
+        _ => return 0,
     };
-    if !flow.open() {
-        return 0;
-    }
-    let _ = flow.candidate.take();
-    flow.phase = UNIFIED_PHASE_CLOSING;
-    flow.refusal = refusal as u32;
-    flow.failure_native = refusal as u32;
-    flow.failure_code = failure_code;
-    flow.closed_by_user = user;
-    flow.adopt_pending_cancel = None;
+    let covered = {
+        let flow = owner
+            .unified_flows
+            .current
+            .as_mut()
+            .expect("validated unified flow");
+        let _ = flow.candidate.take();
+        flow.phase = UNIFIED_PHASE_CLOSING;
+        flow.refusal = refusal as u32;
+        flow.failure_native = refusal as u32;
+        flow.failure_code = failure_code;
+        flow.closed_by_user = user;
+        flow.adopt_pending_cancel = None;
+        let fault = faults(refusal) || refusal == VaultNativeStatus::Internal;
+        flow.covered = !user || fault;
+        flow.covered
+    };
     let fault = faults(refusal) || refusal == VaultNativeStatus::Internal;
-    flow.covered = !user || fault;
     if fault {
         owner
             .session_control
             .report_work_fault(1 << VAULT_WORK_UNIFIED_SCAN);
     }
     let mut effects = LIFECYCLE_EFFECT_UNIFIED_RETIRE | LIFECYCLE_EFFECT_UNIFIED_CHANGED;
-    if flow.covered {
+    if covered {
         effects |= LIFECYCLE_EFFECT_UNIFIED_COVER;
     }
-    release_neutral(flow.ticket);
+    release_neutral(ticket);
+    if let Some(epoch) = super::camera::epoch(owner, ticket) {
+        super::camera::close_owned(owner, ticket, epoch, refusal);
+    }
     effects
 }
 
@@ -606,7 +612,13 @@ fn start(owner: &mut ViewingOwner, facts: u32, ticket: u64) -> Result<(), VaultN
     {
         return Err(VaultNativeStatus::Pending);
     }
-    unified_scan_api::begin_neutral_locked(owner, ticket)?;
+    super::camera::register(owner, ticket, super::camera::VAULT_CAMERA_PURPOSE_UNIFIED)?;
+    if let Err(status) = unified_scan_api::begin_neutral_locked(owner, ticket) {
+        if let Some(epoch) = super::camera::epoch(owner, ticket) {
+            super::camera::close_owned(owner, ticket, epoch, VaultNativeStatus::Ok);
+        }
+        return Err(status);
+    }
     owner.unified_flows.current = Some(UnifiedFlow::new(
         ticket,
         facts & VAULT_FACT_ADDRESS_ONLY != 0,
@@ -628,7 +640,7 @@ pub(crate) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
     };
     if event == LIFECYCLE_UNIFIED_SCAN_START {
         match start(&mut owner, facts, ticket) {
-            Ok(()) => result.effects = LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER,
+            Ok(()) => {}
             Err(status) => result.status = status,
         }
         return result;
@@ -742,17 +754,26 @@ fn step(
             }
             let kind = flow.kind;
             let ready = flow.selected_ready;
+            let closed = flow.capture_closed;
             let unique = flow.selected_initial_unique;
             let expected = flow.selected_initial_expected;
             flow.phase = UNIFIED_PHASE_HANDOFF;
             flow.hinted_revision = flow.mailbox.as_ref().map_or(0, |mailbox| mailbox.revision);
             if kind == UNIFIED_KIND_REQUEST
                 && ready
-                && facts & VAULT_FACT_CAPTURE_CLOSED != 0
+                && closed
                 && let Some(mailbox) = flow.mailbox.as_mut()
                 && mailbox.phase == FLOW_FLAG_MAILBOX_SCANNING
             {
                 let _ = mailbox.ready(unique, expected);
+            }
+            if let Some(epoch) = super::camera::epoch(owner, ticket) {
+                let _ = super::camera::handoff(
+                    owner,
+                    ticket,
+                    epoch,
+                    super::camera::VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
+                );
             }
             result.effects = LIFECYCLE_EFFECT_UNIFIED_CHANGED;
         }
@@ -818,6 +839,9 @@ fn selection_seen(owner: &mut ViewingOwner, facts: u32, ticket: u64) -> VaultNat
         return VaultNativeStatus::InvalidHandle;
     }
     flow.phase = UNIFIED_PHASE_PASSIVE;
+    if let Some(epoch) = super::camera::epoch(owner, ticket) {
+        let _ = super::camera::selection_seen(owner, ticket, epoch);
+    }
     VaultNativeStatus::Ok
 }
 
@@ -1004,12 +1028,26 @@ pub(crate) fn fragment_too_large(ticket: u64) -> VaultLifecycleResult {
             | LIFECYCLE_EFFECT_UNIFIED_CHANGED;
         return result;
     };
-    let Some(flow) = owner.unified_flows.exact(ticket) else {
+    let ok = owner
+        .unified_flows
+        .exact_ref(ticket)
+        .is_some_and(|flow| flow.phase == UNIFIED_PHASE_SCANNING && flow.open());
+    if !ok {
         result.status = VaultNativeStatus::InvalidHandle;
+        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
-    };
-    if flow.phase != UNIFIED_PHASE_SCANNING || !flow.open() {
-        result.status = VaultNativeStatus::InvalidHandle;
+    }
+    let reply = super::camera::frame_reply(
+        &owner,
+        ticket,
+        super::camera::VAULT_CAMERA_PURPOSE_UNIFIED,
+        None,
+        true,
+    );
+    if reply != super::camera::VAULT_CAMERA_FRAME_PROGRESS
+        && reply != super::camera::VAULT_CAMERA_FRAME_TERMINAL
+    {
+        result.reply = reply;
         return result;
     }
     result.effects = close_flow(
@@ -1018,6 +1056,7 @@ pub(crate) fn fragment_too_large(ticket: u64) -> VaultLifecycleResult {
         false,
         FLOW_CODE_NONE,
     );
+    result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
     result
 }
 
@@ -1037,6 +1076,17 @@ pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
         } else {
             VaultNativeStatus::InvalidHandle
         };
+        result.reply = if result.status == VaultNativeStatus::Ok {
+            super::camera::frame_reply(
+                &owner,
+                ticket,
+                super::camera::VAULT_CAMERA_PURPOSE_UNIFIED,
+                None,
+                false,
+            )
+        } else {
+            super::camera::VAULT_CAMERA_FRAME_IGNORED
+        };
         return result;
     }
     let Ok(mut owner) = healthy_lock() else {
@@ -1052,16 +1102,33 @@ pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
         .map(|flow| (flow.phase, flow.address_only))
     else {
         result.status = VaultNativeStatus::InvalidHandle;
+        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     };
     if phase != UNIFIED_PHASE_SCANNING || phase >= UNIFIED_PHASE_CLOSING {
         result.status = VaultNativeStatus::InvalidHandle;
+        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     }
     if let Some(refusal) = interruption(&owner, ticket, VAULT_FACT_FOREGROUND) {
         result.effects = close_flow(&mut owner, refusal, false, FLOW_CODE_NONE);
+        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     }
+    let reply = super::camera::frame_reply(
+        &owner,
+        ticket,
+        super::camera::VAULT_CAMERA_PURPOSE_UNIFIED,
+        None,
+        true,
+    );
+    if reply != super::camera::VAULT_CAMERA_FRAME_PROGRESS
+        && reply != super::camera::VAULT_CAMERA_FRAME_TERMINAL
+    {
+        result.reply = reply;
+        return result;
+    }
+    result.reply = super::camera::VAULT_CAMERA_FRAME_PROGRESS;
     let ascii = bytes.iter().all(u8::is_ascii);
     let bounded = bytes.len() <= MAX_FRAGMENT_BYTES;
     let message_type = crate::native_ur_message_type(bytes);
@@ -1072,6 +1139,7 @@ pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
             false,
             FLOW_CODE_NONE,
         );
+        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
         return result;
     }
     if message_type == crate::UR_UNSUPPORTED_PROTOCOL {
@@ -1081,6 +1149,7 @@ pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
             false,
             FLOW_CODE_NONE,
         );
+        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
         return result;
     }
     let round_request = vault_protocol::UrMessageType::RoundRequest as u32;
@@ -1095,6 +1164,7 @@ pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
             false,
             FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
         );
+        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
         return result;
     }
     if ascii
@@ -1108,6 +1178,7 @@ pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
             false,
             FLOW_CODE_NONE,
         );
+        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
         return result;
     }
     if ascii
@@ -1121,6 +1192,7 @@ pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
             false,
             FLOW_CODE_NONE,
         );
+        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
         return result;
     }
     if is_request {
@@ -1131,7 +1203,10 @@ pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
             flow.guidance = FLOW_CODE_NONE;
             flow.detected_network = 0;
         }
-        result.effects = LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE;
+        if let Some(epoch) = super::camera::epoch(&owner, ticket) {
+            let _ = super::camera::fence(&mut owner, ticket, epoch);
+        }
+        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
         return result;
     }
     // Address classification for every other ASCII input.
@@ -1150,7 +1225,10 @@ pub(crate) fn fragment(ticket: u64, bytes: &[u8]) -> VaultLifecycleResult {
                     flow.guidance = FLOW_CODE_NONE;
                     flow.detected_network = 0;
                 }
-                result.effects = LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE;
+                if let Some(epoch) = super::camera::epoch(&owner, ticket) {
+                    super::camera::close_owned(&mut owner, ticket, epoch, VaultNativeStatus::Ok);
+                }
+                result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
                 return result;
             }
             2 => {
@@ -1273,6 +1351,32 @@ pub(crate) fn round_adopt_succeeded(ticket: u64, ready: bool, unique: u32, expec
         flow.mailbox = Some(Mailbox::new(unique, expected));
         flow.adopt_failure = None;
     }
+}
+
+/// Records the physical capture close for an owning unified flow. A ready
+/// selected request mailbox becomes ready exactly once from this fact whether
+/// the close arrives before or after `UNIFIED_SELECTED`.
+pub(super) fn capture_closed_locked(owner: &mut ViewingOwner, ticket: u64) -> u32 {
+    let Some(flow) = owner.unified_flows.exact(ticket) else {
+        return 0;
+    };
+    flow.capture_closed = true;
+    if flow.phase == UNIFIED_PHASE_HANDOFF
+        && flow.kind == UNIFIED_KIND_REQUEST
+        && flow.selected_ready
+    {
+        let unique = flow.selected_initial_unique;
+        let expected = flow.selected_initial_expected;
+        if let Some(mailbox) = flow.mailbox.as_mut()
+            && mailbox.phase == FLOW_FLAG_MAILBOX_SCANNING
+        {
+            let before = mailbox.revision;
+            if mailbox.ready(unique, expected) && mailbox.revision != before {
+                return LIFECYCLE_EFFECT_UNIFIED_CHANGED;
+            }
+        }
+    }
+    0
 }
 
 /// Transfers the neutral owner into the address flow on this same ticket.
@@ -1946,16 +2050,28 @@ pub(crate) const TEST_FRONT: u32 = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUN
 /// whatever phase the event flow reached.
 #[cfg(test)]
 pub(crate) fn test_begin_unified(fragment: Option<&str>) -> u64 {
+    crate::viewing_api::camera::test_clear_round_fixture_camera();
     let ticket = crate::vault_work_begin(VAULT_WORK_UNIFIED_SCAN);
     assert_ne!(ticket, 0);
     let started = crate::vault_lifecycle_event(LIFECYCLE_UNIFIED_SCAN_START, 1, TEST_FRONT, ticket);
     assert_eq!(started.status, VaultNativeStatus::Ok);
+    assert_ne!(
+        crate::viewing_api::camera::test_start_flow_camera(
+            ticket,
+            crate::viewing_api::camera::VAULT_CAMERA_PURPOSE_UNIFIED
+        ),
+        0
+    );
     if let Some(text) = fragment {
         // SAFETY: The owned string remains readable for this call.
         let scanned = unsafe { crate::vault_flow_fragment(ticket, text.as_ptr(), text.len()) };
         assert_eq!(scanned.status, VaultNativeStatus::Ok);
         let state = crate::vault_unified_flow_snapshot(ticket);
         if state.kind == UNIFIED_KIND_REQUEST && state.phase == UNIFIED_PHASE_STOPPING {
+            let _ = crate::viewing_api::camera::test_camera_event(
+                crate::viewing_api::camera::LIFECYCLE_CAMERA_FENCED,
+                TEST_FRONT,
+            );
             let quiet =
                 crate::vault_lifecycle_event(LIFECYCLE_UNIFIED_CAMERA_QUIET, 2, TEST_FRONT, ticket);
             assert_eq!(quiet.status, VaultNativeStatus::Ok);
@@ -1977,7 +2093,9 @@ pub(crate) fn test_begin_unified(fragment: Option<&str>) -> u64 {
 #[cfg(test)]
 pub(crate) fn test_adopt_round(ticket: u64) -> crate::round_abi::VaultRoundScanResult {
     let adopted = crate::round_abi::adopt_unified_round_ticket(ticket);
+    let _ = crate::viewing_api::camera::test_activate_round_camera(ticket);
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
     adopted
 }
 
@@ -2007,6 +2125,7 @@ pub(crate) fn test_cancel_and_end(ticket: u64) {
             crate::vault_lifecycle_event(LIFECYCLE_UNIFIED_CANCELLED_HIDDEN, 5, TEST_FRONT, ticket);
         assert_eq!(hidden.status, VaultNativeStatus::Ok);
     }
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
 }
 

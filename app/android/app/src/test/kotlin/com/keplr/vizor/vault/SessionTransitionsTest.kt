@@ -65,7 +65,7 @@ class SessionTransitionsTest {
         assertEquals(numbers("purposes").mapKeys { it.key.constant() }, Admit.entries.associate { it.name to it.raw })
         assertEquals(numbers("facts"), mapOf("foreground" to AdmissionFact.FOREGROUND,
             "cleanupFault" to AdmissionFact.CLEANUP_FAULT, "root" to AdmissionFact.ROOT,
-            "operation" to AdmissionFact.OPERATION, "cameraOwner" to AdmissionFact.CAMERA_OWNER,
+            "operation" to AdmissionFact.OPERATION,
             "presentation" to AdmissionFact.PRESENTATION, "stale" to AdmissionFact.STALE))
         val kinds = numbers("workKinds")
         val refusals = mapOf("ok" to null, "storage" to VaultFailureCode.STORAGE,

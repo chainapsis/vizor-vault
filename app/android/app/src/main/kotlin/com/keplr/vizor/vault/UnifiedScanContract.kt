@@ -77,7 +77,7 @@ internal class UnifiedRoundAdoption private constructor(
             if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
             var scan: ByteArray? = null
             try {
-                if (packet.size != 48) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (packet.size != 52) throw VaultFailure(VaultFailureCode.STORAGE)
                 val value = ByteBuffer.wrap(packet)
                 val status = value.int
                 if (status !in unifiedPacketStatuses) throw VaultFailure(VaultFailureCode.STORAGE)
@@ -90,6 +90,8 @@ internal class UnifiedRoundAdoption private constructor(
                 scan = token
                 val unique = value.int; val expected = value.int
                 val state = value.int
+                val frameReply = value.int
+                if (frameReply != 0) throw VaultFailure(VaultFailureCode.STORAGE)
                 if (token.all { it == 0.toByte() } || (status == 0) != (state == 3)) throw VaultFailure(VaultFailureCode.STORAGE)
                 return UnifiedRoundAdoption(token, unique, expected, state == 3).also { scan = null }
             } finally { scan?.fill(0); packet.fill(0) }
