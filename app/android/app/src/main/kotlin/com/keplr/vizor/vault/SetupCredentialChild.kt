@@ -64,10 +64,13 @@ internal class SetupCredentialChild( workEffects: PrivateWorkEffects, override v
     fun beginOnly(parent: Long, method: WalletCredentialMethod, profile: AndroidVaultProfile?) { check(!started && !disposed && terminal == null)
         requestParent = parent; requestMethod = method; requestProfile = profile
         started = true
-        val result = try { backend.begin(ticket, CredentialKind.SETUP, CredentialPurpose.SET, parent, if (method == WalletCredentialMethod.PIN) CredentialMethod.PIN else CredentialMethod.PASSWORD, ByteArray(0), ByteArray(0), effects.now(), effects.facts(), 0, effects.clock())
-        } catch (_: Exception) { LifecycleResult.lost }
-        apply(result)
-        if (result.status != VaultStatusCode.OK || result.reply != CredentialOutcome.NONE) { beginFailed = true } }
+        val wasDispatching = dispatching
+        dispatching = true
+        try { val result = try { backend.begin(ticket, CredentialKind.SETUP, CredentialPurpose.SET, parent, if (method == WalletCredentialMethod.PIN) CredentialMethod.PIN else CredentialMethod.PASSWORD, ByteArray(0), ByteArray(0), effects.now(), effects.facts(), 0, effects.clock())
+                } catch (_: Exception) { LifecycleResult.lost }
+            apply(result)
+            if (result.status != VaultStatusCode.OK || result.reply != CredentialOutcome.NONE) { beginFailed = true }
+        } finally { dispatching = wasDispatching } }
     fun attach(rewind: () -> Unit, terminal: () -> Unit) { onRewind = rewind; onTerminal = terminal }
     fun cancelForFailure() { if (disposed || terminal != null) return
         startCancel(CredentialReason.USER) }

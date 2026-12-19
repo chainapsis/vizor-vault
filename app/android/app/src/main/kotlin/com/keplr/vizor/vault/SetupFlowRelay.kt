@@ -475,11 +475,11 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         deliverDisplayTerminal(reason, uncertain = snap.cleanup == 2 && isTerminalPhase(snap.phase))
         displayConsumed = false
         return true }
-    private fun handleRetire(snap: NativeSetupSnapshot) { val verified = prepareNativeRetire()
+    private fun handleRetire(snap: NativeSetupSnapshot) { val verified = prepareNativeRetire() && snap.cleanup != 2 && !host.custodyFault
         val facts = host.setupFacts() or (if (verified) 0 else AdmissionFact.CLEANUP_FAULT)
         val done = try { backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime()) } catch (_: Exception) { LifecycleResult.lost }
         apply(done)
-        val cleanupClean = verified && done.status == VaultStatusCode.OK
+        val cleanupClean = verified && done.status == VaultStatusCode.OK && !host.custodyFault
         host.finishScope(scope, cleanupClean) { finalizeRetire(cleanupClean) } }
     private fun prepareNativeRetire(): Boolean { var clean = wipeWordBuffer()
         if (!displayTerminalDelivered()) { deliverDisplayTerminal(WordDisplayEnd.CANCELLED, uncertain = false) }
