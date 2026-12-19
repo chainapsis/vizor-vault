@@ -738,4 +738,129 @@ final class RustCredentialUnlockTests: XCTestCase {
       onMain { fixture.messenger.secretCall("revoke", arguments: ["version": 1, "operation": operation]) },
       .accepted)
   }
+
+  private final class IsolatedPrivateWork: IOSPrivateWork {
+    let ticket: UInt64
+    private(set) var faulted = false
+    private(set) var ended = false
+    init(ticket: UInt64) { self.ticket = ticket }
+    func begin() -> UInt64? { ticket }
+    func phase(_ ticket: UInt64, _ phase: UInt32) -> Bool { true }
+    func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement { .live }
+    func retained(_ ticket: UInt64, facts: UInt32) -> Bool { false }
+    func end(_ ticket: UInt64) { ended = true }
+    func fault() { faulted = true }
+  }
+
+  private func makeIsolatedRelay(
+    gate: IOSVaultStorageGate,
+    workEffects: IOSPrivateWorkEffects,
+    snapshot: @escaping (UInt64) -> IOSRustCredentialSnapshot
+  ) -> IOSRustCredentialRelay {
+    IOSRustCredentialRelay(
+      worker: DispatchQueue(label: "rust-cred-relay-release-pending-test"),
+      workEffects: workEffects,
+      storageGate: gate,
+      effects: .init(
+        readRoot: { _ in },
+        readPolicy: { _ in (false, VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL) },
+        evaluateBiometric: { _, _ in VAULT_CREDENTIAL_BIOMETRIC_NOT_CONFIGURED },
+        retireBiometric: { _ in },
+        lockAfterCancelledUnlock: {},
+        unlockCompletedPayload: { nil },
+        selectedSession: { nil },
+        clock: { Data(repeating: 1, count: 24) },
+        safe: { true },
+        sendRevoked: { _, _ in },
+        applyResult: { _ in },
+        wake: {}
+      ),
+      readSnapshot: snapshot
+    )
+  }
+
+  func testReleasePendingCleanupUncertainThenCancelledDoesNotLatchFault() throws {
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    let use = try owner.acquireUse()
+    let mockWork = IsolatedPrivateWork(ticket: 42)
+    let workEffects = IOSPrivateWorkEffects { _ in mockWork }
+    let work = try XCTUnwrap(workEffects.begin(VAULT_WORK_CREDENTIAL) { _ in })
+
+    var current = IOSRustCredentialSnapshot(
+      ticket: 42,
+      outcome: .cleanupUncertain,
+      flags: VAULT_CREDENTIAL_FLAG_RELEASE_PENDING
+    )
+    let relay = makeIsolatedRelay(gate: gate, workEffects: workEffects, snapshot: { _ in current })
+
+    let settled = expectation(description: "cancelled after release pending clears")
+    var terminal: [String: Any]?
+    onMain {
+      relay.testSyncSynthetic(
+        id: String(repeating: "a", count: 64),
+        ticket: 42,
+        work: work,
+        storageOwner: owner,
+        storageUse: use
+      ) { value in
+        terminal = value as? [String: Any]
+        settled.fulfill()
+      }
+      XCTAssertTrue(relay.hasActiveFlow, "RELEASE_PENDING must keep flow live even on CLEANUP_UNCERTAIN")
+      XCTAssertFalse(mockWork.faulted)
+      XCTAssertFalse(mockWork.ended)
+      XCTAssertFalse(gate.hasCleanupFault)
+      XCTAssertNil(terminal)
+
+      current = IOSRustCredentialSnapshot(ticket: 42, outcome: .cancelled, flags: 0)
+      relay.sync()
+    }
+    wait(for: [settled], timeout: 3)
+
+    XCTAssertFalse(onMain { relay.hasActiveFlow })
+    XCTAssertTrue(mockWork.ended)
+    XCTAssertFalse(mockWork.faulted)
+    XCTAssertFalse(gate.hasCleanupFault)
+    XCTAssertEqual(terminal?["next"] as? String, "done")
+    XCTAssertEqual((terminal?["result"] as? [String: Any])?["outcome"] as? String, "cancelled")
+  }
+
+  func testCleanupUncertainWithReleasePendingClearLatchesPermanentFault() throws {
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    let use = try owner.acquireUse()
+    let mockWork = IsolatedPrivateWork(ticket: 43)
+    let workEffects = IOSPrivateWorkEffects { _ in mockWork }
+    let work = try XCTUnwrap(workEffects.begin(VAULT_WORK_CREDENTIAL) { _ in })
+
+    let relay = makeIsolatedRelay(
+      gate: gate,
+      workEffects: workEffects,
+      snapshot: { _ in IOSRustCredentialSnapshot(ticket: 43, outcome: .cleanupUncertain, flags: 0) }
+    )
+
+    let settled = expectation(description: "cleanup uncertain latched")
+    var terminal: [String: Any]?
+    onMain {
+      relay.testSyncSynthetic(
+        id: String(repeating: "b", count: 64),
+        ticket: 43,
+        work: work,
+        storageOwner: owner,
+        storageUse: use
+      ) { value in
+        terminal = value as? [String: Any]
+        settled.fulfill()
+      }
+    }
+    wait(for: [settled], timeout: 3)
+
+    XCTAssertFalse(onMain { relay.hasActiveFlow })
+    XCTAssertTrue(mockWork.ended)
+    XCTAssertTrue(mockWork.faulted)
+    XCTAssertTrue(gate.hasCleanupFault)
+    XCTAssertEqual(terminal?["next"] as? String, "failed")
+    XCTAssertEqual(terminal?["code"] as? String, "cleanupUncertain")
+  }
 }

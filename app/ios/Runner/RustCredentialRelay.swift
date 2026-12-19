@@ -135,13 +135,33 @@ struct IOSRustCredentialSnapshot {
   let action: UInt32
   let revision: UInt32
   let outcome: IOSRustCredentialOutcome
+  let flags: UInt32
   let retryDelayMs: UInt64
+
+  var releasePending: Bool { (flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING) != 0 }
+
+  init(
+    ticket: UInt64,
+    action: UInt32 = 0,
+    revision: UInt32 = 0,
+    outcome: IOSRustCredentialOutcome = .active,
+    flags: UInt32 = 0,
+    retryDelayMs: UInt64 = 0
+  ) {
+    self.ticket = ticket
+    self.action = action
+    self.revision = revision
+    self.outcome = outcome
+    self.flags = flags
+    self.retryDelayMs = retryDelayMs
+  }
 
   init(_ raw: VaultCredentialSnapshot) {
     ticket = raw.ticket
     action = raw.action
     revision = raw.revision
     outcome = IOSRustCredentialOutcome(raw: raw.outcome)
+    flags = raw.flags
     retryDelayMs = raw.retry_delay_ms
   }
 }
@@ -224,6 +244,7 @@ final class IOSRustCredentialRelay {
   private let nowMs: () -> UInt64
   private let schedule: Schedule
   private let effects: Effects
+  private let readSnapshot: (UInt64) -> IOSRustCredentialSnapshot
   private let onSettlement: () -> Void
 
   // Guards cross-thread state read by the biometric watch and worker probe.
@@ -251,6 +272,9 @@ final class IOSRustCredentialRelay {
       return { work.cancel() }
     },
     effects: Effects,
+    readSnapshot: @escaping (UInt64) -> IOSRustCredentialSnapshot = {
+      IOSRustCredentialSnapshot(vault_credential_snapshot($0))
+    },
     onSettlement: @escaping () -> Void = {}
   ) {
     self.worker = worker
@@ -259,6 +283,7 @@ final class IOSRustCredentialRelay {
     self.nowMs = nowMs
     self.schedule = schedule
     self.effects = effects
+    self.readSnapshot = readSnapshot
     self.onSettlement = onSettlement
   }
 
@@ -629,12 +654,19 @@ final class IOSRustCredentialRelay {
     repeat {
       syncAgain = false
       guard let flow = active, !flow.settling else { break }
-      let snap = IOSRustCredentialSnapshot(vault_credential_snapshot(flow.ticket))
+      let snap = readSnapshot(flow.ticket)
       guard snap.ticket == flow.ticket else {
         erasePendingPIN()
         clearRetryTimer()
         let fallback = IOSRustCredentialOutcome.absent
         finishOnWorker(flow, outcome: fallback)
+        break
+      }
+      // Rust's off-main cleanup worker still owns a release; the outcome is
+      // not final yet even when it reads CLEANUP_UNCERTAIN.
+      if snap.releasePending {
+        erasePendingPIN()
+        clearRetryTimer()
         break
       }
       if snap.outcome.isTerminal {
@@ -929,6 +961,26 @@ final class IOSRustCredentialRelay {
       }
     }
   }
+
+  #if DEBUG
+  /// Exercises `RELEASE_PENDING` settlement rules without poisoning the
+  /// process-wide Rust fault latch.
+  func testSyncSynthetic(
+    id: String,
+    ticket: UInt64,
+    work: IOSPrivateWorkRegistration,
+    storageOwner: IOSVaultStorageGate.Owner,
+    storageUse: IOSVaultStorageGate.Use,
+    reply: @escaping Reply
+  ) {
+    precondition(Thread.isMainThread)
+    active = ActiveFlow(
+      id: id, ticket: ticket, kind: VAULT_CREDENTIAL_KIND_UNLOCK,
+      work: work, storageOwner: storageOwner, storageUse: storageUse,
+      pendingReply: reply)
+    sync()
+  }
+  #endif
 
   private func finalizeOnMain(
     _ flow: ActiveFlow,
