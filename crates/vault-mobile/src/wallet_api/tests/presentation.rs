@@ -1,0 +1,526 @@
+use super::*;
+use crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+use crate::viewing_api::lifecycle::LIFECYCLE_LOCK_NOW;
+use crate::viewing_api::operation::{
+    LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+    VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
+};
+use crate::wallet_api::presentation::*;
+use crate::wallet_api::tests::{call, clock, open_account_wallet};
+use vault_protocol::NetworkId;
+
+const NOW: u64 = 1_000_000;
+const FOREGROUND: u32 = crate::viewing_api::admission::VAULT_FACT_FOREGROUND;
+const AVATAR: u8 = 4;
+const NAME: &[u8] = b"Settings Vault";
+
+fn new_ticket() -> u64 {
+    let ticket = crate::vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_ne!(ticket, 0);
+    ticket
+}
+
+fn selected_session() -> [u8; 8] {
+    let reply = call(15, [&[]; 8]);
+    assert_eq!(reply.code, OK);
+    reply.extra.as_slice().try_into().unwrap()
+}
+
+fn presentation_begin(
+    ticket: u64,
+    session: &[u8; 8],
+    name: &[u8],
+    avatar: u8,
+    now_ms: u64,
+    facts: u32,
+) -> VaultLifecycleResult {
+    let mut boot = [1u8; 24];
+    boot[16..].copy_from_slice(&now_ms.to_be_bytes());
+    unsafe {
+        crate::vault_presentation_write_begin(
+            ticket,
+            session.as_ptr(),
+            session.len(),
+            name.as_ptr(),
+            name.len(),
+            u32::from(avatar),
+            now_ms,
+            facts,
+            boot.as_ptr(),
+            boot.len(),
+        )
+    }
+}
+
+fn p_snapshot(ticket: u64) -> VaultPresentationWriteSnapshot {
+    crate::vault_presentation_write_snapshot(ticket)
+}
+
+fn p_work(ticket: u64) -> (u32, u32, Vec<u8>) {
+    let work = crate::vault_presentation_write_work(ticket);
+    assert_eq!(work.status, VaultNativeStatus::Ok);
+    let mut bytes = Vec::new();
+    if !work.bytes.data.is_null() {
+        // SAFETY: the ABI returned this owned allocation for len bytes.
+        bytes = unsafe { std::slice::from_raw_parts(work.bytes.data, work.bytes.len) }.to_vec();
+        // SAFETY: free the exact returned allocation once.
+        unsafe { crate::vault_mobile_free(work.bytes) };
+    }
+    (work.work, work.revision, bytes)
+}
+
+fn p_work_done(
+    ticket: u64,
+    work: u32,
+    status: u32,
+    revision: u32,
+    bytes: &[u8],
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    unsafe {
+        crate::vault_presentation_write_work_done(
+            ticket,
+            work,
+            status,
+            revision,
+            if bytes.is_empty() {
+                std::ptr::null()
+            } else {
+                bytes.as_ptr()
+            },
+            bytes.len(),
+            now_ms,
+        )
+    }
+}
+
+fn p_step(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    crate::vault_presentation_write_step(ticket, now_ms)
+}
+
+fn p_cancel(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
+    crate::vault_presentation_write_cancel(ticket, reason, now_ms)
+}
+
+fn lock_now(now_ms: u64) -> VaultLifecycleResult {
+    crate::vault_lifecycle_event(
+        LIFECYCLE_LOCK_NOW,
+        now_ms,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        0,
+    )
+}
+
+fn document_bytes() -> Vec<u8> {
+    crate::storage::with_wallet(|files| files.document_required())
+        .unwrap()
+        .to_vec()
+}
+
+fn presentation_name_avatar(bytes: &[u8]) -> (String, u8, Vec<u8>) {
+    assert_eq!(bytes.len(), 149);
+    let name_len = usize::from(u16::from_be_bytes(bytes[..2].try_into().unwrap()));
+    let name = std::str::from_utf8(&bytes[2..2 + name_len])
+        .unwrap()
+        .to_owned();
+    (name, bytes[130], bytes[141..].to_vec())
+}
+
+#[test]
+fn presentation_write_real_commands_commit_ack_and_read_back_before_success() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let session = selected_session();
+    let before_document = document_bytes();
+    let ticket = new_ticket();
+    let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(started.status, VaultNativeStatus::Ok);
+    assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    assert_ne!(started.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let root_snap = p_snapshot(ticket);
+    assert_eq!(root_snap.action, VAULT_PRESENTATION_WRITE_ACTION_ROOT_READ);
+    let (work, revision, bytes) = p_work(ticket);
+    assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
+    assert_eq!(revision, root_snap.revision);
+    assert!(bytes.is_empty());
+    let rooted = p_work_done(
+        ticket,
+        work,
+        VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+        revision,
+        &root,
+        NOW,
+    );
+    assert_eq!(rooted.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    assert_eq!(
+        p_snapshot(ticket).action,
+        VAULT_PRESENTATION_WRITE_ACTION_STEP
+    );
+    let mut step_revisions = Vec::new();
+    let mut terminal = p_snapshot(ticket);
+    for index in 0..8 {
+        let snap = p_snapshot(ticket);
+        if snap.action == 0 {
+            terminal = snap;
+            break;
+        }
+        assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+        step_revisions.push(snap.revision);
+        let result = p_step(ticket, NOW + index);
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        assert_eq!(result.ticket, ticket);
+        assert!(matches!(
+            result.reply,
+            VAULT_PRESENTATION_WRITE_OUTCOME_NONE | VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED
+        ));
+        terminal = p_snapshot(ticket);
+        if terminal.action == 0 {
+            break;
+        }
+    }
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED);
+    assert_eq!(
+        step_revisions.len(),
+        4,
+        "prepare, commit, ACK and readback each take one real worker step"
+    );
+    assert!(step_revisions.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(
+        p_snapshot(ticket).revision,
+        step_revisions.last().unwrap().saturating_add(1),
+        "the terminal result carries its own revision"
+    );
+    let after_document = document_bytes();
+    assert_ne!(before_document, after_document, "real wallet files changed");
+    let shown = call(11, [&[]; 8]);
+    assert_eq!(shown.code, OK);
+    let (name, avatar, shown_session) = presentation_name_avatar(&shown.extra);
+    assert_eq!(name.as_bytes(), NAME);
+    assert_eq!(avatar, AVATAR);
+    let new_session = selected_session();
+    assert_ne!(
+        new_session, session,
+        "commit advances the selected wallet epoch"
+    );
+    assert_eq!(shown_session, new_session.to_vec());
+    assert_eq!(call(15, [&[]; 8]).extra.as_slice(), new_session.as_slice());
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn presentation_write_missing_root_and_stale_session_never_change_files() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let session = selected_session();
+    let before = document_bytes();
+
+    let invalid_ticket = new_ticket();
+    let stale = presentation_begin(invalid_ticket, &[0u8; 8], NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(stale.reply, VAULT_PRESENTATION_WRITE_OUTCOME_STALE);
+    assert_eq!(p_snapshot(invalid_ticket).action, 0);
+    assert_eq!(document_bytes(), before);
+    assert_eq!(crate::vault_work_end(invalid_ticket), VaultNativeStatus::Ok);
+
+    let unreadable_ticket = new_ticket();
+    let started = presentation_begin(unreadable_ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    let snap = p_snapshot(unreadable_ticket);
+    assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_ROOT_READ);
+    let (work, revision, _) = p_work(unreadable_ticket);
+    let missing = p_work_done(
+        unreadable_ticket,
+        work,
+        VAULT_PRESENTATION_WRITE_WORK_RESULT_MISSING,
+        revision,
+        &root,
+        NOW,
+    );
+    assert_eq!(missing.reply, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE);
+    assert_eq!(
+        p_snapshot(unreadable_ticket).outcome,
+        VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE
+    );
+    assert_eq!(p_snapshot(unreadable_ticket).action, 0);
+    assert_eq!(document_bytes(), before);
+    assert_eq!(
+        crate::vault_work_end(unreadable_ticket),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn presentation_lock_ends_flow_and_cancel_before_prepare_leaves_files_unchanged() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let session = selected_session();
+    let before = document_bytes();
+    let ticket = new_ticket();
+    let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    let locked = lock_now(NOW);
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let after_lock = p_snapshot(ticket);
+    assert_eq!(after_lock.action, VAULT_PRESENTATION_WRITE_ACTION_CANCEL);
+    let cancelled = p_cancel(ticket, VAULT_PRESENTATION_WRITE_REASON_LOCK, NOW + 1);
+    assert_eq!(cancelled.reply, VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED);
+    assert_eq!(
+        p_snapshot(ticket).outcome,
+        VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
+    );
+    assert_eq!(document_bytes(), before);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn presentation_write_rejects_invalid_name_avatar_and_non_live_ticket() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let unregistered = 0xDEAD_BEEF;
+    let missing = presentation_begin(unregistered, &session, NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(missing.status, VaultNativeStatus::InvalidInput);
+    assert_eq!(
+        missing.reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_INVALID_REQUEST
+    );
+    let ticket = new_ticket();
+    let bad_name = presentation_begin(ticket, &session, b"name\t", AVATAR, NOW, FOREGROUND);
+    assert_eq!(bad_name.status, VaultNativeStatus::InvalidInput);
+    let bad_avatar = presentation_begin(ticket, &session, NAME, 16, NOW, FOREGROUND);
+    assert_eq!(bad_avatar.status, VaultNativeStatus::InvalidInput);
+    let missing_pointer = unsafe {
+        crate::vault_presentation_write_begin(
+            ticket,
+            std::ptr::null(),
+            8,
+            std::ptr::null(),
+            0,
+            1,
+            NOW,
+            FOREGROUND,
+            std::ptr::null(),
+            24,
+        )
+    };
+    assert_eq!(missing_pointer.status, VaultNativeStatus::InvalidInput);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn appearance_ticket_only_applies_the_current_in_budget_palette() {
+    let _guard = crate::lock_process_owner_for_test();
+    let first = crate::vault_appearance_begin(NOW);
+    assert_eq!(first.status, VaultNativeStatus::Ok);
+    assert_ne!(first.ticket, 0);
+    assert_eq!(first.deadline_ms, NOW + 1_500);
+    let completed = crate::vault_appearance_finish(
+        first.ticket,
+        VAULT_APPEARANCE_WORK_OK,
+        VAULT_APPEARANCE_THEME_DARK,
+        NOW + 100,
+    );
+    assert_eq!(completed.status, VaultNativeStatus::Ok);
+    assert_eq!(completed.outcome, VAULT_APPEARANCE_OUTCOME_COMPLETED);
+    assert_eq!(completed.theme, VAULT_APPEARANCE_THEME_DARK);
+    assert_eq!(completed.apply, 1);
+
+    let second = crate::vault_appearance_begin(NOW + 200);
+    assert!(second.ticket > first.ticket);
+    let old = crate::vault_appearance_finish(
+        first.ticket,
+        VAULT_APPEARANCE_WORK_OK,
+        VAULT_APPEARANCE_THEME_LIGHT,
+        NOW + 300,
+    );
+    assert_eq!(old.outcome, VAULT_APPEARANCE_OUTCOME_STALE);
+    assert_eq!(old.apply, 0);
+
+    let failed = crate::vault_appearance_finish(
+        second.ticket,
+        VAULT_APPEARANCE_WORK_FAILED,
+        VAULT_APPEARANCE_THEME_LIGHT,
+        NOW + 400,
+    );
+    assert_eq!(failed.outcome, VAULT_APPEARANCE_OUTCOME_UNAVAILABLE);
+    assert_eq!(failed.apply, 0);
+
+    let third = crate::vault_appearance_begin(NOW + 500);
+    let expired = crate::vault_appearance_finish(
+        third.ticket,
+        VAULT_APPEARANCE_WORK_OK,
+        VAULT_APPEARANCE_THEME_LIGHT,
+        third.deadline_ms,
+    );
+    assert_eq!(expired.outcome, VAULT_APPEARANCE_OUTCOME_STALE);
+    assert_eq!(expired.apply, 0);
+
+    let fourth = crate::vault_appearance_begin(NOW + 600);
+    let bad =
+        crate::vault_appearance_finish(fourth.ticket, VAULT_APPEARANCE_WORK_OK, 99, NOW + 700);
+    assert_eq!(bad.outcome, VAULT_APPEARANCE_OUTCOME_UNAVAILABLE);
+    assert_eq!(bad.apply, 0);
+
+    let fifth = crate::vault_appearance_begin(NOW + 800);
+    let success = crate::vault_appearance_finish(
+        fifth.ticket,
+        VAULT_APPEARANCE_WORK_OK,
+        VAULT_APPEARANCE_THEME_LIGHT,
+        NOW + 900,
+    );
+    assert_eq!(success.outcome, VAULT_APPEARANCE_OUTCOME_COMPLETED);
+    assert_eq!(success.theme, VAULT_APPEARANCE_THEME_LIGHT);
+    assert_eq!(success.apply, 1);
+}
+
+#[test]
+fn retirement_mapping_keeps_late_durable_deletion_and_equalizes_cancel_and_absent() {
+    use crate::viewing_api::operation::*;
+    for outcome in [
+        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
+        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED,
+    ] {
+        let removed = crate::vault_retirement_result(outcome, 1);
+        assert_eq!(removed.status, VaultNativeStatus::Ok);
+        assert_eq!(removed.outcome, VAULT_RETIREMENT_OUTCOME_REMOVED);
+        let removed_absent = crate::vault_retirement_result(outcome, 0);
+        assert_eq!(
+            removed_absent.outcome, VAULT_RETIREMENT_OUTCOME_REMOVED,
+            "durable removal wins over a late absent cancel"
+        );
+    }
+    let cancelled = crate::vault_retirement_result(VAULT_CREDENTIAL_OUTCOME_CANCELLED, 1);
+    assert_eq!(cancelled.outcome, VAULT_RETIREMENT_OUTCOME_CANCELLED);
+    let absent = crate::vault_retirement_result(VAULT_CREDENTIAL_OUTCOME_CANCELLED, 0);
+    assert_eq!(absent.outcome, VAULT_RETIREMENT_OUTCOME_ABSENT);
+    let expired = crate::vault_retirement_result(VAULT_CREDENTIAL_OUTCOME_EXPIRED, 1);
+    assert_eq!(expired.outcome, VAULT_RETIREMENT_OUTCOME_EXPIRED);
+    assert_eq!(
+        crate::vault_retirement_result(VAULT_CREDENTIAL_OUTCOME_ABSENT, 1).outcome,
+        VAULT_RETIREMENT_OUTCOME_ABSENT
+    );
+    assert_eq!(
+        crate::vault_retirement_result(VAULT_CREDENTIAL_OUTCOME_STORAGE, 1).outcome,
+        VAULT_RETIREMENT_OUTCOME_STORAGE
+    );
+    assert_eq!(
+        crate::vault_retirement_result(VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN, 1).outcome,
+        VAULT_RETIREMENT_OUTCOME_CLEANUP_UNCERTAIN
+    );
+    assert_eq!(
+        crate::vault_retirement_result(VAULT_CREDENTIAL_OUTCOME_BUSY, 1).outcome,
+        VAULT_RETIREMENT_OUTCOME_BUSY
+    );
+    assert_eq!(
+        crate::vault_retirement_result(VAULT_CREDENTIAL_OUTCOME_COMPLETED, 1).outcome,
+        VAULT_RETIREMENT_OUTCOME_STORAGE
+    );
+}
+
+#[test]
+fn real_delete_commands_change_files_and_map_to_removed() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let session = selected_session().to_vec();
+    let before = document_bytes();
+    let now = clock();
+    let reserved = call(
+        2,
+        [
+            &root,
+            &current.doc,
+            &current.counter,
+            &[],
+            &[],
+            &now,
+            &session,
+            &[5],
+        ],
+    );
+    assert_eq!(reserved.code, OK);
+    let prepared = call(
+        3,
+        [
+            &root,
+            &current.doc,
+            &reserved.counter,
+            b"012345",
+            &[],
+            &now,
+            &reserved.token,
+            &[],
+        ],
+    );
+    assert_eq!(prepared.code, PENDING);
+    let committed = raw_call(33, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]);
+    assert_eq!(committed.code, OK);
+    let acknowledged = raw_call(4, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]);
+    assert_eq!(acknowledged.code, OK);
+    let after = document_bytes();
+    assert_ne!(
+        before, after,
+        "the real delete commands changed the wallet file"
+    );
+    let mapped = crate::vault_retirement_result(VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED, 1);
+    assert_eq!(mapped.outcome, VAULT_RETIREMENT_OUTCOME_REMOVED);
+    let absent_after = crate::vault_retirement_result(VAULT_CREDENTIAL_OUTCOME_CANCELLED, 0);
+    assert_eq!(absent_after.outcome, VAULT_RETIREMENT_OUTCOME_ABSENT);
+}
+
+#[test]
+fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed() {
+    let _guard = crate::lock_process_owner_for_test();
+    assert_eq!(std::mem::size_of::<VaultPresentationWriteSnapshot>(), 24);
+    assert_eq!(
+        std::mem::offset_of!(VaultPresentationWriteSnapshot, ticket),
+        0
+    );
+    assert_eq!(
+        std::mem::offset_of!(VaultPresentationWriteSnapshot, action),
+        8
+    );
+    assert_eq!(
+        std::mem::offset_of!(VaultPresentationWriteSnapshot, revision),
+        12
+    );
+    assert_eq!(
+        std::mem::offset_of!(VaultPresentationWriteSnapshot, outcome),
+        16
+    );
+    assert_eq!(std::mem::size_of::<VaultPresentationWriteWork>(), 32);
+    let unknown = p_snapshot(0xDEAD_BEEF);
+    assert_eq!(unknown, VaultPresentationWriteSnapshot::default());
+    let absent = p_cancel(0xDEAD_BEEF, VAULT_PRESENTATION_WRITE_REASON_USER, NOW);
+    assert_eq!(absent.reply, VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT);
+    let neutral =
+        crate::vault_lifecycle_event(crate::viewing_api::lifecycle::LIFECYCLE_DETACHED, NOW, 0, 0);
+    assert_eq!(neutral.status, VaultNativeStatus::Ok);
+    assert_eq!(neutral.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let invalid_run = p_work_done(
+        0xDEAD_BEEF,
+        VAULT_PRESENTATION_WRITE_WORK_ROOT_READ,
+        VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+        0,
+        &[],
+        u64::MAX,
+    );
+    assert_eq!(invalid_run.status, VaultNativeStatus::InvalidInput);
+    let invalid_appearance = crate::vault_appearance_begin(u64::MAX);
+    assert_eq!(invalid_appearance.status, VaultNativeStatus::InvalidInput);
+}
