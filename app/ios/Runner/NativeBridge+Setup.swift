@@ -386,6 +386,9 @@ extension NativeBridge {
             try controller.continuePublicBackup(action)
             if action == .beginQuiz { try self.flowContext.setupFlow?.publishQuiz(controller.quizState()) }
           },
+          workExecutor: { kind, rev, input, done in
+            committer.executeRustSetupWork(work: kind, input: input, answers: nil, completion: done)
+          },
           cancel: { controller.close() })
         accepted = owner
         registeredSetup = owner

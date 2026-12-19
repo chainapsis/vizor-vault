@@ -1274,7 +1274,7 @@ final class IOSRustCredentialRelay {
       }
       if Self.isCompleted(outcome), wasCancelled == nil, finalConfirmed,
          let parent = pendingParent, parent.id == flow.id,
-         (flow.verificationOnly || handedGrant.count == 32) {
+         (flow.verificationOnly || flow.kind == VAULT_CREDENTIAL_KIND_SETUP || handedGrant.count == 32) {
         parent.reply = flow.pendingReply
         flow.pendingReply = nil
         parent.revocationWaiters.append(contentsOf: flow.revocationWaiters)

@@ -41,6 +41,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     var isCurrent: Bool { lock.lock(); defer { lock.unlock() }; return current }
   }
 
+  private let store: IOSMultiWalletStore?
   private let authorizeSetup: ((IOSWalletCredentialMethod, @escaping (Result<Data, IOSVaultFailure>) -> Void) -> Void)?
   private let commitAuthorized: (Data, IOSVaultAnswers, VaultNativeToken,
     IOSVaultBiometrics.PendingEnrollment?, @escaping () -> Bool) throws -> IOSWalletAttemptResult
@@ -87,6 +88,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     preserveLockedAddition: Bool = false,
     authorizeSetup: ((IOSWalletCredentialMethod, @escaping (Result<Data, IOSVaultFailure>) -> Void) -> Void)? = nil
   ) {
+    self.store = store
     self.authorizeSetup = authorizeSetup
     commitAuthorized = { authorization, proof, token, enrollment, current in
       try store.commitAuthorizedDraft(
@@ -135,11 +137,11 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         self.running = false
         switch result {
         case .success(let grant):
-          self.authorization = grant
+          self.authorization = grant.isEmpty ? nil : grant
           guard self.lifetime.isCurrent, self.use?.isCurrent == true else {
             self.finish(.failure(self.deferredPINFailure ?? .cancelled)); return
           }
-          guard grant.count == 32, grant.contains(where: { $0 != 0 }),
+          guard (grant.isEmpty || (grant.count == 32 && grant.contains(where: { $0 != 0 }))),
                 let ready = self.setupReady else {
             self.finish(.failure(.storage)); return
           }
@@ -222,6 +224,42 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
           deadline: deadline, completion: completion)
   }
 
+  /// Rust setup flow drives `VAULT_SETUP_WORK_SAVE_*` when it owns the grant.
+  var rustOwnsSaveGrant: Bool { authorization == nil && authorizeSetup != nil }
+  var currentBiometricEnrollment: IOSVaultBiometrics.PendingEnrollment? { pendingBiometricEnrollment }
+
+  func executeRustSetupWork(
+    work: UInt32,
+    input: Data,
+    answers: IOSVaultAnswers?,
+    completion: @escaping (UInt32, Data) -> Void
+  ) {
+    precondition(Thread.isMainThread)
+    guard let store else { completion(VAULT_SETUP_WORK_RESULT_FAILED, Data()); return }
+    let enrollment = pendingBiometricEnrollment
+    let effectiveAnswers = answers ?? .restoredDraft()
+    let isCurrent = { [weak self] in
+      guard let self else { return false }
+      return !self.closed && self.lifetime.isCurrent && self.use?.isCurrent == true
+    }
+    worker.async {
+      var workInput = input
+      defer { if !workInput.isEmpty { workInput.resetBytes(in: workInput.startIndex..<workInput.endIndex) } }
+      let result = store.executeSetupSaveWork(
+        work: work, input: workInput, answers: effectiveAnswers,
+        biometricEnrollment: enrollment, current: isCurrent)
+      DispatchQueue.main.async {
+        if work == VAULT_SETUP_WORK_BIOMETRIC_BIND && result.status == VAULT_SETUP_WORK_RESULT_OK {
+          self.pendingBiometricEnrollment = nil
+        }
+        if work == VAULT_SETUP_WORK_SAVE_ACK && result.status == VAULT_SETUP_WORK_RESULT_OK {
+          self.consumed = true
+        }
+        completion(result.status, result.bytes)
+      }
+    }
+  }
+
   private func begin(
     token: VaultNativeToken,
     proof: IOSVaultAnswers,
@@ -231,6 +269,14 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     precondition(Thread.isMainThread)
     guard !started, !closed, deadline.isFinite, deadline > IOSMonotonicClock.now() else {
       proof.erase(); completion(.failure(.expired)); return false
+    }
+    if authorization == nil, authorizeSetup != nil {
+      // Rust `setup_flow.rs` already owns the 32-byte grant and drives `SAVE_*`.
+      started = true
+      self.proof = proof
+      self.token = IOSNativeHandle(token)
+      terminal = completion
+      return true
     }
     guard let authorization, use?.isCurrent == true, lifetime.isCurrent else {
       proof.erase(); completion(.failure(.cancelled)); return false

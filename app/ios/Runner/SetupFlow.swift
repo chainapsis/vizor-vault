@@ -104,6 +104,7 @@ final class IOSSetupFlowOwner {
   private let resumeCredential: Start
   private let continueBackup: (IOSSetupBackupAction) throws -> Void
   private let credentialChildTicket: () -> UInt64
+  private let workExecutor: ((UInt32, UInt32, Data, @escaping (UInt32, Data) -> Void) -> Void)?
   private let cancelPresentation: () -> Void
   private var pendingContinue: Reply?
   private var completionWaiter: Reply?
@@ -159,13 +160,14 @@ final class IOSSetupFlowOwner {
        idle: IOSIdlePreferenceController = .shared,
        start: @escaping Start, resumeCredential: @escaping Start = { _, _, _ in throw IOSVaultFailure.invalidInput },
        continueBackup: @escaping (IOSSetupBackupAction) throws -> Void,
+       workExecutor: ((UInt32, UInt32, Data, @escaping (UInt32, Data) -> Void) -> Void)? = nil,
        cancel: @escaping () -> Void) {
     precondition(generation > 0)
     self.work = work; self.id = id; self.generation = generation; self.mode = mode
     self.lifecycle = lifecycle; self.credentialChildTicket = credentialChildTicket
     self.capability = capability; self.idle = idle
     self.start = start; self.resumeCredential = resumeCredential
-    self.continueBackup = continueBackup; self.cancelPresentation = cancel
+    self.continueBackup = continueBackup; self.workExecutor = workExecutor; self.cancelPresentation = cancel
   }
 
   @discardableResult
@@ -197,12 +199,32 @@ final class IOSSetupFlowOwner {
         return
       }
       var item = vault_setup_work(ticket)
+      let kind = item.work
+      let rev = item.revision
+      let input = (item.bytes.data != nil && item.bytes.len > 0)
+        ? Data(bytes: item.bytes.data!, count: item.bytes.len) : Data()
       defer {
         if let p = item.bytes.data, item.bytes.len > 0 { _ = memset_s(p, item.bytes.len, 0, item.bytes.len) }
         vault_mobile_free(item.bytes)
       }
-      workHandler?(item)
-      lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+      if let workHandler {
+        workHandler(item)
+        lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+      } else if let workExecutor, kind != VAULT_SETUP_WORK_NONE {
+        lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+        workExecutor(kind, rev, input) { [weak self] status, out in
+          guard let self else { return }
+          var copy = out
+          defer { if !copy.isEmpty { copy.resetBytes(in: copy.startIndex..<copy.endIndex) } }
+          let doneRes: VaultLifecycleResult = copy.withUnsafeBytes { ptr in
+            vault_setup_work_done(self.ticket, kind, status, rev,
+              ptr.baseAddress?.assumingMemoryBound(to: UInt8.self), copy.count, IOSMonotonicClock.milliseconds())
+          }
+          self.lifecycle?.apply(doneRes)
+        }
+      } else {
+        lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+      }
     } else if (snap.action & VAULT_SETUP_ACTION_SECRET_ERASE) != 0 {
       idle.endSecret(owner: quizWakeOwner)
       lifecycle?.apply(vault_setup_erased(ticket, snap.revision, snap.quiz_end, 1, now))
@@ -215,7 +237,10 @@ final class IOSSetupFlowOwner {
         lifecycle?.apply(vault_setup_effects_done(ticket, fault, now))
       }
       lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
-      if !settledLocal { cancelPresentation() }
+      if !settledLocal {
+        if snap.phase == VAULT_SETUP_PHASE_COMPLETED { settle(.success(())) }
+        else { cancelPresentation() }
+      }
     }
   }
 
