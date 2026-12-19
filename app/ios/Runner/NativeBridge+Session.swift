@@ -122,6 +122,8 @@ extension NativeBridge {
       unifiedScans.effect(effect)
     case VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED:
       cameraAdapter.sync()
+    case VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED:
+      handleSetupChanged()
     default:
       // Unknown or retired bits never execute an unrelated flow effect.
       break
@@ -334,7 +336,7 @@ extension NativeBridge {
     defer { session.wordCoverReason = nil }
     session.privacyCover.require(republish: true)
     signingRounds.notifyPrivacyRevocation(cause: cause == .capture ? .capture : .other)
-    session.extraWordInput?.close()
+    session.extraWordInput?.cancel()
     session.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_CAPTURE)
     session.rustSettingsRelay.cancel(reason: VAULT_SETTINGS_REASON_CAPTURE)
     session.rustPresentationRelay.cancel(reason: VAULT_PRESENTATION_WRITE_REASON_CAPTURE)
@@ -353,7 +355,7 @@ extension NativeBridge {
     if unsafe { session.privacyCover.require(republish: true) }
     signingRounds.notifyPrivacyRevocation(cause: .capture)
     if unsafe {
-      session.extraWordInput?.close()
+      session.extraWordInput?.cancel()
       session.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_CAPTURE)
       session.rustSettingsRelay.cancel(reason: VAULT_SETTINGS_REASON_CAPTURE)
       session.rustPresentationRelay.cancel(reason: VAULT_PRESENTATION_WRITE_REASON_CAPTURE)
@@ -385,7 +387,7 @@ extension NativeBridge {
     if !unifiedAddress { addressScans.interrupt() }
     revokeAccountDisplay(cancelPending: true)
     if closePhrase { session.phrasePresenter?.close() }
-    session.extraWordInput?.close()
+    session.extraWordInput?.cancel()
   }
 
   func revokeQrKeepAwake() {

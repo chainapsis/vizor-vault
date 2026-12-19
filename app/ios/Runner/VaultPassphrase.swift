@@ -39,130 +39,6 @@ final class IOSPassphraseUTF8 {
   }
 }
 
-/// Owns exactly one pending passphrase-context token. A successful submit may
-/// retry platform authentication under the same accepted token.
-final class IOSPassphraseContextOwner {
-  enum Phase { case input, submitted, prepared, closing, closed }
-  let id: String
-  private let lock = NSLock()
-  private let cancelNative: (VaultNativeToken) -> UInt32
-  private var token: VaultNativeToken
-  private var phase: Phase = .input
-  private var cancelDeadline: TimeInterval?
-  private static let cleanupBudget = IOSProtectedAction.seconds
-  private static let retryDelay: TimeInterval = 0.01
-
-  init(
-    id: String, token: inout VaultNativeToken,
-    cancel: @escaping (VaultNativeToken) -> UInt32
-  ) {
-    self.id = id
-    self.token = token
-    cancelNative = cancel
-    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-  }
-
-  func submit(
-    first: UnsafeBufferPointer<UInt8>, confirmation: UnsafeBufferPointer<UInt8>,
-    body: (VaultNativeToken, UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> UInt32
-  ) -> UInt32? {
-    lock.lock()
-    guard phase == .input else { lock.unlock(); return nil }
-    var borrowed = token
-    lock.unlock()
-    let status = body(borrowed, first, confirmation)
-    withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-    lock.lock()
-    defer { lock.unlock() }
-    guard phase == .input else { return nil }
-    if status == 0 { phase = .submitted }
-    return status
-  }
-
-  func prepare(_ body: (VaultNativeToken) -> UInt32) -> UInt32? {
-    lock.lock()
-    guard phase == .submitted else { lock.unlock(); return nil }
-    var borrowed = token
-    lock.unlock()
-    let status = body(borrowed)
-    withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-    lock.lock()
-    defer { lock.unlock() }
-    guard phase == .submitted else { return nil }
-    if status == 0 { phase = .prepared }
-    return status
-  }
-
-  func withSubmittedToken<T>(_ body: (VaultNativeToken) -> T) -> T? {
-    lock.lock()
-    guard phase == .submitted else { lock.unlock(); return nil }
-    var borrowed = token
-    lock.unlock()
-    defer { withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    return body(borrowed)
-  }
-
-  func commit(_ body: (VaultNativeToken) -> UInt32) -> Bool {
-    lock.lock()
-    guard phase == .prepared else { lock.unlock(); return false }
-    var owned = token
-    phase = .closed
-    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-    lock.unlock()
-    defer { withUnsafeMutableBytes(of: &owned) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    guard body(owned) == 0 else {
-      _ = cancelNative(owned)
-      return false
-    }
-    return true
-  }
-
-  @discardableResult
-  func cancel() -> Bool {
-    lock.lock()
-    guard phase != .closed else { lock.unlock(); return true }
-    phase = .closing
-    let deadline = cancelDeadline ?? (IOSMonotonicClock.now() + Self.cleanupBudget)
-    cancelDeadline = deadline
-    var borrowed = token
-    lock.unlock()
-    defer { withUnsafeMutableBytes(of: &borrowed) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    while true {
-      let status = cancelNative(borrowed)
-      switch status {
-      case _ where VaultNativeStatusTable.recoveryCancelStatuses.contains(status):
-        lock.lock()
-        // Concurrent stale-delivery and retirement cleanup can both drain the
-        // same exact owner. Once either caller reaches a terminal native
-        // result, the other terminal result confirms the same owner is gone.
-        // Treat that already-closed state as idempotent success rather than
-        // latching a storage cleanup fault.
-        if phase == .closed { lock.unlock(); return true }
-        guard phase == .closing else { lock.unlock(); return false }
-        phase = .closed
-        withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-        lock.unlock()
-        return true
-      case _ where VaultNativeStatusTable.passphraseDrainStatuses.contains(status):
-        guard IOSMonotonicClock.now() < deadline else { return false }
-        Thread.sleep(forTimeInterval: Self.retryDelay)
-      default:
-        return false
-      }
-    }
-  }
-
-  var canRetryAuthentication: Bool {
-    lock.lock(); defer { lock.unlock() }
-    return phase == .submitted
-  }
-
-  deinit {
-    _ = cancel()
-    withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-  }
-}
-
 enum IOSPassphraseContextKind: String { case base, passphrase, unavailable }
 
 struct IOSWalletContext: Equatable {
@@ -171,28 +47,36 @@ struct IOSWalletContext: Equatable {
   var fields: [String: Any] { ["kind": kind.rawValue, "generation": String(generation)] }
 }
 
-/// Owns one Flutter input capability; the existing coordinator owns Rust state,
-/// authentication, attempts, deadlines and verified custody cleanup.
+/// Thin main-thread relay for `vault_extra_word_*`. Rust owns the capability,
+/// retry cleanup, attempt deadline, commit retries, cancellation and close.
 final class IOSExtraWordInputOwner {
   typealias Reply = ([String: Any]) -> Void
   let id: String
-  private let coordinator: IOSVaultCoordinator
+  let ticket: UInt64
+  private let lifecycle: IOSLifecycleDriver
+  private let multiWallet: IOSMultiWalletStore
+  private let worker: DispatchQueue
   private let storageOwner: IOSVaultStorageGate.Owner
+  private let storageUse: IOSVaultStorageGate.Use
   private let finished: (Result<Void, IOSVaultFailure>) -> Void
-  private var capability: IOSWalletBytes?
-  private var terminal: [String: Any]?
-  private var waiter: Reply?
-  private var submissionReply: Reply?
-  private var cancelling = false
-  private var started = false
-  private var retrying = false
-  private var cancelWaiters: [Reply] = []
-  private var cleanup: Result<Bool, IOSVaultFailure>?
-  var hasWork: Bool { terminal == nil }
+  private var beginReply: Reply?
+  private var submitReply: Reply?
+  private var awaitReply: Reply?
+  private var cancelReplies: [Reply] = []
+  private var closeReply: Reply?
+  private var working = false
+  private var retired = false
+  var hasWork: Bool { !retired }
 
-  init(id: String, coordinator: IOSVaultCoordinator, storageOwner: IOSVaultStorageGate.Owner,
-       finished: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-    self.id = id; self.coordinator = coordinator; self.storageOwner = storageOwner; self.finished = finished
+  init(
+    id: String, ticket: UInt64, lifecycle: IOSLifecycleDriver,
+    multiWallet: IOSMultiWalletStore, worker: DispatchQueue,
+    storageOwner: IOSVaultStorageGate.Owner, storageUse: IOSVaultStorageGate.Use,
+    finished: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    self.id = id; self.ticket = ticket; self.lifecycle = lifecycle
+    self.multiWallet = multiWallet; self.worker = worker
+    self.storageOwner = storageOwner; self.storageUse = storageUse; self.finished = finished
   }
 
   static func failure(_ id: String, _ failure: IOSVaultFailure) -> [String: Any] {
@@ -203,177 +87,208 @@ final class IOSExtraWordInputOwner {
             "code": allowed.contains(code) ? code : "vault_storage"]
   }
 
-  func begin(_ reply: @escaping Reply) {
-    precondition(Thread.isMainThread)
-    input("none", reply)
+  static func outcomeFailure(_ outcome: UInt32) -> IOSVaultFailure {
+    switch outcome {
+    case VAULT_EXTRA_WORD_OUTCOME_CANCELLED, VAULT_EXTRA_WORD_OUTCOME_STALE: return .cancelled
+    case VAULT_EXTRA_WORD_OUTCOME_BUSY: return .busy
+    case VAULT_EXTRA_WORD_OUTCOME_INACTIVE: return .inactive
+    case VAULT_EXTRA_WORD_OUTCOME_EXPIRED: return .expired
+    case VAULT_EXTRA_WORD_OUTCOME_DENIED: return .denied
+    case VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE: return .unavailable
+    default: return .storage
+    }
   }
 
-  private func input(_ feedback: String, _ reply: @escaping Reply) {
-    capability?.erase(); capability = nil
-    let bytes = IOSWalletBytes(count: 32)
-    guard SecRandomCopyBytes(kSecRandomDefault, 32, bytes.pointer) == errSecSuccess else {
-      bytes.erase()
-      close { _ in reply(Self.failure(self.id, .storage)) }
+  private static func feedbackString(_ feedback: UInt32) -> String {
+    switch feedback {
+    case VAULT_EXTRA_WORD_FEEDBACK_MISMATCH: return "mismatch"
+    case VAULT_EXTRA_WORD_FEEDBACK_INVALID: return "invalid"
+    case VAULT_EXTRA_WORD_FEEDBACK_LIMIT: return "limit"
+    default: return "none"
+    }
+  }
+
+  func begin(facts: UInt32, _ reply: @escaping Reply) {
+    precondition(Thread.isMainThread)
+    beginReply = reply
+    let res = vault_extra_word_begin(ticket, IOSMonotonicClock.milliseconds(), facts)
+    lifecycle.apply(res)
+    if res.reply != 0 {
+      let cb = beginReply; beginReply = nil
+      finishLocal(.failure(Self.outcomeFailure(res.reply)))
+      cb?(Self.failure(id, Self.outcomeFailure(res.reply)))
       return
     }
-    capability = bytes
-    // The channel encodes synchronously. The owner keeps this allocation alive
-    // until submission/cancellation and erases it before accepting any input.
-    reply(["version": 1, "id": id, "status": "input", "feedback": feedback,
-      "token": FlutterStandardTypedData(bytes: Data(bytesNoCopy: bytes.pointer,
-        count: 32, deallocator: .none))])
+    drain()
   }
 
-  func submit(fields: [String: IOSCredentialWirePacket.Value],
-              packet: IOSCredentialWirePacket, reply: @escaping Reply) {
+  func submit(
+    fields: [String: IOSCredentialWirePacket.Value],
+    packet: IOSCredentialWirePacket, facts: UInt32, reply: @escaping Reply
+  ) {
     precondition(Thread.isMainThread)
-    guard terminal == nil, !cancelling, let capability else {
-      reply(Self.failure(id, .cancelled)); return
-    }
-    let valid = packet.withInput(fields["token"]) { supplied -> Bool? in
-      guard supplied.count == 32 else { return false }
-      var difference: UInt8 = 0
-      for index in 0..<32 { difference |= supplied[index] ^ capability.pointer[index] }
-      return difference == 0
+    guard !retired else { reply(Self.failure(id, .cancelled)); return }
+    let tokenBytes = IOSWalletBytes(count: 32)
+    defer { tokenBytes.erase() }
+    let hasToken = packet.withInput(fields["token"]) { supplied -> Bool? in
+      guard supplied.count == 32, let base = supplied.baseAddress else { return false }
+      tokenBytes.pointer.update(from: base, count: 32)
+      return true
     } ?? false
-    guard valid else { reply(Self.failure(id, .cancelled)); return }
-    capability.erase(); self.capability = nil
+    guard hasToken else { reply(Self.failure(id, .cancelled)); return }
     var first: IOSPassphraseUTF8?, confirmation: IOSPassphraseUTF8?
-    _ = packet.withInput(fields["primary"]) { bytes -> Bool? in
-      first = IOSPassphraseUTF8(bytes); return first != nil
-    }
-    _ = packet.withInput(fields["confirmation"]) { bytes -> Bool? in
-      confirmation = IOSPassphraseUTF8(bytes); return confirmation != nil
-    }
+    _ = packet.withInput(fields["primary"]) { first = IOSPassphraseUTF8($0); return first != nil }
+    _ = packet.withInput(fields["confirmation"]) { confirmation = IOSPassphraseUTF8($0); return confirmation != nil }
     guard let first, let confirmation else {
       first?.close(); confirmation?.close()
-      close { _ in reply(Self.failure(self.id, .storage)) }
-      return
+      reply(Self.failure(id, .storage)); return
     }
     defer { first.close(); confirmation.close() }
-    submissionReply = reply
-    // The input capability is untimed. Rust's bounded context starts only
-    // when an admitted submission begins its protected work.
-    started = true
-    let failure = coordinator.withStorageOwner(storageOwner) {
-      coordinator.beginPassphrase(id: id) { [weak self] result in
-        guard let self else { return }
-        if self.retrying, case .failure(.cancelled) = result { return }
-        self.complete(result)
+    submitReply = reply
+    let now = IOSMonotonicClock.milliseconds()
+    var res = VaultLifecycleResult()
+    _ = first.withBytes { p in
+      _ = confirmation.withBytes { c in
+        res = vault_extra_word_submit(ticket, tokenBytes.pointer, 32, p.baseAddress, p.count,
+                                      c.baseAddress, c.count, now, facts)
       }
     }
-    if let failure { complete(.failure(failure)) }
-    if terminal != nil { return }
-    coordinator.submitPassphrase(id: id, first: first, confirmation: confirmation,
-      submitted: { [weak self] in
-        guard let self else { return }
-        self.replyToSubmission(["version": 1, "id": self.id, "status": "accepted"])
-      }) { [weak self] result in
-      guard let self else { return }
-      switch result {
-      case .success:
-        self.replyToSubmission(["version": 1, "id": self.id, "status": "accepted"])
-      case .failure(let failure):
-        if self.terminal == nil && !self.cancelling {
-          switch failure {
-          case .passphraseMismatch: self.retryInput("mismatch"); return
-          case .invalidInput: self.retryInput("invalid"); return
-          case .resourceLimit: self.retryInput("limit"); return
-          case .cancelled, .denied, .unavailable:
-            self.finishFailedAttempt(failure); return
-          default: break
-          }
-        }
-        self.replyToSubmission(Self.failure(self.id, failure))
-      }
-    }
-  }
-
-  private func replyToSubmission(_ fields: [String: Any]) {
-    let reply = submissionReply; submissionReply = nil
-    reply?(fields)
-  }
-
-  private func finishFailedAttempt(_ failure: IOSVaultFailure) {
-    // Accepted submission already settled its channel reply. Drain the retained
-    // attempt before settling awaitOpened; the coordinator's cancellation
-    // callback must not replace this outcome or publish before verified cleanup.
-    retrying = true
-    coordinator.cancelPassphrase(id: id) { [weak self] result in
-      guard let self else { return }
-      self.retrying = false; self.started = false
-      if case .failure = result { self.complete(.failure(.storage)) }
-      else { self.complete(.failure(self.cancelling ? .cancelled : failure)) }
-    }
-  }
-
-  private func retryInput(_ feedback: String) {
-    retrying = true
-    coordinator.cancelPassphrase(id: id) { [weak self] result in
-      guard let self else { return }
-      self.retrying = false; self.started = false
-      if case .failure = result {
-        self.complete(.failure(.storage))
-      } else if self.cancelling || self.terminal != nil {
-        self.complete(.failure(.cancelled))
-      } else { self.input(feedback) { self.replyToSubmission($0) } }
-    }
+    lifecycle.apply(res)
+    drain()
   }
 
   func awaitOpened(_ reply: @escaping Reply) {
-    if let terminal { reply(terminal) }
-    else if waiter != nil { reply(Self.failure(id, .busy)) }
-    else { waiter = reply }
-  }
-
-  func close(_ reply: @escaping Reply = { _ in }) {
     precondition(Thread.isMainThread)
-    capability?.erase(); capability = nil
-    if let cleanup { reply(cleanupReply(cleanup)); return }
-    if terminal != nil {
-      reply(["version": 1, "id": id, "status": "absent"]); return
-    }
-    cancelWaiters.append(reply)
-    guard !cancelling else { return }
-    cancelling = true
-    if !started {
-      cleanup = .success(false)
-      complete(.failure(.cancelled))
-      let waiters = cancelWaiters; cancelWaiters.removeAll()
-      waiters.forEach { $0(cleanupReply(.success(false))) }
-      return
-    }
-    coordinator.cancelPassphrase(id: id) { [weak self] result in
-      guard let self else { return }
-      self.cleanup = result
-      if case .failure = result { self.complete(.failure(.storage)) }
-      let waiters = self.cancelWaiters; self.cancelWaiters.removeAll()
-      waiters.forEach { $0(self.cleanupReply(result)) }
+    if retired { reply(Self.failure(id, .cancelled)) }
+    else if awaitReply != nil { reply(Self.failure(id, .busy)) }
+    else { awaitReply = reply }
+  }
+
+  func cancel(_ reply: @escaping Reply = { _ in }) {
+    precondition(Thread.isMainThread)
+    if retired { reply(["version": 1, "id": id, "status": "absent"]); return }
+    cancelReplies.append(reply)
+    lifecycle.apply(vault_extra_word_cancel(ticket, IOSMonotonicClock.milliseconds()))
+    drain()
+  }
+
+  func closeContext(_ reply: @escaping Reply) {
+    precondition(Thread.isMainThread)
+    closeReply = reply
+    lifecycle.apply(vault_extra_word_close(ticket, IOSMonotonicClock.milliseconds()))
+    drain()
+  }
+
+  func drain() {
+    precondition(Thread.isMainThread)
+    guard !retired, !working else { return }
+    let snap = vault_extra_word_snapshot(ticket)
+    guard snap.ticket == ticket, snap.retry_delay_ms == 0 else { return }
+    let now = IOSMonotonicClock.milliseconds()
+    switch snap.action {
+    case VAULT_EXTRA_WORD_ACTION_INPUT:
+      guard beginReply != nil || submitReply != nil else { return }
+      let bytes = IOSWalletBytes(count: 32)
+      defer { bytes.erase() }
+      let status = vault_extra_word_token(ticket, bytes.pointer)
+      lifecycle.apply(vault_extra_word_ack(ticket, snap.revision, now))
+      guard status == 0 else { return }
+      let cb = beginReply ?? submitReply
+      beginReply = nil; submitReply = nil
+      cb?(["version": 1, "id": id, "status": "input",
+           "feedback": Self.feedbackString(snap.feedback),
+           "token": FlutterStandardTypedData(bytes: Data(bytesNoCopy: bytes.pointer, count: 32, deallocator: .none))])
+    case VAULT_EXTRA_WORD_ACTION_PREPARE:
+      let sr = submitReply; submitReply = nil
+      sr?(["version": 1, "id": id, "status": "accepted"])
+      working = true
+      let revision = snap.revision
+      worker.async {
+        let outcome = Result {
+          try self.multiWallet.withSelectedPayload(current: { !self.retired && self.storageUse.isCurrent }) { payload in
+            guard payload.count == IOSVaultQueries.payloadBytes, let base = payload.baseAddress else {
+              throw IOSVaultFailure.storage
+            }
+            return vault_extra_word_prepare(self.ticket, revision, base, payload.count, IOSMonotonicClock.milliseconds())
+          }
+        }
+        DispatchQueue.main.async {
+          self.working = false
+          switch outcome {
+          case .success(let res): self.lifecycle.apply(res)
+          case .failure(let error):
+            let f = (error as? IOSVaultFailure) ?? .storage
+            let code: UInt32 = f == .cancelled ? VAULT_EXTRA_WORD_OUTCOME_CANCELLED
+              : f == .denied ? VAULT_EXTRA_WORD_OUTCOME_DENIED
+              : f == .unavailable ? VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE : VAULT_EXTRA_WORD_OUTCOME_STORAGE
+            self.lifecycle.apply(vault_extra_word_fail(self.ticket, revision, code, IOSMonotonicClock.milliseconds()))
+          }
+          self.drain()
+        }
+      }
+    case VAULT_EXTRA_WORD_ACTION_COMMIT:
+      working = true
+      let revision = snap.revision
+      worker.async {
+        let res = vault_extra_word_commit(self.ticket, revision, IOSMonotonicClock.milliseconds())
+        DispatchQueue.main.async {
+          self.working = false
+          self.lifecycle.apply(res)
+          self.drain()
+        }
+      }
+    case VAULT_EXTRA_WORD_ACTION_CANCEL:
+      lifecycle.apply(vault_extra_word_effects_done(ticket, snap.revision, 0, now))
+      lifecycle.apply(vault_extra_word_ack(ticket, snap.revision, now))
+      drain()
+    case VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT:
+      lifecycle.apply(vault_extra_word_ack(ticket, snap.revision, now))
+      if snap.close_ticket != 0, let cb = closeReply {
+        closeReply = nil
+        var closeRes = VaultLifecycleResult()
+        closeRes.ticket = snap.close_ticket
+        lifecycle.answer(closeRes) { reply in
+          switch reply {
+          case VAULT_LIFECYCLE_REPLY_CLOSED: cb(["version": 1, "id": self.id, "status": "closed"])
+          case VAULT_LIFECYCLE_REPLY_NOT_OPEN: cb(["version": 1, "id": self.id, "status": "absent"])
+          case VAULT_LIFECYCLE_REPLY_INTERRUPTED: cb(Self.failure(self.id, .cancelled))
+          default: cb(Self.failure(self.id, .storage))
+          }
+        }
+      }
+    case VAULT_EXTRA_WORD_ACTION_RETIRE:
+      let uncertain = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN
+      if uncertain { storageOwner.block() }
+      lifecycle.apply(vault_extra_word_effects_done(ticket, snap.revision, uncertain ? UInt32(VAULT_FACT_CLEANUP_FAULT) : 0, now))
+      lifecycle.apply(vault_extra_word_ack(ticket, snap.revision, now))
+      let result: Result<Void, IOSVaultFailure> = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_OPENED ? .success(())
+        : .failure(Self.outcomeFailure(snap.outcome))
+      let opened = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_OPENED
+      let closed = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_CLOSED
+      let absent = snap.outcome == VAULT_EXTRA_WORD_OUTCOME_ABSENT
+      let terminal: [String: Any] = opened ? ["version": 1, "id": id, "status": "opened"]
+        : snap.outcome == VAULT_EXTRA_WORD_OUTCOME_CANCELLED ? ["version": 1, "id": id, "status": "cancelled"]
+        : Self.failure(id, Self.outcomeFailure(snap.outcome))
+      let br = beginReply; let sr = submitReply; let ar = awaitReply
+      let crs = cancelReplies; let clr = closeReply
+      beginReply = nil; submitReply = nil; awaitReply = nil; cancelReplies.removeAll(); closeReply = nil
+      finishLocal(result)
+      if opened { sr?(["version": 1, "id": id, "status": "accepted"]) } else { sr?(terminal) }
+      br?(terminal); ar?(terminal)
+      let cancelMap: [String: Any] = uncertain ? Self.failure(id, .storage) : ["version": 1, "id": id, "status": "closed"]
+      crs.forEach { $0(cancelMap) }
+      if let clr {
+        clr(closed ? ["version": 1, "id": id, "status": "closed"]
+          : absent ? ["version": 1, "id": id, "status": "absent"] : terminal)
+      }
+    default: break
     }
   }
 
-  private func cleanupReply(_ result: Result<Bool, IOSVaultFailure>) -> [String: Any] {
-    switch result {
-    case .success: return ["version": 1, "id": id, "status": "closed"]
-    case .failure: return Self.failure(id, .storage)
-    }
-  }
-
-  private func complete(_ result: Result<Void, IOSVaultFailure>) {
-    guard terminal == nil else { return }
-    capability?.erase(); capability = nil
-    switch result {
-    case .success:
-      terminal = ["version": 1, "id": id, "status": "opened"]
-      replyToSubmission(["version": 1, "id": id, "status": "accepted"])
-    case .failure(.cancelled): terminal = ["version": 1, "id": id, "status": "cancelled"]
-    case .failure(let failure): terminal = Self.failure(id, failure)
-    }
-    if case .failure(let failure) = result { replyToSubmission(Self.failure(id, failure)) }
+  private func finishLocal(_ result: Result<Void, IOSVaultFailure>) {
+    guard !retired else { return }
+    retired = true
+    storageUse.close()
     finished(result)
-    let callback = waiter; waiter = nil
-    if let terminal { callback?(terminal) }
   }
-
-  deinit { capability?.erase() }
 }

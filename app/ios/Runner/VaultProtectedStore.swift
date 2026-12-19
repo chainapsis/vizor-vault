@@ -95,8 +95,6 @@ enum IOSVaultReadResult {
   case signingRoundResponse(IOSNativeHandle<VaultRoundResponseHandle>)
   case viewingPrepared(IOSViewingInstallOwner, IOSVaultInventoryObservation)
   case creationViewingPrepared(IOSViewingInstallOwner)
-  case passphrasePrepared(IOSPassphraseContextOwner)
-  case passphraseOpened
 
   func closePresentation(_: IOSVaultCoordinator.StoreAccess) {
     if case .display(let buffer) = self { buffer.close() }
@@ -105,7 +103,6 @@ enum IOSVaultReadResult {
     if case .signingRoundResponse(let response) = self { response.close() }
     if case .viewingPrepared(let owner, _) = self { owner.cancel() }
     if case .creationViewingPrepared(let owner) = self { owner.cancel() }
-    if case .passphrasePrepared(let owner) = self { _ = owner.cancel() }
   }
 }
 
@@ -228,7 +225,6 @@ enum IOSVaultReadIntent {
   case phrase(IOSPhraseOwner)
   case viewingInstall(IOSViewingInstallOwner)
   case networkEntry(IOSNativeHandle<VaultNativeToken>)
-  case passphrase(IOSPassphraseContextOwner)
   /// Bound to the reveal id. Rust keeps no lease for this read, only its one-use
   /// reveal grant, which the reveal call, Lock or the next read ends.
   /// The account QR with Quantum-Safe keys, bound to the reveal id like the address.
@@ -300,9 +296,6 @@ final class IOSVaultStore {
         if case .networkEntry(let owner) = intent {
           guard let data = owner.withValue({ IOSWalletBytes.tokenData($0) }) else { return failed(.cancelled) }
           readIntent = data
-        } else if case .passphrase(let owner) = intent {
-          guard let token = owner.withSubmittedToken({ IOSWalletBytes.tokenData($0) }) else { return failed(.cancelled) }
-          readIntent = token
         } else {
           readIntent = Data()
         }
@@ -358,20 +351,6 @@ final class IOSVaultStore {
         if let failure = IOSVaultReadStatus.viewingInstall(status) { return failed(failure) }
         return .success(.viewingPrepared(
           owner, IOSVaultInventoryObservation(.locked, recoveryEligible: true)))
-      }
-      if case .passphrase(let owner) = intent {
-        guard admission.isCurrent(admissionTicket), isCurrent() else {
-          return .failure(.cancelled)
-        }
-        let status = owner.prepare {
-          sessions.preparePassphraseContext(
-            $0, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
-        }
-        guard admission.isCurrent(admissionTicket), isCurrent() else {
-          return .failure(.cancelled)
-        }
-        if let failure = IOSVaultReadStatus.passphrase(status) { return .failure(failure) }
-        return .success(.passphrasePrepared(owner))
       }
       if case .signingRoundFinish(let owner) = intent {
         guard admission.isCurrent(admissionTicket) else {
@@ -447,7 +426,7 @@ final class IOSVaultStore {
         if case .failure(let failure) = revealed { diagnostics?.fail(failure.diagnosticReason) }
         return revealed.map { .phrase($0) }
       case .signingRoundReview, .signingRoundFinish,
-           .viewingInstall, .networkEntry, .passphrase, .pqAccountQr:
+           .viewingInstall, .networkEntry, .pqAccountQr:
         return .failure(.native)
       }
         }

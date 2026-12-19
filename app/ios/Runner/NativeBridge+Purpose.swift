@@ -446,31 +446,35 @@ extension NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid vault closure.")); return
       }
-      // Closing replaces the selected wallet, so like every other selection
-      // change it needs the single storage root and Rust's admission. An
-      // extra-word open whose input already left still owns that root; the
-      // close retires that exact operation.
-      var root: IOSVaultStorageGate.Owner?
-      if routing.extraWordInput?.hasWork == true || !vault.passphraseOpenInProgress {
-        guard !refuses(VAULT_ADMIT_CLOSE, result, "Vault did not close.") else { return }
-        let reserved: IOSVaultStorageGate.Owner
-        do { reserved = try storageGate.reserveOwner() }
-        catch {
-          result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage, message: "Vault did not close.")); return
+      if let owner = routing.extraWordInput, owner.hasWork {
+        owner.closeContext { reply in
+          if reply["status"] as? String == "failed" {
+            let code = (reply["code"] as? String) ?? "vault_storage"
+            result(Self.flutterError(code: code, message: "Vault did not close."))
+          } else {
+            result(reply)
+          }
         }
-        guard bindWalletWork(routing.sessionCall, reserved) else {
-          reserved.close()
-          result(Self.flutterError(code: "vault_busy", message: "Vault did not close.")); return
-        }
-        root = reserved
+        return
       }
-      vault.closePassphraseContext { completion in
-        root?.close()
-        switch completion {
-        case .success(let closed):
-          result(["version": 1, "id": id, "status": closed ? "closed" : "absent"])
-        case .failure(let failure):
-          result(Self.flutterError(failure: failure, message: "Vault did not close."))
+      guard !refuses(VAULT_ADMIT_CLOSE, result, "Vault did not close.") else { return }
+      let reserved: IOSVaultStorageGate.Owner
+      do { reserved = try storageGate.reserveOwner() }
+      catch {
+        result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage, message: "Vault did not close.")); return
+      }
+      guard bindWalletWork(routing.sessionCall, reserved) else {
+        reserved.close()
+        result(Self.flutterError(code: "vault_busy", message: "Vault did not close.")); return
+      }
+      let closeRes = vault.lifecycleDriver.send(VAULT_LIFECYCLE_CLOSE_HIDDEN)
+      vault.lifecycleDriver.answer(closeRes) { reply in
+        reserved.close()
+        switch reply {
+        case VAULT_LIFECYCLE_REPLY_CLOSED: result(["version": 1, "id": id, "status": "closed"])
+        case VAULT_LIFECYCLE_REPLY_NOT_OPEN: result(["version": 1, "id": id, "status": "absent"])
+        case VAULT_LIFECYCLE_REPLY_INTERRUPTED: result(Self.flutterError(code: "vault_cancelled", message: "Vault did not close."))
+        default: result(Self.flutterError(code: "vault_storage", message: "Vault did not close."))
         }
       }
     case "launchPhraseView":
