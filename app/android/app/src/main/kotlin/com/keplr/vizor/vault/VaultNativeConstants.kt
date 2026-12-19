@@ -201,6 +201,10 @@ internal object CredentialSigningPolicy {
     const val THEN_BIOMETRICS = 2
 }
 
+internal object CredentialFlag {
+    const val RELEASE_PENDING = 1
+}
+
 internal object CredentialOutcome {
     const val NONE = 0
     const val COMPLETED = 1
@@ -297,6 +301,10 @@ internal object SettingsBiometric {
     const val NOT_CONFIGURED = 10
 }
 
+internal object SettingsFlag {
+    const val RELEASE_PENDING = 1
+}
+
 internal object SettingsOutcome {
     const val NONE = 0
     const val COMPLETED = 1
@@ -349,6 +357,10 @@ internal object PresentationWriteWorkResult {
     const val UNCERTAIN = 3
     const val MISSING = 4
     const val LOST = 5
+}
+
+internal object PresentationWriteFlag {
+    const val RELEASE_PENDING = 1
 }
 
 internal object PresentationWriteOutcome {
