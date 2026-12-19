@@ -22,6 +22,7 @@ private object AdapterBridgeState {
     var refusal = 0
     var revision = 0
     var fault = CameraFault.NONE
+    var workFailedEffects = 0
     var reserveCalls = 0
     var snapshotReads = 0
     val events = mutableListOf<Triple<Int, Long, Int>>()
@@ -30,6 +31,7 @@ private object AdapterBridgeState {
         cameraId = 0L; nextCameraId = 0L; consumerEpoch = 1L
         phase = CameraPhase.NONE; purpose = CameraPurpose.REQUEST_REVIEW.rust
         actions = 0; refusal = 0; revision = 0; fault = CameraFault.NONE
+        workFailedEffects = 0
         reserveCalls = 0; snapshotReads = 0; events.clear()
     }
 
@@ -37,8 +39,8 @@ private object AdapterBridgeState {
         this.actions = actions; this.revision = revision
     }
 
-    fun lifecyclePacket(ticket: Long = 0L): ByteArray = ByteBuffer.allocate(32)
-        .putInt(VaultStatusCode.OK).putInt(0).putInt(0).putInt(0).putLong(ticket).putLong(0).array()
+    fun lifecyclePacket(ticket: Long = 0L, effects: Int = 0): ByteArray = ByteBuffer.allocate(32)
+        .putInt(VaultStatusCode.OK).putInt(effects).putInt(0).putInt(0).putLong(ticket).putLong(0).array()
 
     fun snapshotPacket(): ByteArray {
         if (cameraId == 0L) return ByteArray(40)
@@ -73,6 +75,10 @@ class RustCameraAdapterTestBridge {
     @Implementation fun lifecycleEvent(event: Int, nowMs: Long, facts: Int, arg: Long): ByteArray {
         AdapterBridgeState.events += Triple(event, arg, facts)
         val camera = arg and 0xffffffffL
+        if (event == LifecycleEvent.CAMERA_WORK_FAILED && facts and AdmissionFact.CLEANUP_FAULT != 0 &&
+            AdapterBridgeState.workFailedEffects != 0) {
+            return AdapterBridgeState.lifecyclePacket(effects = AdapterBridgeState.workFailedEffects)
+        }
         when (event) {
             LifecycleEvent.CAMERA_EFFECTS_DONE -> {
                 val revision = (arg ushr 32).toInt()
@@ -158,6 +164,13 @@ class RustCameraAdapterTest {
         set("syncAgain", false)
         set("actionBatch", null)
         set("hiddenReportedFor", 0L)
+        set("applyingCloseFailure", false)
+        set("closeRetryScheduled", false)
+        set("closeRetryAttempt", 0)
+        set("closeRetryToken", 0L)
+        set("closeFailureReportedFor", 0L)
+        set("closeReceiptFor", 0L)
+        set("ingressOpenFor", 0L)
     }
 
     private fun reserve(actions: Int = 0, revision: Int = 0): Triple<RustCameraLease, AdapterFakeHost, AdapterFakeHost> {
@@ -214,7 +227,33 @@ class RustCameraAdapterTest {
         assertTrue(AdapterBridgeState.events.any {
             it.first == LifecycleEvent.CAMERA_CAPTURE_CLOSED && it.second == lease.cameraId
         })
-        assertEquals(listOf(false, true), host.reportedClose)
+        assertEquals(listOf(false), host.reportedClose)
+    }
+
+    @Test fun failedCloseWithCloseEffectReportsOnceAndNeverRecursesInTheSameCall() {
+        val (lease, host, _) = reserve()
+        AdapterBridgeState.workFailedEffects = LifecycleEffect.CAMERA_CLOSE
+        host.closeOutcomes.addAll(listOf(false, true))
+        var first: Boolean? = null
+        RustCameraAdapter.closeWithoutSnapshot { first = it }
+        assertEquals(false, first)
+        assertEquals(1, host.closeCalls)
+        assertEquals(1, AdapterBridgeState.events.count {
+            it.first == LifecycleEvent.CAMERA_WORK_FAILED && it.second == lease.cameraId
+        })
+        assertEquals(listOf(false), host.reportedClose)
+        AdapterBridgeState.workFailedEffects = 0
+        var second: Boolean? = null
+        RustCameraAdapter.closeWithoutSnapshot { second = it }
+        assertEquals(true, second)
+        assertEquals(2, host.closeCalls)
+        assertEquals(1, AdapterBridgeState.events.count {
+            it.first == LifecycleEvent.CAMERA_WORK_FAILED && it.second == lease.cameraId
+        })
+        assertEquals(1, AdapterBridgeState.events.count {
+            it.first == LifecycleEvent.CAMERA_CAPTURE_CLOSED && it.second == lease.cameraId
+        })
+        assertEquals(listOf(false), host.reportedClose)
     }
 
     @Test fun pauseAndResumeEachAckOnceAfterTheirHardwareActionsFinish() {
@@ -243,6 +282,7 @@ class RustCameraAdapterTest {
         RustCameraAdapter.sync()
         assertEquals(listOf(CameraAction.FENCE, CameraAction.REBIND, CameraAction.TORCH), host.actions)
         assertTrue(host.ingress.isEmpty())
+        AdapterBridgeState.phase = CameraPhase.ACTIVE
         RustCameraAdapter.openIngress(lease.cameraId)
         assertEquals(listOf(lease.cameraId), host.ingress)
     }

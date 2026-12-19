@@ -32,6 +32,9 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Work failures never latch a cleanup fault; only a failed physical close does. */
+internal fun cameraFailureFacts(@Suppress("UNUSED_PARAMETER") error: String): Int = 0
+
 internal class QrCameraViewFactory(
     private val activity: MainActivity,
     private val messenger: BinaryMessenger,
@@ -627,7 +630,7 @@ internal class QrCameraView(
         // A bad QR, decoder error or failed start is an ordinary work failure.
         // Only a failed physical close may latch a cleanup fault.
         RustCameraAdapter.reportEvent(
-            LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId, 0,
+            LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId, cameraFailureFacts(error),
         )
         if (current.purpose != CameraPurpose.UNIFIED) emitResult(errorResponse(error))
     }
