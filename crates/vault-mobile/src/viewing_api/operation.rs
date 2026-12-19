@@ -259,11 +259,32 @@ impl PolicyState {
     }
 }
 
-fn biometric_purpose(kind: u32) -> u32 {
+fn reauthorize_kind(kind: u32) -> bool {
+    matches!(
+        kind,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+            | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
+            | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+    )
+}
+
+/// The factor rule belongs to the protected intent, not to a caller-chosen
+/// kind. A phrase intent can never be reduced to the signing policy.
+fn intent_biometric_purpose(kind: u32, intent: &[u8]) -> Option<u32> {
+    match (kind, *intent.first()?) {
+        (VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL, 1 | 2 | 3) => {
+            Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_SIGNING)
+        }
+        (VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL, 6) => {
+            Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT)
+        }
+        (VAULT_CREDENTIAL_KIND_PHRASE_VIEW, 4) => Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE),
+        _ => None,
+    }
+}
+
+fn simple_biometric_purpose(kind: u32) -> u32 {
     match kind {
-        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL => VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_SIGNING,
-        VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL => VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT,
-        VAULT_CREDENTIAL_KIND_PHRASE_VIEW => VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE,
         VAULT_CREDENTIAL_KIND_UNLOCK => VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK,
         VAULT_CREDENTIAL_KIND_DELETE => VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE,
         _ => VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_NONE,
@@ -385,12 +406,14 @@ struct CredentialFlow {
     deadline_ms: u64,
     now_ms: u64,
     policy: Option<PolicyState>,
+    expected_policy: Option<u32>,
+    admission_identity: Option<[u8; 17]>,
+    identity: Option<[u8; 17]>,
     biometric_purpose: u32,
     biometric_required: bool,
     biometric_retired: bool,
     retire_continue: bool,
     prepared_outcome: Option<u32>,
-    identity_present: bool,
     settlement_changed: bool,
     root: Option<Arc<Zeroizing<Vec<u8>>>>,
     wallet_token: Option<Arc<Zeroizing<Vec<u8>>>>,
@@ -415,6 +438,9 @@ impl CredentialFlow {
         intent: &[u8],
         session: &[u8],
         now_ms: u64,
+        expected_policy: Option<u32>,
+        admission_identity: Option<[u8; 17]>,
+        biometric_purpose: u32,
     ) -> Self {
         let mut flow = Self {
             ticket,
@@ -435,12 +461,14 @@ impl CredentialFlow {
             deadline_ms: now_ms.saturating_add(FLOW_TIMEOUT_MS),
             now_ms,
             policy: None,
-            biometric_purpose: biometric_purpose(kind),
+            expected_policy,
+            admission_identity,
+            identity: None,
+            biometric_purpose,
             biometric_required: false,
             biometric_retired: false,
             retire_continue: false,
             prepared_outcome: None,
-            identity_present: false,
             settlement_changed: false,
             root: None,
             wallet_token: None,
@@ -453,16 +481,24 @@ impl CredentialFlow {
             cancel_reason: None,
             generation: 0,
         };
-        if kind_needs_policy(kind) {
-            flow.advance(Phase::Policy, VAULT_CREDENTIAL_ACTION_POLICY_READ);
-        } else {
-            flow.advance(Phase::Root, VAULT_CREDENTIAL_ACTION_ROOT_READ);
-        }
+        flow.advance(Phase::Root, VAULT_CREDENTIAL_ACTION_ROOT_READ);
         flow
     }
 
     fn active(&self) -> bool {
         self.phase != Phase::Terminal
+    }
+
+    fn kind_needs_identity(&self) -> bool {
+        kind_needs_policy(self.kind)
+    }
+
+    fn identity_or_expected_mismatch(&self, identity: Option<[u8; 17]>) -> bool {
+        if identity.is_none() {
+            return true;
+        }
+        self.admission_identity
+            .is_some_and(|expected| identity != Some(expected))
     }
 
     fn snapshot(&self) -> VaultCredentialSnapshot {
@@ -691,6 +727,17 @@ fn valid_session(session: &[u8]) -> bool {
     session.len() == 8 && session.iter().any(|b| *b != 0)
 }
 
+fn selected_credential_identity(owner: &ViewingOwner) -> Option<[u8; 17]> {
+    if super::selection_mutation_pending(owner) {
+        return None;
+    }
+    let wallet = owner.wallet.as_ref()?;
+    let mut identity = [0u8; 17];
+    identity[0] = wallet.credential_method() as u8;
+    identity[1..].copy_from_slice(&wallet.selection().wallet_id());
+    Some(identity)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn begin_inner(
     ticket: u64,
@@ -702,6 +749,7 @@ fn begin_inner(
     session: &[u8],
     now_ms: u64,
     facts: u32,
+    expected_signing_policy: u32,
 ) -> VaultLifecycleResult {
     if ticket == 0
         || !valid_kind(kind)
@@ -713,19 +761,31 @@ fn begin_inner(
     {
         return invalid_result();
     }
-    let reauthorize = matches!(
-        kind,
-        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
-            | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
-            | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
-    );
-    if reauthorize {
+    let reauthorize = reauthorize_kind(kind);
+    let (biometric_purpose, expected_policy) = if reauthorize {
         if !valid_reauthorize_intent(intent) || !valid_session(session) {
             return invalid_result();
         }
-    } else if !intent.is_empty() || !session.is_empty() {
-        return invalid_input();
-    }
+        let Some(biometric_purpose) = intent_biometric_purpose(kind, intent) else {
+            return invalid_result();
+        };
+        if !matches!(
+            expected_signing_policy,
+            VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL
+                | VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS
+        ) {
+            return invalid_input();
+        }
+        (biometric_purpose, Some(expected_signing_policy))
+    } else {
+        if expected_signing_policy != 0 {
+            return invalid_input();
+        }
+        if !intent.is_empty() || !session.is_empty() {
+            return invalid_input();
+        }
+        (simple_biometric_purpose(kind), None)
+    };
     if parent == ticket {
         return invalid_input();
     }
@@ -778,8 +838,26 @@ fn begin_inner(
     {
         owner.operation.consumed_parents.push(old.parent);
     }
+    let admission_identity = if reauthorize {
+        let Some(identity) = selected_credential_identity(&owner) else {
+            return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE);
+        };
+        Some(identity)
+    } else {
+        None
+    };
     let flow = CredentialFlow::new(
-        ticket, kind, purpose, parent, method, intent, session, now_ms,
+        ticket,
+        kind,
+        purpose,
+        parent,
+        method,
+        intent,
+        session,
+        now_ms,
+        expected_policy,
+        admission_identity,
+        biometric_purpose,
     );
     let result = result_for(&flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     owner.operation.flow = Some(flow);
@@ -814,6 +892,7 @@ pub unsafe extern "C" fn vault_credential_begin(
     session_len: usize,
     now_ms: u64,
     facts: u32,
+    expected_signing_policy: u32,
 ) -> VaultLifecycleResult {
     let intent = match copy_bounded(intent, intent_len, 64) {
         Ok(value) => value,
@@ -824,7 +903,16 @@ pub unsafe extern "C" fn vault_credential_begin(
         Err(_) => return invalid_input_result(),
     };
     begin_inner(
-        ticket, kind, purpose, parent, method, &intent, &session, now_ms, facts,
+        ticket,
+        kind,
+        purpose,
+        parent,
+        method,
+        &intent,
+        &session,
+        now_ms,
+        facts,
+        expected_signing_policy,
     )
 }
 
@@ -1290,7 +1378,7 @@ pub unsafe extern "C" fn vault_credential_probe(
         flow.wallet_token = None;
         flow.reservation_counter = None;
         flow.prepared_counter = None;
-        flow.identity_present = false;
+        flow.identity = None;
         flow.delay_ms = 0;
         flow.delay_until = 0;
         flow.feedback = VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH;
@@ -1355,9 +1443,34 @@ pub unsafe extern "C" fn vault_credential_probe(
             }
             return result;
         }
+        let identity = if reply.extra.len() == 17 {
+            let mut value = [0u8; 17];
+            value.copy_from_slice(&reply.extra);
+            Some(value)
+        } else {
+            None
+        };
+        let identity_mismatch =
+            flow.kind_needs_identity() && flow.identity_or_expected_mismatch(identity);
+        if identity_mismatch {
+            let cleanup = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
+            flow.wallet_token = cleanup.clone();
+            let outcome = if flow.admission_identity.is_some() {
+                VAULT_CREDENTIAL_OUTCOME_DENIED
+            } else {
+                VAULT_CREDENTIAL_OUTCOME_STORAGE
+            };
+            flow.complete(outcome);
+            let result = result_for(flow, outcome, now_ms);
+            drop(owner);
+            if cleanup.is_some() {
+                let _ = cancel_wallet(cleanup);
+            }
+            return result;
+        }
         flow.wallet_token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
         flow.prepared_counter = Some(Zeroizing::new(reply.counter.to_vec()));
-        flow.identity_present = reply.extra.len() == 17;
+        flow.identity = identity;
         flow.advance(
             Phase::Checkpoint,
             VAULT_CREDENTIAL_ACTION_SETTLEMENT_CHECKPOINT,
@@ -1421,24 +1534,44 @@ pub unsafe extern "C" fn vault_credential_work_done(
                     return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
                 }
                 if status != VAULT_CREDENTIAL_WORK_RESULT_OK {
-                    let outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
-                    flow.complete(outcome);
-                    return result_for(flow, outcome, now_ms);
+                    cleanup_requested = true;
+                    cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
+                    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+                } else if let Some(policy) = PolicyState::decode(bytes.as_slice()) {
+                    if flow.expired(now_ms) {
+                        cleanup_requested = true;
+                        cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_EXPIRED;
+                        result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+                    } else if flow
+                        .expected_policy
+                        .is_some_and(|expected| expected != policy.signing_policy)
+                    {
+                        cleanup_requested = true;
+                        cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_DENIED;
+                        result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+                    } else {
+                        flow.policy = Some(policy);
+                        flow.biometric_required =
+                            requires_biometric(flow.biometric_purpose, policy);
+                        if flow.biometric_required {
+                            if flow.identity.is_none() {
+                                cleanup_requested = true;
+                                cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
+                                result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+                            } else {
+                                flow.advance(Phase::Biometric, VAULT_CREDENTIAL_ACTION_BIOMETRIC);
+                                result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+                            }
+                        } else {
+                            flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+                            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+                        }
+                    }
+                } else {
+                    cleanup_requested = true;
+                    cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
+                    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 }
-                let Some(policy) = PolicyState::decode(bytes.as_slice()) else {
-                    let outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
-                    flow.complete(outcome);
-                    return result_for(flow, outcome, now_ms);
-                };
-                if flow.expired(now_ms) {
-                    let outcome = VAULT_CREDENTIAL_OUTCOME_EXPIRED;
-                    flow.complete(outcome);
-                    return result_for(flow, outcome, now_ms);
-                }
-                flow.policy = Some(policy);
-                flow.biometric_required = requires_biometric(flow.biometric_purpose, policy);
-                flow.advance(Phase::Root, VAULT_CREDENTIAL_ACTION_ROOT_READ);
-                result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
             }
             Phase::Root => {
                 if work != VAULT_CREDENTIAL_WORK_ROOT_READ {
@@ -1506,14 +1639,13 @@ pub unsafe extern "C" fn vault_credential_work_done(
                     cleanup_requested = true;
                     cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_EXPIRED;
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+                } else if kind_needs_policy(flow.kind) {
+                    // Read the policy for the identity the credential just
+                    // matched, never for whichever wallet was selected earlier.
+                    flow.advance(Phase::Policy, VAULT_CREDENTIAL_ACTION_POLICY_READ);
+                    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 } else {
-                    // The settlement counter is durable before any biometric
-                    // prompt is issued.
-                    if flow.identity_present && flow.biometric_required {
-                        flow.advance(Phase::Biometric, VAULT_CREDENTIAL_ACTION_BIOMETRIC);
-                    } else {
-                        flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
-                    }
+                    flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 }
             }
@@ -1620,7 +1752,10 @@ pub extern "C" fn vault_credential_work(ticket: u64) -> VaultCredentialWork {
     }
     let (work, bytes) = match flow.phase {
         Phase::Root => (VAULT_CREDENTIAL_WORK_ROOT_READ, Vec::new()),
-        Phase::Policy => (VAULT_CREDENTIAL_WORK_POLICY_READ, Vec::new()),
+        Phase::Policy => (
+            VAULT_CREDENTIAL_WORK_POLICY_READ,
+            flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
+        ),
         Phase::CounterWrite => (
             VAULT_CREDENTIAL_WORK_COUNTER_WRITE,
             flow.reservation_counter
@@ -1848,7 +1983,7 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
         flow.wallet_token = None;
         flow.reservation_counter = None;
         flow.prepared_counter = None;
-        flow.identity_present = false;
+        flow.identity = None;
         if !retry_unlock {
             flow.root = None;
         }
@@ -2025,7 +2160,7 @@ pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> Vaul
             flow.wallet_token = None;
             flow.reservation_counter = None;
             flow.prepared_counter = None;
-            flow.identity_present = false;
+            flow.identity = None;
             flow.settlement_changed = false;
             let delay = reply.wait.min(3_600_000);
             flow.delay_ms = delay;
@@ -2235,6 +2370,7 @@ pub(super) fn credential_event(
                 &[],
                 now_ms,
                 facts & KNOWN_FACTS,
+                0,
             )
         }
         LIFECYCLE_CREDENTIAL_SUBMIT => {

@@ -26,7 +26,7 @@ fn end_ticket(ticket: u64) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn begin_with(
+fn begin_with_policy(
     ticket: u64,
     kind: u32,
     purpose: u32,
@@ -35,6 +35,7 @@ fn begin_with(
     intent: &[u8],
     session: &[u8],
     now_ms: u64,
+    expected_signing_policy: u32,
 ) -> VaultLifecycleResult {
     let intent_ptr = if intent.is_empty() {
         std::ptr::null()
@@ -59,8 +60,35 @@ fn begin_with(
             session.len(),
             now_ms,
             FOREGROUND,
+            expected_signing_policy,
         )
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_with(
+    ticket: u64,
+    kind: u32,
+    purpose: u32,
+    parent: u64,
+    method: u32,
+    intent: &[u8],
+    session: &[u8],
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let expected = if matches!(
+        kind,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+            | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
+            | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+    ) {
+        VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL
+    } else {
+        0
+    };
+    begin_with_policy(
+        ticket, kind, purpose, parent, method, intent, session, now_ms, expected,
+    )
 }
 
 fn begin(
@@ -179,20 +207,8 @@ fn selected_session() -> Vec<u8> {
 
 /// Drives policy read, root read and the first prompt acknowledgement up to a
 /// live prompt token. Returns the root and current snapshot.
-fn drive_to_prompt(ticket: u64, root: &[u8], policy_bytes: &[u8]) -> VaultCredentialSnapshot {
-    let mut snap = snapshot(ticket);
-    if snap.action & VAULT_CREDENTIAL_ACTION_POLICY_READ != 0 {
-        let result = work_done(
-            ticket,
-            VAULT_CREDENTIAL_WORK_POLICY_READ,
-            VAULT_CREDENTIAL_WORK_RESULT_OK,
-            policy_bytes,
-            NOW,
-        );
-        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-        assert_ne!(result.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
-        snap = snapshot(ticket);
-    }
+fn drive_to_prompt(ticket: u64, root: &[u8], _policy_bytes: &[u8]) -> VaultCredentialSnapshot {
+    let snap = snapshot(ticket);
     assert_eq!(
         snap.action, VAULT_CREDENTIAL_ACTION_ROOT_READ,
         "root read action"
@@ -205,7 +221,7 @@ fn drive_to_prompt(ticket: u64, root: &[u8], policy_bytes: &[u8]) -> VaultCreden
         NOW,
     );
     assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    snap = snapshot(ticket);
+    let snap = snapshot(ticket);
     assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_PROMPT, "prompt action");
     let acked = ack(ticket);
     assert_eq!(acked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
@@ -256,6 +272,26 @@ fn complete_checkpoint(ticket: u64, now_ms: u64) -> VaultCredentialSnapshot {
     snapshot(ticket)
 }
 
+fn complete_policy(ticket: u64, policy_bytes: &[u8], now_ms: u64) -> VaultCredentialSnapshot {
+    let (work, identity) = work_bytes(ticket);
+    assert_eq!(work, VAULT_CREDENTIAL_WORK_POLICY_READ);
+    assert_eq!(
+        identity.len(),
+        17,
+        "probe identity is delivered to policy read"
+    );
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_POLICY_READ);
+    let result = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_POLICY_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        policy_bytes,
+        now_ms,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    snapshot(ticket)
+}
+
 fn finish_commit_ack(ticket: u64, now_ms: u64) -> (VaultLifecycleResult, VaultLifecycleResult) {
     let committed = crate::vault_credential_commit(ticket, now_ms);
     assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
@@ -277,7 +313,7 @@ fn selected_phrase_flow() -> (Vec<u8>, Vec<u8>, u64) {
         &session,
     );
     assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_POLICY_READ);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ROOT_READ);
     (root, session, ticket)
 }
 
@@ -340,7 +376,8 @@ fn policy_read_unreadable_uncertain_lost_or_invalid_fails_closed_as_storage() {
         ),
     ] {
         let _guard = crate::lock_process_owner_for_test();
-        let session = [1u8; 8];
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let session = selected_session();
         let intent = phrase_intent();
         let (ticket, result) = begin(
             VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -351,6 +388,17 @@ fn policy_read_unreadable_uncertain_lost_or_invalid_fails_closed_as_storage() {
             &session,
         );
         assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE, "{case}");
+        drive_to_prompt(ticket, &root, &[]);
+        drive_to_counter_write(ticket, NOW);
+        complete_counter_write(ticket, NOW);
+        assert_eq!(
+            probe(ticket, PIN, &[], NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(
+            complete_checkpoint(ticket, NOW).action,
+            VAULT_CREDENTIAL_ACTION_POLICY_READ
+        );
         let response = work_done(
             ticket,
             VAULT_CREDENTIAL_WORK_POLICY_READ,
@@ -380,38 +428,151 @@ fn policy_read_unreadable_uncertain_lost_or_invalid_fails_closed_as_storage() {
 }
 
 #[test]
-fn policy_matrix_for_signing_account_phrase_and_unlock() {
-    // Drive the owner's public flow through policy -> root -> prompt and
-    // compare the biometric decision after a checkpoint for purposes that can
-    // reach it without a selected wallet: all four policy rows are pinned by
-    // the decision matrix encoded in the prompt/action behavior below. The
-    // internal table is tested directly in the operation module.
+fn policy_read_uses_probe_identity_and_refuses_a_changed_signing_policy() {
     let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let mut intent = phrase_intent();
+    intent[0] = 6;
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &intent,
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, NOW);
+    complete_counter_write(ticket, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        complete_checkpoint(ticket, NOW).action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    let (work, identity) = work_bytes(ticket);
+    assert_eq!(work, VAULT_CREDENTIAL_WORK_POLICY_READ);
+    let current_identity = call(22, [&[]; 8]).extra;
+    assert_eq!(
+        identity.as_slice(),
+        current_identity.as_slice(),
+        "policy reads the matched identity"
+    );
+    let changed = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_POLICY_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &policy(true, 2),
+        NOW,
+    );
+    assert_eq!(changed.reply, VAULT_CREDENTIAL_OUTCOME_DENIED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_DENIED);
+    assert_eq!(snap.action, 0);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    end_ticket(ticket);
+}
+
+#[test]
+fn kind_and_protected_intent_must_match_and_the_intent_selects_the_factor_rule() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    // A phrase intent cannot be submitted as a signing approval.
+    let ticket = credential_ticket();
+    let mismatch = begin_with_policy(
+        ticket,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &phrase_intent(),
+        &session,
+        NOW,
+        VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL,
+    );
+    assert_eq!(mismatch.status, VaultNativeStatus::InvalidInput);
+    end_ticket(ticket);
+    // A signing intent cannot be submitted as phrase viewing.
+    let ticket = credential_ticket();
+    let mismatch = begin_with_policy(
+        ticket,
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+        NOW,
+        VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL,
+    );
+    assert_eq!(mismatch.status, VaultNativeStatus::InvalidInput);
+    end_ticket(ticket);
+    // The matching phrase intent always asks the enrolled factor even when the
+    // signing policy is credential-only.
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &phrase_intent(),
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, NOW);
+    complete_counter_write(ticket, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        complete_checkpoint(ticket, NOW).action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    assert_eq!(
+        complete_policy(ticket, &policy(true, 1), NOW).action,
+        VAULT_CREDENTIAL_ACTION_BIOMETRIC
+    );
+    let _ = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
+    end_ticket(ticket);
+}
+
+#[test]
+fn policy_matrix_for_signing_account_phrase_and_unlock() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let mut account_intent = phrase_intent();
+    account_intent[0] = 6;
     for kind in [
         VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
         VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
-        VAULT_CREDENTIAL_KIND_UNLOCK,
     ] {
-        // Policy read precedes root and prompt for every purpose; unreadable
-        // policy never silently defaults to credential-only.
-        let intent = if kind == VAULT_CREDENTIAL_KIND_UNLOCK {
-            Vec::new()
-        } else {
-            phrase_intent()
-        };
-        let session = if kind == VAULT_CREDENTIAL_KIND_UNLOCK {
-            Vec::new()
-        } else {
-            vec![1u8; 8]
-        };
-        let purpose = if kind == VAULT_CREDENTIAL_KIND_UNLOCK {
-            VAULT_CREDENTIAL_PURPOSE_UNLOCK
-        } else {
-            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE
+        let (intent, session, purpose) = match kind {
+            VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL => (
+                signing_intent(),
+                session.clone(),
+                VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            ),
+            VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL => (
+                account_intent.clone(),
+                session.clone(),
+                VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            ),
+            _ => (
+                phrase_intent(),
+                session.clone(),
+                VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            ),
         };
         let ticket = credential_ticket();
-        let result = begin_with(
+        let result = begin_with_policy(
             ticket,
             kind,
             purpose,
@@ -420,12 +581,25 @@ fn policy_matrix_for_signing_account_phrase_and_unlock() {
             &intent,
             &session,
             NOW,
+            VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL,
         );
         assert_eq!(result.status, VaultNativeStatus::Ok);
         assert_eq!(
             snapshot(ticket).action,
-            VAULT_CREDENTIAL_ACTION_POLICY_READ,
+            VAULT_CREDENTIAL_ACTION_ROOT_READ,
             "kind {kind}"
+        );
+        drive_to_prompt(ticket, &root, &[]);
+        drive_to_counter_write(ticket, NOW);
+        complete_counter_write(ticket, NOW);
+        assert_eq!(
+            probe(ticket, PIN, &[], NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(
+            complete_checkpoint(ticket, NOW).action,
+            VAULT_CREDENTIAL_ACTION_POLICY_READ,
+            "kind {kind} reads policy only after the matched credential"
         );
         let refused = work_done(
             ticket,
@@ -434,9 +608,48 @@ fn policy_matrix_for_signing_account_phrase_and_unlock() {
             &[1, 1],
             NOW,
         );
-        assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
+        assert_eq!(
+            refused.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE,
+            "kind {kind}"
+        );
         end_ticket(ticket);
     }
+    // Unlock runs without a selected viewing wallet. Policy still follows the
+    // credential comparison that identifies the wallet.
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let ticket = credential_ticket();
+    let result = begin_with_policy(
+        ticket,
+        VAULT_CREDENTIAL_KIND_UNLOCK,
+        VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+        NOW,
+        0,
+    );
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, NOW);
+    complete_counter_write(ticket, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        complete_checkpoint(ticket, NOW).action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    let refused = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_POLICY_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_UNCERTAIN,
+        &[1, 1],
+        NOW,
+    );
+    assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
+    end_ticket(ticket);
 }
 
 #[test]
@@ -474,8 +687,13 @@ fn attempt_order_requires_matching_counter_readback_and_checkpoints_before_biome
     assert_eq!(replay_probe.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
     let snap_after_checkpoint = complete_checkpoint(ticket, NOW);
     assert_eq!(
-        snap_after_checkpoint.action, VAULT_CREDENTIAL_ACTION_BIOMETRIC,
-        "checkpoint readback precedes biometric"
+        snap_after_checkpoint.action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    let snap_after_policy = complete_policy(ticket, &policy(true, 1), NOW);
+    assert_eq!(
+        snap_after_policy.action, VAULT_CREDENTIAL_ACTION_BIOMETRIC,
+        "checkpoint readback and policy precede biometric"
     );
     let success =
         crate::vault_credential_biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, NOW);
@@ -628,7 +846,11 @@ fn late_ack_after_cancel_reports_completed_changed_and_cancel_after_ack_keeps_su
     let probed = probe(ticket, PIN, &[], NOW);
     assert_eq!(probed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     let checkpoint = complete_checkpoint(ticket, NOW);
-    assert_eq!(checkpoint.action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    assert_eq!(checkpoint.action, VAULT_CREDENTIAL_ACTION_POLICY_READ);
+    assert_eq!(
+        complete_policy(ticket, &policy(false, 1), NOW).action,
+        VAULT_CREDENTIAL_ACTION_COMMIT
+    );
     let committed = crate::vault_credential_commit(ticket, NOW);
     assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
@@ -923,6 +1145,10 @@ fn signing_approval_child_consumed_lease_and_one_use_grant() {
     );
     assert_eq!(
         complete_checkpoint(ticket, NOW).action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    assert_eq!(
+        complete_policy(ticket, &policy(false, 1), NOW).action,
         VAULT_CREDENTIAL_ACTION_COMMIT
     );
     let (_, acknowledged) = finish_commit_ack(ticket, NOW);
@@ -960,7 +1186,8 @@ fn signing_approval_child_consumed_lease_and_one_use_grant() {
 #[test]
 fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
     let _guard = crate::lock_process_owner_for_test();
-    let session = [1u8; 8];
+    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
     let intent = phrase_intent();
     let (ticket, result) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -985,7 +1212,7 @@ fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
     assert_eq!(snapshot(ticket).action, 0);
     let moved = work_done(
         ticket,
-        VAULT_CREDENTIAL_WORK_POLICY_READ,
+        VAULT_CREDENTIAL_WORK_ROOT_READ,
         VAULT_CREDENTIAL_WORK_RESULT_LOST,
         &[],
         NOW,
@@ -1040,6 +1267,10 @@ fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected
         );
         assert_eq!(
             complete_checkpoint(ticket, NOW).action,
+            VAULT_CREDENTIAL_ACTION_POLICY_READ
+        );
+        assert_eq!(
+            complete_policy(ticket, &policy(true, 1), NOW).action,
             VAULT_CREDENTIAL_ACTION_BIOMETRIC
         );
         let invalidated = crate::vault_credential_biometric_done(
@@ -1080,13 +1311,17 @@ fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected
         let session = selected_session();
         let mut intent = vec![0x7c; 33];
         intent[0] = 6;
-        let (ticket, result) = begin(
+        let ticket = credential_ticket();
+        let result = begin_with_policy(
+            ticket,
             VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
             VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
             0,
             VAULT_CREDENTIAL_METHOD_PIN,
             &intent,
             &session,
+            NOW,
+            VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS,
         );
         assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
         drive_to_prompt(ticket, &root, &policy(true, 2));
@@ -1098,6 +1333,10 @@ fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected
         );
         assert_eq!(
             complete_checkpoint(ticket, NOW).action,
+            VAULT_CREDENTIAL_ACTION_POLICY_READ
+        );
+        assert_eq!(
+            complete_policy(ticket, &policy(true, 2), NOW).action,
             VAULT_CREDENTIAL_ACTION_BIOMETRIC
         );
         let invalidated = crate::vault_credential_biometric_done(
@@ -1155,7 +1394,14 @@ fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected
             probe(ticket, PIN, &[], NOW).reply,
             VAULT_CREDENTIAL_OUTCOME_NONE
         );
-        complete_checkpoint(ticket, NOW);
+        assert_eq!(
+            complete_checkpoint(ticket, NOW).action,
+            VAULT_CREDENTIAL_ACTION_POLICY_READ
+        );
+        assert_eq!(
+            complete_policy(ticket, &policy(true, 1), NOW).action,
+            VAULT_CREDENTIAL_ACTION_BIOMETRIC
+        );
         let result = crate::vault_credential_biometric_done(ticket, outcome, NOW);
         assert_eq!(result.reply, expected);
         let snap = snapshot(ticket);
@@ -1206,11 +1452,8 @@ fn unknown_cancel_is_absent_and_old_or_foreign_events_do_not_change_the_live_flo
 #[test]
 fn step_event_purpose_matrix_drives_policy_root_prompt_and_cancel_for_every_kind() {
     let _guard = crate::lock_process_owner_for_test();
-    let root = vault_store::multi_wallet::RootRecord::generate()
-        .unwrap()
-        .protected_record()
-        .unwrap()
-        .to_vec();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
     type MatrixCase = (u32, u32, u32, Vec<u8>, Vec<u8>, Vec<u8>);
     let cases: [MatrixCase; 6] = [
         (
@@ -1249,7 +1492,11 @@ fn step_event_purpose_matrix_drives_policy_root_prompt_and_cancel_for_every_kind
             VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
             VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
             VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
-            phrase_intent(),
+            {
+                let mut intent = phrase_intent();
+                intent[0] = 6;
+                intent
+            },
             vec![1; 8],
             vec![0, 1],
         ),
@@ -1262,7 +1509,17 @@ fn step_event_purpose_matrix_drives_policy_root_prompt_and_cancel_for_every_kind
             vec![1, 1],
         ),
     ];
-    for (kind, purpose, expected_prompt, intent, session, policy_bytes) in cases {
+    for (kind, purpose, expected_prompt, intent, _case_session, _policy_bytes) in cases {
+        let session = if matches!(
+            kind,
+            VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+                | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
+                | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+        ) {
+            session.clone()
+        } else {
+            Vec::new()
+        };
         let (ticket, result) = begin(
             kind,
             purpose,
@@ -1272,21 +1529,6 @@ fn step_event_purpose_matrix_drives_policy_root_prompt_and_cancel_for_every_kind
             &session,
         );
         assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE, "begin {kind}");
-        if !policy_bytes.is_empty() {
-            assert_eq!(
-                snapshot(ticket).action,
-                VAULT_CREDENTIAL_ACTION_POLICY_READ,
-                "policy action {kind}"
-            );
-            let policy_result = work_done(
-                ticket,
-                VAULT_CREDENTIAL_WORK_POLICY_READ,
-                VAULT_CREDENTIAL_WORK_RESULT_OK,
-                &policy_bytes,
-                NOW,
-            );
-            assert_eq!(policy_result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-        }
         assert_eq!(
             snapshot(ticket).action,
             VAULT_CREDENTIAL_ACTION_ROOT_READ,

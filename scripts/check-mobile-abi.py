@@ -398,7 +398,8 @@ def check_credential_abi(library):
         "vault_credential_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
         "vault_credential_begin": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
                                     ctypes.c_uint64, ctypes.c_uint32, pointer, ctypes.c_size_t,
-                                    pointer, ctypes.c_size_t, ctypes.c_uint64, ctypes.c_uint32],
+                                    pointer, ctypes.c_size_t, ctypes.c_uint64, ctypes.c_uint32,
+                                    ctypes.c_uint32],
                                    LifecycleResult),
         "vault_credential_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t, ctypes.c_uint64],
                                     LifecycleResult),
@@ -445,7 +446,7 @@ def check_credential_abi(library):
         session = (ctypes.c_uint8 * 8).from_buffer_copy(bytes([1]) * 8)
         try:
             begun = library.vault_credential_begin(
-                ticket, 6, 6, 0, 1, intent, 33, session, 8, 1_000_000, 1,
+                ticket, 6, 6, 0, 1, intent, 33, session, 8, 1_000_000, 1, 1,
             )
         finally:
             ctypes.memset(intent, 0, 33)

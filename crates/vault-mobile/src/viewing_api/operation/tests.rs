@@ -130,6 +130,7 @@ fn second_prompt_token_generation_replaces_the_first_and_submit_is_one_use() {
             0,
             1_000,
             1,
+            0,
         )
     };
     assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
