@@ -457,6 +457,8 @@ impl SetupFlow {
             self.released_words_revision = None;
             self.quiz_protected = false;
             self.covered = false;
+            // Every terminal transition erases the recovery phrase draft.
+            crate::vault_api::setup_draft_reset();
         }
     }
 
@@ -1109,6 +1111,7 @@ pub extern "C" fn vault_setup_effects_done(
     flow.now_ms = now_ms;
     flow.retired = true;
     flow.cleanup = if fault { 2 } else { 1 };
+    crate::vault_api::setup_draft_reset();
     if fault {
         flow.refusal = VAULT_SETUP_REFUSAL_STORAGE;
         flow.quiz_cleanup_clean = false;
@@ -2306,6 +2309,9 @@ pub extern "C" fn vault_setup_erased(
         flow.action = VAULT_SETUP_ACTION_RETIRE;
         flow.pending_work = VAULT_SETUP_WORK_NONE;
         flow.after_erase = AfterErase::None;
+        flow.save = None;
+        flow.input.clear();
+        crate::vault_api::setup_draft_reset();
         flow.bump();
         return result_for(flow, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN, now_ms);
     }
@@ -2706,6 +2712,7 @@ pub unsafe extern "C" fn vault_setup_work_done(
                 flow.action = VAULT_SETUP_ACTION_SECRET_ERASE;
                 flow.pending_work = VAULT_SETUP_WORK_NONE;
                 flow.bump();
+                crate::vault_api::setup_draft_reset();
                 flow.ticket
             };
             let _ = owner.words.begin_erase(ticket_for_erase, cause);

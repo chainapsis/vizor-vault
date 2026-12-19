@@ -1919,6 +1919,75 @@ fn cancel_or_lock_while_save_is_pending_keeps_the_retry_and_completes_or_ends_at
 }
 
 #[test]
+fn recovery_phrase_draft_is_erased_after_failed_word_work_unclean_erase_and_deadline() {
+    // Failed word work erases the draft even before the word wipe report.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_REVEAL_WORDS, 0, NOW).reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let (kind, revision, words) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_DRAFT_WORDS);
+        assert_eq!(words.len(), 48);
+        let failed = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_DRAFT_WORDS,
+            VAULT_SETUP_WORK_RESULT_FAILED,
+            revision,
+            &[],
+            NOW + 1,
+        );
+        assert_eq!(failed.reply, VAULT_SETUP_OUTCOME_STORAGE);
+        crate::vault_api::assert_draft_empty_for_test();
+        assert_eq!(
+            erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW + 2).reply,
+            VAULT_SETUP_OUTCOME_STORAGE
+        );
+        crate::vault_api::assert_draft_empty_for_test();
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_FAILED);
+    }
+    // An unclean erase erases the draft at once.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let (_words, packet) = drive_to_quiz(ticket, NOW);
+        let answer = correct_position(&packet, &_words);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, answer, NOW).reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let unclean = erased(ticket, SETUP_CAUSE_EXPOSURE, false, NOW + 1);
+        assert_eq!(unclean.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+        crate::vault_api::assert_draft_empty_for_test();
+        assert_eq!(snapshot(ticket).cleanup, 2);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_FAILED);
+    }
+    // The save deadline during commit/ack also erases the draft.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        let _commit_revision = drive_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+        let deadline = NOW + 300_000;
+        let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
+        assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(
+            snapshot(ticket).outcome,
+            VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN
+        );
+        crate::vault_api::assert_draft_empty_for_test();
+    }
+}
+
+#[test]
 fn secret_holders_are_empty_before_save() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
