@@ -75,8 +75,8 @@ extension NativeBridge {
         credentialAttemptStarted?()
         return try store.perform(
           kind: kind, pin: pin,
-          willPromptBiometrics: { presentation in
-            try self.beginCredentialBiometrics(presentation, current: { use.isCurrent && current() })
+          willPromptBiometrics: { _ in
+            try self.beginCredentialBiometrics(current: { use.isCurrent && current() })
           },
           current: { use.isCurrent && current() })
       },
@@ -157,16 +157,11 @@ extension NativeBridge {
   }
 
   func beginCredentialBiometrics(current: @escaping () -> Bool) throws {
-    try beginCredentialBiometrics(nil, current: current)
-  }
-
-  func beginCredentialBiometrics(_ presentation: IOSVaultBiometrics.Presentation?,
-                                current: @escaping () -> Bool) throws {
     precondition(!Thread.isMainThread)
     guard current() else { throw IOSVaultFailure.cancelled }
     try DispatchQueue.main.sync {
       guard let prompt = session.credentialPrompt else { throw IOSVaultFailure.cancelled }
-      try prompt.beginBiometrics(presentation)
+      try prompt.beginBiometrics()
     }
     guard current() else { throw IOSVaultFailure.cancelled }
   }

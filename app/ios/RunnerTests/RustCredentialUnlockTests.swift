@@ -266,6 +266,8 @@ final class RustCredentialUnlockTests: XCTestCase {
     XCTAssertEqual(inventory["state"] as? String, "locked")
     XCTAssertEqual(inventory["recoveryEligible"] as? Bool, true)
     XCTAssertLessThan(elapsed, 5.0, "Unlock must not stall behind a 120s deadline")
+    XCTAssertTrue(try XCTUnwrap(fixture.bridge.testRustCredentialRelay.testLastObservedPIN).testBackingBytesAllZero,
+      "PIN backing memory must be overwritten after unlock completes")
     XCTAssertFalse(fixture.coordinator.hasCleanupFault)
     XCTAssertEqual(try competingRustBeginOutcome(), VAULT_CREDENTIAL_OUTCOME_NONE)
   }
@@ -372,6 +374,11 @@ final class RustCredentialUnlockTests: XCTestCase {
 
     XCTAssertNotNil(unlockResponse)
     XCTAssertEqual((lockResponse as? [String: Any])?["status"] as? String, "locked")
+    XCTAssertThrowsError(try fixture.store.selectedPresentation(),
+      "Lock during check must leave the wallet closed")
+    if let pin = fixture.bridge.testRustCredentialRelay.testLastObservedPIN {
+      XCTAssertTrue(pin.testBackingBytesAllZero, "PIN backing memory must be overwritten on Lock")
+    }
     XCTAssertFalse(fixture.coordinator.hasCleanupFault)
     XCTAssertEqual(try competingRustBeginOutcome(), VAULT_CREDENTIAL_OUTCOME_NONE)
   }
@@ -405,6 +412,8 @@ final class RustCredentialUnlockTests: XCTestCase {
     wait(for: [bgTriggered, unlockDone], timeout: 5)
 
     XCTAssertNotNil(unlockResponse)
+    XCTAssertThrowsError(try fixture.store.selectedPresentation(),
+      "Background during check must leave the wallet closed")
     XCTAssertFalse(fixture.coordinator.hasCleanupFault)
 
     // Return to foreground and wait for the background lock drain before checking idle.
@@ -617,6 +626,8 @@ final class RustCredentialUnlockTests: XCTestCase {
 
     XCTAssertEqual(revokedReason, "lock")
     XCTAssertNotNil(unlockResponse)
+    XCTAssertThrowsError(try fixture.store.selectedPresentation(),
+      "Background during check must leave the wallet closed")
     XCTAssertFalse(fixture.coordinator.hasCleanupFault)
   }
 
@@ -719,7 +730,7 @@ final class RustCredentialUnlockTests: XCTestCase {
     let wrongToken = FlutterStandardTypedData(bytes: Data(repeating: 0xAA, count: 32))
     let primary = FlutterStandardTypedData(bytes: Data([49, 50, 51, 52, 53, 54]))
     let started = IOSMonotonicClock.now()
-    let status = onMain {
+    _ = onMain {
       fixture.messenger.secretCall("verify", arguments: [
         "version": 1,
         "operation": operation,
@@ -729,14 +740,340 @@ final class RustCredentialUnlockTests: XCTestCase {
         "confirmation": NSNull(),
       ])
     }
-    let elapsed = IOSMonotonicClock.now() - started
-    XCTAssertLessThan(elapsed, 2.0, "Wrong token must reply immediately without waiting for deadline")
-    XCTAssertEqual(status, .staleRoute)
     wait(for: [done], timeout: 5)
-    XCTAssertEqual((response as? FlutterError)?.code, "vault_cancelled")
+    let elapsed = IOSMonotonicClock.now() - started
+    XCTAssertLessThan(elapsed, 2.0, "Wrong token must end immediately without waiting for deadline")
+    XCTAssertEqual((response as? [String: Any])?["status"] as? String, "cancelled")
+
+    // Without any manual revoke, a second unlock must start immediately.
+    let secondDone = expectation(description: "second unlock after wrong token")
+    var secondResponse: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        secondResponse = $0
+        secondDone.fulfill()
+      }
+    }
+    let secondChallenge = try XCTUnwrap(waitForChallenge(in: fixture.messenger, excludingToken: wrongToken.data))
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: secondChallenge, in: fixture.messenger)
+    wait(for: [secondDone], timeout: 5)
+    XCTAssertEqual((secondResponse as? [String: Any])?["status"] as? String, "opened")
+  }
+
+  func testUnlockInactiveDuringSubmitResumesWithFreshChallenge() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+
+    let done = expectation(description: "unlock completed after inactive submit")
+    var response: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        response = $0
+        done.fulfill()
+      }
+    }
+    let first = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    let firstToken = (first["token"] as? FlutterStandardTypedData)?.data
+
+    // App turns inactive right as user submits the last digit; then returns active.
+    onMain { fixture.bridge.willResignActive() }
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: first, in: fixture.messenger)
+    onMain {
+      fixture.bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: fixture.bridge)
+    }
+
+    let resumed = try XCTUnwrap(waitForChallenge(in: fixture.messenger, excludingToken: firstToken, timeout: 5))
+    XCTAssertEqual(resumed["purpose"] as? String, "unlock")
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: resumed, in: fixture.messenger)
+    wait(for: [done], timeout: 5)
+
+    XCTAssertEqual((response as? [String: Any])?["status"] as? String, "opened")
+    XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+  }
+
+  func testUnlockInvalidInputCancelsFlowSoNextUnlockStartsWithoutRevoke() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+
+    let done = expectation(description: "invalid input settled")
+    var response: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        response = $0
+        done.fulfill()
+      }
+    }
+    let first = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    let firstToken = (first["token"] as? FlutterStandardTypedData)?.data
+    let operation = try XCTUnwrap(first["operation"] as? String)
+    let token = try XCTUnwrap(first["token"] as? FlutterStandardTypedData)
+    _ = onMain {
+      fixture.messenger.secretCall("verify", arguments: [
+        "version": 1, "operation": operation, "token": token,
+        "method": "pin", "primary": FlutterStandardTypedData(bytes: Data("abc".utf8)),
+        "confirmation": NSNull(),
+      ])
+    }
+    wait(for: [done], timeout: 5)
+    XCTAssertEqual((response as? [String: Any])?["status"] as? String, "cancelled")
+
+    // Next unlock must NOT get vault_busy.
+    let secondDone = expectation(description: "second unlock succeeded")
+    var secondResponse: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        secondResponse = $0
+        secondDone.fulfill()
+      }
+    }
+    let second = try XCTUnwrap(waitForChallenge(in: fixture.messenger, excludingToken: firstToken))
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: second, in: fixture.messenger)
+    wait(for: [secondDone], timeout: 5)
+    XCTAssertEqual((secondResponse as? [String: Any])?["status"] as? String, "opened")
+  }
+
+  func testUnlockProbeTakesSoleOwnershipOfPINBeforeMainCanErase() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+
+    let probeHolding = expectation(description: "probe took sole ownership of PIN")
+    let releaseProbe = DispatchSemaphore(value: 0)
+    var takenPIN: IOSWalletPIN?
+    fixture.bridge.testRustCredentialRelay.testBeforeProbeCall = { pin in
+      takenPIN = pin
+      probeHolding.fulfill()
+      _ = releaseProbe.wait(timeout: .now() + 3)
+    }
+    defer {
+      fixture.bridge.testRustCredentialRelay.testBeforeProbeCall = nil
+      releaseProbe.signal()
+    }
+
+    let done = expectation(description: "unlock settled after cancel during probe")
+    var response: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        response = $0
+        done.fulfill()
+      }
+    }
+    let challenge = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: challenge, in: fixture.messenger)
+
+    wait(for: [probeHolding], timeout: 5)
+    // Cancel on main while PROBE holds the PIN: must NOT zero takenPIN before probe reads it.
+    onMain { fixture.bridge.testRustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_USER) }
+    XCTAssertTrue(takenPIN?.isComplete == true, "Main cancel must not erase PIN already taken by PROBE")
+    XCTAssertFalse(takenPIN?.testBackingBytesAllZero ?? true)
+    releaseProbe.signal()
+    wait(for: [done], timeout: 5)
+
+    XCTAssertNotNil(response)
+    XCTAssertTrue(takenPIN?.testBackingBytesAllZero == true, "PROBE must erase PIN after finishing")
+    XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+  }
+
+  func testUnlockOldAndNewRealOwnersRefuseEachOther() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+
+    // 1. Old owner (launchVaultPasscodeChange) needs an unlocked wallet.
+    let setupPin = IOSWalletPIN()
+    [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = setupPin.append($0) }
+    XCTAssertEqual(try fixture.store.perform(kind: .unlock, pin: setupPin, current: { true }).outcome, .ok)
+    let oldId = String(repeating: "c", count: 64)
+    let oldDone = expectation(description: "old passcode change cancelled")
+    onMain {
+      fixture.messenger.call("launchVaultPasscodeChange", arguments: ["version": 1, "id": oldId]) { _ in
+        oldDone.fulfill()
+      }
+    }
+    _ = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    let refusedUnlock = expectation(description: "unlock refused while old owner active")
+    var refusedUnlockValue: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        refusedUnlockValue = $0
+        refusedUnlock.fulfill()
+      }
+    }
+    wait(for: [refusedUnlock], timeout: 3)
+    XCTAssertEqual((refusedUnlockValue as? FlutterError)?.code, "vault_busy")
+    onMain {
+      fixture.messenger.call("cancelVaultPasscodeChange", arguments: ["version": 1, "id": oldId]) { _ in }
+    }
+    wait(for: [oldDone], timeout: 5)
+
+    // 2. New Rust unlock active -> old owner (launchVaultPasscodeChange) returns vault_busy.
+    let locked = expectation(description: "locked before rust unlock")
+    onMain {
+      fixture.messenger.call("lockVaultWallet", arguments: ["version": 1, "publicFramePainted": false]) { _ in
+        locked.fulfill()
+      }
+    }
+    wait(for: [locked], timeout: 5)
+    onMain {
+      fixture.bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: fixture.bridge)
+    }
+    let unlockDone = expectation(description: "unlock cancelled")
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) { _ in unlockDone.fulfill() }
+    }
+    let unlockChallenge = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    let refusedOld = expectation(description: "old owner refused while Rust unlock active")
+    var refusedOldValue: Any?
+    onMain {
+      fixture.messenger.call("launchVaultPasscodeChange", arguments: ["version": 1, "id": String(repeating: "d", count: 64)]) {
+        refusedOldValue = $0
+        refusedOld.fulfill()
+      }
+    }
+    wait(for: [refusedOld], timeout: 3)
+    XCTAssertEqual((refusedOldValue as? FlutterError)?.code, "vault_busy")
+
+    let op = try XCTUnwrap(unlockChallenge["operation"] as? String)
     XCTAssertEqual(
-      onMain { fixture.messenger.secretCall("revoke", arguments: ["version": 1, "operation": operation]) },
+      onMain { fixture.messenger.secretCall("revoke", arguments: ["version": 1, "operation": op]) },
       .accepted)
+    wait(for: [unlockDone], timeout: 5)
+  }
+
+  func testRelayHoldsOnExplicitRetryDelayUntilTimerFires() throws {
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    let use = try owner.acquireUse()
+    let mockWork = IsolatedPrivateWork(ticket: 50)
+    let workEffects = IOSPrivateWorkEffects { _ in mockWork }
+    let work = try XCTUnwrap(workEffects.begin(VAULT_WORK_CREDENTIAL) { _ in })
+
+    var scheduledCallback: (() -> Void)?
+    var scheduledDelay: TimeInterval?
+    var wakes = 0
+    var current = VaultCredentialSnapshot(
+      ticket: 50, action: VAULT_CREDENTIAL_ACTION_STEP, revision: 2,
+      outcome: VAULT_CREDENTIAL_OUTCOME_NONE, flags: 0, retry_delay_ms: 50
+    )
+    let relay = IOSRustCredentialRelay(
+      worker: DispatchQueue(label: "rust-cred-retry-delay-test"),
+      workEffects: workEffects,
+      storageGate: gate,
+      schedule: { delay, callback in
+        scheduledDelay = delay
+        scheduledCallback = callback
+        return {}
+      },
+      effects: .init(
+        readRoot: { _ in },
+        readPolicy: { _ in (false, VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL) },
+        evaluateBiometric: { _, _ in VAULT_CREDENTIAL_BIOMETRIC_NOT_CONFIGURED },
+        retireBiometric: { _ in },
+        biometryDisplayName: { "Face ID" },
+        lockAfterCancelledUnlock: {},
+        unlockCompletedPayload: { nil },
+        selectedSession: { nil },
+        clock: { Data(repeating: 1, count: 24) },
+        safe: { true },
+        sendRevoked: { _, _ in },
+        applyResult: { _ in },
+        wake: { wakes += 1 }
+      ),
+      readSnapshot: { _ in current }
+    )
+    let done = expectation(description: "settled after retry timer")
+    onMain {
+      relay.testSyncSynthetic(id: String(repeating: "e", count: 64), ticket: 50,
+                              work: work, storageOwner: owner, storageUse: use) { _ in done.fulfill() }
+      XCTAssertEqual(scheduledDelay ?? 0, 0.05, accuracy: 0.001)
+      XCTAssertEqual(wakes, 0, "Timer must not fire synchronously")
+      XCTAssertTrue(relay.hasActiveFlow)
+
+      current = VaultCredentialSnapshot(ticket: 50, action: 0, revision: 3,
+                                        outcome: VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+                                        flags: 0, retry_delay_ms: 0)
+      scheduledCallback?()
+    }
+    wait(for: [done], timeout: 3)
+    XCTAssertEqual(wakes, 1, "Relay timer must send WAKE and re-read snapshot")
+  }
+
+  func testRelaySendsOperationRevokedExpiredAtKeypad() throws {
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    let use = try owner.acquireUse()
+    let mockWork = IsolatedPrivateWork(ticket: 51)
+    let workEffects = IOSPrivateWorkEffects { _ in mockWork }
+    let work = try XCTUnwrap(workEffects.begin(VAULT_WORK_CREDENTIAL) { _ in })
+
+    var revokedReason: String?
+    let revoked = expectation(description: "operationRevoked expired sent")
+    let relay = IOSRustCredentialRelay(
+      worker: DispatchQueue(label: "rust-cred-expiry-test"),
+      workEffects: workEffects,
+      storageGate: gate,
+      effects: .init(
+        readRoot: { _ in },
+        readPolicy: { _ in (false, VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL) },
+        evaluateBiometric: { _, _ in VAULT_CREDENTIAL_BIOMETRIC_NOT_CONFIGURED },
+        retireBiometric: { _ in },
+        biometryDisplayName: { "Face ID" },
+        lockAfterCancelledUnlock: {},
+        unlockCompletedPayload: { nil },
+        selectedSession: { nil },
+        clock: { Data(repeating: 1, count: 24) },
+        safe: { true },
+        sendRevoked: { _, reason in revokedReason = reason; revoked.fulfill() },
+        applyResult: { _ in },
+        wake: {}
+      ),
+      readSnapshot: { _ in
+        VaultCredentialSnapshot(ticket: 51, action: 0, revision: 4,
+                                outcome: VAULT_CREDENTIAL_OUTCOME_EXPIRED,
+                                flags: 0, retry_delay_ms: 0)
+      }
+    )
+    onMain {
+      relay.testSyncSynthetic(id: String(repeating: "f", count: 64), ticket: 51,
+                              work: work, storageOwner: owner, storageUse: use, reply: nil)
+    }
+    wait(for: [revoked], timeout: 3)
+    XCTAssertFalse(mockWork.faulted)
+    XCTAssertEqual(revokedReason, "expired")
+  }
+
+  func testRelayMapsGenericBiometricsUnavailableToOSKindText() throws {
+    for (osName, expected): (String, String) in [
+      ("Face ID", "faceIDUnavailable"),
+      ("Touch ID", "touchIDUnavailable"),
+      ("Biometrics", "biometricsUnavailable"),
+    ] {
+      let gate = IOSVaultStorageGate()
+      let mockWork = IsolatedPrivateWork(ticket: 52)
+      let workEffects = IOSPrivateWorkEffects { _ in mockWork }
+      let relay = IOSRustCredentialRelay(
+        worker: DispatchQueue(label: "rust-cred-biometry-text-test"),
+        workEffects: workEffects,
+        storageGate: gate,
+        effects: .init(
+          readRoot: { _ in },
+          readPolicy: { _ in (false, VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL) },
+          evaluateBiometric: { _, _ in VAULT_CREDENTIAL_BIOMETRIC_NOT_CONFIGURED },
+          retireBiometric: { _ in },
+          biometryDisplayName: { osName },
+          lockAfterCancelledUnlock: {},
+          unlockCompletedPayload: { nil },
+          selectedSession: { nil },
+          clock: { Data(repeating: 1, count: 24) },
+          safe: { true },
+          sendRevoked: { _, _ in },
+          applyResult: { _ in },
+          wake: {}
+        )
+      )
+      XCTAssertEqual(relay.testFeedbackWire(VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE), expected)
+      XCTAssertNil(relay.testFeedbackWire(999))
+    }
   }
 
   private final class IsolatedPrivateWork: IOSPrivateWork {
@@ -766,6 +1103,7 @@ final class RustCredentialUnlockTests: XCTestCase {
         readPolicy: { _ in (false, VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL) },
         evaluateBiometric: { _, _ in VAULT_CREDENTIAL_BIOMETRIC_NOT_CONFIGURED },
         retireBiometric: { _ in },
+        biometryDisplayName: { "Face ID" },
         lockAfterCancelledUnlock: {},
         unlockCompletedPayload: { nil },
         selectedSession: { nil },

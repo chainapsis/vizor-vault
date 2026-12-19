@@ -69,7 +69,7 @@ final class IOSCredentialPrompt {
     challenge?()
   }
 
-  func beginBiometrics(_ presentation: IOSVaultBiometrics.Presentation? = nil) throws {
+  func beginBiometrics() throws {
     precondition(Thread.isMainThread)
     guard isCurrent else { throw IOSVaultFailure.cancelled }
   }

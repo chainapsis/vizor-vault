@@ -136,6 +136,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         multiWallet.evaluateBiometricForRust(identity, current: current)
       },
       retireBiometric: { [multiWallet] identity in try multiWallet.retireBiometricForRust(identity) },
+      biometryDisplayName: { IOSVaultBiometrics.displayName() },
       lockAfterCancelledUnlock: { [multiWallet] in try multiWallet.lockUntilSettled() },
       unlockCompletedPayload: { [weak self] in
         guard let self else { return nil }
@@ -187,6 +188,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     send: { [weak self] fields in self?.credentialChannel?.invoke("privacyCover", fields: fields) { _ in } })
   #if DEBUG
   var testCredentialPrompt: IOSCredentialPrompt? { credentialPrompt }
+  var testRustCredentialRelay: IOSRustCredentialRelay { rustCredentialRelay }
   var testCredentialInputIsActive: Bool { credentialOperations.testAcceptsSubmission }
   var testPrivacyPeerAttached: Bool { credentialChannel?.peerAttached == true }
   var testScreenshotBlocked: (() -> Void)?

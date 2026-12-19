@@ -617,6 +617,11 @@ final class IOSWalletPIN {
     precondition(isComplete)
     return try body(UnsafeBufferPointer(start: bytes.pointer, count: length))
   }
+  #if DEBUG
+  var testBackingBytesAllZero: Bool {
+    bytes.withBytes { $0.allSatisfy { $0 == 0 } }
+  }
+  #endif
   func erase() { bytes.erase(); length = 0 }
   deinit { erase() }
 }

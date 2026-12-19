@@ -15,6 +15,7 @@ final class IOSRustCredentialRelay {
     let readPolicy: (IOSWalletCredentialIdentity) throws -> (enrolled: Bool, policy: UInt32)
     let evaluateBiometric: (IOSWalletCredentialIdentity, @escaping () -> Bool) -> UInt32
     let retireBiometric: (IOSWalletCredentialIdentity) throws -> Void
+    let biometryDisplayName: () -> String
     let lockAfterCancelledUnlock: () throws -> Void
     let unlockCompletedPayload: () -> [String: Any]?
     let selectedSession: () -> String?
@@ -35,36 +36,25 @@ final class IOSRustCredentialRelay {
     var revocationWaiters: [Reply] = []
     var revocationNotified = false
     var deferredPromptRevision: UInt32?
+    var resumePrompt = false
     var dispatchedRevision: UInt32 = 0
     var settling = false
     var probeIdentity: IOSWalletCredentialIdentity?
 
-    init(
-      id: String,
-      ticket: UInt64,
-      work: IOSPrivateWorkRegistration,
-      storageOwner: IOSVaultStorageGate.Owner,
-      storageUse: IOSVaultStorageGate.Use,
-      pendingReply: @escaping Reply
-    ) {
-      self.id = id
-      self.ticket = ticket
-      self.work = work
-      self.storageOwner = storageOwner
-      self.storageUse = storageUse
+    init(id: String, ticket: UInt64, work: IOSPrivateWorkRegistration,
+         storageOwner: IOSVaultStorageGate.Owner, storageUse: IOSVaultStorageGate.Use,
+         pendingReply: @escaping Reply) {
+      self.id = id; self.ticket = ticket; self.work = work
+      self.storageOwner = storageOwner; self.storageUse = storageUse
       self.pendingReply = pendingReply
     }
   }
 
   private static let actionOrder: [UInt32] = [
-    VAULT_CREDENTIAL_ACTION_PROMPT,
-    VAULT_CREDENTIAL_ACTION_ROOT_READ,
-    VAULT_CREDENTIAL_ACTION_POLICY_READ,
-    VAULT_CREDENTIAL_ACTION_PROBE,
-    VAULT_CREDENTIAL_ACTION_BIOMETRIC,
-    VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC,
-    VAULT_CREDENTIAL_ACTION_STEP,
-    VAULT_CREDENTIAL_ACTION_CANCEL,
+    VAULT_CREDENTIAL_ACTION_PROMPT, VAULT_CREDENTIAL_ACTION_ROOT_READ,
+    VAULT_CREDENTIAL_ACTION_POLICY_READ, VAULT_CREDENTIAL_ACTION_PROBE,
+    VAULT_CREDENTIAL_ACTION_BIOMETRIC, VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC,
+    VAULT_CREDENTIAL_ACTION_STEP, VAULT_CREDENTIAL_ACTION_CANCEL,
     VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT,
   ]
 
@@ -78,19 +68,23 @@ final class IOSRustCredentialRelay {
   private let readSnapshot: (UInt64) -> VaultCredentialSnapshot
   private let onSettlement: () -> Void
 
-  // Guards cross-thread state read by the biometric watch and worker probe.
+  // Guards cross-thread PIN ownership and cancellation seen by biometric watch.
   private let stateLock = NSLock()
   private var pendingPIN: IOSWalletPIN?
   private var cancelledTicket: UInt64 = 0
   private var activeCancelReason: UInt32?
 
-  // Main-thread state.
   private var active: ActiveFlow?
   private var terminals: [(String, [String: Any])] = []
   private var cancelRetryTimer: (() -> Void)?
-  private var scheduledRetryKey: (ticket: UInt64, revision: UInt32)?
+  private var scheduledRetryRevision: UInt32?
   private var syncing = false
   private var syncAgain = false
+
+  #if DEBUG
+  var testBeforeProbeCall: ((IOSWalletPIN) -> Void)?
+  private(set) var testLastObservedPIN: IOSWalletPIN?
+  #endif
 
   init(
     worker: DispatchQueue,
@@ -106,25 +100,17 @@ final class IOSRustCredentialRelay {
     readSnapshot: @escaping (UInt64) -> VaultCredentialSnapshot = { vault_credential_snapshot($0) },
     onSettlement: @escaping () -> Void = {}
   ) {
-    self.worker = worker
-    self.workEffects = workEffects
-    self.storageGate = storageGate
-    self.nowMs = nowMs
-    self.schedule = schedule
-    self.effects = effects
-    self.readSnapshot = readSnapshot
-    self.onSettlement = onSettlement
+    self.worker = worker; self.workEffects = workEffects; self.storageGate = storageGate
+    self.nowMs = nowMs; self.schedule = schedule; self.effects = effects
+    self.readSnapshot = readSnapshot; self.onSettlement = onSettlement
   }
 
   deinit {
     cancelRetryTimer?()
-    erasePendingPIN()
+    setPendingPIN(nil)
   }
 
-  var hasActiveFlow: Bool {
-    precondition(Thread.isMainThread)
-    return active != nil
-  }
+  var hasActiveFlow: Bool { precondition(Thread.isMainThread); return active != nil }
 
   func owns(operation id: String) -> Bool {
     precondition(Thread.isMainThread)
@@ -134,15 +120,10 @@ final class IOSRustCredentialRelay {
   // MARK: - Rust ABI mappings (unknown codes never become success or "none")
 
   private static func isCompleted(_ outcome: UInt32) -> Bool {
-    switch outcome {
-    case VAULT_CREDENTIAL_OUTCOME_COMPLETED,
-         VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
-         VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED,
-         VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED:
-      return true
-    default:
-      return false
-    }
+    outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED ||
+      outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED ||
+      outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED ||
+      outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED
   }
 
   private static func isRetired(_ outcome: UInt32) -> Bool {
@@ -152,38 +133,36 @@ final class IOSRustCredentialRelay {
 
   private static func outcomeWireCode(_ outcome: UInt32) -> String {
     switch outcome {
-    case VAULT_CREDENTIAL_OUTCOME_STALE, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION:
-      return "staleOperation"
+    case VAULT_CREDENTIAL_OUTCOME_STALE, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION: return "staleOperation"
     case VAULT_CREDENTIAL_OUTCOME_BUSY: return "busy"
     case VAULT_CREDENTIAL_OUTCOME_INACTIVE: return "inactive"
     case VAULT_CREDENTIAL_OUTCOME_EXPIRED: return "expired"
-    case VAULT_CREDENTIAL_OUTCOME_DENIED, VAULT_CREDENTIAL_OUTCOME_CONSUMED:
-      return "denied"
-    case VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED:
-      return "biometricPolicyChanged"
-    case VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN:
-      return "cleanupUncertain"
-    case VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, VAULT_CREDENTIAL_OUTCOME_INVALID_LEASE:
-      return "invalidRequest"
+    case VAULT_CREDENTIAL_OUTCOME_DENIED, VAULT_CREDENTIAL_OUTCOME_CONSUMED: return "denied"
+    case VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED: return "biometricPolicyChanged"
+    case VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN: return "cleanupUncertain"
+    case VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, VAULT_CREDENTIAL_OUTCOME_INVALID_LEASE: return "invalidRequest"
     case VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING: return "custodyMissing"
     case VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT: return "custodyCorrupt"
     default: return "unavailable"
     }
   }
 
-  private static func feedbackWire(_ raw: UInt32) -> String? {
+  private func feedbackWire(_ raw: UInt32) -> String? {
     switch raw {
     case VAULT_CREDENTIAL_FEEDBACK_NONE: return "none"
-    case VAULT_CREDENTIAL_FEEDBACK_MISMATCH, VAULT_CREDENTIAL_FEEDBACK_DELAYED:
-      return "mismatch"
-    case VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH:
-      return "confirmationMismatch"
+    case VAULT_CREDENTIAL_FEEDBACK_MISMATCH, VAULT_CREDENTIAL_FEEDBACK_DELAYED: return "mismatch"
+    case VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH: return "confirmationMismatch"
     case VAULT_CREDENTIAL_FEEDBACK_DUPLICATE: return "duplicate"
     case VAULT_CREDENTIAL_FEEDBACK_BIOMETRIC_CANCELLED: return "biometricCancelled"
     case VAULT_CREDENTIAL_FEEDBACK_FACE_ID_UNAVAILABLE: return "faceIDUnavailable"
     case VAULT_CREDENTIAL_FEEDBACK_TOUCH_ID_UNAVAILABLE: return "touchIDUnavailable"
-    case VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE: return "biometricsUnavailable"
     case VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_LOCKED_OUT: return "biometricsLockedOut"
+    case VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE:
+      switch effects.biometryDisplayName() {
+      case "Face ID": return "faceIDUnavailable"
+      case "Touch ID": return "touchIDUnavailable"
+      default: return "biometricsUnavailable"
+      }
     default: return nil
     }
   }
@@ -229,42 +208,22 @@ final class IOSRustCredentialRelay {
     }
   }
 
-  private static func donePayload(
-    _ id: String,
-    outcome: String,
-    session: String? = nil,
-    value: [String: Any]? = nil,
-    retired: Bool = false
-  ) -> [String: Any] {
-    [
-      "version": 1,
-      "operation": id,
-      "next": "done",
-      "result": [
-        "outcome": outcome,
-        "selectionSession": (outcome == "completed" ? session : nil) as Any? ?? NSNull(),
-        "biometricEnrollmentRetired": retired && outcome == "completed",
-        "value": value as Any? ?? NSNull(),
-      ],
-    ]
-  }
-
   // MARK: - Single PIN buffer and cancel state
 
-  private func erasePendingPIN() {
-    stateLock.lock()
-    let pin = pendingPIN
-    pendingPIN = nil
-    stateLock.unlock()
-    pin?.erase()
-  }
-
-  private func replacePendingPIN(_ next: IOSWalletPIN) {
+  private func setPendingPIN(_ next: IOSWalletPIN?) {
     stateLock.lock()
     let previous = pendingPIN
     pendingPIN = next
     stateLock.unlock()
     previous?.erase()
+  }
+
+  private func takePendingPIN() -> IOSWalletPIN? {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    let pin = pendingPIN
+    pendingPIN = nil
+    return pin
   }
 
   private func markCancelled(ticket: UInt64, reason: UInt32) {
@@ -287,7 +246,7 @@ final class IOSRustCredentialRelay {
   private func clearRetryTimer() {
     cancelRetryTimer?()
     cancelRetryTimer = nil
-    scheduledRetryKey = nil
+    scheduledRetryRevision = nil
   }
 
   // MARK: - Flow start and channel entry
@@ -298,25 +257,19 @@ final class IOSRustCredentialRelay {
       reply(IOSCredentialOperationOwner.failure(String(repeating: "0", count: 64), "invalidRequest"))
       return
     }
-    guard active == nil else {
-      reply(IOSCredentialOperationOwner.failure(id, "busy"))
-      return
-    }
+    guard active == nil else { reply(IOSCredentialOperationOwner.failure(id, "busy")); return }
     guard !terminals.contains(where: { $0.0 == id }) else {
-      reply(IOSCredentialOperationOwner.failure(id, "staleOperation"))
-      return
+      reply(IOSCredentialOperationOwner.failure(id, "staleOperation")); return
     }
     guard let clockData = try? effects.clock(), clockData.count == 24 else {
-      reply(IOSCredentialOperationOwner.failure(id, "unavailable"))
-      return
+      reply(IOSCredentialOperationOwner.failure(id, "unavailable")); return
     }
     var beganTicket: UInt64 = 0
     guard let work = workEffects.begin(VAULT_WORK_CREDENTIAL, retire: { [weak self] reason in
       guard let self, beganTicket != 0 else { return }
       self.cancel(ticket: beganTicket, reason: Self.retirementReason(reason))
     }) else {
-      reply(IOSCredentialOperationOwner.failure(id, "busy"))
-      return
+      reply(IOSCredentialOperationOwner.failure(id, "busy")); return
     }
     let ticket = work.ticket
     beganTicket = ticket
@@ -324,25 +277,23 @@ final class IOSRustCredentialRelay {
       let buf = raw.bindMemory(to: UInt8.self)
       return vault_credential_begin(
         ticket, VAULT_CREDENTIAL_KIND_UNLOCK, VAULT_CREDENTIAL_PURPOSE_UNLOCK, 0,
-        VAULT_CREDENTIAL_METHOD_PIN, nil, 0, nil, 0, nowMs(), facts, 0,
-        buf.baseAddress, buf.count
+        VAULT_CREDENTIAL_METHOD_PIN, nil, 0, nil, 0, nowMs(), facts, 0, buf.baseAddress, buf.count
       )
     }
     guard result.status == 0, result.reply == VAULT_CREDENTIAL_OUTCOME_NONE else {
       let code = result.status == 0 ? Self.outcomeWireCode(result.reply) : "unavailable"
       work.end(confirmed: result.reply != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN)
-      reply(IOSCredentialOperationOwner.failure(id, code))
-      return
+      reply(IOSCredentialOperationOwner.failure(id, code)); return
     }
     let storageOwner: IOSVaultStorageGate.Owner
     let storageUse: IOSVaultStorageGate.Use
     do {
       storageOwner = try storageGate.reserveOwner()
-      do { storageUse = try storageOwner.acquireUse() }
-      catch { storageOwner.close(); throw error }
+      do { storageUse = try storageOwner.acquireUse() } catch { storageOwner.close(); throw error }
     } catch {
       let failure = (error as? IOSVaultFailure) ?? .busy
-      let code = failure == .busy ? "busy" : (failure == .storage ? "cleanupUncertain" : "unavailable")
+      let code = failure == .busy ? "busy"
+        : (storageGate.hasCleanupFault ? "cleanupUncertain" : "unavailable")
       worker.async { [weak self] in
         guard let self else { return }
         _ = vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, self.nowMs())
@@ -358,11 +309,8 @@ final class IOSRustCredentialRelay {
       return
     }
     storageOwner.privateWork = work
-    stateLock.lock()
-    cancelledTicket = 0
-    activeCancelReason = nil
-    stateLock.unlock()
-    erasePendingPIN()
+    stateLock.lock(); cancelledTicket = 0; activeCancelReason = nil; stateLock.unlock()
+    setPendingPIN(nil)
     clearRetryTimer()
     active = ActiveFlow(
       id: id, ticket: ticket, work: work,
@@ -380,20 +328,15 @@ final class IOSRustCredentialRelay {
     precondition(Thread.isMainThread)
     let id = packet.string(fields["operation"], maximum: 64) ?? String(repeating: "0", count: 64)
     guard case .integer(1)? = fields["version"], IOSCredentialOperationOwner.validID(id) else {
-      reply(IOSCredentialOperationOwner.failure(id, "invalidRequest"))
-      return
+      reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
     }
     if method == "revoke" {
       guard Set(fields.keys) == ["version", "operation"] else {
-        reply(IOSCredentialOperationOwner.failure(id, "invalidRequest"))
-        return
+        reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
       }
-      if let terminal = terminals.first(where: { $0.0 == id })?.1 {
-        reply(terminal)
-        return
-      }
+      if let terminal = terminals.first(where: { $0.0 == id })?.1 { reply(terminal); return }
       guard let flow = active, flow.id == id else {
-        reply(Self.donePayload(id, outcome: "absent"))
+        reply(IOSCredentialOperationOwner.donePayload(id, outcome: "absent", selectionSession: nil, value: nil, retired: false))
         return
       }
       flow.revocationWaiters.append(reply)
@@ -403,20 +346,18 @@ final class IOSRustCredentialRelay {
     guard method == "verify",
           Set(fields.keys) == ["version", "operation", "token", "method", "primary", "confirmation"],
           case .null? = fields["confirmation"] else {
-      reply(IOSCredentialOperationOwner.failure(id, "invalidRequest"))
-      return
+      reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
     }
     guard let flow = active, flow.id == id, !flow.settling, cancelReason(for: flow.ticket) == nil else {
-      reply(IOSCredentialOperationOwner.failure(id, "staleOperation"))
-      return
+      reply(IOSCredentialOperationOwner.failure(id, "staleOperation")); return
     }
     guard flow.pendingReply == nil else {
-      reply(IOSCredentialOperationOwner.failure(id, "busy"))
-      return
+      reply(IOSCredentialOperationOwner.failure(id, "busy")); return
     }
     guard let methodName = packet.string(fields["method"], maximum: 8),
           methodName == "pin" || methodName == "password" else {
-      reply(IOSCredentialOperationOwner.failure(id, "invalidRequest"))
+      flow.pendingReply = reply
+      cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER)
       return
     }
     let tokenBytes = IOSWalletBytes(count: 32)
@@ -427,31 +368,35 @@ final class IOSRustCredentialRelay {
       return true
     } == true
     guard tokenOK else {
-      reply(IOSCredentialOperationOwner.failure(id, "staleOperation"))
+      flow.pendingReply = reply
+      cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER)
       return
     }
     let credentialMethod: IOSWalletCredentialMethod = methodName == "pin" ? .pin : .password
     guard let ownedPIN = packet.withInput(fields["primary"], {
       IOSWalletPIN.adoptingASCII($0, method: credentialMethod)
     }) else {
-      reply(IOSCredentialOperationOwner.failure(id, "invalidRequest"))
+      flow.pendingReply = reply
+      cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER)
       return
     }
+    // Keep the reply when temporarily inactive so resume re-issues a fresh prompt.
     guard effects.safe() else {
       ownedPIN.erase()
-      reply(IOSCredentialOperationOwner.failure(id, "inactive"))
+      flow.pendingReply = reply
+      flow.resumePrompt = true
       return
     }
-    replacePendingPIN(ownedPIN)
+    #if DEBUG
+    testLastObservedPIN = ownedPIN
+    #endif
+    setPendingPIN(ownedPIN)
     flow.pendingReply = reply
     let result = vault_credential_submit(flow.ticket, tokenBytes.pointer, 32, nowMs())
     if result.status != 0 || result.reply != VAULT_CREDENTIAL_OUTCOME_NONE {
-      erasePendingPIN()
-      let waiter = flow.pendingReply
-      flow.pendingReply = nil
-      waiter?(IOSCredentialOperationOwner.failure(
-        id, result.status == 0 ? Self.outcomeWireCode(result.reply) : "unavailable"
-      ))
+      setPendingPIN(nil)
+      cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER)
+      return
     }
     applyResultOnMain(result)
   }
@@ -467,7 +412,7 @@ final class IOSRustCredentialRelay {
     guard let flow = active, flow.ticket == ticket else { return }
     markCancelled(ticket: ticket, reason: reason)
     let sendReason = cancelReason(for: ticket) ?? reason
-    erasePendingPIN()
+    setPendingPIN(nil)
     clearRetryTimer()
     if flow.pendingReply == nil && !flow.revocationNotified && !flow.settling {
       flow.revocationNotified = true
@@ -481,8 +426,13 @@ final class IOSRustCredentialRelay {
 
   func resume() {
     precondition(Thread.isMainThread)
-    guard let flow = active, flow.deferredPromptRevision != nil, effects.safe() else { return }
-    sync()
+    guard let flow = active, effects.safe() else { return }
+    if flow.resumePrompt {
+      flow.resumePrompt = false
+      publishPrompt(flow, revision: flow.dispatchedRevision)
+      return
+    }
+    if flow.deferredPromptRevision != nil { sync() }
   }
 
   // MARK: - Rust snapshot driver
@@ -497,32 +447,36 @@ final class IOSRustCredentialRelay {
       guard let flow = active, !flow.settling else { break }
       let snap = readSnapshot(flow.ticket)
       if snap.ticket != flow.ticket {
-        erasePendingPIN()
-        clearRetryTimer()
+        markCancelled(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_SELECTION_REPLACED)
+        setPendingPIN(nil); clearRetryTimer()
         finishOnWorker(flow, outcome: VAULT_CREDENTIAL_OUTCOME_ABSENT, revision: 0)
         break
       }
       // Rust cleanup worker still owns a release; outcome is not final yet.
       if (snap.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING) != 0 {
-        erasePendingPIN()
-        clearRetryTimer()
+        setPendingPIN(nil); clearRetryTimer()
         break
       }
       if snap.outcome != VAULT_CREDENTIAL_OUTCOME_NONE {
-        erasePendingPIN()
-        clearRetryTimer()
+        if !Self.isCompleted(snap.outcome) {
+          markCancelled(
+            ticket: flow.ticket,
+            reason: snap.outcome == VAULT_CREDENTIAL_OUTCOME_EXPIRED
+              ? VAULT_CREDENTIAL_REASON_EXPIRED : VAULT_CREDENTIAL_REASON_USER
+          )
+        }
+        setPendingPIN(nil); clearRetryTimer()
         finishOnWorker(flow, outcome: snap.outcome, revision: snap.revision)
         break
       }
       guard snap.action != 0 else { break }
       if snap.retry_delay_ms > 0 {
-        let key = (ticket: snap.ticket, revision: snap.revision)
-        if scheduledRetryKey.map({ $0.ticket == key.ticket && $0.revision == key.revision }) != true {
+        if scheduledRetryRevision != snap.revision {
           clearRetryTimer()
-          scheduledRetryKey = key
+          scheduledRetryRevision = snap.revision
           cancelRetryTimer = schedule(Double(snap.retry_delay_ms) / 1000.0) { [weak self] in
             guard let self else { return }
-            self.scheduledRetryKey = nil
+            self.scheduledRetryRevision = nil
             self.cancelRetryTimer = nil
             self.effects.wake()
             self.sync()
@@ -544,13 +498,8 @@ final class IOSRustCredentialRelay {
     } while syncAgain
   }
 
-  private func reportWorkDone(
-    ticket: UInt64,
-    work: UInt32,
-    status: UInt32,
-    revision: UInt32,
-    bytes: UnsafeBufferPointer<UInt8>? = nil
-  ) {
+  private func reportWorkDone(ticket: UInt64, work: UInt32, status: UInt32, revision: UInt32,
+                              bytes: UnsafeBufferPointer<UInt8>? = nil) {
     applyResult(vault_credential_work_done(
       ticket, work, status, revision, bytes?.baseAddress, bytes?.count ?? 0, nowMs()
     ))
@@ -561,48 +510,56 @@ final class IOSRustCredentialRelay {
     let revision = snap.revision
     switch bit {
     case VAULT_CREDENTIAL_ACTION_PROMPT:
-      erasePendingPIN()
+      setPendingPIN(nil)
       publishPrompt(flow, revision: revision)
     case VAULT_CREDENTIAL_ACTION_ROOT_READ:
-      // Keep pendingPIN across ROOT_READ so PROBE can borrow it.
+      // Keep pendingPIN across ROOT_READ so PROBE can take it.
       worker.async { [weak self] in
         guard let self else { return }
         var sent = false
         do {
           try self.effects.readRoot { root in
             sent = true
-            self.reportWorkDone(
-              ticket: ticket, work: VAULT_CREDENTIAL_WORK_ROOT_READ,
-              status: VAULT_CREDENTIAL_WORK_RESULT_OK, revision: revision, bytes: root
-            )
+            self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_ROOT_READ,
+                                status: VAULT_CREDENTIAL_WORK_RESULT_OK, revision: revision, bytes: root)
           }
         } catch {
           if !sent {
-            self.reportWorkDone(
-              ticket: ticket, work: VAULT_CREDENTIAL_WORK_ROOT_READ,
-              status: VAULT_CREDENTIAL_WORK_RESULT_FAILED, revision: revision
-            )
+            self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_ROOT_READ,
+                                status: VAULT_CREDENTIAL_WORK_RESULT_FAILED, revision: revision)
           }
         }
       }
     case VAULT_CREDENTIAL_ACTION_PROBE:
+      // Take sole ownership so main cannot erase the buffer while Rust reads it.
       worker.async { [weak self] in
         guard let self else { return }
-        self.stateLock.lock()
-        let pin = self.pendingPIN
-        self.stateLock.unlock()
-        guard let pin, pin.isComplete else {
+        guard let pin = self.takePendingPIN(), pin.isComplete else {
           self.applyResult(vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, self.nowMs()))
           return
         }
+        #if DEBUG
+        self.testBeforeProbeCall?(pin)
+        #endif
         let result = pin.withBytes { bytes in
           vault_credential_probe(ticket, bytes.baseAddress, bytes.count, nil, 0, self.nowMs())
         }
         let after = self.readSnapshot(ticket)
         let keepForRetry = after.ticket == ticket &&
           after.outcome == VAULT_CREDENTIAL_OUTCOME_NONE &&
-          (after.action & VAULT_CREDENTIAL_ACTION_PROBE) != 0
-        if !keepForRetry { self.erasePendingPIN() }
+          (after.action & VAULT_CREDENTIAL_ACTION_PROBE) != 0 &&
+          self.cancelReason(for: ticket) == nil
+        if keepForRetry {
+          self.stateLock.lock()
+          if self.pendingPIN == nil && self.cancelReason(for: ticket) == nil {
+            self.pendingPIN = pin
+          } else {
+            pin.erase()
+          }
+          self.stateLock.unlock()
+        } else {
+          pin.erase()
+        }
         self.applyResult(result)
       }
     case VAULT_CREDENTIAL_ACTION_POLICY_READ:
@@ -610,18 +567,11 @@ final class IOSRustCredentialRelay {
         guard let self else { return }
         let work = vault_credential_work(ticket)
         defer { vault_mobile_free(work.bytes) }
-        guard work.status == 0,
-              work.work == VAULT_CREDENTIAL_WORK_POLICY_READ,
-              work.revision == revision,
-              work.bytes.len == 17,
-              let pointer = work.bytes.data,
-              let identity = try? IOSWalletCredentialIdentity(
-                UnsafeBufferPointer(start: pointer, count: 17)
-              ) else {
-          self.reportWorkDone(
-            ticket: ticket, work: VAULT_CREDENTIAL_WORK_POLICY_READ,
-            status: VAULT_CREDENTIAL_WORK_RESULT_FAILED, revision: revision
-          )
+        guard work.status == 0, work.work == VAULT_CREDENTIAL_WORK_POLICY_READ,
+              work.revision == revision, work.bytes.len == 17, let pointer = work.bytes.data,
+              let identity = try? IOSWalletCredentialIdentity(UnsafeBufferPointer(start: pointer, count: 17)) else {
+          self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_POLICY_READ,
+                              status: VAULT_CREDENTIAL_WORK_RESULT_FAILED, revision: revision)
           return
         }
         DispatchQueue.main.async { [weak flow] in flow?.probeIdentity = identity }
@@ -629,20 +579,16 @@ final class IOSRustCredentialRelay {
           let (enrolled, policy) = try self.effects.readPolicy(identity)
           let payload: [UInt8] = [enrolled ? 1 : 0, UInt8(policy)]
           payload.withUnsafeBufferPointer { buf in
-            self.reportWorkDone(
-              ticket: ticket, work: VAULT_CREDENTIAL_WORK_POLICY_READ,
-              status: VAULT_CREDENTIAL_WORK_RESULT_OK, revision: revision, bytes: buf
-            )
+            self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_POLICY_READ,
+                                status: VAULT_CREDENTIAL_WORK_RESULT_OK, revision: revision, bytes: buf)
           }
         } catch {
-          self.reportWorkDone(
-            ticket: ticket, work: VAULT_CREDENTIAL_WORK_POLICY_READ,
-            status: VAULT_CREDENTIAL_WORK_RESULT_FAILED, revision: revision
-          )
+          self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_POLICY_READ,
+                              status: VAULT_CREDENTIAL_WORK_RESULT_FAILED, revision: revision)
         }
       }
     case VAULT_CREDENTIAL_ACTION_BIOMETRIC:
-      // Run LAContext on biometricQueue so cancel and Lock DRAIN are never blocked.
+      // Run LAContext off rustQueue so cancel and Lock DRAIN are never blocked.
       guard let identity = flow.probeIdentity else {
         worker.async { [weak self] in
           guard let self else { return }
@@ -664,11 +610,9 @@ final class IOSRustCredentialRelay {
       worker.async { [weak self] in
         guard let self else { return }
         let ok = identity.map { (try? self.effects.retireBiometric($0)) != nil } ?? false
-        self.reportWorkDone(
-          ticket: ticket, work: VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE,
-          status: ok ? VAULT_CREDENTIAL_WORK_RESULT_OK : VAULT_CREDENTIAL_WORK_RESULT_FAILED,
-          revision: revision
-        )
+        self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE,
+                            status: ok ? VAULT_CREDENTIAL_WORK_RESULT_OK : VAULT_CREDENTIAL_WORK_RESULT_FAILED,
+                            revision: revision)
       }
     case VAULT_CREDENTIAL_ACTION_STEP:
       worker.async { [weak self] in
@@ -676,7 +620,8 @@ final class IOSRustCredentialRelay {
         self.applyResult(vault_credential_step(ticket, self.nowMs()))
       }
     case VAULT_CREDENTIAL_ACTION_CANCEL:
-      erasePendingPIN()
+      markCancelled(ticket: ticket, reason: VAULT_CREDENTIAL_REASON_USER)
+      setPendingPIN(nil)
       let reason = cancelReason(for: ticket) ?? VAULT_CREDENTIAL_REASON_USER
       worker.async { [weak self] in
         guard let self else { return }
@@ -691,7 +636,7 @@ final class IOSRustCredentialRelay {
     let prompt = vault_credential_prompt(flow.ticket)
     guard let purpose = Self.purposeWire(prompt.purpose),
           let method = Self.methodWire(prompt.method),
-          let feedback = Self.feedbackWire(prompt.feedback),
+          let feedback = feedbackWire(prompt.feedback),
           let reply = flow.pendingReply else {
       cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER)
       return
@@ -704,11 +649,8 @@ final class IOSRustCredentialRelay {
     }
     flow.pendingReply = nil
     reply([
-      "version": 1,
-      "operation": flow.id,
-      "next": "needCredential",
-      "purpose": purpose,
-      "method": method,
+      "version": 1, "operation": flow.id, "next": "needCredential",
+      "purpose": purpose, "method": method,
       "remainingDelayMs": Int(min(prompt.delay_ms, 3_600_000)),
       "feedback": feedback,
       "token": FlutterStandardTypedData(bytes: token.transportCopy()),
@@ -738,45 +680,18 @@ final class IOSRustCredentialRelay {
         }
       }
       DispatchQueue.main.async {
-        self.finalizeOnMain(
-          flow, outcome: outcome, revision: revision,
-          wasCancelled: wasCancelled, cleanupUncertain: cleanupUncertain
-        )
+        self.finalizeOnMain(flow, outcome: outcome, revision: revision,
+                            wasCancelled: wasCancelled, cleanupUncertain: cleanupUncertain)
       }
     }
   }
 
-  #if DEBUG
-  func testSyncSynthetic(
-    id: String,
-    ticket: UInt64,
-    work: IOSPrivateWorkRegistration,
-    storageOwner: IOSVaultStorageGate.Owner,
-    storageUse: IOSVaultStorageGate.Use,
-    reply: @escaping Reply
-  ) {
-    precondition(Thread.isMainThread)
-    active = ActiveFlow(
-      id: id, ticket: ticket, work: work,
-      storageOwner: storageOwner, storageUse: storageUse, pendingReply: reply
-    )
-    sync()
-  }
-  #endif
-
-  private func finalizeOnMain(
-    _ flow: ActiveFlow,
-    outcome: UInt32,
-    revision: UInt32,
-    wasCancelled: UInt32?,
-    cleanupUncertain: Bool
-  ) {
+  private func finalizeOnMain(_ flow: ActiveFlow, outcome: UInt32, revision: UInt32,
+                              wasCancelled: UInt32?, cleanupUncertain: Bool) {
     guard active === flow else { return }
-    erasePendingPIN()
+    setPendingPIN(nil)
     clearRetryTimer()
-    if revision != 0 {
-      _ = vault_credential_ack_action(flow.ticket, revision, nowMs())
-    }
+    if revision != 0 { _ = vault_credential_ack_action(flow.ticket, revision, nowMs()) }
     let confirmed = !cleanupUncertain
     if !confirmed { flow.storageUse.block() }
     flow.storageUse.close()
@@ -791,29 +706,26 @@ final class IOSRustCredentialRelay {
       rawTerminal = IOSCredentialOperationOwner.failure(flow.id, "inactive")
     } else if Self.isCompleted(outcome) {
       if wasCancelled != nil {
-        rawTerminal = Self.donePayload(
-          flow.id, outcome: "cancelled", value: ["version": 2, "status": "cancelled"]
-        )
+        rawTerminal = IOSCredentialOperationOwner.donePayload(
+          flow.id, outcome: "cancelled", selectionSession: nil,
+          value: ["version": 2, "status": "cancelled"], retired: false)
       } else if let payload = effects.unlockCompletedPayload() {
-        rawTerminal = Self.donePayload(
-          flow.id, outcome: "completed", session: effects.selectedSession(),
-          value: payload, retired: Self.isRetired(outcome)
-        )
+        rawTerminal = IOSCredentialOperationOwner.donePayload(
+          flow.id, outcome: "completed", selectionSession: effects.selectedSession(),
+          value: payload, retired: Self.isRetired(outcome))
       } else {
         rawTerminal = IOSCredentialOperationOwner.failure(flow.id, "unavailable")
       }
-    } else if outcome == VAULT_CREDENTIAL_OUTCOME_CANCELLED ||
-      outcome == VAULT_CREDENTIAL_OUTCOME_ABSENT {
-      rawTerminal = Self.donePayload(
-        flow.id, outcome: "cancelled", value: ["version": 2, "status": "cancelled"]
-      )
+    } else if outcome == VAULT_CREDENTIAL_OUTCOME_CANCELLED || outcome == VAULT_CREDENTIAL_OUTCOME_ABSENT {
+      rawTerminal = IOSCredentialOperationOwner.donePayload(
+        flow.id, outcome: "cancelled", selectionSession: nil,
+        value: ["version": 2, "status": "cancelled"], retired: false)
     } else {
       rawTerminal = IOSCredentialOperationOwner.failure(flow.id, Self.outcomeWireCode(outcome))
     }
     let terminal = FlutterStandardMethodCodec.sharedInstance()
       .encodeSuccessEnvelope(rawTerminal).count <= IOSCredentialWirePacket.maximumBytes
-      ? rawTerminal
-      : IOSCredentialOperationOwner.failure(flow.id, "unavailable")
+      ? rawTerminal : IOSCredentialOperationOwner.failure(flow.id, "unavailable")
 
     active = nil
     terminals.append((flow.id, terminal))
@@ -831,11 +743,24 @@ final class IOSRustCredentialRelay {
         ? "expired" : Self.revocationReason(wasCancelled)
       effects.sendRevoked(flow.id, reason)
     }
-
     reply?(terminal)
     waiters.forEach { $0(terminal) }
     onSettlement()
   }
+
+  #if DEBUG
+  func testFeedbackWire(_ raw: UInt32) -> String? { feedbackWire(raw) }
+  func testSyncSynthetic(id: String, ticket: UInt64, work: IOSPrivateWorkRegistration,
+                         storageOwner: IOSVaultStorageGate.Owner, storageUse: IOSVaultStorageGate.Use,
+                         reply: Reply?) {
+    precondition(Thread.isMainThread)
+    active = ActiveFlow(id: id, ticket: ticket, work: work,
+                        storageOwner: storageOwner, storageUse: storageUse,
+                        pendingReply: reply ?? { _ in })
+    if reply == nil { active?.pendingReply = nil }
+    sync()
+  }
+  #endif
 
   private func applyResult(_ result: VaultLifecycleResult) {
     if Thread.isMainThread { applyResultOnMain(result) }

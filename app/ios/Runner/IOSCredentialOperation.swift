@@ -331,10 +331,17 @@ final class IOSCredentialOperationOwner {
     waiters.forEach { $0(terminal) }
   }
 
-  private func done(_ id: String, outcome: String, value: [String: Any]?, retired: Bool) -> [String: Any] {
+  static func donePayload(_ id: String, outcome: String, selectionSession: String?,
+                          value: [String: Any]?, retired: Bool) -> [String: Any] {
     ["version": 1, "operation": id, "next": "done", "result": [
-      "outcome": outcome, "selectionSession": (outcome == "completed" ? selectedSession() : nil) as Any? ?? NSNull(),
-      "biometricEnrollmentRetired": retired, "value": value as Any? ?? NSNull()]]
+      "outcome": outcome,
+      "selectionSession": (outcome == "completed" ? selectionSession : nil) as Any? ?? NSNull(),
+      "biometricEnrollmentRetired": retired && outcome == "completed",
+      "value": value as Any? ?? NSNull()]]
+  }
+
+  private func done(_ id: String, outcome: String, value: [String: Any]?, retired: Bool) -> [String: Any] {
+    Self.donePayload(id, outcome: outcome, selectionSession: selectedSession(), value: value, retired: retired)
   }
 
   private static let requestRefusalCodes = IOSVaultFailure.rustRefusalCauses
