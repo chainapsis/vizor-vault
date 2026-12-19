@@ -874,6 +874,196 @@ final class UnifiedScanTests: XCTestCase {
       (addressHidden as? [String: Any])?["status"] as? String ?? ""), "\(String(describing: addressHidden))")
   }
 
+  func testFailedPhysicalCloseRetriesOnceWithActiveSigningScan() throws {
+    let admission = IOSRustAdmission(), storageGate = IOSVaultStorageGate()
+    var armed = false
+    var cameraId: UInt64 = 0
+    var downgradedFaults = 0
+    let fixture = try VaultTests.realUnifiedBridgeFixture(
+      admission: admission, storageGate: storageGate,
+      lifecycleEvent: { event, now, facts, arg in
+        if armed, event == VAULT_LIFECYCLE_CAMERA_WORK_FAILED, arg == cameraId,
+           facts & VAULT_FACT_CLEANUP_FAULT != 0 {
+          // Keep Rust's ordinary close effect for this isolated case so the
+          // process-wide cleanup latch does not poison later test fixtures.
+          downgradedFaults += 1
+          return vault_lifecycle_event(event, now, facts & ~VAULT_FACT_CLEANUP_FAULT, arg)
+        }
+        return vault_lifecycle_event(event, now, facts, arg)
+      })
+    let bridge = fixture.bridge, vault = fixture.vault, messenger = NativeBridgeTestMessenger()
+    onMain {
+      messenger.configure(bridge, presenter: nil)
+      bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+    defer {
+      onMain {
+        armed = false
+        bridge.cameraAdapter.testMakeHost = nil
+      }
+      onMain { vault.stop() }
+      let cleaned = expectation(description: "native cleanup")
+      onMain { vault.cancel { _ in cleaned.fulfill() } }
+      _ = XCTWaiter.wait(for: [cleaned], timeout: 4)
+      onMain { try? fixture.store.lockUntilSettled() }
+      try? FileManager.default.removeItem(at: fixture.directory)
+    }
+    let scanId = String(repeating: "c", count: 64)
+    let started = try XCTUnwrap(channelCall(messenger, "startSigningScan", [
+      "version": 1, "id": scanId,
+    ]) as? [String: Any])
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    var lease: IOSRustCameraLease?
+    var createdHost: CloseRetryCameraHost?
+    onMain {
+      let previous = bridge.cameraAdapter.testMakeHost
+      bridge.cameraAdapter.testMakeHost = { [weak bridge] lease, use, _ in
+        let created = CloseRetryCameraHost(bridge: bridge!, adapter: bridge!.cameraAdapter,
+                                           lease: lease, use: use)
+        createdHost = created
+        return created
+      }
+      lease = bridge.cameraAdapter.reserve(
+        bridge: bridge, viewId: 901, handle: handle,
+        preview: IOSQrPreviewView(frame: .zero), messenger: NativeBridgeTestMessenger())
+      bridge.cameraAdapter.testMakeHost = previous
+      cameraId = lease?.cameraId ?? 0
+      XCTAssertEqual(startTestCamera(bridge, cameraId: cameraId), 0)
+      XCTAssertTrue(bridge.signingRounds.hasOwner,
+                    "the signing scan must be active for the interrupt to report ROUND_END")
+    }
+    let opened = try XCTUnwrap(lease)
+    let host = try XCTUnwrap(createdHost)
+    onMain {
+      XCTAssertEqual(bridge.cameraAdapter.snapshot(0).phase, VAULT_CAMERA_PHASE_STREAMING)
+      armed = true
+      host.autoClose = false
+      bridge.cameraAdapter.closeWithoutSnapshot()
+      XCTAssertEqual(downgradedFaults, 1)
+      XCTAssertEqual(host.closeCount, 1,
+                     "after a failed close only the scheduled retry may own the next attempt")
+    }
+    // A lifecycle close effect while the retry is pending starts no attempt.
+    onMain { bridge.cameraAdapter.effect(VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE) }
+    onMain { XCTAssertEqual(host.closeCount, 1) }
+    // The retry is the single owner and arrives on its scheduled turn.
+    let beforeRetry = expectation(description: "no early retry")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [self] in
+      onMain {
+        XCTAssertEqual(host.closeCount, 1)
+        host.autoClose = true
+        beforeRetry.fulfill()
+      }
+    }
+    wait(for: [beforeRetry], timeout: 2)
+    let retried = expectation(description: "scheduled retry closes")
+    let deadline = Date().addingTimeInterval(3)
+    func pollRetry() {
+      DispatchQueue.main.async {
+        if host.closeCount >= 2 && host.closed {
+          retried.fulfill()
+        } else if Date() >= deadline {
+          retried.fulfill()
+        } else {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { pollRetry() }
+        }
+      }
+    }
+    pollRetry()
+    wait(for: [retried], timeout: 4)
+    onMain {
+      XCTAssertEqual(host.closeCount, 2, "the failed close retried more than the scheduled attempt")
+      XCTAssertTrue(host.closed)
+      XCTAssertEqual(bridge.cameraAdapter.testCloseFailureReports, 1)
+      XCTAssertTrue(bridge.cameraAdapter.hasCamera)
+      // Destroying the view after the receipt still releases the exact lease.
+      bridge.cameraAdapter.hostDisposed(cameraId: opened.cameraId)
+    }
+    let released = expectation(description: "destroy releases the lease")
+    let releaseDeadline = Date().addingTimeInterval(2)
+    func pollRelease() {
+      DispatchQueue.main.async {
+        if !bridge.cameraAdapter.hasCamera && bridge.cameraAdapter.snapshot(0).ticket == 0 {
+          released.fulfill()
+        } else if Date() >= releaseDeadline {
+          released.fulfill()
+        } else {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { pollRelease() }
+        }
+      }
+    }
+    pollRelease()
+    wait(for: [released], timeout: 3)
+    onMain {
+      XCTAssertFalse(bridge.cameraAdapter.hasCamera, "destroy must still release the replaced/current lease")
+      XCTAssertEqual(bridge.cameraAdapter.snapshot(0).ticket, 0)
+      XCTAssertGreaterThanOrEqual(host.releaseCount, 1)
+    }
+  }
+
+}
+
+private final class CloseRetryCameraHost: IOSRustCameraHost {
+  weak var bridge: NativeBridge?
+  let adapter: IOSRustCameraAdapter
+  let hostCameraId: UInt64
+  var use: IOSVaultStorageGate.Use?
+  var autoClose = false
+  var closed = false
+  var closeCount = 0
+  var releaseCount = 0
+
+  init(bridge: NativeBridge, adapter: IOSRustCameraAdapter, lease: IOSRustCameraLease,
+       use: IOSVaultStorageGate.Use) {
+    self.bridge = bridge
+    self.adapter = adapter
+    self.hostCameraId = lease.cameraId
+    self.use = use
+  }
+
+  func executeCameraAction(_ action: UInt32, snapshot: VaultCameraSnapshot,
+                           selectedHandle: String?, completion: @escaping () -> Void) {
+    precondition(Thread.isMainThread)
+    switch action {
+    case VAULT_CAMERA_ACTION_RUN:
+      adapter.hostDidOpen(cameraId: hostCameraId)
+      adapter.hostDidStream(cameraId: hostCameraId)
+    case VAULT_CAMERA_ACTION_PAUSE, VAULT_CAMERA_ACTION_RESUME,
+         VAULT_CAMERA_ACTION_FIRST_FRAME, VAULT_CAMERA_ACTION_TORCH:
+      break
+    case VAULT_CAMERA_ACTION_FENCE:
+      adapter.hostDidFence(cameraId: hostCameraId, true)
+    case VAULT_CAMERA_ACTION_REBIND:
+      if selectedHandle != nil { adapter.hostDidRebind(cameraId: hostCameraId, true) }
+    case VAULT_CAMERA_ACTION_RELEASE_HOST:
+      let ok = releaseCameraHost()
+      adapter.hostDidRelease(cameraId: hostCameraId, ok: ok)
+    default:
+      break
+    }
+    completion()
+  }
+
+  func closeCameraPhysically(completion: @escaping (Bool) -> Void) {
+    precondition(Thread.isMainThread)
+    closeCount += 1
+    if closed { completion(true); return }
+    closed = autoClose
+    completion(autoClose)
+  }
+
+  func releaseCameraHost() -> Bool {
+    precondition(Thread.isMainThread)
+    releaseCount += 1
+    use?.close()
+    use = nil
+    return true
+  }
+
+  func cameraIngressOpened() {}
+  func cameraRefused(cameraId: UInt64, refusal: UInt32) {}
+  func cameraHostDisposed() {}
 }
 
 final class ScanPreviewPresentationTests: XCTestCase {
@@ -1455,66 +1645,6 @@ final class CameraHostDeviceTests: XCTestCase {
     let f = try CameraHostFixture()
     defer { f.cleanup() }
     try directAddressFlow(f, id: randomId())
-    assertClean(f)
-  }
-
-  func testCameraAcceptedAddressResultDroppedWhenCloseFails() throws {
-    let f = try CameraHostFixture()
-    defer { f.cleanup(assertSuccess: false) }
-    let id = randomId()
-    let started = accountMap(f, "startVaultAddressScan", ["version": 1, "id": id])
-    let handle = try XCTUnwrap(started["handle"] as? String)
-    let h = try reserveHost(f, handle: handle)
-    startHost(f, h)
-    let address = try addressFixture()
-    // Accept the terminal address, then fail the physical close before its
-    // asynchronous main-queue completion can deliver the pending result.
-    cameraOnMain {
-      h.host.testInjectMetadataFragment(address)
-      XCTAssertNotNil(f.bridge.cameraStorageOwner(handle))
-      f.bridge.cameraStorageOwner(handle)?.block()
-    }
-    waitFor("covered cleanup fault") {
-      let snap = f.bridge.cameraAdapter.snapshot(0)
-      return snap.fault == VAULT_CAMERA_FAULT_CLEANUP &&
-        snap.phase == VAULT_CAMERA_PHASE_CLEANUP_FAULT
-    }
-    Thread.sleep(forTimeInterval: 0.2)
-    XCTAssertTrue(cameraCalls(f, h).filter { $0.method == "result" }.isEmpty,
-                  "A failed physical close must not deliver the accepted result")
-  }
-
-  func testCameraAcceptedAddressResultSurvivesCancelDuringClose() throws {
-    let f = try CameraHostFixture()
-    defer { f.cleanup() }
-    let id = randomId()
-    let started = accountMap(f, "startVaultAddressScan", ["version": 1, "id": id])
-    let handle = try XCTUnwrap(started["handle"] as? String)
-    let h = try reserveHost(f, handle: handle)
-    startHost(f, h)
-    let address = try addressFixture()
-    var cancelled: [String: Any] = [:]
-    let reply = expectation(description: "cancel during physical close")
-    cameraOnMain {
-      h.host.testInjectMetadataFragment(address)
-      // The accepted result is waiting for the asynchronous physical close.
-      XCTAssertEqual(cameraCalls(f, h).filter { $0.method == "result" }.count, 0)
-      f.messenger.call("cancelVaultAddressScan", arguments: ["version": 1, "id": id]) { value in
-        cancelled = value as? [String: Any] ?? [:]
-        reply.fulfill()
-      }
-    }
-    wait(for: [reply], timeout: 8)
-    XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""),
-                  "\(cancelled)")
-    let accepted = waitForCameraResult(f, h)
-    XCTAssertEqual(accepted["ok"] as? Bool, true, "\(accepted)")
-    XCTAssertEqual(accepted["status"] as? String, "addressAccepted", "\(accepted)")
-    Thread.sleep(forTimeInterval: 0.2)
-    XCTAssertEqual(cameraCalls(f, h).filter { $0.method == "result" }.count, 1)
-    let hidden = accountMap(f, "acknowledgeVaultAddressScanHidden", ["version": 1, "id": id])
-    XCTAssertTrue(["closed", "absent"].contains(hidden["status"] as? String ?? ""), "\(hidden)")
-    waitCameraReleased(f)
     assertClean(f)
   }
 

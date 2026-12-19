@@ -79,7 +79,6 @@ final class IOSRustCameraAdapter {
   private var closedCameraFor: UInt64 = 0
   private var closeWaiters: [(UInt64, (Bool) -> Void)] = []
   private var releasedOwnerTickets = Set<UInt64>()
-  private var applyingCloseFailure = false
   private var closeRetryScheduled = false
   private var closeRetryAttempt = 0
   private var closeRetryToken: UInt64 = 0
@@ -175,7 +174,6 @@ final class IOSRustCameraAdapter {
     closeRetryScheduled = false
     closeRetryAttempt = 0
     closeRetryToken &+= 1
-    applyingCloseFailure = false
     ingressOpenFor = 0
     refusalNotified = nil
     releasedOwnerTickets.remove(ticket)
@@ -225,7 +223,7 @@ final class IOSRustCameraAdapter {
     precondition(Thread.isMainThread)
     switch effect {
     case VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE:
-      if applyingCloseFailure { scheduleCloseRetry() } else { closeWithoutSnapshot() }
+      closeWithoutSnapshot()
     case VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED:
       sync()
     default:
@@ -234,18 +232,32 @@ final class IOSRustCameraAdapter {
   }
 
   /// bit 17: close whatever camera this process holds without reading the
-  /// snapshot. Repeats until CAMERA_CAPTURE_CLOSED is reported.
+  /// snapshot. Repeats until CAMERA_CAPTURE_CLOSED is reported. After a failed
+  /// physical close the scheduled retry alone owns the next attempt; a
+  /// lifecycle effect in the meantime starts none.
   func closeWithoutSnapshot() {
     precondition(Thread.isMainThread)
     guard let current = lease, host != nil else { return }
     if closeReceiptFor == current.cameraId || closedCameraFor == current.cameraId { return }
+    if closeFailureReportedFor == current.cameraId { return }
     if closing { return }
+    startPhysicalClose(cameraId: current.cameraId, ownerTicket: current.ownerTicket)
+  }
+
+  private func startPhysicalClose(cameraId: UInt64, ownerTicket: UInt64,
+                                  completion: ((Bool) -> Void)? = nil) {
+    precondition(Thread.isMainThread)
+    guard let target = host else { completion?(false); return }
+    if closing {
+      if let completion { closeWaiters.append((cameraId, completion)) }
+      return
+    }
     closing = true
-    host?.closeCameraPhysically { [weak self] ok in
-      guard let self else { return }
+    target.closeCameraPhysically { [weak self] ok in
+      guard let self else { completion?(ok); return }
       let deliver = {
-        self.completePhysicalClose(cameraId: current.cameraId,
-                                   ownerTicket: current.ownerTicket, ok: ok)
+        self.completePhysicalClose(cameraId: cameraId, ownerTicket: ownerTicket, ok: ok)
+        completion?(ok)
       }
       if Thread.isMainThread { deliver() } else { DispatchQueue.main.async(execute: deliver) }
     }
@@ -255,18 +267,16 @@ final class IOSRustCameraAdapter {
   /// then reports CAMERA_CAPTURE_CLOSED with the exact camera id.
   func closeAfterTerminalFrame(completion: @escaping (Bool) -> Void) {
     precondition(Thread.isMainThread)
-    guard let current = lease, let target = host else { completion(false); return }
-    if closing { closeWaiters.append((current.cameraId, completion)); return }
-    closing = true
-    target.closeCameraPhysically { [weak self] ok in
-      let deliver = {
-        guard let self else { completion(ok); return }
-        self.completePhysicalClose(cameraId: current.cameraId,
-                                   ownerTicket: current.ownerTicket, ok: ok)
-        completion(ok)
-      }
-      if Thread.isMainThread { deliver() } else { DispatchQueue.main.async(execute: deliver) }
+    guard let current = lease, host != nil else { completion(false); return }
+    if closeReceiptFor == current.cameraId || closedCameraFor == current.cameraId {
+      completion(true); return
     }
+    if closing || closeFailureReportedFor == current.cameraId {
+      closeWaiters.append((current.cameraId, completion))
+      return
+    }
+    startPhysicalClose(cameraId: current.cameraId, ownerTicket: current.ownerTicket,
+                       completion: completion)
   }
 
   private func completePhysicalClose(cameraId: UInt64, ownerTicket: UInt64, ok: Bool) {
@@ -297,12 +307,10 @@ final class IOSRustCameraAdapter {
         _ = reportEvent(VAULT_LIFECYCLE_CAMERA_CAPTURE_CLOSED, cameraId: cameraId)
         bridge?.cameraDidReportCaptureClosed(ownerTicket: ownerTicket)
       }
-      if !recovered {
-        closeFailureReportedFor = 0
-        closeRetryAttempt = 0
-        closeRetryScheduled = false
-        closeRetryToken &+= 1
-      }
+      if !recovered { closeFailureReportedFor = 0 }
+      closeRetryAttempt = 0
+      closeRetryScheduled = false
+      closeRetryToken &+= 1
     } else {
       cleanupFailedFor = cameraId
       notifyRefusal(cameraId: cameraId, refusal: vault_camera_snapshot(cameraId).refusal)
@@ -312,11 +320,9 @@ final class IOSRustCameraAdapter {
         #if DEBUG
         _testCloseFailureReports += 1
         #endif
-        applyingCloseFailure = true
         _ = reportEvent(
           VAULT_LIFECYCLE_CAMERA_WORK_FAILED, cameraId: cameraId,
           facts: bridge?.cameraEventFacts(cleanupFault: true))
-        applyingCloseFailure = false
         bridge?.cameraDidObserveCleanupFault(ownerTicket: ownerTicket)
       }
       scheduleCloseRetry()
@@ -353,7 +359,7 @@ final class IOSRustCameraAdapter {
       self.closeRetryScheduled = false
       guard let active = self.lease, active.cameraId == cameraId,
             self.closedCameraFor != cameraId, self.closeReceiptFor != cameraId else { return }
-      self.closeWithoutSnapshot()
+      self.startPhysicalClose(cameraId: active.cameraId, ownerTicket: active.ownerTicket)
     }
   }
 

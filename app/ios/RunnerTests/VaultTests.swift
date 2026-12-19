@@ -842,11 +842,14 @@ final class VaultTests: XCTestCase {
   /// as production does. The closure reports how many native closes began.
   static func realUnifiedBridgeFixture(
     admission: IOSRustAdmission, storageGate: IOSVaultStorageGate,
-    sessionSnapshot: IOSSessionSnapshot? = nil
+    sessionSnapshot: IOSSessionSnapshot? = nil,
+    lifecycleEvent: IOSLifecycleDriver.Report? = nil
   ) throws -> (bridge: NativeBridge, vault: IOSVaultCoordinator,
                store: IOSMultiWalletStore, directory: URL) {
+    let sessions = FaultVaultSessions()
+    sessions.lifecycleEventOverride = lifecycleEvent
     let (vault, _, store, directory) = try VaultTests().actualMultiWalletCoordinatorWithStore(
-      sessions: FaultVaultSessions(), admission: admission, storageGate: storageGate)
+      sessions: sessions, admission: admission, storageGate: storageGate)
     let bridge = NativeBridge(
       testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
       testVault: vault, admission: admission, testPresentationSafe: { true },
