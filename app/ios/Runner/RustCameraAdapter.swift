@@ -84,6 +84,9 @@ final class IOSRustCameraAdapter {
   private var closeRetryAttempt = 0
   private var closeRetryToken: UInt64 = 0
   private var closeFailureReportedFor: UInt64 = 0
+  #if DEBUG
+  private var _testCloseFailureReports = 0
+  #endif
   private var closeReceiptFor: UInt64 = 0
   private var ingressOpenFor: UInt64 = 0
   private var refusalNotified: (UInt64, UInt32)?
@@ -97,6 +100,7 @@ final class IOSRustCameraAdapter {
   #if DEBUG
   /// The production endpoint created by `reserve`, for camera-host device tests.
   var testHost: IOSRustCameraHost? { host }
+  var testCloseFailureReports: Int { _testCloseFailureReports }
   #endif
 
   func attachBridge(_ bridge: NativeBridge) { self.bridge = bridge }
@@ -164,6 +168,9 @@ final class IOSRustCameraAdapter {
     closedCameraFor = 0
     closeWaiters.removeAll()
     closeFailureReportedFor = 0
+    #if DEBUG
+    _testCloseFailureReports = 0
+    #endif
     closeReceiptFor = 0
     closeRetryScheduled = false
     closeRetryAttempt = 0
@@ -302,6 +309,9 @@ final class IOSRustCameraAdapter {
       host?.cameraHostDisposed()
       if closeFailureReportedFor != cameraId {
         closeFailureReportedFor = cameraId
+        #if DEBUG
+        _testCloseFailureReports += 1
+        #endif
         applyingCloseFailure = true
         _ = reportEvent(
           VAULT_LIFECYCLE_CAMERA_WORK_FAILED, cameraId: cameraId,

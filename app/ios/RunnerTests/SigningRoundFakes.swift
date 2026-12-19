@@ -217,6 +217,7 @@ final class IOSTestRustCameraHost: IOSRustCameraHost {
   var releaseCount = 0
   var closed = false
   var paused = false
+  var ingressOpened = 0
   var pendingClose: ((Bool) -> Void)?
   var holdClose = false
   var holdActions = false
@@ -290,7 +291,7 @@ final class IOSTestRustCameraHost: IOSRustCameraHost {
     return true
   }
 
-  func cameraIngressOpened() {}
+  func cameraIngressOpened() { ingressOpened += 1 }
 
   func cameraRefused(cameraId: UInt64, refusal: UInt32) {}
 

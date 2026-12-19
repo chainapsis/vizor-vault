@@ -89,7 +89,11 @@ final class IOSQrPreviewView: UIView {
     if previewLayer.session == nil && previewLayer.superlayer == nil {
       stopObservingFirstVideoFrame()
       previewLayer.isHidden = true
-      return !isHidden && isOpaque && alpha == 1
+      let concealed = !isHidden && isOpaque && alpha == 1
+      #if DEBUG
+      if concealed { _testDetachedConcealCount += 1 }
+      #endif
+      return concealed
     }
     guard previewLayer.session === session,
           previewLayer.superlayer === layer,
@@ -132,11 +136,13 @@ final class IOSQrPreviewView: UIView {
   }
 
   #if DEBUG
+  private var _testDetachedConcealCount = 0
   convenience init(testPreviewLayer: AVCaptureVideoPreviewLayer) {
     self.init(frame: CGRect(x: 0, y: 0, width: 32, height: 32), previewLayer: testPreviewLayer)
   }
   var testSession: AVCaptureSession? { previewLayer.session }
   var testPreviewHidden: Bool { previewLayer.isHidden }
+  var testDetachedConcealCount: Int { _testDetachedConcealCount }
   var testPreviewLayer: AVCaptureVideoPreviewLayer { previewLayer }
   #endif
 }

@@ -818,6 +818,62 @@ final class UnifiedScanTests: XCTestCase {
     }
   }
 
+  func testRustCameraAdapterOpensIngressOnlyAtActiveDuringHandoff() throws {
+    let fixture = try makeUnifiedBridgeFixture()
+    let opened = try startOpenUnifiedScan(fixture, scanId: id)
+    defer {
+      finishAdapterCamera(fixture, opened.host, handle: opened.handle,
+                           generation: opened.generation)
+      tearDownUnifiedBridgeFixture(fixture)
+    }
+    let bridge = fixture.bridge, messenger = fixture.messenger
+    var response: [String: Any] = [:]
+    let replied = expectation(description: "unified address candidate")
+    onMain {
+      bridge.submitScanFrame(cameraId: opened.lease.cameraId, handle: opened.handle,
+        fragment: try! addressFixture()) { data in
+        response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        replied.fulfill()
+      }
+    }
+    wait(for: [replied], timeout: 8)
+    XCTAssertEqual(response["status"] as? String, "unifiedCandidate", "\(response)")
+    let command = unifiedCommand(id: id, handle: opened.handle, generation: opened.generation)
+    let adopted = try XCTUnwrap(channelCall(messenger, "adoptUnifiedScan", command) as? [String: Any])
+    let session = try XCTUnwrap(adopted["session"] as? [String: Any])
+    let selectedHandle = try XCTUnwrap(session["handle"] as? String)
+    onMain {
+      let snap = bridge.cameraAdapter.snapshot(0)
+      XCTAssertEqual(snap.phase, VAULT_CAMERA_PHASE_HANDOFF)
+      XCTAssertEqual(snap.actions, 0)
+      XCTAssertEqual(opened.host.ingressOpened, 0)
+      bridge.cameraAdapter.openIngress(ownerTicket: opened.lease.ownerTicket)
+      XCTAssertEqual(opened.host.ingressOpened, 0,
+                     "HANDOFF must not open camera ingress before Rust ACTIVE")
+    }
+    let selected = try XCTUnwrap(channelCall(messenger, "acknowledgeUnifiedScanSelection", [
+      "version": 1, "id": id, "handle": opened.handle, "generation": opened.generation,
+      "selection": "address", "selectedHandle": selectedHandle,
+    ]) as? [String: Any])
+    XCTAssertEqual(selected["status"] as? String, "adopted", "\(selected)")
+    onMain {
+      XCTAssertEqual(bridge.cameraAdapter.snapshot(0).phase, VAULT_CAMERA_PHASE_ACTIVE)
+      XCTAssertEqual(opened.host.ingressOpened, 1,
+                     "ACTIVE must open camera ingress exactly once")
+      bridge.cameraAdapter.openIngress(ownerTicket: opened.lease.ownerTicket)
+      XCTAssertEqual(opened.host.ingressOpened, 1)
+    }
+    _ = channelCall(messenger, "verifyVaultAddress", ["version": 1, "id": id])
+    let hidden = channelCall(messenger, "acknowledgeScanPresentation", [
+      "version": 1, "id": id, "handle": selectedHandle, "selection": "address",
+    ])
+    XCTAssertEqual((hidden as? [String: Any])?["status"] as? String, "hidden", "\(String(describing: hidden))")
+    _ = channelCall(messenger, "cancelVaultAddressScan", ["version": 1, "id": id])
+    let addressHidden = channelCall(messenger, "acknowledgeVaultAddressScanHidden", ["version": 1, "id": id])
+    XCTAssertTrue(["closed", "absent"].contains(
+      (addressHidden as? [String: Any])?["status"] as? String ?? ""), "\(String(describing: addressHidden))")
+  }
+
 }
 
 final class ScanPreviewPresentationTests: XCTestCase {
@@ -1251,6 +1307,10 @@ final class CameraHostDeviceTests: XCTestCase {
       cameraCalls(f, h).filter { $0.method == "result" }.count > index
     }
     let calls = cameraCalls(f, h).filter { $0.method == "result" }
+    guard calls.count > index else {
+      XCTFail("Missing camera result \(index + 1)", file: file, line: line)
+      return [:]
+    }
     return cameraResult(calls[index]) ?? [:]
   }
 
@@ -1296,14 +1356,14 @@ final class CameraHostDeviceTests: XCTestCase {
                               file: file, line: line)
     let verification = verified["verification"] as? [String: Any]
     XCTAssertEqual(verification?["address"] as? String, address, file: file, line: line)
-    let cancelled = accountMap(f, "cancelVaultAddressScan", ["version": 1, "id": id],
-                               file: file, line: line)
-    XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""),
-                  "\(cancelled)", file: file, line: line)
     let hidden = accountMap(f, "acknowledgeScanPresentation", [
       "version": 1, "id": id, "handle": selectedHandle, "selection": "address",
     ], file: file, line: line)
     XCTAssertEqual(hidden["status"] as? String, "hidden", file: file, line: line)
+    let cancelled = accountMap(f, "cancelVaultAddressScan", ["version": 1, "id": id],
+                               file: file, line: line)
+    XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""),
+                  "\(cancelled)", file: file, line: line)
     let addressHidden = accountMap(f, "acknowledgeVaultAddressScanHidden", ["version": 1, "id": id],
                                    file: file, line: line)
     XCTAssertTrue(["closed", "absent"].contains(addressHidden["status"] as? String ?? ""),
@@ -1419,17 +1479,27 @@ final class CameraHostDeviceTests: XCTestCase {
       return snap.phase == VAULT_CAMERA_PHASE_PAUSED && snap.actions == 0
     }
     waitFor("paused session stopped") { !h.host.testSessionRunning }
-    // The preview renders while the camera is paused. The frame is observed
-    // but must not publish until the resume turn.
+    // Render during the pause, then stop rendering before the resume turn so
+    // neither the RESUME action nor Rust's FIRST_FRAME action can publish.
     cameraOnMain { h.layer.setRendering(true) }
     Thread.sleep(forTimeInterval: 0.25)
     XCTAssertFalse(cameraCalls(f, h).contains { $0.method == "firstVideoFrame" },
                    "first frame published during pause")
+    cameraOnMain { h.layer.setRendering(false) }
     cameraOnMain {
       f.bridge.didBecomeActive()
       NativeBridgeTestMessenger.resumeReadiness(for: f.bridge)
     }
-    waitFor("first frame published after resume") { [self] in
+    waitFor("camera resume actions settled") {
+      let snap = f.bridge.cameraAdapter.snapshot(0)
+      return snap.phase == VAULT_CAMERA_PHASE_STREAMING && snap.actions == 0 &&
+        h.host.testSessionRunning
+    }
+    XCTAssertFalse(cameraCalls(f, h).contains { $0.method == "firstVideoFrame" },
+                   "resume actions published while the preview was not rendering")
+    // Only a later real render, observed by previewDidRender, may publish.
+    cameraOnMain { h.layer.setRendering(true) }
+    waitFor("first frame published after rendering resumes") { [self] in
       cameraCalls(f, h).filter { $0.method == "firstVideoFrame" }.count == 1
     }
     let command = ["version": 1, "id": id, "handle": handle, "generation": generation] as [String: Any]
@@ -1626,33 +1696,40 @@ final class CameraHostDeviceTests: XCTestCase {
     let f = try CameraHostFixture()
     defer { f.cleanup(assertSuccess: false) }
     let id = randomId()
-    let started = accountMap(f, "startVaultAddressScan", ["version": 1, "id": id])
+    let started = accountMap(f, "startUnifiedScan", ["version": 2, "id": id, "purpose": "any"])
     let handle = try XCTUnwrap(started["handle"] as? String)
+    let generation = try XCTUnwrap(started["generation"] as? Int64)
     let h = try reserveHost(f, handle: handle)
     startHost(f, h)
     // Break the real physical close by blocking the storage root the camera use
-    // must consume. Rust reports WORK_FAILED(cleanup fault) once and the host
-    // must stop the session without recursing into the same close call.
+    // must consume. The unified preview detaches on the failed attempt, and a
+    // delayed retry must conceal that already detached preview without recursing
+    // into the same close call.
     cameraOnMain {
       XCTAssertNotNil(f.bridge.cameraStorageOwner(handle))
       f.bridge.cameraStorageOwner(handle)?.block()
     }
-    let cancelled = accountMap(f, "cancelVaultAddressScan", ["version": 1, "id": id])
+    let command = ["version": 1, "id": id, "handle": handle, "generation": generation] as [String: Any]
+    let cancelled = accountMap(f, "cancelUnifiedScan", command)
     XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""), "\(cancelled)")
     waitFor("covered cleanup fault") {
       let snap = f.bridge.cameraAdapter.snapshot(0)
       return snap.fault == VAULT_CAMERA_FAULT_CLEANUP &&
         snap.phase == VAULT_CAMERA_PHASE_CLEANUP_FAULT
     }
-    XCTAssertGreaterThanOrEqual(cameraOnMain { h.host.testCloseAttemptCount }, 1)
-    waitFor("failed physical close stopped the session") {
-      !h.host.testSessionRunning && h.host.testPreviewHidden
+    XCTAssertEqual(cameraOnMain { f.bridge.cameraAdapter.testCloseFailureReports }, 1,
+                   "cleanup fault report repeated on the first failed close")
+    waitFor("detached unified preview close retry", timeout: 5) {
+      h.host.testCloseAttemptCount >= 2 &&
+        h.preview.testDetachedConcealCount >= 1 &&
+        !h.host.testSessionRunning && h.host.testPreviewHidden &&
+        h.preview.testSession == nil
     }
-    // The scheduled retry is the only later attempt and finishes through one
-    // main turn; the camera slot keeps the old cleanup fault.
-    Thread.sleep(forTimeInterval: 0.5)
-    let attempts = cameraOnMain { h.host.testCloseAttemptCount }
-    XCTAssertLessThanOrEqual(attempts, 2, "failed close recursed or retried without bound")
+    waitFor("delayed second detached preview retry", timeout: 5) {
+      h.host.testCloseAttemptCount >= 3
+    }
+    XCTAssertEqual(cameraOnMain { f.bridge.cameraAdapter.testCloseFailureReports }, 1,
+                   "cleanup fault report repeated across retries")
     let snap = cameraOnMain { f.bridge.cameraAdapter.snapshot(0) }
     XCTAssertEqual(snap.fault, VAULT_CAMERA_FAULT_CLEANUP)
     XCTAssertEqual(snap.phase, VAULT_CAMERA_PHASE_CLEANUP_FAULT)
