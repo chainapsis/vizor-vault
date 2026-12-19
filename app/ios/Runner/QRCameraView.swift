@@ -138,12 +138,13 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
   private var openedReported = false
   private var startRequested = false
   private var startupReported = false
-  private var configured = false
+  private let stateLock = NSLock()
+  private var _configured = false
+  private var _paused = false
+  private var _fenced = false
+  private var _ingressSuspended = false
+  private var _closed = false
   private var starting = false
-  private var paused = false
-  private var fenced = false
-  private var ingressSuspended = false
-  private var closed = false
   private var disposing = false
   private var closingPhysical = false
   private var closeResult: Bool?
@@ -171,6 +172,30 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     channel?.setMethodCallHandler { [weak self] call, result in
       self?.handleMethodCall(call, result: result)
     }
+  }
+
+  private func lockedState<T>(_ body: () -> T) -> T {
+    stateLock.lock(); defer { stateLock.unlock() }; return body()
+  }
+  private var configured: Bool {
+    get { lockedState { _configured } }
+    set { lockedState { _configured = newValue } }
+  }
+  private var paused: Bool {
+    get { lockedState { _paused } }
+    set { lockedState { _paused = newValue } }
+  }
+  private var fenced: Bool {
+    get { lockedState { _fenced } }
+    set { lockedState { _fenced = newValue } }
+  }
+  private var ingressSuspended: Bool {
+    get { lockedState { _ingressSuspended } }
+    set { lockedState { _ingressSuspended = newValue } }
+  }
+  private var closed: Bool {
+    get { lockedState { _closed } }
+    set { lockedState { _closed = newValue } }
   }
 
   deinit {
