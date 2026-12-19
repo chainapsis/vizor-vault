@@ -187,7 +187,7 @@ final class IOSSetupFlowOwner {
       if snap.phase == VAULT_SETUP_PHASE_CHOICE
           || snap.phase == VAULT_SETUP_PHASE_INTRODUCTION
           || snap.phase == VAULT_SETUP_PHASE_RESTORE_INPUT {
-        guard credentialChildTicket() == 0 else { return }
+        if snap.phase != VAULT_SETUP_PHASE_CHOICE && credentialChildTicket() != 0 { return }
         let cb = pendingContinue; pendingContinue = nil
         cb?(Self.mapSnapshot(snap, id: id, generation: generation, capability: capability))
       }
