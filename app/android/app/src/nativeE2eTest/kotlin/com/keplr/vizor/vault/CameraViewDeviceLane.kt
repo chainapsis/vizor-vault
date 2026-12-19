@@ -222,6 +222,17 @@ internal class CameraViewDeviceLane(
         error("Timed out injecting QR $matrixName: analyzer did not take the frame")
     }
 
+    /** One analyzer pass without waiting for acceptance; used while ingress is fenced. */
+    private fun attemptAnalyzerFrame(handle: ViewHandle, matrixName: String) {
+        val matrix = matrices[matrixName] ?: error("Missing QR fixture $matrixName")
+        val timestamp = nextInjectionTimestamp++
+        val proxy = MatrixImageProxy(render(matrix.first, matrix.second), 640, 480, 0, timestamp)
+        mainNow { analyzer(handle.view).analyze(proxy) }
+        await("analyzer idle after $matrixName", timeoutMs = 5_000) {
+            analyzing(handle.view).get() == false
+        }
+    }
+
     private fun render(size: Int, modules: String): ByteArray {
         val width = 640
         val height = 480
@@ -345,9 +356,14 @@ internal class CameraViewDeviceLane(
         val handle = started["handle"] as String
         val view = createView(handle)
         startView(view)
-        inject(view, "request-single")
-        val reply = awaitResult(view, 0)
-        check(reply.optBoolean("ok") && reply.optString("status") == "preflightComplete") { "Signing reply: $reply" }
+        for (index in 0..6) {
+            inject(view, "request-$index")
+            val reply = awaitResult(view, index)
+            check(reply.optBoolean("ok")) { "Signing frame $index failed: $reply" }
+            check(reply.optString("status") == if (index == 6) "preflightComplete" else "incomplete") {
+                "Signing frame $index status: $reply"
+            }
+        }
         awaitAccountEvent("sharedSpendEvent") {
             it["id"] == id && it["phase"] == "scanReady"
         }
@@ -411,26 +427,47 @@ internal class CameraViewDeviceLane(
         inject(view, "request-0")
         awaitAccountEvent("unifiedScanEvent") { it["id"] == id && it["phase"] == "candidate" }
         val adopted = callMap("adoptUnifiedScan", mapOf("version" to 1, "id" to id, "handle" to handle, "generation" to generation))
+        check(adopted["selection"] == "request") { "Unified request selection: $adopted" }
         val selected = (adopted["session"] as Map<*, *>)["handle"] as String
+        awaitCamera("HANDOFF after REBIND") { it.phase == CameraPhase.HANDOFF && it.actions == 0 }
         val before = resultCount(view)
+        val hintsBefore = eventsNamed("selectedScanStateChanged").size
         // HANDOFF: REBIND has run, but Dart has not acknowledged the selection.
-        inject(view, "request-1")
+        attemptAnalyzerFrame(view, "request-1")
         Thread.sleep(400)
-        check(resultCount(view) == before) { "Selected tail frame advanced while ingress was still fenced" }
+        check(resultCount(view) == before) { "Selected tail result advanced while ingress was still fenced" }
+        check(eventsNamed("selectedScanStateChanged").size == hintsBefore) {
+            "Selected tail event advanced while ingress was still fenced"
+        }
+        check(mainValue { RustCameraAdapter.currentSnapshot().phase } != CameraPhase.ACTIVE) {
+            "Camera became ACTIVE before selection was acknowledged"
+        }
         callMap("acknowledgeUnifiedScanSelection", mapOf(
             "version" to 1, "id" to id, "handle" to handle, "generation" to generation,
             "selection" to "request", "selectedHandle" to selected,
         ))
         awaitCamera("ACTIVE after selection") { it.phase == CameraPhase.ACTIVE }
-        inject(view, "request-1")
-        val reply = awaitResult(view, 0)
-        check(reply.optBoolean("ok") && reply.optString("status") in setOf("incomplete", "duplicate")) { "Tail reply: $reply" }
-        val cancelled = callMap("cancelSigningScan", mapOf("version" to 1, "id" to id, "handle" to selected))
-        check(cancelled["status"] in setOf("revoked", "absent"))
+        for (index in 1..6) {
+            inject(view, "request-$index")
+            val reply = awaitResult(view, index - 1)
+            check(reply.optBoolean("ok")) { "Selected frame $index failed: $reply" }
+            if (index == 6) check(reply.optString("status") == "preflightComplete") { "Last frame: $reply" }
+        }
+        await("selected request scanReady") {
+            val state = callMap("readSelectedScanState", mapOf("version" to 1, "id" to id, "handle" to selected))
+            state["phase"] == "scanReady"
+        }
+        val acknowledged = callMap("acknowledgeSigningScanHidden", mapOf(
+            "version" to 1, "id" to id, "handle" to selected,
+        ))
+        check(acknowledged["outcome"] == "reviewed") { "Selected request review: $acknowledged" }
+        val ownerId = acknowledged["ownerId"] as String
         val hidden = callMap("acknowledgeScanPresentation", mapOf(
             "version" to 1, "id" to id, "handle" to selected, "selection" to "request",
         ))
         check(hidden["status"] == "hidden")
+        val terminated = callMap("terminateSigningOperation", mapOf("version" to 1, "id" to ownerId))
+        check(terminated["status"] in setOf("closed", "absent"))
         waitNoCamera()
         assertClean()
     }
@@ -474,7 +511,9 @@ internal class CameraViewDeviceLane(
         }
         inject(view, "address-rotated_external")
         await("covered cleanup fault") {
-            val snapshot = mainValue { RustCameraAdapter.currentSnapshot() }
+            val snapshot = mainValue {
+                CameraSnapshot.decode(NativeBridge.cameraSnapshot(cameraId))
+            } ?: error("Camera snapshot unavailable")
             snapshot.fault == CameraFault.CLEANUP && snapshot.phase == CameraPhase.CLEANUP_FAULT
         }
         check(mainValue { RustCameraAdapter.activeLease?.cameraId } == cameraId)
