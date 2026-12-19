@@ -509,7 +509,12 @@ pub(super) fn is_poisoned() -> bool {
 
 #[cfg(test)]
 pub(crate) fn owner_lock_free_for_test() -> bool {
-    owner().try_lock().is_ok()
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| owner().try_lock().is_ok())
+            .join()
+            .unwrap_or(false)
+    })
 }
 
 #[cfg(test)]
