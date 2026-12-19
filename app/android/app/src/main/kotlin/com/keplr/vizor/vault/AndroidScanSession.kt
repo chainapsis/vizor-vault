@@ -496,16 +496,22 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                 else if (exact("handle") && handle != null && CameraFramePolicy.isValidHandle(handle) &&
                     !round && !capturedRound && cleanupScope != null && !activity.sharedSpends.hasOwner &&
                     !activity.sharedSpends.hasCleanupFault && currentCapture?.let { record ->
-                        record.source.id == id && record.closedAndDrained && !record.hasCleanupFault &&
+                        record.source.id == id && !record.hasCleanupFault &&
                             record.currentHandle == handle &&
                             (record.purpose == CameraPurpose.REQUEST_REVIEW || record.selectedRequest)
                     } == true) {
-                    // A camera work failure already closed the round; the
-                    // canceller still owns the exact drained capture's hidden
-                    // acknowledgement and the scope it was reserved on.
-                    if (!retireDirectCapture(id, handle)) failed(VaultFailure(VaultFailureCode.STORAGE))
-                    else finishClosed {
-                        result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id))
+                    // A camera work failure already closed the round, possibly
+                    // while this exact capture is still draining. Join its close
+                    // before retiring the capture and the scope it was reserved on.
+                    val record = checkNotNull(currentCapture)
+                    record.close { outcome ->
+                        activity.runOnUiThread {
+                            if (outcome.isFailure || !retireDirectCapture(id, handle)) {
+                                failed(VaultFailure(VaultFailureCode.STORAGE))
+                            } else finishClosed {
+                                result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id))
+                            }
+                        }
                     }
                 }
                 else if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle) ||
