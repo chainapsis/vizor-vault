@@ -355,6 +355,30 @@ internal object PolicyOp {
     const val READ_CACHED = 4
 }
 
+internal object SecurityEvent {
+    const val BEGIN = 1
+    const val END = 2
+    const val CANCEL = 3
+    const val RECORD = 4
+    const val FLUSH_PENDING = 5
+}
+
+internal object SecuritySource {
+    const val SETUP_CREATED = 1
+    const val SETUP_RESTORED = 2
+    const val ROUND_RESPONSE = 3
+    const val PASSCODE_CHANGED = 4
+    const val BIOMETRICS_CONFIGURED = 5
+    const val SIGNING_SETTINGS_CONFIGURED = 6
+    const val PHRASE_PUBLISHED = 7
+    const val NETWORK = 8
+    const val IGNORED = 9
+}
+
+internal object SecurityFlag {
+    const val LOG_FLUSH = 16
+}
+
 internal object QrDisplay {
     const val ACCOUNT = 1
     const val RESPONSE = 2

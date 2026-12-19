@@ -74,7 +74,17 @@ pub use round_abi::{
     vault_round_rollback, vault_round_scan_frame, vault_round_scan_status,
     vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
-pub use storage::{vault_policy_setting, vault_storage_install};
+pub use storage::{
+    VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL, VAULT_SECURITY_EVENT_END,
+    VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_SECURITY_EVENT_RECORD, VAULT_SECURITY_FLAG_LOG_FLUSH,
+    VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED, VAULT_SECURITY_SOURCE_IGNORED,
+    VAULT_SECURITY_SOURCE_NETWORK, VAULT_SECURITY_SOURCE_PASSCODE_CHANGED,
+    VAULT_SECURITY_SOURCE_PHRASE_PUBLISHED, VAULT_SECURITY_SOURCE_ROUND_RESPONSE,
+    VAULT_SECURITY_SOURCE_SETUP_CREATED, VAULT_SECURITY_SOURCE_SETUP_RESTORED,
+    VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED, VaultPolicyResult,
+    vault_policy_setting_logged, vault_security_event, vault_security_log_flush,
+    vault_security_log_read, vault_security_signal, vault_storage_install,
+};
 pub use unified_scan_api::vault_unified_scan_adopt_address;
 pub use vault_api::{
     vault_custody_abort, vault_custody_complete_creation, vault_custody_complete_restore,

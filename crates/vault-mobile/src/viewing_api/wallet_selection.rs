@@ -219,45 +219,6 @@ fn activity_wallet<'a>(
     }
     Ok(wallet)
 }
-pub(crate) fn activity_is_current(
-    expected: &[u8],
-    wallet_id: &[u8],
-) -> Result<(), MultiWalletError> {
-    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    activity_wallet(&owner, expected, wallet_id)?;
-    Ok(())
-}
-/// Keep this short bounded operation under OWNER so Lock erases its key before returning.
-/// Opens the stored log of the selected standard vault (empty for none), applies one
-/// event and returns the resealed bytes for the native file owner to replace.
-pub(crate) fn activity_append(
-    expected: &[u8],
-    wallet_id: &[u8],
-    sealed: &[u8],
-    event: ActivityEvent,
-) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
-    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    let wallet = activity_wallet(&owner, expected, wallet_id)?;
-    wallet.append_activity(
-        (!sealed.is_empty()).then_some(sealed),
-        event.kind,
-        event.day,
-        event.count,
-    )
-}
-
-/// Returns the plaintext rows of the selected standard vault's log visible on `day`.
-pub(crate) fn activity_read(
-    expected: &[u8],
-    wallet_id: &[u8],
-    sealed: &[u8],
-    day: u32,
-) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
-    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    let wallet = activity_wallet(&owner, expected, wallet_id)?;
-    wallet.read_activity((!sealed.is_empty()).then_some(sealed), day)
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct ActivityEvent {
     pub(crate) kind: u8,
@@ -288,20 +249,109 @@ fn hidden_activity<'a>(
         .ok_or(MultiWalletError::StaleSelection)
 }
 
-/// The generation a native ticket for the open extra-word vault's log must carry.
-pub(crate) fn hidden_activity_binding(expected: &[u8]) -> Result<[u8; 8], MultiWalletError> {
-    let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    let generation = owner.generation.to_le_bytes();
-    hidden_activity(&mut owner, expected, &generation)?;
-    Ok(generation)
+/// Snapshot of the currently open vault for Rust's security log owner.
+pub(crate) enum ActivityTarget {
+    Standard {
+        session: u64,
+        wallet_id: Zeroizing<[u8; 16]>,
+    },
+    Hidden {
+        session: u64,
+        generation: u64,
+    },
 }
 
-pub(crate) fn hidden_activity_append(
+fn foreground_activity_admitted(owner: &ViewingOwner) -> bool {
+    owner.auto_lock.is_foreground()
+        && owner.auto_lock.admitted()
+        && !owner.session_control.cleanup_faulted()
+}
+
+/// Captures the active base or hidden security-log target atomically under the
+/// viewing lock. Requires foreground admission, no cleanup fault, no selection
+/// mutation and an open wallet; when `expected_session` is set, the open
+/// selection epoch must match it exactly.
+pub(crate) fn current_activity_target(expected_session: Option<u64>) -> Option<ActivityTarget> {
+    let owner = healthy_lock().ok()?;
+    if !foreground_activity_admitted(&owner) || selection_mutation_pending(&owner) {
+        return None;
+    }
+    let wallet = owner.wallet.as_ref()?;
+    if owner.wallet_epoch == 0 {
+        return None;
+    }
+    if let Some(expected) = expected_session
+        && owner.wallet_epoch != expected
+    {
+        return None;
+    }
+    if owner.active_hidden.is_some() {
+        Some(ActivityTarget::Hidden {
+            session: owner.wallet_epoch,
+            generation: owner.generation,
+        })
+    } else {
+        Some(ActivityTarget::Standard {
+            session: owner.wallet_epoch,
+            wallet_id: Zeroizing::new(wallet.selection().wallet_id()),
+        })
+    }
+}
+
+pub(crate) fn activity_is_current_foreground(
+    expected: &[u8],
+    wallet_id: &[u8],
+) -> Result<(), MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if !foreground_activity_admitted(&owner) {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    activity_wallet(&owner, expected, wallet_id)?;
+    Ok(())
+}
+
+pub(crate) fn activity_append_foreground(
+    expected: &[u8],
+    wallet_id: &[u8],
+    sealed: &[u8],
+    event: ActivityEvent,
+) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if !foreground_activity_admitted(&owner) {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    let wallet = activity_wallet(&owner, expected, wallet_id)?;
+    wallet.append_activity(
+        (!sealed.is_empty()).then_some(sealed),
+        event.kind,
+        event.day,
+        event.count,
+    )
+}
+
+pub(crate) fn activity_read_foreground(
+    expected: &[u8],
+    wallet_id: &[u8],
+    sealed: &[u8],
+    day: u32,
+) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if !foreground_activity_admitted(&owner) {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    let wallet = activity_wallet(&owner, expected, wallet_id)?;
+    wallet.read_activity((!sealed.is_empty()).then_some(sealed), day)
+}
+
+pub(crate) fn hidden_activity_append_foreground(
     expected: &[u8],
     generation: &[u8],
     event: ActivityEvent,
 ) -> Result<(), MultiWalletError> {
     let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if !foreground_activity_admitted(&owner) {
+        return Err(MultiWalletError::StaleSelection);
+    }
     let log = hidden_activity(&mut owner, expected, generation)?;
     let next = vault_store::multi_wallet::activity_append(
         log.as_ref().map(|plain| plain.as_slice()),
@@ -313,12 +363,15 @@ pub(crate) fn hidden_activity_append(
     Ok(())
 }
 
-pub(crate) fn hidden_activity_read(
+pub(crate) fn hidden_activity_read_foreground(
     expected: &[u8],
     generation: &[u8],
     day: u32,
 ) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
     let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if !foreground_activity_admitted(&owner) {
+        return Err(MultiWalletError::StaleSelection);
+    }
     let log = hidden_activity(&mut owner, expected, generation)?;
     vault_store::multi_wallet::activity_visible(log.as_ref().map(|plain| plain.as_slice()), day)
 }

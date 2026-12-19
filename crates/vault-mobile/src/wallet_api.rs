@@ -67,6 +67,12 @@ static WORKERS: AtomicUsize = AtomicUsize::new(0);
 // The allocation stays with the claim through retries and is wiped at final drop.
 type GateToken = Box<VaultNativeToken>;
 
+struct RetiredEntry {
+    handle: [u8; 32],
+    result: SettlementResult,
+    retired_log_wallet: Option<Zeroizing<[u8; 16]>>,
+}
+
 #[derive(Default)]
 struct Gate {
     epoch: u64,
@@ -76,7 +82,7 @@ struct Gate {
     change: Option<(GateToken, Authorization)>,
     addition: Option<(GateToken, AdditionAuthorization)>,
     read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
-    last_retired: Option<([u8; 32], SettlementResult)>,
+    last_retired: Option<RetiredEntry>,
 }
 enum Entry {
     Reserved(Reserved),
@@ -220,6 +226,9 @@ struct Prepared {
     publication: Publication,
     receipt: Option<Receipt>,
     session_fence: Option<[u8; 8]>,
+    /// Wallet whose security log was retired before a removal document write.
+    /// Released only on exact unchanged-document cancellation proof.
+    retired_log_wallet: Option<Zeroizing<[u8; 16]>>,
 }
 thread_local! {
     static CURRENT_WORKERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -293,10 +302,20 @@ impl WalletTransitionGate {
         gate.epoch = gate.epoch.saturating_add(1);
         gate.busy = false;
         gate.entry_deadline = None;
-        let remembered = gate
-            .entry
-            .as_ref()
-            .map(|(token, entry)| (token.bytes, entry_disposition(entry)));
+        let remembered = gate.entry.as_ref().map(|(token, entry)| {
+            let result = entry_disposition(entry);
+            let retired_log_wallet = match entry {
+                Entry::Prepared(prepared) if result == SettlementResult::Unchanged => {
+                    prepared.retired_log_wallet.clone()
+                }
+                _ => None,
+            };
+            RetiredEntry {
+                handle: token.bytes,
+                result,
+                retired_log_wallet,
+            }
+        });
         if let Some(value) = remembered {
             gate.last_retired = Some(value);
         }
@@ -491,15 +510,6 @@ fn reported_failures(cleared: u32) -> u8 {
     }
 }
 
-/// A successful unlock or PIN check carries one byte of wrong entries when there are enough to report.
-fn cleared_extra(cleared_failures: u8) -> Vec<u8> {
-    if cleared_failures == 0 {
-        Vec::new()
-    } else {
-        vec![cleared_failures]
-    }
-}
-
 // The matching gate owner has already been transferred back to pending state.
 fn pending_reply(handle: &[u8]) -> Result<Vec<u8>, MultiWalletError> {
     let handle = handle
@@ -643,19 +653,39 @@ fn remember_retired(handle: &[u8], result: SettlementResult) {
     let mut bytes = [0u8; 32];
     bytes.copy_from_slice(handle);
     if let Ok(mut gate) = gate() {
-        gate.last_retired = Some((bytes, result));
+        gate.last_retired = Some(RetiredEntry {
+            handle: bytes,
+            result,
+            retired_log_wallet: None,
+        });
+    }
+}
+
+fn release_retired_log_if_unchanged(entry: &mut Entry, result: SettlementResult) {
+    if let Entry::Prepared(prepared) = entry {
+        release_retired_log_if_unchanged_prepared(prepared, result);
+    }
+}
+
+/// Releases the delete-fence only after a proved unchanged document result.
+fn release_retired_log_if_unchanged_prepared(prepared: &mut Prepared, result: SettlementResult) {
+    if result == SettlementResult::Unchanged
+        && let Some(wallet_id) = prepared.retired_log_wallet.take()
+    {
+        crate::storage::security_log::release_retirement(&wallet_id);
     }
 }
 
 // Retire every detached transition, including wrong-command and failed publication
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
-fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, MultiWalletError> {
+fn retire_claim(epoch: u64, handle: GateToken, mut entry: Entry) -> Result<bool, MultiWalletError> {
     let handle_bytes = handle.bytes;
     let result = match &entry {
         Entry::Prepared(prepared) => settlement_state(prepared),
         Entry::Cancelling(_, result) => *result,
         _ => SettlementResult::Unchanged,
     };
+    release_retired_log_if_unchanged(&mut entry, result);
     if let Entry::Prepared(prepared) = &entry
         && matches!(
             &prepared.publication,
@@ -720,13 +750,14 @@ fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, Mul
 fn retire_cancel_claim(
     epoch: u64,
     handle: GateToken,
-    entry: Entry,
+    mut entry: Entry,
 ) -> Result<(bool, SettlementResult), MultiWalletError> {
     let result = match &entry {
         Entry::Prepared(prepared) => settlement_state(prepared),
         Entry::Cancelling(_, result) => *result,
         _ => SettlementResult::Unchanged,
     };
+    release_retired_log_if_unchanged(&mut entry, result);
     if let Entry::Prepared(prepared) = &entry
         && matches!(
             &prepared.publication,
@@ -836,7 +867,7 @@ fn expire_pending_for(
             None
         }
     };
-    if let Some((_worker, epoch, handle, entry)) = expired {
+    if let Some((_worker, epoch, handle, mut entry)) = expired {
         let handle_bytes = handle.bytes;
         let result = entry_disposition(&entry);
         let _pending = if matches!(
@@ -848,6 +879,13 @@ fn expire_pending_for(
                 ..
             })
         ) {
+            if let Entry::Prepared(prepared) = &mut entry
+                && prepared.retired_log_wallet.is_some()
+                && settlement_state(prepared) == SettlementResult::Unchanged
+                && let Some(wallet_id) = prepared.retired_log_wallet.take()
+            {
+                crate::storage::security_log::release_retirement(&wallet_id);
+            }
             drop(entry);
             let _ = selection::lock();
             // This branch retires without retire_claim, so remember its exact
@@ -881,6 +919,13 @@ pub(crate) fn gate_entry_present_for_test() -> bool {
     gate().is_ok_and(|gate| gate.entry.is_some())
 }
 
+#[cfg(test)]
+pub(crate) fn mark_entry_deadline_expired_for_test() {
+    if let Ok(mut gate) = gate() {
+        gate.entry_deadline = Some(Instant::now() - std::time::Duration::from_secs(1));
+    }
+}
+
 fn storage_writer_exclusion() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
     let gate = gate()?;
     if gate.busy || gate.entry.is_some() {
@@ -910,68 +955,6 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     match command {
         17 | 18 => addition::addition_entry(command, f),
         26 => addition::renew_addition(f),
-        25 => {
-            if f[6].len() != 8
-                || f[7].len() != 16
-                || f.iter()
-                    .enumerate()
-                    .any(|(i, field)| ![6, 7].contains(&i) && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            selection::activity_is_current(f[6], f[7])?;
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
-        }
-        // Security log: 28 append and 29 read the standard vault's sealed file bytes;
-        // 30 append and 31 read the extra-word vault's log held only in memory, and 32
-        // returns the generation that the extra-word commands must present.
-        32 => {
-            if f[6].len() != 8
-                || f.iter()
-                    .enumerate()
-                    .any(|(i, field)| i != 6 && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            let binding = selection::hidden_activity_binding(f[6])?;
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &binding))
-        }
-        28..=31 => {
-            let hidden = command >= 30;
-            let append = matches!(command, 28 | 30);
-            let sealed_bytes = vault_store::multi_wallet::security_log_sealed_bytes();
-            if f[6].len() != 8
-                || f[7].len() != if hidden { 8 } else { 16 }
-                || f[5].len() != if append { 6 } else { 4 }
-                || (hidden && !f[4].is_empty())
-                || (!f[4].is_empty() && f[4].len() != sealed_bytes)
-                || f.iter()
-                    .enumerate()
-                    .any(|(i, field)| ![4, 5, 6, 7].contains(&i) && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            let day = u32::from_be_bytes(
-                f[5][usize::from(append)..usize::from(append) + 4]
-                    .try_into()
-                    .map_err(|_| MultiWalletError::InvalidInput)?,
-            );
-            let event = selection::ActivityEvent {
-                kind: f[5][0],
-                day,
-                count: *f[5].last().ok_or(MultiWalletError::InvalidInput)?,
-            };
-            let value = match (hidden, append) {
-                (false, true) => selection::activity_append(f[6], f[7], f[4], event)?,
-                (false, false) => selection::activity_read(f[6], f[7], f[4], day)?,
-                (true, true) => {
-                    selection::hidden_activity_append(f[6], f[7], event)?;
-                    Zeroizing::new(Vec::new())
-                }
-                (true, false) => selection::hidden_activity_read(f[6], f[7], day)?,
-            };
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &value))
-        }
         21 | 27 => {
             if f[6].len() != 8
                 || (command == 27 && f[7].len() != 8)
@@ -1344,6 +1327,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                         ),
                         receipt: None,
                         session_fence: None,
+                        retired_log_wallet: None,
                     },
                 )
             })();

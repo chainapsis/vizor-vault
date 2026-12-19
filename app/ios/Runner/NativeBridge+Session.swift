@@ -498,6 +498,7 @@ extension NativeBridge {
     bindPrivacyWindow(self.session.call)
     lifecycleGate.didBecomeActive()
     session.lifecycle.send(VAULT_LIFECYCLE_ACTIVE)
+    session.securityLogObserver.flushPending()
     session.connectionPath.didBecomeActive()
     session.credentialOperations.resume()
     session.recoveryPresenter?.resume()

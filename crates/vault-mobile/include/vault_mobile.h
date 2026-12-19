@@ -332,6 +332,21 @@ enum {
 #define VAULT_POLICY_OP_READ 2u
 #define VAULT_POLICY_OP_SET 3u
 #define VAULT_POLICY_OP_READ_CACHED 4u
+#define VAULT_SECURITY_EVENT_BEGIN 1u
+#define VAULT_SECURITY_EVENT_END 2u
+#define VAULT_SECURITY_EVENT_CANCEL 3u
+#define VAULT_SECURITY_EVENT_RECORD 4u
+#define VAULT_SECURITY_EVENT_FLUSH_PENDING 5u
+#define VAULT_SECURITY_SOURCE_SETUP_CREATED 1u
+#define VAULT_SECURITY_SOURCE_SETUP_RESTORED 2u
+#define VAULT_SECURITY_SOURCE_ROUND_RESPONSE 3u
+#define VAULT_SECURITY_SOURCE_PASSCODE_CHANGED 4u
+#define VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED 5u
+#define VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED 6u
+#define VAULT_SECURITY_SOURCE_PHRASE_PUBLISHED 7u
+#define VAULT_SECURITY_SOURCE_NETWORK 8u
+#define VAULT_SECURITY_SOURCE_IGNORED 9u
+#define VAULT_SECURITY_FLAG_LOG_FLUSH 16u
 #define VAULT_QR_ACCOUNT 1u
 #define VAULT_QR_RESPONSE 2u
 #define VAULT_QR_BOOST 4u
@@ -483,15 +498,22 @@ uint32_t vault_storage_install(uint32_t area, const uint8_t *path, size_t len,
  * only the in-memory cached value without file I/O (unavailable when not
  * loaded or failed). facts carries native admission facts; one-time SET
  * checks START admission before publishing OFF and Auto-lock SET requires
- * FOREGROUND. *out may be NULL and otherwise receives the resulting value on
- * success.
- * One-time SET publishes OFF before the pending marker and value, then ON,
- * then removes the marker; a busy refusal leaves policy, files and tickets
- * unchanged, and a failed change republishes OFF and latches unavailable.
- * Auto-lock SET writes atomically and reads back before the Auto-lock owner
- * uses it; an unreadable preference is an immediate lock (0 seconds). */
-uint32_t vault_policy_setting(uint32_t setting, uint32_t op, uint32_t value,
-    uint32_t facts, uint32_t *out);
+ * FOREGROUND. One-time SET publishes OFF before the pending marker and value,
+ * then ON, then removes the marker; a busy refusal leaves policy, files and
+ * tickets unchanged, and a failed change republishes OFF and latches
+ * unavailable. Auto-lock SET writes atomically and reads back before the
+ * Auto-lock owner uses it; an unreadable preference is an immediate lock
+ * (0 seconds). On a changed SET in an eligible open base or extra-word vault
+ * it also queues ActivityKind::Settings with local_day and sets
+ * VAULT_SECURITY_FLAG_LOG_FLUSH in flags. Invalid local_day skips logging
+ * without blocking or failing the setting write. */
+typedef struct VaultPolicyResult {
+  uint32_t status;
+  uint32_t value;
+  uint32_t flags; /* VAULT_SECURITY_FLAG_LOG_FLUSH */
+} VaultPolicyResult;
+VaultPolicyResult vault_policy_setting_logged(uint32_t setting, uint32_t op,
+    uint32_t value, uint32_t facts, uint32_t local_day);
 
 /* Process registry of admitted private work and its sticky cleanup-fault
  * latch. Kind 1 is receive-address verification. Begin returns a nonzero
@@ -955,6 +977,38 @@ typedef struct VaultLifecycleResult {
 } VaultLifecycleResult;
 VaultLifecycleResult vault_lifecycle_event(uint32_t event, uint64_t now_ms,
     uint32_t facts, uint64_t arg);
+
+/* Local security log owned by Rust: ticket capture, source selection, bounded
+ * FIFO queue (64), waiting cleared failures (saturated at 255) and delete
+ * fence (retired inside wallet commit before the removal document write,
+ * released only on exact unchanged-document cancellation).
+ * Uses VaultLifecycleResult with effects == 0 and no new effect bits; when
+ * flags & VAULT_SECURITY_FLAG_LOG_FLUSH is set, native dispatches
+ * vault_security_log_flush on the dedicated log worker.
+ * BEGIN: arg = source (ROUND_RESPONSE..PHRASE_PUBLISHED), returns ticket or 0.
+ * END: arg = capture ticket, records on exact session/target match (epoch+1
+ *   for PASSCODE_CHANGED).
+ * CANCEL: arg = capture ticket, discards unused capture.
+ * RECORD: arg = SETUP_CREATED or SETUP_RESTORED, standard vault only.
+ * FLUSH_PENDING: arg = 0, queues waiting cleared failures when standard vault
+ *   is reachable.
+ * facts accepts only VAULT_FACT_FOREGROUND and VAULT_FACT_CLEANUP_FAULT. */
+VaultLifecycleResult vault_security_event(uint32_t event, uint32_t facts,
+    uint64_t arg, uint32_t local_day);
+/* Records Flutter NETWORK or IGNORED signal bound to the exact 8-byte
+ * selection session; queues any waiting cleared failures ahead of the signal
+ * for a standard vault. */
+VaultLifecycleResult vault_security_signal(uint32_t source,
+    const uint8_t *session, size_t session_len, uint32_t local_day,
+    uint32_t facts);
+/* Drains queued writes on the dedicated log worker thread. Never call on the
+ * main thread. */
+uint32_t vault_security_log_flush(void);
+/* Reads plaintext rows ([1][rows][kind, day BE32, count]...) on the dedicated
+ * log worker thread after flushing queued writes and (for a standard vault)
+ * waiting cleared failures. Free response once with vault_mobile_free. */
+VaultNativeFinishResult vault_security_log_read(const uint8_t *session,
+    size_t session_len, uint32_t local_day, uint32_t facts);
 
 /* Camera permission. Native reports the OS authorization status on
  * PERMISSION_REQUEST, then runs the OS prompt phase the snapshot names; Android
