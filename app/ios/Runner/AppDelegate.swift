@@ -1,10 +1,17 @@
 import Flutter
+import Foundation
 import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var qrCameraRegistration: IOSQrCameraRegistration?
   private var keyboardToolbarHandler: VaultKeyboardToolbarHandler?
+  #if DEBUG
+  /// Unit tests host RunnerTests in this process; they drive their own
+  /// NativeBridge fixtures, so the host app must not configure or report on
+  /// the process-global Rust privacy/lifecycle owner.
+  static let isUnitTestHost = NSClassFromString("XCTestCase") != nil
+  #endif
 
   override func application(
     _ application: UIApplication,
@@ -23,6 +30,9 @@ import UIKit
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    #if DEBUG
+    if Self.isUnitTestHost { return }
+    #endif
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let homeRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "HomePresentationEffects") {
       HomePresentationEffects.register(with: homeRegistrar)
@@ -55,11 +65,23 @@ import UIKit
   }
 
   override func applicationWillResignActive(_ application: UIApplication) {
+    #if DEBUG
+    if Self.isUnitTestHost {
+      super.applicationWillResignActive(application)
+      return
+    }
+    #endif
     NativeBridge.shared.willResignActive()
     super.applicationWillResignActive(application)
   }
 
   override func applicationDidEnterBackground(_ application: UIApplication) {
+    #if DEBUG
+    if Self.isUnitTestHost {
+      super.applicationDidEnterBackground(application)
+      return
+    }
+    #endif
     NativeBridge.shared.didEnterBackground()
     super.applicationDidEnterBackground(application)
   }
