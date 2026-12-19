@@ -495,8 +495,6 @@ class VaultCoordinatorTest {
         var roundAuthorization: VaultSelectedRead? = null
         var pqAccountRead: VaultSelectedAuthorization? = null
         val pqAccountOperations = mutableListOf<ByteArray>()
-        var walletCredentialAction: VaultCredentialAction? = null
-        var walletCredentialActionFactory: ((Int, ByteArray, ByteArray) -> VaultProtectedRead)? = null
         val admission = AndroidRustAdmission()
         var reportDurableCreation = false
         var authorizedCreationOverride: ((ByteArray) -> VaultProtectedCreation)? = null
@@ -546,14 +544,6 @@ class VaultCoordinatorTest {
                             override val durableMutation get() = original.durableMutation || reportDurableCreation && blobs.contains()
                         }
                     }
-
-                    override fun prepareWalletAction(
-                        kind: Int,
-                        passcode: ByteArray,
-                        authorization: ByteArray,
-                    ): VaultProtectedRead = walletCredentialActionFactory?.invoke(kind, passcode, authorization)
-                        ?: walletCredentialAction
-                        ?: base.prepareWalletAction(kind, passcode, authorization)
                 }
             },
             admission = admission,
@@ -615,176 +605,6 @@ class VaultCoordinatorTest {
     private fun fixture(
         decrypt: (Cipher, ByteArray) -> ByteArray = { cipher, ciphertext -> cipher.doFinal(ciphertext) },
     ) = Fixture(decrypt)
-
-    @Test fun biometricStorageOutcomeBlocksExactCustodyWithoutCommittingPreparedAction() {
-        val f = fixture()
-        var commits = 0
-        f.walletCredentialAction = object : VaultCredentialAction {
-            override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            override fun prepareFirstFactor(
-                authenticated: Cipher?,
-                lifetime: AndroidVaultLifetime,
-                ticket: AndroidVaultLifetime.Ticket,
-            ): VaultCredentialAttempt {
-                lifetime.requireActive(ticket)
-                return object : VaultCredentialAttempt {
-                    override val binding = WalletCredentialBinding(
-                        WalletCredentialMethod.PASSWORD, ByteArray(16) { 3 })
-                    override fun commit(
-                        lifetime: AndroidVaultLifetime,
-                        ticket: AndroidVaultLifetime.Ticket,
-                    ): ByteArray {
-                        commits++
-                        return ByteArray(0)
-                    }
-                    override fun close() = binding.close()
-                }
-            }
-            override fun finish(
-                authenticated: Cipher?,
-                lifetime: AndroidVaultLifetime,
-                ticket: AndroidVaultLifetime.Ticket,
-            ): ByteArray = error("Credential action must remain prepared")
-            override fun close() = Unit
-        }
-
-        assertTrue(f.coordinator.walletAction(3, "PublicFixture1!".encodeToByteArray(),
-            biometricPresented = { ready -> ready(true) }) {
-            f.results.add(it)
-        })
-        f.scheduler.drain()
-        assertTrue(f.biometricPresenter.pending)
-
-        f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.STORAGE)
-        f.scheduler.drain()
-
-        assertEquals(0, commits)
-        assertTrue(f.storageGate.hasCleanupFault)
-        assertEquals(VaultFailureCode.STORAGE, f.failure())
-    }
-
-    @Test fun passcodeChangeBiometricsWaitForExactHiddenProofBeforeTheExistingNativeProviderAndCommit() {
-        for (outcome in listOf(AndroidVaultBiometrics.Outcome.SUCCESS, AndroidVaultBiometrics.Outcome.INVALIDATED,
-            AndroidVaultBiometrics.Outcome.LOCKED_OUT, AndroidVaultBiometrics.Outcome.UNAVAILABLE)) {
-            val f = fixture()
-            var presented = 0
-            var commits = 0
-            var hiddenReady: ((Boolean) -> Unit)? = null
-            f.walletCredentialAction = object : VaultCredentialAction {
-                override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                override fun prepareFirstFactor(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
-                    ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt = object : VaultCredentialAttempt {
-                    override val binding = WalletCredentialBinding(WalletCredentialMethod.PASSWORD, ByteArray(16) { 3 })
-                    override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
-                        commits++
-                        return ByteArray(44)
-                    }
-                    override fun close() = binding.close()
-                }
-                override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
-                    ticket: AndroidVaultLifetime.Ticket): ByteArray = error("Prepared action only")
-                override fun close() = Unit
-            }
-            assertTrue(f.coordinator.walletAction(4, "PublicFixture1!".encodeToByteArray(),
-                deadline = f.scheduler.now() + 60_000,
-                biometricPresented = { ready -> presented++; hiddenReady = ready }) { f.results.add(it) })
-            f.scheduler.drain()
-            assertEquals(1, presented)
-            assertEquals(0, commits)
-            assertFalse(f.biometricPresenter.pending)
-            assertTrue(f.results.isEmpty())
-            checkNotNull(hiddenReady).invoke(true)
-            assertTrue(f.biometricPresenter.pending)
-            f.biometricPresenter.complete(outcome)
-            f.scheduler.drain()
-            val accepted = outcome in setOf(AndroidVaultBiometrics.Outcome.SUCCESS, AndroidVaultBiometrics.Outcome.INVALIDATED)
-            assertEquals(if (accepted) 1 else 0, commits)
-            assertEquals(accepted, f.results.single().isSuccess)
-            if (!accepted) assertEquals(VaultFailureCode.UNAVAILABLE, f.failure())
-            f.coordinator.cancel { }
-            f.scheduler.drain()
-        }
-    }
-
-    @Test fun passcodeChangeExpiryAfterPreparationCancelsExactAuthorizationWithoutCommit() {
-        val f = fixture()
-        val deadline = f.scheduler.now() + 50
-        val authorization = ByteArray(32) { 6 }
-        var commits = 0
-        var closes = 0
-        var attemptCloses = 0
-        var ownedAuthorization: ByteArray? = null
-        f.walletCredentialActionFactory = { kind, _, owned ->
-            assertEquals(4, kind)
-            ownedAuthorization = owned
-            object : VaultCredentialAction {
-                override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                override fun prepareFirstFactor(
-                    authenticated: Cipher?,
-                    lifetime: AndroidVaultLifetime,
-                    ticket: AndroidVaultLifetime.Ticket,
-                ): VaultCredentialAttempt {
-                    lifetime.requireActive(ticket)
-                    f.scheduler.clock = deadline
-                    return object : VaultCredentialAttempt {
-                        override val binding: WalletCredentialBinding? = null
-                        override fun commit(
-                            lifetime: AndroidVaultLifetime,
-                            ticket: AndroidVaultLifetime.Ticket,
-                        ): ByteArray {
-                            commits++
-                            return ByteArray(0)
-                        }
-                        override fun close() { attemptCloses++ }
-                    }
-                }
-                override fun finish(
-                    authenticated: Cipher?, lifetime: AndroidVaultLifetime,
-                    ticket: AndroidVaultLifetime.Ticket,
-                ): ByteArray = error("Credential action must use its prepared attempt")
-                override fun close() {
-                    closes++
-                    owned.fill(0)
-                }
-            }
-        }
-
-        assertTrue(f.coordinator.walletAction(
-            4, "Replacement1!".encodeToByteArray(), authorization, deadline = deadline,
-        ) { f.results.add(it) })
-        f.scheduler.drain()
-
-        assertEquals(VaultFailureCode.EXPIRED, f.failure())
-        assertEquals(0, commits)
-        assertEquals(1, closes)
-        assertEquals(1, attemptCloses)
-        assertTrue(checkNotNull(ownedAuthorization).all { it == 0.toByte() })
-        assertTrue(authorization.all { it == 6.toByte() })
-    }
-
-    @Test fun expiredPasscodeChangeDeadlineIsRejectedBeforeCustodyAdmission() {
-        val f = fixture()
-        var prepares = 0
-        f.walletCredentialActionFactory = { _, _, _ ->
-            prepares++
-            error("Expired authorization must not prepare custody")
-        }
-
-        assertFalse(f.coordinator.walletAction(
-            4, "Replacement1!".encodeToByteArray(), ByteArray(32) { 7 },
-        ) { f.results.add(it) })
-        assertEquals(VaultFailureCode.INVALID_INPUT, f.failure())
-        f.results.clear()
-
-        assertFalse(f.coordinator.walletAction(
-            4, "Replacement1!".encodeToByteArray(), ByteArray(32) { 7 },
-            deadline = f.scheduler.now(),
-        ) { f.results.add(it) })
-
-        assertEquals(VaultFailureCode.EXPIRED, f.failure())
-        assertEquals(0, prepares)
-        assertTrue(f.owner.isCurrent)
-    }
 
     @Test fun busyCreateCancelsViewingInstallBeforeReportingRejection() {
         val f = fixture()
@@ -2501,8 +2321,5 @@ private fun InMemoryProtectedVault.coordinatorFixture():VaultProtectedStore {
         override fun prepareRoundSigning(lease: ByteArray, beforeFinish: () -> Unit) =
             selected(record.prepareRoundSigning(lease, beforeFinish))
         override fun prepareNetworkEntry(token:ByteArray)=plain(record.prepareNetworkEntry(token))
-        override fun preparePassphraseOpen(token:ByteArray)=plain(record.preparePassphraseOpen(token))
-        override fun preparePresentation(name:ByteArray,avatar:Int,session:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
-        override fun prepareWalletAction(kind:Int,passcode:ByteArray,authorization:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
-    }
+        override fun preparePassphraseOpen(token:ByteArray)=plain(record.preparePassphraseOpen(token))    }
 }

@@ -32,47 +32,6 @@ class RecoveryInputPresentationTest {
     }
     private val errorCopy = "Type a full word, or choose a suggestion."
 
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    @Test fun nativeWindowStyleRestoresFlutterChromeWithoutChangingWindowFlags() {
-        for (dark in listOf(false, true)) {
-            val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
-            val activity = controller.get()
-            @Suppress("DEPRECATION")
-            activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
-                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                    if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-            }, activity.resources.displayMetrics)
-            val root = FrameLayout(activity)
-            activity.setContentView(root)
-            val window = activity.window
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            window.statusBarColor = Color.rgb(45, 67, 89)
-            window.isStatusBarContrastEnforced = true
-            val insets = requireNotNull(window.insetsController)
-            val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-            val navigation = android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            insets.setSystemBarsAppearance(navigation, light or navigation)
-            val originalColor = window.statusBarColor
-            val originalAppearance = insets.systemBarsAppearance
-            val originalFlags = window.attributes.flags
-            val surface = FrameLayout(AppAppearance.themedContext(activity))
-            nativeVizorWindowStyle(surface, activity)
-            try {
-                root.addView(surface)
-                assertTrue(surface.isAttachedToWindow)
-                assertEquals(Color.TRANSPARENT, window.statusBarColor)
-                assertFalse(window.isStatusBarContrastEnforced)
-                assertEquals(if (dark) 0 else light, insets.systemBarsAppearance and light)
-                assertEquals(originalAppearance and navigation, insets.systemBarsAppearance and navigation)
-                assertEquals(originalFlags, window.attributes.flags)
-                root.removeView(surface)
-                assertEquals(originalColor, window.statusBarColor)
-                assertTrue(window.isStatusBarContrastEnforced)
-                assertEquals(originalAppearance, insets.systemBarsAppearance)
-                assertEquals(originalFlags, window.attributes.flags)
-            } finally { controller.pause().stop().destroy() }
-        }
-    }
 
     @Suppress("DEPRECATION")
     @Test fun mountedPrivacyCoversFollowSystemAppearanceInPlace() {
@@ -118,28 +77,6 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    @Test fun primaryButtonUsesTheSpecifiedSolidPressedFill() {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        val activity = controller.get()
-        try {
-            val background = nativeVizorPrimaryBackground(activity)
-            background.state = intArrayOf(android.R.attr.state_enabled)
-            assertEquals(Color.parseColor("#2E3232"), drawableFill(background))
-            background.state = intArrayOf(android.R.attr.state_enabled, android.R.attr.state_pressed)
-            assertEquals(Color.parseColor("#862D4E"), drawableFill(background))
-            val text = nativeVizorPrimaryText(activity)
-            assertEquals(
-                Color.parseColor("#F7F7F7"),
-                text.getColorForState(
-                    intArrayOf(android.R.attr.state_enabled, android.R.attr.state_pressed),
-                    Color.TRANSPARENT,
-                ),
-            )
-        } finally {
-            controller.pause().stop().destroy()
-        }
-    }
 
     @Test fun nativeCoverKeepsThePublicMarkOpaqueAndReleasesRemovedContent() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()

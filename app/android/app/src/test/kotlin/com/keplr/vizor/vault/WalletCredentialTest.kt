@@ -243,15 +243,6 @@ class WalletCredentialTest {
         } finally { binding.close() }
     }
 
-    @Test fun storageOutcomeNeverAuthorizesCoordinatorCommit() {
-        assertEquals(VaultFailureCode.STORAGE,
-            biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.STORAGE)?.code)
-        assertEquals(VaultFailureCode.UNAVAILABLE,
-            biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.UNAVAILABLE)?.code)
-        assertNull(biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.SUCCESS))
-        assertNull(biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.INVALIDATED))
-        assertNull(biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.NOT_CONFIGURED))
-    }
 
     @Test fun biometricCleanupFaultSurvivesTheActivityThatDetectedIt() {
         val processGate = AndroidVaultStorageGate()
@@ -267,30 +258,7 @@ class WalletCredentialTest {
         owner.close()
     }
 
-    @Test fun biometricSettingsFreshnessKeepsTheOriginalNativeAuthorizationDeadline() {
-        val admittedAt = 4_000L
-        val deadline = walletAuthorizationDeadline(admittedAt)
 
-        assertEquals(admittedAt + 120_000L, deadline)
-        assertTrue(walletAuthorizationIsFresh(deadline, deadline - 1))
-        assertEquals("configured",
-            walletBiometricSettlementStatus("configured", deadline, deadline - 1))
-        assertFalse(walletAuthorizationIsFresh(deadline, deadline))
-        assertEquals("cancelled",
-            walletBiometricSettlementStatus("configured", deadline, deadline))
-        assertEquals("cancelled",
-            walletBiometricSettlementStatus("cancelled", deadline, admittedAt))
-        assertFalse(walletAuthorizationIsFresh(null, admittedAt))
-    }
 
-    @Test(expected = ArithmeticException::class)
-    fun biometricAuthorizationDeadlineRejectsOverflow() {
-        walletAuthorizationDeadline(Long.MAX_VALUE - 119_999L)
-    }
-
-    @Test fun missingDeadlineCancelsBiometricSettlement() {
-        assertEquals("cancelled", walletBiometricSettlementStatus("configured", null, 0L))
-        assertEquals("cancelled", walletBiometricSettlementStatus("cancelled", null, 0L))
-    }
 
 }

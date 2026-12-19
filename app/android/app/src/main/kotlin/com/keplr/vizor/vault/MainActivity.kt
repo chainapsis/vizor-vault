@@ -1,5 +1,4 @@
 package com.keplr.vizor.vault
-
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.res.Configuration
@@ -25,25 +24,21 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.platform.PlatformViewFactory
 import java.security.SecureRandom
 import java.util.concurrent.Executors
-
 internal fun verifiedCustodyCleanup(outcome: Result<*>, cleanupFault: Boolean): Boolean {
     if (cleanupFault) return false
     if (outcome.isSuccess) return true
     return (outcome.exceptionOrNull() as? VaultFailure)?.code
         ?.let { it != VaultFailureCode.STORAGE } == true
 }
-
 internal fun vaultLauncherIntent(component: ComponentName): Intent = Intent(Intent.ACTION_MAIN).apply {
     this.component = component
     addCategory(Intent.CATEGORY_LAUNCHER)
 }
-
 internal fun androidVaultChannelCode(code: VaultFailureCode): String = vaultRefusalChannelCode(code) ?: when (code) {
     VaultFailureCode.WALLET_FULL -> "vault_wallet_full"
     VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE -> "one_time_address_verification_setting_unavailable"
     else -> "vault_${code.name.lowercase(java.util.Locale.ROOT)}"
 }
-
 internal fun publishAccountDisplayAfterRetirement(
     nativeDisplay: ByteArray,
     id: String,
@@ -82,7 +77,6 @@ internal fun publishAccountDisplayAfterRetirement(
         throw failure
     }
 }
-
 open class MainActivity : FlutterActivity() {
     // The exported launcher has no Intent transport. Keep engine configuration
     // fixed even when another application explicitly addresses this Activity.
@@ -99,16 +93,13 @@ open class MainActivity : FlutterActivity() {
     override fun shouldDestroyEngineWithHost(): Boolean = true
     override fun shouldRestoreAndSaveState(): Boolean = true
     private var pendingSetupInterruption: RecoverySetupInterruption? = null
-
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onRetainNonConfigurationInstance(): Any? = pendingSetupInterruption
-
     override fun onNewIntent(intent: Intent) {
         pendingSetupInterruption = null
         vaultInspectEpoch += 1
         super.onNewIntent(vaultLauncherIntent(componentName))
     }
-
     internal fun acknowledgeSetupInterruption(arguments: Any?): Map<String, Any>? {
         val request = arguments as? Map<*, *> ?: return null
         if (request.keys != setOf("version", "code") || request["version"] !is Int || request["version"] != 1 ||
@@ -117,13 +108,11 @@ open class MainActivity : FlutterActivity() {
         pendingSetupInterruption = null
         return mapOf("version" to 1, "status" to if (pending) "acknowledged" else "absent")
     }
-
     internal fun inventoryWithSetupInterruption(inventory: AndroidVaultInventory): Map<String, Any> {
         if (inventory.state != VaultInventoryState.EMPTY) pendingSetupInterruption = null
         val code = pendingSetupInterruption?.wireCode
         return if (code == null) inventory.wire() else inventory.wire() + ("setupInterruption" to code)
     }
-
     internal enum class ScopeKind { WALLET, NETWORK, RECOVERY, PHRASE, PASSPHRASE, ACCOUNT, SHARED_SPEND, ADDRESS, UNIFIED, GENERIC }
     internal class NativeScope(var kind: ScopeKind, var id: String, val owner: AndroidVaultStorageGate.Owner,
         val captureRootGeneration: Long) {
@@ -137,24 +126,18 @@ open class MainActivity : FlutterActivity() {
     @Volatile private var nativeScope: NativeScope? = null
     internal fun sharedSpendScope(id: String): NativeScope? =
         nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id && it.owner.isCurrent }
-
     internal fun signingOwnerRetained(id: String, closing: Boolean): Boolean =
         nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id }?.owner
             ?.let { it.privateWork?.retained(closing, rootLost = !it.isCurrent) } == true
-
     private fun reserveScope(kind: ScopeKind, id: String, purpose: Admit = Admit.START,
         preserveSetupInterruption: Boolean = false): NativeScope =
         walletSession.reserveScope(kind, id, purpose, preserveSetupInterruption)
-
     private fun bindScopeWork(scope: NativeScope, workKind: Int): PrivateWorkRegistration? =
         walletSession.bindScopeWork(scope, workKind)
-
     private fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) =
         walletSession.finishScope(scope, verified, delivery)
-
     private fun finishScope(kind: ScopeKind, id: String, verified: Boolean, delivery: () -> Unit) =
         walletSession.finishScope(kind, id, verified, delivery)
-
     private val probeExecutor = Executors.newSingleThreadExecutor()
     internal var sessionSelection: SessionSelection = AndroidSessionSelection.process
     internal var privacyTransitionDriver: PrivacyTransitionDriver = RustPrivacyTransitionDriver
@@ -173,7 +156,6 @@ open class MainActivity : FlutterActivity() {
             )
         }
     }
-
     private var screenOffReceiverRegistered = false
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -182,7 +164,6 @@ open class MainActivity : FlutterActivity() {
     }
     // Read the current Activity fields even in callbacks delivered after a transition.
     private val walletSession = ActivityWalletSession(this)
-
     private class ActivityWalletSession(activity: MainActivity) : AndroidWalletActions(activity) {
         override fun screenIsInteractive() = activity.screenIsInteractive()
         override var nativeScope: NativeScope? by activity::nativeScope
@@ -194,11 +175,9 @@ open class MainActivity : FlutterActivity() {
         override val qrPresentation: QrPresentationController get() = activity.qrPresentation
         override val privateWorkEffects: PrivateWorkEffects get() = activity.privateWorkEffects
         override val recoveryOwner: AndroidRecoveryOwner? get() = activity.recoveryOwner
-        override var walletFlow: AndroidWalletFlow? by activity::walletFlow
+        override var walletFlow: NativeWalletAction? by activity::walletFlow
         override var walletFlowId: String? by activity::walletFlowId
         override var walletFlowKind: Int? by activity::walletFlowKind
-        override var nativeWalletFlow: NativeWalletAction? by activity::nativeWalletFlow
-        override var nativeWalletFlowId: String? by activity::nativeWalletFlowId
         override var vaultInspectEpoch: Long by activity::vaultInspectEpoch
         override val wordDisplay: WordDisplayOwner? get() = activity.wordDisplay
         override val extraWordInput: ExtraWordInputOwner? get() = activity.extraWordInput
@@ -227,28 +206,21 @@ open class MainActivity : FlutterActivity() {
         override fun randomPrivateId() =
             activity.randomPrivateId()
     }
-
     private fun sessionDeliveryDidFail() =
         walletSession.sessionDeliveryDidFail()
-
     private fun publishSessionState(): Boolean =
         walletSession.publishSessionState()
-
     internal fun switchNetwork(target: VaultNetwork, expectedSession: ByteArray, result: MethodChannel.Result) =
         walletSession.switchNetwork(target, expectedSession, result)
-
     private fun configureVaultBiometrics(
         result: MethodChannel.Result,
         signingPolicy: WalletSigningPolicy? = null,
     ) =
         walletSession.configureVaultBiometrics(result, signingPolicy)
-
     private fun inspectVaultWithViewing(result: MethodChannel.Result) =
         walletSession.inspectVaultWithViewing(result)
-
     private fun screenIsInteractive(): Boolean =
         AndroidAutoLock.deviceSafe(this)
-
     /** Ends protected work that Rust no longer lets this screen keep. */
     internal fun stopProtectedWork() {
         isForeground = false
@@ -256,7 +228,6 @@ open class MainActivity : FlutterActivity() {
         credentialOperations?.retire("background")
         nativeVault.stop()
     }
-
     private val idlePreferences = AndroidIdlePreferenceController(
         { window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 },
         { enabled ->
@@ -295,10 +266,8 @@ open class MainActivity : FlutterActivity() {
         override fun finishScope(kind: ScopeKind, id: String, verified: Boolean, delivery: () -> Unit) =
             this@MainActivity.finishScope(kind, id, verified, delivery)
     })
-
     internal val addressScans: AndroidVaultAddressScan by lazy { scanSession.createAddressScans() }
     internal open fun signingRoundNative(): SigningRoundNative = DirectSigningRoundNative
-
     internal val sharedSpends: AndroidSharedSpendCoordinator by lazy { scanSession.createSharedSpends() }
     internal val unifiedScans: AndroidUnifiedScanCoordinator by lazy { scanSession.createUnifiedScans() }
     internal open fun createNativeVault(
@@ -307,11 +276,9 @@ open class MainActivity : FlutterActivity() {
     ): AndroidVaultCoordinator = AndroidVaultCoordinator.forActivity(
         this, admission, owner, onAdmission,
     )
-
     /** Coordinator captures this exact binding while admitting its native reservation. */
     internal fun credentialForNativeOwner(owner: AndroidVaultStorageGate.Owner): CredentialOperationHandle? =
         nativeScope?.takeIf { it.owner === owner }?.credential
-
     internal fun credentialFacts(): Int {
         fun bit(fact: Int, set: Boolean) = if (set) fact else 0
         return bit(AdmissionFact.FOREGROUND, isForeground) or
@@ -341,11 +308,9 @@ open class MainActivity : FlutterActivity() {
             walletId.fill(0)
         }
     }
-
     internal open fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative =
         DirectRecoveryNative(resetIfOwned)
     internal open fun resetNativeOwner(): Boolean = NativeBridge.resetOwner()
-
     internal open fun inspectNativeInventory(): AndroidVaultInventory = MultiWalletInventory.read(this)
     internal open fun inspectNativeCapacityReached(): Boolean =
         MultiWalletInventory.capacityReached(this)
@@ -365,18 +330,14 @@ open class MainActivity : FlutterActivity() {
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
     internal open fun createQrCameraViewFactory(messenger: BinaryMessenger): PlatformViewFactory =
         QrCameraViewFactory(this, messenger)
-
     private var recoveryOwner: AndroidRecoveryOwner? = null
-    private var walletFlow:AndroidWalletFlow?=null
+    private var walletFlow:NativeWalletAction?=null
     private var walletFlowId:String?=null
     private var walletFlowKind:Int?=null
-    private var nativeWalletFlow: NativeWalletAction? = null
-    private var nativeWalletFlowId: String? = null
     private var vaultInspectEpoch=0L
     private var wordDisplay: WordDisplayOwner? = null
     private var phraseAuthorizationReady: (() -> Unit)? = null
     private var extraWordInput: ExtraWordInputOwner? = null
-
     // Lifecycle callbacks and channel completions must see the same owners after an engine change.
     internal val setupSession: AndroidSetupSession = AndroidSetupSession(this, object : AndroidSetupSession.Host {
         override val nativeScope get() = this@MainActivity.nativeScope
@@ -416,7 +377,6 @@ open class MainActivity : FlutterActivity() {
         override fun publishSessionRetirement(publicFramePainted: Boolean) =
             walletSession.publishSessionRetirement(publicFramePainted)
     })
-
     private var phraseStarting = false
     private var phraseFault = false
     private var recoveryStarting = false
@@ -430,7 +390,7 @@ open class MainActivity : FlutterActivity() {
     private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     /** Native work that Rust's registry cannot describe on its own. */
-    internal val nativeOperationActive get() = walletFlow != null || nativeWalletFlow != null || credentialOperations?.hasPrivateWork == true || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null
+    internal val nativeOperationActive get() = walletFlow != null || credentialOperations?.hasPrivateWork == true || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null
     internal val previewPending get() = scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
     internal fun admissionFacts(): Int {
         val gate = AndroidVaultStorageGate.process
@@ -449,12 +409,9 @@ open class MainActivity : FlutterActivity() {
         (if (scanSession.sharedDisplayId != null) AdmissionFact.OPERATION else 0)
     internal open fun recoveryCustodyFault(): Boolean = custodyFault
     @Volatile private var isForeground = false
-
     internal fun startAddressScan(id: String, result: MethodChannel.Result) = scanSession.startAddressScan(id, result)
     internal fun startSharedSpend(id: String, result: MethodChannel.Result) = scanSession.startSharedSpend(id, result)
-
     private var retiredPasscodeChangeId: String? = null
-
     internal fun presentRetirement(id: String, admission: CredentialOperationAdmission? = null,
         completion: (Result<VaultRetirementOutcome>) -> Unit) {
         walletSession.presentWalletAction(5, id, admission = admission){outcome->
@@ -463,29 +420,23 @@ open class MainActivity : FlutterActivity() {
             }))
         }
     }
-
     private var setupFlow: SetupFlowOwner? = null
     private var setupScope: NativeScope? = null
     private var setupReceipt: Map<String, Any>? = null
     private var setupReceiptSavingRevision: Long? = null
     private var setupReceiptCanAwaitCompletion = false
     private var setupBeginPending = false
-
     internal open fun setupBiometricAvailability() = AndroidVaultBiometrics.setupAvailability(this)
     internal open fun setupBiometricName() = AndroidVaultBiometrics.displayName(this)
-
     internal open fun admitSetupFlow(request: SetupFlowRequest, result: MethodChannel.Result) =
         setupSession.admitSetupFlow(request, result)
-
     internal fun handleSetupFlow(command: String, arguments: Any?, result: MethodChannel.Result) =
         setupSession.handleSetupFlow(command, arguments, result)
-
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         AppAppearance.applyWindowBackground(this)
         findViewById<ViewGroup>(android.R.id.content)?.let(::refreshNativeAppearanceTree)
     }
-
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         pendingSetupInterruption = lastNonConfigurationInstance as? RecoverySetupInterruption
@@ -509,7 +460,6 @@ open class MainActivity : FlutterActivity() {
         // The root journal is reconciled only after a fresh authenticated root read.
         // Never inspect or adopt the former single-seed namespace.
     }
-
     // FlutterActivity is not an AndroidX dispatcher owner: API 31/32 still use
     // this ingress. API 33+ overlays register and retire priority Back callbacks.
     // GestureBackNavDetector flags this legacy override without checking that split.
@@ -520,7 +470,6 @@ open class MainActivity : FlutterActivity() {
         if (setupFlow?.isSaving == true) return
         super.onBackPressed()
     }
-
     private fun dismissImeForSystemBack(): Boolean {
         if (window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true) return false
         // Overlay-priority callbacks precede the IME. Keep the current input
@@ -528,7 +477,6 @@ open class MainActivity : FlutterActivity() {
         window.insetsController?.hide(android.view.WindowInsets.Type.ime())
         return true
     }
-
     private fun handleNetworkChannelCall(
         call: MethodCall,
         result: MethodChannel.Result,
@@ -546,7 +494,6 @@ open class MainActivity : FlutterActivity() {
         }
         return true
     }
-
     private var homePresentationEffects: HomePresentationEffects? = null
     private var appAppearanceChannel: AppAppearanceChannel? = null
     private var keyboardFrame: KeyboardFrame? = null
@@ -588,7 +535,6 @@ open class MainActivity : FlutterActivity() {
             driver = privacyTransitionDriver,
             faulted = { custodyFault })
     }
-
     private fun readyAppPrivacy(engine: Any, tuple: AppPrivacyTuple): CredentialOperationReply {
         // Word/native cleanup may fail after its credential child already settled.
         // Recheck the native fault before accepting any later public-frame proof.
@@ -602,7 +548,6 @@ open class MainActivity : FlutterActivity() {
         }
         return reply
     }
-
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         credentialFlutterEngine?.let(::retireCredentialEngine)
         super.configureFlutterEngine(flutterEngine)
@@ -801,7 +746,6 @@ open class MainActivity : FlutterActivity() {
             createQrCameraViewFactory(flutterEngine.dartExecutor.binaryMessenger),
         )
     }
-
     private fun retireCredentialEngine(flutterEngine: FlutterEngine) {
         if (credentialFlutterEngine === flutterEngine) {
             appAppearanceChannel?.dispose()
@@ -819,12 +763,10 @@ open class MainActivity : FlutterActivity() {
             appPrivacyCover.detach(flutterEngine)
         }
     }
-
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         retireCredentialEngine(flutterEngine)
         super.cleanUpFlutterEngine(flutterEngine)
     }
-
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         val obscured =
             event.flags and
@@ -832,24 +774,18 @@ open class MainActivity : FlutterActivity() {
                     MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
         return if (obscured) false else super.dispatchTouchEvent(event)
     }
-
     private fun coverReviewDisplay(userCancelled: Boolean = false) = scanSession.coverReviewDisplay(userCancelled)
-
     override fun onStart() {
         super.onStart()
         lifecycleDriver.start(walletSession)
     }
-
     override fun onResume() {
         super.onResume()
         resumeIfAdmitted()
     }
-
     private fun resumedHost() = !isDestroyed && !isFinishing &&
         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-
     internal fun userCanLock() = resumedHost() && screenIsInteractive()
-
     // Only Rust's failed Lock can expose the public retry screen behind the
     // fence. Its frame still needs the exact privacy proof. Signing stays closed.
     private fun canRetryFailedLock(): Boolean {
@@ -857,13 +793,11 @@ open class MainActivity : FlutterActivity() {
         val state = sessionSelection.state()
         return state.status == 0 && state.lockPending && state.flags and SessionCommand.LOCK_FAILURE != 0
     }
-
     internal fun resumeAfterLifecycleLock() {
         if (!isForeground && resumedHost()) {
             resumeIfAdmitted()
         }
     }
-
     private fun resumeIfAdmitted() {
         val admitted = lifecycleDriver.active()
         isForeground = admitted
@@ -883,7 +817,6 @@ open class MainActivity : FlutterActivity() {
         sharedSpends.restoreKeepAwake()
         restoreInputKeepAwakeIfSafe()
     }
-
     private fun restoreInputKeepAwakeIfSafe() {
         val parent = setupFlow ?: return
         if (isForeground && nativeWindowFocused && screenIsInteractive() &&
@@ -891,7 +824,6 @@ open class MainActivity : FlutterActivity() {
             parent.snapshot()["phase"] == SetupBackupPhase.RESTORE_INPUT.wire &&
             recoveryOwner?.restoreInputActive == true) idlePreferences.beginSecret(parent)
     }
-
     override fun onPause() {
         launchDrawHold?.close()
         homePresentationEffects?.pause()
@@ -900,7 +832,6 @@ open class MainActivity : FlutterActivity() {
         lifecycleDriver.pause(walletSession)
         super.onPause()
     }
-
     override fun onStop() {
         appPrivacyCover.protectForOsTransition()
         nativeScope?.let { scope ->
@@ -912,7 +843,6 @@ open class MainActivity : FlutterActivity() {
         lifecycleDriver.stop(walletSession)
         super.onStop()
     }
-
     /**
      * A focus-only interval, such as a notification shade that does not pause the
      * Activity, still covers the scan in Flutter. Turn a lit torch off as for
@@ -928,7 +858,6 @@ open class MainActivity : FlutterActivity() {
         if (hasFocus) (RustCameraAdapter.activeHost as? QrCameraView)?.republishTorchForFocus()
         if (hasFocus) restoreInputKeepAwakeIfSafe()
     }
-
     override fun onUserLeaveHint() {
         val leave = lifecycleDriver.permissionEvent(LifecycleEvent.USER_LEAVE)
         if (leave.flags and LifecycleFlag.USER_LEAVE_CONSUMED != 0) {
@@ -940,7 +869,6 @@ open class MainActivity : FlutterActivity() {
         // onPause/onStop report the actual OS event to Rust.
         super.onUserLeaveHint()
     }
-
     override fun onDestroy() {
         appAppearanceChannel?.dispose()
         appAppearanceChannel = null
@@ -972,7 +900,6 @@ open class MainActivity : FlutterActivity() {
         probeExecutor.shutdownNow()
         super.onDestroy()
     }
-
     /** Worker-thread relay into Rust bootstrap; no native decision. */
     private fun bootstrapExperimentalSettings() {
         probeExecutor.execute {
@@ -983,7 +910,6 @@ open class MainActivity : FlutterActivity() {
             }
         }
     }
-
     private fun handleExperimentalSettingCall(call: MethodCall, result: MethodChannel.Result): Boolean {
         if (call.method != "oneTimeAddressVerificationRead" && call.method != "oneTimeAddressVerificationSet") return false
         val fields = call.arguments as? Map<*, *>
@@ -1013,7 +939,6 @@ open class MainActivity : FlutterActivity() {
         }
         return true
     }
-
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -1022,7 +947,6 @@ open class MainActivity : FlutterActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         scanSession.completePermission(requestCode, permissions, grantResults)
     }
-
     private val walletSettings = WalletSettingsChannel(
         readable = { admissionRefusal(Admit.READ) == null },
         enabled = { AndroidVaultBiometrics.configuredForSettings(this, it) },
@@ -1031,7 +955,6 @@ open class MainActivity : FlutterActivity() {
         biometricAvailable = { AndroidVaultBiometrics.isAvailable(this) },
         configure = ::configureVaultBiometrics,
     )
-
     internal fun securityLogFacts(): Int =
         (if (isForeground) AdmissionFact.FOREGROUND else 0) or
             (if (custodyFault) AdmissionFact.CLEANUP_FAULT else 0)
@@ -1044,7 +967,6 @@ open class MainActivity : FlutterActivity() {
     internal fun cancelPhraseViewLog(ticket: Long) = securityLogObserver.cancelPhraseView(ticket)
     internal fun postSecurityLogDelivery(delivery: () -> Unit): Boolean =
         accountHandler.post(delivery)
-
     private val walletPresentation = WalletPresentationChannel(
         foreground = { isForeground },
         available = { admissionRefusal(Admit.READ) == null },
@@ -1052,16 +974,13 @@ open class MainActivity : FlutterActivity() {
         network = { if (VaultNetwork.selected() == VaultNetwork.MAINNET) 0 else 1 },
         write = walletSession::writeSlotPresentation,
     )
-
     internal fun foregroundNow(): Boolean = isForeground
     internal fun canDeliverCameraPreflight(): Boolean = scanSession.canDeliverCameraPreflight()
-
     internal fun reserveCamera(viewId: Int, handle: String): RustCameraLease? {
         val ticket = cameraTicketForHandle(handle) ?: return null
         val facts = admissionFacts() or if (AndroidAutoLock.deviceSafe(this)) AdmissionFact.DEVICE_SAFE else 0
         return RustCameraAdapter.reserve(ticket, viewId, handle, facts)
     }
-
     internal fun cameraTicketForHandle(handle: String): Long? {
         addressScans.ticketForHandle(handle)?.let { return it }
         unifiedScans.ticketForHandle(handle)?.let { return it }
@@ -1070,14 +989,11 @@ open class MainActivity : FlutterActivity() {
         }
         return null
     }
-
     internal fun ownsCameraLease(lease: RustCameraLease): Boolean =
         RustCameraAdapter.activeLease?.cameraId == lease.cameraId &&
             nativeScope?.takeIf { it.owner.isCurrent }?.owner?.privateWork?.ticket == lease.ownerTicket
-
     internal fun acquireCameraStorageUse(): AndroidVaultStorageGate.Use? =
         runCatching { nativeScope?.takeIf { it.owner.isCurrent }?.owner?.acquireUse() }.getOrNull()
-
     internal fun createCameraCapture(lease: RustCameraLease, resources: ScanCaptureResources): ScanCaptureRecord? {
         val admission = CameraAdmission(
             lease.cameraId, lease.viewId, lease.handle, lease.consumerEpoch,
@@ -1089,12 +1005,10 @@ open class MainActivity : FlutterActivity() {
         )
         return scanSession.createCaptureRecord(admission, resources)
     }
-
     internal fun cameraFlowFailure(lease: RustCameraLease, reason: VaultFailureCode) =
         scanSession.cameraFlowFailure(lease, reason)
     internal fun onCameraFenced(lease: RustCameraLease) = scanSession.onCameraFenced(lease)
     internal fun onCameraCaptureClosed(lease: RustCameraLease) = scanSession.onCameraCaptureClosed(lease)
-
     /** Rust found nothing that owns the session. The root still proves it. */
     internal fun resetIdleSession() {
         val scope = try { reserveScope(ScopeKind.GENERIC, java.util.UUID.randomUUID().toString(), Admit.OWNED, preserveSetupInterruption = true) }
@@ -1109,7 +1023,6 @@ open class MainActivity : FlutterActivity() {
         }.getOrDefault(false)
         finishScope(scope, reset)
     }
-
     private val vaultObservations = VaultObservationChannel(
         admission = rustAdmission,
         storage = AndroidVaultStorageGate.process,
@@ -1123,12 +1036,9 @@ open class MainActivity : FlutterActivity() {
         inventoryReply = ::inventoryWithSetupInterruption,
         acknowledge = ::acknowledgeSetupInterruption,
     )
-
     private fun vaultChannelCode(code: VaultFailureCode): String = androidVaultChannelCode(code)
-
     private fun randomPrivateId(): String = ByteArray(32).also(SecureRandom()::nextBytes)
         .joinToString("") { "%02x".format(it) }
-
     private companion object {
         val retainedDisplayActions = setOf(
             "startSigningScan", "redisplaySharedSpendResponse", "sharedSpendResponseFrame",

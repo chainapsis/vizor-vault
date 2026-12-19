@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
-
-/** General exclusive participant sharing the S6a registry slot (S6c, S6d). */
+/** General exclusive participant sharing the single Rust credential registry slot (S6c, S6d). */
 internal interface CredentialRegistrySlot {
     val slotOperation: String? get() = null
     val hasPrivateWork: Boolean
@@ -11,7 +10,6 @@ internal interface CredentialRegistrySlot {
     fun submit(command: CredentialOperationCommand.Submit, reply: (CredentialOperationStep) -> Unit) = Unit
     fun revoke(reply: (CredentialOperationStep) -> Unit) = Unit
 }
-
 /** One engine's admitted operation and latest terminal receipt, with no route or renderer. */
 internal class CredentialOperationRegistry(
     private val workEffects: PrivateWorkEffects,
@@ -23,30 +21,21 @@ internal class CredentialOperationRegistry(
     private val nativeEffects: NativeCredentialEffects? = null,
     private val nativeBackend: NativeCredentialBackend = RustCredentialNative,
 ) : CredentialOperationEndpoint {
-    private var active: CredentialOperationOwner? = null
     private var native: NativeCredentialOperation? = null
     private var slot: CredentialRegistrySlot? = null
+    private var receipt: CredentialOperationStep.Done? = null
     private var detached = false
-
     val hasPrivateWork: Boolean
-        get() = active?.hasPrivateWork == true || native?.hasPrivateWork == true ||
-            slot?.hasPrivateWork == true
-
-    /** Legacy Kotlin owner for passcode change (S6b) and S6c callers only. */
-    fun admit(operation: String, initialReply: (CredentialOperationStep) -> Unit,
-        current: () -> Boolean, cancelParent: () -> Unit): CredentialOperationOwner {
-        return create(operation, initialReply, current, cancelParent, workEffects)
-    }
-
-    /** Rust owns the S6a flow; exactly one legacy or Rust operation may be live. */
+        get() = native?.hasPrivateWork == true || slot?.hasPrivateWork == true
+    /** Rust owns the credential flow; exactly one Rust operation may be live. */
     fun admitNative(operation: String, initialReply: (CredentialOperationStep) -> Unit,
         current: () -> Boolean, cancelParent: () -> Unit): NativeCredentialOperation {
         if (detached) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (hasPrivateWork) throw VaultFailure(VaultFailureCode.BUSY)
         require(CredentialOperationProtocol.operation(operation))
-        active?.close(); active = null
         native?.close(); native = null
         slot?.close(); slot = null
+        receipt = null
         val effects = nativeEffects ?: throw VaultFailure(VaultFailureCode.INACTIVE)
         lateinit var owner: NativeCredentialOperation
         owner = NativeCredentialOperation(workEffects, operation, initialReply,
@@ -57,7 +46,6 @@ internal class CredentialOperationRegistry(
         native = owner
         return owner
     }
-
     /** Admits a general Rust-owned operation sharing the single exclusive slot. */
     fun <T : CredentialRegistrySlot> admitSlot(
         create: (
@@ -69,9 +57,9 @@ internal class CredentialOperationRegistry(
     ): T {
         if (detached) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (hasPrivateWork) throw VaultFailure(VaultFailureCode.BUSY)
-        active?.close(); active = null
         native?.close(); native = null
         slot?.close(); slot = null
+        receipt = null
         val effects = nativeEffects ?: throw VaultFailure(VaultFailureCode.INACTIVE)
         lateinit var owner: T
         owner = create(
@@ -83,37 +71,27 @@ internal class CredentialOperationRegistry(
         slot = owner
         return owner
     }
-
     /** Retain only a terminal transport receipt for a purpose that never requested input. */
     fun completed(operation: String, initialReply: (CredentialOperationStep) -> Unit,
         outcome: String, selectionSession: String?, value: Map<String, Any?>?) {
-        val owner = create(operation, initialReply, { false }, {}, null)
-        owner.completed(outcome, selectionSession, value = value)
-    }
-
-    private fun create(operation: String, initialReply: (CredentialOperationStep) -> Unit,
-        current: () -> Boolean, cancelParent: () -> Unit, work: PrivateWorkEffects?): CredentialOperationOwner {
-        if (detached) throw VaultFailure(VaultFailureCode.INACTIVE)
-        if (hasPrivateWork) throw VaultFailure(VaultFailureCode.BUSY)
         require(CredentialOperationProtocol.operation(operation))
-        active?.close(); active = null
-        native?.close(); native = null
-        slot?.close(); slot = null
-        lateinit var owner: CredentialOperationOwner
-        owner = CredentialOperationOwner(work, operation, initialReply,
-            current = { !detached && active === owner && current() }, safe = safe,
-            protect = protect, revoked = revoked, cancelParent = cancelParent,
-            settled = { if (detached && active === it) { it.close(); active = null } })
-        active = owner
-        return owner
+        val result = ownedCredentialDone(operation, outcome, selectionSession, false, value)
+        try {
+            if (detached) initialReply(CredentialOperationStep.Failed(operation, CredentialOperationFailure.STALE_OPERATION))
+            else {
+                receipt = result.step as CredentialOperationStep.Done
+                initialReply(result.step)
+            }
+        } catch (error: Exception) {
+            CredentialOperationProtocol.erase(result.owned)
+            throw error
+        }
     }
-
     override fun receive(command: CredentialOperationCommand, completed: (CredentialOperationReply) -> Unit) {
         when (command) {
             CredentialOperationCommand.PrivacyAttach -> attachPrivacy(completed)
             is CredentialOperationCommand.PrivacyReady -> completed(readyPrivacy(command.tuple))
             is CredentialOperationCommand.Submit -> {
-                val legacy = active?.takeIf { it.operation == command.operation }
                 val modern = native?.takeIf { it.operation == command.operation }
                 val extra = slot?.takeIf { it.slotOperation == command.operation }
                 when {
@@ -121,7 +99,6 @@ internal class CredentialOperationRegistry(
                         command.token.fill(0); command.primary.fill(0); command.confirmation?.fill(0)
                         completed(stale(command.operation))
                     }
-                    legacy != null -> legacy.submit(command) { completed(CredentialOperationReply.Step(it)) }
                     modern != null -> modern.submit(command) { completed(CredentialOperationReply.Step(it)) }
                     extra != null -> extra.submit(command) { completed(CredentialOperationReply.Step(it)) }
                     else -> {
@@ -131,28 +108,24 @@ internal class CredentialOperationRegistry(
                 }
             }
             is CredentialOperationCommand.Revoke -> {
-                val legacy = active?.takeIf { it.operation == command.operation }
                 val modern = native?.takeIf { it.operation == command.operation }
                 val extra = slot?.takeIf { it.slotOperation == command.operation }
                 when {
                     detached -> completed(stale(command.operation))
-                    legacy != null -> legacy.revoke { completed(CredentialOperationReply.Step(it)) }
                     modern != null -> modern.revoke { completed(CredentialOperationReply.Step(it)) }
                     extra != null -> extra.revoke { completed(CredentialOperationReply.Step(it)) }
+                    receipt?.operation == command.operation -> completed(CredentialOperationReply.Step(checkNotNull(receipt)))
                     else -> completed(stale(command.operation))
                 }
             }
         }
     }
-
     fun retire(reason: String) {
-        active?.takeIf { it.hasPrivateWork }?.retire(reason)
         native?.takeIf { it.hasPrivateWork }?.retire(reason)
         slot?.takeIf { it.hasPrivateWork }?.retire(reason)
     }
     fun resume() {
         if (detached) return
-        active?.resume()
         native?.resume()
         slot?.resume()
     }
@@ -161,14 +134,11 @@ internal class CredentialOperationRegistry(
         native?.nativeChanged()
         slot?.nativeChanged()
     }
-
     override fun engineDetached() {
         if (detached) return
         detached = true
-        active?.let { owner ->
-            if (owner.hasPrivateWork) owner.retire("detached")
-            else { owner.close(); active = null }
-        }
+        receipt?.let { CredentialOperationProtocol.erase(it.fields()["result"]) }
+        receipt = null
         native?.let { owner ->
             if (owner.hasPrivateWork) owner.retire("detached")
             else { owner.close(); native = null }
@@ -178,9 +148,7 @@ internal class CredentialOperationRegistry(
             else { owner.close(); slot = null }
         }
     }
-
     override fun transportFailed() = engineDetached()
-
     private fun stale(operation: String) = CredentialOperationReply.Step(
         CredentialOperationStep.Failed(operation, CredentialOperationFailure.STALE_OPERATION))
 }

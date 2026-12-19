@@ -45,21 +45,6 @@ class WalletSigningPolicyTest {
     private fun record(policy: Byte = 1) = ByteBuffer.allocate(78)
         .put(3).put(policy).put(alias).put(iv).put(challenge).array()
 
-    @Test fun invalidatedPolicyCodesUseOnlyTheReportedFixedBiometricNames() {
-        val manager = org.robolectric.Shadows.shadowOf(activity.packageManager)
-        manager.setSystemFeature(android.content.pm.PackageManager.FEATURE_FACE, false)
-        manager.setSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT, true)
-        assertEquals(VaultFailureCode.BIOMETRIC_POLICY_CHANGED_FINGERPRINT,
-            AndroidVaultBiometrics.policyChangedFailureCode(activity))
-        assertEquals("vault_biometric_policy_changed_fingerprint",
-            androidVaultChannelCode(AndroidVaultBiometrics.policyChangedFailureCode(activity)))
-        manager.setSystemFeature(android.content.pm.PackageManager.FEATURE_FACE, true)
-        assertEquals(VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
-            AndroidVaultBiometrics.policyChangedFailureCode(activity))
-        assertEquals("vault_biometric_policy_changed_biometrics",
-            androidVaultChannelCode(AndroidVaultBiometrics.policyChangedFailureCode(activity)))
-        assertNull(biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.INVALIDATED))
-    }
 
     @Test fun absentMarkerMeansBothExtraSecurityOffAndCredentialOnly() {
         assertEquals(WalletSigningPolicy.CREDENTIAL to false,

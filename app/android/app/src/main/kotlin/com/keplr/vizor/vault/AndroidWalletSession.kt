@@ -1,10 +1,8 @@
 package com.keplr.vizor.vault
-
 import com.keplr.vizor.vault.MainActivity.NativeScope
 import com.keplr.vizor.vault.MainActivity.ScopeKind
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.atomic.AtomicLong
-
 /**
  * Coordinates shared scopes, session delivery, network changes and lock settlement.
  * Rust owns session transitions. The Activity keeps its live scopes and presenters.
@@ -19,7 +17,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val qrPresentation: QrPresentationController
     protected abstract val privateWorkEffects: PrivateWorkEffects
     protected abstract val recoveryOwner: AndroidRecoveryOwner?
-    protected abstract var walletFlow: AndroidWalletFlow?
+    protected abstract var walletFlow: NativeWalletAction?
     protected abstract val wordDisplay: WordDisplayOwner?
     protected abstract val extraWordInput: ExtraWordInputOwner?
     protected abstract val phraseStarting: Boolean
@@ -38,9 +36,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val launchDrawHold: LaunchDrawHold?
     protected abstract val appPrivacyCover: AppPrivacyCover
     protected abstract fun coverReviewDisplay(): Unit
-
     private var sessionDeliveryFailed = false
-
     fun reserveScope(kind: ScopeKind, id: String, purpose: Admit = Admit.START,
         preserveSetupInterruption: Boolean = false,
         existingWork: PrivateWorkRegistration? = null): NativeScope {
@@ -112,7 +108,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                     }
                     else -> activity.scanSession.interruptScanOwners()
                 } } })
-
     fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) {
         if (nativeScope !== scope) { runCatching(delivery); return }
         // This helper is terminal only: exact native cleanup and hidden ACK
@@ -132,13 +127,11 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         val scope = nativeScope?.takeIf { it.kind == kind && it.id == id }
         if (scope != null) finishScope(scope, verified, delivery) else delivery()
     }
-
     fun showWalletLockFailureGuidance() {
         launchDrawHold?.close()
         appPrivacyCover.safeReturn()
         if (credentialOperationChannel != null) publishSessionState()
     }
-
     fun sessionDeliveryDidFail() {
         if (sessionDeliveryFailed) return
         // Terminal transport binding failure, not a second session authority.
@@ -157,13 +150,11 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         if (!delivered) sessionDeliveryDidFail()
         return delivered && !sessionDeliveryFailed
     }
-
     fun publishSessionRetirement(publicFramePainted: Boolean = false) {
         if (!publicFramePainted || !isForeground || appPrivacyCover.held)
             appPrivacyCover.selectionTransition(selectionRetired = true)
         if (credentialOperationChannel != null) publishSessionState()
     }
-
     /** What a user Lock may join. It needs the OS foreground, not an admission. */
     override fun lifecycleFacts(): Int {
         val gate = AndroidVaultStorageGate.process
@@ -174,7 +165,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             bit(AdmissionFact.UNREGISTERED, credentialOperations?.hasPrivateWork == true && !privateWorkEffects.hasWork) or
             bit(AdmissionFact.UNCOVERED, isForeground && !appPrivacyCover.held)
     }
-
     /** Runs one effect of a lifecycle result. Rust chose it and its order. */
     override fun lifecycleEffect(effect: Int) {
         when (effect) {
@@ -215,11 +205,9 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             else -> activity.addressScans.effect(effect)
         }
     }
-
     override fun lifecycleDrainApplied() {
         activity.nativeVault.lifecycleDrainApplied()
     }
-
     fun lockWallet(result: MethodChannel.Result, publicFramePainted: Boolean) =
         activity.lifecycleDriver.request(LifecycleEvent.USER_LOCK, if (publicFramePainted) 1 else 0) { reply ->
             when (reply) {
@@ -229,7 +217,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 else -> result.error("vault_storage", "Wallet lock did not complete.", null)
             }
         }
-
     fun runtimeNetworkState(): Map<String, Any> {
         val bytes = NativeBridge.networkState()
         require(bytes.size == 16)
@@ -240,7 +227,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         require(network in setOf(1, 2) && epoch > 0)
         return mapOf("version" to 1, "network" to network, "epoch" to epoch)
     }
-
     fun switchNetwork(target: VaultNetwork, expectedSession: ByteArray, result: MethodChannel.Result) {
         val credentialAdmission = result as? CredentialOperationAdmission
         if (credentialAdmission == null) {
@@ -412,12 +398,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
         }
     }
-
     fun coverAccountDisplay() {
         accountObservation?.close()
         coverReviewDisplay()
     }
-
     private companion object {
         /** Process-wide identity survives Activity replacement and never wraps. */
         val rootGenerationCounter = AtomicLong(0)

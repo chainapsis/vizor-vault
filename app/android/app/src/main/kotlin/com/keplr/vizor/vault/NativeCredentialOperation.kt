@@ -215,7 +215,7 @@ internal interface NativeCredentialEffects {
     fun removeEnrollment(identity: ByteArray): Boolean
 }
 
-internal enum class NativeCredentialGrantUse { NONE, RELEASE, USE }
+internal enum class NativeCredentialGrantUse { NONE, RELEASE, USE, KEEP }
 
 internal class NativeCredentialRequest(
     val operation: String,
@@ -482,12 +482,12 @@ internal class NativeCredentialOperation(
             }
             try {
                 when {
-                    active.kind == CredentialKind.SETUP &&
+                    (active.kind == CredentialKind.SETUP || active.kind == CredentialKind.CHANGE) &&
                         command.method == WalletCredentialMethod.PIN &&
                         purpose == CredentialPurpose.SET -> {
                         candidate.put(command.primary)
                     }
-                    active.kind == CredentialKind.SETUP &&
+                    (active.kind == CredentialKind.SETUP || active.kind == CredentialKind.CHANGE) &&
                         command.method == WalletCredentialMethod.PIN &&
                         purpose == CredentialPurpose.CONFIRM -> {
                         credential.put(command.primary)
@@ -498,6 +498,17 @@ internal class NativeCredentialOperation(
                             ?: throw VaultFailure(VaultFailureCode.INVALID_INPUT)
                         credential.put(command.primary)
                         candidate.put(confirmation)
+                    }
+                    active.kind == CredentialKind.CHANGE &&
+                        command.method == WalletCredentialMethod.PASSWORD &&
+                        purpose == CredentialPurpose.SET -> {
+                        val confirmation = command.confirmation
+                            ?: throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+                        if (!confirmation.contentEquals(command.primary)) {
+                            denyWithoutComparison(reply); return
+                        }
+                        credential.put(command.primary)
+                        candidate.clear()
                     }
                     else -> {
                         credential.put(command.primary)
@@ -528,7 +539,8 @@ internal class NativeCredentialOperation(
                 return
             }
             if (snap.outcome == CredentialOutcome.NONE && snap.action == CredentialAction.PROMPT &&
-                !(active.kind == CredentialKind.SETUP && prompt.purpose == CredentialPurpose.SET &&
+                !((active.kind == CredentialKind.SETUP || active.kind == CredentialKind.CHANGE) &&
+                    prompt.purpose == CredentialPurpose.SET &&
                     command.method == WalletCredentialMethod.PIN)) {
                 credential.clear(); candidate.clear()
             }
@@ -560,7 +572,8 @@ internal class NativeCredentialOperation(
         if (active == null) {
             finish(failed(CredentialOperationFailure.STALE_OPERATION)); return
         }
-        if (active.kind == CredentialKind.SETUP && active.onRewind != null &&
+        if ((active.kind == CredentialKind.SETUP || active.kind == CredentialKind.CHANGE) &&
+            active.onRewind != null &&
             runCatching { backend.prompt(ticket).purpose }.getOrNull() == CredentialPurpose.CONFIRM) {
             rewindSetupChild(active); return
         }
@@ -945,7 +958,7 @@ internal class NativeCredentialOperation(
         if (!submitWorker {
             var grant: ByteArray? = null
             var releaseFailed = false
-            try {
+            if (active.grantUse != NativeCredentialGrantUse.KEEP) try {
                 val (status, token) = backend.takeGrant(ticket, effects.now())
                 if (status == VaultStatusCode.OK && token != null) {
                     when (active.grantUse) {
@@ -955,6 +968,7 @@ internal class NativeCredentialOperation(
                             token.fill(0)
                             if (!released && credentialCompleted(outcome)) releaseFailed = true
                         }
+                        NativeCredentialGrantUse.KEEP -> token.fill(0)
                     }
                 }
             } catch (_: Exception) {

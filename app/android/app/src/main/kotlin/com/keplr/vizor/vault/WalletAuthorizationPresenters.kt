@@ -22,16 +22,6 @@ internal interface WalletBiometricPresenter {
     ): AutoCloseable
 }
 
-internal fun biometricOutcomeFailure(outcome: AndroidVaultBiometrics.Outcome): VaultFailure? = when (outcome) {
-    AndroidVaultBiometrics.Outcome.SUCCESS,
-    AndroidVaultBiometrics.Outcome.INVALIDATED,
-    AndroidVaultBiometrics.Outcome.NOT_CONFIGURED -> null
-    AndroidVaultBiometrics.Outcome.CANCELLED -> VaultFailure(VaultFailureCode.CANCELLED)
-    AndroidVaultBiometrics.Outcome.UNAVAILABLE,
-    AndroidVaultBiometrics.Outcome.LOCKED_OUT -> VaultFailure(VaultFailureCode.UNAVAILABLE)
-    AndroidVaultBiometrics.Outcome.STORAGE -> VaultFailure(VaultFailureCode.STORAGE)
-}
-
 internal class AndroidWalletBiometricPresenter(private val activity: Activity) : WalletBiometricPresenter {
     override fun captureSigningAuthorization(): WalletSigningAuthorization {
         val binding = readSelectedCredentialBinding()
@@ -47,7 +37,6 @@ internal class AndroidWalletBiometricPresenter(private val activity: Activity) :
     override val policyChangedFailureCode get() = AndroidVaultBiometrics.policyChangedFailureCode(activity)
     override fun isConfigured(binding: WalletCredentialBinding) =
         AndroidVaultBiometrics.isConfigured(activity, binding.walletId)
-
     override fun present(
         binding: WalletCredentialBinding,
         completed: (AndroidVaultBiometrics.Outcome) -> Unit,

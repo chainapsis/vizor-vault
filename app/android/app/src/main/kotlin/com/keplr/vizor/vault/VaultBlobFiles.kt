@@ -63,30 +63,6 @@ private fun inspectAndroidVaultTemporaryAtMost(path: Path, maximumSize: Int): Va
     }
 }
 
-internal fun inspectAndroidVaultTemporary(path: Path, expectedSize: Int): VaultTemporaryInspection =
-    inspectAndroidVaultTemporaryAtMost(path, expectedSize).also {
-        if (it.bytes.size != expectedSize) {
-            it.bytes.fill(0)
-            throw VaultFailure(VaultFailureCode.STORAGE)
-        }
-    }
-
-internal fun inspectIncompleteAndroidVaultTemporary(path: Path, maximumSize: Int): VaultTemporaryInspection =
-    inspectAndroidVaultTemporaryAtMost(path, maximumSize)
-
-internal fun requireCurrentAndroidVaultTemporary(path: Path, inspection: VaultTemporaryInspection) {
-    val named = try { Os.lstat(path.toString()) }
-    catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
-    if (named.st_dev != inspection.identity.device || named.st_ino != inspection.identity.inode) {
-        throw VaultFailure(VaultFailureCode.STORAGE)
-    }
-}
-
-internal fun restrictAndroidVaultTemporary(path: Path) {
-    try { Os.chmod(path.toString(), 0x180) }
-    catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
-}
-
 internal fun syncVaultDirectory(path: Path) {
     val descriptor = Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
     try {

@@ -22,6 +22,14 @@ internal interface VaultSelectedAuthorization : AutoCloseable {
         ticket: AndroidVaultLifetime.Ticket,
     ): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
 
+    /** Consume the completed Rust credential flow's one-use grant through vault_credential_authorized_read. */
+    val usesRustAuthorizedRead: Boolean get() = false
+    fun acceptAuthorizedRead(
+        nativeTicket: Long,
+        lifetime: AndroidVaultLifetime,
+        ticket: AndroidVaultLifetime.Ticket,
+    ): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
+
     /** Release a taken Rust grant when the flow ends before command 5 consumed it. */
     fun releaseGrant(grant: ByteArray): Boolean = false
 }
@@ -31,23 +39,6 @@ internal interface VaultSelectedRead : VaultProtectedRead, VaultSelectedAuthoriz
 /** Authorization settles first; only an exact later consume spends the retained native read grant. */
 internal interface VaultWordRead : VaultSelectedRead {
     fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray
-}
-
-/** A credential action whose Kotlin mutation remains prepared until its optional second factor. */
-internal interface VaultCredentialAction : VaultProtectedRead {
-    fun prepareFirstFactor(
-        authenticated: Cipher?,
-        lifetime: AndroidVaultLifetime,
-        ticket: AndroidVaultLifetime.Ticket,
-    ): VaultCredentialAttempt
-}
-
-internal interface VaultCredentialAttempt : AutoCloseable {
-    val binding: WalletCredentialBinding?
-    fun commit(
-        lifetime: AndroidVaultLifetime,
-        ticket: AndroidVaultLifetime.Ticket,
-    ): ByteArray
 }
 
 internal interface VaultProtectedCreation : AutoCloseable {
@@ -92,10 +83,4 @@ internal interface VaultProtectedStore {
 
     fun prepareNetworkEntry(token: ByteArray): VaultProtectedRead
     fun preparePassphraseOpen(token: ByteArray): VaultProtectedRead
-    fun preparePresentation(name: ByteArray, avatar: Int, session: ByteArray): VaultProtectedRead
-    fun prepareWalletAction(
-        kind: Int,
-        passcode: ByteArray,
-        authorization: ByteArray
-    ): VaultProtectedRead
 }

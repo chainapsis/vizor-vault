@@ -1118,48 +1118,6 @@ class MultiWalletInstrumentation : Instrumentation() {
         var outcome = -1
         var waitMs = 0L
         try {
-            if (scenario == "change-pin") {
-                AndroidWalletStorage.resetForTest()
-                check(AndroidWalletStorage.ensureInstalled(directory))
-                val gate = AndroidVaultStorageGate()
-                val owner = gate.reserveOwner()
-                val store = AndroidMultiWalletStore(
-                    targetContext, owner, keys,
-                    ensureStorage = { true },
-                    selectionAdmission = SessionSelection(),
-                )
-                try {
-                    val prepared = store.prepareWalletAction(3, wrong, ByteArray(0))
-                    val lifetime = AndroidVaultLifetime().also { it.resume() }
-                    val ticket = lifetime.reserve()
-                    try {
-                        val packet = try {
-                            prepared.finish(prepared.cipher, lifetime, ticket)
-                        } catch (failure: VaultFailure) {
-                            outcome = when (failure.code) {
-                                VaultFailureCode.PASSCODE_MISMATCH -> 1
-                                VaultFailureCode.PASSCODE_DELAYED -> 4
-                                else -> throw failure
-                            }
-                            waitMs = failure.waitMs
-                            null
-                        }
-                        if (packet != null) {
-                            try {
-                                check(packet.size == 44)
-                                val source = ByteBuffer.wrap(packet)
-                                outcome = source.int
-                                waitMs = source.long
-                                val token = ByteArray(32).also(source::get)
-                                token.fill(0)
-                            } finally { packet.fill(0) }
-                        }
-                    } finally {
-                        lifetime.cancel(ticket)
-                        prepared.close()
-                    }
-                } finally { owner.close() }
-            } else {
                 // Unlock and delete wrong-PIN probes use the real S6a Flutter path
                 // and Rust credential owner, not the legacy store action.
                 val activity = startActivitySync(
@@ -1212,7 +1170,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                     waitForIdleSync()
                     awaitCondition("wrong-pin-activity-destroyed") { activity.isDestroyed }
                 }
-            }
         } finally {
             correct.fill(0)
             wrong.fill(0)
@@ -1621,114 +1578,24 @@ class MultiWalletInstrumentation : Instrumentation() {
         }
         val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
-        val store = AndroidMultiWalletStore(
-            targetContext,
-            owner,
-            keys,
-            native = object : VaultNativeAccess by DirectVaultNativeAccess {
-                override fun roundFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-                    return ByteBuffer.allocate(6)
-                        .putInt(0)
-                        .put(byteArrayOf(0xa1.toByte(), 0x02))
-                        .array()
-                }
-            },
-            wallet = WalletNative,
-            ensureStorage = { true },
-            selectionAdmission = SessionSelection(),
-        )
-        fun actionWithWait(
-            kind: Int,
-            pin: ByteArray,
-            authorization: ByteArray = empty()
-        ): Triple<Int, Long, ByteArray> {
-            val prepared = store.prepareWalletAction(kind, pin, authorization)
-            val lifetime = AndroidVaultLifetime().also { it.resume() }
-            val ticket = lifetime.reserve()
-            val packet = try {
-                prepared.finish(prepared.cipher, lifetime, ticket)
-            } finally {
-                lifetime.cancel(ticket)
-                prepared.close()
-            }
-            try {
-                check(packet.size == 44)
-                val source = ByteBuffer.wrap(packet)
-                val outcome = source.int
-                val wait = source.long
-                val token = ByteArray(32).also(source::get)
-                return Triple(outcome, wait, token)
-            } finally {
-                packet.fill(0)
-            }
-        }
-        fun action(
-            kind: Int,
-            pin: ByteArray,
-            authorization: ByteArray = empty()
-        ): Pair<Int, ByteArray> = actionWithWait(kind, pin, authorization).let {
-            it.first to it.third
-        }
-        val first = byteArrayOf(48, 49, 50, 51, 52, 53)
-        val changed = byteArrayOf(49, 50, 51, 52, 53, 54)
         try {
-            val binding = WalletPresentation.binding()
-            try {
-                record("production-change-does-not-retain-entropy-between-inputs") {
-                    val old = action(3, first)
-                    check(old.first == 0)
-                    try {
-                        val updated = action(4, changed, old.second)
-                        try {
-                            check(updated.first == 0)
-                        } finally {
-                            updated.second.fill(0)
-                        }
-                    } finally {
-                        old.second.fill(0)
-                    }
-                    val current = WalletPresentation.binding()
-                    try {
-                        check(binding.contentEquals(current))
-                    } finally {
-                        current.fill(0)
-                    }
-                }
-            } finally {
-                binding.fill(0)
-            }
-            record("production-presentation-writes-through-durable-ack") {
-                val session = WalletPresentation.selectionSessionBytes()
-                val prepared = try {
-                    store.preparePresentation("Public fixture".encodeToByteArray(), 3, session)
-                } finally {
-                    session.fill(0)
-                }
-                val lifetime = AndroidVaultLifetime().also { it.resume() }
-                val ticket = lifetime.reserve()
-                try {
-                    prepared.finish(prepared.cipher, lifetime, ticket).fill(0)
-                    check(prepared.durableMutation)
-                } finally {
-                    lifetime.cancel(ticket)
-                    prepared.close()
-                }
-            }
-            record("production-stale-presentation-session-is-rejected-by-actual-store-and-jni") {
-                val stale = WalletPresentation.selectionSessionBytes().also { it[0]++ }
-                try {
-                    val failure = runCatching {
-                        store.preparePresentation("Rejected fixture".encodeToByteArray(), 4, stale)
-                    }.exceptionOrNull() as? VaultFailure
-                    check(failure?.code == VaultFailureCode.CANCELLED)
-                } finally {
-                    stale.fill(0)
-                }
-            }
+            AndroidMultiWalletStore(
+                targetContext,
+                owner,
+                keys,
+                native = object : VaultNativeAccess by DirectVaultNativeAccess {
+                    override fun roundFinish(lease: ByteArray, payload: ByteBuffer): ByteArray =
+                        ByteBuffer.allocate(6)
+                            .putInt(0)
+                            .put(byteArrayOf(0xa1.toByte(), 0x02))
+                            .array()
+                },
+                wallet = WalletNative,
+                ensureStorage = { true },
+                selectionAdmission = SessionSelection(),
+            )
         } finally {
             publicFixtureRoot.fill(0)
-            first.fill(0)
-            changed.fill(0)
             owner.close()
             WalletNative.lock()
         }

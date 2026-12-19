@@ -3,11 +3,13 @@ package com.keplr.vizor.vault
 import android.os.Handler
 import android.os.Looper
 
-/** Unlock/remove credential flow relayed entirely by the Rust credential owner. */
+/** Unlock/remove/change credential flow relayed entirely by the Rust credential owner. */
 internal class NativeWalletAction(
     private val activity: MainActivity,
     private val kind: Int,
     private val owner: NativeCredentialOperation,
+    private val rewindId: String? = null,
+    private val onRewound: (() -> Unit)? = null,
     private val lockWallet: () -> Unit = { WalletNative.lockUntilSettled() },
     private var completion: (Result<Unit>) -> Unit,
 ) : AutoCloseable {
@@ -28,10 +30,28 @@ internal class NativeWalletAction(
         }
         val request = NativeCredentialRequest(
             operation = owner.operation,
-            kind = if (kind == 1) CredentialKind.UNLOCK else CredentialKind.DELETE,
-            purpose = if (kind == 1) CredentialPurpose.UNLOCK else CredentialPurpose.DELETE,
+            kind = when (kind) {
+                1 -> CredentialKind.UNLOCK
+                3 -> CredentialKind.CHANGE
+                else -> CredentialKind.DELETE
+            },
+            purpose = when (kind) {
+                1 -> CredentialPurpose.UNLOCK
+                3 -> CredentialPurpose.CURRENT
+                else -> CredentialPurpose.DELETE
+            },
             parent = 0, method = method,
             grantUse = NativeCredentialGrantUse.RELEASE,
+            onRewind = if (kind == 3) { {
+                owner.completed("cancelled", value = mapOf(
+                    "version" to 1, "id" to (rewindId ?: ""), "status" to "rewound",
+                ))
+                if (onRewound != null) {
+                    terminal = true
+                    finalizing = false
+                    onRewound()
+                } else finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)), lockUnlock = false)
+            } } else null,
             onTerminal = { code, grant ->
                 grant?.fill(0)
                 if (terminal || finalizing) return@NativeCredentialRequest
@@ -57,7 +77,8 @@ internal class NativeWalletAction(
         closing = true
         if (!owner.hasPrivateWork) {
             finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)), lockUnlock = kind == 1)
-        } else owner.revoke { }
+        } else if (kind == 3) owner.cancelChild(CredentialReason.USER)
+        else owner.revoke { }
     }
 
     override fun close() = close {}

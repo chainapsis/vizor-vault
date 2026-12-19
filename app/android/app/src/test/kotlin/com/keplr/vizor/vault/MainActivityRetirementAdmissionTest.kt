@@ -90,7 +90,7 @@ class MainActivityRetirementAdmissionTest {
         activity.presentRetirement("ab".repeat(32), admission) { outcome = it }
 
         assertEquals(VaultFailureCode.BUSY, (outcome!!.exceptionOrNull() as VaultFailure).code)
-        assertNull(admission.owner)
+        assertNull(admission.nativeOwner)
         // cancelVaultRetirement returns absent when this exact wallet flow was
         // never published. A Dart refusal must preserve a working Close path.
         assertNull(ReflectionHelpers.getField<Any?>(activity, "walletFlow"))
