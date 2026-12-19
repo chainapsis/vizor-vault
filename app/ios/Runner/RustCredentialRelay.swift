@@ -12,6 +12,7 @@ final class IOSRustCredentialRelay {
 
   struct Effects {
     let readRoot: (@escaping (UnsafeBufferPointer<UInt8>) throws -> Void) throws -> Void
+    var prepareSetupStore: () throws -> Void = {}
     let readPolicy: (IOSWalletCredentialIdentity) throws -> (enrolled: Bool, policy: UInt32)
     let evaluateBiometric: (IOSWalletCredentialIdentity, @escaping () -> Bool) -> UInt32
     let retireBiometric: (IOSWalletCredentialIdentity) throws -> Void
@@ -924,10 +925,17 @@ final class IOSRustCredentialRelay {
       publishPrompt(flow, revision: revision)
     case VAULT_CREDENTIAL_ACTION_ROOT_READ:
       // Keep pendingPIN across ROOT_READ so PROBE can take it.
+      let isSetup = flow.kind == VAULT_CREDENTIAL_KIND_SETUP
       worker.async { [weak self] in
         guard let self else { return }
         var sent = false
         do {
+          if isSetup {
+            guard self.cancelReason(for: ticket) == nil else {
+              throw IOSVaultFailure.cancelled
+            }
+            try self.effects.prepareSetupStore()
+          }
           try self.effects.readRoot { root in
             sent = true
             self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_ROOT_READ,

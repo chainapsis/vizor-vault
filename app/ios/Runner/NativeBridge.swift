@@ -128,6 +128,7 @@ final class NativeBridge {
     storageGate: storageGate,
     effects: .init(
       readRoot: { [multiWallet] body in try multiWallet.readRootRecordForRust(body) },
+      prepareSetupStore: { [multiWallet] in try multiWallet.prepareEmptyStoreForRecoveryEntry() },
       readPolicy: { [multiWallet] identity in try multiWallet.readPolicyForRust(identity) },
       evaluateBiometric: { [multiWallet] identity, current in
         multiWallet.evaluateBiometricForRust(identity, current: current)
