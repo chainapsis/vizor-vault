@@ -3137,6 +3137,121 @@ fn ack_before_worker_result_accepts_the_exact_pending_work_and_revision() {
 }
 
 #[test]
+fn ack_before_terminal_work_or_result_still_releases_and_decides() {
+    // ACK before the terminal work is handed out: the grant is still handed
+    // to the worker and released.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let _ = crate::vault_setup_ack(ticket, snap.revision);
+        assert_eq!(snapshot(ticket).action, 0);
+        let (kind, revision, grant) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(grant.as_slice(), &AUTH);
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[0],
+            NOW + 2,
+        );
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
+    // ACK between terminal work and its result: the result still advances.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+        let (kind, revision, grant) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(grant.as_slice(), &AUTH);
+        let _ = crate::vault_setup_ack(ticket, revision);
+        assert_eq!(snapshot(ticket).action, 0);
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[0],
+            NOW + 2,
+        );
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
+    // Late STAGE after ACK and cancel still releases the staged handle before
+    // retiring.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        start_save(ticket, NOW, false);
+        assert_eq!(
+            work_done(
+                ticket,
+                VAULT_SETUP_WORK_SAVE_PREPARE,
+                VAULT_SETUP_WORK_RESULT_OK,
+                &[],
+                NOW,
+            )
+            .reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let (kind, stage_revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+        let _ = crate::vault_setup_ack(ticket, stage_revision);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
+        );
+        let late = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_STAGE,
+            VAULT_SETUP_WORK_RESULT_OK,
+            stage_revision,
+            &[0x22u8; 32],
+            NOW + 2,
+        );
+        assert_eq!(late.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        let (kind, revision, grant) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(grant.as_slice(), &AUTH);
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[0],
+            NOW + 3,
+        );
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        let (kind, revision, staged) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_RELEASE);
+        assert_eq!(staged, vec![0x22u8; 32]);
+        let done = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[0],
+            NOW + 4,
+        );
+        assert_eq!(done.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
+}
+
+#[test]
 fn choose_quiz_error_erases_the_stuck_borrow_and_ends_the_flow() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
