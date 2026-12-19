@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import os
 from pathlib import Path
@@ -16,6 +15,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_PATH = Path("/private/tmp/vault-ui-test.lock")
+LOCK_TIMEOUT_SECONDS = 30 * 60
 PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 INSTRUMENTATION = TEST_PACKAGE + "/com.keplr.vizor.vault.RecoveryInstrumentation"
@@ -38,33 +38,55 @@ class AdapterError(RuntimeError):
     pass
 
 
-def acquire_lock() -> int:
-    LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(LOCK_PATH), os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    try:
-        os.ftruncate(fd, 0)
-        os.write(fd, f"{os.getpid()} {git_head()} camera-ui-android\n".encode())
-    except OSError:
-        pass
-    return fd
-
-
-def release_lock(fd: int) -> None:
-    try:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
-
-
 def git_head() -> str:
     try:
-        return subprocess.run(
-            ["git", "-C", str(ROOT), "rev-parse", "--short=9", "HEAD"],
+        head = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
             capture_output=True, text=True, timeout=15, check=True,
         ).stdout.strip()
+        return head[:9] if head else "unknown"
     except Exception:
         return "unknown"
+
+
+def acquire_lock(name: str, timeout: float) -> bool:
+    """Create the UI device lock exclusively; never modify another owner's file."""
+    LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + max(0.0, timeout)
+    line = f"pid {os.getpid()} {git_head()} {name} {time.strftime('%H:%M:%S')}\n".encode()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0)
+    while True:
+        try:
+            fd = os.open(str(LOCK_PATH), flags, 0o644)
+        except FileExistsError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(2.0, max(0.05, remaining)))
+            continue
+        try:
+            os.write(fd, line)
+        finally:
+            os.close(fd)
+        return True
+
+
+def release_lock() -> None:
+    """Delete only the lock file whose pid line belongs to this process."""
+    try:
+        raw = LOCK_PATH.read_bytes()
+    except FileNotFoundError:
+        return
+    except OSError:
+        return
+    fields = raw.decode("utf-8", errors="replace").split()
+    if len(fields) >= 2 and fields[0] == "pid" and fields[1] == str(os.getpid()):
+        try:
+            LOCK_PATH.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
 
 
 def digest(path: Path) -> str:
@@ -209,11 +231,9 @@ def main() -> int:
     parser.add_argument("--test-apk", type=Path, help="prebuilt E2E test APK")
     args = parser.parse_args()
 
-    lock_fd = acquire_lock()
-    output: Path | None = None
+    lock_owned = False
     lines: list[tuple[str, str]] = []
     try:
-        stamp = time.strftime("%Y%m%d-%H%M%S")
         output = (args.output or Path(tempfile.mkdtemp(prefix="vault-camera-android-"))).absolute()
         output.mkdir(parents=True, exist_ok=True)
         app = args.app_apk or APK_APP
@@ -222,6 +242,13 @@ def main() -> int:
             run_build(output)
         if not app.is_file() or not test.is_file():
             raise AdapterError(f"missing E2E APKs: {app} / {test}")
+        # The lock covers device use only; the build above runs before it.
+        if not acquire_lock("camera-ui-android", LOCK_TIMEOUT_SECONDS):
+            print("camera-ui-android: UI device lock wait timed out", file=sys.stderr)
+            for case in CASES:
+                print(f"NOT_RUN {case}")
+            return 1
+        lock_owned = True
         adb = find_adb()
         require_device(adb, args.serial)
         install(adb, args.serial, app, test, output)
@@ -230,9 +257,6 @@ def main() -> int:
             lines.append((case, "PASS" if ok else "FAIL"))
             if reason:
                 print(f"  {case}: {reason}", file=sys.stderr)
-            if not ok:
-                # Continue remaining cases: one result line per case is required.
-                pass
         for case, state in lines:
             print(f"{state} {case}")
         return 0 if len(lines) == len(CASES) and all(state == "PASS" for _, state in lines) else 1
@@ -246,7 +270,8 @@ def main() -> int:
                 print(f"NOT_RUN {case}")
         return 1
     finally:
-        release_lock(lock_fd)
+        if lock_owned:
+            release_lock()
 
 
 if __name__ == "__main__":
