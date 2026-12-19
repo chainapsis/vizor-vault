@@ -17,18 +17,27 @@ mod installation;
 mod invalidation;
 pub(super) mod lifecycle;
 pub(super) mod network;
+pub(super) mod operation;
 mod passphrase_context;
 pub(super) mod presentation;
 pub(super) mod privacy;
 pub(super) mod private_work;
 pub(super) mod session;
+pub(super) mod setup_flow;
 pub mod unified_flow;
+pub(super) mod word_borrow;
 pub use address_flow::{
     VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
 };
 pub use camera::{VaultCameraSnapshot, vault_camera_reserve, vault_camera_snapshot};
 pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
+pub use operation::*;
 pub(crate) use session::pay_retirement_owed;
+pub use setup_flow::{
+    VaultSetupSnapshot, VaultSetupWork, vault_setup_ack, vault_setup_action, vault_setup_begin,
+    vault_setup_effects_done, vault_setup_erased, vault_setup_snapshot, vault_setup_submit,
+    vault_setup_token, vault_setup_work, vault_setup_work_done,
+};
 
 #[cfg(test)]
 use installation::stage_base_identity;
@@ -216,6 +225,9 @@ pub(super) struct ViewingOwner {
     pub(super) unified_flows: unified_flow::UnifiedFlows,
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,
+    pub(super) operation: operation::CredentialOperations,
+    words: word_borrow::WordBorrows,
+    pub(super) setup: setup_flow::SetupFlows,
     presentation: presentation::Presentation,
 }
 
@@ -502,6 +514,25 @@ pub(super) fn healthy_lock()
 
 pub(super) fn is_poisoned() -> bool {
     VIEWING.get().is_some_and(Mutex::is_poisoned)
+}
+
+#[cfg(test)]
+pub(crate) fn owner_lock_free_for_test() -> bool {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| owner().try_lock().is_ok())
+            .join()
+            .unwrap_or(false)
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn wallet_locked_for_test() -> bool {
+    healthy_lock().ok().is_some_and(|owner| {
+        owner.wallet.is_none()
+            && owner.wallet_identity.is_none()
+            && !owner.session_control.lock_pending()
+    })
 }
 
 /// Used only by worker destructors after dropping their payload/authorization.
