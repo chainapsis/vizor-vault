@@ -285,16 +285,9 @@ final class CredentialChannelTests: XCTestCase {
     }
   }
 
-  func testStandaloneMethodChoiceDoesNotRenewTokenOrRequireANativeAction() throws {
-    let h = OperationHarness()
-    try h.start(allowsMethodSelection: true)
-    var fields = try h.packet()
-    fields["method"] = "password"
-    fields["primary"] = FlutterStandardTypedData(bytes: Data("PublicFixture1!".utf8))
-    try h.call("verify", fields)
-    XCTAssertEqual(h.comparisons, 1)
-    XCTAssertEqual(h.lastMethod, .password)
-  }
+  // Removed testStandaloneMethodChoiceDoesNotRenewTokenOrRequireANativeAction:
+  // `allowsMethodSelection` belonged to the old Swift unlock owner.
+  // Equivalent proof: RustCredentialUnlockTests.testUnlockWithPasswordUsesRustOwner.
 
   func testCombinedPasswordMismatchErasesInputAndReturnsFreshChallengeWithoutAttempt() throws {
     let h = OperationHarness()
@@ -971,7 +964,7 @@ private final class OperationHarness {
     })
 
   func start(purpose: IOSWalletPINPurpose = .unlock, method: IOSWalletCredentialMethod = .pin,
-             feedback: IOSWalletPINFeedback = .none, allowsMethodSelection: Bool = false) throws {
+             feedback: IOSWalletPINFeedback = .none) throws {
     XCTAssertTrue(owner.begin(id: id, current: { true }, cancel: { [unowned self] _, reason in
       cancellations += 1
       cancellationReasons.append(reason)
@@ -980,7 +973,7 @@ private final class OperationHarness {
       return false
     }, reply: { [unowned self] value in if let value = value as? [String: Any] { replies.append(value) } }))
     prompt = IOSCredentialPrompt(purpose: purpose, feedback: feedback, credentialMethod: method,
-      allowsMethodSelection: allowsMethodSelection, completion: receive)
+      completion: receive)
     try owner.bind(prompt, current: { true }, settled: { [unowned self] in settled += 1 })
   }
 

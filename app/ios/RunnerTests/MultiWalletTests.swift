@@ -1580,69 +1580,11 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(copiedPINs, [Array("987654".utf8), Array("123456".utf8)])
   }
 
-  func testUnlockBiometricCancellationReturnsToFreshCredentialsWithoutCompletingFlow() {
-    checkUnlockBiometricRetry(.cancelled)
-  }
-
-  func testUnlockBiometricUnavailabilityReturnsToFreshCredentialsWithoutCompletingFlow() {
-    checkUnlockBiometricRetry(.unavailable)
-    for (type, availability, feedback): (LABiometryType, IOSVaultBiometrics.SetupAvailability, IOSWalletPINFeedback) in [
-      (.faceID, .unavailable, .faceIDUnavailable),
-      (.touchID, .unavailable, .touchIDUnavailable),
-      (.none, .unavailable, .biometricsUnavailable),
-      (.faceID, .lockedOut, .biometricsLockedOut),
-    ] {
-      var presentation = IOSVaultBiometrics.presentation(for: type)
-      presentation.availability = availability
-      checkUnlockBiometricRetry(.unavailable, presentation: presentation, feedback: feedback)
-    }
-  }
-
-  private func checkUnlockBiometricRetry(_ failure: IOSVaultFailure,
-    presentation: IOSVaultBiometrics.Presentation? = nil,
-    feedback: IOSWalletPINFeedback = .biometricCancelled) {
-    let retried = expectation(description: "biometric cancellation restores entry")
-    let delivered = expectation(description: "only a fresh authenticated attempt completes")
-    var controller: IOSCredentialPrompt!
-    var attempts = 0
-    var completions = 0
-    let flow = IOSWalletPINAttemptFlow(
-      purpose: .unlock, allowsMethodSelection: true,
-      worker: DispatchQueue(label: "multi-wallet-test-biometric-cancel-retry"),
-      presenter: { controller = $0 },
-      attempt: { _, current in
-        attempts += 1
-        XCTAssertTrue(current())
-        if attempts == 1 {
-          try DispatchQueue.main.sync {
-            controller.testPhaseChanged = { _, actualFeedback in
-              XCTAssertEqual(actualFeedback, feedback)
-              retried.fulfill()
-            }
-          }
-          try DispatchQueue.main.sync { try controller.beginBiometrics(presentation) }
-          throw failure
-        }
-        return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
-      })
-    flow.start { result in
-      completions += 1
-      XCTAssertEqual(try? result.get().outcome, .ok)
-      delivered.fulfill()
-    }
-    enter([1, 2, 3, 4, 5, 6], in: controller)
-    wait(for: [retried], timeout: 2)
-    XCTAssertFalse(controller.isAwaitingUnlockBiometrics)
-    XCTAssertEqual(attempts, 1)
-    XCTAssertEqual(completions, 0)
-    let peer = try! CredentialProtocolTestClient.forPrompt(controller)
-    XCTAssertEqual(peer.lastChallenge?["feedback"] as? String, String(describing: feedback))
-    controller.testPhaseChanged = nil
-    enter([1, 2, 3, 4, 5, 6], in: controller)
-    wait(for: [delivered], timeout: 2)
-    XCTAssertEqual(attempts, 2)
-    XCTAssertEqual(completions, 1)
-  }
+  // Removed testUnlockBiometricCancellationReturnsToFreshCredentialsWithoutCompletingFlow
+  // and testUnlockBiometricUnavailabilityReturnsToFreshCredentialsWithoutCompletingFlow:
+  // unlock biometric retry feedback is now owned by Rust (`operation.rs:biometric_done_inner`).
+  // Equivalent proofs: RustCredentialUnlockTests.testUnlockBiometricLifecyclePairDoesNotReRunAndCancelReturnsToPrompt
+  // and Rust `crates/vault-mobile/src/wallet_api/tests/credential.rs`.
 
   func testCorrectUnlockCredentialDoesNotSpendMismatchBudgetWhenBiometricsAreUnavailable() throws {
     var unavailable = false

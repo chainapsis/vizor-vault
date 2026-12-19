@@ -31,7 +31,6 @@ final class IOSWalletPINAttemptFlow {
 
   private let purpose: IOSWalletPINPurpose
   private var credentialMethod: IOSWalletCredentialMethod
-  private let allowsMethodSelection: Bool
   private let worker: DispatchQueue
   private let presenter: Presenter
   private let attempt: Attempt
@@ -48,7 +47,6 @@ final class IOSWalletPINAttemptFlow {
   init(
     purpose: IOSWalletPINPurpose,
     credentialMethod: IOSWalletCredentialMethod = .pin,
-    allowsMethodSelection: Bool = false,
     worker: DispatchQueue,
     presenter: @escaping Presenter,
     attempt: @escaping Attempt,
@@ -56,7 +54,6 @@ final class IOSWalletPINAttemptFlow {
   ) {
     self.purpose = purpose
     self.credentialMethod = credentialMethod
-    self.allowsMethodSelection = allowsMethodSelection
     self.worker = worker
     self.presenter = presenter
     self.attempt = attempt
@@ -96,7 +93,7 @@ final class IOSWalletPINAttemptFlow {
     let controller = IOSCredentialPrompt(
       purpose: purpose, feedback: feedback,
       credentialMethod: credentialMethod,
-      allowsMethodSelection: allowsMethodSelection, completion: handler)
+      completion: handler)
     self.controller = controller
     do { try presenter(controller) }
     catch { finish(.failure((error as? IOSVaultFailure) ?? .inactive), ticket: ticket) }
@@ -179,12 +176,6 @@ final class IOSWalletPINAttemptFlow {
       controller?.noteBiometricEnrollmentRetired()
     }
     switch result {
-    case .failure(let failure) where (failure == .cancelled || failure == .unavailable) && purpose == .unlock &&
-      controller?.isAwaitingUnlockBiometrics == true:
-      // The exact worker has returned after draining its pending attempt.
-      // A revoked/background operation never reaches this current-ticket path.
-      // Retry requires a fresh user credential and the same enrolled factor.
-      present(feedback: controller?.biometricRetryFeedback ?? .biometricCancelled)
     case .success(let value) where value.outcome == .mismatch:
       present(feedback: value.delayMilliseconds > 0
         ? .delayed(milliseconds: value.delayMilliseconds) : .mismatch)
@@ -444,7 +435,6 @@ final class IOSWalletPasscodeChangeFlow {
     _ purpose: IOSWalletPINPurpose,
     feedback: IOSWalletPINFeedback,
     credentialMethod: IOSWalletCredentialMethod = .pin,
-    allowsMethodSelection: Bool = false,
     handler: @escaping (Result<IOSWalletPIN, IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
@@ -459,7 +449,7 @@ final class IOSWalletPasscodeChangeFlow {
     let controller = IOSCredentialPrompt(
       purpose: purpose, feedback: feedback,
       credentialMethod: credentialMethod,
-      allowsMethodSelection: allowsMethodSelection, completion: handler)
+      completion: handler)
     self.controller = controller
     do { try presenter(controller) }
     catch { cleanupAndFinish(.failure((error as? IOSVaultFailure) ?? .inactive)) }

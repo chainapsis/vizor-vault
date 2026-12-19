@@ -5633,7 +5633,7 @@ final class VaultTests: XCTestCase {
       admission: admission,
       sessions: sessions,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
@@ -5666,19 +5666,9 @@ final class VaultTests: XCTestCase {
         bootstrapped.fulfill()
       }
     }
-    let shown = expectation(for: NSPredicate { _, _ in
-      var visible = false
-      self.onMain {
-        visible = NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt != nil
-      }
-      return visible
-    }, evaluatedWith: presenter)
-    wait(for: [shown], timeout: 2)
+    waitForRustUnlockChallenge(in: messenger)
     let readsBeforeUnlock = keychain.readPolicies.count
-    onMain {
-      let controller = (NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt)!
-      enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter)
-    }
+    onMain { enterRustUnlockPIN([1, 2, 3, 4, 5, 6], in: messenger) }
     wait(for: [bootstrapped], timeout: 8)
 
     let opened = response as? [String: Any]
@@ -8519,7 +8509,7 @@ final class VaultTests: XCTestCase {
       admission: admission,
       sessions: sessions,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
@@ -8550,19 +8540,9 @@ final class VaultTests: XCTestCase {
         unlocked.fulfill()
       }
     }
-    let shown = expectation(for: NSPredicate { _, _ in
-      var visible = false
-      self.onMain {
-        visible = NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt != nil
-      }
-      return visible
-    }, evaluatedWith: presenter)
-    wait(for: [shown], timeout: 2)
+    waitForRustUnlockChallenge(in: messenger)
     let readsBeforeUnlock = keychain.readPolicies.count
-    onMain {
-      let controller = (NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt)!
-      enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter)
-    }
+    onMain { enterRustUnlockPIN([1, 2, 3, 4, 5, 6], in: messenger) }
     wait(for: [unlocked], timeout: 8)
 
     let opened = response as? [String: Any]
@@ -8784,7 +8764,7 @@ final class VaultTests: XCTestCase {
       storageGate: gate,
       sessions: FaultVaultSessions(),
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     onMain {
@@ -8813,18 +8793,8 @@ final class VaultTests: XCTestCase {
         finished.fulfill()
       }
     }
-    let shown = expectation(for: NSPredicate { _, _ in
-      var visible = false
-      self.onMain {
-        visible = NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt != nil
-      }
-      return visible
-    }, evaluatedWith: presenter)
-    wait(for: [shown], timeout: 2)
-    onMain {
-      let controller = (NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt)!
-      enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter)
-    }
+    waitForRustUnlockChallenge(in: messenger)
+    onMain { enterRustUnlockPIN([1, 2, 3, 4, 5, 6], in: messenger) }
     wait(for: [finished], timeout: 8)
     let opened = response as? [String: Any]
     XCTAssertEqual(opened?["status"] as? String, "opened")
@@ -8850,7 +8820,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let peer = NativeBridgeTestMessenger()
     peer.automaticPrivacyReady = false
@@ -8865,8 +8835,8 @@ final class VaultTests: XCTestCase {
     let finished = expectation(description: "unlock completes independently of Flutter successor paint")
     var result: Any?
     onMain { peer.call("vaultInspect", arguments: ["version": 2]) { result = $0; finished.fulfill() } }
-    waitForWalletPIN(in: context.root)
-    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+    waitForRustUnlockChallenge(in: peer)
+    onMain { enterRustUnlockPIN([1, 2, 3, 4, 5, 6], in: peer) }
     wait(for: [finished], timeout: 8)
     XCTAssertEqual((result as? [String: Any])?["status"] as? String, "opened")
     onMain {
@@ -9717,18 +9687,8 @@ final class VaultTests: XCTestCase {
         finished.fulfill()
       }
     }
-    let shown = expectation(for: NSPredicate { _, _ in
-      var visible = false
-      self.onMain {
-        visible = NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt != nil
-      }
-      return visible
-    }, evaluatedWith: presenter)
-    wait(for: [shown], timeout: 2)
-    onMain {
-      let controller = (NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt)!
-      enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter)
-    }
+    waitForRustUnlockChallenge(in: messenger)
+    onMain { enterRustUnlockPIN([1, 2, 3, 4, 5, 6], in: messenger) }
     wait(for: [inspected], timeout: 8)
     onMain { XCTAssertFalse(delivered); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     resume.signal()
@@ -9759,7 +9719,7 @@ final class VaultTests: XCTestCase {
         admission: admission,
         storageGate: gate,
         testMultiWallet: store)
-      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
+      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testMultiWallet: store)
       let messenger = NativeBridgeTestMessenger()
       var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
       onMain {
@@ -9784,19 +9744,8 @@ final class VaultTests: XCTestCase {
           finished.fulfill()
         }
       }
-      let shown = expectation(for: NSPredicate { _, _ in
-        var visible = false
-        self.onMain {
-          visible = NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt != nil
-        }
-        return visible
-      }, evaluatedWith: presenter)
-      wait(for: [shown], timeout: 2)
-      var firstController: IOSCredentialPrompt!
-      onMain {
-        firstController = NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt
-        enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter)
-      }
+      waitForRustUnlockChallenge(in: messenger)
+      onMain { enterRustUnlockPIN([1, 2, 3, 4, 5, 6], in: messenger) }
       wait(for: [finished], timeout: 8)
 
       XCTAssertEqual(responseCount, 1)
@@ -9809,11 +9758,9 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(keychain.readPolicies.last?.hasAccessControl, false)
       XCTAssertThrowsError(try store.selectedPresentation(),
         "A terminal corrupt Root64 read must leave no selected vault")
-      let pinReturned = expectation(for: NSPredicate { _, _ in
-        self.onMainValue { bridge.testCredentialPrompt !== firstController }
-      }, evaluatedWith: firstController)
-      wait(for: [pinReturned], timeout: 2)
       onMain {
+        XCTAssertNil(messenger.credentialChallenge,
+          "A Root64 read failure must not present a second PIN keypad")
         XCTAssertNil(presenter.presentedViewController,
           "A Root64 read failure must not present a second PIN keypad")
       }
@@ -10018,7 +9965,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: testMultiWalletStore())
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testInventoryObservation: {
         IOSVaultInventoryObservation(.locked, recoveryEligible: true)
       }, testSelectedWalletReady: { false })
@@ -10052,14 +9999,8 @@ final class VaultTests: XCTestCase {
         replied.fulfill()
       }
     }
-    let shown = expectation(for: NSPredicate { _, _ in
-      var visible = false
-      self.onMain { visible = NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt != nil }
-      return visible
-    }, evaluatedWith: presenter)
-    wait(for: [shown], timeout: 2)
+    waitForRustUnlockChallenge(in: messenger)
     try onMain {
-      let controller = try XCTUnwrap(NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt)
       XCTAssertEqual(messenger.credentialChallenge?["purpose"] as? String, "unlock")
       XCTAssertNil(messenger.credentialChallenge?["vault"])
       XCTAssertNil(response, "Unlock cannot return an unauthenticated setup result")
@@ -11161,7 +11102,7 @@ final class VaultTests: XCTestCase {
       admission: admission,
       sessions: sessions,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testInventoryObservation: {
         IOSVaultInventoryObservation(.locked, recoveryEligible: true)
       }, testMultiWallet: store)
@@ -11196,21 +11137,11 @@ final class VaultTests: XCTestCase {
         replied.fulfill()
       }
     }
-    let shown = expectation(for: NSPredicate { _, _ in
-      var visible = false
-      self.onMain {
-        visible = NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt != nil
-      }
-      return visible
-    }, evaluatedWith: presenter)
-    wait(for: [shown], timeout: 2)
+    waitForRustUnlockChallenge(in: messenger)
     XCTAssertThrowsError(try store.selectedPresentation(),
       "vaultInspect must fully lock a stale Root64 selection before fresh unlock")
     reportActualViewing = true
-    onMain {
-      let controller = (NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt)!
-      enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter)
-    }
+    onMain { enterRustUnlockPIN([1, 2, 3, 4, 5, 6], in: messenger) }
     wait(for: [replied], timeout: 8)
 
     let opened = response as? [String: Any]
@@ -13079,6 +13010,18 @@ final class VaultTests: XCTestCase {
 
   private func presentedWalletPIN(in presenter: UIViewController) -> IOSCredentialPrompt? {
     NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt
+  }
+
+  private func waitForRustUnlockChallenge(in peer: NativeBridgeTestMessenger, timeout: TimeInterval = 3) {
+    let shown = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { peer.credentialChallenge != nil }
+    }, evaluatedWith: nil)
+    wait(for: [shown], timeout: timeout)
+  }
+
+  private func enterRustUnlockPIN(_ digits: [Int], in peer: NativeBridgeTestMessenger) {
+    guard digits.count == 6 else { return }
+    XCTAssertEqual(peer.submitCredential(digits.map { UInt8($0) + 0x30 }), .accepted)
   }
 
   private func enterWalletPIN(_ digits: [Int], in presenter: UIViewController) {

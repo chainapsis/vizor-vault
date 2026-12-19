@@ -48,22 +48,21 @@ extension NativeBridge {
       use.close(); owner.close(); completion(.failure(.busy), nil, nil); return
     }
     let selectedMethod: IOSWalletCredentialMethod
+    precondition(kind != .unlock, "unlock is owned by IOSRustCredentialRelay")
     do {
-      selectedMethod = kind == .unlock ? .pin : try store.selectedCredentialIdentity().method
+      selectedMethod = try store.selectedCredentialIdentity().method
     } catch {
       use.close(); owner.close()
       completion(.failure((error as? IOSVaultFailure) ?? .storage), nil, nil); return
     }
     let revokedSuccessCleanup: ((Data) throws -> Void)?
     switch kind {
-    case .unlock: revokedSuccessCleanup = { _ in try store.lock() }
     case .oldPasscode: revokedSuccessCleanup = { try store.release($0) }
-    case .add, .newPasscode, .delete: revokedSuccessCleanup = nil
+    case .unlock, .add, .newPasscode, .delete: revokedSuccessCleanup = nil
     }
     let flow = IOSWalletPINAttemptFlow(
       purpose: purpose,
       credentialMethod: selectedMethod,
-      allowsMethodSelection: kind == .unlock,
       worker: rustQueue,
       presenter: { controller in
         guard presenter.viewIfLoaded?.window != nil,

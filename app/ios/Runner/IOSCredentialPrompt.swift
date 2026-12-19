@@ -6,7 +6,6 @@ final class IOSCredentialPrompt {
   private(set) var purpose: IOSWalletPINPurpose
   private(set) var method: IOSWalletCredentialMethod
   private(set) var feedback: IOSWalletPINFeedback
-  private let allowsMethodSelection: Bool
   private var completion: Completion?
   private var inFlightCancellation: Completion?
   private var current: () -> Bool = { false }
@@ -14,8 +13,6 @@ final class IOSCredentialPrompt {
   private var settled: (() -> Void)?
   private var interrupted: ((IOSVaultFailure) -> Void)?
   private var closed = false
-  private(set) var isAwaitingUnlockBiometrics = false
-  private(set) var biometricRetryFeedback: IOSWalletPINFeedback = .biometricCancelled
   private(set) var biometricEnrollmentRetired = false
   var isCurrent: Bool { !closed && current() }
   #if DEBUG
@@ -27,10 +24,9 @@ final class IOSCredentialPrompt {
 
   init(purpose: IOSWalletPINPurpose, feedback: IOSWalletPINFeedback = .none,
        credentialMethod: IOSWalletCredentialMethod = .pin,
-       allowsMethodSelection: Bool = false,
        completion: @escaping Completion) {
     self.purpose = purpose; self.feedback = feedback; method = credentialMethod
-    self.allowsMethodSelection = allowsMethodSelection; self.completion = completion
+    self.completion = completion
   }
 
   func admit(current: @escaping () -> Bool, challenge: @escaping () -> Void,
@@ -41,7 +37,7 @@ final class IOSCredentialPrompt {
   }
 
   func accepts(_ candidate: IOSWalletCredentialMethod) -> Bool {
-    candidate == method || (purpose == .unlock && allowsMethodSelection)
+    candidate == method
   }
 
   func submit(_ input: IOSWalletPIN) {
@@ -67,7 +63,6 @@ final class IOSCredentialPrompt {
     self.purpose = purpose; self.feedback = feedback
     if let credentialMethod { method = credentialMethod }
     self.completion = completion; inFlightCancellation = nil
-    isAwaitingUnlockBiometrics = false
     #if DEBUG
     testPhaseChanged?(purpose, feedback)
     #endif
@@ -77,17 +72,6 @@ final class IOSCredentialPrompt {
   func beginBiometrics(_ presentation: IOSVaultBiometrics.Presentation? = nil) throws {
     precondition(Thread.isMainThread)
     guard isCurrent else { throw IOSVaultFailure.cancelled }
-    isAwaitingUnlockBiometrics = purpose == .unlock
-    switch presentation?.availability {
-    case .lockedOut: biometricRetryFeedback = .biometricsLockedOut
-    case .unavailable:
-      switch presentation?.displayName {
-      case "Face ID": biometricRetryFeedback = .faceIDUnavailable
-      case "Touch ID": biometricRetryFeedback = .touchIDUnavailable
-      default: biometricRetryFeedback = .biometricsUnavailable
-      }
-    default: biometricRetryFeedback = .biometricCancelled
-    }
   }
 
   func interrupt(_ failure: IOSVaultFailure = .cancelled) {
