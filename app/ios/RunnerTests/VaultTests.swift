@@ -154,18 +154,7 @@ private func actualMultiWalletStore(
   XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
   let directory = FileManager.default.temporaryDirectory
     .appendingPathComponent("vault-tests-multi-wallet-\(UUID().uuidString)", isDirectory: true)
-  let files = IOSWalletFiles(directory: directory, testProtectionVerification: { location in
-    let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
-    var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory),
-          (attributes[.posixPermissions] as? NSNumber)?.intValue ==
-            (isDirectory.boolValue ? 0o700 : 0o600),
-          try location.resourceValues(forKeys: [.isExcludedFromBackupKey])
-            .isExcludedFromBackup == true else {
-      throw IOSVaultFailure.corrupt
-    }
-  })
-  files.testFullSync = { _ in 0 }
+  let files = TestWalletFiles(directory: directory)
   let rootKeychain = SyntheticWalletRootKeychain()
   let store = IOSMultiWalletStore(
     files: files, roots: IOSWalletRootStore(keychain: rootKeychain), monotonicNow: now,
@@ -670,7 +659,7 @@ private final class FailingEndAddressWork: IOSPrivateWork {
 private func testMultiWalletStore() -> IOSMultiWalletStore {
   let directory = FileManager.default.temporaryDirectory
     .appendingPathComponent("vault-tests-empty-store-\(UUID().uuidString)", isDirectory: true)
-  let files = IOSWalletFiles(directory: directory, testProtectionVerification: { _ in })
+  let files = TestWalletFiles(directory: directory)
   return IOSMultiWalletStore(files: files, roots: IOSWalletRootStore(keychain: SyntheticWalletRootKeychain()))
 }
 
@@ -1678,7 +1667,7 @@ final class VaultTests: XCTestCase {
       try? FileManager.default.removeItem(at: directory)
     }
     let rootBefore = keychain.syntheticRecord()
-    let documentBefore = try store.files.snapshot().document
+    let documentBefore = try TestWalletFiles.snapshot(in: directory).document
     let identityBefore = try store.selectedCredentialIdentity()
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
@@ -1733,7 +1722,7 @@ final class VaultTests: XCTestCase {
       ["version": 1, "id": id]) as? [String: Any])
     XCTAssertEqual(absent["status"] as? String, "absent")
     XCTAssertTrue(rootBefore == keychain.syntheticRecord())
-    XCTAssertTrue(documentBefore == (try store.files.snapshot().document))
+    XCTAssertTrue(documentBefore == (try TestWalletFiles.snapshot(in: directory).document))
     if !background { XCTAssertTrue(identityBefore == (try store.selectedCredentialIdentity())) }
     let detached = expectation(for: NSPredicate { _, _ in
       var detached = false
@@ -3183,7 +3172,7 @@ final class VaultTests: XCTestCase {
     // This test-only reset refuses any retained wallet, viewing or hidden state.
     // Invoke it only after observing the production fault and cleanup results.
     XCTAssertEqual(vault_test_reset_session_state(), 0)
-    let selection = try IOSWalletNative.call(15)
+    let selection = try IOSWalletNative.selectionSession()
     defer { selection.close() }
     XCTAssertEqual(selection.outcome, IOSWalletOutcome.stale.rawValue,
       "The selected-wallet capability in Gate must also be erased")
@@ -6846,7 +6835,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(fresh.outcome, .ok)
     XCTAssertEqual(fresh.continuation.count, 32)
     XCTAssertEqual(factorCalls, 1)
-    try store.releasePending(fresh.continuation)
+    try store.release(fresh.continuation)
   }
 
   func testActualAccountRevealRequiresInstalledAuthorizationHandler() throws {
@@ -8119,12 +8108,12 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(duplicate.outcome, .duplicate)
     XCTAssertTrue(duplicate.continuation.isEmpty)
     XCTAssertTrue(rootKeychain.syntheticRecord() == root)
-    XCTAssertTrue(try store.files.snapshot().document == document)
+    XCTAssertTrue(try TestWalletFiles.snapshot(in: directory).document == document)
     try store.lockUntilSettled()
     try unlockFixedSelectedWallet(store)
     XCTAssertTrue(try store.selectedCredentialIdentity() == identity)
     XCTAssertTrue(rootKeychain.syntheticRecord() == root)
-    XCTAssertTrue(try store.files.snapshot().document == document)
+    XCTAssertTrue(try TestWalletFiles.snapshot(in: directory).document == document)
     let after = try XCTUnwrap(export(coordinator))
     XCTAssertTrue(after == before, "Duplicate credential refusal must preserve the complete account QR display")
     XCTAssertEqual(sessions.pairingExports, 2)
@@ -9888,7 +9877,7 @@ final class VaultTests: XCTestCase {
       pin, interactiveSetup: true, current: { true })
     XCTAssertEqual(authorization.outcome, .ok,
       "Launch consumption must preserve kind-6 authority until cancellation or completion")
-    try store.releasePending(authorization.continuation)
+    try store.release(authorization.continuation)
     try store.lockUntilSettled()
     XCTAssertThrowsError(try store.claimAdditionRecovery()) { error in
       XCTAssertEqual(error as? IOSVaultFailure, .cancelled,
@@ -9915,7 +9904,7 @@ final class VaultTests: XCTestCase {
     [UInt8(6), 5, 4, 3, 2, 1].forEach { XCTAssertTrue(pin.append($0)) }
     let authorization = try store.authorizeDraftPIN(pin, interactiveSetup: true, current: { true })
     XCTAssertEqual(authorization.outcome, .ok)
-    try store.releasePending(authorization.continuation)
+    try store.release(authorization.continuation)
     try store.renewAdditionRecovery(third)
     XCTAssertThrowsError(try store.selectedPresentation())
     try store.lockUntilSettled()
@@ -10722,7 +10711,7 @@ final class VaultTests: XCTestCase {
         defer { nextPIN.erase() }
         let next = try store.authorizeDraftPIN(nextPIN, interactiveSetup: true, current: { true })
         XCTAssertEqual(next.outcome, .ok)
-        if next.outcome == .ok { try store.releasePending(next.continuation) }
+        if next.outcome == .ok { try store.release(next.continuation) }
       }
     }
   }
@@ -11510,14 +11499,14 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
 
     func selectedBinding() throws -> Data {
-      let reply = try IOSWalletNative.call(13)
+      let reply = try IOSWalletNative.selectedBinding()
       defer { reply.close() }
       XCTAssertEqual(reply.outcome, IOSWalletOutcome.ok.rawValue)
       XCTAssertEqual(reply.extraCount, 32)
       return try reply.withExtra { Data(buffer: $0) }
     }
     func selectionSession() throws -> IOSWalletSelectionSession {
-      let reply = try IOSWalletNative.call(15)
+      let reply = try IOSWalletNative.selectionSession()
       defer { reply.close() }
       XCTAssertEqual(reply.outcome, IOSWalletOutcome.ok.rawValue)
       XCTAssertEqual(reply.extraCount, 8)
@@ -11609,7 +11598,7 @@ final class VaultTests: XCTestCase {
       try? FileManager.default.removeItem(at: directory)
     }
     let before = try store.selectedPresentation()
-    let document = try store.files.snapshot().document
+    let document = try TestWalletFiles.snapshot(in: directory).document
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
       admission: admission,
@@ -11645,7 +11634,7 @@ final class VaultTests: XCTestCase {
     if interruption != nil {
       XCTAssertEqual(vault_network_state().network, 1)
       XCTAssertFalse(coordinator.isBusy)
-      XCTAssertEqual(try store.files.snapshot().document, document)
+      XCTAssertEqual(try TestWalletFiles.snapshot(in: directory).document, document)
       XCTAssertTrue(reply is FlutterError || (reply as? [String: Any])?["status"] as? String == "cancelled")
       return
     }
@@ -11654,7 +11643,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(vault_network_state().network, 2)
     XCTAssertFalse(coordinator.isBusy)
     XCTAssertFalse(coordinator.hasCleanupFault)
-    XCTAssertEqual(try store.files.snapshot().document, document, "Network authorization must not rewrite the profile")
+    XCTAssertEqual(try TestWalletFiles.snapshot(in: directory).document, document, "Network authorization must not rewrite the profile")
     let after = try store.selectedPresentation()
     XCTAssertEqual(after.name, before.name)
     XCTAssertEqual(after.avatar, before.avatar)

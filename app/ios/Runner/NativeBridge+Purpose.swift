@@ -347,7 +347,7 @@ extension NativeBridge {
           foregroundAdmission: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
           signingPolicyUpdate: policyUpdate,
           authorization: authorization,
-          releaseAuthorization: { [multiWallet = self.routing.multiWallet] in try multiWallet.releasePending($0) },
+          releaseAuthorization: { [multiWallet = self.routing.multiWallet] in try multiWallet.release($0) },
           presentCredential: { [weak self, weak presenter] prompt, current in
             guard let self, let presenter else { throw IOSVaultFailure.cancelled }
             try self.requestCredential(prompt, from: presenter, current: current)

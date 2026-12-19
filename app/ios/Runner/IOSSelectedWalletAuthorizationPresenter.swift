@@ -215,7 +215,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
       revokedSuccessCleanup: { [store] _ in
         // Verification-only operations retain their lease in the parent until
         // this credential flow settles and exact cancellation can be verified.
-        try cleanup.release(using: { try store.releasePending($0) })
+        try cleanup.release(using: { try store.release($0) })
       })
     flow = next
     // The parent can expire or revoke while the credential UI is waiting for

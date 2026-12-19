@@ -665,7 +665,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     lifecycle.facts = { [weak self] in self?.lifecycleFacts ?? 0 }
     lifecycle.effect = { [weak self] in self?.applyLifecycleEffect(SessionCall(), $0) }
     rustQueue.async { [weak self] in
-      let answer = IOSPolicySettings.shared.ensureInstalled()
+      let storage = IOSWalletStorage.shared.ensureInstalled()
+      let answer = storage && IOSPolicySettings.shared.ensureInstalled()
         ? IOSPolicySettings.shared.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_BOOTSTRAP, 0,
                                         facts: 0)
         : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
