@@ -47,6 +47,7 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         _ => {
             if must_lock_on_failure {
+                release_retired_log_if_unchanged_prepared(&mut prepared, retirement_result);
                 drop(prepared);
                 let _ = selection::lock();
                 remember_retired(&handle_bytes, retirement_result);
@@ -331,11 +332,14 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let changes_document = document != prepared.original_document;
     // Decision: commit may hold GATE across its counter compare and both durable
     // writes. This hold follows GATE -> storage leaf order with only the
-    // file-protection callbacks inside: no re-entry, no thread hop, no other
-    // slow work. The counter and document boundary must stay one hold so no
-    // reservation, validate, root journal, counter discard or Lock execution can
-    // slip in; a Lock request can arrive after the recheck (it takes only
-    // Viewing), but Lock cannot execute until commit releases GATE.
+    // file-protection callbacks inside: no re-entry, no thread hop. A removal
+    // document write also runs the security-log delete fence under GATE, which
+    // waits for any running log write, scans the log directory, unlinks final
+    // and temporary files and syncs it; that slow work happens only on removal.
+    // The counter and document boundary must stay one hold so no reservation,
+    // validate, root journal, counter discard or Lock execution can slip in; a
+    // Lock request can arrive after the recheck (it takes only Viewing), but
+    // Lock cannot execute until commit releases GATE.
     let held = gate()?;
     if held.epoch != epoch || !held.busy {
         drop(held);
@@ -422,6 +426,7 @@ pub(super) fn commit(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         _ => true,
     };
     if !session_current || !staged_current || held.epoch != epoch || !held.busy {
+        release_retired_log_if_unchanged_prepared(&mut prepared, SettlementResult::Unchanged);
         drop(held);
         drop(prepared);
         clear_claim(epoch);
