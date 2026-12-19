@@ -198,7 +198,7 @@ fn probe(ticket: u64, credential: &[u8], candidate: &[u8], now_ms: u64) -> Vault
 
 fn ack(ticket: u64) -> VaultLifecycleResult {
     let value = snapshot(ticket);
-    crate::vault_credential_ack(ticket, value.revision)
+    crate::vault_credential_ack(ticket, value.revision, NOW)
 }
 
 fn work_bytes(ticket: u64) -> (u32, Vec<u8>) {
@@ -1836,13 +1836,13 @@ fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
     let first = snapshot(ticket);
     assert_ne!(first.revision, 0);
     // Unknown acknowledgement is ignored without an error.
-    let unknown = crate::vault_credential_ack(ticket, 0);
+    let unknown = crate::vault_credential_ack(ticket, 0, NOW);
     assert_eq!(unknown.status, VaultNativeStatus::Ok);
     assert_ne!(snapshot(ticket).action, 0);
     // Old revision after a newer action is ignored and the effect still repeats.
     let repeat = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW, 0, 0);
     assert_ne!(repeat.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
-    let cleared = crate::vault_credential_ack(ticket, first.revision);
+    let cleared = crate::vault_credential_ack(ticket, first.revision, NOW);
     assert_eq!(cleared.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
     assert_eq!(snapshot(ticket).action, 0);
     let issued = token(ticket);
@@ -1861,10 +1861,10 @@ fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
     assert_eq!(moved.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
     let current = snapshot(ticket);
     assert!(current.revision > first.revision);
-    let old = crate::vault_credential_ack(ticket, first.revision);
+    let old = crate::vault_credential_ack(ticket, first.revision, NOW);
     assert_eq!(old.status, VaultNativeStatus::Ok);
     assert_ne!(old.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
-    let final_ack = crate::vault_credential_ack(ticket, current.revision);
+    let final_ack = crate::vault_credential_ack(ticket, current.revision, NOW);
     assert_eq!(final_ack.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
     end_ticket(ticket);
 }
@@ -1886,7 +1886,7 @@ fn lifecycle_events_accept_secret_free_paths_and_refuse_tokenless_submit() {
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
     let cancelled = crate::vault_lifecycle_event(LIFECYCLE_CREDENTIAL_CANCEL, NOW, 0, ticket);
     assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
-    let old_ack = crate::vault_credential_ack(ticket, 9999);
+    let old_ack = crate::vault_credential_ack(ticket, 9999, NOW);
     assert_eq!(old_ack.status, VaultNativeStatus::Ok);
     end_ticket(ticket);
 }

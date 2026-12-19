@@ -1047,7 +1047,8 @@ VaultLifecycleResult vault_credential_biometric_done(uint64_t ticket,
     uint32_t revision, uint32_t outcome, uint64_t now_ms);
 VaultLifecycleResult vault_credential_commit(uint64_t ticket, uint64_t now_ms);
 VaultLifecycleResult vault_credential_acknowledge(uint64_t ticket, uint64_t now_ms);
-VaultLifecycleResult vault_credential_ack(uint64_t ticket, uint32_t revision);
+VaultLifecycleResult vault_credential_ack(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
 VaultLifecycleResult vault_credential_cancel(uint64_t ticket, uint32_t reason,
     uint64_t now_ms);
 VaultLifecycleResult vault_credential_cancel_parent(uint64_t parent,

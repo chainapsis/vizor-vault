@@ -1068,8 +1068,7 @@ fn invalid_input_result() -> VaultLifecycleResult {
 /// `intent` and `session` must be null or readable for their stated lengths
 /// during this call; the lengths are bounded before any slice is formed.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_credential_begin(
+unsafe fn credential_begin_impl(
     ticket: u64,
     kind: u32,
     purpose: u32,
@@ -1313,8 +1312,7 @@ fn finish_storage_with_cleanup(ticket: u64, now_ms: u64, outcome: u32) -> VaultL
 /// Submits the one-use prompt token. No credential bytes cross this call.
 /// # Safety
 /// `token` must be null or readable for `token_len` bytes during this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_credential_submit(
+unsafe fn credential_submit_impl(
     ticket: u64,
     token: *const u8,
     token_len: usize,
@@ -1544,8 +1542,7 @@ fn work_done_root(
 /// # Safety
 /// Both pointers must be null or readable for their stated bounded lengths
 /// during this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_credential_probe(
+unsafe fn credential_probe_impl(
     ticket: u64,
     credential: *const u8,
     credential_len: usize,
@@ -1780,8 +1777,7 @@ pub unsafe extern "C" fn vault_credential_probe(
 /// Reports the result of the current worker step.
 /// # Safety
 /// `bytes` must be null or readable for `len` bytes during this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_credential_work_done(
+unsafe fn credential_work_done_impl(
     ticket: u64,
     work: u32,
     status: u32,
@@ -2062,12 +2058,7 @@ pub extern "C" fn vault_credential_work(ticket: u64) -> VaultCredentialWork {
 /// Reports a prompt closed without a submission. `reason` is one of the
 /// `VAULT_CREDENTIAL_PROMPT_DONE_*` codes. Confirm Back rewinds only setup's
 /// Set/Confirm child and keeps its original parent authority and deadline.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_prompt_done(
-    ticket: u64,
-    reason: u32,
-    now_ms: u64,
-) -> VaultLifecycleResult {
+fn credential_prompt_done_impl(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err()
         || !matches!(
             reason,
@@ -2290,8 +2281,7 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
     result
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_biometric_done(
+fn credential_biometric_done_impl(
     ticket: u64,
     revision: u32,
     outcome: u32,
@@ -2361,8 +2351,7 @@ fn finish_ack_timeout(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     result_for(flow, outcome, now_ms)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+fn credential_commit_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
@@ -2494,8 +2483,7 @@ pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLife
     result_for(flow, outcome, now_ms)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
@@ -2655,12 +2643,7 @@ pub unsafe extern "C" fn vault_credential_take_grant(
     VaultNativeStatus::Ok
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_cancel(
-    ticket: u64,
-    reason: u32,
-    now_ms: u64,
-) -> VaultLifecycleResult {
+fn credential_cancel_impl(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err()
         || !matches!(
             reason,
@@ -2680,12 +2663,7 @@ pub extern "C" fn vault_credential_cancel(
 
 /// Cancels the child started for the exact parent ticket. Unknown parents are
 /// absent, never proof that a child existed or was unchanged.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_cancel_parent(
-    parent: u64,
-    reason: u32,
-    now_ms: u64,
-) -> VaultLifecycleResult {
+fn credential_cancel_parent_impl(parent: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
     if parent == 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
@@ -2735,8 +2713,7 @@ pub extern "C" fn vault_credential_prompt(ticket: u64) -> VaultCredentialPrompt 
 /// Acknowledges the exact ticket and action revision. An old or foreign
 /// acknowledgement is ignored, never an error. A matching one clears the
 /// current action (and the pending effect) without bumping the revision.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_ack(ticket: u64, revision: u32) -> VaultLifecycleResult {
+fn credential_ack_impl(ticket: u64, revision: u32, now_ms: u64) -> VaultLifecycleResult {
     let Ok(mut owner) = healthy_lock() else {
         let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
@@ -2755,7 +2732,7 @@ pub extern "C" fn vault_credential_ack(ticket: u64, revision: u32) -> VaultLifec
     } else {
         flow.outcome
     };
-    result_for(flow, reply, flow.now_ms)
+    result_for(flow, reply, now_ms.max(flow.now_ms))
 }
 
 /// One credential lifecycle event (68..=74). The event carries only bounded
@@ -2898,3 +2875,159 @@ pub(super) fn credential_follow(now_ms: u64, result: &mut VaultLifecycleResult) 
 
 #[cfg(test)]
 mod tests;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_credential_begin(
+    ticket: u64,
+    kind: u32,
+    purpose: u32,
+    parent: u64,
+    method: u32,
+    intent: *const u8,
+    intent_len: usize,
+    session: *const u8,
+    session_len: usize,
+    now_ms: u64,
+    facts: u32,
+    expected_signing_policy: u32,
+) -> VaultLifecycleResult {
+    let mut result = unsafe {
+        credential_begin_impl(
+            ticket,
+            kind,
+            purpose,
+            parent,
+            method,
+            intent,
+            intent_len,
+            session,
+            session_len,
+            now_ms,
+            facts,
+            expected_signing_policy,
+        )
+    };
+    super::lifecycle::merge_credential_result(now_ms, &mut result);
+    result
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_credential_submit(
+    ticket: u64,
+    token: *const u8,
+    token_len: usize,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let mut result = unsafe { credential_submit_impl(ticket, token, token_len, now_ms) };
+    super::lifecycle::merge_credential_result(now_ms, &mut result);
+    result
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_credential_probe(
+    ticket: u64,
+    credential: *const u8,
+    credential_len: usize,
+    candidate: *const u8,
+    candidate_len: usize,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let mut result = unsafe {
+        credential_probe_impl(
+            ticket,
+            credential,
+            credential_len,
+            candidate,
+            candidate_len,
+            now_ms,
+        )
+    };
+    super::lifecycle::merge_credential_result(now_ms, &mut result);
+    result
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_credential_work_done(
+    ticket: u64,
+    work: u32,
+    status: u32,
+    revision: u32,
+    bytes: *const u8,
+    len: usize,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let mut result =
+        unsafe { credential_work_done_impl(ticket, work, status, revision, bytes, len, now_ms) };
+    super::lifecycle::merge_credential_result(now_ms, &mut result);
+    result
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_prompt_done(
+    ticket: u64,
+    reason: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let mut result = credential_prompt_done_impl(ticket, reason, now_ms);
+    super::lifecycle::merge_credential_result(now_ms, &mut result);
+    result
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_biometric_done(
+    ticket: u64,
+    revision: u32,
+    outcome: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let mut result = credential_biometric_done_impl(ticket, revision, outcome, now_ms);
+    super::lifecycle::merge_credential_result(now_ms, &mut result);
+    result
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    let mut result = credential_commit_impl(ticket, now_ms);
+    super::lifecycle::merge_credential_result(now_ms, &mut result);
+    result
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    let mut result = credential_acknowledge_impl(ticket, now_ms);
+    super::lifecycle::merge_credential_result(now_ms, &mut result);
+    result
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_cancel(
+    ticket: u64,
+    reason: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let mut result = credential_cancel_impl(ticket, reason, now_ms);
+    super::lifecycle::merge_credential_result(now_ms, &mut result);
+    result
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_cancel_parent(
+    parent: u64,
+    reason: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let mut result = credential_cancel_parent_impl(parent, reason, now_ms);
+    super::lifecycle::merge_credential_result(now_ms, &mut result);
+    result
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_ack(
+    ticket: u64,
+    revision: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let mut result = credential_ack_impl(ticket, revision, now_ms);
+    super::lifecycle::merge_credential_result(now_ms, &mut result);
+    result
+}

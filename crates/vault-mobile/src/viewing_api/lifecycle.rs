@@ -410,6 +410,26 @@ pub(super) fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLife
     result.wake_ms = next_wake(owner, now_ms).unwrap_or(0);
 }
 
+/// Direct credential results carry every other owner's pending effect and the
+/// single earliest wake, because native keeps one timer across all owners.
+pub(super) fn merge_credential_result(now_ms: u64, result: &mut VaultLifecycleResult) {
+    address_flow::follow(now_ms, result);
+    camera_permission::follow(u32::MAX, result);
+    let Ok(owner) = healthy_lock() else {
+        return;
+    };
+    if owner.operation.pending_effect() {
+        result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+    }
+    if let Some(wake) = next_wake(&owner, now_ms) {
+        result.wake_ms = if result.wake_ms == 0 {
+            wake
+        } else {
+            result.wake_ms.min(wake)
+        };
+    }
+}
+
 /// The earliest of everything that waits, because native keeps one timer.
 fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
     owner

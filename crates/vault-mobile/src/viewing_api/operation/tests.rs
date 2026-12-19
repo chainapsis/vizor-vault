@@ -400,3 +400,45 @@ fn cancel_unknown_is_clean_only_before_commit_was_sent() {
         VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
     );
 }
+
+#[test]
+fn credential_results_report_the_other_owner_wake() {
+    let _guard = crate::lock_process_owner_for_test();
+    super::super::set_auto_lock_delay_seconds(30);
+    let ticket = crate::vault_work_begin(crate::viewing_api::private_work::VAULT_WORK_CREDENTIAL);
+    assert_ne!(ticket, 0);
+    let facts = crate::viewing_api::admission::VAULT_FACT_FOREGROUND;
+    let began = unsafe {
+        vault_credential_begin(
+            ticket,
+            VAULT_CREDENTIAL_KIND_UNLOCK,
+            VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            1_000,
+            facts,
+            0,
+        )
+    };
+    assert_eq!(began.status, VaultNativeStatus::Ok);
+    let safe = facts | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+    let background = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_BACKGROUND,
+        1_000,
+        safe,
+        0,
+    );
+    assert_eq!(background.status, VaultNativeStatus::Ok);
+    let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, 1_000);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert!(
+        cancelled.wake_ms > 0 && cancelled.wake_ms <= 30_000,
+        "credential result carries the background grace wake: {}",
+        cancelled.wake_ms
+    );
+    let _ = crate::vault_work_end(ticket);
+}
