@@ -799,35 +799,65 @@ pub fn scan_status(scan: &RoundScanHandle) -> Result<RoundScanStatus, VaultNativ
 }
 
 pub fn camera_stopped(scan: &RoundScanHandle) -> Result<RoundHiddenResult, VaultNativeStatus> {
-    if expire_round_if_needed()? {
-        return Err(VaultNativeStatus::Expired);
+    let mut viewing = viewing_api::healthy_lock()?;
+    let (result, deferred) = camera_stopped_locked(&mut viewing, scan);
+    drop(viewing);
+    drop(deferred);
+    result
+}
+
+/// Stops the round's camera while the caller already holds the viewing owner,
+/// in Viewing-then-Session lock order. The returned retirement, if any, owns
+/// payloads and must be dropped after releasing the viewing owner.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "first camera event 64 caller in the native switch"
+    )
+)]
+pub(crate) fn camera_stopped_locked(
+    viewing: &mut viewing_api::ViewingOwner,
+    scan: &RoundScanHandle,
+) -> (
+    Result<RoundHiddenResult, VaultNativeStatus>,
+    Option<RoundRetirement>,
+) {
+    let (expired, retirement) = match expire_round_locked(viewing) {
+        Ok(value) => value,
+        Err(status) => return (Err(status), None),
+    };
+    if expired {
+        return (Err(VaultNativeStatus::Expired), retirement);
     }
-    let viewing = viewing_api::healthy_lock()?;
-    let mut session = OWNER
+    let mut session = match OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
-        .map_err(|_| VaultNativeStatus::Internal)?;
+    {
+        Ok(session) => session,
+        Err(_) => return (Err(VaultNativeStatus::Internal), retirement),
+    };
     let SessionState::Round(round) = &session.state else {
-        return Err(VaultNativeStatus::InvalidHandle);
+        return (Err(VaultNativeStatus::InvalidHandle), retirement);
     };
     let phase = match round.as_ref() {
         RoundSession::Intake(intake) => &intake.phase,
         RoundSession::Staging(staging) => match &staging.phase {
             RoundStagePhase::Intake(phase) => phase.as_ref(),
             RoundStagePhase::Preparing(_) | RoundStagePhase::Closing(_) => {
-                return Err(VaultNativeStatus::Pending);
+                return (Err(VaultNativeStatus::Pending), retirement);
             }
         },
-        _ => return Err(VaultNativeStatus::InvalidHandle),
+        _ => return (Err(VaultNativeStatus::InvalidHandle), retirement),
     };
     let RoundIntakePhase::AwaitingCameraStop(decoded) = phase else {
-        return Err(VaultNativeStatus::Pending);
+        return (Err(VaultNativeStatus::Pending), retirement);
     };
     if decoded.context.scan != scan.0 {
-        return Err(VaultNativeStatus::InvalidHandle);
+        return (Err(VaultNativeStatus::InvalidHandle), retirement);
     }
-    if !decoded.context.is_current(&viewing) {
-        return Err(VaultNativeStatus::ViewingStale);
+    if !decoded.context.is_current(viewing) {
+        return (Err(VaultNativeStatus::ViewingStale), retirement);
     }
     let state = std::mem::replace(&mut session.state, SessionState::Idle);
     let SessionState::Round(round) = state else {
@@ -854,9 +884,12 @@ pub fn camera_stopped(scan: &RoundScanHandle) -> Result<RoundHiddenResult, Vault
         })),
         None => RoundSession::Intake(Box::new(RoundIntakeSession { phase })),
     }));
-    Ok(RoundHiddenResult {
-        hidden: RoundHiddenHandle(scan.0.clone()),
-    })
+    (
+        Ok(RoundHiddenResult {
+            hidden: RoundHiddenHandle(scan.0.clone()),
+        }),
+        retirement,
+    )
 }
 
 pub fn acknowledge_hidden(

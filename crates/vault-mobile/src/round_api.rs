@@ -47,6 +47,7 @@ use carrier::{
 };
 pub(crate) use clock::validate_now_ms;
 pub(crate) use intake::adopt_unified_ticket_supported_locked;
+pub(crate) use intake::camera_stopped_locked;
 pub(super) use intake::replay_unified_first_fragment;
 pub(crate) use intake::scan_begin_supported;
 pub use intake::{
@@ -1315,9 +1316,13 @@ fn map_geometry(value: display::SigningRoundResponseGeometry) -> RoundResponseGe
     }
 }
 
-fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
+/// Expires the round while the caller already holds the viewing owner. The
+/// returned retirement owns payloads that must be dropped after that lock is
+/// released.
+fn expire_round_locked(
+    viewing: &mut viewing_api::ViewingOwner,
+) -> Result<(bool, Option<RoundRetirement>), VaultNativeStatus> {
     let (retirement, expected) = {
-        let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -1327,9 +1332,9 @@ fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
             _ => false,
         };
         if !expired {
-            return Ok(false);
+            return Ok((false, None));
         }
-        let retirement = retire_for_request_loss(&mut viewing, &mut session)?;
+        let retirement = retire_for_request_loss(viewing, &mut session)?;
         let expected = viewing
             .round
             .closing
@@ -1337,16 +1342,22 @@ fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
             .map(ClosingRoundIdentity::from);
         (retirement, expected)
     };
-    drop(retirement);
     if let Some(expected) = expected
         && matches!(expected.owner, ClosingRoundOwner::Intake(_))
+        && viewing.round.worker_count() == 0
+        && !viewing.round.worker_faulted()
     {
-        let mut viewing = viewing_api::healthy_lock()?;
-        if viewing.round.worker_count() == 0 && !viewing.round.worker_faulted() {
-            let _ = finish_exact_retirement(&mut viewing, expected)?;
-        }
+        let _ = finish_exact_retirement(viewing, expected)?;
     }
-    Ok(true)
+    Ok((true, retirement))
+}
+
+fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
+    let mut viewing = viewing_api::healthy_lock()?;
+    let (expired, retirement) = expire_round_locked(&mut viewing)?;
+    drop(viewing);
+    drop(retirement);
+    Ok(expired)
 }
 
 fn map_prepare(

@@ -84,6 +84,31 @@ fn with_predecessor() -> (
 }
 
 #[test]
+fn camera_stopped_locked_runs_under_the_held_viewing_owner() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_selection, request, begun) = begin_base();
+    feed(&begun.scan, &request);
+    let expected = begun.scan.0.clone();
+    let scan = begun.scan;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let mut viewing = crate::viewing_api::owner().lock().unwrap();
+        let (result, deferred) = crate::round_api::camera_stopped_locked(&mut viewing, &scan);
+        let status = result.map(|hidden| hidden.hidden.0);
+        drop(viewing);
+        drop(deferred);
+        sender.send((status, phase())).unwrap();
+    });
+    let (result, phase_after) = receiver
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the locked variant must not relock the viewing owner");
+    worker.join().unwrap();
+    let hidden = result.expect("camera stop under the held owner");
+    assert_eq!(hidden, expected);
+    assert_eq!(phase_after, ROUND_PHASE_STOPPED);
+}
+
+#[test]
 fn the_phase_follows_the_live_round() {
     let _guard = crate::lock_process_owner_for_test();
     let (selection, request, begun) = begin_base();
