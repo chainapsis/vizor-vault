@@ -1216,6 +1216,13 @@ fn pause_during_fence_resumes_to_fenced_and_reject_former_owner_epoch() {
         epoch,
         VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
     )));
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_HANDOFF);
+    assert_eq!(
+        snap.actions,
+        VAULT_CAMERA_ACTION_RESUME | VAULT_CAMERA_ACTION_TORCH | VAULT_CAMERA_ACTION_REBIND,
+        "a resumed capture keeps RESUME pending across handoff"
+    );
     // A former ticket cannot fence, handoff, select or close.
     let new_epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
     assert!(!with_owner(|owner| fence(owner, 2, new_epoch)));

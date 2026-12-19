@@ -732,15 +732,10 @@ impl Slot {
         self.purpose = selected_purpose;
         self.consumer_epoch += 1;
         self.rebound = false;
-        let paused = self.phase == VAULT_CAMERA_PHASE_PAUSED;
         self.set_phase(VAULT_CAMERA_PHASE_HANDOFF);
         self.start_deadline = 0;
-        if paused {
-            self.remove_actions(VAULT_CAMERA_ACTION_FENCE);
-            self.add_actions(VAULT_CAMERA_ACTION_REBIND);
-        } else {
-            self.replace_actions(VAULT_CAMERA_ACTION_REBIND);
-        }
+        self.remove_actions(VAULT_CAMERA_ACTION_FENCE);
+        self.add_actions(VAULT_CAMERA_ACTION_REBIND);
         true
     }
 
