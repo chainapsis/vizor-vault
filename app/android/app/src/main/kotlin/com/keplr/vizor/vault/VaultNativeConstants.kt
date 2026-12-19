@@ -360,6 +360,99 @@ internal object SetupFlag {
     const val ADDITION_LOCKED = 2048
 }
 
+internal object ExtraWordPhase {
+    const val INPUT = 1
+    const val PREPARING = 2
+    const val COMMITTING = 3
+    const val RETRY_CLEANUP = 4
+    const val CANCELLING = 5
+    const val CLOSING_CONTEXT = 6
+    const val OPENED = 7
+    const val CANCELLED = 8
+    const val CLOSED = 9
+    const val FAILED = 10
+}
+
+internal object ExtraWordAction {
+    const val INPUT = 1
+    const val PREPARE = 2
+    const val COMMIT = 4
+    const val CANCEL = 8
+    const val CLOSE_CONTEXT = 16
+    const val RETIRE = 32
+}
+
+internal object ExtraWordFeedback {
+    const val NONE = 0
+    const val MISMATCH = 1
+    const val INVALID = 2
+    const val LIMIT = 3
+}
+
+internal object ExtraWordOutcome {
+    const val NONE = 0
+    const val OPENED = 1
+    const val CANCELLED = 2
+    const val CLOSED = 3
+    const val ABSENT = 4
+    const val BUSY = 5
+    const val INACTIVE = 6
+    const val EXPIRED = 7
+    const val DENIED = 8
+    const val UNAVAILABLE = 9
+    const val STORAGE = 10
+    const val CLEANUP_UNCERTAIN = 11
+    const val STALE = 12
+    const val INVALID_REQUEST = 13
+}
+
+internal object ExtraWordFlag {
+    const val CAPABILITY_READY = 1
+    const val CONTEXT_ACTIVE = 2
+    const val RETRYING = 4
+    const val CLOSING_AFTER_INPUT = 8
+    const val CLEANUP_UNCERTAIN = 16
+    const val RETIRED = 32
+}
+
+internal object AdditionPhase {
+    const val CAPACITY = 1
+    const val TRANSFERRING = 2
+    const val LOCKING = 3
+    const val LOCKED = 4
+    const val FULL = 5
+    const val CANCELLED = 6
+    const val FAILED = 7
+}
+
+internal object AdditionAction {
+    const val CHECK_CAPACITY = 1
+    const val TRANSFER = 2
+    const val LOCK = 4
+    const val RETIRE = 8
+}
+
+internal object AdditionOutcome {
+    const val NONE = 0
+    const val LOCKED = 1
+    const val FULL = 2
+    const val CANCELLED = 3
+    const val BUSY = 4
+    const val INACTIVE = 5
+    const val STALE = 6
+    const val STORAGE = 7
+    const val CLEANUP_UNCERTAIN = 8
+    const val ABSENT = 9
+    const val INVALID_REQUEST = 10
+}
+
+internal object AdditionFlag {
+    const val PAINTED = 1
+    const val CLEANUP_UNCERTAIN = 2
+    const val LOCK_OWED = 4
+    const val RETIRED = 8
+}
+
 internal object SetupFeedback {
     const val NONE = 0
     const val INVALID_WORDS = 1
