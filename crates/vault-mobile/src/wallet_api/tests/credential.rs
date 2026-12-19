@@ -973,6 +973,7 @@ fn setup_and_signing_children_require_a_live_parent_of_the_right_kind() {
         NOW,
     );
     assert_eq!(orphan.status, VaultNativeStatus::InvalidInput);
+    assert_eq!(orphan.reply, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST);
     end_ticket(ticket);
     // A non-child kind cannot borrow a parent.
     let ticket = credential_ticket();
@@ -987,6 +988,7 @@ fn setup_and_signing_children_require_a_live_parent_of_the_right_kind() {
         NOW,
     );
     assert_eq!(borrowed.status, VaultNativeStatus::InvalidInput);
+    assert_eq!(borrowed.reply, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST);
     end_ticket(ticket);
     end_ticket(setup);
 }
@@ -1312,6 +1314,7 @@ fn kind_and_protected_intent_must_match_and_the_intent_selects_the_factor_rule()
         VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL,
     );
     assert_eq!(mismatch.status, VaultNativeStatus::InvalidInput);
+    assert_eq!(mismatch.reply, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST);
     end_ticket(ticket);
     // A signing intent cannot be submitted as phrase viewing.
     let ticket = credential_ticket();
@@ -1327,6 +1330,7 @@ fn kind_and_protected_intent_must_match_and_the_intent_selects_the_factor_rule()
         VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL,
     );
     assert_eq!(mismatch.status, VaultNativeStatus::InvalidInput);
+    assert_eq!(mismatch.reply, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST);
     end_ticket(ticket);
     // The matching phrase intent always asks the enrolled factor even when the
     // signing policy is credential-only.

@@ -900,6 +900,7 @@ fn refused_result(reply: u32) -> VaultLifecycleResult {
 fn invalid_result() -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
     result.status = VaultNativeStatus::InvalidInput;
+    result.reply = VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST;
     result
 }
 
