@@ -9,9 +9,9 @@ mod lock;
 
 pub(super) use attempt::{drain, settle, user_lock};
 use close::close_step;
-pub(super) use close::request_close;
-pub(super) use lock::lock_once;
+pub(super) use close::{request_close, request_close_locked};
 pub(crate) use lock::pay_retirement_owed;
+pub(super) use lock::{lock_once, lock_once_preserving_setup};
 use lock::{lock_step, retire_failed_lock};
 
 pub const SESSION_STATE: u32 = 8;

@@ -517,10 +517,6 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
     }
 
     private fun recordSetupCompletion(mode: AndroidRecoverySession.Mode) {
-        val ticket = activity.captureSecurityLogTicket() ?: return
-        if (!ticket.hidden) WalletSecurityLog.forApp(activity).record(ticket,
-            if (mode == AndroidRecoverySession.Mode.CREATE) SecurityEventKind.CREATED else SecurityEventKind.RESTORED) {
-            activity.securityLogWorkerCurrent(ticket)
-        }
+        activity.recordCompletedSetupLog(mode)
     }
 }

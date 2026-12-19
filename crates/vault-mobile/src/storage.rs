@@ -12,10 +12,21 @@ use crate::native_api::VaultNativeStatus;
 
 pub(crate) mod files;
 mod policy;
+pub(crate) mod security_log;
 pub(crate) mod wallet_files;
 
 use files::{Directory, Protection};
-use policy::policy_setting;
+use policy::policy_setting_logged;
+pub use security_log::{
+    VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL, VAULT_SECURITY_EVENT_END,
+    VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_SECURITY_EVENT_RECORD, VAULT_SECURITY_FLAG_LOG_FLUSH,
+    VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED, VAULT_SECURITY_SOURCE_IGNORED,
+    VAULT_SECURITY_SOURCE_NETWORK, VAULT_SECURITY_SOURCE_PASSCODE_CHANGED,
+    VAULT_SECURITY_SOURCE_PHRASE_PUBLISHED, VAULT_SECURITY_SOURCE_ROUND_RESPONSE,
+    VAULT_SECURITY_SOURCE_SETUP_CREATED, VAULT_SECURITY_SOURCE_SETUP_RESTORED,
+    VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED, vault_security_event,
+    vault_security_log_flush, vault_security_log_read, vault_security_signal,
+};
 use wallet_files::WalletFiles;
 
 pub const VAULT_STORAGE_AREA_VAULT: u32 = 1;
@@ -42,7 +53,7 @@ pub struct VaultStorageProtection {
 
 struct Areas {
     vault: Option<WalletFiles>,
-    security_log: Option<Directory>,
+    security_log_installed: bool,
     policy: Option<Directory>,
 }
 
@@ -50,7 +61,7 @@ impl Areas {
     const fn new() -> Self {
         Self {
             vault: None,
-            security_log: None,
+            security_log_installed: false,
             policy: None,
         }
     }
@@ -144,7 +155,7 @@ pub unsafe extern "C" fn vault_storage_install(
             };
             let occupied = match area {
                 VAULT_STORAGE_AREA_VAULT => areas.vault.is_some(),
-                VAULT_STORAGE_AREA_SECURITY_LOG => areas.security_log.is_some(),
+                VAULT_STORAGE_AREA_SECURITY_LOG => areas.security_log_installed,
                 VAULT_STORAGE_AREA_POLICY => areas.policy.is_some(),
                 _ => return VaultNativeStatus::InvalidInput,
             };
@@ -162,7 +173,12 @@ pub unsafe extern "C" fn vault_storage_install(
                     };
                     areas.vault = Some(wallet);
                 }
-                VAULT_STORAGE_AREA_SECURITY_LOG => areas.security_log = Some(directory),
+                VAULT_STORAGE_AREA_SECURITY_LOG => {
+                    if security_log::install(directory).is_err() {
+                        return VaultNativeStatus::Unavailable;
+                    }
+                    areas.security_log_installed = true;
+                }
                 VAULT_STORAGE_AREA_POLICY => areas.policy = Some(directory),
                 _ => return VaultNativeStatus::InvalidInput,
             }
@@ -175,32 +191,40 @@ pub unsafe extern "C" fn vault_storage_install(
     .unwrap_or(VaultNativeStatus::Internal)
 }
 
-/// Applies one settings policy operation in Rust's process owner.
-/// `facts` are the native admission facts checked before a one-time setting
-/// publishes OFF and for the Auto-lock foreground write gate. Read, bootstrap
-/// and cached-read operations ignore them.
-///
-/// # Safety
-/// When `out` is non-null it must be a valid writable `uint32_t` for this call.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VaultPolicyResult {
+    pub status: VaultNativeStatus,
+    pub value: u32,
+    /// `VAULT_SECURITY_FLAG_LOG_FLUSH` when native should schedule
+    /// `vault_security_log_flush` on the log worker.
+    pub flags: u32,
+}
+
+/// Applies one settings policy operation and, on a changed `SET` in an
+/// eligible open vault, queues `ActivityKind::Settings` with `local_day` in
+/// Rust's security log owner.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_policy_setting(
+pub extern "C" fn vault_policy_setting_logged(
     setting: u32,
     op: u32,
     value: u32,
     facts: u32,
-    out: *mut u32,
-) -> VaultNativeStatus {
+    local_day: u32,
+) -> VaultPolicyResult {
     catch_unwind(AssertUnwindSafe(|| {
-        let (status, result) = policy_setting(setting, op, value, facts);
-        if !out.is_null() {
-            // SAFETY: the caller provides a writable u32 output location.
-            unsafe {
-                *out = result;
-            }
+        let (status, result, flags) = policy_setting_logged(setting, op, value, facts, local_day);
+        VaultPolicyResult {
+            status,
+            value: result,
+            flags,
         }
-        status
     }))
-    .unwrap_or(VaultNativeStatus::Internal)
+    .unwrap_or(VaultPolicyResult {
+        status: VaultNativeStatus::Internal,
+        value: 0,
+        flags: 0,
+    })
 }
 
 /// XCTest isolation for per-test temporary vault areas. Only the Simulator
@@ -219,6 +243,8 @@ pub extern "C" fn vault_test_reset_vault_storage() -> VaultNativeStatus {
 
 #[cfg(test)]
 static TEST_VAULT_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+#[cfg(test)]
+static TEST_SECURITY_LOG_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
 /// Installs a fresh vault-area directory for the legacy wallet API tests that
 /// still drive the replacement field contract through their shared call helper.
@@ -257,20 +283,48 @@ pub(crate) fn ensure_test_wallet_storage() {
     {
         *tracked = Some(directory);
     }
+    let log_installed = AREAS.lock().is_ok_and(|areas| areas.security_log_installed);
+    if !log_installed {
+        let mut nonce = [0_u8; 8];
+        if getrandom::fill(&mut nonce).is_err() {
+            return;
+        }
+        let directory = std::env::temp_dir().join(format!(
+            "vault-wallet-helper-log-{}-{}",
+            std::process::id(),
+            hex::encode(nonce)
+        ));
+        use std::os::unix::ffi::OsStrExt;
+        let path = directory.as_os_str().as_bytes().to_vec();
+        // SAFETY: path is live for this call and host tests use null protection.
+        let status = unsafe {
+            vault_storage_install(
+                VAULT_STORAGE_AREA_SECURITY_LOG,
+                path.as_ptr(),
+                path.len(),
+                std::ptr::null(),
+            )
+        };
+        if status == VaultNativeStatus::Ok
+            && let Ok(mut tracked) = TEST_SECURITY_LOG_PATH.lock()
+        {
+            *tracked = Some(directory);
+        }
+    }
 }
 
 #[cfg(test)]
 pub(crate) fn reset_for_test() {
     if let Ok(mut areas) = AREAS.lock() {
         areas.vault = None;
-        areas.security_log = None;
+        areas.security_log_installed = false;
         areas.policy = None;
     } else {
         let mut areas = AREAS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         areas.vault = None;
-        areas.security_log = None;
+        areas.security_log_installed = false;
         areas.policy = None;
         AREAS.clear_poison();
     }
@@ -279,6 +333,12 @@ pub(crate) fn reset_for_test() {
     {
         let _ = std::fs::remove_dir_all(directory);
     }
+    if let Ok(mut tracked) = TEST_SECURITY_LOG_PATH.lock()
+        && let Some(directory) = tracked.take()
+    {
+        let _ = std::fs::remove_dir_all(directory);
+    }
     files::clear_fault();
     policy::reset_for_test();
+    security_log::reset_for_test();
 }

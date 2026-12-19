@@ -192,15 +192,44 @@ class WorkLogObserver {
 class WorkNativeBridge {
     @Implementation fun call(payload: ByteArray): ByteArray = LifecycleResetTestBridge().call(payload)
     @Implementation fun storageInstall(area: Int, path: ByteArray): Int = VaultStatusCode.OK
-    @Implementation fun policySetting(setting: Int, op: Int, value: Int, facts: Int): Long {
+    @Implementation fun policySettingLogged(setting: Int, op: Int, value: Int, facts: Int, localDay: Int): ByteArray {
+        val packet = ByteBuffer.allocate(12)
         if (setting == PolicySetting.AUTO_LOCK) {
-            if (op == PolicyOp.SET) autoLockDelay = value
-            return (VaultStatusCode.OK.toLong() shl 32) or autoLockDelay.toLong()
+            var flags = 0
+            if (op == PolicyOp.SET) {
+                val changed = autoLockDelay != value
+                autoLockDelay = value
+                if (changed && context in 1..2 && (facts and AdmissionFact.FOREGROUND) != 0 &&
+                    (facts and AdmissionFact.CLEANUP_FAULT) == 0 && localDay in 0..VaultLimits.SECURITY_LOG_MAX_DAY) {
+                    recordedEvents += SecurityEventKind.SETTINGS
+                    flags = SecurityFlag.LOG_FLUSH
+                }
+            }
+            return packet.putInt(VaultStatusCode.OK).putInt(autoLockDelay).putInt(flags).array()
         }
-        if (setting == PolicySetting.ONE_TIME_ADDRESS_VERIFICATION && op == PolicyOp.SET) oneTimeEnabled = if (value != 0) 1 else 0
-        val out = if (setting == PolicySetting.ONE_TIME_ADDRESS_VERIFICATION) oneTimeEnabled else 0
-        return (VaultStatusCode.OK.toLong() shl 32) or out.toLong()
+        if (setting == PolicySetting.ONE_TIME_ADDRESS_VERIFICATION) {
+            var flags = 0
+            if (op == PolicyOp.SET) {
+                val next = if (value != 0) 1 else 0
+                val changed = oneTimeEnabled != next
+                oneTimeEnabled = next
+                if (changed && context in 1..2 && (facts and AdmissionFact.FOREGROUND) != 0 &&
+                    (facts and AdmissionFact.CLEANUP_FAULT) == 0 && localDay in 0..VaultLimits.SECURITY_LOG_MAX_DAY) {
+                    recordedEvents += SecurityEventKind.SETTINGS
+                    flags = SecurityFlag.LOG_FLUSH
+                }
+            }
+            return packet.putInt(VaultStatusCode.OK).putInt(oneTimeEnabled).putInt(flags).array()
+        }
+        return packet.putInt(VaultStatusCode.INVALID_INPUT).putInt(0).putInt(0).array()
     }
+    @Implementation fun securityEvent(event: Int, facts: Int, arg: Long, localDay: Int): ByteArray =
+        securityLogState.event(event, facts, arg, localDay, context, session.toLong())
+    @Implementation fun securitySignal(source: Int, sessionBytes: ByteArray, localDay: Int, facts: Int): ByteArray =
+        securityLogState.signal(source, sessionBytes, localDay, facts, context, session.toLong())
+    @Implementation fun securityLogFlush(): Int = securityLogState.flush()
+    @Implementation fun securityLogRead(sessionBytes: ByteArray, localDay: Int, facts: Int): ByteArray =
+        securityLogState.read(sessionBytes, localDay, facts, context, session.toLong())
     @Implementation fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(0).putInt(context).putLong(1).array()
     @Implementation fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray {
         var outcome = 0
@@ -233,6 +262,8 @@ class WorkNativeBridge {
         internal var wallet: Byte = 11
         internal var autoLockDelay = 30
         internal var oneTimeEnabled = 0
+        internal val recordedEvents = mutableListOf<SecurityEventKind>()
+        internal var securityLogState = StrictFakeSecurityLogOwner()
         @JvmStatic @Implementation fun __staticInitializer__() {
             val constructor = NativeBridge::class.java.getDeclaredConstructor().apply { isAccessible = true }
             ReflectionHelpers.setStaticField(NativeBridge::class.java, "INSTANCE", constructor.newInstance())

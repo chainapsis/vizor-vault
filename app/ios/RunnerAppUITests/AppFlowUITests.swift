@@ -917,12 +917,14 @@ final class AppFlowUITests: XCTestCase {
         throw NSError(domain: "SystemKeychainE2ESelection", code: 1)
       }
       app.launchArguments += ["--vault-system-keychain-e2e"]
-      if name.contains("testS7bStorageLostDocumentShowsMissingNoSetup") {
-        app.launchArguments += ["--vault-system-keychain-resume-stored-e2e"]
+      if name.contains("testS7bStorageAfterReinstallSetupAndUnlock") {
+        app.launchArguments += ["--vault-system-keychain-resume-reinstalled-e2e"]
       }
-      if name.contains("testS7bStorageAfterReinstallSetupAndUnlock")
-          || name.contains("testS7bStorageStopDuringSetupPhase2") {
-        app.launchArguments += ["--vault-system-keychain-resume-empty-e2e"]
+      if name.contains("testS7bStorageLostDocumentShowsMissingNoSetup") {
+        app.launchArguments += ["--vault-system-keychain-resume-lost-document-e2e"]
+      }
+      if name.contains("testS7bStorageStopDuringSetupPhase2") {
+        app.launchArguments += ["--vault-system-keychain-resume-stopped-setup-e2e"]
       }
       app.launchEnvironment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] = runId
     }
@@ -1399,7 +1401,8 @@ final class AppFlowUITests: XCTestCase {
   }
 
   func testCanonicalSigningRoundOrdinaryDone() throws {
-    prepareCanonicalSigningRoundWallet()
+    // Keep the real key-by-key system keyboard path covered in one gate case.
+    prepareCanonicalSigningRoundWallet(useSystemKeyboardKeys: true)
 
     if firstScanProbeFile != nil { firstScanStartedNs = DispatchTime.now().uptimeNanoseconds }
     tap(identifier: "vault.action.scan_request")
@@ -1581,7 +1584,9 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
   }
 
-  // S7b storage gate case (a), phase 2: after host simctl uninstall/reinstall, setup works and opens with PIN.
+  // S7b storage gate case (a), phase 2: after host simctl uninstall/reinstall the
+  // wallet folder is absent and the Keychain root is whatever the OS retained;
+  // setup works and opens with PIN.
   func testS7bStorageAfterReinstallSetupAndUnlock() throws {
     XCTAssertTrue(isSystemKeychainRestoreSignTest)
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
@@ -1592,6 +1597,7 @@ final class AppFlowUITests: XCTestCase {
     waitForStandalonePIN()
     enterFlowMotionPIN("123456")
     waitForLockedHome()
+    refreshSystemKeychainEvidence()
     XCTAssertFalse(element("Storage could not be checked").exists)
     XCTAssertFalse(element("Protected storage is missing").exists)
   }
@@ -1604,33 +1610,46 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
   }
 
-  // S7b storage gate case (b), phase 2: with only wallets.bin removed and Keychain root intact,
-  // verify "Protected storage is missing" is shown and setup is not offered.
+  // S7b storage gate case (b), phase 2: host removed only wallets.bin while the
+  // wallet folder, attempts.bin and Keychain root remain intact; verify
+  // "Protected storage is missing" is shown and setup is not offered.
   func testS7bStorageLostDocumentShowsMissingNoSetup() throws {
     XCTAssertTrue(isSystemKeychainRestoreSignTest)
     wait("Protected storage is missing")
+    refreshSystemKeychainEvidence()
     XCTAssertFalse(element(identifier: "vault.setup.create").exists)
     XCTAssertFalse(element(identifier: "vault.screen.welcome").exists)
   }
 
-  // S7b storage gate case (c), phase 1: advance setup past PIN to backup intro so the host
-  // can inspect root.prepare and the Keychain inventory JSON before terminating the app.
+  // S7b storage gate case (c), phase 1: advance setup past PIN to backup introduction.
+  // The root journal has already finished and been removed; the Keychain root, empty
+  // wallets.bin and attempts.bin remain, proving a process stopped during setup leaves
+  // resumable setup state rather than losing custody.
   func testS7bStorageStopDuringSetupPhase1() throws {
     XCTAssertTrue(isSystemKeychainRestoreSignTest)
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     launchRecoveryFromWelcome(entryIdentifier: "vault.setup.create", expectedAction: "Create Wallet")
     waitForPublicBackupIntroduction()
+    refreshSystemKeychainEvidence()
   }
 
-  // S7b storage gate case (c), phase 2: relaunch with existing container/Keychain root and
-  // complete setup.
+  // S7b storage gate case (c), phase 2: relaunch over those exact stopped-setup files
+  // (Keychain root, attempts.bin, wallets.bin; no root.prepare) and complete setup.
   func testS7bStorageStopDuringSetupPhase2() throws {
     XCTAssertTrue(isSystemKeychainRestoreSignTest)
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     restoreFixture()
     waitForLockedHome()
+    refreshSystemKeychainEvidence()
     XCTAssertFalse(element("Storage could not be checked").exists)
     XCTAssertFalse(element("Protected storage is missing").exists)
+  }
+
+  private func refreshSystemKeychainEvidence() {
+    let request = "com.keplr.vizor.vault.system-keychain-e2e.refresh-evidence"
+    let written = DarwinSignal(test: self, name: request + "-written", oneShot: true)
+    DarwinSignal.post(request)
+    wait(for: [written.expectation], timeout: 10)
   }
 
   private func createAndCompleteQuiz(runId: String, method: String) throws {
@@ -1972,10 +1991,10 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [ownerZero.expectation], timeout: 10)
   }
 
-  private func prepareCanonicalSigningRoundWallet() {
+  private func prepareCanonicalSigningRoundWallet(useSystemKeyboardKeys: Bool = false) {
     // Restore through the current welcome action. The 23-abandon + art public
     // vector is shared by the signing-round corpus and Android isolated lane.
-    restoreFixture()
+    restoreFixture(useSystemKeyboardKeys: useSystemKeyboardKeys)
   }
 
   @discardableResult
@@ -3248,11 +3267,10 @@ final class AppFlowUITests: XCTestCase {
     let count = initial.1
     if count > 1 {
       XCTAssertTrue(waitForStableAction(identifier: "vault.qr.pause"))
-      tap(identifier: "vault.qr.pause")
+      tapQrPlaybackButton(identifier: "vault.qr.pause")
       XCTAssertTrue(waitForStableAction(identifier: "vault.qr.play"))
-      XCTAssertEqual(
-        resolvedAction(identifier: "vault.qr.play", requireButton: true)?.label, "Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
+      XCTAssertEqual(app.buttons["vault.qr.play"].label, "Play QR")
+      rewindQrToFirstFrame(count: count, position: position)
     }
     var captured: [[String: Any]] = []
     for index in 1...count {
@@ -3276,7 +3294,7 @@ final class AppFlowUITests: XCTestCase {
       let attachment = XCTAttachment(screenshot: screenshot)
       attachment.name = "canonical-paired-\(namespace)-\(phase)-\(index).png"
       attachment.lifetime = .keepAlways; add(attachment)
-      if index < count { tap(identifier: "vault.qr.next_frame") }
+      if index < count { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
     }
     let receipt: [String: Any] = [
       "schema": "vault.canonical-paired-ios-capture.v1", "syntheticOnly": true,
@@ -3312,10 +3330,10 @@ final class AppFlowUITests: XCTestCase {
     let count = initial.1
     if count > 1 {
       XCTAssertTrue(waitForStableAction(identifier: "vault.qr.pause"))
-      tap(identifier: "vault.qr.pause")
-      wait(identifier: "vault.qr.play")
-      XCTAssertEqual(element(identifier: "vault.qr.play").label, "Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
+      tapQrPlaybackButton(identifier: "vault.qr.pause")
+      waitForQrPlaybackButton(identifier: "vault.qr.play")
+      XCTAssertEqual(app.buttons["vault.qr.play"].label, "Play QR")
+      rewindQrToFirstFrame(count: count, position: position)
     }
     var captured: [[String: Any]] = []
     for index in 1...count {
@@ -3342,7 +3360,7 @@ final class AppFlowUITests: XCTestCase {
                                namespace, suffix, index)
       attachment.lifetime = .keepAlways
       add(attachment)
-      if index < count { tap(identifier: "vault.qr.next_frame") }
+      if index < count { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
     }
     do { try publishCurrentSharedCapture(namespace: namespace, phase: suffix,
                                          frameCount: count, frames: captured) }
@@ -3537,7 +3555,7 @@ final class AppFlowUITests: XCTestCase {
     if count > 1 {
       if profile == "pq16" {
         let help = element("Scan not working?")
-        XCTAssertTrue(help.waitForExistence(timeout: 5) && help.isHittable)
+        XCTAssertTrue((help.exists || help.waitForExistence(timeout: 5)) && help.isHittable)
         help.tap()
         XCTAssertEqual(position()?.1, count)
       }
@@ -3545,21 +3563,19 @@ final class AppFlowUITests: XCTestCase {
         waitForStableAction(identifier: "vault.qr.pause"),
         "Pause QR did not settle before capture"
       )
-      tap(identifier: "vault.qr.pause")
-      wait(identifier: "vault.qr.play")
-      XCTAssertEqual(resolvedAction(identifier: "vault.qr.play", requireButton: true)?.label, "Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
+      tapQrPlaybackButton(identifier: "vault.qr.pause")
+      waitForQrPlaybackButton(identifier: "vault.qr.play")
+      XCTAssertEqual(app.buttons["vault.qr.play"].label, "Play QR")
+      rewindQrToFirstFrame(count: count, position: position)
     }
     for index in 1...count {
-      waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
+      let frame = waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
       XCTAssertEqual(
-        qrFrame(identifierPrefix: frameIdentifierPrefix).label,
+        frame.label,
         "\(label) frame \(index) of \(count). Scan with Vizor Wallet."
       )
-      XCTAssertEqual(position()?.0, index)
-      XCTAssertEqual(position()?.1, count)
       recordDesignScreen(String(format: "native-producer-%@-%@-frame-%03d.png", profile, suffix, index))
-      if index < count { tap(identifier: "vault.qr.next_frame") }
+      if index < count { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
     }
     return count
   }
@@ -4720,13 +4736,16 @@ final class AppFlowUITests: XCTestCase {
 
   private func leaveSetupLock() {
     wait(identifier: "vault.screen.setup_lock")
-    let back = element(identifier: "vault.screen.setup_lock")
-      .descendants(matching: .any)["vault.action.back"]
+    // The screen marker is an accessibility peer of its controls, not their parent.
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      back.exists && back.isEnabled && back.isHittable
+      let back = self.element(identifier: "vault.action.back")
+      return !self.element(identifier: "vault.screen.credential").exists &&
+        back.exists && back.isEnabled && back.isHittable
     }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
-    back.tap()
+    XCTAssertNotNil(resolvedAction(identifier: "vault.action.back",
+      ownerScreen: "vault.screen.setup_lock", requireButton: true))
+    element(identifier: "vault.action.back").tap()
   }
 
   private func enterVaultPassword(_ password: String) {
@@ -6678,7 +6697,8 @@ final class AppFlowUITests: XCTestCase {
     exerciseChecksumRestart: Bool = false,
     deferFixtureNetworkSelection: Bool = false,
     readinessCaptureName: String? = nil,
-    setupPassword: String? = nil
+    setupPassword: String? = nil,
+    useSystemKeyboardKeys: Bool = false
   ) {
     openSetupPreparation(entryIdentifier: "vault.setup.restore")
     if captureDesign { recordDesignScreen("restore-prepare") }
@@ -6690,9 +6710,10 @@ final class AppFlowUITests: XCTestCase {
     else { enterSetupPIN("123456", capture: captureDesign) }
     wait("Enter your secret passphrase")
     if captureDesign { recordDesignScreen("vault-flutter-restore.png") }
-    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
     if exerciseChecksumRestart {
-      for _ in 0..<24 { enterRecoveryWord("abandon") }
+      for _ in 0..<24 { enterRecoveryWord("abandon", useSystemKeyboardKeys: useSystemKeyboardKeys) }
       wait("All 24 words entered.")
       tap(identifier: "vault.recovery.input.continue")
       wait("These words don't form a valid secret passphrase.")
@@ -6701,13 +6722,13 @@ final class AppFlowUITests: XCTestCase {
       if captureDesign { recordDesignScreen("restore-checksum-error") }
       XCTAssertEqual(element(identifier: "vault.recovery.input.restart").label, "Start over")
       tap(identifier: "vault.recovery.input.restart")
-      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+      XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10))
       wait("Word 1 of 24")
       XCTAssertTrue(element(identifier: "vault.recovery.input.word").exists)
     }
     for position in 0..<24 {
       if position == 23 { XCTAssertTrue(app.keyboards.firstMatch.exists, "The actual keyboard was visible before word 24") }
-      enterRecoveryWord(position == 23 ? "art" : "abandon")
+      enterRecoveryWord(position == 23 ? "art" : "abandon", useSystemKeyboardKeys: useSystemKeyboardKeys)
     }
     wait("All 24 words entered.")
     XCTAssertFalse(element(identifier: "vault.recovery.input.word").exists)
@@ -6830,9 +6851,7 @@ final class AppFlowUITests: XCTestCase {
     }
   }
 
-  private func enterRecoveryWord(_ word: String) {
-    let input = element(identifier: "vault.recovery.input.word")
-    XCTAssertTrue(input.exists || input.waitForExistence(timeout: 10))
+  private func enterRecoveryWord(_ word: String, useSystemKeyboardKeys: Bool = false) {
     let position = app.descendants(matching: .any).matching(NSPredicate(
       format: "label MATCHES %@", "Word [0-9]+ of 24")).firstMatch
     XCTAssertTrue(position.exists || position.waitForExistence(timeout: 10))
@@ -6841,8 +6860,33 @@ final class AppFlowUITests: XCTestCase {
       XCTFail("Recovery entry must expose only its current public word position")
       return
     }
-    input.tap()
-    tapPublicFixtureKeyboardText(word + "\n")
+    let keyboard = app.keyboards.firstMatch
+    if ordinal == 1 || !keyboard.exists {
+      let input = element(identifier: "vault.recovery.input.word")
+      XCTAssertTrue(input.exists || input.waitForExistence(timeout: 10))
+      input.tap()
+      XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10),
+        "Protected fixture input must use the actual system keyboard")
+    }
+    // Use the real suggestion path for non-final "abandon" words outside the
+    // full key-by-key ordinary gate case; word 24 keeps keys + Next everywhere.
+    if !useSystemKeyboardKeys && word == "abandon" && ordinal < 24 {
+      let suggestion = app.buttons["vault.recovery.input.suggestion.0"]
+      // _accept clears _prefix before advancing, so slot 0 must be absent before "a".
+      XCTAssertFalse(
+        suggestion.exists,
+        "Suggestion slot 0 must clear before typing the next word prefix"
+      )
+      tapPublicFixtureKeyboardText("a")
+      XCTAssertTrue(
+        (suggestion.exists || suggestion.waitForExistence(timeout: 10))
+          && suggestion.isEnabled && suggestion.isHittable,
+        "Suggestion slot 0 for 'a' (abandon) must be enabled and hittable"
+      )
+      suggestion.tap()
+    } else {
+      tapPublicFixtureKeyboardText(word + "\n")
+    }
     wait(ordinal == 24 ? "All 24 words entered." : "Word \(ordinal + 1) of 24")
   }
   private func authenticate(_ action: String, timeout: TimeInterval = 15) {
@@ -7047,7 +7091,8 @@ final class AppFlowUITests: XCTestCase {
     return visible[0]
   }
   private func wait(_ label: String) {
-    guard element(label).waitForExistence(timeout: 15) else {
+    let target = element(label)
+    guard target.exists || target.waitForExistence(timeout: 15) else {
       guard !hiddenCloseCaptureDisabled else { XCTFail("Missing public UI label: \(label)"); return }
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = "missing-public-ui-label.png"
@@ -7411,8 +7456,8 @@ final class AppFlowUITests: XCTestCase {
     }
     let count = initial.1
     if count > 1 {
-      tap(identifier: "vault.qr.pause")
-      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
+      tapQrPlaybackButton(identifier: "vault.qr.pause")
+      rewindQrToFirstFrame(count: count, position: position)
       XCTAssertEqual(position()?.0, 1)
     }
     for index in 1...count {
@@ -7426,7 +7471,7 @@ final class AppFlowUITests: XCTestCase {
       screenshot.name = String(format: "%@-signed-response-frame-%03d.png", profile, index)
       screenshot.lifetime = .keepAlways
       add(screenshot)
-      if index < count { tap(identifier: "vault.qr.next_frame") }
+      if index < count { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
     }
     return count
   }
@@ -7720,8 +7765,54 @@ final class AppFlowUITests: XCTestCase {
     XCTFail("Scan Request showed neither its Home unlock action nor the scanner")
   }
 
+  private static let qrPlaybackButtonIdentifiers: Set<String> = [
+    "vault.qr.previous_frame",
+    "vault.qr.pause",
+    "vault.qr.play",
+    "vault.qr.next_frame",
+  ]
+
+  private func rewindQrToFirstFrame(count: Int, position: () -> (Int, Int)?) {
+    var rewindIndex = position()?.0
+    guard let start = rewindIndex, start != 1 else { return }
+    let backwardSteps = start - 1
+    let forwardSteps = count - start + 1
+    let rewindButton = backwardSteps < forwardSteps && app.buttons["vault.qr.previous_frame"].exists
+      ? "vault.qr.previous_frame"
+      : "vault.qr.next_frame"
+    for _ in 0..<count where rewindIndex != 1 {
+      tapQrPlaybackButton(identifier: rewindButton)
+      rewindIndex = position()?.0
+    }
+  }
+
+  private func tapQrPlaybackButton(identifier: String) {
+    precondition(Self.qrPlaybackButtonIdentifiers.contains(identifier))
+    let button = app.buttons[identifier]
+    XCTAssertTrue(
+      button.isEnabled && button.isHittable,
+      "QR playback button must be enabled and hittable: \(identifier)"
+    )
+    button.tap()
+  }
+
+  private func waitForQrPlaybackButton(identifier: String) {
+    precondition(Self.qrPlaybackButtonIdentifiers.contains(identifier))
+    let deadline = Date().addingTimeInterval(15)
+    while Date() < deadline {
+      let button = app.buttons[identifier]
+      if button.exists && button.isEnabled && button.isHittable { return }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    XCTFail("QR playback button did not become enabled and hittable: \(identifier)")
+  }
+
   private func uniqueAction(identifier: String) -> XCUIElement? {
-    resolvedAction(identifier: identifier)
+    if Self.qrPlaybackButtonIdentifiers.contains(identifier) {
+      let button = app.buttons[identifier]
+      return button.exists && button.isEnabled && button.isHittable ? button : nil
+    }
+    return resolvedAction(identifier: identifier)
   }
 
   private func resolvedAction(identifier: String, ownerScreen: String? = nil,

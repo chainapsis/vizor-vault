@@ -79,6 +79,9 @@ pub(super) fn begin_invalidation(
         });
     }
     if let Some(active) = owner.active_hidden.take() {
+        if !wallet_lock {
+            crate::storage::security_log::retire_hidden(owner.generation);
+        }
         owner.closing_hidden = Some(ClosingHiddenContext {
             token: if wallet_lock {
                 active.token
@@ -94,6 +97,9 @@ pub(super) fn begin_invalidation(
             },
             round_closing: None,
         });
+    }
+    if wallet_lock {
+        crate::storage::security_log::retire_all_hidden();
     }
     if let Some(closing) = owner.closing_hidden.as_mut() {
         if wallet_lock

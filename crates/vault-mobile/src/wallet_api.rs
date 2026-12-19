@@ -72,6 +72,12 @@ static WORKERS: AtomicUsize = AtomicUsize::new(0);
 // The allocation stays with the claim through retries and is wiped at final drop.
 type GateToken = Box<VaultNativeToken>;
 
+struct RetiredEntry {
+    handle: [u8; 32],
+    result: SettlementResult,
+    retired_log_wallet: Option<Zeroizing<[u8; 16]>>,
+}
+
 #[derive(Default)]
 struct Gate {
     epoch: u64,
@@ -81,7 +87,7 @@ struct Gate {
     change: Option<(GateToken, Authorization)>,
     addition: Option<(GateToken, AdditionAuthorization)>,
     read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
-    last_retired: Option<([u8; 32], SettlementResult)>,
+    last_retired: Option<RetiredEntry>,
 }
 enum Entry {
     Reserved(Reserved),
@@ -225,6 +231,9 @@ struct Prepared {
     publication: Publication,
     receipt: Option<Receipt>,
     session_fence: Option<[u8; 8]>,
+    /// Wallet whose security log was retired before a removal document write.
+    /// Released only on exact unchanged-document cancellation proof.
+    retired_log_wallet: Option<Zeroizing<[u8; 16]>>,
 }
 thread_local! {
     static CURRENT_WORKERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -298,10 +307,20 @@ impl WalletTransitionGate {
         gate.epoch = gate.epoch.saturating_add(1);
         gate.busy = false;
         gate.entry_deadline = None;
-        let remembered = gate
-            .entry
-            .as_ref()
-            .map(|(token, entry)| (token.bytes, entry_disposition(entry)));
+        let remembered = gate.entry.as_ref().map(|(token, entry)| {
+            let result = entry_disposition(entry);
+            let retired_log_wallet = match entry {
+                Entry::Prepared(prepared) if result == SettlementResult::Unchanged => {
+                    prepared.retired_log_wallet.clone()
+                }
+                _ => None,
+            };
+            RetiredEntry {
+                handle: token.bytes,
+                result,
+                retired_log_wallet,
+            }
+        });
         if let Some(value) = remembered {
             gate.last_retired = Some(value);
         }
@@ -356,6 +375,173 @@ pub(crate) fn transition_gate() -> Result<WalletTransitionGate, VaultNativeStatu
     gate()
         .map(WalletTransitionGate)
         .map_err(|_| VaultNativeStatus::Internal)
+}
+
+#[cfg(test)]
+static CLEANUP_SPAWN_FAILS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+static CLEANUP_WORKER_PANICS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) fn fail_next_cleanup_spawn() {
+    CLEANUP_SPAWN_FAILS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn panic_next_cleanup_worker() {
+    CLEANUP_WORKER_PANICS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn reset_cleanup_test_hooks() {
+    CLEANUP_SPAWN_FAILS.store(false, std::sync::atomic::Ordering::SeqCst);
+    CLEANUP_WORKER_PANICS.store(false, std::sync::atomic::Ordering::SeqCst);
+    steps::reset_cleanup_test_hooks();
+}
+
+/// Starts one off-main-thread cleanup worker from an extern "C" ticket ending.
+/// Spawn failure is returned to the caller; a worker panic is contained and
+/// reported to `on_panic` as cleanup uncertainty instead of aborting.
+pub(crate) fn spawn_cleanup_worker<F, P>(name: &str, body: F, on_panic: P) -> Result<(), ()>
+where
+    F: FnOnce() + Send + 'static,
+    P: FnOnce() + Send + 'static,
+{
+    #[cfg(test)]
+    if CLEANUP_SPAWN_FAILS.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return Err(());
+    }
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(test)]
+                if CLEANUP_WORKER_PANICS.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    panic!("test-only cleanup worker panic");
+                }
+                body();
+            }));
+            if result.is_err() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_panic));
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    invalidate_pending();
+                    let _ = crate::wallet_selection::lock();
+                }));
+            }
+        })
+        .map(|_| ())
+        .map_err(|_| ())
+}
+
+pub(crate) const CLEANUP_SLEEP_GRACE_MS: u64 = 10_000;
+/// Normal retry pauses are at most 1 s, so a longer silence is a wake gap.
+pub(crate) const CLEANUP_WAKE_GAP_MS: u64 = 1_000;
+pub(crate) const CLEANUP_RETRY_FIRST_MS: u64 = 10;
+pub(crate) const CLEANUP_RETRY_MAX_MS: u64 = 1_000;
+
+pub(crate) fn cleanup_next_retry_ms(delay_ms: u64) -> u64 {
+    delay_ms.saturating_mul(2).min(CLEANUP_RETRY_MAX_MS)
+}
+
+/// One cleanup deadline shared by the S6c settings and presentation release
+/// loops. A cleanup still pending when the process slept past its deadline
+/// gets one new 10-second budget; a later gap never renews it. Callers act at
+/// the next retry or at the deadline, whichever is due first.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CleanupBudget {
+    base_ms: u64,
+    grace_until_ms: Option<u64>,
+    last_attempt_ms: u64,
+}
+
+impl CleanupBudget {
+    pub(crate) fn new(now_ms: u64, base_ms: u64) -> Self {
+        Self {
+            base_ms,
+            grace_until_ms: None,
+            last_attempt_ms: now_ms,
+        }
+    }
+
+    pub(crate) fn due_ms(&self) -> u64 {
+        self.grace_until_ms.unwrap_or(self.base_ms)
+    }
+
+    /// Records a PENDING cleanup reply at `now_ms` and returns whether the
+    /// cleanup budget has ended with the claim still held.
+    pub(crate) fn pending(&mut self, now_ms: u64) -> bool {
+        let gap = now_ms.saturating_sub(self.last_attempt_ms) > CLEANUP_WAKE_GAP_MS;
+        self.last_attempt_ms = now_ms;
+        if now_ms < self.base_ms {
+            return false;
+        }
+        if self.grace_until_ms.is_none() {
+            if gap {
+                self.grace_until_ms = Some(now_ms.saturating_add(CLEANUP_SLEEP_GRACE_MS));
+                return false;
+            }
+            return true;
+        }
+        now_ms >= self.due_ms()
+    }
+
+    pub(crate) fn sleep_ms(&self, now_ms: u64, retry_delay_ms: u64) -> u64 {
+        retry_delay_ms.min(self.due_ms().saturating_sub(now_ms))
+    }
+}
+
+#[cfg(test)]
+mod cleanup_budget_tests {
+    use super::*;
+
+    #[test]
+    fn normal_deadline_latches_without_a_sleep_gap() {
+        let mut budget = CleanupBudget::new(1_000, 121_000);
+        let mut now = 1_000;
+        while now < 121_000 {
+            assert!(!budget.pending(now));
+            now += 1_000;
+        }
+        assert!(budget.pending(now));
+        assert!(budget.grace_until_ms.is_none());
+    }
+
+    #[test]
+    fn sleep_gap_grants_one_fixed_ten_second_budget() {
+        let mut budget = CleanupBudget::new(1_000, 121_000);
+        assert!(!budget.pending(1_000));
+        assert!(!budget.pending(200_000));
+        assert_eq!(budget.due_ms(), 210_000);
+        // A second gap inside the budget does not renew it.
+        assert!(!budget.pending(209_999));
+        assert_eq!(budget.due_ms(), 210_000);
+        // Sleeping no longer than the retry or deadline reaches the attempt.
+        assert_eq!(budget.sleep_ms(209_000, 1_000), 1_000);
+        assert_eq!(budget.sleep_ms(209_500, 1_000), 500);
+        assert!(budget.pending(210_000));
+    }
+
+    #[test]
+    fn retry_backoff_runs_from_ten_ms_to_one_second_and_deadline_caps_it() {
+        let mut delay = CLEANUP_RETRY_FIRST_MS;
+        assert_eq!(delay, 10);
+        let mut seen = vec![delay];
+        for _ in 0..8 {
+            delay = cleanup_next_retry_ms(delay);
+            seen.push(delay);
+        }
+        assert_eq!(seen, [10, 20, 40, 80, 160, 320, 640, 1_000, 1_000]);
+        let mut budget = CleanupBudget::new(120_000, 121_000);
+        // Before a gap, the retry is capped by the remaining deadline budget.
+        assert_eq!(budget.sleep_ms(120_995, 1_000), 5);
+        assert!(!budget.pending(130_000));
+        assert_eq!(budget.due_ms(), 140_000);
+        assert_eq!(budget.sleep_ms(139_950, 10), 10);
+        assert_eq!(budget.sleep_ms(139_999, 1_000), 1);
+        assert!(budget.pending(140_000));
+    }
 }
 
 fn gate() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
@@ -493,15 +679,6 @@ fn reported_failures(cleared: u32) -> u8 {
         0
     } else {
         u8::try_from(cleared).unwrap_or(u8::MAX)
-    }
-}
-
-/// A successful unlock or PIN check carries one byte of wrong entries when there are enough to report.
-fn cleared_extra(cleared_failures: u8) -> Vec<u8> {
-    if cleared_failures == 0 {
-        Vec::new()
-    } else {
-        vec![cleared_failures]
     }
 }
 
@@ -648,19 +825,39 @@ fn remember_retired(handle: &[u8], result: SettlementResult) {
     let mut bytes = [0u8; 32];
     bytes.copy_from_slice(handle);
     if let Ok(mut gate) = gate() {
-        gate.last_retired = Some((bytes, result));
+        gate.last_retired = Some(RetiredEntry {
+            handle: bytes,
+            result,
+            retired_log_wallet: None,
+        });
+    }
+}
+
+fn release_retired_log_if_unchanged(entry: &mut Entry, result: SettlementResult) {
+    if let Entry::Prepared(prepared) = entry {
+        release_retired_log_if_unchanged_prepared(prepared, result);
+    }
+}
+
+/// Releases the delete-fence only after a proved unchanged document result.
+fn release_retired_log_if_unchanged_prepared(prepared: &mut Prepared, result: SettlementResult) {
+    if result == SettlementResult::Unchanged
+        && let Some(wallet_id) = prepared.retired_log_wallet.take()
+    {
+        crate::storage::security_log::release_retirement(&wallet_id);
     }
 }
 
 // Retire every detached transition, including wrong-command and failed publication
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
-fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, MultiWalletError> {
+fn retire_claim(epoch: u64, handle: GateToken, mut entry: Entry) -> Result<bool, MultiWalletError> {
     let handle_bytes = handle.bytes;
     let result = match &entry {
         Entry::Prepared(prepared) => settlement_state(prepared),
         Entry::Cancelling(_, result) => *result,
         _ => SettlementResult::Unchanged,
     };
+    release_retired_log_if_unchanged(&mut entry, result);
     if let Entry::Prepared(prepared) = &entry
         && matches!(
             &prepared.publication,
@@ -725,13 +922,14 @@ fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, Mul
 fn retire_cancel_claim(
     epoch: u64,
     handle: GateToken,
-    entry: Entry,
+    mut entry: Entry,
 ) -> Result<(bool, SettlementResult), MultiWalletError> {
     let result = match &entry {
         Entry::Prepared(prepared) => settlement_state(prepared),
         Entry::Cancelling(_, result) => *result,
         _ => SettlementResult::Unchanged,
     };
+    release_retired_log_if_unchanged(&mut entry, result);
     if let Entry::Prepared(prepared) = &entry
         && matches!(
             &prepared.publication,
@@ -841,7 +1039,7 @@ fn expire_pending_for(
             None
         }
     };
-    if let Some((_worker, epoch, handle, entry)) = expired {
+    if let Some((_worker, epoch, handle, mut entry)) = expired {
         let handle_bytes = handle.bytes;
         let result = entry_disposition(&entry);
         let _pending = if matches!(
@@ -853,6 +1051,13 @@ fn expire_pending_for(
                 ..
             })
         ) {
+            if let Entry::Prepared(prepared) = &mut entry
+                && prepared.retired_log_wallet.is_some()
+                && settlement_state(prepared) == SettlementResult::Unchanged
+                && let Some(wallet_id) = prepared.retired_log_wallet.take()
+            {
+                crate::storage::security_log::release_retirement(&wallet_id);
+            }
             drop(entry);
             let _ = selection::lock();
             // This branch retires without retire_claim, so remember its exact
@@ -887,11 +1092,32 @@ pub(crate) fn gate_entry_present_for_test() -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn gate_addition_present_for_test() -> bool {
+    gate().is_ok_and(|gate| gate.addition.is_some())
+}
+
+#[cfg(test)]
 pub(crate) fn read_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
     let gate = gate().ok()?;
     gate.read
         .as_ref()
         .map(|(token, _)| Zeroizing::new(token[..].to_vec()))
+}
+
+#[cfg(test)]
+pub(crate) fn change_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.change
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token.bytes.to_vec()))
+}
+
+#[cfg(test)]
+pub(crate) fn gate_entry_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.entry
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token.bytes.to_vec()))
 }
 
 #[cfg(test)]
@@ -902,12 +1128,111 @@ pub(crate) fn addition_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
         .map(|(token, _)| Zeroizing::new(token.bytes.to_vec()))
 }
 
+#[cfg(test)]
+pub(crate) fn mark_entry_deadline_expired_for_test() {
+    if let Ok(mut gate) = gate() {
+        gate.entry_deadline = Some(Instant::now() - std::time::Duration::from_secs(1));
+    }
+}
+
 fn storage_writer_exclusion() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
     let gate = gate()?;
     if gate.busy || gate.entry.is_some() {
         return Err(MultiWalletError::AttemptInProgress);
     }
     Ok(gate)
+}
+
+pub(crate) enum WalletSetupEntry {
+    EmptyStore,
+    Addition([u8; 8]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WalletSetupAddition {
+    Renewed,
+    Locked,
+}
+
+fn response_extra(bytes: &[u8]) -> Option<&[u8]> {
+    if bytes.len() < 56 {
+        return None;
+    }
+    let mut cursor = 44;
+    for _ in 0..2 {
+        let len = u32::from_be_bytes(bytes.get(cursor..cursor + 4)?.try_into().ok()?) as usize;
+        cursor = cursor.checked_add(4)?.checked_add(len)?;
+        if cursor > bytes.len() {
+            return None;
+        }
+    }
+    let len = u32::from_be_bytes(bytes.get(cursor..cursor + 4)?.try_into().ok()?) as usize;
+    let start = cursor + 4;
+    let end = start.checked_add(len)?;
+    bytes.get(start..end)
+}
+
+/// Decides the recovery entry from authenticated-public occupancy: an empty
+/// store locks then resets its draft; an occupied locked store claims its one
+/// pending addition through the same command 18 rules. Called with no Viewing
+/// lock held.
+pub(crate) fn setup_entry_prepare(ticket: u64) -> Result<WalletSetupEntry, MultiWalletError> {
+    let document = crate::storage::with_wallet(|files| files.document())
+        .map_err(|_| MultiWalletError::InvalidDocument)?;
+    let occupied = match document.as_ref() {
+        None => false,
+        Some(bytes) => {
+            let hint = VaultDocument::startup_hint(&bytes[..])?;
+            matches!(
+                hint.screen(),
+                vault_store::multi_wallet::StartupScreen::Passcode
+            )
+        }
+    };
+    if !occupied {
+        if selection::lock_preserving_setup(ticket) != VaultNativeStatus::Ok {
+            return Err(MultiWalletError::AttemptInProgress);
+        }
+        crate::vault_api::setup_draft_reset();
+        return Ok(WalletSetupEntry::EmptyStore);
+    }
+    let reply = addition::addition_entry(18, [&[]; 8])?;
+    let code = u32::from_be_bytes(reply[..4].try_into().expect("response code"));
+    if code != OK {
+        return Err(if code == STALE {
+            MultiWalletError::StaleSelection
+        } else if code == PENDING {
+            MultiWalletError::AttemptInProgress
+        } else {
+            MultiWalletError::InvalidDocument
+        });
+    }
+    let extra = response_extra(&reply).ok_or(MultiWalletError::InvalidDocument)?;
+    let attempt: [u8; 8] = extra
+        .try_into()
+        .map_err(|_| MultiWalletError::InvalidDocument)?;
+    Ok(WalletSetupEntry::Addition(attempt))
+}
+
+/// Ends a claimed addition flow after its terminal cleanup: renew the one-use
+/// addition permission through the same command 26 rules when cancellation and
+/// quiz cleanup allow it, otherwise lock the wallet. Called with no lock held.
+pub(crate) fn setup_finish_addition(
+    attempt: [u8; 8],
+    allow_renew: bool,
+    lock_reason: bool,
+) -> WalletSetupAddition {
+    if allow_renew {
+        let fields: [&[u8]; 8] = [&[], &[], &[], &[], &[], &[], &attempt, &[]];
+        if addition::renew_addition(fields).is_ok() {
+            return WalletSetupAddition::Renewed;
+        }
+    }
+    let epoch = u64::from_be_bytes(attempt);
+    if !lock_reason && selection::addition_attempt_is_current(epoch) {
+        let _ = selection::lock();
+    }
+    WalletSetupAddition::Locked
 }
 
 fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str), MultiWalletError> {
@@ -931,68 +1256,6 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     match command {
         17 | 18 => addition::addition_entry(command, f),
         26 => addition::renew_addition(f),
-        25 => {
-            if f[6].len() != 8
-                || f[7].len() != 16
-                || f.iter()
-                    .enumerate()
-                    .any(|(i, field)| ![6, 7].contains(&i) && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            selection::activity_is_current(f[6], f[7])?;
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &[]))
-        }
-        // Security log: 28 append and 29 read the standard vault's sealed file bytes;
-        // 30 append and 31 read the extra-word vault's log held only in memory, and 32
-        // returns the generation that the extra-word commands must present.
-        32 => {
-            if f[6].len() != 8
-                || f.iter()
-                    .enumerate()
-                    .any(|(i, field)| i != 6 && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            let binding = selection::hidden_activity_binding(f[6])?;
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &binding))
-        }
-        28..=31 => {
-            let hidden = command >= 30;
-            let append = matches!(command, 28 | 30);
-            let sealed_bytes = vault_store::multi_wallet::security_log_sealed_bytes();
-            if f[6].len() != 8
-                || f[7].len() != if hidden { 8 } else { 16 }
-                || f[5].len() != if append { 6 } else { 4 }
-                || (hidden && !f[4].is_empty())
-                || (!f[4].is_empty() && f[4].len() != sealed_bytes)
-                || f.iter()
-                    .enumerate()
-                    .any(|(i, field)| ![4, 5, 6, 7].contains(&i) && !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            let day = u32::from_be_bytes(
-                f[5][usize::from(append)..usize::from(append) + 4]
-                    .try_into()
-                    .map_err(|_| MultiWalletError::InvalidInput)?,
-            );
-            let event = selection::ActivityEvent {
-                kind: f[5][0],
-                day,
-                count: *f[5].last().ok_or(MultiWalletError::InvalidInput)?,
-            };
-            let value = match (hidden, append) {
-                (false, true) => selection::activity_append(f[6], f[7], f[4], event)?,
-                (false, false) => selection::activity_read(f[6], f[7], f[4], day)?,
-                (true, true) => {
-                    selection::hidden_activity_append(f[6], f[7], event)?;
-                    Zeroizing::new(Vec::new())
-                }
-                (true, false) => selection::hidden_activity_read(f[6], f[7], day)?,
-            };
-            Ok(response(OK, 0, &EMPTY_TOKEN, &[], &[], &value))
-        }
         21 | 27 => {
             if f[6].len() != 8
                 || (command == 27 && f[7].len() != 8)
@@ -1365,6 +1628,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                         ),
                         receipt: None,
                         session_fence: None,
+                        retired_log_wallet: None,
                     },
                 )
             })();
@@ -1382,7 +1646,10 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             {
                 return Err(MultiWalletError::InvalidInput);
             }
-            let root = RootRecord::from_protected_record(f[0])?;
+            // A malformed root record is invalid caller input, not a storage
+            // read failure; keep it distinct from I/O STORAGE refusals.
+            let root = RootRecord::from_protected_record(f[0])
+                .map_err(|_| MultiWalletError::InvalidInput)?;
             let _exclusive = storage_writer_exclusion()?;
             let outcome = crate::storage::with_wallet(
                 |files| -> std::io::Result<Result<Vec<u8>, MultiWalletError>> {

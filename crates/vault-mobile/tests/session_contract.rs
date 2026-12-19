@@ -54,18 +54,15 @@ fn set_stored_auto_lock_delay(seconds: u64) {
         };
         assert_eq!(status, VaultNativeStatus::Ok);
     });
-    let mut out = 0u32;
-    // SAFETY: out is a writable local and the stored delay is validated by Rust.
-    let status = unsafe {
-        vault_mobile::vault_policy_setting(
-            2,
-            3,
-            u32::try_from(seconds).unwrap(),
-            vault_mobile::VAULT_FACT_FOREGROUND,
-            &mut out,
-        )
-    };
-    assert_eq!(status, VaultNativeStatus::Ok);
+    let result = vault_mobile::vault_policy_setting_logged(
+        2,
+        3,
+        u32::try_from(seconds).unwrap(),
+        vault_mobile::VAULT_FACT_FOREGROUND,
+        20_000,
+    );
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    assert_eq!(result.value, u32::try_from(seconds).unwrap());
 }
 
 /// Device safe; a user Lock also needs the foreground and registered roots.

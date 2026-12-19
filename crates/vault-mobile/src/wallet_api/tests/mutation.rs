@@ -1503,6 +1503,30 @@ fn cancel_result_survives_another_command_finishing_pending_retirement() {
 }
 
 #[test]
+fn validate_rejects_malformed_root_as_invalid_input_without_touching_document() {
+    let _serial = crate::global_c_abi_test_guard();
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let before =
+        crate::storage::with_wallet(|files| Ok(files.document()?.unwrap().to_vec())).unwrap();
+    let malformed = [0xffu8; 64];
+    assert_eq!(
+        call(8, [&malformed, &[], &[], &[], &[], &clock(), &[], &[]]).code,
+        INVALID
+    );
+    assert_eq!(
+        crate::storage::with_wallet(|files| Ok(files.document()?.unwrap().to_vec())).unwrap(),
+        before
+    );
+    assert_eq!(
+        call(8, [&root, &empty, &[], &[], &[], &clock(), &[], &[]]).code,
+        OK
+    );
+    call(6, [&[]; 8]);
+}
+
+#[test]
 fn validate_refuses_staged_entry_and_skips_missing_document_discard() {
     let _serial = crate::global_c_abi_test_guard();
     call(6, [&[]; 8]);

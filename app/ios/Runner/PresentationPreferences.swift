@@ -344,10 +344,14 @@ final class IOSWalletStorage {
   private var installed = false
   #if DEBUG
   private var testPath: URL?
+  var testBeforeInstall: (() -> Void)?
   #endif
   private init() {}
 
   func ensureInstalled() -> Bool {
+    #if DEBUG
+    if !Thread.isMainThread { testBeforeInstall?() }
+    #endif
     lock.lock(); defer { lock.unlock() }
     if installed { return true }
     // File I/O and install belong to the Rust worker. A main-thread observation
@@ -405,12 +409,14 @@ final class IOSPolicySettings {
   }
 
   func call(_ setting: UInt32, _ op: UInt32, _ value: UInt32,
-            facts: UInt32) -> (UInt32, UInt32) {
+            facts: UInt32, localDay: UInt32 = IOSWalletSecurityLog.localEpochDayU32()) -> (UInt32, UInt32) {
     assert(!Thread.isMainThread, "Policy storage must run on the Rust worker")
     guard ensureInstalled() else { return (UInt32(VAULT_STATUS_UNAVAILABLE), 0) }
-    var out: UInt32 = 0
-    let status = vault_policy_setting(setting, op, value, facts, &out)
-    return (status, out)
+    let result = vault_policy_setting_logged(setting, op, value, facts, localDay)
+    if result.status == UInt32(VAULT_STATUS_OK), result.flags & VAULT_SECURITY_FLAG_LOG_FLUSH != 0 {
+      IOSWalletSecurityLog.shared.scheduleFlush()
+    }
+    return (result.status, result.value)
   }
 
   /// Memory-only read for main-thread observers: no file I/O and fail-closed
@@ -418,8 +424,9 @@ final class IOSPolicySettings {
   func readCached(_ setting: UInt32) -> (UInt32, UInt32) {
     lock.lock(); let ready = installed; lock.unlock()
     guard ready else { return (UInt32(VAULT_STATUS_UNAVAILABLE), 0) }
-    var out: UInt32 = 0
-    return (vault_policy_setting(setting, VAULT_POLICY_OP_READ_CACHED, 0, 0, &out), out)
+    let result = vault_policy_setting_logged(
+      setting, VAULT_POLICY_OP_READ_CACHED, 0, 0, 0)
+    return (result.status, result.value)
   }
 }
 

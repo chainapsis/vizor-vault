@@ -133,6 +133,67 @@ fn lock_now(now_ms: u64) -> VaultLifecycleResult {
     )
 }
 
+fn background_now(now_ms: u64) -> VaultLifecycleResult {
+    crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_BACKGROUND,
+        now_ms,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        0,
+    )
+}
+
+fn wake_now(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    crate::vault_lifecycle_event(
+        LIFECYCLE_WAKE,
+        now_ms,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        ticket,
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsInterruption {
+    Lock,
+    Cancel,
+    Background,
+    Expire,
+}
+
+fn interrupt_settings(
+    ticket: u64,
+    interruption: SettingsInterruption,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    match interruption {
+        SettingsInterruption::Lock => lock_now(now_ms),
+        SettingsInterruption::Cancel => cancel(ticket, VAULT_SETTINGS_REASON_USER, now_ms),
+        SettingsInterruption::Background => background_now(now_ms),
+        SettingsInterruption::Expire => wake_now(ticket, now_ms),
+    }
+}
+
+fn drive_to_policy_write(h: &mut NativeHarness, ticket: u64) -> VaultSettingsSnapshot {
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_POLICY_WRITE, NOW);
+    assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+    ready
+}
+
+fn drive_to_removal(h: &mut NativeHarness, ticket: u64) -> VaultSettingsSnapshot {
+    let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_DISABLE, 0, &h.session, NOW);
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT, NOW);
+    assert_eq!(ready.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT);
+    ready
+}
+
 #[derive(Clone)]
 struct NativeHarness {
     root: Vec<u8>,
@@ -797,6 +858,10 @@ fn expired_late_bind_retirement_finishes_and_never_stays_busy() {
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
     let bind_snap = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
     let bind_revision = bind_snap.revision;
+    let (work, work_revision, bytes) = work_bytes(ticket);
+    assert_eq!(work, VAULT_SETTINGS_WORK_BIOMETRIC_BIND);
+    assert_eq!(work_revision, bind_revision);
+    assert_eq!(bytes.len(), 17);
     let expired = crate::vault_lifecycle_event(
         LIFECYCLE_WAKE,
         DEADLINE,
@@ -868,7 +933,7 @@ fn expired_late_bind_retirement_finishes_and_never_stays_busy() {
 }
 
 #[test]
-fn policy_write_and_readback_survive_lock_and_late_failure_blocks_storage() {
+fn policy_write_taken_waits_for_lock_and_readback_completes() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
     let ticket = new_ticket();
@@ -882,11 +947,15 @@ fn policy_write_and_readback_survive_lock_and_late_failure_blocks_storage() {
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
     let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_POLICY_WRITE, NOW);
     assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+    let (work, revision, bytes) = work_bytes(ticket);
+    assert_eq!(work, VAULT_SETTINGS_WORK_POLICY_WRITE);
+    assert_eq!(revision, ready.revision);
+    assert_eq!(bytes.len(), 18);
     let locked = lock_now(NOW + 1);
     assert_ne!(
         locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
         0,
-        "Lock records cancellation without undoing an issued policy write"
+        "Lock records cancellation without undoing a taken policy write"
     );
     let after_lock = snapshot(ticket);
     assert_eq!(after_lock.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
@@ -901,6 +970,174 @@ fn policy_write_and_readback_survive_lock_and_late_failure_blocks_storage() {
     assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED);
     assert_eq!(h.record, Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)));
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn policy_write_and_removal_not_taken_are_stopped_by_interruptions() {
+    for interruption in [
+        SettingsInterruption::Lock,
+        SettingsInterruption::Cancel,
+        SettingsInterruption::Background,
+        SettingsInterruption::Expire,
+    ] {
+        for removal in [false, true] {
+            let _guard = crate::lock_process_owner_for_test();
+            let mut h =
+                NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+            let ticket = new_ticket();
+            let ready = if removal {
+                drive_to_removal(&mut h, ticket)
+            } else {
+                drive_to_policy_write(&mut h, ticket)
+            };
+            let at = if interruption == SettingsInterruption::Expire {
+                DEADLINE
+            } else {
+                NOW + 1
+            };
+            let _ = interrupt_settings(ticket, interruption, at);
+            let expected = if interruption == SettingsInterruption::Expire {
+                VAULT_SETTINGS_OUTCOME_EXPIRED
+            } else {
+                VAULT_SETTINGS_OUTCOME_CANCELLED
+            };
+            if interruption != SettingsInterruption::Cancel {
+                let interrupted = snapshot(ticket);
+                assert_eq!(
+                    interrupted.action, VAULT_SETTINGS_ACTION_CANCEL,
+                    "{interruption:?} removal={removal} must revoke an untaken action"
+                );
+                assert_eq!(interrupted.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+            }
+            let leaked = crate::vault_settings_work(ticket);
+            if leaked.status == VaultNativeStatus::Ok {
+                // SAFETY: free the returned owned buffer before failing.
+                unsafe { crate::vault_mobile_free(leaked.bytes) };
+                panic!(
+                    "{interruption:?} removal={removal} still handed out work {}",
+                    leaked.work
+                );
+            }
+            let finished = cancel(
+                ticket,
+                if interruption == SettingsInterruption::Expire {
+                    VAULT_SETTINGS_REASON_EXPIRED
+                } else {
+                    VAULT_SETTINGS_REASON_USER
+                },
+                if interruption == SettingsInterruption::Expire {
+                    DEADLINE + 1
+                } else {
+                    NOW + 2
+                },
+            );
+            assert_eq!(
+                finished.reply, expected,
+                "{interruption:?} removal={removal}"
+            );
+            let terminal = snapshot(ticket);
+            assert_eq!(terminal.action, 0, "{interruption:?} removal={removal}");
+            assert_eq!(
+                terminal.outcome, expected,
+                "{interruption:?} removal={removal}"
+            );
+            if removal {
+                assert_eq!(h.retires, 0, "{interruption:?} must not retire");
+            } else {
+                assert_eq!(h.policy_writes, 0, "{interruption:?} must not write");
+            }
+            assert_eq!(
+                h.record,
+                Some((true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS)),
+                "{interruption:?} removal={removal} preserved the policy"
+            );
+            assert_ne!(ready.action, 0);
+            assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        }
+    }
+}
+
+#[test]
+fn policy_write_and_removal_taken_wait_for_interruptions_then_complete() {
+    for interruption in [
+        SettingsInterruption::Lock,
+        SettingsInterruption::Cancel,
+        SettingsInterruption::Background,
+        SettingsInterruption::Expire,
+    ] {
+        for removal in [false, true] {
+            let _guard = crate::lock_process_owner_for_test();
+            let mut h =
+                NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+            let ticket = new_ticket();
+            let ready = if removal {
+                drive_to_removal(&mut h, ticket)
+            } else {
+                drive_to_policy_write(&mut h, ticket)
+            };
+            let (work, revision, bytes) = work_bytes(ticket);
+            assert_eq!(
+                work,
+                if removal {
+                    VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE
+                } else {
+                    VAULT_SETTINGS_WORK_POLICY_WRITE
+                },
+                "{interruption:?} removal={removal}"
+            );
+            assert_eq!(revision, ready.revision);
+            assert_eq!(bytes.len(), 17 + usize::from(!removal));
+            let at = if interruption == SettingsInterruption::Expire {
+                DEADLINE
+            } else {
+                NOW + 1
+            };
+            let interrupted = interrupt_settings(ticket, interruption, at);
+            if interruption == SettingsInterruption::Cancel {
+                assert_eq!(
+                    interrupted.reply, VAULT_SETTINGS_OUTCOME_NONE,
+                    "cancellation waits for a taken removal/write"
+                );
+            } else if interruption == SettingsInterruption::Lock {
+                assert_ne!(
+                    interrupted.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+                    0,
+                    "Lock records cancellation while the taken work settles"
+                );
+            }
+            let after = snapshot(ticket);
+            assert_eq!(
+                after.action, ready.action,
+                "{interruption:?} removal={removal} keeps the taken action"
+            );
+            assert_eq!(after.revision, ready.revision);
+            assert_eq!(after.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+            let action_now = if interruption == SettingsInterruption::Expire {
+                DEADLINE + 1
+            } else {
+                NOW + 2
+            };
+            let writing = h.perform_action(ticket, action_now);
+            assert_eq!(
+                writing.action, VAULT_SETTINGS_ACTION_POLICY_READ,
+                "{interruption:?} removal={removal}"
+            );
+            let terminal = h.perform_action(ticket, action_now + 1);
+            assert_eq!(terminal.action, 0, "{interruption:?} removal={removal}");
+            assert_eq!(
+                terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED,
+                "{interruption:?} removal={removal}"
+            );
+            if removal {
+                assert_eq!(h.retires, 1, "{interruption:?}");
+                assert_eq!(h.record, None, "{interruption:?}");
+            } else {
+                assert_eq!(h.policy_writes, 1, "{interruption:?}");
+                assert_eq!(h.record, Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)));
+            }
+            assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        }
+    }
 }
 
 #[test]
@@ -934,6 +1171,10 @@ fn late_policy_write_failure_keeps_the_storage_doubt_not_cancellation() {
         assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
         let ready = h.drive_until_action(late_ticket, VAULT_SETTINGS_ACTION_POLICY_WRITE, NOW);
         assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+        let (work, work_revision, work_bytes_for_write) = work_bytes(late_ticket);
+        assert_eq!(work, VAULT_SETTINGS_WORK_POLICY_WRITE);
+        assert_eq!(work_revision, ready.revision);
+        assert_eq!(work_bytes_for_write.len(), 18);
         let cancelled = cancel(late_ticket, VAULT_SETTINGS_REASON_USER, NOW + 1);
         assert_eq!(cancelled.reply, VAULT_SETTINGS_OUTCOME_NONE);
         let failed = work_done(
@@ -950,6 +1191,111 @@ fn late_policy_write_failure_keeps_the_storage_doubt_not_cancellation() {
         assert_eq!(terminal.outcome, expected, "status {status}");
         assert_eq!(crate::vault_work_end(late_ticket), VaultNativeStatus::Ok);
     }
+}
+
+#[test]
+fn ending_ticket_during_ack_releases_late_grant_for_live_and_replaced_flows() {
+    for replaced in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let _commit = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_STEP);
+        // Perform commit command 33; the next STEP is ACK command 4.
+        let ack = h.perform_action(ticket, NOW);
+        assert_eq!(ack.action, VAULT_SETTINGS_ACTION_STEP);
+        crate::wallet_api::steps::reset_cancel_records();
+        crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Ack);
+        let worker = std::thread::spawn(move || step(ticket, NOW + 1));
+        crate::wallet_api::flow_test_hooks::wait_reached(
+            crate::wallet_api::flow_test_hooks::Point::Ack,
+        );
+        let grant = crate::wallet_api::change_grant_token_for_test()
+            .expect("command 4 published a live continuation grant");
+        assert!(grant.iter().any(|byte| *byte != 0));
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0, "replaced={replaced}");
+        let replacement = if replaced {
+            let next = new_ticket();
+            let started = begin_settings(
+                next,
+                VAULT_SETTINGS_OPERATION_POLICY,
+                VAULT_SETTINGS_POLICY_CREDENTIAL,
+                &h.session,
+                NOW,
+            );
+            assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+            Some(next)
+        } else {
+            None
+        };
+        crate::wallet_api::flow_test_hooks::release(crate::wallet_api::flow_test_hooks::Point::Ack);
+        let finished = worker.join().unwrap();
+        let _ = finished;
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert!(
+            records
+                .iter()
+                .any(|(token, free)| *free && token.as_slice() == grant.as_slice()),
+            "replaced={replaced}: the late continuation grant is released off the Viewing lock"
+        );
+        assert!(
+            crate::wallet_api::change_grant_token_for_test().is_none(),
+            "replaced={replaced}: the live continuation grant is gone from the gate"
+        );
+        if let Some(next) = replacement {
+            let _ = cancel(next, VAULT_SETTINGS_REASON_USER, NOW + 2);
+            assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
+        }
+    }
+}
+
+#[test]
+fn ending_ticket_never_waits_for_wallet_gate() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    assert_eq!(ready.action, VAULT_SETTINGS_ACTION_STEP);
+    assert!(crate::wallet_api::gate_entry_present_for_test());
+    let gate = crate::wallet_api::transition_gate().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = sender.send(crate::vault_work_end(ticket));
+    });
+    let fast = receiver
+        .recv_timeout(std::time::Duration::from_millis(300))
+        .ok();
+    drop(gate);
+    worker.join().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(
+        fast,
+        Some(VaultNativeStatus::Ok),
+        "vault_work_end waited on the wallet gate instead of returning at once"
+    );
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
 }
 
 #[test]
@@ -1352,6 +1698,16 @@ fn settings_require_foreground_admission_and_are_exclusive_with_other_flows() {
         NOW,
     );
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let s5b_facts =
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE | crate::viewing_api::admission::VAULT_FACT_UNCOVERED;
+    assert_eq!(
+        crate::vault_extra_word_begin(ticket, NOW, s5b_facts).reply,
+        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_BUSY
+    );
+    assert_eq!(
+        crate::vault_addition_begin(ticket, 0, NOW, s5b_facts).reply,
+        crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_BUSY
+    );
     let session: [u8; 8] = h.session.as_slice().try_into().unwrap();
     let presentation = unsafe {
         crate::vault_presentation_write_begin(
@@ -1458,6 +1814,95 @@ fn settings_require_foreground_admission_and_are_exclusive_with_other_flows() {
         crate::viewing_api::operation::VAULT_CREDENTIAL_OUTCOME_CANCELLED
     );
     assert_eq!(crate::vault_work_end(other), VaultNativeStatus::Ok);
+
+    let addition_ticket = new_ticket();
+    assert_eq!(
+        crate::vault_addition_begin(addition_ticket, 0, NOW, s5b_facts).reply,
+        0
+    );
+    let blocked_settings = begin_settings(
+        addition_ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(blocked_settings.reply, VAULT_SETTINGS_OUTCOME_BUSY);
+    let blocked_presentation = unsafe {
+        crate::vault_presentation_write_begin(
+            addition_ticket,
+            session.as_ptr(),
+            8,
+            b"Name".as_ptr(),
+            4,
+            1,
+            NOW,
+            FOREGROUND,
+            boot.as_ptr(),
+            24,
+        )
+    };
+    assert_eq!(
+        blocked_presentation.reply,
+        crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_OUTCOME_BUSY
+    );
+    assert_eq!(
+        crate::vault_addition_cancel(addition_ticket, NOW + 1).reply,
+        crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_CANCELLED
+    );
+    let addition_revision = crate::vault_addition_snapshot(addition_ticket).revision;
+    assert_eq!(
+        crate::vault_addition_effects_done(addition_ticket, addition_revision, 0, NOW + 2).reply,
+        crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_CANCELLED
+    );
+    assert_eq!(
+        crate::vault_work_end(addition_ticket),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn cleanup_worker_start_failure_and_panic_report_cleanup_uncertain() {
+    for panic in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        assert_eq!(ready.action, VAULT_SETTINGS_ACTION_STEP);
+        crate::wallet_api::steps::reset_cancel_records();
+        if panic {
+            crate::wallet_api::panic_next_cleanup_worker();
+        } else {
+            crate::wallet_api::fail_next_cleanup_spawn();
+        }
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        if panic {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while snapshot(ticket).outcome != VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        let terminal = snapshot(ticket);
+        assert_eq!(terminal.action, 0, "panic={panic}");
+        assert_eq!(
+            terminal.outcome, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
+            "panic={panic}: a failed start or worker panic is cleanup uncertainty"
+        );
+        assert!(
+            crate::wallet_api::steps::cancel_records_for_test().is_empty(),
+            "panic={panic}: no command 10 ran on a failed or panicked worker"
+        );
+    }
 }
 
 #[test]
@@ -1521,7 +1966,7 @@ fn settings_wait_for_foreground_before_issuing_the_policy_write() {
 }
 
 #[test]
-fn ending_the_work_ticket_finishes_a_never_reported_bind_wait() {
+fn ending_the_work_ticket_finishes_a_taken_bind_wait() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(None);
     let ticket = new_ticket();
@@ -1529,6 +1974,10 @@ fn ending_the_work_ticket_finishes_a_never_reported_bind_wait() {
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
     let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
     assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+    let (work, work_revision, bytes) = work_bytes(ticket);
+    assert_eq!(work, VAULT_SETTINGS_WORK_BIOMETRIC_BIND);
+    assert_eq!(work_revision, bind.revision);
+    assert_eq!(bytes.len(), 17);
     let canceled = cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 1);
     assert_eq!(
         canceled.reply, VAULT_SETTINGS_OUTCOME_NONE,
@@ -1741,4 +2190,709 @@ fn settings_exports_are_panic_wrapped_by_behavior_on_invalid_inputs() {
         VAULT_SETTINGS_OUTCOME_ABSENT
     );
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn ending_ticket_after_enable_bind_during_readback_is_cleanup_uncertain() {
+    for interruption in [
+        SettingsInterruption::Cancel,
+        SettingsInterruption::Lock,
+        SettingsInterruption::Background,
+        SettingsInterruption::Expire,
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(None);
+        let ticket = new_ticket();
+        let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let _ = h.perform_action(ticket, NOW);
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT
+        );
+        let _ = h.perform_action(ticket, NOW);
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_SETTINGS_ACTION_BIOMETRIC_BIND
+        );
+        let readback = h.perform_action(ticket, NOW);
+        assert_eq!(readback.action, VAULT_SETTINGS_ACTION_POLICY_READ);
+        assert_eq!(h.record, Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)));
+        let at = if interruption == SettingsInterruption::Expire {
+            DEADLINE
+        } else {
+            NOW + 1
+        };
+        let _ = interrupt_settings(ticket, interruption, at);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0, "{interruption:?}");
+        assert_eq!(
+            ended.outcome, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
+            "{interruption:?}: a newly enrolled factor was not retired before the ticket ended"
+        );
+        assert_eq!(
+            h.record,
+            Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)),
+            "{interruption:?}: the test fixture never retired the new factor"
+        );
+    }
+}
+
+#[test]
+fn ending_ticket_without_sent_work_reports_cancelled_and_untaken_removal_cancelled() {
+    enum Case {
+        InitialRead,
+        Prompt,
+        UntakenWrite,
+        UntakenRemoval,
+    }
+    for case in [
+        Case::InitialRead,
+        Case::Prompt,
+        Case::UntakenWrite,
+        Case::UntakenRemoval,
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        match case {
+            Case::InitialRead => {
+                let started =
+                    begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+                assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+                assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_POLICY_READ);
+            }
+            Case::Prompt => {
+                let started = begin_settings(
+                    ticket,
+                    VAULT_SETTINGS_OPERATION_POLICY,
+                    VAULT_SETTINGS_POLICY_CREDENTIAL,
+                    &h.session,
+                    NOW,
+                );
+                assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+                let _ = h.perform_action(ticket, NOW);
+                assert_eq!(
+                    snapshot(ticket).action,
+                    VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT
+                );
+            }
+            Case::UntakenWrite => {
+                let ready = drive_to_policy_write(&mut h, ticket);
+                assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+            }
+            Case::UntakenRemoval => {
+                let ready = drive_to_removal(&mut h, ticket);
+                assert_eq!(ready.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT);
+            }
+        }
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0);
+        assert_eq!(
+            ended.outcome,
+            VAULT_SETTINGS_OUTCOME_CANCELLED,
+            "case {} must not report storage doubt or cleanup uncertainty",
+            match case {
+                Case::InitialRead => "initial read",
+                Case::Prompt => "prompt",
+                Case::UntakenWrite => "untaken write",
+                Case::UntakenRemoval => "untaken removal",
+            }
+        );
+        assert_eq!(h.policy_writes, 0);
+        assert_eq!(h.retires, 0);
+    }
+}
+
+#[test]
+fn ending_ticket_uses_command10_result_for_settings_commit_handle() {
+    for (extra, expected) in [
+        (vec![0], VAULT_SETTINGS_OUTCOME_CANCELLED),
+        (vec![2], VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN),
+        (vec![3], VAULT_SETTINGS_OUTCOME_CANCELLED),
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        assert_eq!(ready.action, VAULT_SETTINGS_ACTION_STEP);
+        assert!(crate::wallet_api::gate_entry_present_for_test());
+        crate::wallet_api::steps::reset_cancel_records();
+        crate::wallet_api::steps::set_next_cleanup_cancel_reply(OK, 0, &extra);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while (snapshot(ticket).outcome != expected
+            || crate::wallet_api::steps::cancel_records_for_test().is_empty())
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0);
+        assert_eq!(
+            ended.outcome, expected,
+            "command 10 settlement {extra:?} must decide the ended handle"
+        );
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert!(
+            records.len() == 1 && records[0].1 && records[0].0.iter().any(|b| *b != 0),
+            "the ended handle is released once off the Viewing lock"
+        );
+    }
+}
+
+#[test]
+fn cancelled_commit_without_byte_uses_command10_unchanged_and_does_not_block_storage() {
+    for code in [PENDING, STALE] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        assert_eq!(ready.action, VAULT_SETTINGS_ACTION_STEP);
+        assert!(crate::wallet_api::gate_entry_present_for_test());
+        crate::wallet_api::steps::reset_cancel_records();
+        crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Commit);
+        let worker = std::thread::spawn(move || {
+            crate::wallet_api::steps::set_next_reply(
+                crate::wallet_api::steps::TestStep::Commit,
+                code,
+                0,
+                &[],
+            );
+            step(ticket, NOW + 1)
+        });
+        crate::wallet_api::flow_test_hooks::wait_reached(
+            crate::wallet_api::flow_test_hooks::Point::Commit,
+        );
+        let cancelled = cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 2);
+        assert_eq!(cancelled.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        crate::wallet_api::flow_test_hooks::release(
+            crate::wallet_api::flow_test_hooks::Point::Commit,
+        );
+        let finished = worker.join().unwrap();
+        assert_eq!(
+            finished.reply, VAULT_SETTINGS_OUTCOME_CANCELLED,
+            "reply code {code}: command 10 unchanged settles the cancelled commit"
+        );
+        let terminal = snapshot(ticket);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
+        assert!(
+            !crate::wallet_api::gate_entry_present_for_test(),
+            "command 10 unchanged routed the cancelled commit entry honestly"
+        );
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert!(
+            records.len() == 1 && records[0].1 && records[0].0.iter().any(|b| *b != 0),
+            "command 10 runs once off the Viewing lock"
+        );
+    }
+}
+
+#[test]
+fn lock_between_ack_and_grant_release_treats_unknown_grant_as_released() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let _ = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    let ack = h.perform_action(ticket, NOW);
+    assert_eq!(ack.action, VAULT_SETTINGS_ACTION_STEP);
+    crate::wallet_api::steps::reset_cancel_records();
+    crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Ack);
+    let worker = std::thread::spawn(move || step(ticket, NOW + 1));
+    crate::wallet_api::flow_test_hooks::wait_reached(
+        crate::wallet_api::flow_test_hooks::Point::Ack,
+    );
+    assert!(crate::wallet_api::change_grant_token_for_test().is_some());
+    let locked = lock_now(NOW + 2);
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    // The real Lock executor's invalidation drops the grant, not just entries.
+    crate::wallet_api::invalidate_pending();
+    assert!(crate::wallet_api::change_grant_token_for_test().is_none());
+    crate::wallet_api::flow_test_hooks::release(crate::wallet_api::flow_test_hooks::Point::Ack);
+    let finished = worker.join().unwrap();
+    assert_eq!(
+        finished.reply, VAULT_SETTINGS_OUTCOME_CANCELLED,
+        "an unknown grant is released, not cleanup doubt"
+    );
+    let terminal = snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert_eq!(
+        records.len(),
+        1,
+        "the lost grant release was attempted once"
+    );
+    assert!(
+        records[0].1 && records[0].0.iter().any(|byte| *byte != 0),
+        "command 10 ran off the Viewing lock with the exact grant"
+    );
+}
+
+#[test]
+fn ack_requires_current_wallet_binding_before_policy_write() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let _ = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    let ack = h.perform_action(ticket, NOW);
+    assert_eq!(ack.action, VAULT_SETTINGS_ACTION_STEP);
+    assert!(crate::viewing_api::bump_wallet_session_for_test());
+    let refused = step(ticket, NOW + 1);
+    assert_eq!(refused.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let revoked = snapshot(ticket);
+    assert_eq!(
+        revoked.action, VAULT_SETTINGS_ACTION_CANCEL,
+        "a replaced binding cancels before the ACK can grant a policy write or removal"
+    );
+    assert_eq!(revoked.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+    assert_eq!(h.policy_writes, 0);
+    assert_eq!(h.retires, 0);
+    assert_eq!(
+        h.record,
+        Some((true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS))
+    );
+    assert_eq!(
+        cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 2).reply,
+        VAULT_SETTINGS_OUTCOME_CANCELLED
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn late_uncertain_enable_bind_then_lock_still_retires_before_storage() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(None);
+    let ticket = new_ticket();
+    let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+    assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+    let bind_revision = bind.revision;
+    let (work, work_revision, bind_bytes) = work_bytes(ticket);
+    assert_eq!(work, VAULT_SETTINGS_WORK_BIOMETRIC_BIND);
+    assert_eq!(work_revision, bind_revision);
+    assert_eq!(bind_bytes.len(), 17);
+    let locked = lock_now(NOW + 1);
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let late = work_done(
+        ticket,
+        VAULT_SETTINGS_WORK_BIOMETRIC_BIND,
+        VAULT_SETTINGS_WORK_RESULT_UNCERTAIN,
+        bind_revision,
+        &[],
+        NOW + 2,
+    );
+    assert_eq!(late.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let retiring = snapshot(ticket);
+    assert_eq!(
+        retiring.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT,
+        "an uncertain late bind still owns the new enrollment"
+    );
+    assert_eq!(retiring.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+    let retiring_revision = retiring.revision;
+    let locked_again = lock_now(NOW + 3);
+    assert_eq!(locked_again.status, VaultNativeStatus::Ok);
+    let still_retiring = snapshot(ticket);
+    assert_eq!(
+        still_retiring.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT,
+        "Lock waits for the issued cleanup retirement"
+    );
+    assert_eq!(still_retiring.revision, retiring_revision);
+    assert_eq!(still_retiring.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+    let (retire, retire_revision, retire_bytes) = work_bytes(ticket);
+    assert_eq!(retire, VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE);
+    assert_eq!(retire_revision, retiring_revision);
+    assert_eq!(retire_bytes.len(), 17);
+    let retired = work_done(
+        ticket,
+        VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE,
+        VAULT_SETTINGS_WORK_RESULT_OK,
+        retiring_revision,
+        &[],
+        NOW + 4,
+    );
+    assert_eq!(retired.reply, VAULT_SETTINGS_OUTCOME_STORAGE);
+    let terminal = snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_STORAGE);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn settings_commit_and_ack_errors_release_owned_handles() {
+    for ack_case in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let _ = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        crate::wallet_api::steps::reset_cancel_records();
+        let (finished, expected) = if ack_case {
+            let ack = h.perform_action(ticket, NOW);
+            assert_eq!(ack.action, VAULT_SETTINGS_ACTION_STEP);
+            crate::wallet_api::steps::set_next_reply(
+                crate::wallet_api::steps::TestStep::Acknowledge,
+                STORAGE,
+                0,
+                &[],
+            );
+            (step(ticket, NOW + 1), VAULT_SETTINGS_OUTCOME_STORAGE)
+        } else {
+            crate::wallet_api::steps::set_next_reply(
+                crate::wallet_api::steps::TestStep::Commit,
+                INVALID,
+                0,
+                &[],
+            );
+            (
+                step(ticket, NOW + 1),
+                VAULT_SETTINGS_OUTCOME_INVALID_REQUEST,
+            )
+        };
+        assert_eq!(finished.reply, expected, "ack_case={ack_case}");
+        let terminal = snapshot(ticket);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(terminal.outcome, expected);
+        assert!(
+            !crate::wallet_api::gate_entry_present_for_test(),
+            "ack_case={ack_case}: the owned handle is released on commit/ACK error"
+        );
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert!(
+            records.len() == 1 && records[0].1 && records[0].0.iter().any(|b| *b != 0),
+            "ack_case={ack_case}: command 10 runs once off the Viewing lock"
+        );
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
+fn settings_starts_a_second_flow_after_cancel_expiry_and_ended_ticket() {
+    #[derive(Clone, Copy, Debug)]
+    enum Ending {
+        Cancel,
+        Expiry,
+        TicketEnd,
+    }
+    for ending in [Ending::Cancel, Ending::Expiry, Ending::TicketEnd] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let first = new_ticket();
+        let started = begin_settings(
+            first,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let ended_ticket = match ending {
+            Ending::Cancel => {
+                h.drive_until_action(first, VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT, NOW);
+                assert_eq!(
+                    cancel(first, VAULT_SETTINGS_REASON_USER, NOW + 1).reply,
+                    VAULT_SETTINGS_OUTCOME_CANCELLED
+                );
+                false
+            }
+            Ending::Expiry => {
+                h.drive_until_action(first, VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT, NOW);
+                let _ = wake_now(first, DEADLINE);
+                assert_eq!(
+                    cancel(first, VAULT_SETTINGS_REASON_EXPIRED, DEADLINE + 1).reply,
+                    VAULT_SETTINGS_OUTCOME_EXPIRED
+                );
+                false
+            }
+            Ending::TicketEnd => {
+                let _ = h.drive_until_action(first, VAULT_SETTINGS_ACTION_STEP, NOW);
+                assert!(crate::wallet_api::gate_entry_present_for_test());
+                assert_eq!(crate::vault_work_end(first), VaultNativeStatus::Ok);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                while crate::wallet_api::gate_entry_present_for_test()
+                    && std::time::Instant::now() < deadline
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                let ended = snapshot(first);
+                assert_eq!(ended.action, 0);
+                assert_eq!(ended.outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
+                assert!(!crate::wallet_api::gate_entry_present_for_test());
+                true
+            }
+        };
+        if !ended_ticket {
+            assert_eq!(crate::vault_work_end(first), VaultNativeStatus::Ok);
+        }
+        let second = new_ticket();
+        let restarted = begin_settings(
+            second,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(
+            restarted.reply, VAULT_SETTINGS_OUTCOME_NONE,
+            "ending {ending:?} must not leave settings busy"
+        );
+        let terminal = h.drive_to_terminal(second, NOW);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED);
+        assert_eq!(crate::vault_work_end(second), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
+fn wake_at_or_after_deadline_with_retry_ahead_ends_expired_without_waiting_for_retry() {
+    for wake_at in [DEADLINE, DEADLINE + 3, DEADLINE + 10_000] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let _ = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        crate::wallet_api::steps::set_next_reply(
+            crate::wallet_api::steps::TestStep::Commit,
+            PENDING,
+            0,
+            &[],
+        );
+        let pending = step(ticket, DEADLINE - 5);
+        assert_eq!(pending.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        assert_eq!(pending.wake_ms, 5);
+        let action = crate::vault_settings_ack_action(ticket, 0, wake_at);
+        assert_eq!(
+            action.wake_ms, 0,
+            "wake_at {wake_at}: no wake is scheduled after the passed deadline"
+        );
+        let wake = wake_now(ticket, wake_at);
+        assert_eq!(wake.status, VaultNativeStatus::Ok);
+        let revoked = snapshot(ticket);
+        assert_eq!(
+            revoked.action, VAULT_SETTINGS_ACTION_CANCEL,
+            "wake_at {wake_at}: the deadline acts even while the retry is ahead"
+        );
+        assert_eq!(revoked.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+        assert_eq!(
+            cancel(ticket, VAULT_SETTINGS_REASON_USER, wake_at + 1).reply,
+            VAULT_SETTINGS_OUTCOME_EXPIRED
+        );
+        let terminal = snapshot(ticket);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_EXPIRED);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
+fn enable_bind_not_taken_is_cancelled_or_expired_by_interruptions_and_ticket_end() {
+    for interruption in [
+        SettingsInterruption::Lock,
+        SettingsInterruption::Cancel,
+        SettingsInterruption::Background,
+        SettingsInterruption::Expire,
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(None);
+        let ticket = new_ticket();
+        let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+        assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+        // Do not call vault_settings_work: native never took the bind.
+        let at = if interruption == SettingsInterruption::Expire {
+            DEADLINE
+        } else {
+            NOW + 1
+        };
+        let interrupted = interrupt_settings(ticket, interruption, at);
+        let expected = if interruption == SettingsInterruption::Expire {
+            VAULT_SETTINGS_OUTCOME_EXPIRED
+        } else {
+            VAULT_SETTINGS_OUTCOME_CANCELLED
+        };
+        if interruption == SettingsInterruption::Cancel {
+            assert_eq!(interrupted.reply, expected);
+        } else {
+            let waiting = snapshot(ticket);
+            assert_eq!(
+                waiting.action, VAULT_SETTINGS_ACTION_CANCEL,
+                "{interruption:?}: an untaken bind is revoked at once"
+            );
+            assert_eq!(waiting.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+        }
+        let finished = cancel(
+            ticket,
+            if interruption == SettingsInterruption::Expire {
+                VAULT_SETTINGS_REASON_EXPIRED
+            } else {
+                VAULT_SETTINGS_REASON_USER
+            },
+            at + 1,
+        );
+        assert_eq!(finished.reply, expected, "{interruption:?}");
+        let terminal = snapshot(ticket);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(terminal.outcome, expected);
+        assert_eq!(h.record, None);
+        assert_eq!(h.retires, 0);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(None);
+        let ticket = new_ticket();
+        let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+        assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0);
+        assert_eq!(ended.outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
+        assert_eq!(h.record, None);
+    }
+}
+
+#[test]
+fn enable_bind_taken_waits_for_interruptions_and_late_retirement() {
+    for interruption in [
+        SettingsInterruption::Lock,
+        SettingsInterruption::Cancel,
+        SettingsInterruption::Background,
+        SettingsInterruption::Expire,
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(None);
+        let ticket = new_ticket();
+        let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+        assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+        let (work, work_revision, bytes) = work_bytes(ticket);
+        assert_eq!(work, VAULT_SETTINGS_WORK_BIOMETRIC_BIND);
+        assert_eq!(work_revision, bind.revision);
+        assert_eq!(bytes.len(), 17);
+        let at = if interruption == SettingsInterruption::Expire {
+            DEADLINE
+        } else {
+            NOW + 1
+        };
+        let interrupted = interrupt_settings(ticket, interruption, at);
+        if interruption == SettingsInterruption::Cancel {
+            assert_eq!(
+                interrupted.reply, VAULT_SETTINGS_OUTCOME_NONE,
+                "cancel waits for the taken bind result"
+            );
+        } else if interruption == SettingsInterruption::Lock {
+            assert_ne!(interrupted.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+        }
+        let waiting = snapshot(ticket);
+        assert_eq!(
+            waiting.action, VAULT_SETTINGS_ACTION_CANCEL,
+            "{interruption:?}: a taken bind waits for its result"
+        );
+        assert_eq!(waiting.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+        let late = work_done(
+            ticket,
+            VAULT_SETTINGS_WORK_BIOMETRIC_BIND,
+            VAULT_SETTINGS_WORK_RESULT_OK,
+            work_revision,
+            &[],
+            at + 2,
+        );
+        assert_eq!(late.reply, VAULT_SETTINGS_OUTCOME_NONE, "{interruption:?}");
+        let retiring = snapshot(ticket);
+        assert_eq!(retiring.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT);
+        assert_eq!(retiring.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+        let (retire, retire_revision, retire_bytes) = work_bytes(ticket);
+        assert_eq!(retire, VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE);
+        assert_eq!(retire_revision, retiring.revision);
+        assert_eq!(retire_bytes.len(), 17);
+        let retired = work_done(
+            ticket,
+            VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE,
+            VAULT_SETTINGS_WORK_RESULT_OK,
+            retiring.revision,
+            &[],
+            at + 3,
+        );
+        let expected = if interruption == SettingsInterruption::Expire {
+            VAULT_SETTINGS_OUTCOME_EXPIRED
+        } else {
+            VAULT_SETTINGS_OUTCOME_CANCELLED
+        };
+        assert_eq!(retired.reply, expected, "{interruption:?}");
+        let terminal = snapshot(ticket);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(terminal.outcome, expected);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(None);
+        let ticket = new_ticket();
+        let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+        assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+        let (work, work_revision, bytes) = work_bytes(ticket);
+        assert_eq!(work, VAULT_SETTINGS_WORK_BIOMETRIC_BIND);
+        assert_eq!(work_revision, bind.revision);
+        assert_eq!(bytes.len(), 17);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0);
+        assert_eq!(ended.outcome, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+    }
 }
