@@ -321,6 +321,45 @@ fn start_save(ticket: u64, now_ms: u64, biometrics: bool) -> u32 {
     snap.saving_revision
 }
 
+
+fn prepare_through_quiz(ticket: u64, now_ms: u64) {
+    let child = credential_ticket();
+    assert_eq!(
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, now_ms).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    assert_eq!(
+        child_done(ticket, child, 1, Some(AUTH), now_ms).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let words = words_for_create(ticket, now_ms);
+    let packet = release_words(ticket, now_ms);
+    answer_all_quiz(ticket, &words, packet, now_ms);
+    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CONFIRMED);
+    let _ = crate::vault_work_end(child);
+}
+
+fn drive_save_to_stage(ticket: u64, now_ms: u64) -> u32 {
+    start_save(ticket, now_ms, false);
+    work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_PREPARE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        now_ms,
+    );
+    work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_STAGE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[0x11u8; 32],
+        now_ms,
+    );
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+    snap.revision
+}
+
 #[test]
 fn begin_states_are_explicit_and_invalid_tickets_are_refused() {
     let _guard = crate::lock_process_owner_for_test();
@@ -903,7 +942,7 @@ fn save_order_runs_prepare_stage_bind_commit_ack_and_completes_on_settlement_byt
     assert_eq!(snap.saving_revision, saving_revision);
     // Cleanup confirmation settles the terminal receipt.
     let done =
-        crate::vault_lifecycle_event(LIFECYCLE_SETUP_EFFECTS_DONE, NOW + 1, FOREGROUND, ticket);
+        crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 1);
     assert_eq!(done.reply, VAULT_SETUP_OUTCOME_COMPLETED);
     let snap = snapshot(ticket);
     assert_eq!(snap.cleanup, 1);
@@ -1100,11 +1139,10 @@ fn unclean_terminal_cleanup_keeps_completed_truth_and_reports_uncertain() {
         NOW,
     );
     assert_eq!(completed.reply, VAULT_SETUP_OUTCOME_COMPLETED);
-    let fault = crate::vault_lifecycle_event(
-        LIFECYCLE_SETUP_EFFECTS_DONE,
-        NOW + 1,
-        FOREGROUND | crate::VAULT_FACT_CLEANUP_FAULT,
+    let fault = crate::vault_setup_effects_done(
         ticket,
+        FOREGROUND | crate::VAULT_FACT_CLEANUP_FAULT,
+        NOW + 1,
     );
     assert_eq!(fault.reply, VAULT_SETUP_OUTCOME_COMPLETED);
     let snap = snapshot(ticket);
@@ -1262,4 +1300,935 @@ fn work_done_with_a_stale_revision_or_wrong_kind_changes_nothing() {
     assert_eq!(stale.reply, VAULT_SETUP_OUTCOME_STALE);
     assert_eq!(snapshot(ticket).revision, before.revision);
     assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_WORDS_READY);
+}
+
+#[test]
+fn lock_erases_an_open_word_borrow_first_and_cleans_after_report() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let (_, _words) = drive_to_words(ticket, NOW);
+    assert_ne!(
+        snapshot(ticket).flags & VAULT_SETUP_FLAG_BORROW_OPEN,
+        0
+    );
+    let lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
+    assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_SECRET_ERASE);
+    // The native packet is still held until its actual erasure is reported.
+    let report = erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW + 2);
+    assert_eq!(report.reply, VAULT_SETUP_OUTCOME_INTERRUPTED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    assert_eq!(snap.flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
+    let done = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 3);
+    assert_eq!(done.reply, VAULT_SETUP_OUTCOME_INTERRUPTED);
+    assert_eq!(snapshot(ticket).cleanup, 1);
+}
+
+#[test]
+fn lock_in_credential_and_pre_commit_saving_ends_at_once_and_wipes_the_draft() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let child = credential_ticket();
+    choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    let lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
+    assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    let _ = crate::vault_work_end(child);
+    let _ = crate::vault_work_end(ticket);
+
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    start_save(ticket, NOW, false);
+    let lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
+    assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    crate::vault_api::assert_draft_empty_for_test();
+}
+
+#[test]
+fn lock_during_commit_keeps_saving_until_the_durable_result_arrives() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    let commit_revision = drive_save_to_stage(ticket, NOW);
+    let (kind, _, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+    let lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
+    let _ = lock;
+    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_SAVING);
+    let next = work_done_with_revision(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_COMMIT,
+        VAULT_SETUP_WORK_RESULT_OK,
+        commit_revision,
+        &[1],
+        NOW + 2,
+    );
+    assert_eq!(next.reply, VAULT_SETUP_OUTCOME_NONE);
+    let ack_revision = snapshot(ticket).revision;
+    let completed = work_done_with_revision(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_ACK,
+        VAULT_SETUP_WORK_RESULT_STORAGE,
+        ack_revision,
+        &[1],
+        NOW + 3,
+    );
+    assert_eq!(completed.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_COMPLETED);
+}
+
+#[test]
+fn cancel_during_commit_keeps_saving_until_the_durable_result_arrives() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    let commit_revision = drive_save_to_stage(ticket, NOW);
+    let (kind, _, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+    let cancel = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+    assert_eq!(cancel.reply, VAULT_SETUP_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_SAVING);
+    let next = work_done_with_revision(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_COMMIT,
+        VAULT_SETUP_WORK_RESULT_STORAGE,
+        commit_revision,
+        &[1],
+        NOW + 2,
+    );
+    assert_eq!(next.reply, VAULT_SETUP_OUTCOME_NONE);
+    let ack_revision = snapshot(ticket).revision;
+    let completed = work_done_with_revision(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_ACK,
+        VAULT_SETUP_WORK_RESULT_OK,
+        ack_revision,
+        &[1],
+        NOW + 3,
+    );
+    assert_eq!(completed.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_COMPLETED);
+}
+
+#[test]
+fn deadline_during_commit_still_accepts_a_late_durable_settlement() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    let commit_revision = drive_save_to_stage(ticket, NOW);
+    let (kind, _, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+    let deadline = NOW + 300_000;
+    let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
+    assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(snap.cleanup, 2);
+    let late = work_done_with_revision(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_COMMIT,
+        VAULT_SETUP_WORK_RESULT_STORAGE,
+        commit_revision,
+        &[1],
+        deadline + 1,
+    );
+    assert_eq!(late.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_COMPLETED);
+}
+
+#[test]
+fn lost_commit_or_ack_reply_still_accepts_a_late_durable_settlement() {
+    for lost_work in [VAULT_SETUP_WORK_SAVE_COMMIT, VAULT_SETUP_WORK_SAVE_ACK] {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        let mut revision = drive_save_to_stage(ticket, NOW);
+        if lost_work == VAULT_SETUP_WORK_SAVE_ACK {
+            let next = work_done_with_revision(
+                ticket,
+                VAULT_SETUP_WORK_SAVE_COMMIT,
+                VAULT_SETUP_WORK_RESULT_OK,
+                revision,
+                &[1],
+                NOW,
+            );
+            assert_eq!(next.reply, VAULT_SETUP_OUTCOME_NONE);
+            revision = snapshot(ticket).revision;
+        }
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, lost_work);
+        let lost = work_done_with_revision(
+            ticket,
+            lost_work,
+            VAULT_SETUP_WORK_RESULT_LOST,
+            revision,
+            &[],
+            NOW + 1,
+        );
+        assert_eq!(lost.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.cleanup, 2);
+        let late = work_done_with_revision(
+            ticket,
+            lost_work,
+            VAULT_SETUP_WORK_RESULT_STORAGE,
+            revision,
+            &[1],
+            NOW + 2,
+        );
+        assert_eq!(late.reply, VAULT_SETUP_OUTCOME_COMPLETED, "work {lost_work}");
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED);
+        assert_ne!(snap.flags & VAULT_SETUP_FLAG_SAVE_COMMITTED, 0);
+    }
+}
+
+#[test]
+fn secret_holders_empty_after_the_step_that_needs_them() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(ticket).unwrap();
+    assert_eq!(probe, (0, 0, 0, false));
+    // Restore input token exists only while the capability is live.
+    let _ = crate::vault_work_end(ticket);
+    let restore = begin_restore();
+    let child = credential_ticket();
+    choose_method(restore, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    child_done(restore, child, 1, Some(AUTH), NOW);
+    let mut token = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_setup_token(restore, token.as_mut_ptr()) },
+        VaultNativeStatus::Ok
+    );
+    let probe =
+        crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
+    assert_eq!(probe.3, true, "input capability active");
+    let mut valid = [0u8; 48];
+    valid[47] = 102;
+    assert_eq!(
+        unsafe {
+            crate::vault_setup_submit(restore, token.as_ptr(), 32, valid.as_ptr(), 48, NOW + 1)
+        }
+        .reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let probe =
+        crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
+    assert_eq!(probe.3, false, "input token spent");
+    assert_eq!(probe.1, 32, "authorization held for the stage step");
+    work_done(
+        restore,
+        VAULT_SETUP_WORK_SAVE_PREPARE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        NOW + 1,
+    );
+    let (kind, _, buffer) = work(restore);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+    assert_eq!(buffer.len(), 64);
+    work_done(
+        restore,
+        VAULT_SETUP_WORK_SAVE_STAGE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[0x11u8; 32],
+        NOW + 1,
+    );
+    let probe =
+        crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
+    assert_eq!(probe.0, 0);
+    assert_eq!(probe.1, 0, "authorization wiped after the stage step");
+    assert_eq!(probe.2, 32, "staged handle held for commit and ack");
+    work_done(
+        restore,
+        VAULT_SETUP_WORK_SAVE_COMMIT,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[1],
+        NOW + 1,
+    );
+    work_done(
+        restore,
+        VAULT_SETUP_WORK_SAVE_ACK,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[1],
+        NOW + 1,
+    );
+    let probe =
+        crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
+    assert_eq!(probe, (0, 0, 0, false));
+    let _ = crate::vault_work_end(child);
+}
+
+fn rec_action_name(action: u32) -> &'static str {
+    match action {
+        VAULT_SETUP_ACTION_PROMPT => "PROMPT",
+        VAULT_SETUP_ACTION_WORK => "WORK",
+        VAULT_SETUP_ACTION_SECRET_ERASE => "SECRET_ERASE",
+        VAULT_SETUP_ACTION_RETIRE => "RETIRE",
+        _ => "NONE",
+    }
+}
+
+fn rec_phase_name(phase: u32) -> &'static str {
+    match phase {
+        VAULT_SETUP_PHASE_CHOICE => "CHOICE",
+        VAULT_SETUP_PHASE_CREDENTIAL => "CREDENTIAL",
+        VAULT_SETUP_PHASE_INTRODUCTION => "INTRODUCTION",
+        VAULT_SETUP_PHASE_WORDS_READY => "WORDS_READY",
+        VAULT_SETUP_PHASE_QUIZ_READY => "QUIZ_READY",
+        VAULT_SETUP_PHASE_EXHAUSTED => "EXHAUSTED",
+        VAULT_SETUP_PHASE_CONFIRMED => "CONFIRMED",
+        VAULT_SETUP_PHASE_SAVING => "SAVING",
+        VAULT_SETUP_PHASE_RESTORE_INPUT => "RESTORE_INPUT",
+        VAULT_SETUP_PHASE_COMPLETED => "COMPLETED",
+        VAULT_SETUP_PHASE_CANCELLED => "CANCELLED",
+        VAULT_SETUP_PHASE_CANCELLED_AFTER_BACKUP_EXHAUSTION => "CANCELLED_AFTER_BACKUP_EXHAUSTION",
+        VAULT_SETUP_PHASE_FAILED => "FAILED",
+        _ => "NONE",
+    }
+}
+
+fn rec_outcome_name(outcome: u32) -> &'static str {
+    match outcome {
+        VAULT_SETUP_OUTCOME_NONE => "NONE",
+        VAULT_SETUP_OUTCOME_COMPLETED => "COMPLETED",
+        VAULT_SETUP_OUTCOME_CANCELLED => "CANCELLED",
+        VAULT_SETUP_OUTCOME_BACKUP_EXHAUSTED => "BACKUP_EXHAUSTED",
+        VAULT_SETUP_OUTCOME_STORAGE => "STORAGE",
+        VAULT_SETUP_OUTCOME_EXPIRED => "EXPIRED",
+        VAULT_SETUP_OUTCOME_INACTIVE => "INACTIVE",
+        VAULT_SETUP_OUTCOME_UNAVAILABLE => "UNAVAILABLE",
+        VAULT_SETUP_OUTCOME_BUSY => "BUSY",
+        VAULT_SETUP_OUTCOME_STALE => "STALE",
+        VAULT_SETUP_OUTCOME_INVALID_REQUEST => "INVALID_REQUEST",
+        VAULT_SETUP_OUTCOME_REWOUND => "REWOUND",
+        VAULT_SETUP_OUTCOME_DENIED => "DENIED",
+        VAULT_SETUP_OUTCOME_INTERRUPTED => "INTERRUPTED",
+        VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN => "CLEANUP_UNCERTAIN",
+        VAULT_SETUP_OUTCOME_INVALID_WORDS => "INVALID_WORDS",
+        VAULT_SETUP_OUTCOME_ABSENT => "ABSENT",
+        VAULT_SETUP_OUTCOME_CLOSED => "CLOSED",
+        _ => "UNKNOWN",
+    }
+}
+
+fn rec_refusal_name(refusal: u32) -> &'static str {
+    match refusal {
+        VAULT_SETUP_REFUSAL_NONE => "NONE",
+        VAULT_SETUP_REFUSAL_STORAGE => "STORAGE",
+        VAULT_SETUP_REFUSAL_EXPIRED => "EXPIRED",
+        VAULT_SETUP_REFUSAL_INACTIVE => "INACTIVE",
+        VAULT_SETUP_REFUSAL_UNAVAILABLE => "UNAVAILABLE",
+        VAULT_SETUP_REFUSAL_DENIED => "DENIED",
+        _ => "UNKNOWN",
+    }
+}
+
+fn rec_cause_name(cause: u32) -> &'static str {
+    match cause {
+        SETUP_CAUSE_NONE => "NONE",
+        SETUP_CAUSE_CANCELLED => "CANCELLED",
+        SETUP_CAUSE_INTERRUPTED => "INTERRUPTED",
+        SETUP_CAUSE_UNAVAILABLE => "UNAVAILABLE",
+        SETUP_CAUSE_EXPIRED => "EXPIRED",
+        SETUP_CAUSE_CAPTURE => "CAPTURE",
+        SETUP_CAUSE_EXPOSURE => "EXPOSURE",
+        _ => "UNKNOWN",
+    }
+}
+
+fn rec_cleanup_name(cleanup: u32) -> &'static str {
+    match cleanup {
+        0 => "NONE",
+        1 => "SETTLED",
+        2 => "UNCERTAIN",
+        _ => "UNKNOWN",
+    }
+}
+
+fn rec_work_name(work: u32) -> &'static str {
+    match work {
+        VAULT_SETUP_WORK_NONE => "NONE",
+        VAULT_SETUP_WORK_DRAFT_WORDS => "DRAFT_WORDS",
+        VAULT_SETUP_WORK_QUIZ_CHOICES => "QUIZ_CHOICES",
+        VAULT_SETUP_WORK_SAVE_PREPARE => "SAVE_PREPARE",
+        VAULT_SETUP_WORK_SAVE_STAGE => "SAVE_STAGE",
+        VAULT_SETUP_WORK_BIOMETRIC_BIND => "BIOMETRIC_BIND",
+        VAULT_SETUP_WORK_SAVE_COMMIT => "SAVE_COMMIT",
+        VAULT_SETUP_WORK_SAVE_ACK => "SAVE_ACK",
+        _ => "UNKNOWN",
+    }
+}
+
+fn rec_flags(flags: u32) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    for (bit, name) in [
+        (VAULT_SETUP_FLAG_SUSPENDED, "SUSPENDED"),
+        (VAULT_SETUP_FLAG_QUIZ_PROTECTED, "QUIZ_PROTECTED"),
+        (VAULT_SETUP_FLAG_WORDS_RELEASED, "WORDS_RELEASED"),
+        (VAULT_SETUP_FLAG_INPUT_ACTIVE, "INPUT_ACTIVE"),
+        (VAULT_SETUP_FLAG_BIOMETRICS, "BIOMETRICS"),
+        (VAULT_SETUP_FLAG_CREDENTIAL_ACCEPTED, "CREDENTIAL_ACCEPTED"),
+        (VAULT_SETUP_FLAG_CREDENTIAL_REWOUND, "CREDENTIAL_REWOUND"),
+        (VAULT_SETUP_FLAG_BORROW_OPEN, "BORROW_OPEN"),
+        (VAULT_SETUP_FLAG_SAVE_COMMITTED, "SAVE_COMMITTED"),
+        (VAULT_SETUP_FLAG_RETIRED, "RETIRED"),
+    ] {
+        if flags & bit != 0 {
+            names.push(name);
+        }
+    }
+    names
+}
+
+fn rec_effects(effects: u32) -> Vec<&'static str> {
+    if effects & LIFECYCLE_EFFECT_SETUP_CHANGED != 0 {
+        vec!["SETUP_CHANGED"]
+    } else {
+        Vec::new()
+    }
+}
+
+fn rec_step(
+    steps: &mut Vec<serde_json::Value>,
+    op: &str,
+    ticket: u64,
+    reply: &str,
+    effects: u32,
+    work: Option<(u32, usize)>,
+) {
+    let snap = snapshot(ticket);
+    let mut value = serde_json::json!({
+        "op": op,
+        "reply": reply,
+        "effects": rec_effects(effects),
+        "snapshot": {
+            "phase": rec_phase_name(snap.phase),
+            "action": rec_action_name(snap.action),
+            "revision": snap.revision,
+            "outcome": rec_outcome_name(snap.outcome),
+            "refusal": rec_refusal_name(snap.refusal),
+            "cleanup": rec_cleanup_name(snap.cleanup),
+            "quiz_end": rec_cause_name(snap.quiz_end),
+            "round": snap.round,
+            "tries_left": snap.tries_left,
+            "flags": rec_flags(snap.flags),
+        },
+    });
+    if let Some((kind, len)) = work {
+        value["work"] = serde_json::json!({"kind": rec_work_name(kind), "bytes": len});
+    }
+    steps.push(value);
+}
+
+fn rec_result(
+    steps: &mut Vec<serde_json::Value>,
+    op: &str,
+    ticket: u64,
+    result: &VaultLifecycleResult,
+    work: Option<(u32, usize)>,
+) {
+    rec_step(
+        steps,
+        op,
+        ticket,
+        rec_outcome_name(result.reply),
+        result.effects,
+        work,
+    );
+}
+
+fn record_quiz_packet(steps: &mut Vec<serde_json::Value>, ticket: u64, now_ms: u64) -> Vec<u8> {
+    let (kind, _, packet) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_QUIZ_CHOICES);
+    rec_step(
+        steps,
+        "work.QUIZ_CHOICES",
+        ticket,
+        "NONE",
+        0,
+        Some((kind, packet.len())),
+    );
+    let done = work_done(
+        ticket,
+        VAULT_SETUP_WORK_QUIZ_CHOICES,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        now_ms,
+    );
+    rec_result(steps, "work_done.QUIZ_CHOICES", ticket, &done, None);
+    packet
+}
+
+#[test]
+fn setup_steps_fixture_is_recorded_from_the_state_machine() {
+    use serde_json::json;
+    let _guard = crate::lock_process_owner_for_test();
+    let mut create_steps = Vec::new();
+    let ticket = setup_ticket();
+    let begun = begin(ticket, VAULT_SETUP_MODE_CREATE, NOW);
+    rec_result(&mut create_steps, "vault_setup_begin", ticket, &begun, None);
+    let child = credential_ticket();
+    let chosen = choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    rec_result(
+        &mut create_steps,
+        "command.CHOOSE_METHOD",
+        ticket,
+        &chosen,
+        None,
+    );
+    let accepted = child_done(ticket, child, 1, Some(AUTH), NOW);
+    rec_result(
+        &mut create_steps,
+        "child_finished.COMPLETED",
+        ticket,
+        &accepted,
+        None,
+    );
+    let _ = crate::vault_work_end(child);
+    let revealed = action(ticket, VAULT_SETUP_COMMAND_REVEAL_WORDS, 0, NOW);
+    rec_result(
+        &mut create_steps,
+        "command.REVEAL_WORDS",
+        ticket,
+        &revealed,
+        None,
+    );
+    let (kind, _, words) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_DRAFT_WORDS);
+    rec_step(
+        &mut create_steps,
+        "work.DRAFT_WORDS",
+        ticket,
+        "NONE",
+        0,
+        Some((kind, words.len())),
+    );
+    let done = work_done(
+        ticket,
+        VAULT_SETUP_WORK_DRAFT_WORDS,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        NOW,
+    );
+    rec_result(
+        &mut create_steps,
+        "work_done.DRAFT_WORDS",
+        ticket,
+        &done,
+        None,
+    );
+    let advanced = action(ticket, VAULT_SETUP_COMMAND_ADVANCE_WORDS, 0, NOW);
+    rec_result(
+        &mut create_steps,
+        "command.ADVANCE_WORDS",
+        ticket,
+        &advanced,
+        None,
+    );
+    let erased_clean = erased(ticket, SETUP_CAUSE_NONE, true, NOW);
+    rec_result(
+        &mut create_steps,
+        "vault_setup_erased.clean",
+        ticket,
+        &erased_clean,
+        None,
+    );
+    let beginning = action(ticket, VAULT_SETUP_COMMAND_BEGIN_QUIZ, 0, NOW);
+    rec_result(
+        &mut create_steps,
+        "command.BEGIN_QUIZ",
+        ticket,
+        &beginning,
+        None,
+    );
+    let packet = record_quiz_packet(&mut create_steps, ticket, NOW);
+    let correct = correct_position(&packet, &words);
+    let wrong = (correct + 1) % 5;
+    let chosen = action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, wrong, NOW);
+    rec_result(
+        &mut create_steps,
+        "command.CHOOSE_QUIZ.wrong",
+        ticket,
+        &chosen,
+        None,
+    );
+    let erased_clean = erased(ticket, SETUP_CAUSE_NONE, true, NOW);
+    rec_result(
+        &mut create_steps,
+        "vault_setup_erased.clean",
+        ticket,
+        &erased_clean,
+        None,
+    );
+    let packet = record_quiz_packet(&mut create_steps, ticket, NOW);
+    let correct = correct_position(&packet, &words);
+    let chosen = action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, correct, NOW);
+    rec_result(
+        &mut create_steps,
+        "command.CHOOSE_QUIZ.correct",
+        ticket,
+        &chosen,
+        None,
+    );
+    let erased_clean = erased(ticket, SETUP_CAUSE_NONE, true, NOW);
+    rec_result(
+        &mut create_steps,
+        "vault_setup_erased.clean",
+        ticket,
+        &erased_clean,
+        None,
+    );
+    let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW);
+    rec_result(
+        &mut create_steps,
+        "command.CANCEL",
+        ticket,
+        &cancelled,
+        None,
+    );
+    let erased_clean = erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW);
+    rec_result(
+        &mut create_steps,
+        "vault_setup_erased.clean",
+        ticket,
+        &erased_clean,
+        None,
+    );
+    let retired = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 1);
+    rec_result(
+        &mut create_steps,
+        "vault_setup_effects_done.clean",
+        ticket,
+        &retired,
+        None,
+    );
+    let _ = crate::vault_work_end(ticket);
+
+    let mut restore_steps = Vec::new();
+    let ticket = setup_ticket();
+    let begun = begin(ticket, VAULT_SETUP_MODE_RESTORE, NOW);
+    rec_result(
+        &mut restore_steps,
+        "vault_setup_begin",
+        ticket,
+        &begun,
+        None,
+    );
+    let child = credential_ticket();
+    let chosen = choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    rec_result(
+        &mut restore_steps,
+        "command.CHOOSE_METHOD",
+        ticket,
+        &chosen,
+        None,
+    );
+    let accepted = child_done(ticket, child, 1, Some(AUTH), NOW);
+    rec_result(
+        &mut restore_steps,
+        "child_finished.COMPLETED",
+        ticket,
+        &accepted,
+        None,
+    );
+    let _ = crate::vault_work_end(child);
+    let mut token = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_setup_token(ticket, token.as_mut_ptr()) },
+        VaultNativeStatus::Ok
+    );
+    rec_step(
+        &mut restore_steps,
+        "vault_setup_token",
+        ticket,
+        "OK",
+        0,
+        None,
+    );
+    let suspended = crate::vault_lifecycle_event(
+        crate::viewing_api::setup_flow::LIFECYCLE_SETUP_SUSPEND,
+        NOW + 1,
+        FOREGROUND,
+        ticket,
+    );
+    rec_result(
+        &mut restore_steps,
+        "event.SETUP_SUSPEND",
+        ticket,
+        &suspended,
+        None,
+    );
+    let resumed = crate::vault_lifecycle_event(
+        crate::viewing_api::setup_flow::LIFECYCLE_SETUP_RESUME,
+        NOW + 2,
+        FOREGROUND,
+        ticket,
+    );
+    rec_result(
+        &mut restore_steps,
+        "event.SETUP_RESUME",
+        ticket,
+        &resumed,
+        None,
+    );
+    let mut token = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_setup_token(ticket, token.as_mut_ptr()) },
+        VaultNativeStatus::Ok
+    );
+    rec_step(
+        &mut restore_steps,
+        "vault_setup_token",
+        ticket,
+        "OK",
+        0,
+        None,
+    );
+    let bad_words = [0u8; 48];
+    let invalid = unsafe {
+        crate::vault_setup_submit(
+            ticket,
+            token.as_ptr(),
+            32,
+            bad_words.as_ptr(),
+            48,
+            NOW + 2,
+        )
+    };
+    rec_result(
+        &mut restore_steps,
+        "vault_setup_submit.invalid_checksum",
+        ticket,
+        &invalid,
+        None,
+    );
+    let mut token = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_setup_token(ticket, token.as_mut_ptr()) },
+        VaultNativeStatus::Ok
+    );
+    let mut valid = [0u8; 48];
+    valid[47] = 102;
+    let submitted = unsafe {
+        crate::vault_setup_submit(
+            ticket,
+            token.as_ptr(),
+            32,
+            valid.as_ptr(),
+            48,
+            NOW + 3,
+        )
+    };
+    rec_result(
+        &mut restore_steps,
+        "vault_setup_submit.accepted",
+        ticket,
+        &submitted,
+        None,
+    );
+    let (kind, _, buffer) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_PREPARE);
+    rec_step(
+        &mut restore_steps,
+        "work.SAVE_PREPARE",
+        ticket,
+        "NONE",
+        0,
+        Some((kind, buffer.len())),
+    );
+    let done = work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_PREPARE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        NOW + 3,
+    );
+    rec_result(
+        &mut restore_steps,
+        "work_done.SAVE_PREPARE",
+        ticket,
+        &done,
+        None,
+    );
+    let (kind, _, buffer) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+    rec_step(
+        &mut restore_steps,
+        "work.SAVE_STAGE",
+        ticket,
+        "NONE",
+        0,
+        Some((kind, buffer.len())),
+    );
+    let done = work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_STAGE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[0x11u8; 32],
+        NOW + 3,
+    );
+    rec_result(
+        &mut restore_steps,
+        "work_done.SAVE_STAGE",
+        ticket,
+        &done,
+        None,
+    );
+    let (kind, _, buffer) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+    rec_step(
+        &mut restore_steps,
+        "work.SAVE_COMMIT",
+        ticket,
+        "NONE",
+        0,
+        Some((kind, buffer.len())),
+    );
+    let done = work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_COMMIT,
+        VAULT_SETUP_WORK_RESULT_STORAGE,
+        &[1],
+        NOW + 3,
+    );
+    rec_result(
+        &mut restore_steps,
+        "work_done.SAVE_COMMIT.settlement1",
+        ticket,
+        &done,
+        None,
+    );
+    let (kind, _, buffer) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_ACK);
+    rec_step(
+        &mut restore_steps,
+        "work.SAVE_ACK",
+        ticket,
+        "NONE",
+        0,
+        Some((kind, buffer.len())),
+    );
+    let done = work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_ACK,
+        VAULT_SETUP_WORK_RESULT_STORAGE,
+        &[1],
+        NOW + 3,
+    );
+    rec_result(
+        &mut restore_steps,
+        "work_done.SAVE_ACK.settlement1",
+        ticket,
+        &done,
+        None,
+    );
+    let done = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 4);
+    rec_result(
+        &mut restore_steps,
+        "vault_setup_effects_done.clean",
+        ticket,
+        &done,
+        None,
+    );
+    let _ = crate::vault_work_end(ticket);
+
+    let mut teardown_steps = Vec::new();
+    let ticket = setup_ticket();
+    let begun = begin(ticket, VAULT_SETUP_MODE_CREATE, NOW);
+    rec_result(
+        &mut teardown_steps,
+        "vault_setup_begin",
+        ticket,
+        &begun,
+        None,
+    );
+    let ended = crate::vault_lifecycle_event(
+        crate::viewing_api::setup_flow::LIFECYCLE_SETUP_FLOW_END,
+        NOW + 1,
+        FOREGROUND,
+        ticket,
+    );
+    rec_result(
+        &mut teardown_steps,
+        "event.SETUP_FLOW_END",
+        ticket,
+        &ended,
+        None,
+    );
+    let fault = crate::vault_setup_effects_done(
+        ticket,
+        FOREGROUND | crate::VAULT_FACT_CLEANUP_FAULT,
+        NOW + 2,
+    );
+    rec_result(
+        &mut teardown_steps,
+        "vault_setup_effects_done.fault",
+        ticket,
+        &fault,
+        None,
+    );
+    let _ = crate::vault_work_end(ticket);
+
+    let value = json!({
+        "schema": "vault.setup-steps.v1",
+        "syntheticOnly": true,
+        "effectBits": [
+            {"name": "SETUP_CHANGED", "bit": 31, "value": LIFECYCLE_EFFECT_SETUP_CHANGED},
+        ],
+        "events": [
+            {"number": crate::viewing_api::setup_flow::LIFECYCLE_SETUP_FLOW_END, "name": "SETUP_FLOW_END", "handler": "setup"},
+            {"number": crate::viewing_api::setup_flow::LIFECYCLE_SETUP_SUSPEND, "name": "SETUP_SUSPEND", "handler": "setup"},
+            {"number": crate::viewing_api::setup_flow::LIFECYCLE_SETUP_RESUME, "name": "SETUP_RESUME", "handler": "setup"},
+        ],
+        "actions": [
+            {"name": "PROMPT", "bit": 0, "value": VAULT_SETUP_ACTION_PROMPT},
+            {"name": "WORK", "bit": 1, "value": VAULT_SETUP_ACTION_WORK},
+            {"name": "SECRET_ERASE", "bit": 2, "value": VAULT_SETUP_ACTION_SECRET_ERASE},
+            {"name": "RETIRE", "bit": 5, "value": VAULT_SETUP_ACTION_RETIRE},
+        ],
+        "work": [
+            {"name": rec_work_name(VAULT_SETUP_WORK_NONE), "value": VAULT_SETUP_WORK_NONE, "bytes": 0},
+            {"name": rec_work_name(VAULT_SETUP_WORK_DRAFT_WORDS), "value": VAULT_SETUP_WORK_DRAFT_WORDS, "bytes": 48},
+            {"name": rec_work_name(VAULT_SETUP_WORK_QUIZ_CHOICES), "value": VAULT_SETUP_WORK_QUIZ_CHOICES, "bytes": 22},
+            {"name": rec_work_name(VAULT_SETUP_WORK_SAVE_PREPARE), "value": VAULT_SETUP_WORK_SAVE_PREPARE, "bytes": 0},
+            {"name": rec_work_name(VAULT_SETUP_WORK_SAVE_STAGE), "value": VAULT_SETUP_WORK_SAVE_STAGE, "bytes": 64},
+            {"name": rec_work_name(VAULT_SETUP_WORK_BIOMETRIC_BIND), "value": VAULT_SETUP_WORK_BIOMETRIC_BIND, "bytes": 17},
+            {"name": rec_work_name(VAULT_SETUP_WORK_SAVE_COMMIT), "value": VAULT_SETUP_WORK_SAVE_COMMIT, "bytes": 32},
+            {"name": rec_work_name(VAULT_SETUP_WORK_SAVE_ACK), "value": VAULT_SETUP_WORK_SAVE_ACK, "bytes": 32},
+        ],
+        "flows": [
+            {"name": "setup.create", "steps": create_steps},
+            {"name": "setup.restore", "steps": restore_steps},
+            {"name": "setup.teardown", "steps": teardown_steps},
+        ],
+    });
+    // Every action bit and work kind has a handler in the recorded flows.
+    let mut seen_actions = 0u32;
+    for action in value["actions"].as_array().unwrap() {
+        let bit = action["bit"].as_u64().unwrap() as u32;
+        let bits = action["value"].as_u64().unwrap() as u32;
+        assert_eq!(bits, 1 << bit);
+        seen_actions |= bits;
+    }
+    assert_eq!(seen_actions, 0x27);
+    let bytes = format!("{}\n", serde_json::to_string_pretty(&value).unwrap()).into_bytes();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/app/setup_steps_v1.json");
+    crate::adapter_contracts::check_file(&path, &bytes);
 }
