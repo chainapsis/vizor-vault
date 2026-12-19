@@ -48,7 +48,13 @@ pub const VAULT_CREDENTIAL_KIND_NETWORK_SWITCH: u32 = 7;
 
 /// Operation wire purpose values.
 pub const VAULT_CREDENTIAL_PURPOSE_UNLOCK: u32 = 1;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_PURPOSE_CURRENT: u32 = 2;
 pub const VAULT_CREDENTIAL_PURPOSE_SET: u32 = 3;
 pub const VAULT_CREDENTIAL_PURPOSE_CONFIRM: u32 = 4;
@@ -63,13 +69,31 @@ pub const VAULT_CREDENTIAL_FEEDBACK_MISMATCH: u32 = 1;
 pub const VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH: u32 = 2;
 pub const VAULT_CREDENTIAL_FEEDBACK_DUPLICATE: u32 = 3;
 pub const VAULT_CREDENTIAL_FEEDBACK_BIOMETRIC_CANCELLED: u32 = 4;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_FEEDBACK_FACE_ID_UNAVAILABLE: u32 = 5;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_FEEDBACK_TOUCH_ID_UNAVAILABLE: u32 = 6;
 pub const VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE: u32 = 7;
 pub const VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_LOCKED_OUT: u32 = 8;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_FEEDBACK_DELAYED: u32 = 9;
 
 /// Ordered native actions in one snapshot revision. A snapshot names at most
@@ -94,15 +118,10 @@ pub const VAULT_CREDENTIAL_WORK_LOG_RETIRE: u32 = 6;
 pub const VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE: u32 = 7;
 
 pub const VAULT_CREDENTIAL_WORK_RESULT_OK: u32 = 0;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_WORK_RESULT_FAILED: u32 = 1;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_WORK_RESULT_UNREADABLE: u32 = 2;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_WORK_RESULT_UNCERTAIN: u32 = 3;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_WORK_RESULT_LOST: u32 = 4;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_WORK_RESULT_MISMATCH: u32 = 5;
 
 pub const VAULT_CREDENTIAL_BIOMETRIC_SUCCESS: u32 = 1;
@@ -138,17 +157,34 @@ pub const VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION: u32 = 9;
 pub const VAULT_CREDENTIAL_OUTCOME_BUSY: u32 = 10;
 pub const VAULT_CREDENTIAL_OUTCOME_INACTIVE: u32 = 11;
 pub const VAULT_CREDENTIAL_OUTCOME_EXPIRED: u32 = 12;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_OUTCOME_DENIED: u32 = 13;
 pub const VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE: u32 = 14;
 pub const VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED: u32 = 15;
 pub const VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN: u32 = 16;
 pub const VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST: u32 = 17;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING: u32 = 18;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT: u32 = 19;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_OUTCOME_INVALID_LEASE: u32 = 20;
 pub const VAULT_CREDENTIAL_OUTCOME_CONSUMED: u32 = 21;
 
@@ -372,7 +408,7 @@ fn verification_intent_nonempty(intent: &[u8]) -> bool {
 fn intent_biometric_purpose(kind: u32, intent: &[u8]) -> Option<u32> {
     match kind {
         VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
-            if intent.len() == 33 && matches!(intent[0], 1 | 2 | 3) =>
+            if intent.len() == 33 && matches!(intent[0], 1..=3) =>
         {
             Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_SIGNING)
         }
@@ -1013,12 +1049,11 @@ fn begin_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     };
-    if let Some(parent_kind) = expected_parent {
-        if !owner.private_work.live(parent)
-            || owner.private_work.kinds_of(&[parent]) != 1 << parent_kind
-        {
-            return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
-        }
+    if let Some(parent_kind) = expected_parent
+        && (!owner.private_work.live(parent)
+            || owner.private_work.kinds_of(&[parent]) != 1 << parent_kind)
+    {
+        return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
     }
     let admission = if parent == 0 {
         crate::viewing_api::admission::decide_start(&owner, facts)
@@ -1056,10 +1091,11 @@ fn begin_inner(
     {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_BUSY);
     }
-    if let Some(old) = owner.operation.flow.take() {
-        if old.kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL && old.parent != 0 {
-            owner.operation.remember_parent(old.parent);
-        }
+    if let Some(old) = owner.operation.flow.take()
+        && old.kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+        && old.parent != 0
+    {
+        owner.operation.remember_parent(old.parent);
     }
     let admission_identity = if reauthorize {
         let Some(identity) = selected_credential_identity(&owner) else {
@@ -1386,7 +1422,7 @@ unsafe fn credential_submit_impl(
         Ok(value) if value.len() == 32 => value,
         _ => return invalid_input_result(),
     };
-    let result = {
+    {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
@@ -1447,8 +1483,7 @@ unsafe fn credential_submit_impl(
         flow.generation = flow.generation.wrapping_add(1);
         flow.advance(Phase::Root, VAULT_CREDENTIAL_ACTION_ROOT_READ);
         result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-    };
-    result
+    }
 }
 
 fn work_done_root(
@@ -2306,12 +2341,11 @@ fn credential_biometric_done_impl(
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
-    if let Ok(owner) = healthy_lock() {
-        if let Some(flow) = owner.operation.current(ticket)
-            && flow.revision != revision
-        {
-            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
-        }
+    if let Ok(owner) = healthy_lock()
+        && let Some(flow) = owner.operation.current(ticket)
+        && flow.revision != revision
+    {
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
     }
     biometric_done_inner(ticket, outcome, now_ms)
 }
@@ -2465,16 +2499,10 @@ fn credential_commit_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
             }
             steps::STEP_STALE => {
-                let outcome = if flow.cancel_reason == Some(VAULT_CREDENTIAL_REASON_EXPIRED) {
-                    VAULT_CREDENTIAL_OUTCOME_EXPIRED
-                } else if let Some(reason) = flow.cancel_reason {
-                    if reason == VAULT_CREDENTIAL_REASON_USER {
-                        VAULT_CREDENTIAL_OUTCOME_CANCELLED
-                    } else {
-                        VAULT_CREDENTIAL_OUTCOME_CANCELLED
-                    }
-                } else {
-                    VAULT_CREDENTIAL_OUTCOME_STALE
+                let outcome = match flow.cancel_reason {
+                    Some(VAULT_CREDENTIAL_REASON_EXPIRED) => VAULT_CREDENTIAL_OUTCOME_EXPIRED,
+                    Some(_) => VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+                    None => VAULT_CREDENTIAL_OUTCOME_STALE,
                 };
                 flow.complete(outcome);
                 return result_for(flow, outcome, now_ms);
@@ -2847,6 +2875,10 @@ fn guarded_lifecycle(
     }
 }
 
+/// Starts a credential flow on the exact registered work ticket.
+/// # Safety
+/// `intent`, `session`, and `clock` must be null or readable for their stated
+/// bounded lengths during this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_credential_begin(
     ticket: u64,
@@ -2884,6 +2916,9 @@ pub unsafe extern "C" fn vault_credential_begin(
     })
 }
 
+/// Submits the one-use prompt token without any credential bytes.
+/// # Safety
+/// `token` must be null or readable for `token_len` bytes during this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_credential_submit(
     ticket: u64,
@@ -2896,6 +2931,10 @@ pub unsafe extern "C" fn vault_credential_submit(
     })
 }
 
+/// Borrows the credential and optional setup candidate exactly once.
+/// # Safety
+/// `credential` and `candidate` must be null or readable for their stated
+/// bounded lengths during this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_credential_probe(
     ticket: u64,
@@ -2917,6 +2956,9 @@ pub unsafe extern "C" fn vault_credential_probe(
     })
 }
 
+/// Reports the result of the current native work action.
+/// # Safety
+/// `bytes` must be null or readable for `len` bytes during this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_credential_work_done(
     ticket: u64,
