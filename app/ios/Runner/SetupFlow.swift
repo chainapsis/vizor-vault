@@ -185,7 +185,17 @@ final class IOSSetupFlowOwner {
     let now = IOSMonotonicClock.milliseconds()
     if (snap.action & VAULT_SETUP_ACTION_PROMPT) != 0 {
       lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+      if snap.phase == VAULT_SETUP_PHASE_CHOICE
+          || snap.phase == VAULT_SETUP_PHASE_INTRODUCTION
+          || snap.phase == VAULT_SETUP_PHASE_RESTORE_INPUT {
+        let cb = pendingContinue; pendingContinue = nil
+        cb?(Self.mapSnapshot(snap, id: id, generation: generation, capability: capability))
+      }
     } else if (snap.action & VAULT_SETUP_ACTION_WORK) != 0 {
+      if snap.phase == VAULT_SETUP_PHASE_WORDS_READY || snap.phase == VAULT_SETUP_PHASE_QUIZ_READY {
+        lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+        return
+      }
       var item = vault_setup_work(ticket)
       defer {
         if let p = item.bytes.data, item.bytes.len > 0 { _ = memset_s(p, item.bytes.len, 0, item.bytes.len) }
@@ -212,7 +222,10 @@ final class IOSSetupFlowOwner {
   func reportCurrentPhase() -> Bool { work.phase(VAULT_WORK_PHASE_RETAINED) }
 
   func suspendDisplay() {
-    guard !isTerminal else { return }
+    let s = rawSnapshot
+    guard !isTerminal,
+          s.phase == VAULT_SETUP_PHASE_WORDS_READY || s.phase == VAULT_SETUP_PHASE_QUIZ_READY
+            || (s.flags & VAULT_SETUP_FLAG_BORROW_OPEN) != 0 else { return }
     if let r = lifecycle?.send(VAULT_LIFECYCLE_SETUP_SUSPEND, ticket) { lifecycle?.apply(r) }
     idle.endSecret(owner: quizWakeOwner)
   }
@@ -305,6 +318,7 @@ final class IOSSetupFlowOwner {
   func proceed(_ request: IOSSetupFlowRequest, admitted: () -> Void = {}, reply: @escaping Reply) throws {
     precondition(Thread.isMainThread)
     guard work.live, matches(request), let rev = request.revision else { throw IOSVaultFailure.cancelled }
+    guard rev == Int64(rawSnapshot.revision) else { throw IOSVaultFailure.invalidInput }
     if let action = request.action {
       admitted()
       pendingContinue = reply
@@ -316,13 +330,15 @@ final class IOSSetupFlowOwner {
       case .save: cmd = VAULT_SETUP_COMMAND_SAVE
       case .resumeDisplay: cmd = VAULT_SETUP_COMMAND_RESUME_DISPLAY
       }
+      if action == .revealWords || action == .showWordsAgain {
+        lifecycle?.apply(vault_setup_action(ticket, cmd, UInt32(rev), 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
+        let cb = pendingContinue; pendingContinue = nil
+        cb?(snapshot)
+        return
+      }
       lifecycle?.apply(vault_setup_action(ticket, cmd, UInt32(rev), 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
       do {
         try continueBackup(action)
-        if action == .revealWords || action == .showWordsAgain {
-          let cb = pendingContinue; pendingContinue = nil
-          cb?(snapshot)
-        }
       } catch { interrupt((error as? IOSVaultFailure) ?? .native) }
       return
     }
@@ -332,13 +348,16 @@ final class IOSSetupFlowOwner {
     pendingContinue = reply
     let methodBits: UInt32 = (method == .pin ? 0 : 1) << 17
     let bioBit: UInt32 = useBiometrics ? (1 << 19) : 0
+    let isRewound = (rawSnapshot.flags & VAULT_SETUP_FLAG_CREDENTIAL_REWOUND) != 0
     do {
-      try start(method, useBiometrics) { [weak self] in
+      let starter = isRewound ? resumeCredential : start
+      try starter(method, useBiometrics) { [weak self] in
         guard let self else { return }
-        self.lifecycle?.apply(vault_setup_action(self.ticket, VAULT_SETUP_COMMAND_BACK,
-          self.rawSnapshot.revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
-        let cb = self.pendingContinue; self.pendingContinue = nil
-        cb?(self.snapshot)
+        let snap = self.rawSnapshot
+        if snap.phase != VAULT_SETUP_PHASE_CREDENTIAL {
+          let cb = self.pendingContinue; self.pendingContinue = nil
+          cb?(Self.mapSnapshot(snap, id: self.id, generation: self.generation, capability: self.capability))
+        }
       }
       let childTicket = credentialChildTicket()
       if childTicket != 0 {
@@ -351,6 +370,8 @@ final class IOSSetupFlowOwner {
   func completeCredentialRewind() {
     precondition(Thread.isMainThread)
     guard canRewindCredentialChild else { return }
+    lifecycle?.apply(vault_setup_action(ticket, VAULT_SETUP_COMMAND_BACK,
+      rawSnapshot.revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
     let reply = pendingContinue; pendingContinue = nil
     reply?(["version": 1, "id": id, "generation": generation, "revision": revision, "status": "rewound"])
   }

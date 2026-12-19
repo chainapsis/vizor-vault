@@ -343,7 +343,7 @@ extension NativeBridge {
         }
         let owner = IOSSetupFlowOwner(work: setupWork, id: request.id, generation: generation, mode: mode,
           lifecycle: self.vault.lifecycleDriver,
-          credentialChildTicket: { [weak self] in self?.flowContext.credentialOperations.activeWorkTicket ?? 0 },
+          credentialChildTicket: { [weak self] in self?.flowContext.rustCredentialRelay.activeWorkTicket ?? 0 },
           capability: self.setupCapability(),
           start: { [weak self, weak presenter, weak window, weak scene] method, useBiometrics, returned in
             guard let self, let presenter, let window, let scene, self.flowContext.setupFlow?.generation == generation,
@@ -592,11 +592,35 @@ extension NativeBridge {
           guard let self else { completion(.failure(.cancelled)); return }
           if request.setup {
             do {
-              guard let controller = self.flowContext.recoveryPresenter else { throw IOSVaultFailure.cancelled }
+              guard let flow = self.flowContext.setupFlow, flow.id == request.id, flow.generation == request.generation else {
+                throw IOSVaultFailure.cancelled
+              }
               self.flowContext.setupFlow?.displayReadStarted(request)
-              let packet = try request.round == nil ? controller.wordDisplayPacket(request) : controller.quizDisplayPacket(request)
-              if request.round == nil { self.flowContext.setupFlow?.deliveredWords(request) }
-              completion(.success(packet))
+              var item = vault_setup_work(flow.ticket)
+              defer {
+                if let p = item.bytes.data, item.bytes.len > 0 { _ = memset_s(p, item.bytes.len, 0, item.bytes.len) }
+                vault_mobile_free(item.bytes)
+              }
+              if item.status == 0, let ptr = item.bytes.data {
+                let dict = try IOSRecoveryDictionary.load(IOSDirectRecoveryNative().dictionary())
+                if request.round == nil && item.work == VAULT_SETUP_WORK_DRAFT_WORDS && item.bytes.len == 48 {
+                  let packet = try IOSWordDisplayPacket(request: request, dictionary: dict) { pos in
+                    (Int(ptr[pos * 2]) << 8) | Int(ptr[pos * 2 + 1])
+                  }
+                  completion(.success(packet))
+                  return
+                }
+                if request.round != nil && item.work == VAULT_SETUP_WORK_QUIZ_CHOICES && item.bytes.len == 22 {
+                  let tries = Int((flow.snapshot["triesLeft"] as? Int) ?? 3)
+                  let packet = try IOSWordDisplayPacket(request: request, dictionary: dict, triesLeft: tries) { pos in
+                    let off = 12 + pos * 2
+                    return (Int(ptr[off]) << 8) | Int(ptr[off + 1])
+                  }
+                  completion(.success(packet))
+                  return
+                }
+              }
+              throw IOSVaultFailure.cancelled
             } catch {
               let failure = (error as? IOSVaultFailure) ?? .native
               if request.round != nil { self.flowContext.setupFlow?.noteQuizFailure(failure) }

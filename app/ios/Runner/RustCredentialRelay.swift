@@ -153,6 +153,7 @@ final class IOSRustCredentialRelay {
   }
 
   var hasActiveFlow: Bool { precondition(Thread.isMainThread); return active != nil }
+  var activeWorkTicket: UInt64 { precondition(Thread.isMainThread); return active?.ticket ?? 0 }
   var isBusy: Bool { precondition(Thread.isMainThread); return active != nil || pendingParent != nil }
   var pendingParentID: String? { precondition(Thread.isMainThread); return pendingParent?.id }
   var currentPromptPurpose: UInt32 { precondition(Thread.isMainThread); return active?.lastPromptPurpose ?? 0 }
