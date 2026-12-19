@@ -697,7 +697,7 @@ fn capture_eligibility_duplicate_end_cancel_and_capture_cap() {
             0
         );
     }
-    assert_eq!(captures_len_for_test(), CAPTURE_CAPACITY);
+    assert_eq!(captures_len_for_test(), 64);
 
     // Only the one valid ROUND_RESPONSE row was recorded.
     assert_eq!(
@@ -1395,6 +1395,7 @@ fn waiting_cleared_failures_saturate_wait_across_hidden_and_respect_landed_rule(
         .status,
         VaultNativeStatus::Ok
     );
+    assert_eq!(waiting_failures_for_test(), 3);
     assert_eq!(
         read_rows(&session, DAY, VAULT_FACT_FOREGROUND).unwrap(),
         vec![(ActivityKind::Network as u8, DAY, 1)]
@@ -1882,6 +1883,62 @@ fn lock_between_failed_commit_and_cancel_keeps_release_proof() {
 }
 
 #[test]
+fn expiry_between_failed_commit_and_cancel_keeps_release_proof() {
+    let _guard = crate::global_c_abi_test_guard();
+    crate::storage::reset_for_test();
+    let dirs = TestDirs::new();
+    dirs.install_all();
+    let (root, _session) = setup_store_and_open_wallet(b"012345", 0);
+    let wallet_id = current_wallet_id();
+    let key = wallet_key(&wallet_id);
+    let log_file = dirs.log.join(key_hex(&key));
+    assert_eq!(
+        vault_security_event(
+            VAULT_SECURITY_EVENT_RECORD,
+            VAULT_FACT_FOREGROUND,
+            u64::from(VAULT_SECURITY_SOURCE_SETUP_CREATED),
+            DAY,
+        )
+        .flags,
+        VAULT_SECURITY_FLAG_LOG_FLUSH
+    );
+    assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
+    assert!(log_file.exists());
+    let token = stage_removal(&root, b"012345", 2_000);
+    arm_fault_after(FaultStage::BeforeRename, 1, || {
+        Err(io::Error::other("pre-doc-rename"))
+    });
+    let failed = wallet_call(
+        VAULT_WALLET_COMMAND_COMMIT,
+        [&[], &[], &[], &[], &[], &[], &token, &[]],
+    );
+    clear_fault();
+    assert_eq!(failed.code, STORAGE);
+    assert_eq!(failed.extra.as_slice(), &[UNCHANGED]);
+    assert!(!log_file.exists());
+    assert!(LOG_STATE.lock().unwrap().retired.contains(&key));
+    let before = crate::storage::with_wallet(|files| {
+        Ok(files.document()?.map(|document| document.to_vec()))
+    })
+    .unwrap();
+    crate::wallet_api::mark_entry_deadline_expired_for_test();
+    let cancel = wallet_call(10, [&[], &[], &[], &[], &[], &[], &token, &[]]);
+    assert_eq!(cancel.code, OK);
+    assert_eq!(cancel.extra.as_slice(), &[UNCHANGED]);
+    assert!(
+        !LOG_STATE.lock().unwrap().retired.contains(&key),
+        "expiry after a failed commit must release the proved unchanged fence"
+    );
+    assert_eq!(
+        crate::storage::with_wallet(|files| {
+            Ok(files.document()?.map(|document| document.to_vec()))
+        })
+        .unwrap(),
+        before
+    );
+}
+
+#[test]
 fn temporary_log_files_are_cleaned_at_install_and_retire() {
     let _guard = crate::global_c_abi_test_guard();
     crate::storage::reset_for_test();
@@ -2119,27 +2176,59 @@ fn retired_log_commands_are_invalid_and_uninstalled_delete_fails_closed() {
     assert_eq!(cancelled.code, OK);
     assert_eq!(cancelled.extra.as_slice(), &[UNCHANGED]);
     assert!(!dirs.log.exists());
-
-    // A poisoned log state lock also refuses deletion before document mutation.
-    let token = stage_removal(&root, b"012345", 5_000);
-    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _guard = LOG_STATE.lock().unwrap();
-        panic!("poison log state");
-    }));
-    assert!(poisoned.is_err());
-    let refused = wallet_call(
-        VAULT_WALLET_COMMAND_COMMIT,
-        [&[], &[], &[], &[], &[], &[], &token, &[]],
-    );
-    assert_eq!(refused.code, STORAGE);
-    assert_eq!(refused.extra.as_slice(), &[UNCHANGED]);
-    let unchanged = crate::storage::with_wallet(|files| {
-        Ok(files.document()?.map(|document| document.to_vec()))
-    })
-    .unwrap();
-    assert_eq!(before, unchanged, "poisoned log must refuse deletion");
     let _ = session;
     let _ = wallet_id;
+    crate::storage::reset_for_test();
+}
+
+#[test]
+fn poisoned_log_dir_or_state_refuses_delete_before_document_mutation() {
+    let _guard = crate::global_c_abi_test_guard();
+    for poison in ["dir", "state"] {
+        crate::storage::reset_for_test();
+        let dirs = TestDirs::new();
+        dirs.install_all();
+        let (root, _session) = setup_store_and_open_wallet(b"012345", 0);
+        let before = crate::storage::with_wallet(|files| {
+            Ok(files.document()?.map(|document| document.to_vec()))
+        })
+        .unwrap();
+        assert!(before.is_some());
+        let token = stage_removal(&root, b"012345", 4_000);
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if poison == "dir" {
+                let _guard = LOG_DIR.lock().unwrap();
+                panic!("poison log dir");
+            } else {
+                let _guard = LOG_STATE.lock().unwrap();
+                panic!("poison log state");
+            }
+        }));
+        assert!(poisoned.is_err());
+        let refused = wallet_call(
+            VAULT_WALLET_COMMAND_COMMIT,
+            [&[], &[], &[], &[], &[], &[], &token, &[]],
+        );
+        assert_eq!(refused.code, STORAGE, "poison {poison}");
+        assert_eq!(refused.extra.as_slice(), &[UNCHANGED], "poison {poison}");
+        let unchanged = crate::storage::with_wallet(|files| {
+            Ok(files.document()?.map(|document| document.to_vec()))
+        })
+        .unwrap();
+        assert_eq!(
+            before, unchanged,
+            "poisoned log {poison} must refuse deletion"
+        );
+        let cancelled = wallet_call(10, [&[], &[], &[], &[], &[], &[], &token, &[]]);
+        assert_eq!(cancelled.code, OK, "poison {poison}");
+        assert_eq!(
+            cancelled.extra.as_slice(),
+            &[UNCHANGED],
+            "poison {poison} cancellation proves unchanged"
+        );
+        lock_wallet();
+        crate::storage::reset_for_test();
+    }
 }
 
 fn record_fixture_json() -> String {

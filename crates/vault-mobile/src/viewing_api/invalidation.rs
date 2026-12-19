@@ -62,7 +62,9 @@ pub(super) fn begin_invalidation(
         });
     }
     if let Some(active) = owner.active_hidden.take() {
-        crate::storage::security_log::retire_hidden(owner.generation);
+        if !wallet_lock {
+            crate::storage::security_log::retire_hidden(owner.generation);
+        }
         owner.closing_hidden = Some(ClosingHiddenContext {
             token: if wallet_lock {
                 active.token
