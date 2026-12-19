@@ -831,7 +831,7 @@ final class VaultTests: XCTestCase {
     let (vault, _, store, directory) = try VaultTests().actualMultiWalletCoordinatorWithStore(
       sessions: FaultVaultSessions(), admission: admission, storageGate: storageGate)
     let bridge = NativeBridge(
-      testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+      testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
       testVault: vault, admission: admission, testPresentationSafe: { true },
       testCameraAuthorized: { true }, testMultiWallet: store)
     return (bridge, vault, store, directory)
@@ -1446,7 +1446,8 @@ final class VaultTests: XCTestCase {
                               "resume": VAULT_ADMIT_RESUME, "camera": VAULT_ADMIT_CAMERA, "owned": VAULT_ADMIT_OWNED])
     XCTAssertEqual(try numbers("facts"), [
       "foreground": VAULT_FACT_FOREGROUND, "cleanupFault": VAULT_FACT_CLEANUP_FAULT, "root": VAULT_FACT_ROOT,
-      "operation": VAULT_FACT_OPERATION, "stale": VAULT_FACT_STALE])
+      "operation": VAULT_FACT_OPERATION, "presentation": VAULT_FACT_PRESENTATION,
+      "stale": VAULT_FACT_STALE])
     XCTAssertEqual(decisions, ["ok": VAULT_ADMISSION_OK, "storage": VAULT_ADMISSION_STORAGE,
                                "inactive": VAULT_ADMISSION_INACTIVE, "busy": VAULT_ADMISSION_BUSY])
     for row in try XCTUnwrap(contract["cases"] as? [[String: Any]]) {
@@ -3671,7 +3672,7 @@ final class VaultTests: XCTestCase {
       sessions: sessions, admission: admission, storageGate: gate)
     defer { try? FileManager.default.removeItem(at: directory) }
     onMain { vault.didBecomeActive() }
-    let workEffects = IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }
+    let workEffects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }
     var bridge: NativeBridge!
     var covered = false
     let root = try gate.reserveOwner()
@@ -3737,7 +3738,7 @@ final class VaultTests: XCTestCase {
         }), workEffects: workEffects, retireRoot: { _ in })
       bridge = NativeBridge(testPrivateWorkEffects: workEffects,
         testVault: vault, admission: admission, testPresentationSafe: { true },
-        testSigningRounds: rounds, testMultiWallet: store)
+        testCameraAuthorized: { true }, testSigningRounds: rounds, testMultiWallet: store)
       production = bridge.makeSigningRounds(privateWorkEffects: workEffects).native
       bridge.didBecomeActive()
     }

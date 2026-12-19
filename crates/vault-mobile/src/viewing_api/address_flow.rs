@@ -591,13 +591,18 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
                 .unwrap_or(Err(VaultNativeStatus::Internal))
         }
     };
-    if recognized == Err(VaultNativeStatus::InvalidInput) {
-        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
-        return result;
-    }
-    let candidate = Zeroizing::new(bytes.to_vec());
+    let invalid_input = recognized == Err(VaultNativeStatus::InvalidInput);
+    let candidate = if invalid_input {
+        Zeroizing::new(Vec::new())
+    } else {
+        Zeroizing::new(bytes.to_vec())
+    };
     let _network_entry = crate::network_api::entry();
     let Ok(mut owner) = healthy_lock() else {
+        if invalid_input {
+            result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
+            return result;
+        }
         result.status = VaultNativeStatus::Internal;
         result.effects = CLOSE_EFFECTS | LIFECYCLE_EFFECT_FLOW_CHANGED;
         return result;
@@ -609,7 +614,9 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
         .filter(|flow| flow.phase == FLOW_SCANNING)
         .map(|flow| flow.handle.clone())
     else {
-        result.status = VaultNativeStatus::InvalidHandle;
+        if !invalid_input {
+            result.status = VaultNativeStatus::InvalidHandle;
+        }
         result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     };
@@ -623,6 +630,14 @@ unsafe fn flow_fragment(ticket: u64, bytes: *const u8, len: usize) -> VaultLifec
     );
     let admitted = reply == super::camera::VAULT_CAMERA_FRAME_PROGRESS
         || reply == super::camera::VAULT_CAMERA_FRAME_TERMINAL;
+    if invalid_input {
+        result.reply = if interruption.is_none() && admitted {
+            super::camera::VAULT_CAMERA_FRAME_PROGRESS
+        } else {
+            super::camera::VAULT_CAMERA_FRAME_IGNORED
+        };
+        return result;
+    }
     if interruption.is_none() && !admitted {
         result.reply = reply;
         return result;

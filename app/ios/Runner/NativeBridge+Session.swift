@@ -331,7 +331,7 @@ extension NativeBridge {
     case VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED:
       signingRounds.reportDelayedCleanup()
     case VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE:
-      cameraAdapter.closeWithoutSnapshot()
+      cameraAdapter.effect(effect)
     case VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY,
          VAULT_LIFECYCLE_EFFECT_FLOW_COVER,
          VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE,
