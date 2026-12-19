@@ -14,7 +14,21 @@ internal class AndroidNativeCredentialEffects(
     private val activity: MainActivity,
     private val main: Handler = Handler(Looper.getMainLooper()),
 ) : NativeCredentialEffects {
-    private var biometricWalletId: ByteArray? = null
+    @Volatile private var biometricIdentity: ByteArray? = null
+
+    @Synchronized private fun rememberIdentity(identity: ByteArray) {
+        val owned = identity.copyOf()
+        val previous = biometricIdentity
+        biometricIdentity = owned
+        previous?.fill(0)
+    }
+
+    @Synchronized private fun identityCopy(): ByteArray? = biometricIdentity?.copyOf()
+
+    @Synchronized private fun clearIdentity() {
+        biometricIdentity?.fill(0)
+        biometricIdentity = null
+    }
 
     override fun now(): Long = android.os.SystemClock.elapsedRealtime()
     override fun facts(): Int = activity.credentialFacts()
@@ -35,18 +49,37 @@ internal class AndroidNativeCredentialEffects(
         WalletSecurityLog.forApp(activity).ensureInstalled()
     override fun releaseGrant(token: ByteArray): Boolean = WalletNative.release(token)
     override fun readRoot(profile: AndroidVaultProfile?): ByteArray = activity.credentialReadRoot(profile)
-    override fun readPolicy(identity: ByteArray): ByteArray = activity.credentialReadPolicy(identity)
+    override fun readPolicy(identity: ByteArray): ByteArray {
+        val policy = activity.credentialReadPolicy(identity)
+        // The Rust policy work bytes are the exact selected identity; remember
+        // only the opaque binding so a later biometric action before selection
+        // open can still address that vault. No credential or secret is kept.
+        val walletId = walletIdFromIdentity(identity)
+        if (walletId != null) {
+            walletId.fill(0)
+            rememberIdentity(identity)
+        }
+        return policy
+    }
     override fun selectedSession(): ByteArray = WalletPresentation.selectionSessionBytes()
 
     override fun presentBiometric(completed: (Int) -> Unit): AutoCloseable? {
         val binding = try {
-            readSelectedCredentialBinding()
+            val identity = identityCopy()
+            if (identity != null) try {
+                WalletCredentialBinding.parse(identity) ?: throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+            } finally { identity.fill(0) }
+            else readSelectedCredentialBinding()
         } catch (_: Exception) {
             completed(CredentialBiometric.STORAGE)
             return null
         }
-        biometricWalletId?.fill(0)
-        biometricWalletId = binding.walletId.copyOf()
+        val ownedIdentity = ByteArray(17).also {
+            it[0] = binding.method.wire
+            binding.walletId.copyInto(it, 1)
+        }
+        rememberIdentity(ownedIdentity)
+        ownedIdentity.fill(0)
         val signal = try {
             AndroidVaultBiometrics.authenticateCredential(activity, binding) { outcome ->
                 completed(biometricResult(outcome))
@@ -61,9 +94,15 @@ internal class AndroidNativeCredentialEffects(
     }
 
     override fun retireBiometric(): Boolean {
-        val owned = biometricWalletId ?: try {
-            val binding = readSelectedCredentialBinding()
-            try { binding.walletId.copyOf() } finally { binding.close() }
+        val owned = try {
+            val identity = identityCopy()
+            if (identity != null) try {
+                walletIdFromIdentity(identity) ?: throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+            } finally { identity.fill(0) }
+            else {
+                val binding = readSelectedCredentialBinding()
+                try { binding.walletId.copyOf() } finally { binding.close() }
+            }
         } catch (_: Exception) { return false }
         return try {
             AndroidVaultBiometrics.disable(activity, owned)
@@ -71,10 +110,7 @@ internal class AndroidNativeCredentialEffects(
         } catch (_: Exception) {
             false
         } finally {
-            if (biometricWalletId === owned) {
-                biometricWalletId?.fill(0)
-                biometricWalletId = null
-            }
+            clearIdentity()
             owned.fill(0)
         }
     }

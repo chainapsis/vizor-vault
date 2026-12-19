@@ -374,11 +374,7 @@ internal class NativeCredentialOperation(
     private val credential = DirectSecretBuffer()
 
     private val work = workEffects.begin(PrivateWorkCode.CREDENTIAL) { reason ->
-        retire(when (reason) {
-            PrivateWorkRetirement.LOCK -> "lock"
-            PrivateWorkRetirement.BACKGROUND, PrivateWorkRetirement.INACTIVE -> "background"
-            else -> "selectionReplaced"
-        })
+        retire(credentialRevocation(reason))
     } ?: throw VaultFailure(VaultFailureCode.BUSY)
 
     val ticket: Long get() = work.ticket
@@ -523,25 +519,18 @@ internal class NativeCredentialOperation(
                 failFlow()
                 return
             }
-            if (snap.outcome != CredentialOutcome.NONE) {
-                applyAndDispatch(result)
-                return
-            }
-            if (snap.action != 0) {
-                if (snap.action == CredentialAction.PROMPT &&
-                    !(active.kind == CredentialKind.SETUP && prompt.purpose == CredentialPurpose.SET &&
-                        command.method == WalletCredentialMethod.PIN)) {
-                    credential.clear(); candidate.clear()
-                }
-                applyAndDispatch(result)
-                return
-            }
-            if (result.reply != CredentialOutcome.NONE) {
+            if (snap.outcome == CredentialOutcome.NONE && snap.action == 0 &&
+                result.reply != CredentialOutcome.NONE) {
                 if (pending === reply) pending = null
                 reply(failed(credentialFailureForReply(result.reply)))
                 effects.apply(result)
                 credential.clear(); candidate.clear()
                 return
+            }
+            if (snap.outcome == CredentialOutcome.NONE && snap.action == CredentialAction.PROMPT &&
+                !(active.kind == CredentialKind.SETUP && prompt.purpose == CredentialPurpose.SET &&
+                    command.method == WalletCredentialMethod.PIN)) {
+                credential.clear(); candidate.clear()
             }
             applyAndDispatch(result)
         } finally {
@@ -1027,20 +1016,14 @@ internal class NativeCredentialOperation(
         value: Map<String, Any?>? = null,
     ) {
         if (disposed || terminal != null) return
-        val owned = value?.let(::copyCredentialValue)
-        val result = try {
-            CredentialOperationStep.Done(
-                operation, outcome, selectionSession,
-                biometricEnrollmentRetired || outcome == "completed" && nativeBiometricRetired,
-                owned,
-            )
-        } catch (error: Exception) {
-            CredentialOperationProtocol.erase(owned)
-            throw error
-        }
-        ownedValue = owned
+        val result = ownedCredentialDone(
+            operation, outcome, selectionSession,
+            biometricEnrollmentRetired || outcome == "completed" && nativeBiometricRetired,
+            value,
+        )
+        ownedValue = result.owned
         completedFact = outcome == "completed"
-        deferOrFinish(result)
+        deferOrFinish(result.step)
     }
 
     fun settledFailure(code: CredentialOperationFailure) {

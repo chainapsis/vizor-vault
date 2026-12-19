@@ -25,11 +25,7 @@ internal class CredentialOperationOwner(
     // A completion-only receipt has no admitted input or pending native work.
     // It must not acquire a new registration after the purpose already settled.
     private val work = workEffects?.let { effects -> effects.begin(PrivateWorkCode.CREDENTIAL) { reason ->
-        retire(when (reason) {
-            PrivateWorkRetirement.LOCK -> "lock"
-            PrivateWorkRetirement.BACKGROUND, PrivateWorkRetirement.INACTIVE -> "background"
-            else -> "selectionReplaced"
-        })
+        retire(credentialRevocation(reason))
     } ?: throw VaultFailure(VaultFailureCode.BUSY) }
 
     override val hasPrivateWork: Boolean get() = terminal == null && !disposed
@@ -125,16 +121,10 @@ internal class CredentialOperationOwner(
     fun completed(outcome: String, selectionSession: String? = null,
         value: Map<String, Any?>? = null) {
         if (disposed || terminal != null) return
-        val owned = value?.let(::copyCredentialValue)
-        val result = try {
-            CredentialOperationStep.Done(operation, outcome, selectionSession, value = owned)
-        } catch (error: Exception) {
-            CredentialOperationProtocol.erase(owned)
-            throw error
-        }
-        ownedValue = owned
+        val result = ownedCredentialDone(operation, outcome, selectionSession, false, value)
+        ownedValue = result.owned
         completedFact = outcome == "completed"
-        finish(result)
+        finish(result.step)
     }
 
     fun failed(code: CredentialOperationFailure) = CredentialOperationStep.Failed(operation, code)

@@ -130,6 +130,8 @@ open class MainActivity : FlutterActivity() {
         var committed = false
         var pendingFinish: Boolean? = null
         var credential: CredentialOperationHandle? = null
+        /** The process-lived Rust credential relay settles this scope after Activity destroy. */
+        var relayedCleanup = false
     }
     internal var sessionPresentationDriver: SessionPresentationDriver = RustSessionPresentationDriver
     @Volatile private var nativeScope: NativeScope? = null
@@ -322,9 +324,11 @@ open class MainActivity : FlutterActivity() {
     }
     internal fun credentialClock(): ByteArray = WalletNative.clock(applicationContext)
     internal fun credentialApply(result: LifecycleResult) { lifecycleDriver.applyCredentialResult(result) }
+    internal open fun credentialStore(owner: AndroidVaultStorageGate.Owner): AndroidMultiWalletStore =
+        AndroidMultiWalletStore(applicationContext, owner)
     internal fun credentialReadRoot(profile: AndroidVaultProfile?): ByteArray {
         val owner = nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-        return AndroidMultiWalletStore(applicationContext, owner).credentialRoot(profile)
+        return credentialStore(owner).credentialRoot(profile)
     }
     internal fun credentialReadPolicy(identity: ByteArray): ByteArray {
         if (identity.size != 17) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
@@ -966,8 +970,12 @@ open class MainActivity : FlutterActivity() {
         if (!isChangingConfigurations) pendingSetupInterruption = null
         nativeScope?.takeUnless { it.kind == ScopeKind.RECOVERY && setupFlow != null ||
             it === biometricConfiguration?.scope }?.let { scope ->
-            if (scope.committed) scope.owner.abandon() else scope.owner.close()
-            if (nativeScope === scope) nativeScope = null
+            // A relayed Rust credential flow keeps its exact owner until its process-worker
+            // terminal closes or abandons that owner with the native cleanup result.
+            if (!scope.relayedCleanup) {
+                if (scope.committed) scope.owner.abandon() else scope.owner.close()
+                if (nativeScope === scope) nativeScope = null
+            }
         }
         probeExecutor.shutdownNow()
         super.onDestroy()

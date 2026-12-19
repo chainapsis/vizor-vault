@@ -182,6 +182,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             }
             nativeWalletFlow = flow; nativeWalletFlowId = id
             scope.committed = true
+            scope.relayedCleanup = true
             flow.present()
             return
         }
@@ -465,16 +466,27 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
     private fun presentVaultInspectUnlock(requestEpoch: Long, result: MethodChannel.Result) {
         appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
         presentWalletAction(1, admission = result as? CredentialOperationAdmission) { outcome ->
+            val failure = outcome.exceptionOrNull() as? VaultFailure
             if (requestEpoch != vaultInspectEpoch) {
-                result.error("vault_inactive", "Vault inspection was interrupted.", null)
+                // Background/Lock stops the presented unlock; report its terminal
+                // cancellation instead of a deferred inactive entry.
+                if (outcome.isFailure && (failure?.code == VaultFailureCode.CANCELLED ||
+                        failure?.code == VaultFailureCode.INACTIVE)) {
+                    result.success(VaultInspectContract.cancelled())
+                } else result.error("vault_inactive", "Vault inspection was interrupted.", null)
                 return@presentWalletAction
             }
-            val failure = outcome.exceptionOrNull() as? VaultFailure
             if (outcome.isFailure) {
-                if (failure?.code == VaultFailureCode.CANCELLED && isForeground) {
-                    result.success(VaultInspectContract.cancelled())
-                } else result.error(androidVaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
-                    "Vault inspection did not complete.", failure?.diagnostic?.wire())
+                when {
+                    failure?.code == VaultFailureCode.CANCELLED && isForeground ->
+                        result.success(VaultInspectContract.cancelled())
+                    // Background/Lock revocation cancels the presented unlock; report that
+                    // terminal cancellation so Dart shows its retry entry, never deferred busy.
+                    failure?.code == VaultFailureCode.INACTIVE ->
+                        result.success(VaultInspectContract.cancelled())
+                    else -> result.error(androidVaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
+                        "Vault inspection did not complete.", failure?.diagnostic?.wire())
+                }
             } else {
                 val refreshedTicket = activity.rustAdmission.ticket()
                 val refreshedStorageTicket = AndroidVaultStorageGate.process.observationTicket()

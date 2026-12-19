@@ -68,12 +68,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
         }
     }
-    private fun credentialRevocation(reason: PrivateWorkRetirement): String = when (reason) {
-        PrivateWorkRetirement.LOCK -> "lock"
-        PrivateWorkRetirement.BACKGROUND, PrivateWorkRetirement.INACTIVE -> "background"
-        else -> "selectionReplaced"
-    }
-
     fun bindScopeWork(scope: NativeScope, workKind: Int): PrivateWorkRegistration? =
         privateWorkEffects.bind(workKind, scope.owner,
                 dispatch = { task -> activity.runOnUiThread { task() } },
