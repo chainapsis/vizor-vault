@@ -126,6 +126,10 @@ pub(crate) fn probe(
 
 pub(crate) fn commit(token: &[u8]) -> StepReply {
     #[cfg(test)]
+    if panic_next_commit_taken() {
+        panic!("test-only commit panic");
+    }
+    #[cfg(test)]
     if let Some(reply) = take_override(TestStep::Commit) {
         return reply;
     }
@@ -155,6 +159,17 @@ pub(crate) enum TestStep {
 thread_local! {
     static NEXT_COMMIT: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
     static NEXT_ACKNOWLEDGE: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
+    static PANIC_NEXT_COMMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn panic_next_commit() {
+    PANIC_NEXT_COMMIT.with(|flag| flag.set(true));
+}
+
+#[cfg(test)]
+fn panic_next_commit_taken() -> bool {
+    PANIC_NEXT_COMMIT.with(|flag| flag.replace(false))
 }
 
 #[cfg(test)]

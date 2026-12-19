@@ -1170,41 +1170,48 @@ unsafe fn credential_begin_impl(
 /// `out` must be writable for 32 bytes during this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_credential_token(ticket: u64, out: *mut u8) -> VaultNativeStatus {
-    if out.is_null() {
-        return VaultNativeStatus::InvalidInput;
-    }
-    if crate::ensure_custody_healthy().is_err() {
-        return VaultNativeStatus::Internal;
-    }
-    let Ok(mut owner) = healthy_lock() else {
-        return VaultNativeStatus::Internal;
-    };
-    let live = owner.private_work.live(ticket);
-    let Some(flow) = owner.operation.current_mut(ticket) else {
-        return VaultNativeStatus::InvalidHandle;
-    };
-    if !live {
-        flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
-        return VaultNativeStatus::InvalidHandle;
-    }
-    if flow.phase != Phase::Prompt || flow.cancel_reason.is_some() || flow.expired(flow.now_ms) {
-        return VaultNativeStatus::InvalidHandle;
-    }
-    let mut token = [0u8; 32];
-    if getrandom::fill(&mut token).is_err() || token.iter().all(|b| *b == 0) {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if out.is_null() {
+            return VaultNativeStatus::InvalidInput;
+        }
+        if crate::ensure_custody_healthy().is_err() {
+            return VaultNativeStatus::Internal;
+        }
+        let Ok(mut owner) = healthy_lock() else {
+            return VaultNativeStatus::Internal;
+        };
+        let live = owner.private_work.live(ticket);
+        let Some(flow) = owner.operation.current_mut(ticket) else {
+            return VaultNativeStatus::InvalidHandle;
+        };
+        if !live {
+            flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
+            return VaultNativeStatus::InvalidHandle;
+        }
+        if flow.phase != Phase::Prompt || flow.cancel_reason.is_some() || flow.expired(flow.now_ms)
+        {
+            return VaultNativeStatus::InvalidHandle;
+        }
+        let mut token = [0u8; 32];
+        if getrandom::fill(&mut token).is_err() || token.iter().all(|b| *b == 0) {
+            token.zeroize();
+            return VaultNativeStatus::Unavailable;
+        }
+        let mut stored = Zeroizing::new(token.to_vec());
+        if let Some(previous) = flow.challenge_token.as_mut() {
+            previous.zeroize();
+        }
+        flow.challenge_token = Some(stored.clone());
+        let out = unsafe { std::slice::from_raw_parts_mut(out, 32) };
+        out.copy_from_slice(&token);
         token.zeroize();
-        return VaultNativeStatus::Unavailable;
-    }
-    let mut stored = Zeroizing::new(token.to_vec());
-    if let Some(previous) = flow.challenge_token.as_mut() {
-        previous.zeroize();
-    }
-    flow.challenge_token = Some(stored.clone());
-    let out = unsafe { std::slice::from_raw_parts_mut(out, 32) };
-    out.copy_from_slice(&token);
-    token.zeroize();
-    stored.zeroize();
-    VaultNativeStatus::Ok
+        stored.zeroize();
+        VaultNativeStatus::Ok
+    }))
+    .unwrap_or_else(|_| {
+        lock_after_credential_panic();
+        VaultNativeStatus::Internal
+    })
 }
 
 fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
@@ -2020,42 +2027,50 @@ pub extern "C" fn vault_credential_work(ticket: u64) -> VaultCredentialWork {
         reserved: 0,
         bytes: VaultMobileBuffer::empty(),
     };
-    let Ok(owner) = healthy_lock() else {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(owner) = healthy_lock() else {
+            let mut value = empty();
+            value.status = VaultNativeStatus::Internal;
+            return value;
+        };
+        let live = owner.private_work.live(ticket);
+        let Some(flow) = owner.operation.current(ticket) else {
+            return empty();
+        };
+        if !flow.active() || !live {
+            return empty();
+        }
+        let (work, bytes) = match flow.phase {
+            Phase::Root => (VAULT_CREDENTIAL_WORK_ROOT_READ, Vec::new()),
+            Phase::Policy => (
+                VAULT_CREDENTIAL_WORK_POLICY_READ,
+                flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
+            ),
+            Phase::RetireBiometric => (VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE, Vec::new()),
+            Phase::RetireLog => (
+                VAULT_CREDENTIAL_WORK_LOG_RETIRE,
+                flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
+            ),
+            Phase::RemoveEnrollment => (
+                VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE,
+                flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
+            ),
+            _ => (VAULT_CREDENTIAL_WORK_NONE, Vec::new()),
+        };
+        VaultCredentialWork {
+            status: VaultNativeStatus::Ok,
+            work,
+            revision: flow.revision,
+            reserved: 0,
+            bytes: into_buffer(bytes),
+        }
+    }))
+    .unwrap_or_else(|_| {
+        lock_after_credential_panic();
         let mut value = empty();
         value.status = VaultNativeStatus::Internal;
-        return value;
-    };
-    let live = owner.private_work.live(ticket);
-    let Some(flow) = owner.operation.current(ticket) else {
-        return empty();
-    };
-    if !flow.active() || !live {
-        return empty();
-    }
-    let (work, bytes) = match flow.phase {
-        Phase::Root => (VAULT_CREDENTIAL_WORK_ROOT_READ, Vec::new()),
-        Phase::Policy => (
-            VAULT_CREDENTIAL_WORK_POLICY_READ,
-            flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
-        ),
-        Phase::RetireBiometric => (VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE, Vec::new()),
-        Phase::RetireLog => (
-            VAULT_CREDENTIAL_WORK_LOG_RETIRE,
-            flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
-        ),
-        Phase::RemoveEnrollment => (
-            VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE,
-            flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
-        ),
-        _ => (VAULT_CREDENTIAL_WORK_NONE, Vec::new()),
-    };
-    VaultCredentialWork {
-        status: VaultNativeStatus::Ok,
-        work,
-        revision: flow.revision,
-        reserved: 0,
-        bytes: into_buffer(bytes),
-    }
+        value
+    })
 }
 
 /// Reports a prompt closed without a submission. `reason` is one of the
@@ -2611,50 +2626,56 @@ pub unsafe extern "C" fn vault_credential_take_grant(
     out: *mut u8,
     now_ms: u64,
 ) -> VaultNativeStatus {
-    if out.is_null() {
-        return VaultNativeStatus::InvalidInput;
-    }
-    if crate::ensure_custody_healthy().is_err() {
-        return VaultNativeStatus::Internal;
-    }
-    let Ok(mut owner) = healthy_lock() else {
-        return VaultNativeStatus::Internal;
-    };
-    let live = owner.private_work.live(ticket);
-    let Some(flow) = owner.operation.current_mut(ticket) else {
-        return VaultNativeStatus::InvalidHandle;
-    };
-    if flow.active() {
-        return VaultNativeStatus::Pending;
-    }
-    if flow.verification_only {
-        flow.grant = None;
-        return VaultNativeStatus::InvalidHandle;
-    }
-    if flow.cancel_reason.is_some() || now_ms >= flow.deadline_ms || !live {
-        flow.grant = None;
-        return VaultNativeStatus::InvalidHandle;
-    }
-    if !matches!(
-        flow.outcome,
-        VAULT_CREDENTIAL_OUTCOME_COMPLETED
-            | VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
-            | VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED
-            | VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED
-    ) {
-        return VaultNativeStatus::InvalidHandle;
-    }
-    let Some(grant) = flow.grant.take() else {
-        return VaultNativeStatus::InvalidHandle;
-    };
-    if grant.len() != 32 || grant.iter().all(|byte| *byte == 0) {
-        return VaultNativeStatus::InvalidHandle;
-    }
-    // SAFETY: the caller promised 32 writable bytes; the grant copy is moved
-    // directly into the caller's buffer and zeroized when dropped.
-    let out = unsafe { std::slice::from_raw_parts_mut(out, 32) };
-    out.copy_from_slice(grant.as_slice());
-    VaultNativeStatus::Ok
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if out.is_null() {
+            return VaultNativeStatus::InvalidInput;
+        }
+        if crate::ensure_custody_healthy().is_err() {
+            return VaultNativeStatus::Internal;
+        }
+        let Ok(mut owner) = healthy_lock() else {
+            return VaultNativeStatus::Internal;
+        };
+        let live = owner.private_work.live(ticket);
+        let Some(flow) = owner.operation.current_mut(ticket) else {
+            return VaultNativeStatus::InvalidHandle;
+        };
+        if flow.active() {
+            return VaultNativeStatus::Pending;
+        }
+        if flow.verification_only {
+            flow.grant = None;
+            return VaultNativeStatus::InvalidHandle;
+        }
+        if flow.cancel_reason.is_some() || now_ms >= flow.deadline_ms || !live {
+            flow.grant = None;
+            return VaultNativeStatus::InvalidHandle;
+        }
+        if !matches!(
+            flow.outcome,
+            VAULT_CREDENTIAL_OUTCOME_COMPLETED
+                | VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+                | VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED
+                | VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED
+        ) {
+            return VaultNativeStatus::InvalidHandle;
+        }
+        let Some(grant) = flow.grant.take() else {
+            return VaultNativeStatus::InvalidHandle;
+        };
+        if grant.len() != 32 || grant.iter().all(|byte| *byte == 0) {
+            return VaultNativeStatus::InvalidHandle;
+        }
+        // SAFETY: the caller promised 32 writable bytes; the grant copy is moved
+        // directly into the caller's buffer and zeroized when dropped.
+        let out = unsafe { std::slice::from_raw_parts_mut(out, 32) };
+        out.copy_from_slice(grant.as_slice());
+        VaultNativeStatus::Ok
+    }))
+    .unwrap_or_else(|_| {
+        lock_after_credential_panic();
+        VaultNativeStatus::Internal
+    })
 }
 
 fn credential_cancel_impl(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
@@ -2710,18 +2731,30 @@ fn credential_cancel_parent_impl(parent: u64, reason: u32, now_ms: u64) -> Vault
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_credential_snapshot(ticket: u64) -> VaultCredentialSnapshot {
-    let Ok(owner) = healthy_lock() else {
-        return VaultCredentialSnapshot::default();
-    };
-    owner.operation.snapshot(ticket)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(owner) = healthy_lock() else {
+            return VaultCredentialSnapshot::default();
+        };
+        owner.operation.snapshot(ticket)
+    }))
+    .unwrap_or_else(|_| {
+        lock_after_credential_panic();
+        VaultCredentialSnapshot::default()
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_credential_prompt(ticket: u64) -> VaultCredentialPrompt {
-    let Ok(owner) = healthy_lock() else {
-        return VaultCredentialPrompt::default();
-    };
-    owner.operation.prompt(ticket)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(owner) = healthy_lock() else {
+            return VaultCredentialPrompt::default();
+        };
+        owner.operation.prompt(ticket)
+    }))
+    .unwrap_or_else(|_| {
+        lock_after_credential_panic();
+        VaultCredentialPrompt::default()
+    })
 }
 
 /// Acknowledges the exact ticket and action revision. An old or foreign
@@ -2891,6 +2924,33 @@ pub(super) fn credential_follow(now_ms: u64, result: &mut VaultLifecycleResult) 
 #[cfg(test)]
 mod tests;
 
+fn lock_after_credential_panic() {
+    crate::wallet_api::invalidate_pending();
+    let _ = crate::wallet_selection::lock();
+}
+
+/// Runs one credential C ABI call under the shared panic wrapper. A panic is
+/// contained, the wallet is invalidated and locked, and the caller receives an
+/// explicit failure instead of aborting the process.
+fn guarded_lifecycle(
+    now_ms: u64,
+    call: impl FnOnce() -> VaultLifecycleResult,
+) -> VaultLifecycleResult {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut result = call();
+        super::lifecycle::merge_credential_result(now_ms, &mut result);
+        result
+    })) {
+        Ok(result) => result,
+        Err(_) => {
+            lock_after_credential_panic();
+            let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+            result.status = VaultNativeStatus::Internal;
+            result
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_credential_begin(
     ticket: u64,
@@ -2908,7 +2968,7 @@ pub unsafe extern "C" fn vault_credential_begin(
     clock: *const u8,
     clock_len: usize,
 ) -> VaultLifecycleResult {
-    let mut result = unsafe {
+    guarded_lifecycle(now_ms, || unsafe {
         credential_begin_impl(
             ticket,
             kind,
@@ -2925,9 +2985,7 @@ pub unsafe extern "C" fn vault_credential_begin(
             clock,
             clock_len,
         )
-    };
-    super::lifecycle::merge_credential_result(now_ms, &mut result);
-    result
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2937,9 +2995,9 @@ pub unsafe extern "C" fn vault_credential_submit(
     token_len: usize,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    let mut result = unsafe { credential_submit_impl(ticket, token, token_len, now_ms) };
-    super::lifecycle::merge_credential_result(now_ms, &mut result);
-    result
+    guarded_lifecycle(now_ms, || unsafe {
+        credential_submit_impl(ticket, token, token_len, now_ms)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2951,7 +3009,7 @@ pub unsafe extern "C" fn vault_credential_probe(
     candidate_len: usize,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    let mut result = unsafe {
+    guarded_lifecycle(now_ms, || unsafe {
         credential_probe_impl(
             ticket,
             credential,
@@ -2960,9 +3018,7 @@ pub unsafe extern "C" fn vault_credential_probe(
             candidate_len,
             now_ms,
         )
-    };
-    super::lifecycle::merge_credential_result(now_ms, &mut result);
-    result
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2975,10 +3031,9 @@ pub unsafe extern "C" fn vault_credential_work_done(
     len: usize,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    let mut result =
-        unsafe { credential_work_done_impl(ticket, work, status, revision, bytes, len, now_ms) };
-    super::lifecycle::merge_credential_result(now_ms, &mut result);
-    result
+    guarded_lifecycle(now_ms, || unsafe {
+        credential_work_done_impl(ticket, work, status, revision, bytes, len, now_ms)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2987,9 +3042,9 @@ pub extern "C" fn vault_credential_prompt_done(
     reason: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    let mut result = credential_prompt_done_impl(ticket, reason, now_ms);
-    super::lifecycle::merge_credential_result(now_ms, &mut result);
-    result
+    guarded_lifecycle(now_ms, || {
+        credential_prompt_done_impl(ticket, reason, now_ms)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2999,23 +3054,19 @@ pub extern "C" fn vault_credential_biometric_done(
     outcome: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    let mut result = credential_biometric_done_impl(ticket, revision, outcome, now_ms);
-    super::lifecycle::merge_credential_result(now_ms, &mut result);
-    result
+    guarded_lifecycle(now_ms, || {
+        credential_biometric_done_impl(ticket, revision, outcome, now_ms)
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
-    let mut result = credential_commit_impl(ticket, now_ms);
-    super::lifecycle::merge_credential_result(now_ms, &mut result);
-    result
+    guarded_lifecycle(now_ms, || credential_commit_impl(ticket, now_ms))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
-    let mut result = credential_acknowledge_impl(ticket, now_ms);
-    super::lifecycle::merge_credential_result(now_ms, &mut result);
-    result
+    guarded_lifecycle(now_ms, || credential_acknowledge_impl(ticket, now_ms))
 }
 
 #[unsafe(no_mangle)]
@@ -3024,9 +3075,7 @@ pub extern "C" fn vault_credential_cancel(
     reason: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    let mut result = credential_cancel_impl(ticket, reason, now_ms);
-    super::lifecycle::merge_credential_result(now_ms, &mut result);
-    result
+    guarded_lifecycle(now_ms, || credential_cancel_impl(ticket, reason, now_ms))
 }
 
 #[unsafe(no_mangle)]
@@ -3035,9 +3084,9 @@ pub extern "C" fn vault_credential_cancel_parent(
     reason: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    let mut result = credential_cancel_parent_impl(parent, reason, now_ms);
-    super::lifecycle::merge_credential_result(now_ms, &mut result);
-    result
+    guarded_lifecycle(now_ms, || {
+        credential_cancel_parent_impl(parent, reason, now_ms)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -3046,7 +3095,5 @@ pub extern "C" fn vault_credential_ack(
     revision: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    let mut result = credential_ack_impl(ticket, revision, now_ms);
-    super::lifecycle::merge_credential_result(now_ms, &mut result);
-    result
+    guarded_lifecycle(now_ms, || credential_ack_impl(ticket, revision, now_ms))
 }

@@ -1246,6 +1246,43 @@ fn setup_begins_with_interactive_kind_and_recovers_the_charged_check() {
 }
 
 #[test]
+fn panic_in_a_credential_export_locks_and_returns_internal() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &phrase_intent(),
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    complete_counter_write(ticket, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        complete_checkpoint(ticket, NOW).action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    assert_eq!(
+        complete_policy(ticket, &policy(false, 1), NOW).action,
+        VAULT_CREDENTIAL_ACTION_COMMIT
+    );
+    crate::wallet_api::steps::panic_next_commit();
+    let panicked = crate::vault_credential_commit(ticket, NOW);
+    assert_eq!(panicked.status, VaultNativeStatus::Internal);
+    assert_eq!(panicked.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    end_ticket(ticket);
+}
+
+#[test]
 fn policy_read_uses_probe_identity_and_refuses_a_changed_signing_policy() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _current) = open_account_wallet(NetworkId::Mainnet);
