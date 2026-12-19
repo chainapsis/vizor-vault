@@ -399,6 +399,10 @@ pub(crate) const CLEANUP_WAKE_GAP_MS: u64 = 1_000;
 pub(crate) const CLEANUP_RETRY_FIRST_MS: u64 = 10;
 pub(crate) const CLEANUP_RETRY_MAX_MS: u64 = 1_000;
 
+pub(crate) fn cleanup_next_retry_ms(delay_ms: u64) -> u64 {
+    delay_ms.saturating_mul(2).min(CLEANUP_RETRY_MAX_MS)
+}
+
 /// One cleanup deadline shared by the S6c settings and presentation release
 /// loops. A cleanup still pending when the process slept past its deadline
 /// gets one new 10-second budget; a later gap never renews it. Callers act at
@@ -475,6 +479,26 @@ mod cleanup_budget_tests {
         assert_eq!(budget.sleep_ms(209_000, 1_000), 1_000);
         assert_eq!(budget.sleep_ms(209_500, 1_000), 500);
         assert!(budget.pending(210_000));
+    }
+
+    #[test]
+    fn retry_backoff_runs_from_ten_ms_to_one_second_and_deadline_caps_it() {
+        let mut delay = CLEANUP_RETRY_FIRST_MS;
+        assert_eq!(delay, 10);
+        let mut seen = vec![delay];
+        for _ in 0..8 {
+            delay = cleanup_next_retry_ms(delay);
+            seen.push(delay);
+        }
+        assert_eq!(seen, [10, 20, 40, 80, 160, 320, 640, 1_000, 1_000]);
+        let mut budget = CleanupBudget::new(120_000, 121_000);
+        // Before a gap, the retry is capped by the remaining deadline budget.
+        assert_eq!(budget.sleep_ms(120_995, 1_000), 5);
+        assert!(!budget.pending(130_000));
+        assert_eq!(budget.due_ms(), 140_000);
+        assert_eq!(budget.sleep_ms(139_950, 10), 10);
+        assert_eq!(budget.sleep_ms(139_999, 1_000), 1);
+        assert!(budget.pending(140_000));
     }
 }
 

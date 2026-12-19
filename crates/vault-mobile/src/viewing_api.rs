@@ -283,10 +283,11 @@ pub(crate) fn wallet_settings_identity_current(owner: &ViewingOwner, identity: &
     if selection_mutation_pending(owner) || owner.active_hidden.is_some() {
         return false;
     }
-    owner
-        .wallet
-        .as_ref()
-        .is_some_and(|selected| wallet_identity(selected) == *identity)
+    !owner.session_control.lock_pending()
+        && owner
+            .wallet
+            .as_ref()
+            .is_some_and(|selected| wallet_identity(selected) == *identity)
 }
 
 pub(crate) fn wallet_settings_current_session(owner: &ViewingOwner) -> Option<[u8; 8]> {

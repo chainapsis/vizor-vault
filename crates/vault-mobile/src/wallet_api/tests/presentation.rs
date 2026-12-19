@@ -1142,6 +1142,11 @@ fn reach_prepared_presentation(
 }
 
 fn complete_real_presentation_rename(root: &[u8], name: &[u8], avatar: u8, at: u64) {
+    assert!(
+        !crate::wallet_api::gate_entry_present_for_test(),
+        "no staged entry may remain before the second rename"
+    );
+    assert!(!crate::viewing_api::wallet_locked_for_test());
     let session = selected_session();
     let ticket = new_ticket();
     let started = presentation_begin(ticket, &session, name, avatar, at, FOREGROUND);
@@ -1179,6 +1184,8 @@ fn complete_real_presentation_rename(root: &[u8], name: &[u8], avatar: u8, at: u
         terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED,
         "the next rename completes cleanly"
     );
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    assert!(!crate::viewing_api::wallet_locked_for_test());
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
 }
 
@@ -1680,78 +1687,76 @@ fn wake_at_or_after_deadline_with_ack_retry_ahead_ends_changed_without_endless_w
 }
 
 #[test]
-fn real_commit_background_or_ticket_end_finishes_proof_and_next_rename_completes() {
-    // Background with a 30-second auto-lock delay retires the ticket without a Lock.
-    {
-        let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
-        let session = selected_session();
-        let ticket = new_ticket();
-        let before = document_bytes();
-        let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
-        assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
-        assert_eq!(
-            p_step(ticket, NOW + 1).reply,
-            VAULT_PRESENTATION_WRITE_OUTCOME_NONE
-        );
-        assert_ne!(before, document_bytes());
-        crate::wallet_api::steps::reset_cancel_records();
-        crate::viewing_api::set_auto_lock_delay_seconds(30);
-        let facts = FOREGROUND | VAULT_FACT_DEVICE_SAFE;
-        let background = crate::vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW + 2, facts, 0);
-        assert_eq!(background.status, VaultNativeStatus::Ok);
-        assert!(!crate::viewing_api::wallet_locked_for_test());
-        assert!(
-            crate::wallet_api::gate_entry_present_for_test(),
-            "background retirement without Lock leaves the staged entry for the worker ACK"
-        );
-        assert_eq!(
-            p_step(ticket, NOW + 3).reply,
-            VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
-            "the worker runs ACK after background retired the ticket"
-        );
-        assert_eq!(
-            p_step(ticket, NOW + 4).reply,
-            VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED,
-            "readback completes although the ticket was retired without a Lock"
-        );
-        let terminal = p_snapshot(ticket);
-        assert_eq!(terminal.action, 0);
-        assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED);
-        assert!(!crate::wallet_api::gate_entry_present_for_test());
-        assert!(!crate::viewing_api::wallet_locked_for_test());
-        assert!(crate::wallet_api::steps::cancel_records_for_test().is_empty());
-        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
-        let foreground = crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW + 10, facts, 0);
-        assert_eq!(foreground.status, VaultNativeStatus::Ok);
-        assert!(!crate::viewing_api::wallet_locked_for_test());
-        complete_real_presentation_rename(&root, b"Second Name", 7, NOW + 20);
-    }
-    // Ticket end while idle after settlement 1 runs ACK and readback on a cleanup worker.
-    {
-        let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
-        let session = selected_session();
-        let ticket = new_ticket();
-        let before = document_bytes();
-        let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
-        assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
-        assert_eq!(
-            p_step(ticket, NOW + 1).reply,
-            VAULT_PRESENTATION_WRITE_OUTCOME_NONE
-        );
-        assert_ne!(before, document_bytes());
-        crate::wallet_api::steps::reset_cancel_records();
-        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
-        let ended = p_snapshot(ticket);
-        assert_eq!(ended.action, 0);
-        let terminal = wait_presentation_completed(ticket);
-        assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED);
-        assert!(!crate::wallet_api::gate_entry_present_for_test());
-        assert!(!crate::viewing_api::wallet_locked_for_test());
-        assert!(crate::wallet_api::steps::cancel_records_for_test().is_empty());
-        complete_real_presentation_rename(&root, b"Second Name", 7, NOW + 20);
-    }
+fn real_commit_then_background_with_delay_finishes_proof_and_next_rename_completes() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = new_ticket();
+    let before = document_bytes();
+    let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+    assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    assert_eq!(
+        p_step(ticket, NOW + 1).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    assert_ne!(before, document_bytes());
+    crate::wallet_api::steps::reset_cancel_records();
+    crate::viewing_api::set_auto_lock_delay_seconds(30);
+    let facts = FOREGROUND | VAULT_FACT_DEVICE_SAFE;
+    let background = crate::vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW + 2, facts, 0);
+    assert_eq!(background.status, VaultNativeStatus::Ok);
+    assert!(!crate::viewing_api::wallet_locked_for_test());
+    assert!(
+        crate::wallet_api::gate_entry_present_for_test(),
+        "background retirement without Lock leaves the staged entry for the worker ACK"
+    );
+    assert_eq!(
+        p_step(ticket, NOW + 3).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+        "the worker runs ACK after background retired the ticket"
+    );
+    assert_eq!(
+        p_step(ticket, NOW + 4).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED,
+        "readback completes although the ticket was retired without a Lock"
+    );
+    let terminal = p_snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    assert!(!crate::viewing_api::wallet_locked_for_test());
+    assert!(crate::wallet_api::steps::cancel_records_for_test().is_empty());
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    let foreground = crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW + 10, facts, 0);
+    assert_eq!(foreground.status, VaultNativeStatus::Ok);
+    assert!(!crate::viewing_api::wallet_locked_for_test());
+    complete_real_presentation_rename(&root, b"Second Name", 7, NOW + 20);
+}
+
+#[test]
+fn ticket_end_while_idle_after_real_commit_finishes_proof_and_next_rename_completes() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = new_ticket();
+    let before = document_bytes();
+    let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+    assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    assert_eq!(
+        p_step(ticket, NOW + 1).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    assert_ne!(before, document_bytes());
+    crate::wallet_api::steps::reset_cancel_records();
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    let ended = p_snapshot(ticket);
+    assert_eq!(ended.action, 0);
+    let terminal = wait_presentation_completed(ticket);
+    assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    assert!(!crate::viewing_api::wallet_locked_for_test());
+    assert!(crate::wallet_api::steps::cancel_records_for_test().is_empty());
+    complete_real_presentation_rename(&root, b"Second Name", 7, NOW + 20);
 }
 
 #[test]

@@ -676,7 +676,7 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
             continue;
         }
         std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
-        delay_ms = delay_ms.saturating_mul(2).min(super::CLEANUP_RETRY_MAX_MS);
+        delay_ms = super::cleanup_next_retry_ms(delay_ms);
     }
 }
 

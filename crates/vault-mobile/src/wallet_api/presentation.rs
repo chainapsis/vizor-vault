@@ -1046,7 +1046,7 @@ fn release_presentation_token(
             continue;
         }
         std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
-        delay_ms = delay_ms.saturating_mul(2).min(super::CLEANUP_RETRY_MAX_MS);
+        delay_ms = super::cleanup_next_retry_ms(delay_ms);
     }
 }
 
@@ -1802,7 +1802,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
             } else if reply.code == steps::STEP_PENDING && reply.token_is_empty() {
                 flow.repeat(Phase::Prepare, VAULT_PRESENTATION_WRITE_ACTION_STEP);
-                return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
+                result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
             } else if matches!(reply.code, steps::STEP_PENDING | steps::STEP_OK) {
                 let token = (reply.token.len() == 32 && !reply.token_is_empty())
                     .then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
@@ -1812,7 +1812,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 };
                 drop(owner);
                 let _ = release_presentation_token(token, false);
-                return result;
+                result
             } else {
                 let outcome = match reply.code {
                     steps::STEP_INVALID => VAULT_PRESENTATION_WRITE_OUTCOME_INVALID_REQUEST,
