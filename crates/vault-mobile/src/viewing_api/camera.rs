@@ -885,6 +885,14 @@ impl CameraOwner {
     }
 
     pub(super) fn observe(&mut self, event: AutoLockEvent, now_ms: u64, lock: bool) {
+        let close_registered = self.slot.as_ref().is_some_and(|slot| {
+            slot.phase == VAULT_CAMERA_PHASE_REGISTERED
+                && (lock || matches!(event, AutoLockEvent::Background | AutoLockEvent::LockNow))
+        });
+        if close_registered {
+            self.slot = None;
+            return;
+        }
         let Some(slot) = self.slot.as_mut() else {
             return;
         };

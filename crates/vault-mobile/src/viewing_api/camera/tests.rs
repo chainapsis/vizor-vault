@@ -1394,6 +1394,44 @@ fn selection_acknowledgement_before_rebound_opens_on_rebound() {
 }
 
 #[test]
+fn automatic_lock_and_background_drop_a_registered_slot_without_a_view() {
+    let _guard = crate::global_c_abi_test_guard();
+    foreground_at(0);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    register_slot(work, VAULT_CAMERA_PURPOSE_UNIFIED);
+    assert_eq!(
+        crate::vault_camera_snapshot(0).phase,
+        VAULT_CAMERA_PHASE_REGISTERED
+    );
+    let locked = at(LIFECYCLE_LOCK_NOW, 10, FRONT, 0);
+    assert_eq!(locked.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        crate::vault_camera_snapshot(0),
+        VaultCameraSnapshot::default()
+    );
+    register_slot(work, VAULT_CAMERA_PURPOSE_UNIFIED);
+    assert_eq!(
+        crate::vault_camera_snapshot(0).phase,
+        VAULT_CAMERA_PHASE_REGISTERED
+    );
+
+    reset_slot();
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    register_slot(work, VAULT_CAMERA_PURPOSE_UNIFIED);
+    let background = at(LIFECYCLE_BACKGROUND, 11, FRONT, 0);
+    assert_eq!(background.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        crate::vault_camera_snapshot(0),
+        VaultCameraSnapshot::default()
+    );
+    register_slot(work, VAULT_CAMERA_PURPOSE_UNIFIED);
+    assert_eq!(
+        crate::vault_camera_snapshot(0).phase,
+        VAULT_CAMERA_PHASE_REGISTERED
+    );
+}
+
+#[test]
 fn start_while_inactive_is_refused_without_run_action_or_budget() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
