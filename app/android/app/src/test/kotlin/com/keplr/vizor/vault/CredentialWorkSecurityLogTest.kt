@@ -274,6 +274,24 @@ class CredentialWorkSecurityLogTest {
         assertEquals(listOf(SecurityEventKind.SETTINGS.tag, SecurityEventKind.SIGNED.tag), baseKinds())
     }
 
+    @Test fun nonCompletionMethodsAreNotObservedOrLogged() {
+        val observer = AndroidWalletSecurityLogObserver(driver.activity)
+        for (method in listOf(
+            "redisplaySharedSpendResponse", "replaySigningRound", "openPassphraseWallet",
+            "closePassphraseWallet", "launchPhraseView",
+        )) {
+            val original = object : MethodChannel.Result {
+                override fun success(result: Any?) = fail("Unexpected original success")
+                override fun error(code: String, message: String?, details: Any?) = fail(code)
+                override fun notImplemented() = fail("Unexpected original call")
+            }
+            val wrapped = observer.wrap(MethodCall(method, mapOf("version" to 1)), original)
+            assertSame("$method must bypass the security-log wrap", original, wrapped)
+        }
+        assertEquals(emptyList<Int>(), baseKinds())
+        assertTrue(WorkNativeBridge.recordedEvents.isEmpty())
+    }
+
     @Test fun signalAndReadRelayRejectBadArgsAndPreserveStaleVersusUnavailable() {
         val observer = AndroidWalletSecurityLogObserver(driver.activity)
         fun send(method: String, args: Any?): Pair<String?, Any?> {

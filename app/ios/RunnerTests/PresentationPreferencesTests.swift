@@ -740,7 +740,9 @@ final class SecurityLogTests: XCTestCase {
     XCTAssertTrue(IOSWalletSecurityLogObserver.observes("configureVaultBiometrics"))
     XCTAssertTrue(IOSWalletSecurityLogObserver.observes("configureVaultSigningSettings"))
     for method in ["autoLockSet", "oneTimeAddressVerificationSet", "revealReceiveAddress",
-                   "revealQuantumSafeAccount", "vaultPresentationWrite"] {
+                   "revealQuantumSafeAccount", "vaultPresentationWrite",
+                   "redisplaySharedSpendResponse", "replaySigningRound", "openPassphraseWallet",
+                   "closePassphraseWallet", "launchPhraseView"] {
       XCTAssertFalse(IOSWalletSecurityLogObserver.observes(method))
     }
   }

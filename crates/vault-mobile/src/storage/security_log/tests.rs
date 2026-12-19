@@ -1699,6 +1699,81 @@ fn delete_commit_retires_log_before_document_and_releases_only_on_exact_unchange
 }
 
 #[test]
+fn deleting_one_wallet_keeps_another_wallets_log_readable() {
+    let _guard = crate::global_c_abi_test_guard();
+    crate::storage::reset_for_test();
+    let dirs = TestDirs::new();
+    dirs.install_all();
+    let (root, _session_a) = setup_store_and_open_wallet(b"012345", 0);
+    let wallet_a = current_wallet_id();
+    let key_a = wallet_key(&wallet_a);
+    let file_a = dirs.log.join(key_hex(&key_a));
+    assert_eq!(
+        vault_security_event(
+            VAULT_SECURITY_EVENT_RECORD,
+            VAULT_FACT_FOREGROUND,
+            u64::from(VAULT_SECURITY_SOURCE_SETUP_CREATED),
+            DAY,
+        )
+        .flags,
+        VAULT_SECURITY_FLAG_LOG_FLUSH
+    );
+    assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
+    assert!(file_a.exists());
+
+    assert_eq!(wallet_call(17, [&[]; 8]).code, OK);
+    assert_eq!(wallet_call(18, [&[]; 8]).code, OK);
+    let session_b = add_wallet_and_open(&root, b"444444", 1, 4_000);
+    let wallet_b = current_wallet_id();
+    assert_ne!(wallet_a, wallet_b);
+    let key_b = wallet_key(&wallet_b);
+    let file_b = dirs.log.join(key_hex(&key_b));
+    assert_eq!(
+        vault_security_event(
+            VAULT_SECURITY_EVENT_RECORD,
+            VAULT_FACT_FOREGROUND,
+            u64::from(VAULT_SECURITY_SOURCE_SETUP_CREATED),
+            DAY,
+        )
+        .flags,
+        VAULT_SECURITY_FLAG_LOG_FLUSH
+    );
+    assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
+    assert!(file_b.exists());
+    assert_eq!(
+        read_rows(&session_b, DAY, VAULT_FACT_FOREGROUND).unwrap(),
+        vec![(ActivityKind::Created as u8, DAY, 1)]
+    );
+
+    lock_wallet();
+    assert_eq!(unlock_wallet(&root, b"012345", 5_000).0, OK);
+    assert_eq!(current_wallet_id(), wallet_a);
+    let token = stage_removal(&root, b"012345", 6_000);
+    let commit = wallet_call(
+        VAULT_WALLET_COMMAND_COMMIT,
+        [&[], &[], &[], &[], &[], &[], &token, &[]],
+    );
+    assert_eq!(commit.code, OK);
+    assert_eq!(commit.extra.as_slice(), &[COMMITTED_CHANGED]);
+    assert_eq!(
+        wallet_call(4, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
+        OK
+    );
+    assert!(!file_a.exists(), "removed wallet A log is deleted");
+    assert!(file_b.exists(), "wallet B log is untouched by deleting A");
+
+    lock_wallet();
+    assert_eq!(unlock_wallet(&root, b"444444", 7_000).0, OK);
+    assert_eq!(current_wallet_id(), wallet_b);
+    let session_b = current_session();
+    assert_eq!(
+        read_rows(&session_b, DAY, VAULT_FACT_FOREGROUND).unwrap(),
+        vec![(ActivityKind::Created as u8, DAY, 1)],
+        "wallet B log remains readable after deleting wallet A"
+    );
+}
+
+#[test]
 fn delete_waits_for_a_running_log_write_and_keeps_the_fence() {
     let _guard = crate::global_c_abi_test_guard();
     crate::storage::reset_for_test();
