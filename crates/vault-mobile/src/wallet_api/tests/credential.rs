@@ -4948,6 +4948,24 @@ fn ending_own_ticket_never_waits_for_the_wallet_gate_and_releases_the_held_token
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let ended_while_held = snapshot(ticket);
+    assert_ne!(
+        ended_while_held.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING,
+        0
+    );
+    let slot_ticket = crate::vault_work_begin(crate::VAULT_WORK_CREDENTIAL);
+    assert_ne!(slot_ticket, 0);
+    let refused = crate::viewing_api::protected::vault_protected_begin(
+        slot_ticket,
+        crate::viewing_api::protected::VAULT_PROTECTED_INTENT_INSPECT,
+        NOW + 1,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
+    );
+    assert_eq!(
+        refused.reply,
+        crate::viewing_api::protected::VAULT_PROTECTED_OUTCOME_BUSY,
+        "slot must refuse while an ended credential release is still running"
+    );
+    let _ = crate::vault_work_end(slot_ticket);
     drop(gate);
     worker.join().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);

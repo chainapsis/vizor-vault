@@ -273,6 +273,8 @@ pub extern "C" fn vault_network_switch_cancel(token: VaultNativeToken) -> VaultN
 
 /// Publishes only a ready target. Platform render/camera/credential lifetime
 /// barriers must already be satisfied under the same native admission lease.
+/// After the lifecycle retirement window the exact pending switch and Lock
+/// fence are checked again before the target becomes active.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_network_switch_commit(token: VaultNativeToken) -> VaultNativeStatus {
     if ENTRY_DEPTH.with(|depth| depth.get() != 0) {
@@ -305,10 +307,15 @@ pub extern "C" fn vault_network_switch_commit(token: VaultNativeToken) -> VaultN
         drop(session);
         drop(owner);
         let retirement = retirement.release();
+        #[cfg(test)]
+        run_commit_window_hook_for_test();
         let mut owner = healthy_lock()?;
         if !retirement.finish_lifecycle(&mut owner) {
             return Err(VaultNativeStatus::Internal);
         }
+        // Re-check the exact pending switch and Lock fence after the retirement
+        // window so a cancel or Lock that arrived there cannot activate.
+        check_pending(&owner, &token)?;
         let pending = owner
             .network
             .pending
@@ -325,4 +332,23 @@ pub extern "C" fn vault_network_switch_commit(token: VaultNativeToken) -> VaultN
     })
     .unwrap_or(Err(VaultNativeStatus::Internal))
     .unwrap_or_else(|status| status)
+}
+
+#[cfg(test)]
+thread_local! {
+    static COMMIT_WINDOW_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn arm_commit_window_hook_for_test(hook: impl FnOnce() + 'static) {
+    COMMIT_WINDOW_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
+#[cfg(test)]
+fn run_commit_window_hook_for_test() {
+    let hook = COMMIT_WINDOW_HOOK.with(|slot| slot.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
 }

@@ -630,6 +630,152 @@ internal object AdditionFlag {
     const val RETIRED = 8
 }
 
+internal object ProtectedIntent {
+    const val ACCOUNT_REVEAL = 1
+    const val RECEIVE_ADDRESS_REVEAL = 2
+    const val QUANTUM_ACCOUNT_REVEAL = 3
+    const val NETWORK_SWITCH = 4
+    const val INSPECT = 5
+    const val ROUND_SIGN = 6
+}
+
+internal object ProtectedPhase {
+    const val NONE = 0
+    const val STARTING = 1
+    const val RUNNING = 2
+    const val CANCELLING = 3
+    const val TERMINAL = 4
+}
+
+internal object ProtectedAction {
+    const val NONE = 0
+    const val RUN = 1
+    const val CANCEL = 2
+    const val RETIRE = 4
+}
+
+internal object ProtectedOutcome {
+    const val NONE = 0
+    const val COMPLETED = 1
+    const val FAILED = 2
+    const val CANCELLED = 3
+    const val INACTIVE = 4
+    const val EXPIRED = 5
+    const val LOCKED = 6
+    const val INTERRUPTED = 7
+    const val BUSY = 8
+    const val DENIED = 9
+    const val STORAGE = 10
+    const val ABSENT = 11
+    const val CLEANUP_UNCERTAIN = 12
+    const val INVALID_REQUEST = 13
+}
+
+internal object ProtectedReason {
+    const val USER = 1
+    const val BACKGROUND = 2
+    const val LOCK = 3
+    const val EXPIRED = 4
+    const val DETACHED = 5
+}
+
+internal object ProtectedResult {
+    const val OK_PRE_COMMIT = 1
+    const val OK_COMMITTED = 2
+    const val FAILED = 3
+    const val UNCERTAIN = 4
+    const val PANIC = 5
+}
+
+internal object ProtectedFlag {
+    const val RELEASE_PENDING = 1
+    const val CLEANUP_UNCERTAIN = 2
+    const val HIDDEN_CLOSING = 4
+    const val RETIRED = 8
+    const val SLOT_FREE = 16
+}
+
+internal object SwitchPhase {
+    const val NONE = 0
+    const val AUTHORIZING = 1
+    const val STAGING = 2
+    const val PREPARING = 3
+    const val COMMITTING = 4
+    const val SETTLING = 5
+    const val CANCELLING = 6
+    const val TERMINAL = 7
+}
+
+internal object SwitchAction {
+    const val NONE = 0
+    const val AUTHORIZE = 1
+    const val BEGIN = 2
+    const val PREPARE = 4
+    const val COMMIT = 8
+    const val SETTLE = 16
+    const val CANCEL = 32
+    const val RETIRE = 64
+}
+
+internal object SwitchStep {
+    const val AUTHORIZED = 1
+    const val STAGED_CACHED = 2
+    const val STAGED_READ = 3
+    const val PREPARED = 4
+    const val COMMIT_BEGIN = 5
+    const val COMMITTED = 6
+    const val SETTLED = 7
+}
+
+internal object SwitchStepStatus {
+    const val OK = 1
+    const val FAILED = 2
+    const val UNCERTAIN = 3
+    const val PANIC = 4
+}
+
+internal object SwitchFlag {
+    const val RELEASE_PENDING = 1
+    const val REQUIRES_READ = 2
+    const val HIDDEN_CLOSING = 4
+    const val CLEANUP_UNCERTAIN = 8
+    const val SLOT_FREE = 16
+}
+
+internal object RevealPhase {
+    const val NONE = 0
+    const val AUTHORIZING = 1
+    const val RENDERING = 2
+    const val READY = 3
+    const val CANCELLING = 4
+    const val TERMINAL = 5
+}
+
+internal object RevealAction {
+    const val NONE = 0
+    const val AUTHORIZE = 1
+    const val RENDER = 2
+    const val SHOW = 4
+    const val CANCEL = 8
+    const val RETIRE = 16
+}
+
+internal object RevealFlag {
+    const val RELEASE_PENDING = 1
+    const val READY = 2
+    const val CONSUMED = 4
+    const val HIDDEN_CLOSING = 8
+    const val CLEANUP_UNCERTAIN = 16
+    const val SLOT_FREE = 32
+}
+
+internal object RevealStep {
+    const val AUTHORIZED = 1
+    const val RENDER_FAILED = 2
+    const val RENDER_UNCERTAIN = 3
+    const val RENDER_PANIC = 4
+}
+
 internal object SetupFeedback {
     const val NONE = 0
     const val INVALID_WORDS = 1

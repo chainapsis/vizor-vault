@@ -34,6 +34,14 @@ pub(super) fn begin_invalidation(
         } else {
             crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_REASON_SELECTION_REPLACED
         });
+        let protected_reason = if wallet_lock {
+            protected::VAULT_PROTECTED_REASON_LOCK
+        } else {
+            protected::VAULT_PROTECTED_REASON_DETACHED
+        };
+        network::protected_switch::revoke_locked(owner, protected_reason);
+        reveal_flow::revoke_locked(owner, protected_reason);
+        protected::ProtectedSlot::revoke_locked(owner, protected_reason);
     }
     if let Some(epoch) = switch_epoch {
         if owner.session_control.lock_pending()

@@ -15,6 +15,7 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
             || owner.active_hidden.is_some()
             || owner.closing_hidden.is_some()
             || super::network::mutation_pending(&owner)
+            || owner.protected.network_switch_active()
         {
             return Err(VaultNativeStatus::Pending);
         }
@@ -165,6 +166,7 @@ pub(super) fn begin_and_install_authorization(
         || owner.active_hidden.is_some()
         || owner.closing_hidden.is_some()
         || super::network::mutation_pending(&owner)
+        || owner.protected.network_switch_active()
     {
         return Err(VaultNativeStatus::Pending);
     }
