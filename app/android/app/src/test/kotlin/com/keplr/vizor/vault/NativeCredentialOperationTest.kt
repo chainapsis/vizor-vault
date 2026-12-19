@@ -24,6 +24,8 @@ class NativeCredentialOperationTest {
 
     private class RelayEffects(private val scheduler: RelayScheduler) : NativeCredentialEffects {
         var rejectWorker = false
+        var scheduledDelay: Long? = null
+        var scheduledBlock: (() -> Unit)? = null
         var now = 1_000L
         var facts = AdmissionFact.FOREGROUND or AdmissionFact.DEVICE_SAFE
         var clock = ByteArray(24) { 1 }
@@ -57,6 +59,13 @@ class NativeCredentialOperationTest {
         override fun facts() = facts
         override fun clock() = clock
         override fun main(block: () -> Unit) = scheduler.main(block)
+        override fun schedule(delayMs: Long, block: () -> Unit): AutoCloseable {
+            scheduledDelay = delayMs
+            scheduledBlock = block
+            return AutoCloseable {
+                if (scheduledBlock === block) { scheduledBlock = null; scheduledDelay = null }
+            }
+        }
         override fun worker(block: () -> Unit) {
             if (rejectWorker) throw java.util.concurrent.RejectedExecutionException()
             scheduler.worker(block)
@@ -494,6 +503,10 @@ class NativeCredentialOperationTest {
         assertEquals(0, f.backend.stepCalls)
         assertEquals(listOf(CredentialReason.USER), f.backend.cancelReasons)
         assertEquals(listOf(CredentialOutcome.CANCELLED), f.terminals)
+        assertTrue(owner.removalRefused)
+        assertEquals(VaultFailureCode.RETIREMENT_REFUSED,
+            nativeWalletActionFailure(owner, CredentialOutcome.CANCELLED,
+                VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS).code)
         assertTrue(f.work.pending.isEmpty())
         owner.close()
     }

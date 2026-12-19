@@ -144,3 +144,13 @@ internal object CredentialOperationProtocol {
         }
     }
 }
+
+internal fun copyCredentialValue(value: Map<String, Any?>): Map<String, Any?> =
+    value.mapValues { (_, item) -> copyCredentialItem(item) }
+
+private fun copyCredentialItem(item: Any?): Any? = when (item) {
+    is ByteArray -> item.copyOf()
+    is Map<*, *> -> item.entries.associate { (key, value) -> checkNotNull(key as? String) to copyCredentialItem(value) }
+    is List<*> -> item.map(::copyCredentialItem)
+    else -> item
+}

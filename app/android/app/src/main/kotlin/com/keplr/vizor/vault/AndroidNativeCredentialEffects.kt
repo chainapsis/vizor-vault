@@ -22,6 +22,11 @@ internal class AndroidNativeCredentialEffects(
     override fun main(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
+    override fun schedule(delayMs: Long, block: () -> Unit): AutoCloseable {
+        val task = Runnable { block() }
+        main.postDelayed(task, delayMs.coerceAtLeast(0L))
+        return AutoCloseable { main.removeCallbacks(task) }
+    }
     override fun worker(block: () -> Unit) = AndroidCredentialWork.execute(block)
     override fun apply(result: LifecycleResult) = activity.credentialApply(result)
     override fun ensureStorage(): Boolean = AndroidWalletStorage.ensureInstalled(activity)

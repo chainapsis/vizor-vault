@@ -1447,7 +1447,6 @@ class AndroidMultiWalletStoreTest {
         assertEquals(1, WalletPackets.generate(0)[7].size)
         check(WalletPackets.finishRoot(root), setOf(0), "1")
         check(WalletPackets.reserveAction(root, clock, handle, byteArrayOf(6, 1)), setOf(0, 5, 6, 7), "2 action")
-        check(WalletPackets.reserveRead(root, intent, clock, session, 8), setOf(0, 4, 5, 6, 7), "2 read")
         check(WalletPackets.probe(root, credential, clock, handle), setOf(0, 3, 5, 6), "3")
         check(WalletPackets.acknowledge(handle), setOf(6), "4")
         check(WalletPackets.commit(handle), setOf(6), "33")

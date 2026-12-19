@@ -125,7 +125,7 @@ internal class CredentialOperationOwner(
     fun completed(outcome: String, selectionSession: String? = null,
         value: Map<String, Any?>? = null) {
         if (disposed || terminal != null) return
-        val owned = value?.let(::copyValue)
+        val owned = value?.let(::copyCredentialValue)
         val result = try {
             CredentialOperationStep.Done(operation, outcome, selectionSession, value = owned)
         } catch (error: Exception) {
@@ -172,12 +172,4 @@ internal class CredentialOperationOwner(
 
     private fun reason(failure: VaultFailure): String =
         if (failure.code == VaultFailureCode.EXPIRED) "expired" else "selectionReplaced"
-
-    private fun copyValue(value: Map<String, Any?>): Map<String, Any?> = value.mapValues { (_, item) -> copyItem(item) }
-    private fun copyItem(item: Any?): Any? = when (item) {
-        is ByteArray -> item.copyOf()
-        is Map<*, *> -> item.entries.associate { (key, value) -> checkNotNull(key as? String) to copyItem(value) }
-        is List<*> -> item.map(::copyItem)
-        else -> item
-    }
 }

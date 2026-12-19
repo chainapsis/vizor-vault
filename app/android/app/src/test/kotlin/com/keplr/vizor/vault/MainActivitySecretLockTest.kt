@@ -1342,7 +1342,7 @@ class MainActivitySecretLockTest {
         val locked = CountDownLatch(1)
         val completed = CountDownLatch(1)
         var result: Result<Unit>? = null
-        val flow = NativeWalletAction(f.activity, 1, driver.owner, { true },
+        val flow = NativeWalletAction(f.activity, 1, driver.owner,
             lockWallet = { order += "lock"; locked.countDown() }) {
             order += "result"
             result = it

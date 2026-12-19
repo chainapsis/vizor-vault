@@ -174,8 +174,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             lateinit var flow: NativeWalletAction
             flow = NativeWalletAction(activity,
                 kind,
-                owner,
-                ownerCurrent = { nativeScope === scope && scope.owner.isCurrent && !activity.isDestroyed && credentialFlutterEngine === engine }) {
+                owner) {
                 if (nativeWalletFlow === flow) {
                     nativeWalletFlow = null; nativeWalletFlowId = null
                 }

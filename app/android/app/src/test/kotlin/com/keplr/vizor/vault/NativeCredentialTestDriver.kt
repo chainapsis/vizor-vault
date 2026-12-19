@@ -137,6 +137,7 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
         override fun facts() = AdmissionFact.FOREGROUND or AdmissionFact.DEVICE_SAFE
         override fun clock() = ByteArray(24) { 1 }
         override fun main(block: () -> Unit) = mainDispatch(block)
+        override fun schedule(delayMs: Long, block: () -> Unit): AutoCloseable = AutoCloseable { }
         override fun worker(block: () -> Unit) = workerDispatch(block)
         override fun apply(result: LifecycleResult) = Unit
         override fun ensureStorage() = true

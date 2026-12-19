@@ -252,15 +252,13 @@ internal sealed class VaultOperationExecution(
             onTerminal = { code, grant ->
                 if (!credentialCompleted(code)) {
                     releaseUnusedGrant(prepared, grant)
-                    val failure = if (code == CredentialOutcome.CANCELLED && owner.systemRevoked)
-                        VaultFailure(VaultFailureCode.INACTIVE)
-                    else credentialFailure(code, owner.explicitUserRevoke,
-                        biometricPresenter.policyChangedFailureCode)
+                    val failure = nativeWalletActionFailure(
+                        owner, code, biometricPresenter.policyChangedFailureCode)
                     retire(current, failure)
                     return@NativeCredentialRequest
                 }
                 if (grantUse == NativeCredentialGrantUse.USE && grant == null) {
-                    retire(current, VaultFailure(if (scheduler.now() >= current.ticket.deadline)
+                    retire(current, VaultFailure(if (owner.retireReason == "expired")
                         VaultFailureCode.EXPIRED else VaultFailureCode.CANCELLED))
                     return@NativeCredentialRequest
                 }

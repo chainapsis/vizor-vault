@@ -36,10 +36,7 @@ internal class AndroidMultiWalletStore(
         val use = acquireUse()
         try {
             val (cipher, envelope) = prepareRootRead()
-            return Creation(
-                cipher, envelope.profile, envelope, null, null,
-                use, authorization.copyOf(),
-            )
+            return Creation(cipher, envelope, use, authorization.copyOf())
         } catch (failure: Exception) {
             use.close()
             throw failure
@@ -48,10 +45,7 @@ internal class AndroidMultiWalletStore(
 
     private inner class Creation(
         override val cipher: Cipher,
-        private val profile: AndroidVaultProfile,
-        private val envelope: WalletRootEnvelope?,
-        private val generated: WalletReply?,
-        private val generatedKey: VaultWrappingKey?,
+        private val envelope: WalletRootEnvelope,
         private val use: AndroidVaultStorageGate.Use,
         private val authorization: ByteArray,
     ) : VaultProtectedCreation {
@@ -87,49 +81,6 @@ internal class AndroidMultiWalletStore(
         ): ByteArray =
             finish(authenticated, lifetime, ticket, viewingToken, true, token, ByteArray(0))
 
-        private fun openRoot(
-            authenticated: Cipher?,
-            lifetime: AndroidVaultLifetime,
-            ticket: AndroidVaultLifetime.Ticket,
-        ): ByteArray {
-            return if (envelope != null) {
-                rootAfterKeyAccess(authenticated, cipher, envelope)
-            } else {
-                val value = generated?.extra ?: throw VaultFailure(VaultFailureCode.NATIVE)
-                cipher.updateAAD(WalletRootEnvelope.aad(profile))
-                val encrypted = cipher.doFinal(value)
-                try {
-                    WalletRootEnvelope(
-                        profile,
-                        cipher.iv.copyOf(),
-                        encrypted.copyOf()
-                    ).use { wrapped ->
-                        val record = wrapped.encode()
-                        try {
-                            lifetime.commit(ticket) {
-                                if (!owner.isCurrent) throw VaultFailure(VaultFailureCode.CANCELLED)
-                                val storeId = value.copyOfRange(16, 32)
-                                try {
-                                    wallet.call(
-                                        WalletCommand.ROOT_RECORD,
-                                        *WalletPackets.rootRecord(record, storeId),
-                                    ).use { reply ->
-                                        if (reply.outcome != 0) throw walletRefusal(reply)
-                                    }
-                                } finally {
-                                    storeId.fill(0)
-                                }
-                            }
-                        } finally {
-                            record.fill(0)
-                        }
-                    }
-                } finally {
-                    encrypted.fill(0)
-                }
-                value.copyOf()
-            }
-        }
 
         private fun finish(
             authenticated: Cipher?,
@@ -145,7 +96,7 @@ internal class AndroidMultiWalletStore(
             var root: ByteArray? = null
             try {
                 lifetime.requireActive(ticket)
-                root = openRoot(authenticated, lifetime, ticket)
+                root = rootAfterKeyAccess(authenticated, cipher, envelope)
                 ensureDocument(root, lifetime, ticket)
                 val checked = authorization
                 try {
@@ -213,19 +164,7 @@ internal class AndroidMultiWalletStore(
                 use.block()
                 if (runCatching { enrollment?.commit() }.isFailure) clean = false
             } else if (runCatching { enrollment?.close() }.isFailure) clean = false
-            if (runCatching { envelope?.close() }.isFailure) clean = false
-            if (runCatching { generated?.close() }.isFailure) clean = false
-            if (runCatching {
-                if (generatedKey != null) {
-                    val (state, flags) = observeCustody()
-                    if (state == WalletOrphanCode.INTERRUPTED_SETUP &&
-                        (flags and (WalletObserveFlag.ROOT_RECORD or WalletObserveFlag.DOCUMENT or WalletObserveFlag.COUNTER)) == 0
-                    ) {
-                        requirePendingSetupKey(keys)
-                        keys.deleteCreated(generatedKey)
-                    }
-                }
-            }.isFailure) clean = false
+            if (runCatching { envelope.close() }.isFailure) clean = false
             if (!clean) {
                 use.block()
                 use.close()
