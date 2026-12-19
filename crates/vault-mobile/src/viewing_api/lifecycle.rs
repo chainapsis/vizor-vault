@@ -15,7 +15,7 @@ use super::{
     admission::*,
     auto_lock::{AutoLockDecision, AutoLockEvent},
     camera_permission::{self, LIFECYCLE_EFFECT_PERMISSION_CHANGED},
-    *,
+    operation, *,
 };
 
 pub const LIFECYCLE_ACTIVE: u32 = 1;
@@ -178,6 +178,11 @@ pub extern "C" fn vault_lifecycle_event(
     arg: u64,
 ) -> VaultLifecycleResult {
     let mut result = catch_unwind(|| {
+        if (operation::LIFECYCLE_CREDENTIAL_BEGIN..=operation::LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE)
+            .contains(&event)
+        {
+            return operation::credential_event(event, now_ms, facts, arg);
+        }
         if facts & !KNOWN_FACTS != 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
         }
@@ -199,6 +204,7 @@ pub extern "C" fn vault_lifecycle_event(
         let mut result = lifecycle_event(event, now_ms, facts, arg);
         address_flow::follow(now_ms, &mut result);
         camera_permission::follow(event, &mut result);
+        operation::credential_follow(now_ms, &mut result);
         result
     })
     .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
@@ -275,6 +281,7 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     owner
         .camera_permission
         .observe(event, now_ms, decision.lock);
+    owner.operation.observe(event, now_ms, decision.lock);
     let control = &mut owner.session_control;
     let mut flags = 0;
     if decision.admitted {
@@ -308,6 +315,9 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
         && result.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED == 0
     {
         result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
+    }
+    if owner.operation.pending_effect() {
+        result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }
     if event == AutoLockEvent::Wake {
         let round = crate::round_api::flow::wake(owner, now_ms, arg);
@@ -410,6 +420,7 @@ fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
         .chain(owner.address_flows.wake(now_ms))
         .chain(owner.session_control.hold_wake())
         .chain(owner.camera_permission.wake(now_ms))
+        .chain(owner.operation.wake(now_ms))
         .chain(crate::round_api::approval_wake(owner))
         .chain(crate::round_api::flow::next_wake(owner, now_ms))
         .min()
@@ -477,6 +488,7 @@ fn drain(now_ms: u64) -> VaultLifecycleResult {
         .filter(|owner| {
             owner.session_control.next_wake(now_ms).is_some()
                 || crate::round_api::flow::next_wake(owner, now_ms).is_some()
+                || owner.operation.wake(now_ms).is_some()
         })
         .and_then(|owner| next_wake(&owner, now_ms))
         .unwrap_or(1);
@@ -587,6 +599,7 @@ pub(crate) fn lifecycle_delivery_failed() {
         owner.session_control.drain_undelivered();
         crate::round_api::flow::step_undelivered(&mut owner);
         address_flow::undelivered(&mut owner);
+        owner.operation.undelivered();
     }
 }
 

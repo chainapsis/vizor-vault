@@ -14,6 +14,7 @@ use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletActio
 mod addition;
 mod authorization;
 mod settlement;
+pub(crate) mod steps;
 
 #[cfg(test)]
 thread_local! {

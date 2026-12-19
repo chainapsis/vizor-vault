@@ -100,10 +100,16 @@ pub use viewing_api::private_work::{
 };
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
-    VaultFlowSnapshot, VaultLifecycleResult, VaultPassphraseContextBeginResult,
-    VaultPassphraseContextCloseResult, VaultPassphraseContextStateResult, VaultPermissionSnapshot,
-    VaultPrivacyCoverResult, VaultSessionSnapshotResult, VaultSessionTransitionResult,
-    VaultViewingInstallResult, VaultWalletContextCheckResult, vault_address_verify,
+    VaultCredentialPrompt, VaultCredentialSnapshot, VaultCredentialWork, VaultFlowSnapshot,
+    VaultLifecycleResult, VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
+    VaultPassphraseContextStateResult, VaultPermissionSnapshot, VaultPrivacyCoverResult,
+    VaultSessionSnapshotResult, VaultSessionTransitionResult, VaultViewingInstallResult,
+    VaultWalletContextCheckResult, vault_address_verify, vault_credential_ack,
+    vault_credential_acknowledge, vault_credential_begin, vault_credential_biometric_done,
+    vault_credential_cancel, vault_credential_cancel_parent, vault_credential_commit,
+    vault_credential_probe, vault_credential_prompt, vault_credential_prompt_done,
+    vault_credential_snapshot, vault_credential_submit, vault_credential_take_grant,
+    vault_credential_token, vault_credential_work, vault_credential_work_done,
     vault_custody_passphrase_context_prepare, vault_custody_viewing_install_prepare,
     vault_flow_fragment, vault_flow_snapshot, vault_lifecycle_event,
     vault_passphrase_context_begin, vault_passphrase_context_cancel,

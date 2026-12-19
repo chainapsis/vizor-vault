@@ -141,6 +141,23 @@ class FlowSnapshot(ctypes.Structure):
     _fields_ = [("phase", ctypes.c_uint32), ("refusal", ctypes.c_uint32)]
 
 
+class CredentialSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64), ("action", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("outcome", ctypes.c_uint32)]
+
+
+class CredentialPrompt(ctypes.Structure):
+    _fields_ = [("purpose", ctypes.c_uint32), ("method", ctypes.c_uint32),
+                ("feedback", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+                ("delay_ms", ctypes.c_uint64)]
+
+
+class CredentialWork(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("work", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+                ("bytes", Buffer)]
+
+
 class AddressFlow:
     """Drives one address check the way native does: events, then effects."""
 
@@ -367,6 +384,97 @@ def authorize_public_testnet_fixture(library):
 
 class DisplayResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("display", Buffer),]
+
+
+def check_credential_abi(library):
+    """Drive the additive credential ABI through ctypes, including its reply codes."""
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    functions = {
+        "vault_work_begin": ([ctypes.c_uint32], ctypes.c_uint64),
+        "vault_work_end": ([ctypes.c_uint64], ctypes.c_uint32),
+        "vault_credential_snapshot": ([ctypes.c_uint64], CredentialSnapshot),
+        "vault_credential_prompt": ([ctypes.c_uint64], CredentialPrompt),
+        "vault_credential_work": ([ctypes.c_uint64], CredentialWork),
+        "vault_credential_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
+        "vault_credential_begin": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                    ctypes.c_uint64, ctypes.c_uint32, pointer, ctypes.c_size_t,
+                                    pointer, ctypes.c_size_t, ctypes.c_uint64, ctypes.c_uint32],
+                                   LifecycleResult),
+        "vault_credential_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t, ctypes.c_uint64],
+                                    LifecycleResult),
+        "vault_credential_probe": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+                                    pointer, ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),
+        "vault_credential_work_done": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                        pointer, ctypes.c_size_t, ctypes.c_uint64],
+                                       LifecycleResult),
+        "vault_credential_prompt_done": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                         LifecycleResult),
+        "vault_credential_biometric_done": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                            LifecycleResult),
+        "vault_credential_commit": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_credential_acknowledge": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_credential_ack": ([ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
+        "vault_credential_cancel": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                    LifecycleResult),
+        "vault_credential_cancel_parent": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                           LifecycleResult),
+        "vault_credential_take_grant": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
+    }
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(CredentialSnapshot) == 24
+    assert ctypes.sizeof(CredentialPrompt) == 24
+    assert ctypes.sizeof(CredentialWork) == 32
+    assert CredentialSnapshot.action.offset == 8
+    assert CredentialSnapshot.revision.offset == 12
+    assert CredentialSnapshot.outcome.offset == 16
+    unknown = library.vault_credential_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.action, unknown.revision, unknown.outcome) == (0, 0, 0, 0)
+    assert library.vault_credential_prompt(0xDEAD).purpose == 0
+    assert library.vault_credential_work(0xDEAD).status == 2
+    assert library.vault_credential_ack(0xDEAD, 1).status == 0
+    assert library.vault_credential_cancel(0xDEAD, 1, 1).reply == 6  # ABSENT
+
+    ticket = library.vault_work_begin(5)
+    assert ticket != 0
+    try:
+        # A signing-approval-shaped reauthorization intent; policy failure is
+        # decided before any wallet comparison, so no credential is needed.
+        intent = (ctypes.c_uint8 * 33).from_buffer_copy(bytes([4]) + bytes([0x5A]) * 32)
+        session = (ctypes.c_uint8 * 8).from_buffer_copy(bytes([1]) * 8)
+        try:
+            begun = library.vault_credential_begin(
+                ticket, 6, 6, 0, 1, intent, 33, session, 8, 1_000_000, 1,
+            )
+        finally:
+            ctypes.memset(intent, 0, 33)
+            ctypes.memset(session, 0, 8)
+        assert begun.status == 0 and begun.reply == 0 and begun.ticket == ticket
+        assert begun.effects & (1 << 30)
+        first = library.vault_credential_snapshot(ticket)
+        assert first.ticket == ticket and first.action == 1 << 2
+        assert first.revision > 0 and first.outcome == 0
+        assert library.vault_credential_prompt(ticket).purpose == 6
+        # Old acknowledgement is ignored and the effect is repeated.
+        old = library.vault_credential_ack(ticket, 9999)
+        assert old.status == 0 and old.effects & (1 << 30)
+        policy = (ctypes.c_uint8 * 2).from_buffer_copy(bytes([1, 1]))
+        try:
+            refused = library.vault_credential_work_done(
+                ticket, 2, 3, policy, 2, 1_000_000,
+            )
+        finally:
+            ctypes.memset(policy, 0, 2)
+        assert refused.status == 0 and refused.reply == 7  # STORAGE
+        assert refused.effects & (1 << 30)
+        terminal = library.vault_credential_snapshot(ticket)
+        assert terminal.outcome == 7 and terminal.action == 0
+        acked = library.vault_credential_ack(ticket, terminal.revision)
+        assert acked.status == 0 and acked.effects == 0
+        assert library.vault_credential_cancel(ticket, 1, 1_000_000).reply == 7
+    finally:
+        assert library.vault_work_end(ticket) == 0
 
 
 def check_simulator(public_symbols):
@@ -796,6 +904,7 @@ def main():
         ctypes.memset(storage_source, 0, len(storage_source))
 
     generation, authorization = authorize_public_testnet_fixture(library)
+    check_credential_abi(library)
     assert library.vault_network_switch_begin(2, generation, 32, None, 0).status == 6
     switch = library.vault_network_switch_begin(2, generation, 32, authorization.bytes, 32)
     ctypes.memset(authorization.bytes, 0, 32)

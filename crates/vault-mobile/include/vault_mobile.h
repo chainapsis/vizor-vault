@@ -104,6 +104,13 @@ enum {
 #define VAULT_LIFECYCLE_PERMISSION_DENIED 44u
 #define VAULT_LIFECYCLE_PERMISSION_FAILED 45u
 #define VAULT_LIFECYCLE_USER_LEAVE 46u
+#define VAULT_LIFECYCLE_CREDENTIAL_BEGIN 68u
+#define VAULT_LIFECYCLE_CREDENTIAL_SUBMIT 69u
+#define VAULT_LIFECYCLE_CREDENTIAL_PROMPT_DONE 70u
+#define VAULT_LIFECYCLE_CREDENTIAL_WORK_DONE 71u
+#define VAULT_LIFECYCLE_CREDENTIAL_CANCEL 72u
+#define VAULT_LIFECYCLE_CREDENTIAL_REVOKE 73u
+#define VAULT_LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE 74u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_END_OWNERS 4u
@@ -127,6 +134,100 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE 1048576u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED 2097152u
 #define VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED 4194304u
+#define VAULT_LIFECYCLE_EFFECT_CREDENTIAL_CHANGED 1073741824u
+#define VAULT_CREDENTIAL_KIND_UNLOCK 1u
+#define VAULT_CREDENTIAL_KIND_DELETE 2u
+#define VAULT_CREDENTIAL_KIND_SETUP 3u
+#define VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL 4u
+#define VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL 5u
+#define VAULT_CREDENTIAL_KIND_PHRASE_VIEW 6u
+#define VAULT_CREDENTIAL_PURPOSE_UNLOCK 1u
+#define VAULT_CREDENTIAL_PURPOSE_CURRENT 2u
+#define VAULT_CREDENTIAL_PURPOSE_SET 3u
+#define VAULT_CREDENTIAL_PURPOSE_CONFIRM 4u
+#define VAULT_CREDENTIAL_PURPOSE_DELETE 5u
+#define VAULT_CREDENTIAL_PURPOSE_AUTHORIZE 6u
+#define VAULT_CREDENTIAL_METHOD_PIN 1u
+#define VAULT_CREDENTIAL_METHOD_PASSWORD 2u
+#define VAULT_CREDENTIAL_FEEDBACK_NONE 0u
+#define VAULT_CREDENTIAL_FEEDBACK_MISMATCH 1u
+#define VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH 2u
+#define VAULT_CREDENTIAL_FEEDBACK_DUPLICATE 3u
+#define VAULT_CREDENTIAL_FEEDBACK_BIOMETRIC_CANCELLED 4u
+#define VAULT_CREDENTIAL_FEEDBACK_FACE_ID_UNAVAILABLE 5u
+#define VAULT_CREDENTIAL_FEEDBACK_TOUCH_ID_UNAVAILABLE 6u
+#define VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE 7u
+#define VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_LOCKED_OUT 8u
+#define VAULT_CREDENTIAL_FEEDBACK_DELAYED 9u
+#define VAULT_CREDENTIAL_ACTION_PROMPT 1u
+#define VAULT_CREDENTIAL_ACTION_ROOT_READ 2u
+#define VAULT_CREDENTIAL_ACTION_POLICY_READ 4u
+#define VAULT_CREDENTIAL_ACTION_COUNTER_WRITE 8u
+#define VAULT_CREDENTIAL_ACTION_PROBE 16u
+#define VAULT_CREDENTIAL_ACTION_SETTLEMENT_CHECKPOINT 32u
+#define VAULT_CREDENTIAL_ACTION_BIOMETRIC 64u
+#define VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC 128u
+#define VAULT_CREDENTIAL_ACTION_COMMIT 256u
+#define VAULT_CREDENTIAL_ACTION_ACK 512u
+#define VAULT_CREDENTIAL_ACTION_CANCEL 1024u
+#define VAULT_CREDENTIAL_WORK_NONE 0u
+#define VAULT_CREDENTIAL_WORK_ROOT_READ 1u
+#define VAULT_CREDENTIAL_WORK_POLICY_READ 2u
+#define VAULT_CREDENTIAL_WORK_COUNTER_WRITE 3u
+#define VAULT_CREDENTIAL_WORK_SETTLEMENT_CHECKPOINT 4u
+#define VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE 5u
+#define VAULT_CREDENTIAL_WORK_RESULT_OK 0u
+#define VAULT_CREDENTIAL_WORK_RESULT_FAILED 1u
+#define VAULT_CREDENTIAL_WORK_RESULT_UNREADABLE 2u
+#define VAULT_CREDENTIAL_WORK_RESULT_UNCERTAIN 3u
+#define VAULT_CREDENTIAL_WORK_RESULT_LOST 4u
+#define VAULT_CREDENTIAL_WORK_RESULT_MISMATCH 5u
+#define VAULT_CREDENTIAL_BIOMETRIC_SUCCESS 1u
+#define VAULT_CREDENTIAL_BIOMETRIC_CANCELLED 2u
+#define VAULT_CREDENTIAL_BIOMETRIC_UNAVAILABLE 3u
+#define VAULT_CREDENTIAL_BIOMETRIC_LOCKED_OUT 4u
+#define VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED 5u
+#define VAULT_CREDENTIAL_BIOMETRIC_STORAGE 6u
+#define VAULT_CREDENTIAL_BIOMETRIC_NOT_CONFIGURED 7u
+#define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_NONE 0u
+#define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_SIGNING 1u
+#define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT 2u
+#define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE 3u
+#define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK 4u
+#define VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE 5u
+#define VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL 1u
+#define VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS 2u
+#define VAULT_CREDENTIAL_OUTCOME_NONE 0u
+#define VAULT_CREDENTIAL_OUTCOME_COMPLETED 1u
+#define VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED 2u
+#define VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED 3u
+#define VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED 4u
+#define VAULT_CREDENTIAL_OUTCOME_CANCELLED 5u
+#define VAULT_CREDENTIAL_OUTCOME_ABSENT 6u
+#define VAULT_CREDENTIAL_OUTCOME_STORAGE 7u
+#define VAULT_CREDENTIAL_OUTCOME_STALE 8u
+#define VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION 9u
+#define VAULT_CREDENTIAL_OUTCOME_BUSY 10u
+#define VAULT_CREDENTIAL_OUTCOME_INACTIVE 11u
+#define VAULT_CREDENTIAL_OUTCOME_EXPIRED 12u
+#define VAULT_CREDENTIAL_OUTCOME_DENIED 13u
+#define VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE 14u
+#define VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED 15u
+#define VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN 16u
+#define VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST 17u
+#define VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING 18u
+#define VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT 19u
+#define VAULT_CREDENTIAL_OUTCOME_INVALID_LEASE 20u
+#define VAULT_CREDENTIAL_OUTCOME_CONSUMED 21u
+#define VAULT_CREDENTIAL_REASON_USER 1u
+#define VAULT_CREDENTIAL_REASON_BACKGROUND 2u
+#define VAULT_CREDENTIAL_REASON_LOCK 3u
+#define VAULT_CREDENTIAL_REASON_EXPIRED 4u
+#define VAULT_CREDENTIAL_REASON_SELECTION_REPLACED 5u
+#define VAULT_CREDENTIAL_REASON_DETACHED 6u
+#define VAULT_CREDENTIAL_REASON_CAPTURE 7u
+#define VAULT_CREDENTIAL_PROMPT_DONE_BACK 1u
+#define VAULT_CREDENTIAL_PROMPT_DONE_CANCEL 2u
 #define VAULT_FLOW_SCANNING 1u
 #define VAULT_FLOW_STOPPING 2u
 #define VAULT_FLOW_CANDIDATE 3u
@@ -884,6 +985,74 @@ typedef struct VaultPermissionSnapshot {
 } VaultPermissionSnapshot;
 /* Zero selects the current permission; a nonzero value selects that ticket. */
 VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
+
+/* Credential operation owner. The additive surface keeps VaultFlowSnapshot
+ * unchanged and owns one effect bit, CREDENTIAL_CHANGED (bit 30). Native reads
+ * VaultCredentialSnapshot, executes the ordered VAULT_CREDENTIAL_ACTION_* bits,
+ * reports the event/work result, and acknowledges the exact ticket and action
+ * revision with vault_credential_ack; an old or foreign acknowledgement is
+ * ignored. Rust repeats the effect until that acknowledgement. The original
+ * 120-second deadline uses now_ms (the sleep-inclusive clock) and is never
+ * renewed by a retry or rewind. Secrets (PIN, password, unwrapped root) enter
+ * only through one bounded call, live in zeroizing storage, and are consumed
+ * once; no secret appears in a snapshot, effect, reply, log or debug output.
+ *
+ * Events 68..=74 are fresh credential lifecycle events; events 15 and 35..=40
+ * keep their existing meanings. vault_credential_submit carries a one-use
+ * token only; vault_credential_probe is the one credential/candidate borrow.
+ * vault_credential_work returns bounded work bytes from the exact live flow.
+ * Every call replies with an explicit VAULT_CREDENTIAL_OUTCOME_* code; native
+ * never derives an answer from effect bits or a later phase read. */
+typedef struct VaultCredentialSnapshot {
+  uint64_t ticket; /* credential flow ticket; zero for an unknown ticket */
+  uint32_t action; /* ordered VAULT_CREDENTIAL_ACTION_* bits */
+  uint32_t revision; /* action revision acknowledged by vault_credential_ack */
+  uint32_t outcome; /* VAULT_CREDENTIAL_OUTCOME_*; 0 while active */
+} VaultCredentialSnapshot;
+typedef struct VaultCredentialPrompt {
+  uint32_t purpose; /* VAULT_CREDENTIAL_PURPOSE_* */
+  uint32_t method; /* VAULT_CREDENTIAL_METHOD_* */
+  uint32_t feedback; /* VAULT_CREDENTIAL_FEEDBACK_* */
+  uint32_t reserved; /* zero */
+  uint64_t delay_ms; /* remaining delay */
+} VaultCredentialPrompt;
+typedef struct VaultCredentialWork {
+  uint32_t status; /* VaultNativeStatus value */
+  uint32_t work; /* VAULT_CREDENTIAL_WORK_* */
+  uint32_t revision; /* snapshot revision this work belongs to */
+  uint32_t reserved; /* zero */
+  VaultMobileBuffer bytes; /* owned; free with vault_mobile_free */
+} VaultCredentialWork;
+VaultCredentialSnapshot vault_credential_snapshot(uint64_t ticket);
+VaultCredentialPrompt vault_credential_prompt(uint64_t ticket);
+VaultCredentialWork vault_credential_work(uint64_t ticket);
+/* One-use prompt token written to out[32]. */
+uint32_t vault_credential_token(uint64_t ticket, uint8_t *out);
+VaultLifecycleResult vault_credential_begin(uint64_t ticket, uint32_t kind,
+    uint32_t purpose, uint64_t parent, uint32_t method,
+    const uint8_t *intent, size_t intent_len,
+    const uint8_t *session, size_t session_len,
+    uint64_t now_ms, uint32_t facts);
+VaultLifecycleResult vault_credential_submit(uint64_t ticket,
+    const uint8_t *token, size_t token_len, uint64_t now_ms);
+VaultLifecycleResult vault_credential_probe(uint64_t ticket,
+    const uint8_t *credential, size_t credential_len,
+    const uint8_t *candidate, size_t candidate_len, uint64_t now_ms);
+VaultLifecycleResult vault_credential_work_done(uint64_t ticket, uint32_t work,
+    uint32_t status, const uint8_t *bytes, size_t len, uint64_t now_ms);
+VaultLifecycleResult vault_credential_prompt_done(uint64_t ticket,
+    uint32_t reason, uint64_t now_ms);
+VaultLifecycleResult vault_credential_biometric_done(uint64_t ticket,
+    uint32_t outcome, uint64_t now_ms);
+VaultLifecycleResult vault_credential_commit(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_credential_acknowledge(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_credential_ack(uint64_t ticket, uint32_t revision);
+VaultLifecycleResult vault_credential_cancel(uint64_t ticket, uint32_t reason,
+    uint64_t now_ms);
+VaultLifecycleResult vault_credential_cancel_parent(uint64_t parent,
+    uint32_t reason, uint64_t now_ms);
+/* Takes the one-use grant/continuation after a completed ACK exactly once. */
+uint32_t vault_credential_take_grant(uint64_t ticket, uint8_t *out);
 
 /* The receive-address check uses the same entry, from SCAN_START to
  * EFFECTS_DONE. arg is the live work ticket native registered for the check,

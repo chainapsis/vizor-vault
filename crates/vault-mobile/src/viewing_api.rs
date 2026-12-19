@@ -16,6 +16,7 @@ mod installation;
 mod invalidation;
 pub(super) mod lifecycle;
 pub(super) mod network;
+pub(super) mod operation;
 mod passphrase_context;
 pub(super) mod presentation;
 pub(super) mod privacy;
@@ -25,6 +26,7 @@ pub use address_flow::{
     VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
 };
 pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
+pub use operation::*;
 pub(crate) use session::pay_retirement_owed;
 
 #[cfg(test)]
@@ -211,6 +213,7 @@ pub(super) struct ViewingOwner {
     camera_permission: camera_permission::CameraPermission,
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,
+    pub(super) operation: operation::CredentialOperations,
     presentation: presentation::Presentation,
 }
 

@@ -50,6 +50,13 @@ internal object LifecycleEvent {
     const val PERMISSION_DENIED = 44
     const val PERMISSION_FAILED = 45
     const val USER_LEAVE = 46
+    const val CREDENTIAL_BEGIN = 68
+    const val CREDENTIAL_SUBMIT = 69
+    const val CREDENTIAL_PROMPT_DONE = 70
+    const val CREDENTIAL_WORK_DONE = 71
+    const val CREDENTIAL_CANCEL = 72
+    const val CREDENTIAL_REVOKE = 73
+    const val CREDENTIAL_BIOMETRIC_DONE = 74
 }
 
 internal object LifecycleEffect {
@@ -76,6 +83,139 @@ internal object LifecycleEffect {
     const val FLOW_RETIRE = 1048576
     const val FLOW_CHANGED = 2097152
     const val PERMISSION_CHANGED = 4194304
+    const val CREDENTIAL_CHANGED = 1073741824
+}
+
+internal object CredentialKind {
+    const val UNLOCK = 1
+    const val DELETE = 2
+    const val SETUP = 3
+    const val SIGNING_APPROVAL = 4
+    const val ACCOUNT_REVEAL = 5
+    const val PHRASE_VIEW = 6
+}
+
+internal object CredentialPurpose {
+    const val UNLOCK = 1
+    const val CURRENT = 2
+    const val SET = 3
+    const val CONFIRM = 4
+    const val DELETE = 5
+    const val AUTHORIZE = 6
+}
+
+internal object CredentialMethod {
+    const val PIN = 1
+    const val PASSWORD = 2
+}
+
+internal object CredentialFeedback {
+    const val NONE = 0
+    const val MISMATCH = 1
+    const val CONFIRMATION_MISMATCH = 2
+    const val DUPLICATE = 3
+    const val BIOMETRIC_CANCELLED = 4
+    const val FACE_ID_UNAVAILABLE = 5
+    const val TOUCH_ID_UNAVAILABLE = 6
+    const val BIOMETRICS_UNAVAILABLE = 7
+    const val BIOMETRICS_LOCKED_OUT = 8
+    const val DELAYED = 9
+}
+
+internal object CredentialAction {
+    const val PROMPT = 1
+    const val ROOT_READ = 2
+    const val POLICY_READ = 4
+    const val COUNTER_WRITE = 8
+    const val PROBE = 16
+    const val SETTLEMENT_CHECKPOINT = 32
+    const val BIOMETRIC = 64
+    const val RETIRE_BIOMETRIC = 128
+    const val COMMIT = 256
+    const val ACK = 512
+    const val CANCEL = 1024
+}
+
+internal object CredentialWork {
+    const val NONE = 0
+    const val ROOT_READ = 1
+    const val POLICY_READ = 2
+    const val COUNTER_WRITE = 3
+    const val SETTLEMENT_CHECKPOINT = 4
+    const val BIOMETRIC_RETIRE = 5
+}
+
+internal object CredentialWorkResult {
+    const val OK = 0
+    const val FAILED = 1
+    const val UNREADABLE = 2
+    const val UNCERTAIN = 3
+    const val LOST = 4
+    const val MISMATCH = 5
+}
+
+internal object CredentialBiometric {
+    const val SUCCESS = 1
+    const val CANCELLED = 2
+    const val UNAVAILABLE = 3
+    const val LOCKED_OUT = 4
+    const val INVALIDATED = 5
+    const val STORAGE = 6
+    const val NOT_CONFIGURED = 7
+}
+
+internal object CredentialBiometricPurpose {
+    const val NONE = 0
+    const val SIGNING = 1
+    const val ACCOUNT = 2
+    const val PHRASE = 3
+    const val UNLOCK = 4
+    const val DELETE = 5
+}
+
+internal object CredentialSigningPolicy {
+    const val CREDENTIAL = 1
+    const val THEN_BIOMETRICS = 2
+}
+
+internal object CredentialOutcome {
+    const val NONE = 0
+    const val COMPLETED = 1
+    const val COMPLETED_CHANGED = 2
+    const val COMPLETED_RETIRED = 3
+    const val COMPLETED_CHANGED_RETIRED = 4
+    const val CANCELLED = 5
+    const val ABSENT = 6
+    const val STORAGE = 7
+    const val STALE = 8
+    const val STALE_OPERATION = 9
+    const val BUSY = 10
+    const val INACTIVE = 11
+    const val EXPIRED = 12
+    const val DENIED = 13
+    const val UNAVAILABLE = 14
+    const val UNAVAILABLE_RETIRED = 15
+    const val CLEANUP_UNCERTAIN = 16
+    const val INVALID_REQUEST = 17
+    const val CUSTODY_MISSING = 18
+    const val CUSTODY_CORRUPT = 19
+    const val INVALID_LEASE = 20
+    const val CONSUMED = 21
+}
+
+internal object CredentialReason {
+    const val USER = 1
+    const val BACKGROUND = 2
+    const val LOCK = 3
+    const val EXPIRED = 4
+    const val SELECTION_REPLACED = 5
+    const val DETACHED = 6
+    const val CAPTURE = 7
+}
+
+internal object CredentialPromptDone {
+    const val BACK = 1
+    const val CANCEL = 2
 }
 
 internal object FlowPhase {

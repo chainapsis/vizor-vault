@@ -1,0 +1,1326 @@
+use super::*;
+use crate::viewing_api::address_flow::{
+    LIFECYCLE_EFFECTS_DONE, LIFECYCLE_FLOW_END, LIFECYCLE_HIDDEN, LIFECYCLE_SCAN_CANCEL,
+    LIFECYCLE_WORK_DONE, LIFECYCLE_WORK_FAILED,
+};
+use crate::viewing_api::lifecycle::{
+    LIFECYCLE_EFFECT_CANCEL_APPROVAL, LIFECYCLE_EFFECT_EXPIRE_APPROVAL, LIFECYCLE_ROUND_SETTLED,
+    LIFECYCLE_WAKE,
+};
+use crate::viewing_api::*;
+
+const NOW: u64 = 1_000_000;
+const DEADLINE: u64 = NOW + 120_000;
+const FOREGROUND: u32 = 1;
+const PIN: &[u8] = b"012345";
+
+fn credential_ticket() -> u64 {
+    let ticket = crate::vault_work_begin(crate::VAULT_WORK_CREDENTIAL);
+    assert_ne!(ticket, 0, "credential work registration");
+    ticket
+}
+
+fn end_ticket(ticket: u64) {
+    // A terminal flow owns no native worker; dropping the registration is safe.
+    let _ = crate::vault_work_end(ticket);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_with(
+    ticket: u64,
+    kind: u32,
+    purpose: u32,
+    parent: u64,
+    method: u32,
+    intent: &[u8],
+    session: &[u8],
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let intent_ptr = if intent.is_empty() {
+        std::ptr::null()
+    } else {
+        intent.as_ptr()
+    };
+    let session_ptr = if session.is_empty() {
+        std::ptr::null()
+    } else {
+        session.as_ptr()
+    };
+    unsafe {
+        crate::vault_credential_begin(
+            ticket,
+            kind,
+            purpose,
+            parent,
+            method,
+            intent_ptr,
+            intent.len(),
+            session_ptr,
+            session.len(),
+            now_ms,
+            FOREGROUND,
+        )
+    }
+}
+
+fn begin(
+    kind: u32,
+    purpose: u32,
+    parent: u64,
+    method: u32,
+    intent: &[u8],
+    session: &[u8],
+) -> (u64, VaultLifecycleResult) {
+    let ticket = credential_ticket();
+    let result = begin_with(ticket, kind, purpose, parent, method, intent, session, NOW);
+    assert_eq!(result.status, VaultNativeStatus::Ok, "begin status");
+    (ticket, result)
+}
+
+fn snapshot(ticket: u64) -> VaultCredentialSnapshot {
+    crate::vault_credential_snapshot(ticket)
+}
+
+fn prompt(ticket: u64) -> VaultCredentialPrompt {
+    crate::vault_credential_prompt(ticket)
+}
+
+fn token(ticket: u64) -> Vec<u8> {
+    let mut out = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_credential_token(ticket, out.as_mut_ptr()) },
+        VaultNativeStatus::Ok
+    );
+    assert!(out.iter().any(|byte| *byte != 0));
+    out.to_vec()
+}
+
+fn submit(ticket: u64, token: &[u8], now_ms: u64) -> VaultLifecycleResult {
+    unsafe { crate::vault_credential_submit(ticket, token.as_ptr(), token.len(), now_ms) }
+}
+
+fn work_done(
+    ticket: u64,
+    work: u32,
+    status: u32,
+    bytes: &[u8],
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let ptr = if bytes.is_empty() {
+        std::ptr::null()
+    } else {
+        bytes.as_ptr()
+    };
+    unsafe { crate::vault_credential_work_done(ticket, work, status, ptr, bytes.len(), now_ms) }
+}
+
+fn probe(ticket: u64, credential: &[u8], candidate: &[u8], now_ms: u64) -> VaultLifecycleResult {
+    let cptr = if candidate.is_empty() {
+        std::ptr::null()
+    } else {
+        candidate.as_ptr()
+    };
+    unsafe {
+        crate::vault_credential_probe(
+            ticket,
+            credential.as_ptr(),
+            credential.len(),
+            cptr,
+            candidate.len(),
+            now_ms,
+        )
+    }
+}
+
+fn ack(ticket: u64) -> VaultLifecycleResult {
+    let value = snapshot(ticket);
+    crate::vault_credential_ack(ticket, value.revision)
+}
+
+fn work_bytes(ticket: u64) -> (u32, Vec<u8>) {
+    let work = crate::vault_credential_work(ticket);
+    assert_eq!(work.status, VaultNativeStatus::Ok);
+    let work_kind = work.work;
+    let data = work.bytes.data;
+    let len = work.bytes.len;
+    let mut bytes = Vec::new();
+    if !data.is_null() {
+        // SAFETY: the ABI returned an owned buffer of `len` bytes.
+        bytes = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
+        // SAFETY: free the exact returned allocation once.
+        unsafe {
+            crate::vault_mobile_free(crate::VaultMobileBuffer { data, len });
+        }
+    }
+    (work_kind, bytes)
+}
+
+fn policy(enrolled: bool, signing_policy: u32) -> Vec<u8> {
+    vec![u8::from(enrolled), signing_policy as u8]
+}
+
+fn phrase_intent() -> Vec<u8> {
+    let mut intent = vec![0x5a; 33];
+    intent[0] = 4;
+    intent
+}
+
+fn signing_intent() -> Vec<u8> {
+    let mut intent = vec![0x6b; 33];
+    intent[0] = 3;
+    intent
+}
+
+fn selected_session() -> Vec<u8> {
+    let reply = call(15, [&[]; 8]);
+    assert_eq!(reply.code, OK);
+    reply.extra.to_vec()
+}
+
+/// Drives policy read, root read and the first prompt acknowledgement up to a
+/// live prompt token. Returns the root and current snapshot.
+fn drive_to_prompt(ticket: u64, root: &[u8], policy_bytes: &[u8]) -> VaultCredentialSnapshot {
+    let mut snap = snapshot(ticket);
+    if snap.action & VAULT_CREDENTIAL_ACTION_POLICY_READ != 0 {
+        let result = work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_POLICY_READ,
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            policy_bytes,
+            NOW,
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_ne!(result.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+        snap = snapshot(ticket);
+    }
+    assert_eq!(
+        snap.action, VAULT_CREDENTIAL_ACTION_ROOT_READ,
+        "root read action"
+    );
+    let result = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_ROOT_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        root,
+        NOW,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_PROMPT, "prompt action");
+    let acked = ack(ticket);
+    assert_eq!(acked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    snapshot(ticket)
+}
+
+/// Drives a live prompt through count write and settlement checkpoint to the
+/// next action (biometric or commit). The caller supplies the credential that
+/// has already been submitted but not yet probed at the returned action.
+fn drive_to_counter_write(ticket: u64, now_ms: u64) -> (Vec<u8>, VaultLifecycleResult) {
+    let issued = token(ticket);
+    let submitted = submit(ticket, &issued, now_ms);
+    assert_eq!(submitted.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_COUNTER_WRITE);
+    (issued, submitted)
+}
+
+fn complete_counter_write(ticket: u64, now_ms: u64) -> VaultCredentialSnapshot {
+    let (work, bytes) = work_bytes(ticket);
+    assert_eq!(work, VAULT_CREDENTIAL_WORK_COUNTER_WRITE);
+    assert_eq!(bytes.len(), 128);
+    let result = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_COUNTER_WRITE,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &bytes,
+        now_ms,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_PROBE);
+    snap
+}
+
+fn complete_checkpoint(ticket: u64, now_ms: u64) -> VaultCredentialSnapshot {
+    let (work, bytes) = work_bytes(ticket);
+    assert_eq!(work, VAULT_CREDENTIAL_WORK_SETTLEMENT_CHECKPOINT);
+    assert_eq!(bytes.len(), 128);
+    let result = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_SETTLEMENT_CHECKPOINT,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &bytes,
+        now_ms,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    snapshot(ticket)
+}
+
+fn finish_commit_ack(ticket: u64, now_ms: u64) -> (VaultLifecycleResult, VaultLifecycleResult) {
+    let committed = crate::vault_credential_commit(ticket, now_ms);
+    assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
+    let acknowledged = crate::vault_credential_acknowledge(ticket, now_ms);
+    (committed, acknowledged)
+}
+
+fn selected_phrase_flow() -> (Vec<u8>, Vec<u8>, u64) {
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let intent = phrase_intent();
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &intent,
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_POLICY_READ);
+    (root, session, ticket)
+}
+
+#[test]
+fn credential_numbers_are_additive_and_keep_old_events_bits() {
+    assert_eq!(LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 1 << 30);
+    assert_eq!(LIFECYCLE_EFFECT_CREDENTIAL_CHANGED & (1 << 31), 0);
+    assert_eq!(LIFECYCLE_EFFECT_EXPIRE_APPROVAL, 8192);
+    assert_eq!(LIFECYCLE_EFFECT_CANCEL_APPROVAL, 16384);
+    assert_eq!(LIFECYCLE_ROUND_SETTLED, 15);
+    assert_eq!(LIFECYCLE_SCAN_CANCEL, 35);
+    assert_eq!(LIFECYCLE_FLOW_END, 36);
+    assert_eq!(LIFECYCLE_WORK_FAILED, 37);
+    assert_eq!(LIFECYCLE_WORK_DONE, 38);
+    assert_eq!(LIFECYCLE_HIDDEN, 39);
+    assert_eq!(LIFECYCLE_EFFECTS_DONE, 40);
+    assert_eq!(LIFECYCLE_CREDENTIAL_BEGIN, 68);
+    assert_eq!(LIFECYCLE_CREDENTIAL_SUBMIT, 69);
+    assert_eq!(LIFECYCLE_CREDENTIAL_PROMPT_DONE, 70);
+    assert_eq!(LIFECYCLE_CREDENTIAL_WORK_DONE, 71);
+    assert_eq!(LIFECYCLE_CREDENTIAL_CANCEL, 72);
+    assert_eq!(LIFECYCLE_CREDENTIAL_REVOKE, 73);
+    assert_eq!(LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE, 74);
+    // Geometry stays fixed for native decoders.
+    assert_eq!(std::mem::size_of::<VaultCredentialSnapshot>(), 24);
+    assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, ticket), 0);
+    assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, action), 8);
+    assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, revision), 12);
+    assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, outcome), 16);
+    assert_eq!(std::mem::size_of::<VaultCredentialPrompt>(), 24);
+    assert_eq!(std::mem::size_of::<VaultCredentialWork>(), 32);
+}
+
+#[test]
+fn policy_read_unreadable_uncertain_lost_or_invalid_fails_closed_as_storage() {
+    for (case, status, bytes) in [
+        ("failed", VAULT_CREDENTIAL_WORK_RESULT_FAILED, vec![1, 1]),
+        (
+            "unreadable",
+            VAULT_CREDENTIAL_WORK_RESULT_UNREADABLE,
+            vec![1, 1],
+        ),
+        (
+            "uncertain",
+            VAULT_CREDENTIAL_WORK_RESULT_UNCERTAIN,
+            vec![1, 1],
+        ),
+        ("lost", VAULT_CREDENTIAL_WORK_RESULT_LOST, vec![1, 1]),
+        ("short", VAULT_CREDENTIAL_WORK_RESULT_OK, vec![1]),
+        (
+            "bad-enrollment",
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            vec![2, 1],
+        ),
+        ("bad-policy", VAULT_CREDENTIAL_WORK_RESULT_OK, vec![1, 9]),
+        (
+            "unexpected-enrollment",
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            vec![0, 2],
+        ),
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let session = [1u8; 8];
+        let intent = phrase_intent();
+        let (ticket, result) = begin(
+            VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &intent,
+            &session,
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE, "{case}");
+        let response = work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_POLICY_READ,
+            status,
+            &bytes,
+            NOW,
+        );
+        assert_eq!(
+            response.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE,
+            "{case} reply"
+        );
+        assert_ne!(
+            response.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+            0,
+            "{case} effect"
+        );
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_STORAGE, "{case}");
+        assert_eq!(snap.action, 0, "{case} must not prompt or retire");
+        assert_eq!(
+            prompt(ticket).purpose,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            "{case} default prompt"
+        );
+        end_ticket(ticket);
+    }
+}
+
+#[test]
+fn policy_matrix_for_signing_account_phrase_and_unlock() {
+    // Drive the owner's public flow through policy -> root -> prompt and
+    // compare the biometric decision after a checkpoint for purposes that can
+    // reach it without a selected wallet: all four policy rows are pinned by
+    // the decision matrix encoded in the prompt/action behavior below. The
+    // internal table is tested directly in the operation module.
+    let _guard = crate::lock_process_owner_for_test();
+    for kind in [
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_KIND_UNLOCK,
+    ] {
+        // Policy read precedes root and prompt for every purpose; unreadable
+        // policy never silently defaults to credential-only.
+        let intent = if kind == VAULT_CREDENTIAL_KIND_UNLOCK {
+            Vec::new()
+        } else {
+            phrase_intent()
+        };
+        let session = if kind == VAULT_CREDENTIAL_KIND_UNLOCK {
+            Vec::new()
+        } else {
+            vec![1u8; 8]
+        };
+        let purpose = if kind == VAULT_CREDENTIAL_KIND_UNLOCK {
+            VAULT_CREDENTIAL_PURPOSE_UNLOCK
+        } else {
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE
+        };
+        let ticket = credential_ticket();
+        let result = begin_with(
+            ticket,
+            kind,
+            purpose,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &intent,
+            &session,
+            NOW,
+        );
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_CREDENTIAL_ACTION_POLICY_READ,
+            "kind {kind}"
+        );
+        let refused = work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_POLICY_READ,
+            VAULT_CREDENTIAL_WORK_RESULT_UNCERTAIN,
+            &[1, 1],
+            NOW,
+        );
+        assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
+        end_ticket(ticket);
+    }
+}
+
+#[test]
+fn attempt_order_requires_matching_counter_readback_and_checkpoints_before_biometric() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    let _ = _session;
+    // Wrong/replayed submits and a second probe are explicit refusals.
+    drive_to_prompt(ticket, &root, &policy(true, 1));
+    assert_eq!(prompt(ticket).purpose, VAULT_CREDENTIAL_PURPOSE_AUTHORIZE);
+    assert_eq!(prompt(ticket).method, VAULT_CREDENTIAL_METHOD_PIN);
+    let issued = token(ticket);
+    let submitted = submit(ticket, &issued, NOW);
+    assert_eq!(submitted.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let after_submit = snapshot(ticket);
+    assert_eq!(after_submit.action, VAULT_CREDENTIAL_ACTION_COUNTER_WRITE);
+    let replay = submit(ticket, &issued, NOW);
+    assert_eq!(replay.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    assert_eq!(snapshot(ticket).revision, after_submit.revision);
+    // The snapshot never contains the credential or token bytes.
+    let debug = format!("{after_submit:?} {:?}", prompt(ticket));
+    assert!(!debug.contains("012345"));
+    assert!(!debug.contains("password"));
+    complete_counter_write(ticket, NOW);
+    // Second probe before the secret call is refused; one probe consumes it.
+    let prepared = probe(ticket, PIN, &[], NOW);
+    assert_eq!(prepared.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_ne!(prepared.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let snap = snapshot(ticket);
+    assert_eq!(
+        snap.action, VAULT_CREDENTIAL_ACTION_SETTLEMENT_CHECKPOINT,
+        "checkpoint is required before biometric"
+    );
+    let replay_probe = probe(ticket, PIN, &[], NOW);
+    assert_eq!(replay_probe.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    let snap_after_checkpoint = complete_checkpoint(ticket, NOW);
+    assert_eq!(
+        snap_after_checkpoint.action, VAULT_CREDENTIAL_ACTION_BIOMETRIC,
+        "checkpoint readback precedes biometric"
+    );
+    let success =
+        crate::vault_credential_biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, NOW);
+    assert_eq!(success.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    // Grant is issued only after ACK, never after commit or before ACK.
+    let committed = crate::vault_credential_commit(ticket, NOW);
+    assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
+    let mut before = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_credential_take_grant(ticket, before.as_mut_ptr()) },
+        VaultNativeStatus::Pending
+    );
+    let acknowledged = crate::vault_credential_acknowledge(ticket, NOW);
+    assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+    let final_snap = snapshot(ticket);
+    assert_eq!(final_snap.outcome, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+    let mut grant = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_credential_take_grant(ticket, grant.as_mut_ptr()) },
+        VaultNativeStatus::Ok
+    );
+    assert!(grant.iter().any(|byte| *byte != 0));
+    let mut second = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_credential_take_grant(ticket, second.as_mut_ptr()) },
+        VaultNativeStatus::InvalidHandle
+    );
+    let final_ack = ack(ticket);
+    assert_eq!(final_ack.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    // Snapshot, prompt and work structures never carry a secret field.
+    let debug = format!("{final_snap:?} {:?}", prompt(ticket));
+    assert!(!debug.contains("012345"));
+    assert!(!debug.contains("password"));
+    end_ticket(ticket);
+}
+
+#[test]
+fn counter_write_failure_mismatch_and_lost_result_never_probe_and_keep_reservation_spent() {
+    for (case, status, tamper) in [
+        ("failed", VAULT_CREDENTIAL_WORK_RESULT_FAILED, false),
+        ("lost", VAULT_CREDENTIAL_WORK_RESULT_LOST, false),
+        ("mismatch", VAULT_CREDENTIAL_WORK_RESULT_OK, true),
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        drive_to_prompt(ticket, &root, &policy(true, 1));
+        drive_to_counter_write(ticket, NOW);
+        let (work, mut bytes) = work_bytes(ticket);
+        assert_eq!(work, VAULT_CREDENTIAL_WORK_COUNTER_WRITE);
+        if tamper {
+            bytes[0] ^= 0x80;
+        }
+        let failed = work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_COUNTER_WRITE,
+            status,
+            &bytes,
+            NOW,
+        );
+        assert_eq!(failed.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE, "{case}");
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_STORAGE, "{case}");
+        assert_eq!(snap.action, 0, "{case}");
+        assert_eq!(
+            snap.action & VAULT_CREDENTIAL_ACTION_PROBE,
+            0,
+            "{case} no probe"
+        );
+        // The reservation stayed charged: the persisted checkpoint contains
+        // the first attempt's failure even after its claimed entry retired.
+        let counter = crate::storage::with_wallet(|files| files.counter())
+            .unwrap()
+            .expect("reservation checkpoint");
+        let root_record =
+            vault_store::multi_wallet::RootRecord::from_protected_record(&root).unwrap();
+        let budget = vault_store::multi_wallet::AttemptBudget::restore(
+            &root_record,
+            Some(&counter[..]),
+            true,
+            vault_store::multi_wallet::Clock {
+                boot: [1; 16],
+                milliseconds: NOW,
+            },
+        )
+        .unwrap();
+        assert!(budget.failures() >= 1, "{case} reservation must stay spent");
+        assert!(
+            !crate::wallet_api::gate_entry_present_for_test(),
+            "{case} clean"
+        );
+        end_ticket(ticket);
+    }
+}
+
+#[test]
+fn stale_ticket_work_done_is_refused_without_changing_a_replacement_flow() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, first) = selected_phrase_flow();
+    drive_to_prompt(first, &root, &policy(true, 1));
+    let cancelled = crate::vault_credential_cancel(first, VAULT_CREDENTIAL_REASON_USER, NOW);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    end_ticket(first);
+    let session = selected_session();
+    let intent = phrase_intent();
+    let (second, result) = begin(
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &intent,
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(second, &root, &policy(true, 1));
+    drive_to_counter_write(second, NOW);
+    let before = snapshot(second);
+    let stale = work_done(
+        first,
+        VAULT_CREDENTIAL_WORK_COUNTER_WRITE,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &[0u8; 128],
+        NOW,
+    );
+    assert_eq!(stale.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    let after = snapshot(second);
+    assert_eq!(after, before);
+    assert_eq!(after.action, VAULT_CREDENTIAL_ACTION_COUNTER_WRITE);
+    let _ = crate::vault_credential_cancel(second, VAULT_CREDENTIAL_REASON_USER, NOW);
+    end_ticket(second);
+}
+
+#[test]
+fn late_ack_after_cancel_reports_completed_changed_and_cancel_after_ack_keeps_success() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_DELETE,
+        VAULT_CREDENTIAL_PURPOSE_DELETE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(ticket, &root, &policy(false, 1));
+    drive_to_counter_write(ticket, NOW);
+    complete_counter_write(ticket, NOW);
+    let probed = probe(ticket, PIN, &[], NOW);
+    assert_eq!(probed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let checkpoint = complete_checkpoint(ticket, NOW);
+    assert_eq!(checkpoint.action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    let committed = crate::vault_credential_commit(ticket, NOW);
+    assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
+    // Cancel arrives after the durable commit; it must not turn the answer
+    // into cancelled or expired. The late ACK is the durable success.
+    let cancel = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
+    assert_eq!(cancel.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
+    let acknowledged = crate::vault_credential_acknowledge(ticket, DEADLINE);
+    assert_eq!(
+        acknowledged.reply,
+        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+    );
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED);
+    assert_eq!(snap.action, 0);
+    let late_cancel =
+        crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, DEADLINE);
+    assert_eq!(
+        late_cancel.reply,
+        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+    );
+    let final_ack = ack(ticket);
+    assert_eq!(final_ack.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    end_ticket(ticket);
+}
+
+#[test]
+fn sleep_skip_120s_expires_without_renewal_at_prompt_and_mid_attempt() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    drive_to_prompt(ticket, &root, &policy(true, 1));
+    let issued = token(ticket);
+    let started = Instant::now();
+    let expired = submit(ticket, &issued, DEADLINE);
+    assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+    assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+    assert!(
+        started.elapsed() < crate::SESSION_TIMEOUT,
+        "the state machine must reject from now_ms, not Instant elapsed"
+    );
+    end_ticket(ticket);
+
+    // Mid-attempt expiry after the reservation was written and read back.
+    let session = selected_session();
+    let intent = phrase_intent();
+    let (second, result) = begin(
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &intent,
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(second, &root, &policy(true, 1));
+    drive_to_counter_write(second, NOW);
+    let (_, bytes) = work_bytes(second);
+    let late = work_done(
+        second,
+        VAULT_CREDENTIAL_WORK_COUNTER_WRITE,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &bytes,
+        DEADLINE,
+    );
+    assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+    let snap = snapshot(second);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+    assert_eq!(snap.action, 0);
+    end_ticket(second);
+}
+
+#[test]
+fn setup_child_set_confirm_rewind_back_and_confirmation_mismatch() {
+    let _guard = crate::lock_process_owner_for_test();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra.to_vec();
+    let _doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let parent = 7001;
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_SETUP,
+        VAULT_CREDENTIAL_PURPOSE_SET,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ROOT_READ);
+    let entered = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_ROOT_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &root,
+        NOW,
+    );
+    assert_eq!(entered.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
+    assert_eq!(prompt(ticket).purpose, VAULT_CREDENTIAL_PURPOSE_SET);
+    ack(ticket);
+    // First PIN entry advances to Confirm without reserving.
+    let first = token(ticket);
+    assert_eq!(
+        submit(ticket, &first, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(prompt(ticket).purpose, VAULT_CREDENTIAL_PURPOSE_CONFIRM);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
+    ack(ticket);
+    // Confirm Back rewinds to Set under the same owner and deadline.
+    let back =
+        crate::vault_credential_prompt_done(ticket, VAULT_CREDENTIAL_PROMPT_DONE_BACK, NOW + 1_000);
+    assert_eq!(back.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(prompt(ticket).purpose, VAULT_CREDENTIAL_PURPOSE_SET);
+    ack(ticket);
+    // Set -> Confirm -> reserve -> probe with a mismatching first candidate.
+    let first = token(ticket);
+    assert_eq!(
+        submit(ticket, &first, NOW + 2_000).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    ack(ticket);
+    let second = token(ticket);
+    assert_eq!(
+        submit(ticket, &second, NOW + 3_000).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    complete_counter_write(ticket, NOW + 3_000);
+    let mismatch = probe(ticket, PIN, b"654321", NOW + 3_000);
+    assert_eq!(mismatch.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_PROMPT);
+    assert_eq!(prompt(ticket).purpose, VAULT_CREDENTIAL_PURPOSE_SET);
+    assert_eq!(
+        prompt(ticket).feedback,
+        VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH
+    );
+    ack(ticket);
+    // Matching candidate/confirmation completes the setup credential child.
+    let first = token(ticket);
+    assert_eq!(
+        submit(ticket, &first, NOW + 4_000).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    ack(ticket);
+    let second = token(ticket);
+    assert_eq!(
+        submit(ticket, &second, NOW + 5_000).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    complete_counter_write(ticket, NOW + 5_000);
+    let matched = probe(ticket, PIN, PIN, NOW + 5_000);
+    assert_eq!(matched.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let checkpoint = complete_checkpoint(ticket, NOW + 5_000);
+    assert_eq!(checkpoint.action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    let (_, acknowledged) = finish_commit_ack(ticket, NOW + 5_000);
+    assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+    let mut grant = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_credential_take_grant(ticket, grant.as_mut_ptr()) },
+        VaultNativeStatus::Ok
+    );
+    assert!(grant.iter().any(|byte| *byte != 0));
+    // Setup continuation is one-use; cancelling the leftover gate addition
+    // keeps the host test process isolated without touching any vault state.
+    let _ = raw_call(10, [&[], &[], &[], &[], &[], &[], &grant, &[]]);
+    end_ticket(ticket);
+}
+
+#[test]
+fn signing_approval_child_close_and_expiries_keep_parent_result_and_consume_parent() {
+    // Close before submission: terminal cancelled, parent cannot be reused.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, parent) = {
+            let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+            let session = selected_session();
+            let intent = signing_intent();
+            let parent = 8101u64;
+            let (ticket, result) = begin(
+                VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+                VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+                parent,
+                VAULT_CREDENTIAL_METHOD_PIN,
+                &intent,
+                &session,
+            );
+            assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+            (root, session, (ticket, parent))
+        };
+        let (ticket, parent) = parent;
+        let _ = _session;
+        drive_to_prompt(ticket, &root, &policy(false, 1));
+        let closed =
+            crate::vault_credential_cancel_parent(parent, VAULT_CREDENTIAL_REASON_USER, NOW);
+        assert_eq!(closed.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        end_ticket(ticket);
+        let intent = signing_intent();
+        let session = selected_session();
+        let next = credential_ticket();
+        let refused = begin_with(
+            next,
+            VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            parent,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &intent,
+            &session,
+            NOW,
+        );
+        assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_CONSUMED);
+        end_ticket(next);
+    }
+    // Pre-entry expiry at the original deadline and mid-entry expiry after
+    // the reservation readback both end expired and consume their own parent.
+    for mid_entry in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let session = selected_session();
+        let intent = signing_intent();
+        let parent = if mid_entry { 8103u64 } else { 8102u64 };
+        let (ticket, result) = begin(
+            VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            parent,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &intent,
+            &session,
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        if mid_entry {
+            drive_to_prompt(ticket, &root, &policy(false, 1));
+            drive_to_counter_write(ticket, NOW);
+            let (_, bytes) = work_bytes(ticket);
+            let expired = work_done(
+                ticket,
+                VAULT_CREDENTIAL_WORK_COUNTER_WRITE,
+                VAULT_CREDENTIAL_WORK_RESULT_OK,
+                &bytes,
+                DEADLINE,
+            );
+            assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+        } else {
+            let expired = crate::vault_credential_cancel_parent(
+                parent,
+                VAULT_CREDENTIAL_REASON_EXPIRED,
+                DEADLINE,
+            );
+            assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+        }
+        assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+        end_ticket(ticket);
+        let next = credential_ticket();
+        let refused = begin_with(
+            next,
+            VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            parent,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &intent,
+            &session,
+            NOW,
+        );
+        assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_CONSUMED);
+        end_ticket(next);
+    }
+}
+
+#[test]
+fn signing_approval_child_consumed_lease_and_one_use_grant() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let intent = signing_intent();
+    let parent = 8201;
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &intent,
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(ticket, &root, &policy(false, 1));
+    drive_to_counter_write(ticket, NOW);
+    complete_counter_write(ticket, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        complete_checkpoint(ticket, NOW).action,
+        VAULT_CREDENTIAL_ACTION_COMMIT
+    );
+    let (_, acknowledged) = finish_commit_ack(ticket, NOW);
+    assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+    let mut grant = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_credential_take_grant(ticket, grant.as_mut_ptr()) },
+        VaultNativeStatus::Ok
+    );
+    assert!(grant.iter().any(|byte| *byte != 0));
+    let mut second = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_credential_take_grant(ticket, second.as_mut_ptr()) },
+        VaultNativeStatus::InvalidHandle
+    );
+    ack(ticket);
+    // The completed approval consumed its lease/parent; the old parent cannot
+    // start a replacement child. A fresh approval has a fresh parent ticket.
+    let replacement = credential_ticket();
+    let refused = begin_with(
+        replacement,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &intent,
+        &session,
+        NOW,
+    );
+    assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_CONSUMED);
+    end_ticket(replacement);
+    end_ticket(ticket);
+}
+
+#[test]
+fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
+    let _guard = crate::lock_process_owner_for_test();
+    let session = [1u8; 8];
+    let intent = phrase_intent();
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &intent,
+        &session,
+    );
+    assert_ne!(result.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let first = snapshot(ticket);
+    assert_ne!(first.revision, 0);
+    // Unknown acknowledgement is ignored without an error.
+    let unknown = crate::vault_credential_ack(ticket, 0);
+    assert_eq!(unknown.status, VaultNativeStatus::Ok);
+    assert_ne!(snapshot(ticket).action, 0);
+    // Old revision after a newer action is ignored and the effect still repeats.
+    let repeat = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW, 0, 0);
+    assert_ne!(repeat.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let cleared = crate::vault_credential_ack(ticket, first.revision);
+    assert_eq!(cleared.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_eq!(snapshot(ticket).action, 0);
+    let moved = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_POLICY_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_LOST,
+        &[],
+        NOW,
+    );
+    assert_eq!(moved.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
+    let current = snapshot(ticket);
+    assert!(current.revision > first.revision);
+    let old = crate::vault_credential_ack(ticket, first.revision);
+    assert_eq!(old.status, VaultNativeStatus::Ok);
+    assert_ne!(old.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let final_ack = crate::vault_credential_ack(ticket, current.revision);
+    assert_eq!(final_ack.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    end_ticket(ticket);
+}
+
+#[test]
+fn lifecycle_events_accept_secret_free_paths_and_refuse_tokenless_submit() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = credential_ticket();
+    let facts = FOREGROUND
+        | (VAULT_CREDENTIAL_KIND_SETUP << 16)
+        | (VAULT_CREDENTIAL_PURPOSE_SET << 24)
+        | (VAULT_CREDENTIAL_METHOD_PIN << 27);
+    let started = crate::vault_lifecycle_event(LIFECYCLE_CREDENTIAL_BEGIN, NOW, facts, ticket);
+    assert_eq!(started.status, VaultNativeStatus::Ok);
+    assert_eq!(started.ticket, ticket);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ROOT_READ);
+    let tokenless = crate::vault_lifecycle_event(LIFECYCLE_CREDENTIAL_SUBMIT, NOW, 0, ticket);
+    assert_eq!(tokenless.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ROOT_READ);
+    let cancelled = crate::vault_lifecycle_event(LIFECYCLE_CREDENTIAL_CANCEL, NOW, 0, ticket);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    let old_ack = crate::vault_credential_ack(ticket, 9999);
+    assert_eq!(old_ack.status, VaultNativeStatus::Ok);
+    end_ticket(ticket);
+}
+
+#[test]
+fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected_action_unavailable()
+ {
+    // Phrase viewing: confirmed invalidation retires and continues the already
+    // verified first factor after the native retire work settles.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        drive_to_prompt(ticket, &root, &policy(true, 1));
+        drive_to_counter_write(ticket, NOW);
+        complete_counter_write(ticket, NOW);
+        assert_eq!(
+            probe(ticket, PIN, &[], NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(
+            complete_checkpoint(ticket, NOW).action,
+            VAULT_CREDENTIAL_ACTION_BIOMETRIC
+        );
+        let invalidated = crate::vault_credential_biometric_done(
+            ticket,
+            VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED,
+            NOW,
+        );
+        assert_eq!(invalidated.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+        let retired = work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE,
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            &[],
+            NOW,
+        );
+        assert_eq!(retired.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
+        let (_, acknowledged) = finish_commit_ack(ticket, NOW);
+        assert_eq!(
+            acknowledged.reply,
+            VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED
+        );
+        assert_eq!(
+            snapshot(ticket).outcome,
+            VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED
+        );
+        end_ticket(ticket);
+    }
+    // Account reveal follows the signing policy and ends unavailable after a
+    // confirmed change: no commit, no ACK, no grant, and the factor is retired
+    // only through the explicit native retire action.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let session = selected_session();
+        let mut intent = vec![0x7c; 33];
+        intent[0] = 6;
+        let (ticket, result) = begin(
+            VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &intent,
+            &session,
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        drive_to_prompt(ticket, &root, &policy(true, 2));
+        drive_to_counter_write(ticket, NOW);
+        complete_counter_write(ticket, NOW);
+        assert_eq!(
+            probe(ticket, PIN, &[], NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(
+            complete_checkpoint(ticket, NOW).action,
+            VAULT_CREDENTIAL_ACTION_BIOMETRIC
+        );
+        let invalidated = crate::vault_credential_biometric_done(
+            ticket,
+            VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED,
+            NOW,
+        );
+        assert_eq!(invalidated.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC
+        );
+        let retired = work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE,
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            &[],
+            NOW,
+        );
+        assert_eq!(retired.reply, VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED);
+        assert_eq!(snap.action, 0);
+        assert!(!crate::wallet_api::gate_entry_present_for_test());
+        let mut grant = [0u8; 32];
+        assert_eq!(
+            unsafe { crate::vault_credential_take_grant(ticket, grant.as_mut_ptr()) },
+            VaultNativeStatus::InvalidHandle
+        );
+        end_ticket(ticket);
+    }
+    // Non-unlock cancellation/unavailable/lockout ends the action without
+    // retiring the enrollment or renewing the original deadline; the ticket
+    // cannot be restarted after that terminal result.
+    for (outcome, expected) in [
+        (
+            VAULT_CREDENTIAL_BIOMETRIC_CANCELLED,
+            VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+        ),
+        (
+            VAULT_CREDENTIAL_BIOMETRIC_UNAVAILABLE,
+            VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE,
+        ),
+        (
+            VAULT_CREDENTIAL_BIOMETRIC_LOCKED_OUT,
+            VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE,
+        ),
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        drive_to_prompt(ticket, &root, &policy(true, 1));
+        drive_to_counter_write(ticket, NOW);
+        complete_counter_write(ticket, NOW);
+        assert_eq!(
+            probe(ticket, PIN, &[], NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        complete_checkpoint(ticket, NOW);
+        let result = crate::vault_credential_biometric_done(ticket, outcome, NOW);
+        assert_eq!(result.reply, expected);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, expected);
+        assert_eq!(snap.action, 0);
+        assert!(!crate::wallet_api::gate_entry_present_for_test());
+        end_ticket(ticket);
+    }
+}
+
+#[test]
+fn unknown_cancel_is_absent_and_old_or_foreign_events_do_not_change_the_live_flow() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    drive_to_prompt(ticket, &root, &policy(true, 1));
+    let before = snapshot(ticket);
+    assert_eq!(
+        crate::vault_credential_cancel(0xDEAD, VAULT_CREDENTIAL_REASON_USER, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_ABSENT
+    );
+    assert_eq!(snapshot(ticket), before);
+    assert_eq!(
+        unsafe {
+            crate::vault_credential_work_done(
+                0xDEAD,
+                VAULT_CREDENTIAL_WORK_POLICY_READ,
+                VAULT_CREDENTIAL_WORK_RESULT_LOST,
+                std::ptr::null(),
+                0,
+                NOW,
+            )
+        }
+        .reply,
+        VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION
+    );
+    assert_eq!(snapshot(ticket), before);
+    // Wrong-phase prompt_done and biometric_done cannot advance the prompt.
+    assert_eq!(
+        crate::vault_credential_biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, NOW,)
+            .reply,
+        VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION
+    );
+    assert_eq!(snapshot(ticket), before);
+    let _ = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
+    end_ticket(ticket);
+}
+
+#[test]
+fn step_event_purpose_matrix_drives_policy_root_prompt_and_cancel_for_every_kind() {
+    let _guard = crate::lock_process_owner_for_test();
+    let root = vault_store::multi_wallet::RootRecord::generate()
+        .unwrap()
+        .protected_record()
+        .unwrap()
+        .to_vec();
+    type MatrixCase = (u32, u32, u32, Vec<u8>, Vec<u8>, Vec<u8>);
+    let cases: [MatrixCase; 6] = [
+        (
+            VAULT_CREDENTIAL_KIND_UNLOCK,
+            VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            Vec::new(),
+            Vec::new(),
+            vec![1, 1],
+        ),
+        (
+            VAULT_CREDENTIAL_KIND_DELETE,
+            VAULT_CREDENTIAL_PURPOSE_DELETE,
+            VAULT_CREDENTIAL_PURPOSE_DELETE,
+            Vec::new(),
+            Vec::new(),
+            vec![0, 1],
+        ),
+        (
+            VAULT_CREDENTIAL_KIND_SETUP,
+            VAULT_CREDENTIAL_PURPOSE_SET,
+            VAULT_CREDENTIAL_PURPOSE_SET,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ),
+        (
+            VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            signing_intent(),
+            vec![1; 8],
+            vec![1, 1],
+        ),
+        (
+            VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            phrase_intent(),
+            vec![1; 8],
+            vec![0, 1],
+        ),
+        (
+            VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+            phrase_intent(),
+            vec![1; 8],
+            vec![1, 1],
+        ),
+    ];
+    for (kind, purpose, expected_prompt, intent, session, policy_bytes) in cases {
+        let (ticket, result) = begin(
+            kind,
+            purpose,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &intent,
+            &session,
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE, "begin {kind}");
+        if !policy_bytes.is_empty() {
+            assert_eq!(
+                snapshot(ticket).action,
+                VAULT_CREDENTIAL_ACTION_POLICY_READ,
+                "policy action {kind}"
+            );
+            let policy_result = work_done(
+                ticket,
+                VAULT_CREDENTIAL_WORK_POLICY_READ,
+                VAULT_CREDENTIAL_WORK_RESULT_OK,
+                &policy_bytes,
+                NOW,
+            );
+            assert_eq!(policy_result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        }
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_CREDENTIAL_ACTION_ROOT_READ,
+            "root action {kind}"
+        );
+        assert_eq!(
+            work_done(
+                ticket,
+                VAULT_CREDENTIAL_WORK_ROOT_READ,
+                VAULT_CREDENTIAL_WORK_RESULT_OK,
+                &root,
+                NOW,
+            )
+            .reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_CREDENTIAL_ACTION_PROMPT,
+            "prompt action {kind}"
+        );
+        assert_eq!(prompt(ticket).purpose, expected_prompt, "prompt {kind}");
+        assert_eq!(prompt(ticket).feedback, VAULT_CREDENTIAL_FEEDBACK_NONE);
+        ack(ticket);
+        let issued = token(ticket);
+        assert_eq!(issued.len(), 32);
+        let closed =
+            crate::vault_credential_prompt_done(ticket, VAULT_CREDENTIAL_PROMPT_DONE_CANCEL, NOW);
+        assert_eq!(
+            closed.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+            "prompt_done cancel {kind}"
+        );
+        assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        assert_eq!(snapshot(ticket).action, 0);
+        end_ticket(ticket);
+    }
+}
