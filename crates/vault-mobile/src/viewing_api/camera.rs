@@ -10,6 +10,17 @@
 //!
 //! A returned reply is authoritative for that call. Native acceptance never
 //! reads the live phase again to decide whether the reply won.
+//!
+//! The 10 s start budget ends at `CAMERA_OPENED` or the `WAKE` that proves it
+//! expired; waiting between `CAMERA_OPENED` and `CAMERA_STREAMING` has no
+//! limit. Every snapshot action must be safe to execute twice: a repeat can
+//! arrive before its acknowledgement, native executes the snapshot actions in
+//! order and acknowledges the snapshot revision, and an old or unknown
+//! acknowledgement is ignored, never an error.
+//!
+//! `CAMERA_CHANGED` asks native to read `vault_camera_snapshot(0)` and run its
+//! actions. `CAMERA_CLOSE` means close whatever camera this process holds
+//! without reading the snapshot; it repeats until `CAMERA_CAPTURE_CLOSED`.
 
 use super::{
     address_flow::LIFECYCLE_EFFECT_CAMERA_CLOSE, admission::*, auto_lock::AutoLockEvent,

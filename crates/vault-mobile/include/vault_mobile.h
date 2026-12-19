@@ -921,14 +921,19 @@ typedef struct VaultPermissionSnapshot {
 VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
 
 /* The process camera slot. One slot exists; native never names a scan alias.
- * vault_camera_reserve registers a view by work ticket and view id and returns
- * the camera id in ticket. CAMERA_CHANGED and CAMERA_CLOSE both tell native to
- * read the current camera with vault_camera_snapshot(0), run actions in the
- * order listed by VAULT_CAMERA_ACTION_* bits, acknowledge with the revisioned
+ * vault_camera_reserve registers a view by live work ticket and view id and
+ * returns the camera id in ticket. CAMERA_CHANGED tells native to read the
+ * current camera with vault_camera_snapshot(0), run actions in the order listed
+ * by VAULT_CAMERA_ACTION_* bits, acknowledge with the revisioned
  * CAMERA_EFFECTS_DONE event (id in low 32 bits, revision in high 32 bits), and
- * report CAMERA_CAPTURE_CLOSED/HIDDEN/DISPOSED/RELEASED facts. A cleanup fault
- * is sticky for the process; an ordinary or handoff fault releases only after
- * closed, hidden and host release. */
+ * report CAMERA_CAPTURE_CLOSED/HIDDEN/DISPOSED/RELEASED facts. CAMERA_CLOSE
+ * means close whatever camera this process holds without reading the snapshot;
+ * it repeats until CAMERA_CAPTURE_CLOSED. Every action bit must be safe to run
+ * twice: a repeat can arrive before its acknowledgement, and native executes
+ * the snapshot actions in order then acknowledges the snapshot revision. An
+ * old or unknown acknowledgement is ignored. A cleanup fault is sticky for the
+ * process; an ordinary or handoff fault releases only after closed, hidden and
+ * host release. */
 typedef struct VaultCameraSnapshot {
   uint64_t ticket; /* camera id; zero without a capture */
   uint64_t consumer_epoch;
