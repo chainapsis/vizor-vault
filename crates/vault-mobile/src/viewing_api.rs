@@ -45,6 +45,10 @@ pub use extra_word::{
     vault_extra_word_fail, vault_extra_word_prepare, vault_extra_word_snapshot,
     vault_extra_word_submit, vault_extra_word_token,
 };
+pub use network::{
+    VaultSwitchSnapshot, vault_protected_switch_ack, vault_protected_switch_begin,
+    vault_protected_switch_cancel, vault_protected_switch_snapshot, vault_protected_switch_step,
+};
 pub use operation::*;
 pub use protected::{
     VaultProtectedSnapshot, vault_protected_ack, vault_protected_begin, vault_protected_begin_work,

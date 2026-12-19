@@ -505,14 +505,6 @@ impl ProtectedSlot {
             .map(|e| e.ticket)
     }
 
-    #[cfg(test)]
-    pub(super) fn active_intent(&self) -> Option<u32> {
-        self.entry
-            .as_ref()
-            .filter(|e| e.slot_busy())
-            .map(|e| e.intent)
-    }
-
     pub(super) fn completed_for(&self, ticket: u64) -> bool {
         self.entry.as_ref().is_some_and(|e| {
             e.ticket == ticket
@@ -751,6 +743,20 @@ impl ProtectedSlot {
         entry.commit_sent = commit_sent;
         entry.touch(VAULT_PROTECTED_ACTION_NONE);
         Ok(())
+    }
+
+    /// Completes a pre-commit phase (such as network-switch prepare) while
+    /// keeping the slot live for its subsequent commit phase.
+    pub(super) fn finish_prepare_locked(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) {
+        if let Some(entry) = owner.protected.entry.as_mut().filter(|e| e.ticket == ticket)
+            && entry.phase == Phase::Running
+            && !entry.commit_sent
+        {
+            entry.last_now_ms = now_ms;
+            entry.work_in_flight = false;
+            entry.release_in_flight = false;
+            entry.clear_retry();
+        }
     }
 
     pub(super) fn finish_work_locked(

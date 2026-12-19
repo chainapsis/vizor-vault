@@ -9,8 +9,13 @@ use std::{
     },
 };
 
+pub(crate) mod protected_switch;
 mod switch;
 
+pub use protected_switch::{
+    VaultSwitchSnapshot, vault_protected_switch_ack, vault_protected_switch_begin,
+    vault_protected_switch_cancel, vault_protected_switch_snapshot, vault_protected_switch_step,
+};
 pub use switch::{
     vault_network_switch_begin, vault_network_switch_cancel, vault_network_switch_commit,
     vault_network_switch_prepare,
@@ -122,6 +127,7 @@ pub(super) struct ViewingNetworkState {
     pending: Option<PendingSwitch>,
     expired: Option<Zeroizing<[u8; HANDLE_BYTES]>>,
     authorization: Option<SwitchAuthorization>,
+    pub(super) switch_flow: protected_switch::SwitchFlowState,
 }
 
 pub(super) fn cache_installed(owner: &mut ViewingOwner) {

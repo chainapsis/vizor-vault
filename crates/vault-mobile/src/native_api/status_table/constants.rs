@@ -22,8 +22,9 @@ use crate::storage::{
 };
 use crate::viewing_api::{
     addition_flow::*, address_flow::*, admission::*, camera::*, camera_permission::*,
-    extra_word::*, lifecycle::*, operation::*, presentation::*, privacy, private_work::*,
-    protected::*, session::*, setup_flow::*, unified_flow::*, word_borrow::*,
+    extra_word::*, lifecycle::*, network::protected_switch::*, operation::*, presentation::*,
+    privacy, private_work::*, protected::*, session::*, setup_flow::*, unified_flow::*,
+    word_borrow::*,
 };
 use crate::wallet_api::biometric_settings::*;
 use crate::wallet_api::presentation::*;
@@ -431,6 +432,28 @@ fn groups() -> Vec<Group> {
             VAULT_PROTECTED_FLAG_RELEASE_PENDING VAULT_PROTECTED_FLAG_CLEANUP_UNCERTAIN
             VAULT_PROTECTED_FLAG_HIDDEN_CLOSING VAULT_PROTECTED_FLAG_RETIRED
             VAULT_PROTECTED_FLAG_SLOT_FREE),
+        group!("SwitchPhase", "SWITCH_PHASE_",
+            VAULT_SWITCH_PHASE_NONE VAULT_SWITCH_PHASE_AUTHORIZING
+            VAULT_SWITCH_PHASE_STAGING VAULT_SWITCH_PHASE_PREPARING
+            VAULT_SWITCH_PHASE_COMMITTING VAULT_SWITCH_PHASE_SETTLING
+            VAULT_SWITCH_PHASE_CANCELLING VAULT_SWITCH_PHASE_TERMINAL),
+        group!("SwitchAction", "SWITCH_ACTION_",
+            VAULT_SWITCH_ACTION_NONE VAULT_SWITCH_ACTION_AUTHORIZE
+            VAULT_SWITCH_ACTION_BEGIN VAULT_SWITCH_ACTION_PREPARE
+            VAULT_SWITCH_ACTION_COMMIT VAULT_SWITCH_ACTION_SETTLE
+            VAULT_SWITCH_ACTION_CANCEL VAULT_SWITCH_ACTION_RETIRE),
+        group!("SwitchStep", "SWITCH_STEP_",
+            VAULT_SWITCH_STEP_AUTHORIZED VAULT_SWITCH_STEP_STAGED_CACHED
+            VAULT_SWITCH_STEP_STAGED_READ VAULT_SWITCH_STEP_PREPARED
+            VAULT_SWITCH_STEP_COMMIT_BEGIN VAULT_SWITCH_STEP_COMMITTED
+            VAULT_SWITCH_STEP_SETTLED),
+        group!("SwitchStepStatus", "SWITCH_STEP_STATUS_",
+            VAULT_SWITCH_STEP_STATUS_OK VAULT_SWITCH_STEP_STATUS_FAILED
+            VAULT_SWITCH_STEP_STATUS_UNCERTAIN VAULT_SWITCH_STEP_STATUS_PANIC),
+        group!("SwitchFlag", "SWITCH_FLAG_",
+            VAULT_SWITCH_FLAG_RELEASE_PENDING VAULT_SWITCH_FLAG_REQUIRES_READ
+            VAULT_SWITCH_FLAG_HIDDEN_CLOSING VAULT_SWITCH_FLAG_CLEANUP_UNCERTAIN
+            VAULT_SWITCH_FLAG_SLOT_FREE),
         group!("SetupFeedback", "SETUP_FEEDBACK_",
             VAULT_SETUP_FEEDBACK_NONE VAULT_SETUP_FEEDBACK_INVALID_WORDS
             VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED

@@ -687,6 +687,53 @@ internal object ProtectedFlag {
     const val SLOT_FREE = 16
 }
 
+internal object SwitchPhase {
+    const val NONE = 0
+    const val AUTHORIZING = 1
+    const val STAGING = 2
+    const val PREPARING = 3
+    const val COMMITTING = 4
+    const val SETTLING = 5
+    const val CANCELLING = 6
+    const val TERMINAL = 7
+}
+
+internal object SwitchAction {
+    const val NONE = 0
+    const val AUTHORIZE = 1
+    const val BEGIN = 2
+    const val PREPARE = 4
+    const val COMMIT = 8
+    const val SETTLE = 16
+    const val CANCEL = 32
+    const val RETIRE = 64
+}
+
+internal object SwitchStep {
+    const val AUTHORIZED = 1
+    const val STAGED_CACHED = 2
+    const val STAGED_READ = 3
+    const val PREPARED = 4
+    const val COMMIT_BEGIN = 5
+    const val COMMITTED = 6
+    const val SETTLED = 7
+}
+
+internal object SwitchStepStatus {
+    const val OK = 1
+    const val FAILED = 2
+    const val UNCERTAIN = 3
+    const val PANIC = 4
+}
+
+internal object SwitchFlag {
+    const val RELEASE_PENDING = 1
+    const val REQUIRES_READ = 2
+    const val HIDDEN_CLOSING = 4
+    const val CLEANUP_UNCERTAIN = 8
+    const val SLOT_FREE = 16
+}
+
 internal object SetupFeedback {
     const val NONE = 0
     const val INVALID_WORDS = 1

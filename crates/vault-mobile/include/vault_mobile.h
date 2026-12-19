@@ -568,6 +568,38 @@ enum {
 #define VAULT_PROTECTED_FLAG_HIDDEN_CLOSING 4u
 #define VAULT_PROTECTED_FLAG_RETIRED 8u
 #define VAULT_PROTECTED_FLAG_SLOT_FREE 16u
+#define VAULT_SWITCH_PHASE_NONE 0u
+#define VAULT_SWITCH_PHASE_AUTHORIZING 1u
+#define VAULT_SWITCH_PHASE_STAGING 2u
+#define VAULT_SWITCH_PHASE_PREPARING 3u
+#define VAULT_SWITCH_PHASE_COMMITTING 4u
+#define VAULT_SWITCH_PHASE_SETTLING 5u
+#define VAULT_SWITCH_PHASE_CANCELLING 6u
+#define VAULT_SWITCH_PHASE_TERMINAL 7u
+#define VAULT_SWITCH_ACTION_NONE 0u
+#define VAULT_SWITCH_ACTION_AUTHORIZE 1u
+#define VAULT_SWITCH_ACTION_BEGIN 2u
+#define VAULT_SWITCH_ACTION_PREPARE 4u
+#define VAULT_SWITCH_ACTION_COMMIT 8u
+#define VAULT_SWITCH_ACTION_SETTLE 16u
+#define VAULT_SWITCH_ACTION_CANCEL 32u
+#define VAULT_SWITCH_ACTION_RETIRE 64u
+#define VAULT_SWITCH_STEP_AUTHORIZED 1u
+#define VAULT_SWITCH_STEP_STAGED_CACHED 2u
+#define VAULT_SWITCH_STEP_STAGED_READ 3u
+#define VAULT_SWITCH_STEP_PREPARED 4u
+#define VAULT_SWITCH_STEP_COMMIT_BEGIN 5u
+#define VAULT_SWITCH_STEP_COMMITTED 6u
+#define VAULT_SWITCH_STEP_SETTLED 7u
+#define VAULT_SWITCH_STEP_STATUS_OK 1u
+#define VAULT_SWITCH_STEP_STATUS_FAILED 2u
+#define VAULT_SWITCH_STEP_STATUS_UNCERTAIN 3u
+#define VAULT_SWITCH_STEP_STATUS_PANIC 4u
+#define VAULT_SWITCH_FLAG_RELEASE_PENDING 1u
+#define VAULT_SWITCH_FLAG_REQUIRES_READ 2u
+#define VAULT_SWITCH_FLAG_HIDDEN_CLOSING 4u
+#define VAULT_SWITCH_FLAG_CLEANUP_UNCERTAIN 8u
+#define VAULT_SWITCH_FLAG_SLOT_FREE 16u
 #define VAULT_SETUP_FEEDBACK_NONE 0u
 #define VAULT_SETUP_FEEDBACK_INVALID_WORDS 1u
 #define VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED 2u
@@ -1926,6 +1958,29 @@ VaultLifecycleResult vault_protected_cancel(uint64_t ticket, uint32_t reason,
 VaultLifecycleResult vault_protected_ack(uint64_t ticket, uint32_t revision,
     uint64_t now_ms);
 uint32_t vault_protected_is_slot_free(void);
+
+/* Protected network-switch coordinator over the single protected slot and
+ * existing vault_credential_* kind-7 verification-only proof. Reuses bit 30. */
+typedef struct VaultSwitchSnapshot {
+  uint64_t ticket;
+  uint32_t target;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultSwitchSnapshot;
+VaultLifecycleResult vault_protected_switch_begin(uint64_t ticket,
+    uint32_t target, uint64_t now_ms, uint32_t facts);
+VaultSwitchSnapshot vault_protected_switch_snapshot(uint64_t ticket);
+VaultLifecycleResult vault_protected_switch_step(uint64_t ticket,
+    uint32_t step, uint32_t status, uint64_t now_ms);
+VaultLifecycleResult vault_protected_switch_cancel(uint64_t ticket,
+    uint32_t reason, uint64_t now_ms);
+VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
+    uint32_t revision, uint64_t now_ms);
 
 #ifdef __cplusplus
 }
