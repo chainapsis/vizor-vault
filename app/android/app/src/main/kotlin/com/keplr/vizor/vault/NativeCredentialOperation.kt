@@ -337,6 +337,9 @@ internal class NativeCredentialOperation(
     private var terminalScheduled = false
     private var terminalDelivered = false
     private var deferredTerminal: CredentialOperationStep? = null
+    private var lastRepeatableAction = 0
+    private var holdAction = 0
+    private var holdUntil = 0L
     private var terminalAcked = false
     private var cancelInFlight = false
     private var cancelHint: Int? = null
@@ -409,10 +412,30 @@ internal class NativeCredentialOperation(
         applyAndDispatch(result)
     }
 
-    private fun applyAndDispatch(result: LifecycleResult) {
+    private fun applyAndDispatch(
+        result: LifecycleResult,
+        snapshot: NativeCredentialSnapshot? = null,
+    ) {
+        holdAction = 0
+        if (result.status == VaultStatusCode.OK && result.wakeMs > 0 &&
+            (lastRepeatableAction == CredentialAction.PROBE ||
+                lastRepeatableAction == CredentialAction.STEP)) {
+            val current = snapshot ?: try { backend.snapshot(ticket) } catch (_: Exception) { null }
+            if (current != null && current.ticket == ticket &&
+                current.outcome == CredentialOutcome.NONE &&
+                current.action == lastRepeatableAction) {
+                holdAction = lastRepeatableAction
+                holdUntil = saturatingAdd(effects.now(), result.wakeMs)
+            }
+        }
         effects.apply(result)
+        if (holdAction != 0 && effects.now() < holdUntil) return
+        holdAction = 0
         dispatch()
     }
+
+    private fun saturatingAdd(base: Long, delta: Long): Long =
+        if (delta <= 0 || base > Long.MAX_VALUE - delta) Long.MAX_VALUE else base + delta
 
     fun submit(command: CredentialOperationCommand.Submit, reply: (CredentialOperationStep) -> Unit) {
         issuedToken?.fill(0); issuedToken = null
@@ -465,6 +488,7 @@ internal class NativeCredentialOperation(
             }
             if (switched) promptMethod = command.method.wire.toInt()
             pending = reply
+            lastRepeatableAction = 0
             val result = try {
                 backend.submit(ticket, command.token, effects.now())
             } catch (_: Exception) {
@@ -525,7 +549,7 @@ internal class NativeCredentialOperation(
         }
         promptPurpose = null
         promptMethod = null
-        credential.clear(); candidate.clear()
+        if (!workerBusy) { credential.clear(); candidate.clear() }
         if (!terminalDelivered && !terminalScheduled) startCancel(CredentialReason.USER)
     }
 
@@ -563,6 +587,7 @@ internal class NativeCredentialOperation(
         if (retireReason == null || reason == "lock") retireReason = reason
         if (retiring) return
         retiring = true
+        if (!workerBusy) { credential.clear(); candidate.clear() }
         try { protect() } finally {
             try { revoked(operation, reason) } finally {
                 if (interruptCredential) {
@@ -624,6 +649,11 @@ internal class NativeCredentialOperation(
                 else finish(failed(CredentialOperationFailure.UNAVAILABLE))
                 return
             }
+            if (holdAction != 0) {
+                if (snap.action == holdAction && snap.outcome == CredentialOutcome.NONE &&
+                    effects.now() < holdUntil) return
+                holdAction = 0
+            }
             if (snap.action == 0) {
                 if (snap.outcome != CredentialOutcome.NONE) {
                     if (!terminalAcked) {
@@ -637,14 +667,22 @@ internal class NativeCredentialOperation(
                 return
             }
             when (snap.action) {
-                CredentialAction.PROMPT -> issuePrompt(snap.revision)
-                CredentialAction.BIOMETRIC -> presentBiometric(snap.revision)
-                CredentialAction.PROBE -> runProbe(snap.revision)
+                CredentialAction.PROMPT -> { lastRepeatableAction = 0; issuePrompt(snap.revision) }
+                CredentialAction.BIOMETRIC -> { lastRepeatableAction = 0; presentBiometric(snap.revision) }
+                CredentialAction.PROBE -> {
+                    lastRepeatableAction = CredentialAction.PROBE
+                    runProbe(snap.revision)
+                }
                 CredentialAction.ROOT_READ, CredentialAction.POLICY_READ,
                 CredentialAction.RETIRE_BIOMETRIC, CredentialAction.STEP,
-                CredentialAction.RETIRE_LOG, CredentialAction.REMOVE_ENROLLMENT ->
+                CredentialAction.RETIRE_LOG, CredentialAction.REMOVE_ENROLLMENT -> {
+                    lastRepeatableAction = if (snap.action == CredentialAction.STEP) CredentialAction.STEP else 0
                     runWork(snap.action, snap.revision)
-                CredentialAction.CANCEL -> startCancel(cancelHint ?: CredentialReason.EXPIRED)
+                }
+                CredentialAction.CANCEL -> {
+                    lastRepeatableAction = 0
+                    startCancel(cancelHint ?: CredentialReason.EXPIRED)
+                }
                 else -> failFlow(CredentialOutcome.STORAGE)
             }
         } finally {
@@ -653,6 +691,7 @@ internal class NativeCredentialOperation(
     }
 
     private fun issuePrompt(revision: Int) {
+        credential.clear(); candidate.clear()
         if (!safe() || !current()) return
         val reply = pending
         if (reply == null) {
@@ -743,12 +782,15 @@ internal class NativeCredentialOperation(
                 )
             } catch (_: Exception) {
                 LifecycleResult.lost
-            } finally {
-                credential.clear(); candidate.clear()
             }
             effects.main {
                 workerBusy = false
-                applyAndDispatch(result)
+                val snap = try { backend.snapshot(ticket) } catch (_: Exception) { null }
+                if (snap == null || snap.ticket != ticket || snap.outcome != CredentialOutcome.NONE ||
+                    snap.action != CredentialAction.PROBE) {
+                    credential.clear(); candidate.clear()
+                }
+                applyAndDispatch(result, snap)
             }
         }
     }
@@ -956,6 +998,8 @@ internal class NativeCredentialOperation(
 
     private fun finish(result: CredentialOperationStep) {
         deferredTerminal = null
+        holdAction = 0
+        if (!workerBusy) { credential.clear(); candidate.clear() }
         terminal = result
         val cleanupConfirmed = !cleanupFailed &&
             (terminal as? CredentialOperationStep.Failed)?.code != CredentialOperationFailure.CLEANUP_UNCERTAIN

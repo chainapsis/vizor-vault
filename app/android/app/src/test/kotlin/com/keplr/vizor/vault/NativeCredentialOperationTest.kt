@@ -721,6 +721,75 @@ class NativeCredentialOperationTest {
         owner.close()
     }
 
+    @Test fun repeatedProbeKeepsPinBufferAndWaitsForRustWake() {
+        val f = Fixture()
+        f.effects.now = 5_000L
+        val owner = f.owner()
+        f.start(owner)
+        var probes = 0
+        f.backend.submitBehavior = { ticket, _, _ ->
+            f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.PROBE, 2, CredentialOutcome.NONE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        f.backend.probeBehavior = { ticket, _, _, _ ->
+            probes++
+            if (probes == 1) {
+                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.PROBE, 3, CredentialOutcome.NONE)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 35)
+            } else {
+                f.backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            }
+        }
+        f.submit(owner) {}
+        f.drain()
+        assertEquals(1, f.backend.probeCalls)
+        assertEquals(listOf(6 to 0), f.backend.probeLengths)
+        owner.nativeChanged(); f.drain()
+        assertEquals(1, f.backend.probeCalls)
+        f.effects.now = 5_035L
+        owner.nativeChanged(); f.drain()
+        assertEquals(2, f.backend.probeCalls)
+        assertEquals(listOf(6 to 0, 6 to 0), f.backend.probeLengths)
+        assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
+    @Test fun repeatedCounterWriteWaitsForRustWakeWithoutTightLoop() {
+        val f = Fixture()
+        f.effects.now = 5_000L
+        val owner = f.owner()
+        f.start(owner)
+        f.backend.submitBehavior = { ticket, _, _ ->
+            f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        f.backend.stepBehavior = { ticket, _ ->
+            if (f.backend.stepCalls == 1) {
+                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 3, CredentialOutcome.NONE)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 10)
+            } else {
+                f.backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            }
+        }
+        f.submit(owner) {}
+        f.drain()
+        assertEquals(1, f.backend.stepCalls)
+        owner.nativeChanged(); f.drain()
+        assertEquals(1, f.backend.stepCalls)
+        f.effects.now = 5_009L
+        owner.nativeChanged(); f.drain()
+        assertEquals(1, f.backend.stepCalls)
+        f.effects.now = 5_010L
+        owner.nativeChanged(); f.drain()
+        assertEquals(2, f.backend.stepCalls)
+        assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
     @Test fun missingReplacedSnapshotEndsExplicitlyAndDuplicateTerminalSignalsAreIdle() {
         val f = Fixture()
         val owner = f.owner()
