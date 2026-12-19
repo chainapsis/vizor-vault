@@ -5,142 +5,19 @@ use crate::viewing_api::lifecycle::{
     LIFECYCLE_WAKE, vault_lifecycle_event,
 };
 use crate::viewing_api::private_work::VAULT_WORK_CREDENTIAL;
-use crate::viewing_api::{vault_work_begin, vault_work_end};
-use vault_store::multi_wallet::{
-    AttemptBudget, AttemptKind, Clock, Passcode, RootRecord, VaultDocument, WalletPlaintext,
+use crate::viewing_api::protected::test_support::{clock_bytes, wallet_call};
+use crate::viewing_api::protected::{
+    VAULT_PROTECTED_OUTCOME_EXPIRED, VAULT_PROTECTED_OUTCOME_INACTIVE,
 };
-use vault_store::native_vault::{VaultDraft, WORD_COUNT};
+use crate::viewing_api::{vault_work_begin, vault_work_end};
 
 const NOW: u64 = 2_000_000;
 const DEADLINE: u64 = NOW + crate::viewing_api::protected::PROTECTED_TIMEOUT_MS;
 const FOREGROUND: u32 = VAULT_FACT_FOREGROUND | VAULT_FACT_DEVICE_SAFE;
-const PIN: &[u8] = b"012345";
 
-struct WalletReply {
-    code: u32,
-    token: Vec<u8>,
-    counter: Vec<u8>,
-    extra: Zeroizing<Vec<u8>>,
-}
-
-fn wallet_call(command: u32, f: [&[u8]; 8]) -> WalletReply {
-    let mut input = Zeroizing::new(Vec::new());
-    for field in f {
-        input.extend_from_slice(&(field.len() as u32).to_be_bytes());
-        input.extend_from_slice(field);
-    }
-    // SAFETY: Owned immutable buffer lives for the entire synchronous call.
-    let result =
-        unsafe { crate::wallet_api::vault_wallet_call(command, input.as_ptr(), input.len()) };
-    assert_eq!(result.status, VaultNativeStatus::Ok);
-    // SAFETY: Owned allocation returned by vault_wallet_call, freed below.
-    let bytes = Zeroizing::new(unsafe {
-        std::slice::from_raw_parts(result.response.data, result.response.len).to_vec()
-    });
-    // SAFETY: Exact allocation from vault_wallet_call.
-    unsafe { crate::vault_mobile_free(result.response) };
-    let code = u32::from_be_bytes(bytes[..4].try_into().unwrap());
-    let token = bytes[12..44].to_vec();
-    let mut cursor = 44;
-    let mut next = || {
-        let n = u32::from_be_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
-        cursor += 4;
-        let value = bytes[cursor..cursor + n].to_vec();
-        cursor += n;
-        value
-    };
-    let counter = next();
-    let _doc = next();
-    let extra = Zeroizing::new(next());
-    WalletReply {
-        code,
-        token,
-        counter,
-        extra,
-    }
-}
-
-fn clock_bytes(ms: u64) -> [u8; 24] {
-    let mut out = [1u8; 24];
-    out[16..].copy_from_slice(&ms.to_be_bytes());
-    out
-}
-
-/// Installs a real single-wallet store on disk (via `ensure_test_wallet_storage`),
-/// unlocks it with real wallet commands, binds custody generation, and installs
-/// the Mainnet viewing identity.
 fn setup_real_wallet() -> (Box<Zeroizing<[u8; 64]>>, [u8; 32]) {
-    crate::viewing_api::reset_for_test();
-    crate::viewing_api::protected::reset_for_test();
-    reset_for_test();
-    reset_network_for_test();
-    crate::wallet_api::invalidate_pending();
-    crate::storage::ensure_test_wallet_storage();
-    crate::storage::with_wallet(|files| {
-        files.reset_test_files();
-        Ok(())
-    })
-    .unwrap();
-    let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW, FOREGROUND, 0);
-
-    let root = RootRecord::generate().unwrap();
-    let root_bytes = root.protected_record().unwrap();
-    let mut document = VaultDocument::empty(&root).unwrap();
-    let clock = Clock {
-        boot: [1; 16],
-        milliseconds: NOW,
-    };
-    let mut budget = AttemptBudget::fresh(root.store_id(), clock);
-    let mut words = Zeroizing::new([0u16; WORD_COUNT]);
-    words[23] = 102;
-    let material = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
-        .unwrap()
-        .complete_restore()
-        .unwrap();
-    let plain = WalletPlaintext::from_material(material, "Public switch", 1).unwrap();
-    let pin = Passcode::from_digits(PIN).unwrap();
-    let reserved = budget.begin(AttemptKind::Duplicate, clock, &root).unwrap();
-    let persisted = reserved.checkpoint().to_vec();
-    let mut attempt = budget.acknowledge_reserved(reserved, &persisted).unwrap();
-    document.add(&pin, plain, &mut attempt).unwrap();
-    budget.complete(attempt, clock).unwrap();
-    let write = document.prepare_write(&root).unwrap();
-    let doc_bytes = write.bytes().to_vec();
-    let counter_bytes = budget.seal(&root).unwrap();
-    crate::storage::with_wallet(|files| {
-        files.persist_document(&doc_bytes)?;
-        files.persist_counter(&counter_bytes)?;
-        Ok(())
-    })
-    .unwrap();
-
-    // Unlock through the real wallet commands (2 -> 3 -> 33 -> 4).
-    let clk = clock_bytes(NOW);
-    let r2 = wallet_call(2, [&root_bytes[..], &[], &[], &[], &[], &clk, &[], &[1]]);
-    assert_eq!(r2.code, crate::wallet_api::OK);
-    crate::storage::with_wallet(|files| files.persist_counter(&r2.counter)).unwrap();
-    let r3 = wallet_call(
-        3,
-        [&root_bytes[..], &[], &[], PIN, &[], &clk, &r2.token, &[]],
-    );
-    assert_eq!(r3.code, crate::wallet_api::PENDING);
-    let r33 = wallet_call(33, [&[], &[], &[], &[], &[], &[], &r2.token, &[]]);
-    assert_eq!(r33.code, crate::wallet_api::OK);
-    let mut r4 = wallet_call(4, [&[], &[], &[], &[], &[], &[], &r2.token, &[]]);
-    let mut tries = 0;
-    while r4.code == crate::wallet_api::PENDING && tries < 200 {
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        r4 = wallet_call(4, [&[], &[], &[], &[], &[], &[], &r2.token, &[]]);
-        tries += 1;
-    }
-    assert_eq!(r4.code, crate::wallet_api::OK);
-
-    // Unlock (cmd 4) already installed the Mainnet viewing identity from the real slot.
-    assert_eq!(
-        crate::viewing_api::vault_viewing_status(),
-        VaultNativeStatus::Ok
-    );
-
+    let root_bytes =
+        crate::viewing_api::protected::test_support::setup_real_wallet(NOW, "Public switch");
     let binding = wallet_call(13, [&[]; 8]);
     assert_eq!(binding.code, crate::wallet_api::OK);
     let custody_gen: [u8; 32] = binding.extra.as_slice().try_into().unwrap();
@@ -179,7 +56,19 @@ fn authorize_testnet_via_wallet(
     );
     assert_eq!(r2.code, crate::wallet_api::OK);
     crate::storage::with_wallet(|files| files.persist_counter(&r2.counter)).unwrap();
-    let r3 = wallet_call(3, [root_bytes, &[], &[], PIN, &[], &clk, &r2.token, &[]]);
+    let r3 = wallet_call(
+        3,
+        [
+            root_bytes,
+            &[],
+            &[],
+            crate::viewing_api::protected::test_support::TEST_PIN,
+            &[],
+            &clk,
+            &r2.token,
+            &[],
+        ],
+    );
     assert_eq!(r3.code, crate::wallet_api::PENDING);
     let r33 = wallet_call(33, [&[], &[], &[], &[], &[], &[], &r2.token, &[]]);
     assert_eq!(r33.code, crate::wallet_api::OK);
@@ -637,4 +526,747 @@ fn every_protected_switch_export_catches_panics() {
         vault_protected_switch_ack(1, 1, NOW).status,
         VaultNativeStatus::Internal
     );
+}
+
+#[test]
+fn review1_b1_reveal_survives_inactive_in_authorizing_and_holds_render_until_active() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _wallet = setup_real_wallet();
+    let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        crate::viewing_api::reveal_flow::vault_protected_reveal_begin(
+            t,
+            crate::viewing_api::protected::VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+            NOW,
+            FOREGROUND,
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let _ = vault_lifecycle_event(LIFECYCLE_INACTIVE, NOW + 10, VAULT_FACT_DEVICE_SAFE, 0);
+    let after_inactive = crate::viewing_api::reveal_flow::vault_protected_reveal_snapshot(t);
+    assert_eq!(
+        after_inactive.phase,
+        crate::viewing_api::reveal_flow::VAULT_REVEAL_PHASE_AUTHORIZING,
+        "B1: reveal must survive INACTIVE while AUTHORIZING"
+    );
+    let auth = crate::viewing_api::reveal_flow::vault_protected_reveal_step(
+        t,
+        crate::viewing_api::reveal_flow::VAULT_REVEAL_STEP_AUTHORIZED,
+        NOW + 20,
+    );
+    assert_eq!(auth.reply, VAULT_PROTECTED_OUTCOME_NONE);
+    let held = crate::viewing_api::reveal_flow::vault_protected_reveal_snapshot(t);
+    assert!(
+        held.retry_delay_ms > 0,
+        "B1: RENDER must be held while inactive"
+    );
+    let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW + 30, FOREGROUND, 0);
+    let active = crate::viewing_api::reveal_flow::vault_protected_reveal_snapshot(t);
+    assert_eq!(active.retry_delay_ms, 0, "B1: RENDER due after ACTIVE");
+    assert_eq!(
+        active.action,
+        crate::viewing_api::reveal_flow::VAULT_REVEAL_ACTION_RENDER
+    );
+    let payload = b"account-payload";
+    let stored = unsafe {
+        crate::viewing_api::reveal_flow::vault_protected_reveal_store(
+            t,
+            payload.as_ptr(),
+            payload.len(),
+            NOW + 40,
+        )
+    };
+    assert_eq!(stored.reply, VAULT_PROTECTED_OUTCOME_NONE);
+    let mut out = [0u8; 64];
+    let mut out_len = 0usize;
+    let read = unsafe {
+        crate::viewing_api::reveal_flow::vault_protected_reveal_read(
+            t,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            NOW + 50,
+        )
+    };
+    assert_eq!(read.outcome, VAULT_PROTECTED_OUTCOME_COMPLETED);
+    assert_eq!(&out[..out_len], payload);
+    let _ = vault_work_end(t);
+}
+
+#[test]
+fn review1_b1_switch_holds_begin_until_active() {
+    let _guard = crate::global_c_abi_test_guard();
+    let (root_bytes, custody_gen) = setup_real_wallet();
+    let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_protected_switch_begin(t, NetworkId::Testnet as u32, NOW, FOREGROUND).reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let _ = vault_lifecycle_event(LIFECYCLE_INACTIVE, NOW + 10, VAULT_FACT_DEVICE_SAFE, 0);
+    let _auth_token = authorize_testnet_via_wallet(&root_bytes[..], &custody_gen, NOW + 15);
+    assert_eq!(
+        vault_protected_switch_step(
+            t,
+            VAULT_SWITCH_STEP_AUTHORIZED,
+            VAULT_SWITCH_STEP_STATUS_OK,
+            NOW + 20,
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let held = vault_protected_switch_snapshot(t);
+    assert_eq!(held.action, VAULT_SWITCH_ACTION_BEGIN);
+    assert!(
+        held.retry_delay_ms > 0,
+        "B1: BEGIN must be held while inactive"
+    );
+    let active_res = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW + 30, FOREGROUND, 0);
+    assert_ne!(
+        active_res.effects & crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        0,
+        "B1: ACTIVE must raise bit 30 to release held BEGIN"
+    );
+    let ready = vault_protected_switch_snapshot(t);
+    assert_eq!(ready.retry_delay_ms, 0, "B1: BEGIN due after ACTIVE");
+    let _ = vault_protected_switch_cancel(t, VAULT_PROTECTED_REASON_USER, NOW + 40);
+    let _ = vault_work_end(t);
+}
+
+#[test]
+fn review1_b2_cancel_after_commit_begin_stops_real_network_commit() {
+    let _guard = crate::global_c_abi_test_guard();
+    let (root_bytes, custody_gen) = setup_real_wallet();
+    let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_protected_switch_begin(t, NetworkId::Testnet as u32, NOW, FOREGROUND).reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let auth_token = authorize_testnet_via_wallet(&root_bytes[..], &custody_gen, NOW + 5);
+    assert_eq!(
+        vault_protected_switch_step(
+            t,
+            VAULT_SWITCH_STEP_AUTHORIZED,
+            VAULT_SWITCH_STEP_STATUS_OK,
+            NOW + 10
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let staged = unsafe {
+        vault_network_switch_begin(
+            NetworkId::Testnet as u32,
+            custody_gen.as_ptr(),
+            custody_gen.len(),
+            auth_token.bytes.as_ptr(),
+            auth_token.bytes.len(),
+        )
+    };
+    assert_eq!(staged.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_protected_switch_step(
+            t,
+            VAULT_SWITCH_STEP_STAGED_READ,
+            VAULT_SWITCH_STEP_STATUS_OK,
+            NOW + 20
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let r5 = wallet_call(
+        5,
+        [
+            &root_bytes[..],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &staged.token.bytes,
+            &[],
+        ],
+    );
+    assert_eq!(r5.code, crate::wallet_api::OK);
+    assert_eq!(
+        unsafe {
+            vault_network_switch_prepare(staged.token.clone(), r5.extra.as_ptr(), r5.extra.len())
+        },
+        VaultNativeStatus::Ok
+    );
+    let _ = vault_protected_switch_step(
+        t,
+        VAULT_SWITCH_STEP_PREPARED,
+        VAULT_SWITCH_STEP_STATUS_OK,
+        NOW + 30,
+    );
+    // Begin commit, then cancel BEFORE calling vault_network_switch_commit!
+    assert_eq!(
+        vault_protected_switch_step(
+            t,
+            VAULT_SWITCH_STEP_COMMIT_BEGIN,
+            VAULT_SWITCH_STEP_STATUS_OK,
+            NOW + 40
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let _ = vault_protected_switch_cancel(t, VAULT_PROTECTED_REASON_USER, NOW + 50);
+    let commit = vault_network_switch_commit(staged.token);
+    assert_ne!(
+        commit,
+        VaultNativeStatus::Ok,
+        "B2: cancel after COMMIT_BEGIN must stop real commit"
+    );
+    assert_eq!(vault_network_state().network, NetworkId::Mainnet as u32);
+    let _ = vault_protected_switch_step(
+        t,
+        VAULT_SWITCH_STEP_COMMITTED,
+        VAULT_SWITCH_STEP_STATUS_FAILED,
+        NOW + 60,
+    );
+    assert_eq!(
+        crate::viewing_api::protected::vault_protected_is_slot_free(),
+        1
+    );
+    let _ = vault_work_end(t);
+}
+
+#[test]
+fn review1_b2_cancel_during_preparing_blocks_wallet_cmd5_seed_read() {
+    let _guard = crate::global_c_abi_test_guard();
+    let (root_bytes, custody_gen) = setup_real_wallet();
+    let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_protected_switch_begin(t, NetworkId::Testnet as u32, NOW, FOREGROUND).reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let auth_token = authorize_testnet_via_wallet(&root_bytes[..], &custody_gen, NOW + 5);
+    assert_eq!(
+        vault_protected_switch_step(
+            t,
+            VAULT_SWITCH_STEP_AUTHORIZED,
+            VAULT_SWITCH_STEP_STATUS_OK,
+            NOW + 10
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let staged = unsafe {
+        vault_network_switch_begin(
+            NetworkId::Testnet as u32,
+            custody_gen.as_ptr(),
+            custody_gen.len(),
+            auth_token.bytes.as_ptr(),
+            auth_token.bytes.len(),
+        )
+    };
+    assert_eq!(staged.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_protected_switch_step(
+            t,
+            VAULT_SWITCH_STEP_STAGED_READ,
+            VAULT_SWITCH_STEP_STATUS_OK,
+            NOW + 20
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let _ = vault_protected_switch_cancel(t, VAULT_PROTECTED_REASON_USER, NOW + 25);
+    let r5 = wallet_call(
+        5,
+        [
+            &root_bytes[..],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &staged.token.bytes,
+            &[],
+        ],
+    );
+    assert_ne!(
+        r5.code,
+        crate::wallet_api::OK,
+        "B2: cmd 5 seed read must be refused after cancel during PREPARING"
+    );
+    let _ = vault_protected_switch_step(
+        t,
+        VAULT_SWITCH_STEP_PREPARED,
+        VAULT_SWITCH_STEP_STATUS_FAILED,
+        NOW + 30,
+    );
+    assert_eq!(vault_network_state().network, NetworkId::Mainnet as u32);
+    let _ = vault_work_end(t);
+}
+
+#[test]
+fn review1_b3_wake_never_spins_at_1ms_after_deadline_or_10ms_forever() {
+    let _guard = crate::global_c_abi_test_guard();
+    let (root_bytes, custody_gen) = setup_real_wallet();
+    let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_protected_switch_begin(t, NetworkId::Testnet as u32, NOW, FOREGROUND).reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let auth_token = authorize_testnet_via_wallet(&root_bytes[..], &custody_gen, NOW + 5);
+    assert_eq!(
+        vault_protected_switch_step(
+            t,
+            VAULT_SWITCH_STEP_AUTHORIZED,
+            VAULT_SWITCH_STEP_STATUS_OK,
+            NOW + 10
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let staged = unsafe {
+        vault_network_switch_begin(
+            NetworkId::Testnet as u32,
+            custody_gen.as_ptr(),
+            custody_gen.len(),
+            auth_token.bytes.as_ptr(),
+            auth_token.bytes.len(),
+        )
+    };
+    assert_eq!(staged.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_protected_switch_step(
+            t,
+            VAULT_SWITCH_STEP_STAGED_READ,
+            VAULT_SWITCH_STEP_STATUS_OK,
+            NOW + 20
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    // Ack ONLY via flow export (never vault_protected_ack) — B3b must also ack slot.
+    let snap = vault_protected_switch_snapshot(t);
+    let ack = vault_protected_switch_ack(t, snap.revision, NOW + 25);
+    assert_eq!(
+        ack.effects & crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        0,
+        "B3b: flow-only ack must also clear slot's bit 30"
+    );
+    // Worker in flight past deadline: wake must NEVER spin at 1 ms, and after
+    // acking CANCEL it backs off cleanly to 1000 ms (B3a + B3b).
+    let mut now = DEADLINE + 10;
+    let mut wakes = Vec::new();
+    for _ in 0..20 {
+        let r = vault_lifecycle_event(LIFECYCLE_WAKE, now, FOREGROUND, 0);
+        wakes.push(r.wake_ms);
+        let snap = vault_protected_switch_snapshot(t);
+        if snap.action != VAULT_SWITCH_ACTION_NONE {
+            let _ = vault_protected_switch_ack(t, snap.revision, now);
+        }
+        now += r.wake_ms.max(10);
+    }
+    assert!(
+        !wakes.contains(&1),
+        "B3a: wake spun at 1 ms after deadline: {wakes:?}"
+    );
+    assert!(
+        wakes.iter().any(|&w| w >= 1_000),
+        "B3b: wake did not back off to 1000 ms: {wakes:?}"
+    );
+    let _ = vault_protected_switch_step(
+        t,
+        VAULT_SWITCH_STEP_PREPARED,
+        VAULT_SWITCH_STEP_STATUS_FAILED,
+        now,
+    );
+    let _ = vault_work_end(t);
+}
+
+#[test]
+fn review1_b3c_settle_after_lock_reports_positive_delay_and_completes_after_drain() {
+    let _guard = crate::global_c_abi_test_guard();
+    let (root_bytes, custody_gen) = setup_real_wallet();
+    let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_protected_switch_begin(t, NetworkId::Testnet as u32, NOW, FOREGROUND).reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let auth_token = authorize_testnet_via_wallet(&root_bytes[..], &custody_gen, NOW + 5);
+    assert_eq!(
+        vault_protected_switch_step(
+            t,
+            VAULT_SWITCH_STEP_AUTHORIZED,
+            VAULT_SWITCH_STEP_STATUS_OK,
+            NOW + 10
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let staged = unsafe {
+        vault_network_switch_begin(
+            NetworkId::Testnet as u32,
+            custody_gen.as_ptr(),
+            custody_gen.len(),
+            auth_token.bytes.as_ptr(),
+            auth_token.bytes.len(),
+        )
+    };
+    let _ = vault_protected_switch_step(
+        t,
+        VAULT_SWITCH_STEP_STAGED_READ,
+        VAULT_SWITCH_STEP_STATUS_OK,
+        NOW + 20,
+    );
+    let r5 = wallet_call(
+        5,
+        [
+            &root_bytes[..],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &staged.token.bytes,
+            &[],
+        ],
+    );
+    assert_eq!(
+        unsafe {
+            vault_network_switch_prepare(staged.token.clone(), r5.extra.as_ptr(), r5.extra.len())
+        },
+        VaultNativeStatus::Ok
+    );
+    let _ = vault_protected_switch_step(
+        t,
+        VAULT_SWITCH_STEP_PREPARED,
+        VAULT_SWITCH_STEP_STATUS_OK,
+        NOW + 30,
+    );
+    let _ = vault_protected_switch_step(
+        t,
+        VAULT_SWITCH_STEP_COMMIT_BEGIN,
+        VAULT_SWITCH_STEP_STATUS_OK,
+        NOW + 40,
+    );
+    assert_eq!(
+        vault_network_switch_commit(staged.token),
+        VaultNativeStatus::Ok
+    );
+    // Lock arrives before COMMITTED -> SETTLING.
+    let _ = vault_lifecycle_event(LIFECYCLE_USER_LOCK, NOW + 45, FOREGROUND, 0);
+    let _ = vault_protected_switch_step(
+        t,
+        VAULT_SWITCH_STEP_COMMITTED,
+        VAULT_SWITCH_STEP_STATUS_OK,
+        NOW + 50,
+    );
+    assert_eq!(
+        vault_protected_switch_snapshot(t).phase,
+        VAULT_SWITCH_PHASE_SETTLING
+    );
+    let settled = vault_protected_switch_step(
+        t,
+        VAULT_SWITCH_STEP_SETTLED,
+        VAULT_SWITCH_STEP_STATUS_OK,
+        NOW + 55,
+    );
+    assert_eq!(settled.reply, VAULT_PROTECTED_OUTCOME_NONE);
+    let retry_snap = vault_protected_switch_snapshot(t);
+    assert!(
+        retry_snap.retry_delay_ms > 0,
+        "B3c: SETTLE retry must carry positive delay"
+    );
+    let _ = vault_work_end(t);
+}
+
+#[test]
+fn review1_n3_n4_n5_denied_drops_auth_failed_matches_slot_and_late_store_is_absent() {
+    let _guard = crate::global_c_abi_test_guard();
+    let (root_bytes, custody_gen) = setup_real_wallet();
+
+    // N3: AUTHORIZED without valid proof (DENIED) drops any unused authorization.
+    let t1 = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_protected_switch_begin(t1, NetworkId::Testnet as u32, NOW, FOREGROUND).reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    assert_eq!(
+        vault_protected_switch_step(
+            t1,
+            VAULT_SWITCH_STEP_AUTHORIZED,
+            VAULT_SWITCH_STEP_STATUS_OK,
+            NOW + 10
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_DENIED
+    );
+    let _ = vault_work_end(t1);
+    // Unused authorization is clear, so a fresh switch starts cleanly.
+    let t2 = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_protected_switch_begin(t2, NetworkId::Testnet as u32, NOW + 20, FOREGROUND).reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    // N4: AUTHORIZING FAILED sets slot outcome to FAILED, not CANCELLED.
+    assert_eq!(
+        vault_protected_switch_step(
+            t2,
+            VAULT_SWITCH_STEP_AUTHORIZED,
+            VAULT_SWITCH_STEP_STATUS_FAILED,
+            NOW + 25
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_FAILED
+    );
+    assert_eq!(
+        crate::viewing_api::protected::vault_protected_snapshot(t2).outcome,
+        VAULT_PROTECTED_OUTCOME_FAILED
+    );
+    let _ = vault_work_end(t2);
+    let _auth = authorize_testnet_via_wallet(&root_bytes[..], &custody_gen, NOW + 28);
+
+    // N5: Second/late store on an ended reveal returns ABSENT without overwriting COMPLETED.
+    let t3 = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let _ = crate::viewing_api::reveal_flow::vault_protected_reveal_begin(
+        t3,
+        crate::viewing_api::protected::VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+        NOW + 30,
+        FOREGROUND,
+    );
+    let _ = crate::viewing_api::reveal_flow::vault_protected_reveal_step(
+        t3,
+        crate::viewing_api::reveal_flow::VAULT_REVEAL_STEP_AUTHORIZED,
+        NOW + 35,
+    );
+    let payload = b"ok-bytes";
+    assert_eq!(
+        unsafe {
+            crate::viewing_api::reveal_flow::vault_protected_reveal_store(
+                t3,
+                payload.as_ptr(),
+                payload.len(),
+                NOW + 40,
+            )
+        }
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let mut out = [0u8; 32];
+    let mut out_len = 0usize;
+    assert_eq!(
+        unsafe {
+            crate::viewing_api::reveal_flow::vault_protected_reveal_read(
+                t3,
+                out.as_mut_ptr(),
+                out.len(),
+                &mut out_len,
+                NOW + 45,
+            )
+        }
+        .outcome,
+        VAULT_PROTECTED_OUTCOME_COMPLETED
+    );
+    let late = unsafe {
+        crate::viewing_api::reveal_flow::vault_protected_reveal_store(
+            t3,
+            payload.as_ptr(),
+            payload.len(),
+            NOW + 50,
+        )
+    };
+    assert_eq!(late.reply, VAULT_PROTECTED_OUTCOME_ABSENT);
+    assert_eq!(
+        crate::viewing_api::reveal_flow::vault_protected_reveal_snapshot(t3).outcome,
+        VAULT_PROTECTED_OUTCOME_COMPLETED
+    );
+    let _ = vault_work_end(t3);
+}
+
+#[test]
+fn real_export_switch_and_reveal_order_table() {
+    let _guard = crate::global_c_abi_test_guard();
+    // Test real-export orders for switch (cancel, background, lock, inactive, active, wake, ack).
+    let switch_events = [0u8, 1, 2, 3, 4, 5, 6]; // cancel, lock, bg, inactive, active, wake, ack
+    for &e1 in &switch_events {
+        for &e2 in &switch_events {
+            let (_root, _gen) = setup_real_wallet();
+            let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
+            assert_eq!(
+                vault_protected_switch_begin(t, NetworkId::Testnet as u32, NOW, FOREGROUND).reply,
+                VAULT_PROTECTED_OUTCOME_NONE
+            );
+            let mut now = NOW;
+            for ev in [e1, e2] {
+                now += 10;
+                match ev {
+                    0 => {
+                        let _ = vault_protected_switch_cancel(t, VAULT_PROTECTED_REASON_USER, now);
+                    }
+                    1 => {
+                        let _ = vault_lifecycle_event(LIFECYCLE_USER_LOCK, now, FOREGROUND, 0);
+                    }
+                    2 => {
+                        let _ = vault_lifecycle_event(
+                            LIFECYCLE_BACKGROUND,
+                            now,
+                            VAULT_FACT_DEVICE_SAFE,
+                            0,
+                        );
+                    }
+                    3 => {
+                        let _ = vault_lifecycle_event(
+                            LIFECYCLE_INACTIVE,
+                            now,
+                            VAULT_FACT_DEVICE_SAFE,
+                            0,
+                        );
+                    }
+                    4 => {
+                        let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, now, FOREGROUND, 0);
+                    }
+                    5 => {
+                        let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now, FOREGROUND, 0);
+                    }
+                    _ => {
+                        let s = vault_protected_switch_snapshot(t);
+                        let _ = vault_protected_switch_ack(t, s.revision, now);
+                    }
+                }
+            }
+            // Drive to end with WAKE/deadline only.
+            let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
+            let snap = vault_protected_switch_snapshot(t);
+            assert_eq!(snap.phase, VAULT_SWITCH_PHASE_TERMINAL);
+            assert_ne!(snap.outcome, VAULT_PROTECTED_OUTCOME_COMPLETED);
+            // Truth read directly from real network state.
+            assert_eq!(vault_network_state().network, NetworkId::Mainnet as u32);
+            assert_eq!(
+                crate::viewing_api::protected::vault_protected_is_slot_free(),
+                1
+            );
+            let _ = vault_work_end(t);
+        }
+    }
+
+    // Test real-export orders for reveal: READY -> INACTIVE yields 0 bytes!
+    let _root = setup_real_wallet();
+    let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        crate::viewing_api::reveal_flow::vault_protected_reveal_begin(
+            t,
+            crate::viewing_api::protected::VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+            NOW,
+            FOREGROUND,
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let _ = crate::viewing_api::reveal_flow::vault_protected_reveal_step(
+        t,
+        crate::viewing_api::reveal_flow::VAULT_REVEAL_STEP_AUTHORIZED,
+        NOW + 10,
+    );
+    let payload = b"never-leak-on-inactive";
+    let _ = unsafe {
+        crate::viewing_api::reveal_flow::vault_protected_reveal_store(
+            t,
+            payload.as_ptr(),
+            payload.len(),
+            NOW + 20,
+        )
+    };
+    let _ = vault_lifecycle_event(LIFECYCLE_INACTIVE, NOW + 25, VAULT_FACT_DEVICE_SAFE, 0);
+    let mut out = [0u8; 64];
+    let mut out_len = 99usize;
+    let read = unsafe {
+        crate::viewing_api::reveal_flow::vault_protected_reveal_read(
+            t,
+            out.as_mut_ptr(),
+            out.len(),
+            &mut out_len,
+            NOW + 30,
+        )
+    };
+    assert_eq!(out_len, 0, "READY -> INACTIVE must disclose zero bytes");
+    assert_ne!(read.outcome, VAULT_PROTECTED_OUTCOME_COMPLETED);
+    assert_eq!(
+        crate::viewing_api::protected::vault_protected_is_slot_free(),
+        1
+    );
+    let _ = vault_work_end(t);
+}
+
+#[test]
+fn review1_b4_no_s6d_flow_does_not_add_wait_to_inactive_or_admission() {
+    let _guard = crate::global_c_abi_test_guard();
+    crate::viewing_api::reset_for_test();
+    crate::viewing_api::protected::reset_for_test();
+    reset_for_test();
+    let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW, FOREGROUND, 0);
+    // Trigger a Lock drain owed with NO S6d flow present.
+    let _ = vault_lifecycle_event(LIFECYCLE_USER_LOCK, NOW + 10, FOREGROUND, 0);
+    let adm = vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_ADMISSION,
+        NOW + 15,
+        FOREGROUND,
+        0,
+    );
+    let inact = vault_lifecycle_event(LIFECYCLE_INACTIVE, NOW + 20, VAULT_FACT_DEVICE_SAFE, 0);
+    assert_eq!(
+        adm.wake_ms, 0,
+        "B4: ADMISSION must not gain a wake without an S6d flow (got {})",
+        adm.wake_ms
+    );
+    assert_eq!(
+        inact.wake_ms, 0,
+        "B4: INACTIVE must not gain a wake without an S6d flow (got {})",
+        inact.wake_ms
+    );
+}
+
+#[test]
+fn review1_n2_direct_wallet_lock_clears_ready_reveal_and_frees_slot() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _wallet = setup_real_wallet();
+    let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        crate::viewing_api::reveal_flow::vault_protected_reveal_begin(
+            t,
+            crate::viewing_api::protected::VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+            NOW,
+            FOREGROUND,
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    assert_eq!(
+        crate::viewing_api::reveal_flow::vault_protected_reveal_step(
+            t,
+            crate::viewing_api::reveal_flow::VAULT_REVEAL_STEP_AUTHORIZED,
+            NOW + 10,
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let payload = b"secret-account";
+    assert_eq!(
+        unsafe {
+            crate::viewing_api::reveal_flow::vault_protected_reveal_store(
+                t,
+                payload.as_ptr(),
+                payload.len(),
+                NOW + 20,
+            )
+        }
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let _ = crate::viewing_api::wallet_selection::lock();
+    let snap = crate::viewing_api::reveal_flow::vault_protected_reveal_snapshot(t);
+    assert_eq!(
+        snap.phase,
+        crate::viewing_api::reveal_flow::VAULT_REVEAL_PHASE_TERMINAL,
+        "N2: direct wallet lock must end READY reveal immediately"
+    );
+    assert_eq!(
+        crate::viewing_api::protected::vault_protected_is_slot_free(),
+        1
+    );
+    let _ = vault_work_end(t);
 }

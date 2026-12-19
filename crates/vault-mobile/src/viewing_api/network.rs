@@ -418,6 +418,7 @@ fn check_pending<'a>(
         return Err(VaultNativeStatus::InvalidLease);
     }
     if pending.cancelled
+        || owner.session_control.lock_pending()
         || pending.source_epoch != ACTIVATION_EPOCH.load(Ordering::Acquire)
         || pending.source_generation != owner.generation
         || pending.source_wallet_epoch != owner.wallet_epoch

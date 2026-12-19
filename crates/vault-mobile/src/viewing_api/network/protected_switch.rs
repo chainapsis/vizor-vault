@@ -22,18 +22,17 @@ use crate::viewing_api::{
     lifecycle::VaultLifecycleResult,
     operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
     protected::{
-        ProtectedSlot, VAULT_PROTECTED_INTENT_NETWORK_SWITCH, VAULT_PROTECTED_OUTCOME_ABSENT,
-        VAULT_PROTECTED_OUTCOME_BUSY, VAULT_PROTECTED_OUTCOME_CANCELLED,
+        ProtectedSlot, RETRY_FIRST_MS, VAULT_PROTECTED_INTENT_NETWORK_SWITCH,
+        VAULT_PROTECTED_OUTCOME_ABSENT, VAULT_PROTECTED_OUTCOME_BUSY,
         VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN, VAULT_PROTECTED_OUTCOME_COMPLETED,
-        VAULT_PROTECTED_OUTCOME_DENIED, VAULT_PROTECTED_OUTCOME_EXPIRED,
-        VAULT_PROTECTED_OUTCOME_FAILED, VAULT_PROTECTED_OUTCOME_INACTIVE,
-        VAULT_PROTECTED_OUTCOME_INTERRUPTED, VAULT_PROTECTED_OUTCOME_INVALID_REQUEST,
-        VAULT_PROTECTED_OUTCOME_LOCKED, VAULT_PROTECTED_OUTCOME_NONE,
+        VAULT_PROTECTED_OUTCOME_DENIED, VAULT_PROTECTED_OUTCOME_FAILED,
+        VAULT_PROTECTED_OUTCOME_INVALID_REQUEST, VAULT_PROTECTED_OUTCOME_NONE,
         VAULT_PROTECTED_OUTCOME_STORAGE, VAULT_PROTECTED_REASON_BACKGROUND,
         VAULT_PROTECTED_REASON_DETACHED, VAULT_PROTECTED_REASON_EXPIRED,
         VAULT_PROTECTED_REASON_LOCK, VAULT_PROTECTED_REASON_USER, VAULT_PROTECTED_RESULT_FAILED,
         VAULT_PROTECTED_RESULT_OK_COMMITTED, VAULT_PROTECTED_RESULT_OK_PRE_COMMIT,
-        VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN,
+        VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN, next_retry_delay,
+        reason_outcome, reason_rank,
     },
 };
 
@@ -73,9 +72,6 @@ pub const VAULT_SWITCH_FLAG_REQUIRES_READ: u32 = 2;
 pub const VAULT_SWITCH_FLAG_HIDDEN_CLOSING: u32 = 4;
 pub const VAULT_SWITCH_FLAG_CLEANUP_UNCERTAIN: u32 = 8;
 pub const VAULT_SWITCH_FLAG_SLOT_FREE: u32 = 16;
-
-const RETRY_FIRST_MS: u64 = 10;
-const RETRY_MAX_MS: u64 = 1_000;
 
 /// Public snapshot of a protected network switch. Contains only non-secret scalars.
 #[repr(C)]
@@ -146,6 +142,7 @@ struct SwitchEntry {
     cancel_reason: Option<u32>,
     cleanup_uncertain: bool,
     hidden_closing: bool,
+    awaiting_active: bool,
     retry_delay_ms: u64,
     retry_at_ms: u64,
 }
@@ -190,6 +187,7 @@ impl SwitchEntry {
             cancel_reason: None,
             cleanup_uncertain: false,
             hidden_closing: false,
+            awaiting_active: false,
             retry_delay_ms: 0,
             retry_at_ms: 0,
         }
@@ -215,40 +213,14 @@ impl SwitchEntry {
     }
 
     fn schedule_retry(&mut self, now_ms: u64) {
-        let next = if self.retry_delay_ms == 0 {
-            RETRY_FIRST_MS
-        } else {
-            self.retry_delay_ms.saturating_mul(2).min(RETRY_MAX_MS)
-        };
+        let next = next_retry_delay(self.retry_delay_ms);
         self.retry_delay_ms = next;
         self.retry_at_ms = now_ms.saturating_add(next);
     }
 
-    fn reason_rank(reason: u32) -> u8 {
-        match reason {
-            VAULT_PROTECTED_REASON_USER => 1,
-            VAULT_PROTECTED_REASON_EXPIRED => 2,
-            VAULT_PROTECTED_REASON_BACKGROUND => 3,
-            VAULT_PROTECTED_REASON_DETACHED => 4,
-            VAULT_PROTECTED_REASON_LOCK => 5,
-            _ => 0,
-        }
-    }
-
-    fn reason_outcome(reason: u32) -> u32 {
-        match reason {
-            VAULT_PROTECTED_REASON_USER => VAULT_PROTECTED_OUTCOME_CANCELLED,
-            VAULT_PROTECTED_REASON_EXPIRED => VAULT_PROTECTED_OUTCOME_EXPIRED,
-            VAULT_PROTECTED_REASON_BACKGROUND => VAULT_PROTECTED_OUTCOME_INACTIVE,
-            VAULT_PROTECTED_REASON_DETACHED => VAULT_PROTECTED_OUTCOME_INTERRUPTED,
-            VAULT_PROTECTED_REASON_LOCK => VAULT_PROTECTED_OUTCOME_LOCKED,
-            _ => VAULT_PROTECTED_OUTCOME_CANCELLED,
-        }
-    }
-
     fn record_reason(&mut self, reason: u32) -> bool {
         let upgraded = match self.cancel_reason {
-            Some(current) => Self::reason_rank(reason) > Self::reason_rank(current),
+            Some(current) => reason_rank(reason) > reason_rank(current),
             None => true,
         };
         if upgraded {
@@ -278,6 +250,12 @@ impl SwitchEntry {
     }
 
     fn snapshot_delay(&self, now_ms: u64) -> u64 {
+        if self.awaiting_active && self.phase == SwitchPhase::Staging && now_ms < self.deadline_ms {
+            return self.deadline_ms - now_ms;
+        }
+        if self.phase == SwitchPhase::Settling && self.retry_at_ms > now_ms {
+            return self.retry_at_ms - now_ms;
+        }
         if self.action != VAULT_SWITCH_ACTION_NONE {
             return 0;
         }
@@ -308,6 +286,7 @@ impl SwitchEntry {
         self.phase = SwitchPhase::Terminal;
         self.prepare_in_flight = false;
         self.commit_in_flight = false;
+        self.awaiting_active = false;
         self.outcome = outcome;
         self.clear_retry();
         self.touch(VAULT_SWITCH_ACTION_RETIRE);
@@ -318,8 +297,15 @@ impl SwitchEntry {
             return None;
         }
         let mut wake: Option<u64> = None;
-        if !self.commit_completed && self.phase != SwitchPhase::Terminal {
-            wake = Some(self.deadline_ms.saturating_sub(now_ms).max(1));
+        if !self.commit_completed
+            && self.phase != SwitchPhase::Terminal
+            && now_ms < self.deadline_ms
+        {
+            wake = Some(self.deadline_ms - now_ms);
+        }
+        if self.phase == SwitchPhase::Settling && self.retry_at_ms > now_ms {
+            let settle_wait = self.retry_at_ms - now_ms;
+            wake = Some(wake.map_or(settle_wait, |cur| cur.min(settle_wait)));
         }
         if self.release_pending() && self.action == VAULT_SWITCH_ACTION_NONE {
             let retry_wait = if self.retry_at_ms == 0 {
@@ -400,7 +386,7 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
             let outcome = if entry.cleanup_uncertain {
                 VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
             } else {
-                SwitchEntry::reason_outcome(entry.cancel_reason.unwrap_or(reason))
+                reason_outcome(entry.cancel_reason.unwrap_or(reason))
             };
             entry.finish_terminal(outcome);
             true
@@ -410,24 +396,37 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
     if !commit_completed {
         if let Some(entry_snapshot) = owner.network.switch_flow.entry.as_ref()
             && entry_snapshot.ticket == ticket
-            && !in_flight
         {
             let source_epoch = entry_snapshot.source_epoch;
-            if owner
-                .network
-                .authorization
-                .as_ref()
-                .is_some_and(|auth| auth.source_epoch == source_epoch)
-            {
-                owner.network.authorization = None;
-            }
-            if owner
-                .network
-                .pending
-                .as_ref()
-                .is_some_and(|p| p.source_epoch == source_epoch && !p.preparing)
-            {
-                owner.network.pending = None;
+            if in_flight {
+                // B2: cancel pending switch in flight (COMMIT_BEGIN or PREPARING)
+                // so real commit / command-5 seed read are refused immediately.
+                if let Some(pending) = owner.network.pending.as_mut()
+                    && pending.source_epoch == source_epoch
+                {
+                    pending.cancelled = true;
+                }
+            } else {
+                if owner
+                    .network
+                    .authorization
+                    .as_ref()
+                    .is_some_and(|auth| auth.source_epoch == source_epoch)
+                {
+                    owner.network.authorization = None;
+                }
+                if owner
+                    .network
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.source_epoch == source_epoch && !p.preparing)
+                {
+                    owner.network.pending = None;
+                } else if let Some(pending) = owner.network.pending.as_mut()
+                    && pending.source_epoch == source_epoch
+                {
+                    pending.cancelled = true;
+                }
             }
         }
         let _ = ProtectedSlot::cancel_locked(owner, ticket, reason, now_ms);
@@ -459,14 +458,32 @@ pub(in crate::viewing_api) fn observe(
             AutoLockEvent::LockNow => Some(VAULT_PROTECTED_REASON_LOCK),
             AutoLockEvent::Background => Some(VAULT_PROTECTED_REASON_BACKGROUND),
             // Transient inactivity (OS prompt) waits inside the original deadline.
-            AutoLockEvent::Inactive | AutoLockEvent::Active | AutoLockEvent::Admission => None,
+            AutoLockEvent::Inactive | AutoLockEvent::Admission => None,
+            AutoLockEvent::Active => {
+                if let Some(entry) = owner.network.switch_flow.entry.as_mut() {
+                    entry.last_now_ms = now_ms;
+                    if entry.awaiting_active
+                        && entry.phase == SwitchPhase::Staging
+                        && entry.cancel_reason.is_none()
+                        && now_ms < entry.deadline_ms
+                    {
+                        entry.awaiting_active = false;
+                        entry.touch(VAULT_SWITCH_ACTION_BEGIN);
+                    }
+                }
+                None
+            }
             AutoLockEvent::Wake => {
                 if let Some(entry) = owner.network.switch_flow.entry.as_mut() {
                     entry.last_now_ms = now_ms;
-                    if entry.release_pending()
-                        && entry.action == VAULT_SWITCH_ACTION_NONE
+                    if entry.phase == SwitchPhase::Settling
                         && entry.retry_at_ms != 0
                         && now_ms >= entry.retry_at_ms
+                    {
+                        entry.unacked = true;
+                    } else if entry.release_pending()
+                        && entry.action == VAULT_SWITCH_ACTION_NONE
+                        && (entry.retry_at_ms == 0 || now_ms >= entry.retry_at_ms)
                     {
                         entry.schedule_retry(now_ms);
                         entry.unacked = true;
@@ -484,6 +501,18 @@ pub(in crate::viewing_api) fn observe(
 
 pub(in crate::viewing_api) fn detached(owner: &mut ViewingOwner, now_ms: u64) -> bool {
     abort_entry(owner, VAULT_PROTECTED_REASON_DETACHED, now_ms)
+}
+
+pub(in crate::viewing_api) fn revoke_locked(owner: &mut ViewingOwner, reason: u32) {
+    if let Some(now_ms) = owner
+        .network
+        .switch_flow
+        .entry
+        .as_ref()
+        .map(|e| e.last_now_ms)
+    {
+        let _ = abort_entry(owner, reason, now_ms);
+    }
 }
 
 pub(in crate::viewing_api) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
@@ -777,20 +806,13 @@ pub extern "C" fn vault_protected_switch_step(
                     VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
                 } else if status != VAULT_SWITCH_STEP_STATUS_OK {
                     let entry = owner.network.switch_flow.entry.as_mut().unwrap();
-                    entry.finish_terminal(VAULT_PROTECTED_OUTCOME_FAILED);
                     let source_epoch = entry.source_epoch;
-                    if owner
-                        .network
-                        .authorization
-                        .as_ref()
-                        .is_some_and(|a| a.source_epoch == source_epoch)
-                    {
-                        owner.network.authorization = None;
-                    }
-                    let _ = ProtectedSlot::cancel_locked(
+                    entry.finish_terminal(VAULT_PROTECTED_OUTCOME_FAILED);
+                    drop_unused_network_state(&mut owner, source_epoch);
+                    let _ = ProtectedSlot::finish_work_locked(
                         &mut owner,
                         ticket,
-                        VAULT_PROTECTED_REASON_USER,
+                        VAULT_PROTECTED_RESULT_FAILED,
                         now_ms,
                     );
                     VAULT_PROTECTED_OUTCOME_FAILED
@@ -807,7 +829,10 @@ pub extern "C" fn vault_protected_switch_step(
                         });
                     if !proof_valid {
                         let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                        let source_epoch = entry.source_epoch;
                         entry.finish_terminal(VAULT_PROTECTED_OUTCOME_DENIED);
+                        // N3: release unused authorization so next switch is not BUSY.
+                        drop_unused_network_state(&mut owner, source_epoch);
                         let _ = ProtectedSlot::cancel_locked(
                             &mut owner,
                             ticket,
@@ -816,9 +841,11 @@ pub extern "C" fn vault_protected_switch_step(
                         );
                         VAULT_PROTECTED_OUTCOME_DENIED
                     } else {
+                        let is_active = owner.auto_lock.is_foreground();
                         let entry = owner.network.switch_flow.entry.as_mut().unwrap();
                         entry.last_now_ms = now_ms;
                         entry.proof_verified = true;
+                        entry.awaiting_active = !is_active;
                         entry.phase = SwitchPhase::Staging;
                         entry.touch(VAULT_SWITCH_ACTION_BEGIN);
                         VAULT_PROTECTED_OUTCOME_NONE
@@ -830,20 +857,30 @@ pub extern "C" fn vault_protected_switch_step(
                 VAULT_SWITCH_STEP_STAGED_CACHED | VAULT_SWITCH_STEP_STAGED_READ,
             ) => {
                 if status != VAULT_SWITCH_STEP_STATUS_OK {
-                    let outcome = if matches!(
+                    let (outcome, slot_code) = if matches!(
                         status,
                         VAULT_SWITCH_STEP_STATUS_PANIC | VAULT_SWITCH_STEP_STATUS_UNCERTAIN
                     ) {
-                        VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+                        (
+                            VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN,
+                            if status == VAULT_SWITCH_STEP_STATUS_PANIC {
+                                VAULT_PROTECTED_RESULT_PANIC
+                            } else {
+                                VAULT_PROTECTED_RESULT_UNCERTAIN
+                            },
+                        )
                     } else {
-                        VAULT_PROTECTED_OUTCOME_FAILED
+                        (
+                            VAULT_PROTECTED_OUTCOME_FAILED,
+                            VAULT_PROTECTED_RESULT_FAILED,
+                        )
                     };
                     let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                    let source_epoch = entry.source_epoch;
                     if outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN {
                         entry.cleanup_uncertain = true;
                     }
                     entry.finish_terminal(outcome);
-                    let source_epoch = entry.source_epoch;
                     if owner
                         .network
                         .pending
@@ -852,12 +889,8 @@ pub extern "C" fn vault_protected_switch_step(
                     {
                         owner.network.pending = None;
                     }
-                    let _ = ProtectedSlot::cancel_locked(
-                        &mut owner,
-                        ticket,
-                        VAULT_PROTECTED_REASON_USER,
-                        now_ms,
-                    );
+                    let _ =
+                        ProtectedSlot::finish_work_locked(&mut owner, ticket, slot_code, now_ms);
                     outcome
                 } else {
                     // Enforce that the Testnet proof was actually consumed by begin.
@@ -1172,6 +1205,7 @@ pub extern "C" fn vault_protected_switch_ack(
             if entry.release_pending() && entry.retry_at_ms == 0 {
                 entry.schedule_retry(now_ms);
             }
+            ProtectedSlot::ack_for_flow_locked(&mut owner, ticket, now_ms);
         }
         let lifecycle = result_for(&owner, ticket, VAULT_PROTECTED_OUTCOME_NONE, now_ms);
         drop(owner);

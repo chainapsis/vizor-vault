@@ -96,8 +96,38 @@ pub const VAULT_PROTECTED_FLAG_SLOT_FREE: u32 = 16;
 
 /// Sleep-inclusive 120-second protected-action deadline cap.
 pub(super) const PROTECTED_TIMEOUT_MS: u64 = crate::SESSION_TIMEOUT.as_millis() as u64;
-const RETRY_FIRST_MS: u64 = 10;
-const RETRY_MAX_MS: u64 = 1_000;
+pub(in crate::viewing_api) const RETRY_FIRST_MS: u64 = 10;
+pub(in crate::viewing_api) const RETRY_MAX_MS: u64 = 1_000;
+
+pub(in crate::viewing_api) const fn reason_rank(reason: u32) -> u8 {
+    match reason {
+        VAULT_PROTECTED_REASON_USER => 1,
+        VAULT_PROTECTED_REASON_EXPIRED => 2,
+        VAULT_PROTECTED_REASON_BACKGROUND => 3,
+        VAULT_PROTECTED_REASON_DETACHED => 4,
+        VAULT_PROTECTED_REASON_LOCK => 5,
+        _ => 0,
+    }
+}
+
+pub(in crate::viewing_api) const fn reason_outcome(reason: u32) -> u32 {
+    match reason {
+        VAULT_PROTECTED_REASON_USER => VAULT_PROTECTED_OUTCOME_CANCELLED,
+        VAULT_PROTECTED_REASON_EXPIRED => VAULT_PROTECTED_OUTCOME_EXPIRED,
+        VAULT_PROTECTED_REASON_BACKGROUND => VAULT_PROTECTED_OUTCOME_INACTIVE,
+        VAULT_PROTECTED_REASON_DETACHED => VAULT_PROTECTED_OUTCOME_INTERRUPTED,
+        VAULT_PROTECTED_REASON_LOCK => VAULT_PROTECTED_OUTCOME_LOCKED,
+        _ => VAULT_PROTECTED_OUTCOME_CANCELLED,
+    }
+}
+
+pub(in crate::viewing_api) fn next_retry_delay(current: u64) -> u64 {
+    if current == 0 {
+        RETRY_FIRST_MS
+    } else {
+        current.saturating_mul(2).min(RETRY_MAX_MS)
+    }
+}
 
 /// Public snapshot of the single protected-operation slot.
 /// Contains only non-secret scalars.
@@ -335,11 +365,7 @@ impl SlotEntry {
     }
 
     fn schedule_retry(&mut self, now_ms: u64) {
-        let next = if self.retry_delay_ms == 0 {
-            RETRY_FIRST_MS
-        } else {
-            self.retry_delay_ms.saturating_mul(2).min(RETRY_MAX_MS)
-        };
+        let next = next_retry_delay(self.retry_delay_ms);
         self.retry_delay_ms = next;
         self.retry_at_ms = now_ms.saturating_add(next);
     }
@@ -471,9 +497,8 @@ impl SlotEntry {
             return None;
         }
         let mut wake: Option<u64> = None;
-        if !self.expiry_handled && self.phase != Phase::Terminal {
-            let until_deadline = self.deadline_ms.saturating_sub(now_ms).max(1);
-            wake = Some(until_deadline);
+        if !self.expiry_handled && self.phase != Phase::Terminal && now_ms < self.deadline_ms {
+            wake = Some(self.deadline_ms - now_ms);
         }
         if self.release_pending() && self.action == VAULT_PROTECTED_ACTION_NONE {
             let retry_wait = if self.retry_at_ms == 0 {
@@ -497,28 +522,14 @@ impl ProtectedSlot {
         self.entry.as_ref().is_some_and(SlotEntry::slot_busy)
     }
 
+    pub(super) fn has_hidden_closing(&self) -> bool {
+        self.entry.as_ref().is_some_and(|e| e.hidden_closing)
+    }
+
     pub(crate) fn network_switch_active(&self) -> bool {
         self.entry
             .as_ref()
             .is_some_and(|e| e.intent == VAULT_PROTECTED_INTENT_NETWORK_SWITCH && e.slot_busy())
-    }
-
-    #[cfg(test)]
-    pub(super) fn active_ticket(&self) -> Option<u64> {
-        self.entry
-            .as_ref()
-            .filter(|e| e.slot_busy())
-            .map(|e| e.ticket)
-    }
-
-    #[cfg(test)]
-    pub(super) fn completed_for(&self, ticket: u64) -> bool {
-        self.entry.as_ref().is_some_and(|e| {
-            e.ticket == ticket
-                && e.phase == Phase::Terminal
-                && !e.release_pending()
-                && e.completed_truth
-        })
     }
 
     pub(super) fn pending_effect(&self) -> bool {
@@ -558,17 +569,17 @@ impl ProtectedSlot {
     }
 
     /// Marks the slot as retired when its work ticket ends.
-    /// Never fabricates a clean outcome while work/release is in flight.
+    /// Never fabricates a clean outcome while work/release is in flight,
+    /// and does not raise bit 30 again for an already-finished flow (N6).
     pub(super) fn work_ended(&mut self, ticket: u64) {
         let Some(entry) = self.entry.as_mut().filter(|e| e.ticket == ticket) else {
             return;
         };
         entry.retired = true;
-        let now_ms = entry.last_now_ms;
         if !entry.slot_busy() {
-            entry.touch(entry.action);
             return;
         }
+        let now_ms = entry.last_now_ms;
         let _ = entry.record_cancel(CancelReason::Detached, now_ms);
     }
 
@@ -620,12 +631,14 @@ impl ProtectedSlot {
                     }
                     AutoLockEvent::Inactive => {
                         // Network switch and round sign wait inside their original
-                        // deadline across transient inactivity (OS prompts).
+                        // deadline across transient inactivity (OS prompts);
+                        // reveal also stays alive while AUTHORIZING (B1).
                         if matches!(
                             entry.intent,
                             VAULT_PROTECTED_INTENT_NETWORK_SWITCH
                                 | VAULT_PROTECTED_INTENT_ROUND_SIGN
-                        ) {
+                        ) || owner.reveal.keeps_on_inactive(entry.ticket)
+                        {
                             false
                         } else {
                             entry.record_cancel(CancelReason::Background, now_ms)
@@ -634,8 +647,7 @@ impl ProtectedSlot {
                     AutoLockEvent::Wake => {
                         if entry.release_pending()
                             && entry.action == VAULT_PROTECTED_ACTION_NONE
-                            && entry.retry_at_ms != 0
-                            && now_ms >= entry.retry_at_ms
+                            && (entry.retry_at_ms == 0 || now_ms >= entry.retry_at_ms)
                         {
                             entry.schedule_retry(now_ms);
                             true
@@ -666,6 +678,18 @@ impl ProtectedSlot {
         };
         entry.last_now_ms = now_ms;
         entry.record_cancel(CancelReason::Detached, now_ms)
+    }
+
+    pub(super) fn revoke_locked(owner: &mut ViewingOwner, reason: u32) {
+        let Some(reason) = CancelReason::from_public(reason) else {
+            return;
+        };
+        if let Some(entry) = owner.protected.entry.as_mut() {
+            let now_ms = entry.last_now_ms;
+            if entry.record_cancel(reason, now_ms) {
+                entry.unacked = true;
+            }
+        }
     }
 
     /// Starts a protected slot inside an already-locked `ViewingOwner` when no
@@ -876,6 +900,28 @@ impl ProtectedSlot {
             entry.schedule_retry(now_ms);
         }
         Ok(())
+    }
+
+    /// Acknowledges the slot alongside a switch/reveal flow ack so native
+    /// callers never spin on an unacked slot action (B3b).
+    pub(in crate::viewing_api) fn ack_for_flow_locked(
+        owner: &mut ViewingOwner,
+        ticket: u64,
+        now_ms: u64,
+    ) {
+        if let Some(entry) = owner
+            .protected
+            .entry
+            .as_mut()
+            .filter(|e| e.ticket == ticket)
+        {
+            entry.last_now_ms = now_ms;
+            entry.unacked = false;
+            entry.action = VAULT_PROTECTED_ACTION_NONE;
+            if entry.release_pending() && entry.retry_at_ms == 0 {
+                entry.schedule_retry(now_ms);
+            }
+        }
     }
 }
 
@@ -1244,5 +1290,7 @@ pub(crate) fn reset_for_test() {
     }
 }
 
+#[cfg(test)]
+pub(in crate::viewing_api) mod test_support;
 #[cfg(test)]
 mod tests;

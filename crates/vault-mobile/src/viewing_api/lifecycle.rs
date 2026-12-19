@@ -425,7 +425,7 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     if decision.entered || event == AutoLockEvent::Wake || event == AutoLockEvent::Active {
         hold(owner, now_ms, facts, &mut result);
     }
-    if waits || owner.camera.has_wait() || owner.session_control.next_wake(now_ms).is_some() {
+    if waits || owner.camera.has_wait() || owner.protected.has_hidden_closing() {
         wait(owner, now_ms, &mut result);
     }
     result

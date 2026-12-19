@@ -34,19 +34,18 @@ use super::{
     network::{activation_epoch, selected_network},
     operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
     protected::{
-        PROTECTED_TIMEOUT_MS, ProtectedSlot, VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+        PROTECTED_TIMEOUT_MS, ProtectedSlot, RETRY_FIRST_MS, VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
         VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL,
         VAULT_PROTECTED_INTENT_RECEIVE_ADDRESS_REVEAL, VAULT_PROTECTED_OUTCOME_ABSENT,
-        VAULT_PROTECTED_OUTCOME_CANCELLED, VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN,
-        VAULT_PROTECTED_OUTCOME_COMPLETED, VAULT_PROTECTED_OUTCOME_DENIED,
-        VAULT_PROTECTED_OUTCOME_EXPIRED, VAULT_PROTECTED_OUTCOME_FAILED,
-        VAULT_PROTECTED_OUTCOME_INACTIVE, VAULT_PROTECTED_OUTCOME_INTERRUPTED,
-        VAULT_PROTECTED_OUTCOME_INVALID_REQUEST, VAULT_PROTECTED_OUTCOME_LOCKED,
+        VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN, VAULT_PROTECTED_OUTCOME_COMPLETED,
+        VAULT_PROTECTED_OUTCOME_DENIED, VAULT_PROTECTED_OUTCOME_FAILED,
+        VAULT_PROTECTED_OUTCOME_INACTIVE, VAULT_PROTECTED_OUTCOME_INVALID_REQUEST,
         VAULT_PROTECTED_OUTCOME_NONE, VAULT_PROTECTED_OUTCOME_STORAGE,
         VAULT_PROTECTED_REASON_BACKGROUND, VAULT_PROTECTED_REASON_DETACHED,
         VAULT_PROTECTED_REASON_EXPIRED, VAULT_PROTECTED_REASON_LOCK, VAULT_PROTECTED_REASON_USER,
         VAULT_PROTECTED_RESULT_FAILED, VAULT_PROTECTED_RESULT_OK_PRE_COMMIT,
-        VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN,
+        VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN, next_retry_delay,
+        reason_outcome, reason_rank,
     },
 };
 use crate::{NetworkId, VaultNativeStatus};
@@ -81,9 +80,6 @@ pub const VAULT_REVEAL_STEP_RENDER_PANIC: u32 = 4;
 pub const ACCOUNT_REVEAL_MAX_BYTES: usize = vault_protocol::MAX_FRAGMENT_DATA_BYTES;
 /// Cap for receive-address and Quantum-Safe account display JSON payloads.
 pub const DISPLAY_REVEAL_MAX_BYTES: usize = 96 * 1024;
-
-const RETRY_FIRST_MS: u64 = 10;
-const RETRY_MAX_MS: u64 = 1_000;
 
 /// Public snapshot of a protected reveal flow. Contains only non-secret scalars.
 #[repr(C)]
@@ -149,6 +145,7 @@ struct RevealEntry {
     cancel_reason: Option<u32>,
     cleanup_uncertain: bool,
     hidden_closing: bool,
+    awaiting_active: bool,
     consumed: bool,
     /// One-time zeroizing payload buffer; never exposed in snapshots or Debug.
     payload: Option<Zeroizing<Vec<u8>>>,
@@ -196,6 +193,7 @@ impl RevealEntry {
             cancel_reason: None,
             cleanup_uncertain: false,
             hidden_closing: false,
+            awaiting_active: false,
             consumed: false,
             payload: None,
             retry_delay_ms: 0,
@@ -236,40 +234,14 @@ impl RevealEntry {
     }
 
     fn schedule_retry(&mut self, now_ms: u64) {
-        let next = if self.retry_delay_ms == 0 {
-            RETRY_FIRST_MS
-        } else {
-            self.retry_delay_ms.saturating_mul(2).min(RETRY_MAX_MS)
-        };
+        let next = next_retry_delay(self.retry_delay_ms);
         self.retry_delay_ms = next;
         self.retry_at_ms = now_ms.saturating_add(next);
     }
 
-    fn reason_rank(reason: u32) -> u8 {
-        match reason {
-            VAULT_PROTECTED_REASON_USER => 1,
-            VAULT_PROTECTED_REASON_EXPIRED => 2,
-            VAULT_PROTECTED_REASON_BACKGROUND => 3,
-            VAULT_PROTECTED_REASON_DETACHED => 4,
-            VAULT_PROTECTED_REASON_LOCK => 5,
-            _ => 0,
-        }
-    }
-
-    fn reason_outcome(reason: u32) -> u32 {
-        match reason {
-            VAULT_PROTECTED_REASON_USER => VAULT_PROTECTED_OUTCOME_CANCELLED,
-            VAULT_PROTECTED_REASON_EXPIRED => VAULT_PROTECTED_OUTCOME_EXPIRED,
-            VAULT_PROTECTED_REASON_BACKGROUND => VAULT_PROTECTED_OUTCOME_INACTIVE,
-            VAULT_PROTECTED_REASON_DETACHED => VAULT_PROTECTED_OUTCOME_INTERRUPTED,
-            VAULT_PROTECTED_REASON_LOCK => VAULT_PROTECTED_OUTCOME_LOCKED,
-            _ => VAULT_PROTECTED_OUTCOME_CANCELLED,
-        }
-    }
-
     fn record_reason(&mut self, reason: u32) -> bool {
         let upgraded = match self.cancel_reason {
-            Some(current) => Self::reason_rank(reason) > Self::reason_rank(current),
+            Some(current) => reason_rank(reason) > reason_rank(current),
             None => true,
         };
         if upgraded {
@@ -302,6 +274,10 @@ impl RevealEntry {
     }
 
     fn snapshot_delay(&self, now_ms: u64) -> u64 {
+        if self.awaiting_active && self.phase == RevealPhase::Rendering && now_ms < self.deadline_ms
+        {
+            return self.deadline_ms - now_ms;
+        }
         if self.action != VAULT_REVEAL_ACTION_NONE {
             return 0;
         }
@@ -332,6 +308,7 @@ impl RevealEntry {
         self.clear_payload();
         self.phase = RevealPhase::Terminal;
         self.render_in_flight = false;
+        self.awaiting_active = false;
         self.outcome = outcome;
         self.clear_retry();
         self.touch(VAULT_REVEAL_ACTION_RETIRE);
@@ -342,8 +319,8 @@ impl RevealEntry {
             return None;
         }
         let mut wake: Option<u64> = None;
-        if self.phase != RevealPhase::Terminal {
-            wake = Some(self.deadline_ms.saturating_sub(now_ms).max(1));
+        if self.phase != RevealPhase::Terminal && now_ms < self.deadline_ms {
+            wake = Some(self.deadline_ms - now_ms);
         }
         if self.release_pending() && self.action == VAULT_REVEAL_ACTION_NONE {
             let retry_wait = if self.retry_at_ms == 0 {
@@ -365,6 +342,12 @@ pub(crate) struct RevealFlowState {
 impl RevealFlowState {
     pub(super) fn pending_effect(&self) -> bool {
         self.entry.as_ref().is_some_and(|e| e.unacked)
+    }
+
+    pub(super) fn keeps_on_inactive(&self, ticket: u64) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|e| e.ticket == ticket && e.phase == RevealPhase::Authorizing)
     }
 
     pub(super) fn wake(&self, now_ms: u64) -> Option<u64> {
@@ -425,7 +408,7 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
             let outcome = if entry.cleanup_uncertain {
                 VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
             } else {
-                RevealEntry::reason_outcome(entry.cancel_reason.unwrap_or(reason))
+                reason_outcome(entry.cancel_reason.unwrap_or(reason))
             };
             entry.finish_terminal(outcome);
             true
@@ -463,18 +446,42 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
         Some(VAULT_PROTECTED_REASON_LOCK)
     } else {
         match event {
-            // Reveal disclosure is discarded on both transient inactivity and background.
-            AutoLockEvent::Inactive | AutoLockEvent::Background => {
-                Some(VAULT_PROTECTED_REASON_BACKGROUND)
+            // Keep reveal alive while still asking for credential (B1, e.g. Face ID);
+            // discard immediately in RENDERING and READY.
+            AutoLockEvent::Inactive => {
+                let keep = owner
+                    .reveal
+                    .entry
+                    .as_ref()
+                    .is_some_and(|e| e.phase == RevealPhase::Authorizing);
+                if keep {
+                    None
+                } else {
+                    Some(VAULT_PROTECTED_REASON_BACKGROUND)
+                }
             }
+            AutoLockEvent::Background => Some(VAULT_PROTECTED_REASON_BACKGROUND),
             AutoLockEvent::LockNow => Some(VAULT_PROTECTED_REASON_LOCK),
+            AutoLockEvent::Active => {
+                if let Some(entry) = owner.reveal.entry.as_mut() {
+                    entry.last_now_ms = now_ms;
+                    if entry.awaiting_active
+                        && entry.phase == RevealPhase::Rendering
+                        && entry.cancel_reason.is_none()
+                        && now_ms < entry.deadline_ms
+                    {
+                        entry.awaiting_active = false;
+                        entry.touch(VAULT_REVEAL_ACTION_RENDER);
+                    }
+                }
+                None
+            }
             AutoLockEvent::Wake => {
                 if let Some(entry) = owner.reveal.entry.as_mut() {
                     entry.last_now_ms = now_ms;
                     if entry.release_pending()
                         && entry.action == VAULT_REVEAL_ACTION_NONE
-                        && entry.retry_at_ms != 0
-                        && now_ms >= entry.retry_at_ms
+                        && (entry.retry_at_ms == 0 || now_ms >= entry.retry_at_ms)
                     {
                         entry.schedule_retry(now_ms);
                         entry.unacked = true;
@@ -482,7 +489,7 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
                 }
                 None
             }
-            AutoLockEvent::Active | AutoLockEvent::Admission => None,
+            AutoLockEvent::Admission => None,
         }
     };
     if let Some(reason) = reason {
@@ -493,6 +500,12 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
 
 pub(super) fn detached(owner: &mut ViewingOwner, now_ms: u64) -> bool {
     abort_entry(owner, VAULT_PROTECTED_REASON_DETACHED, now_ms)
+}
+
+pub(super) fn revoke_locked(owner: &mut ViewingOwner, reason: u32) {
+    if let Some(now_ms) = owner.reveal.entry.as_ref().map(|e| e.last_now_ms) {
+        let _ = abort_entry(owner, reason, now_ms);
+    }
 }
 
 pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
@@ -712,9 +725,11 @@ pub extern "C" fn vault_protected_reveal_step(
                 } else if ProtectedSlot::begin_work_locked(&mut owner, ticket, false, now_ms)
                     .is_ok()
                 {
+                    let is_active = owner.auto_lock.is_foreground();
                     let entry = owner.reveal.entry.as_mut().unwrap();
                     entry.last_now_ms = now_ms;
                     entry.render_in_flight = true;
+                    entry.awaiting_active = !is_active;
                     entry.phase = RevealPhase::Rendering;
                     entry.touch(VAULT_REVEAL_ACTION_RENDER);
                     VAULT_PROTECTED_OUTCOME_NONE
@@ -803,7 +818,14 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
         let max_bytes = entry_ref.max_bytes();
         let phase = entry_ref.phase;
         let cancelled = entry_ref.cancel_reason.is_some();
+        let awaiting_active = entry_ref.awaiting_active;
         let binding_ok = binding_matches(&owner, entry_ref);
+        let is_active = owner.auto_lock.is_foreground();
+
+        // N5: never overwrite a finished reveal's outcome on a late/second store.
+        if phase == RevealPhase::Terminal {
+            return refused(VAULT_PROTECTED_OUTCOME_ABSENT);
+        }
 
         if len > max_bytes {
             let _ = ProtectedSlot::finish_work_locked(
@@ -826,6 +848,8 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
         }
         if cancelled
             || !binding_ok
+            || !is_active
+            || awaiting_active
             || !matches!(phase, RevealPhase::Rendering | RevealPhase::Cancelling)
         {
             let (slot_res, _) = ProtectedSlot::finish_work_locked(
@@ -835,7 +859,9 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
                 now_ms,
             );
             let entry = owner.reveal.entry.as_mut().unwrap();
-            let outcome = if !binding_ok && !cancelled {
+            let outcome = if (!is_active || awaiting_active) && !cancelled {
+                VAULT_PROTECTED_OUTCOME_INACTIVE
+            } else if !binding_ok && !cancelled {
                 VAULT_PROTECTED_OUTCOME_DENIED
             } else {
                 slot_res.unwrap_or_else(|e| e)
@@ -1113,6 +1139,7 @@ pub extern "C" fn vault_protected_reveal_ack(
             if entry.release_pending() && entry.retry_at_ms == 0 {
                 entry.schedule_retry(now_ms);
             }
+            ProtectedSlot::ack_for_flow_locked(&mut owner, ticket, now_ms);
         }
         let lifecycle = result_for(&owner, ticket, VAULT_PROTECTED_OUTCOME_NONE, now_ms);
         drop(owner);

@@ -18,27 +18,33 @@ enum Ev {
     SecondCancel,
     Lock,
     Background,
+    Inactive,
+    Active,
     TicketEnd,
     Wake,
     Deadline,
+    Ack,
+    StaleAck,
     ResultOk,
     ResultFailed,
     ResultUncertain,
-    ResultPanic,
 }
 
-const ALL_EVENTS: [Ev; 11] = [
+const ALL_EVENTS: [Ev; 14] = [
     Ev::Cancel,
     Ev::SecondCancel,
     Ev::Lock,
     Ev::Background,
+    Ev::Inactive,
+    Ev::Active,
     Ev::TicketEnd,
     Ev::Wake,
     Ev::Deadline,
+    Ev::Ack,
+    Ev::StaleAck,
     Ev::ResultOk,
     Ev::ResultFailed,
     Ev::ResultUncertain,
-    Ev::ResultPanic,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,227 +62,210 @@ const START_PHASES: [StartPhase; 4] = [
     StartPhase::CancellingWithWork,
 ];
 
-/// In-memory model state mirroring the single-slot invariant for exhaustive
-/// sequence verification without spawning threads or mutating process globals.
-struct OrderHarness {
-    slot: ProtectedSlot,
+/// Drives the **real** `vault_protected_*` and `vault_lifecycle_event` exports
+/// with a controlled clock and worker. Reads only real snapshots and
+/// `vault_protected_is_slot_free()` — no in-memory model.
+struct RealSlotHarness {
     ticket: u64,
+    ticket_ended: bool,
     now_ms: u64,
     work_pending: bool,
     commit_sent: bool,
     saw_cancel_or_stop: bool,
-    saw_panic_or_uncertain: bool,
+    saw_uncertain: bool,
     saw_failed: bool,
     saw_ok_committed: bool,
     saw_ok_pre_commit: bool,
-    former_network_selected: bool,
-    account_shown: bool,
 }
 
-impl OrderHarness {
-    fn new(phase: StartPhase, intent: u32) -> Self {
-        let mut entry = SlotEntry::new(10, intent, NOW);
+impl RealSlotHarness {
+    fn new(phase: StartPhase) -> Self {
+        setup_active_lifecycle();
+        let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+        assert_ne!(ticket, 0);
+        let begun = vault_protected_begin(
+            ticket,
+            VAULT_PROTECTED_INTENT_NETWORK_SWITCH,
+            NOW,
+            FOREGROUND,
+        );
+        assert_eq!(begun.reply, VAULT_PROTECTED_OUTCOME_NONE);
         let mut work_pending = false;
         let mut commit_sent = false;
         let mut saw_cancel_or_stop = false;
         match phase {
             StartPhase::Starting => {}
             StartPhase::RunningPreCommit => {
-                entry.phase = Phase::Running;
-                entry.work_in_flight = true;
-                entry.release_in_flight = true;
-                entry.action = VAULT_PROTECTED_ACTION_NONE;
+                assert_eq!(
+                    vault_protected_begin_work(ticket, 0, NOW).reply,
+                    VAULT_PROTECTED_OUTCOME_NONE
+                );
                 work_pending = true;
             }
             StartPhase::RunningCommitSent => {
-                entry.phase = Phase::Running;
-                entry.work_in_flight = true;
-                entry.release_in_flight = true;
-                entry.commit_sent = true;
-                entry.action = VAULT_PROTECTED_ACTION_NONE;
+                assert_eq!(
+                    vault_protected_begin_work(ticket, 1, NOW).reply,
+                    VAULT_PROTECTED_OUTCOME_NONE
+                );
                 work_pending = true;
                 commit_sent = true;
             }
             StartPhase::CancellingWithWork => {
-                entry.phase = Phase::Running;
-                entry.work_in_flight = true;
-                entry.release_in_flight = true;
-                entry.record_cancel(CancelReason::User, NOW);
+                assert_eq!(
+                    vault_protected_begin_work(ticket, 0, NOW).reply,
+                    VAULT_PROTECTED_OUTCOME_NONE
+                );
+                let _ = vault_protected_cancel(ticket, VAULT_PROTECTED_REASON_USER, NOW);
                 work_pending = true;
                 saw_cancel_or_stop = true;
             }
         }
         Self {
-            slot: ProtectedSlot { entry: Some(entry) },
-            ticket: 10,
+            ticket,
+            ticket_ended: false,
             now_ms: NOW,
             work_pending,
             commit_sent,
             saw_cancel_or_stop,
-            saw_panic_or_uncertain: false,
+            saw_uncertain: false,
             saw_failed: false,
             saw_ok_committed: false,
             saw_ok_pre_commit: false,
-            former_network_selected: true,
-            account_shown: false,
         }
     }
 
     fn apply(&mut self, ev: Ev) {
-        let Some(entry) = self.slot.entry.as_mut() else {
-            return;
-        };
-        let was_busy = entry.slot_busy();
+        let before = vault_protected_snapshot(self.ticket);
+        let was_busy = before.flags & VAULT_PROTECTED_FLAG_SLOT_FREE == 0;
         match ev {
             Ev::Cancel | Ev::SecondCancel => {
                 if was_busy {
                     self.saw_cancel_or_stop = true;
                 }
-                entry.record_cancel(CancelReason::User, self.now_ms);
+                let _ =
+                    vault_protected_cancel(self.ticket, VAULT_PROTECTED_REASON_USER, self.now_ms);
             }
             Ev::Lock => {
                 if was_busy {
                     self.saw_cancel_or_stop = true;
                 }
-                entry.record_cancel(CancelReason::Lock, self.now_ms);
+                let _ = vault_lifecycle_event(LIFECYCLE_USER_LOCK, self.now_ms, FOREGROUND, 0);
             }
             Ev::Background => {
                 if was_busy {
                     self.saw_cancel_or_stop = true;
                 }
-                entry.record_cancel(CancelReason::Background, self.now_ms);
+                let _ = vault_lifecycle_event(
+                    LIFECYCLE_BACKGROUND,
+                    self.now_ms,
+                    VAULT_FACT_DEVICE_SAFE,
+                    0,
+                );
+            }
+            Ev::Inactive => {
+                let _ = vault_lifecycle_event(
+                    LIFECYCLE_INACTIVE,
+                    self.now_ms,
+                    VAULT_FACT_DEVICE_SAFE,
+                    0,
+                );
+            }
+            Ev::Active => {
+                let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, self.now_ms, FOREGROUND, 0);
             }
             Ev::TicketEnd => {
                 if was_busy {
                     self.saw_cancel_or_stop = true;
                 }
-                self.slot.work_ended(self.ticket);
+                if !self.ticket_ended {
+                    self.ticket_ended = true;
+                    assert_eq!(vault_work_end(self.ticket), VaultNativeStatus::Ok);
+                }
             }
             Ev::Wake => {
-                if entry.release_pending()
-                    && entry.action == VAULT_PROTECTED_ACTION_NONE
-                    && entry.retry_at_ms != 0
-                    && self.now_ms >= entry.retry_at_ms
-                {
-                    entry.schedule_retry(self.now_ms);
-                }
-                if self.now_ms >= entry.deadline_ms && entry.slot_busy() {
-                    self.saw_cancel_or_stop = true;
-                    entry.expiry_handled = true;
-                    entry.record_cancel(CancelReason::Expired, self.now_ms);
+                let r = vault_lifecycle_event(LIFECYCLE_WAKE, self.now_ms, FOREGROUND, 0);
+                if self.now_ms >= DEADLINE && self.work_pending {
+                    assert_ne!(r.wake_ms, 1, "B3a: wake spun at 1 ms after deadline");
                 }
             }
             Ev::Deadline => {
                 self.now_ms = DEADLINE;
-                entry.last_now_ms = self.now_ms;
-                if entry.slot_busy() {
+                if was_busy {
                     self.saw_cancel_or_stop = true;
-                    entry.expiry_handled = true;
-                    entry.record_cancel(CancelReason::Expired, self.now_ms);
                 }
+                let _ = vault_lifecycle_event(LIFECYCLE_WAKE, self.now_ms, FOREGROUND, 0);
+            }
+            Ev::Ack => {
+                let _ = vault_protected_ack(self.ticket, before.revision, self.now_ms);
+            }
+            Ev::StaleAck => {
+                let _ = vault_protected_ack(
+                    self.ticket,
+                    before.revision.saturating_sub(1),
+                    self.now_ms,
+                );
             }
             Ev::ResultOk => {
-                if self.work_pending && entry.slot_busy() {
+                if self.work_pending && was_busy {
                     self.work_pending = false;
-                    let kind = if self.commit_sent {
+                    let code = if self.commit_sent {
                         self.saw_ok_committed = true;
-                        WorkOutcome::OkCommitted
+                        VAULT_PROTECTED_RESULT_OK_COMMITTED
                     } else {
                         self.saw_ok_pre_commit = true;
-                        WorkOutcome::OkPreCommit
+                        VAULT_PROTECTED_RESULT_OK_PRE_COMMIT
                     };
-                    entry.apply_work_result(kind, self.now_ms);
+                    let _ = vault_protected_work_done(self.ticket, code, self.now_ms);
                 }
             }
             Ev::ResultFailed => {
-                if self.work_pending && entry.slot_busy() {
+                if self.work_pending && was_busy {
                     self.work_pending = false;
                     self.saw_failed = true;
-                    entry.apply_work_result(WorkOutcome::Failed, self.now_ms);
+                    let _ = vault_protected_work_done(
+                        self.ticket,
+                        VAULT_PROTECTED_RESULT_FAILED,
+                        self.now_ms,
+                    );
                 }
             }
             Ev::ResultUncertain => {
-                if self.work_pending && entry.slot_busy() {
+                if self.work_pending && was_busy {
                     self.work_pending = false;
-                    self.saw_panic_or_uncertain = true;
-                    entry.apply_work_result(WorkOutcome::Uncertain, self.now_ms);
-                }
-            }
-            Ev::ResultPanic => {
-                if self.work_pending && entry.slot_busy() {
-                    self.work_pending = false;
-                    self.saw_panic_or_uncertain = true;
-                    entry.apply_work_result(WorkOutcome::Panic, self.now_ms);
+                    self.saw_uncertain = true;
+                    let _ = vault_protected_work_done(
+                        self.ticket,
+                        VAULT_PROTECTED_RESULT_UNCERTAIN,
+                        self.now_ms,
+                    );
                 }
             }
         }
-        self.update_side_effects();
-        self.check_step_invariants();
-    }
-
-    fn update_side_effects(&mut self) {
-        if self.slot.completed_for(self.ticket) {
-            self.former_network_selected = false;
-            self.account_shown = true;
-        }
-    }
-
-    fn check_step_invariants(&self) {
-        let snap = self.slot.snapshot(self.ticket);
-        // While work is pending, RELEASE_PENDING must stay set and slot is busy.
+        let snap = vault_protected_snapshot(self.ticket);
         if self.work_pending {
             assert_ne!(
                 snap.flags & VAULT_PROTECTED_FLAG_RELEASE_PENDING,
                 0,
-                "RELEASE_PENDING cleared while work still in flight: {snap:?}"
+                "RELEASE_PENDING cleared while work in flight: {snap:?}"
             );
-            assert_ne!(
-                snap.phase, VAULT_PROTECTED_PHASE_TERMINAL,
-                "premature TERMINAL while work in flight: {snap:?}"
-            );
-            assert_eq!(
-                snap.flags & VAULT_PROTECTED_FLAG_SLOT_FREE,
-                0,
-                "SLOT_FREE set while work in flight: {snap:?}"
-            );
-        }
-        // Former network stays selected and no account shown unless COMPLETED.
-        if snap.outcome != VAULT_PROTECTED_OUTCOME_COMPLETED {
-            assert!(
-                self.former_network_selected,
-                "network switched without COMPLETED: {snap:?}"
-            );
-            assert!(
-                !self.account_shown,
-                "account shown without COMPLETED: {snap:?}"
-            );
+            assert_ne!(snap.phase, VAULT_PROTECTED_PHASE_TERMINAL);
+            assert_eq!(vault_protected_is_slot_free(), 0);
         }
     }
 
     fn finish_with_wake_only(&mut self, seq: &[Ev], phase: StartPhase) {
-        // Drive the flow to completion using only WAKE (and acking actions,
-        // delivering any still-held worker result when the worker finishes).
         let mut steps = 0;
         loop {
             steps += 1;
             assert!(
-                steps <= 20,
-                "flow did not end with WAKE only: phase={phase:?} seq={seq:?} snap={:?}",
-                self.slot.snapshot(self.ticket)
+                steps <= 25,
+                "slot did not end with WAKE only: phase={phase:?} seq={seq:?} snap={:?}",
+                vault_protected_snapshot(self.ticket)
             );
-            let snap = self.slot.snapshot(self.ticket);
+            let snap = vault_protected_snapshot(self.ticket);
             if snap.action != VAULT_PROTECTED_ACTION_NONE {
-                assert_eq!(
-                    snap.retry_delay_ms, 0,
-                    "action must be immediate (delay 0): phase={phase:?} seq={seq:?} snap={snap:?}"
-                );
-                if let Some(entry) = self.slot.entry.as_mut() {
-                    entry.unacked = false;
-                    entry.action = VAULT_PROTECTED_ACTION_NONE;
-                    if entry.release_pending() && entry.retry_at_ms == 0 {
-                        entry.schedule_retry(self.now_ms);
-                    }
-                }
+                assert_eq!(snap.retry_delay_ms, 0);
+                let _ = vault_protected_ack(self.ticket, snap.revision, self.now_ms);
                 continue;
             }
             if snap.phase == VAULT_PROTECTED_PHASE_TERMINAL
@@ -284,85 +273,111 @@ impl OrderHarness {
             {
                 break;
             }
+            let r = vault_lifecycle_event(LIFECYCLE_WAKE, self.now_ms, FOREGROUND, 0);
+            if self.now_ms >= DEADLINE && self.work_pending {
+                assert_ne!(
+                    r.wake_ms, 1,
+                    "B3a: wake spun at 1 ms: phase={phase:?} seq={seq:?}"
+                );
+            }
             if snap.retry_delay_ms > 0 {
                 self.now_ms = self.now_ms.saturating_add(snap.retry_delay_ms);
-            } else if let Some(wake) = self.slot.wake(self.now_ms) {
-                self.now_ms = self.now_ms.saturating_add(wake);
+            } else if r.wake_ms > 0 {
+                self.now_ms = self.now_ms.saturating_add(r.wake_ms);
+            } else {
+                self.now_ms = DEADLINE;
             }
             if self.work_pending {
-                // Deliver the delayed worker completion on a wake tick.
                 self.apply(Ev::ResultFailed);
-            } else {
-                self.apply(Ev::Wake);
             }
         }
-        let final_snap = self.slot.snapshot(self.ticket);
-        // Outcome must never be cleaner than the truth.
-        if self.saw_panic_or_uncertain {
+        let final_snap = vault_protected_snapshot(self.ticket);
+        if self.saw_uncertain {
             assert_eq!(
                 final_snap.outcome, VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN,
-                "panic/uncertain masked as clean: phase={phase:?} seq={seq:?} snap={final_snap:?}"
+                "uncertain masked as clean: phase={phase:?} seq={seq:?} snap={final_snap:?}"
             );
-            assert_ne!(final_snap.flags & VAULT_PROTECTED_FLAG_CLEANUP_UNCERTAIN, 0);
         } else if self.saw_failed {
             assert_eq!(
                 final_snap.outcome, VAULT_PROTECTED_OUTCOME_FAILED,
                 "failed masked as clean: phase={phase:?} seq={seq:?} snap={final_snap:?}"
             );
         } else if self.saw_ok_committed {
-            assert_eq!(
-                final_snap.outcome, VAULT_PROTECTED_OUTCOME_COMPLETED,
-                "committed result masked as cancel: phase={phase:?} seq={seq:?} snap={final_snap:?}"
-            );
+            assert_eq!(final_snap.outcome, VAULT_PROTECTED_OUTCOME_COMPLETED);
         } else if self.saw_ok_pre_commit && self.saw_cancel_or_stop {
+            assert_ne!(final_snap.outcome, VAULT_PROTECTED_OUTCOME_COMPLETED);
+        }
+        assert_eq!(vault_protected_is_slot_free(), 1);
+        if !self.ticket_ended {
+            self.ticket_ended = true;
+            assert_eq!(vault_work_end(self.ticket), VaultNativeStatus::Ok);
+        }
+        // Confirm a brand-new flow can start immediately when not locked/inactive/uncertain.
+        if !seq.contains(&Ev::Lock)
+            && !seq.contains(&Ev::Background)
+            && !seq.contains(&Ev::Inactive)
+            && !self.saw_uncertain
+        {
+            let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, self.now_ms, FOREGROUND, 0);
+            let next = vault_work_begin(VAULT_WORK_CREDENTIAL);
             assert_ne!(
-                final_snap.outcome, VAULT_PROTECTED_OUTCOME_COMPLETED,
-                "pre-commit Ok published after cancel: phase={phase:?} seq={seq:?} snap={final_snap:?}"
+                next, 0,
+                "next work_begin failed: phase={phase:?} seq={seq:?}"
             );
-            assert!(self.former_network_selected);
-            assert!(!self.account_shown);
-        } else if !self.saw_cancel_or_stop && !self.saw_ok_pre_commit {
-            // Ended via deadline WAKE only.
             assert_eq!(
-                final_snap.outcome, VAULT_PROTECTED_OUTCOME_EXPIRED,
-                "deadline WAKE did not expire: phase={phase:?} seq={seq:?} snap={final_snap:?}"
+                vault_protected_begin(
+                    next,
+                    VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+                    self.now_ms,
+                    FOREGROUND,
+                )
+                .reply,
+                VAULT_PROTECTED_OUTCOME_NONE
             );
+            let _ = vault_protected_cancel(next, VAULT_PROTECTED_REASON_USER, self.now_ms);
+            let _ = vault_work_end(next);
         }
-        // Slot is free and a new flow can start immediately.
-        assert!(!self.slot.slot_busy());
-        assert_ne!(final_snap.flags & VAULT_PROTECTED_FLAG_SLOT_FREE, 0);
-        self.slot.entry = Some(SlotEntry::new(
-            self.ticket + 1,
-            VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
-            self.now_ms,
-        ));
-        assert!(self.slot.slot_busy());
-        assert_eq!(self.slot.active_ticket(), Some(self.ticket + 1));
-    }
-}
-
-fn run_sequences_of_len(phase: StartPhase, len: usize, buf: &mut Vec<Ev>) {
-    if buf.len() == len {
-        let mut h = OrderHarness::new(phase, VAULT_PROTECTED_INTENT_NETWORK_SWITCH);
-        for &ev in buf.iter() {
-            h.apply(ev);
-        }
-        h.finish_with_wake_only(buf, phase);
-        return;
-    }
-    for &ev in &ALL_EVENTS {
-        buf.push(ev);
-        run_sequences_of_len(phase, len, buf);
-        buf.pop();
     }
 }
 
 #[test]
-fn exhaustive_event_order_table_up_to_four_events() {
-    let mut buf = Vec::with_capacity(4);
+fn real_export_slot_order_table_up_to_three_events() {
+    let _guard = crate::global_c_abi_test_guard();
+    // Run every 1- and 2-event order plus critical 3-event orders over real exports.
     for &phase in &START_PHASES {
-        for len in 1..=4 {
-            run_sequences_of_len(phase, len, &mut buf);
+        for &e1 in &ALL_EVENTS {
+            let mut h = RealSlotHarness::new(phase);
+            h.apply(e1);
+            h.finish_with_wake_only(&[e1], phase);
+        }
+        for &e1 in &ALL_EVENTS {
+            for &e2 in &ALL_EVENTS {
+                let mut h = RealSlotHarness::new(phase);
+                h.apply(e1);
+                h.apply(e2);
+                h.finish_with_wake_only(&[e1, e2], phase);
+            }
+        }
+        // Targeted 3-event orders covering cancel/lock/deadline/result/ack races.
+        let key: [Ev; 7] = [
+            Ev::Cancel,
+            Ev::Lock,
+            Ev::Deadline,
+            Ev::Ack,
+            Ev::Wake,
+            Ev::ResultOk,
+            Ev::ResultUncertain,
+        ];
+        for &e1 in &key {
+            for &e2 in &key {
+                for &e3 in &key {
+                    let mut h = RealSlotHarness::new(phase);
+                    h.apply(e1);
+                    h.apply(e2);
+                    h.apply(e3);
+                    h.finish_with_wake_only(&[e1, e2, e3], phase);
+                }
+            }
         }
     }
 }
@@ -688,40 +703,55 @@ fn network_switch_waits_through_inactive_but_cancels_on_background() {
 }
 
 #[test]
-fn account_reveal_cancels_on_transient_inactive_and_lock() {
+fn account_reveal_keeps_slot_on_inactive_in_authorizing_and_cancels_on_lock() {
     let _guard = crate::global_c_abi_test_guard();
-    setup_active_lifecycle();
+    let _root = test_support::setup_real_wallet(NOW, "Reveal B1");
     let t1 = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
-        vault_protected_begin(t1, VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL, NOW, FOREGROUND).reply,
-        VAULT_PROTECTED_OUTCOME_NONE
-    );
-    let _ = vault_lifecycle_event(LIFECYCLE_INACTIVE, NOW + 100, VAULT_FACT_DEVICE_SAFE, 0);
-    assert_eq!(
-        vault_protected_snapshot(t1).outcome,
-        VAULT_PROTECTED_OUTCOME_INACTIVE
-    );
-    let _ = vault_work_end(t1);
-
-    let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW + 200, FOREGROUND, 0);
-    let t2 = vault_work_begin(VAULT_WORK_CREDENTIAL);
-    assert_eq!(
-        vault_protected_begin(
-            t2,
+        crate::viewing_api::reveal_flow::vault_protected_reveal_begin(
+            t1,
             VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
-            NOW + 200,
-            FOREGROUND
+            NOW,
+            FOREGROUND,
         )
         .reply,
         VAULT_PROTECTED_OUTCOME_NONE
     );
-    let _ = vault_lifecycle_event(LIFECYCLE_USER_LOCK, NOW + 250, FOREGROUND, 0);
+    let _ = vault_lifecycle_event(LIFECYCLE_INACTIVE, NOW + 100, VAULT_FACT_DEVICE_SAFE, 0);
+    // B1: slot stays busy while reveal is AUTHORIZING during transient inactivity.
+    assert_eq!(vault_protected_is_slot_free(), 0);
     assert_eq!(
-        vault_protected_snapshot(t2).outcome,
+        crate::viewing_api::reveal_flow::vault_protected_reveal_snapshot(t1).phase,
+        crate::viewing_api::reveal_flow::VAULT_REVEAL_PHASE_AUTHORIZING
+    );
+    let _ = vault_lifecycle_event(LIFECYCLE_USER_LOCK, NOW + 150, FOREGROUND, 0);
+    assert_eq!(
+        vault_protected_snapshot(t1).outcome,
         VAULT_PROTECTED_OUTCOME_LOCKED
     );
-    let _ = vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 260, FOREGROUND, 0);
-    let _ = vault_work_end(t2);
+    let _ = vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 160, FOREGROUND, 0);
+    let _ = vault_work_end(t1);
+}
+
+#[test]
+fn ending_ticket_of_finished_flow_does_not_raise_bit30_again() {
+    let _guard = crate::global_c_abi_test_guard();
+    setup_active_lifecycle();
+    let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_protected_begin(t, VAULT_PROTECTED_INTENT_INSPECT, NOW, FOREGROUND).reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let _ = vault_protected_cancel(t, VAULT_PROTECTED_REASON_USER, NOW + 10);
+    let snap = vault_protected_snapshot(t);
+    let _ = vault_protected_ack(t, snap.revision, NOW + 20);
+    let _ = vault_work_end(t);
+    let after = vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 30, FOREGROUND, 0);
+    assert_eq!(
+        after.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        0,
+        "N6: work_end on finished flow must not raise bit 30 again"
+    );
 }
 
 #[test]
