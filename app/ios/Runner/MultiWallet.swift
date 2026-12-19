@@ -844,7 +844,11 @@ final class IOSMultiWalletStore {
     let checked = try IOSWalletNative.validate(root: root, clock: validationClock)
     defer { checked.close() }
     guard checked.outcome == IOSWalletOutcome.ok.rawValue else {
-      throw IOSVaultFailure.custodyCorrupt
+      switch IOSWalletOutcome(rawValue: checked.outcome) {
+      case .pending?: throw IOSVaultFailure.busy
+      case .storage?: throw IOSVaultFailure.storage
+      default: throw IOSVaultFailure.custodyCorrupt
+      }
     }
   }
 
@@ -906,7 +910,7 @@ final class IOSMultiWalletStore {
       if observed.state == .both {
         if try documentOccupied() { return .both }
       }
-      let validationClock = observed.state == .both ? try clock() : Data()
+      let validationClock = observed.flags & 0x02 != 0 ? try clock() : Data()
       try roots.withFreshRootForObservation { root in
         let checked = try IOSWalletNative.validate(root: root, clock: validationClock)
         defer { checked.close() }
@@ -954,8 +958,24 @@ final class IOSMultiWalletStore {
 
   func capacityReached() throws -> Bool {
     try requireStorage()
-    let observed = try observe(0)
-    if observed.flags & 0x02 == 0 { return false }
+    // Ask the Keychain only whether the root metadata exists; capacity never
+    // reads root bytes and never assumes an absent root.
+    let present: Bool
+    do {
+      present = try roots.presentForObservation()
+    } catch let failure as IOSWalletRootObservationError {
+      throw failure.failure
+    }
+    let observed = try observe(present ? 1 : 0)
+    if observed.flags & 0x02 == 0 {
+      switch observed.state {
+      case .absent, .prepareOnly, .rootOnly: return false
+      case .corrupt: throw IOSVaultFailure.custodyCorrupt
+      case .documentOnly, .custodyMissing: throw IOSVaultFailure.custodyMissing
+      case .unavailable, .uncertain, .interruptedSetup: throw IOSVaultFailure.unavailable
+      case .both: throw IOSVaultFailure.custodyCorrupt
+      }
+    }
     let reply = try IOSWalletNative.capacityHint()
     defer { reply.close() }
     guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 1 else {
@@ -1241,6 +1261,14 @@ final class IOSMultiWalletStore {
         commitAttempted = true
         let committed = try commitStaged(token: prepared.token, current: operationCurrent)
         let settlement = committed.settlement
+        let changed = settlement == .committedChanged
+        // The settlement byte is authoritative before the outcome code: byte 1
+        // proves the removal document is durable even if Lock already retired
+        // the handle and returned a nonzero code. Retire only that exact proof.
+        if kind == .delete, let identity = authenticatedIdentity, changed {
+          do { try retireBiometricEnrollment(identity) }
+          catch { throw (error as? IOSVaultFailure) ?? IOSVaultFailure.storage }
+        }
         if committed.outcome != .ok {
           guard settlement == .unchanged else {
             pendingToken.removeAll(keepingCapacity: false)
@@ -1254,13 +1282,6 @@ final class IOSMultiWalletStore {
           pendingToken.removeAll(keepingCapacity: false)
           lockAfterUncertainMutation()
           throw IOSVaultFailure.storage
-        }
-        let changed = settlement == .committedChanged
-        // Keep the factor until the removal document is durable, but require its
-        // exact cleanup before Rust can publish a successful removal ACK.
-        if kind == .delete, let identity = authenticatedIdentity, changed {
-          do { try retireBiometricEnrollment(identity) }
-          catch { throw (error as? IOSVaultFailure) ?? IOSVaultFailure.storage }
         }
         let result = try acknowledge(
           token: prepared.token, current: operationCurrent, documentChanged: changed)

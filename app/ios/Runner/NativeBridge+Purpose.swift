@@ -824,13 +824,15 @@ extension NativeBridge {
       catch { result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
         message: "Vault inventory is unavailable now.")); return }
       let ownerTicket = rustAdmission.ticket()
+      let hadPresentation = routing.recoveryPresentationSource()?.viewIfLoaded?.window != nil
       rustQueue.async {
         let inventory = observation.isCurrent
           ? self.routing.inspectVaultObservation() : IOSVaultInventoryObservation(.unavailable)
         DispatchQueue.main.async {
           defer { observation.close() }
           let current = observation.isCurrent && self.lifecycleGate.isCurrent(ticket) &&
-            self.rustAdmission.isCurrent(ownerTicket)
+            self.rustAdmission.isCurrent(ownerTicket) &&
+            (!hadPresentation || self.accountDisplayIsSafe)
           guard !self.refuses(VAULT_ADMIT_READ, result, "The vault read was interrupted.", stale: !current) else { return }
           result(inventory.wire)
         }

@@ -110,6 +110,18 @@ pub(crate) enum FaultStage {
     BeforeCommitDirectorySync,
 }
 
+#[cfg(feature = "native-test-isolation")]
+static TEST_FILE_SYNC_FAILURE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// XCTest-only F_FULLFSYNC/fsync failure injection for the installed vault area.
+#[cfg(feature = "native-test-isolation")]
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_test_fail_next_file_sync() -> crate::native_api::VaultNativeStatus {
+    TEST_FILE_SYNC_FAILURE.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::native_api::VaultNativeStatus::Ok
+}
+
 #[cfg(test)]
 type FaultAction = Box<dyn FnOnce() -> io::Result<()>>;
 
@@ -466,8 +478,17 @@ impl Directory {
             let synced = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_FULLFSYNC) } == 0;
             #[cfg(not(target_os = "ios"))]
             let synced = unsafe { libc::fsync(file.as_raw_fd()) } == 0;
-            if !synced {
-                return Err(io::Error::last_os_error());
+            #[cfg(feature = "native-test-isolation")]
+            let injected_sync_failure = TEST_FILE_SYNC_FAILURE
+                .swap(false, std::sync::atomic::Ordering::SeqCst);
+            #[cfg(not(feature = "native-test-isolation"))]
+            let injected_sync_failure = false;
+            if injected_sync_failure || !synced {
+                return Err(if injected_sync_failure {
+                    io::Error::from_raw_os_error(libc::EIO)
+                } else {
+                    io::Error::last_os_error()
+                });
             }
             fault(FaultStage::BeforeRename)?;
             // SAFETY: both names are live NUL terminated basenames and both

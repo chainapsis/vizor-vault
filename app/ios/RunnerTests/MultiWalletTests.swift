@@ -4261,27 +4261,111 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(keychain.deleteCount, 0)
   }
 
-  func testKeychainRootWithoutDocumentOrJournalIsMissingNotEmptySetup() throws {
+  func testKeychainRootWithoutDocumentOrJournalReinstallContinuesSetup() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
-    let directory = makePersistenceDirectory("root-without-journal")
+    let directory = makePersistenceDirectory("reinstall-root")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let oldStore = IOSMultiWalletStore(
+      files: files(directory), roots: IOSWalletRootStore(keychain: keychain))
+    try oldStore.prepareEmptyStore()
+    assertOK(try addPublicWallet(to: oldStore, pin: pin([1, 2, 3, 4, 5, 6]), origin: 2))
+    let oldIdentity = try oldStore.selectedCredentialIdentity()
+    let preservedRoot = try XCTUnwrap(keychain.root)
+
+    // Simulate an old biometric record surviving the app reinstall alongside
+    // the external Keychain root. The new setup uses a new wallet identity and
+    // must neither need nor delete the old record.
+    let markerService = "com.keplr.vizor.vault.biometric.marker.v1"
+    let oldAccount = oldIdentity.walletID.map { String(format: "%02x", $0) }.joined()
+    let markerQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: markerService,
+      kSecAttrAccount as String: oldAccount,
+      kSecAttrSynchronizable as String: false,
+    ]
+    var marker = markerQuery
+    marker[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    marker[kSecValueData as String] = try IOSVaultBiometrics.BindingRecord(
+      domainState: Data(repeating: 0xA5, count: 32),
+      signingPolicy: .credentialThenBiometrics).encoded()
+    let markerAdded = SecItemAdd(marker as CFDictionary, nil)
+    XCTAssertEqual(markerAdded, errSecSuccess)
+    defer { _ = SecItemDelete(markerQuery as CFDictionary) }
+    XCTAssertTrue(try IOSVaultBiometrics.shared.isEnabled(oldIdentity))
+
+    // Reinstall removes the whole vault directory and keeps the Keychain root.
+    try FileManager.default.removeItem(at: directory)
+    let reinstalled = IOSMultiWalletStore(
+      files: files(directory), roots: IOSWalletRootStore(keychain: keychain))
+    XCTAssertNil(try TestWalletFiles.snapshot(in: directory).document)
+    XCTAssertNil(try TestWalletFiles.snapshot(in: directory).counter)
+    XCTAssertEqual(try reinstalled.state(), .rootOnly)
+    XCTAssertEqual(reinstalled.observation().state, .empty)
+    XCTAssertNoThrow(try reinstalled.prepareEmptyStore())
+    XCTAssertEqual(keychain.root, preservedRoot)
+    XCTAssertEqual(try reinstalled.state(), .both)
+    assertOK(try addPublicWallet(to: reinstalled, pin: pin([6, 5, 4, 3, 2, 1]), origin: 2))
+    XCTAssertNotEqual(try reinstalled.selectedCredentialIdentity(), oldIdentity)
+    XCTAssertEqual(keychain.root, preservedRoot)
+    XCTAssertEqual(keychain.deleteCount, 0)
+    XCTAssertTrue(try IOSVaultBiometrics.shared.isEnabled(oldIdentity),
+      "Reinstall setup must not delete the unrelated surviving biometric record")
+  }
+
+  func testShortKeychainRootPreservesEmptyDocumentDuringObservation() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = makePersistenceDirectory("short-root")
     defer { try? FileManager.default.removeItem(at: directory) }
     let keychain = MultiWalletRoot64Keychain()
     let store = IOSMultiWalletStore(
       files: files(directory), roots: IOSWalletRootStore(keychain: keychain))
-    let generated = try IOSWalletNative.generateRoot()
-    defer { generated.close() }
-    _ = try store.roots.add(generated)
-    try FileManager.default.removeItem(at: directory.appendingPathComponent("root.prepare"))
-    let preservedRoot = try XCTUnwrap(keychain.root)
-    XCTAssertEqual(try store.state(), .custodyMissing)
-    XCTAssertEqual(store.observation().state, .missing)
-    XCTAssertThrowsError(try store.prepareEmptyStore()) {
-      XCTAssertEqual($0 as? IOSVaultFailure, .custodyMissing)
-    }
-    XCTAssertEqual(keychain.root, preservedRoot)
-    XCTAssertNil(try TestWalletFiles.snapshot(in: directory).counter)
-    XCTAssertNil(try TestWalletFiles.snapshot(in: directory).document)
+    try store.prepareEmptyStore()
+    keychain.protectedReadPrefixLength = 63
+    keychain.resetMetrics()
+    let before = try TestWalletFiles.snapshot(in: directory)
+    let root = keychain.root
+    let observed = store.observation()
+    XCTAssertEqual(observed.state, .unavailable)
+    XCTAssertEqual(observed.issue, .keychainCorrupt)
+    XCTAssertEqual(keychain.protectedCopyCount, 1)
+    XCTAssertEqual(keychain.deleteCount, 0)
+    XCTAssertEqual(keychain.root, root)
+    XCTAssertEqual(try TestWalletFiles.snapshot(in: directory), before)
+    XCTAssertTrue(keychain.allCopiesForbidAuthenticationUI)
+  }
+
+  func testActualCABIPreservesOtherWalletAfterSelectedDeletion() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = makePersistenceDirectory("preserve-other-wallet")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let walletFiles = files(directory)
+    let store = IOSMultiWalletStore(
+      files: walletFiles, roots: IOSWalletRootStore(keychain: keychain),
+      authenticateBiometricEnrollment: { _, _ in false },
+      retireBiometricEnrollment: { _ in })
+    try store.prepareEmptyStore()
+    let firstPIN = pin([1, 2, 3, 4, 5, 6])
+    let secondPIN = pin([6, 5, 4, 3, 2, 1])
+    assertOK(try addPublicWallet(to: store, pin: firstPIN, origin: 2))
+    let originalRoot = try XCTUnwrap(keychain.root)
+    try store.beginAdditionTransfer(current: { true })
+    try store.claimAdditionRecovery()
+    assertOK(try addPublicWallet(to: store, pin: secondPIN, origin: 2))
+    try store.lock()
+    assertOK(try store.perform(kind: .unlock, pin: firstPIN, current: { true }))
+    let beforeDelete = try walletFiles.snapshot().document
+    assertOK(try store.perform(kind: .delete, pin: firstPIN, current: { true }))
+    XCTAssertEqual(keychain.root, originalRoot)
+    XCTAssertNotEqual(try walletFiles.snapshot().document, beforeDelete)
+    XCTAssertTrue(try walletFiles.startupHint())
+    XCTAssertEqual(store.observation().state, .locked)
+    assertOK(try store.perform(kind: .unlock, pin: secondPIN, current: { true }))
+    XCTAssertEqual(store.observation().state, .locked)
     XCTAssertEqual(keychain.deleteCount, 0)
   }
 
@@ -4430,15 +4514,15 @@ final class MultiWalletTests: XCTestCase {
   func testDeleteCommitAmbiguousSettlementRetainsBiometricAndLocks() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
-    let cases: [(String, IOSWalletOutcome, Data)] = [
-      ("changed-nonzero", .storage, Data([1])),
-      ("uncertain", .storage, Data([2])),
-      ("unknown", .storage, Data([3])),
-      ("missing-storage", .storage, Data()),
-      ("missing-ok", .ok, Data()),
-      ("stale-changed", .stale, Data([1])),
+    let cases: [(String, IOSWalletOutcome, Data, Bool)] = [
+      ("changed-nonzero", .storage, Data([1]), true),
+      ("uncertain", .storage, Data([2]), false),
+      ("unknown", .storage, Data([3]), false),
+      ("missing-storage", .storage, Data(), false),
+      ("missing-ok", .ok, Data(), false),
+      ("stale-changed", .stale, Data([1]), true),
     ]
-    for (label, outcome, extra) in cases {
+    for (label, outcome, extra, shouldRetire) in cases {
       let directory = makePersistenceDirectory("delete-settlement-\(label)")
       defer { try? FileManager.default.removeItem(at: directory) }
       var authenticated: [IOSWalletCredentialIdentity] = []
@@ -4477,7 +4561,13 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertEqual(acks, 0, label)
       XCTAssertGreaterThan(locks, 0, label)
       XCTAssertEqual(authenticated.count, 1, label)
-      XCTAssertTrue(retired.isEmpty, "\(label): an uncertain delete must retain the factor")
+      if shouldRetire {
+        XCTAssertEqual(retired, authenticated,
+          "\(label): byte 1 retires the factor even when Lock returned another code")
+      } else {
+        XCTAssertTrue(retired.isEmpty,
+          "\(label): an uncertain delete must retain the factor")
+      }
       XCTAssertEqual(try store.files.snapshot().document, documentBefore, label)
     }
   }
@@ -4555,6 +4645,144 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertTrue(retired.isEmpty)
       XCTAssertEqual(try store.files.snapshot().document, documentBefore)
     }
+  }
+
+  func testKeychainObservationErrorsNeverCountAsAbsentAndRecover() throws {
+    for state in ["absent", "rootOnly", "empty", "occupied"] {
+      let directory = makePersistenceDirectory("keychain-error-\(state)")
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let keychain = MultiWalletRoot64Keychain()
+      let store = IOSMultiWalletStore(
+        files: files(directory), roots: IOSWalletRootStore(keychain: keychain),
+        authenticateBiometricEnrollment: { _, _ in false },
+        retireBiometricEnrollment: { _ in })
+      switch state {
+      case "absent": break
+      case "rootOnly":
+        let generated = try IOSWalletNative.generateRoot()
+        defer { generated.close() }
+        _ = try store.roots.add(generated)
+      case "empty":
+        try store.prepareEmptyStore()
+      case "occupied":
+        try store.prepareEmptyStore()
+        assertOK(try addPublicWallet(to: store, pin: pin([1, 2, 3, 4, 5, 6]), origin: 2))
+      default: XCTFail("unknown state")
+      }
+      let before = try TestWalletFiles.snapshot(in: directory)
+      let root = keychain.root
+      keychain.resetMetrics()
+      if root == nil { keychain.preflightCopyFailure = errSecNotAvailable }
+      else { keychain.copyFailure = errSecNotAvailable }
+      XCTAssertThrowsError(try store.state()) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .unavailable, state)
+      }
+      let observed = store.observation()
+      XCTAssertEqual(observed.state, .unavailable, state)
+      XCTAssertEqual(observed.issue, .keychainUnavailable, state)
+      XCTAssertEqual(keychain.deleteCount, 0, state)
+      XCTAssertEqual(keychain.root, root, state)
+      XCTAssertEqual(try TestWalletFiles.snapshot(in: directory), before, state)
+      XCTAssertTrue(keychain.allCopiesForbidAuthenticationUI, state)
+      keychain.preflightCopyFailure = nil
+      keychain.copyFailure = nil
+      switch state {
+      case "occupied": XCTAssertEqual(store.observation().state, .locked)
+      default: XCTAssertEqual(store.observation().state, .empty)
+      }
+    }
+  }
+
+  func testOccupiedInventoryReadsNoRootBytes() throws {
+    let directory = makePersistenceDirectory("occupied-inventory")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let store = IOSMultiWalletStore(
+      files: files(directory), roots: IOSWalletRootStore(keychain: keychain),
+      authenticateBiometricEnrollment: { _, _ in false },
+      retireBiometricEnrollment: { _ in })
+    try store.prepareEmptyStore()
+    assertOK(try addPublicWallet(to: store, pin: pin([1, 2, 3, 4, 5, 6]), origin: 2))
+    keychain.resetMetrics()
+    keychain.protectedCopyFailure = errSecNotAvailable
+    XCTAssertEqual(store.observation().state, .locked)
+    XCTAssertEqual(keychain.protectedCopyCount, 0)
+    XCTAssertEqual(keychain.deleteCount, 0)
+    XCTAssertTrue(keychain.allCopiesForbidAuthenticationUI)
+  }
+
+  func testPublicCapacityReadsNoRootBytesChangesNothingAndFailsClosed() throws {
+    let directory = makePersistenceDirectory("public-capacity")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let store = IOSMultiWalletStore(
+      files: files(directory), roots: IOSWalletRootStore(keychain: keychain),
+      authenticateBiometricEnrollment: { _, _ in false },
+      retireBiometricEnrollment: { _ in })
+    // Empty process storage and prepared empty document.
+    keychain.resetMetrics()
+    XCTAssertFalse(try store.capacityReached())
+    XCTAssertEqual(keychain.protectedCopyCount, 0)
+    try store.prepareEmptyStore()
+    keychain.resetMetrics()
+    let beforeEmpty = try TestWalletFiles.snapshot(in: directory)
+    let root = keychain.root
+    XCTAssertFalse(try store.capacityReached())
+    XCTAssertEqual(keychain.protectedCopyCount, 0)
+    XCTAssertEqual(keychain.deleteCount, 0)
+    XCTAssertEqual(keychain.root, root)
+    XCTAssertEqual(try TestWalletFiles.snapshot(in: directory), beforeEmpty)
+    // Fill all five slots through the real store; capacity changes nothing and
+    // never reads root bytes.
+    let pins: [[UInt8]] = [
+      [1, 2, 3, 4, 5, 6], [2, 3, 4, 5, 6, 7], [3, 4, 5, 6, 7, 8],
+      [4, 5, 6, 7, 8, 9], [5, 6, 7, 8, 9, 0],
+    ]
+    for (index, digits) in pins.enumerated() {
+      if index > 0 {
+        try store.beginAdditionTransfer(current: { true })
+        try store.claimAdditionRecovery()
+      }
+      assertOK(try addPublicWallet(to: store, pin: pin(digits), origin: 2))
+    }
+    keychain.resetMetrics()
+    let beforeFull = try TestWalletFiles.snapshot(in: directory)
+    let rootBeforeFull = keychain.root
+    XCTAssertTrue(try store.capacityReached())
+    XCTAssertEqual(keychain.protectedCopyCount, 0)
+    XCTAssertEqual(keychain.deleteCount, 0)
+    XCTAssertEqual(keychain.root, rootBeforeFull)
+    XCTAssertEqual(try TestWalletFiles.snapshot(in: directory), beforeFull)
+    // Unavailable Keychain and corrupt observation fail closed.
+    keychain.copyFailure = errSecNotAvailable
+    XCTAssertThrowsError(try store.capacityReached()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .unavailable)
+    }
+    keychain.copyFailure = nil
+    try Data([0x01]).write(to: directory.appendingPathComponent("root.prepare"), options: .atomic)
+    XCTAssertThrowsError(try store.capacityReached()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .custodyCorrupt)
+    }
+  }
+
+  func testFailedFullSyncFailsClosedWithoutFallback() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = makePersistenceDirectory("full-sync-failure")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let keychain = MultiWalletRoot64Keychain()
+    let store = IOSMultiWalletStore(
+      files: files(directory), roots: IOSWalletRootStore(keychain: keychain))
+    XCTAssertEqual(vault_test_fail_next_file_sync(), 0)
+    XCTAssertThrowsError(try store.prepareEmptyStore()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+    XCTAssertNil(keychain.root)
+    XCTAssertNil(try TestWalletFiles.snapshot(in: directory).document)
+    XCTAssertNil(try TestWalletFiles.snapshot(in: directory).counter)
+    XCTAssertEqual(try store.state(), .absent)
+    XCTAssertNoThrow(try store.prepareEmptyStore())
+    XCTAssertEqual(try store.state(), .both)
   }
 
   #if VAULT_NATIVE_POLISH_CAPTURE
