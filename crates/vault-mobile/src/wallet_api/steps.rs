@@ -103,6 +103,10 @@ pub(crate) fn reserve(
     now_ms: u64,
     boot: &[u8; 16],
 ) -> StepReply {
+    #[cfg(test)]
+    if let Some(reply) = take_override(TestStep::Reserve) {
+        return reply;
+    }
     let clock = clock_bytes(now_ms, boot);
     call(2, [root, &[], &[], &[], intent, &clock, session, kind])
 }
@@ -151,14 +155,18 @@ pub(crate) fn lock() -> StepReply {
 #[cfg(test)]
 #[derive(Clone, Copy)]
 pub(crate) enum TestStep {
+    Reserve,
     Commit,
     Acknowledge,
+    Cancel,
 }
 
 #[cfg(test)]
 thread_local! {
+    static NEXT_RESERVE: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
     static NEXT_COMMIT: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
     static NEXT_ACKNOWLEDGE: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
+    static NEXT_CANCEL: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
     static PANIC_NEXT_COMMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -175,8 +183,10 @@ fn panic_next_commit_taken() -> bool {
 #[cfg(test)]
 fn take_override(step: TestStep) -> Option<StepReply> {
     match step {
+        TestStep::Reserve => NEXT_RESERVE.with(|slot| slot.borrow_mut().take()),
         TestStep::Commit => NEXT_COMMIT.with(|slot| slot.borrow_mut().take()),
         TestStep::Acknowledge => NEXT_ACKNOWLEDGE.with(|slot| slot.borrow_mut().take()),
+        TestStep::Cancel => NEXT_CANCEL.with(|slot| slot.borrow_mut().take()),
     }
 }
 
@@ -191,12 +201,18 @@ pub(crate) fn set_next_reply(step: TestStep, code: u32, wait: u64, extra: &[u8])
         extra: zeroize::Zeroizing::new(extra.to_vec()),
     };
     match step {
+        TestStep::Reserve => NEXT_RESERVE.with(|slot| *slot.borrow_mut() = Some(reply)),
         TestStep::Commit => NEXT_COMMIT.with(|slot| *slot.borrow_mut() = Some(reply)),
         TestStep::Acknowledge => NEXT_ACKNOWLEDGE.with(|slot| *slot.borrow_mut() = Some(reply)),
+        TestStep::Cancel => NEXT_CANCEL.with(|slot| *slot.borrow_mut() = Some(reply)),
     }
 }
 
 pub(crate) fn cancel(token: &[u8]) -> StepReply {
+    #[cfg(test)]
+    if let Some(reply) = take_override(TestStep::Cancel) {
+        return reply;
+    }
     call(10, [&[], &[], &[], &[], &[], &[], token, &[]])
 }
 

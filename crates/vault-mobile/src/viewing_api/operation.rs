@@ -1398,12 +1398,12 @@ unsafe fn credential_submit_impl(
         if !flow.active() || flow.phase != Phase::Prompt {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
         }
+        if flow.cancel_reason.is_some() {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
+        }
         if !live {
             flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
-        }
-        if flow.cancel_reason.is_some() {
-            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
         }
         if flow.expired(now_ms) {
             drop(owner);
@@ -1476,12 +1476,12 @@ fn work_done_root(
     if flow.phase != Phase::Root {
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
     }
+    if flow.cancel_reason.is_some() {
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
+    }
     if !live {
         flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
-    }
-    if flow.cancel_reason.is_some() {
-        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
     }
     if flow.expired(now_ms) {
         flow.complete(VAULT_CREDENTIAL_OUTCOME_EXPIRED);
@@ -1543,12 +1543,12 @@ unsafe fn credential_probe_impl(
         if !flow.active() || flow.phase != Phase::Probe {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
         }
+        if flow.cancel_reason.is_some() {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
+        }
         if !live {
             flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
-        }
-        if flow.cancel_reason.is_some() {
-            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
         }
         if flow.expired(now_ms) {
             drop(owner);
@@ -1846,6 +1846,9 @@ unsafe fn credential_work_done_impl(
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
         }
+        if flow.cancel_reason.is_some() && flow.phase != Phase::RemoveEnrollment {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
+        }
         if !live && flow.phase != Phase::RemoveEnrollment {
             flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
@@ -2078,6 +2081,7 @@ fn credential_prompt_done_impl(ticket: u64, reason: u32, now_ms: u64) -> VaultLi
         return invalid_input_result();
     }
     let mut expire_now = false;
+    let mut cancel_reason = VAULT_CREDENTIAL_REASON_USER;
     {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
@@ -2091,15 +2095,19 @@ fn credential_prompt_done_impl(ticket: u64, reason: u32, now_ms: u64) -> VaultLi
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
         }
-        if !live {
+        if flow.cancel_reason.is_some() {
+            cancel_reason = flow.cancel_reason.unwrap_or(VAULT_CREDENTIAL_REASON_USER);
+            if flow.expired(now_ms) {
+                expire_now = true;
+            }
+        } else if flow.phase != Phase::Prompt {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
+        } else if !live {
             flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
-        }
-        if flow.phase != Phase::Prompt {
-            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
-        }
-        if flow.expired(now_ms) {
+        } else if flow.expired(now_ms) {
             expire_now = true;
+            cancel_reason = VAULT_CREDENTIAL_REASON_EXPIRED;
         } else if reason == VAULT_CREDENTIAL_PROMPT_DONE_BACK
             && flow.kind == VAULT_CREDENTIAL_KIND_SETUP
             && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_CONFIRM
@@ -2124,7 +2132,7 @@ fn credential_prompt_done_impl(ticket: u64, reason: u32, now_ms: u64) -> VaultLi
     if expire_now {
         cancel_flow_inner(ticket, VAULT_CREDENTIAL_REASON_EXPIRED, now_ms)
     } else {
-        cancel_flow_inner(ticket, VAULT_CREDENTIAL_REASON_USER, now_ms)
+        cancel_flow_inner(ticket, cancel_reason, now_ms)
     }
 }
 
@@ -2156,12 +2164,12 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
         if !flow.active() || flow.phase != Phase::Biometric {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
         }
+        if flow.cancel_reason.is_some() {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
+        }
         if !live {
             flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
-        }
-        if flow.cancel_reason.is_some() {
-            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
         }
         if flow.expired(now_ms) {
             drop(owner);
@@ -2734,6 +2742,20 @@ fn credential_step_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     } else {
         credential_commit_impl(ticket, now_ms)
     }
+}
+
+#[cfg(test)]
+pub(crate) fn flow_secrets_cleared_for_test(ticket: u64) -> bool {
+    healthy_lock().ok().is_some_and(|owner| {
+        owner.operation.current(ticket).is_some_and(|flow| {
+            flow.root.is_none()
+                && flow.wallet_token.is_none()
+                && flow.challenge_token.is_none()
+                && flow.grant.is_none()
+                && flow.intent.is_empty()
+                && flow.session.is_empty()
+        })
+    })
 }
 
 /// Ends the active credential child of a parent work ticket that is finishing.
