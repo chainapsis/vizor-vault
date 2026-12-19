@@ -3,8 +3,11 @@
 //! count and worker flush/read.
 //!
 //! Lock order:
+//! - `AREAS -> LOG_DIR` (security-log area install).
 //! - `GATE -> LOG_DIR -> LOG_STATE` (delete commit retirement).
 //! - `LOG_DIR -> LOG_STATE` and `LOG_DIR -> VIEWING` (worker flush/read).
+//! - `VIEWING -> LOG_STATE` (hidden context retirement and Lock drop hidden
+//!   queued events and capture tickets).
 //! - `POLICY_OWNER -> VIEWING` and `POLICY_OWNER -> LOG_STATE` (policy SET).
 //! - `LOG_DIR` is separate from `AREAS` (`vault` and `policy`), so log disk
 //!   syncs never block wallet transactions or settings writes.
@@ -55,7 +58,8 @@ pub const VAULT_SECURITY_SOURCE_IGNORED: u32 = 9;
 
 /// Set in `VaultLifecycleResult.flags` and `VaultPolicyResult.flags` when
 /// native should dispatch `vault_security_log_flush` on the log worker.
-pub const VAULT_SECURITY_FLAG_LOG_FLUSH: u32 = 1;
+/// Lifecycle flags use bits 1, 2, 4 and 8; this flag owns bit 16.
+pub const VAULT_SECURITY_FLAG_LOG_FLUSH: u32 = 16;
 
 const SECURITY_KNOWN_FACTS: u32 = VAULT_FACT_FOREGROUND | VAULT_FACT_CLEANUP_FAULT;
 const QUEUE_CAPACITY: usize = 64;
@@ -320,6 +324,23 @@ fn legacy_temp_cstr(hex_name: &str) -> io::Result<CString> {
         .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
 }
 
+#[cfg(test)]
+pub(crate) fn hidden_entries_for_test() -> (usize, usize) {
+    LOG_STATE.lock().map_or((0, 0), |state| {
+        let captures = state
+            .captures
+            .iter()
+            .filter(|entry| matches!(entry.target, TicketTarget::Hidden { .. }))
+            .count();
+        let queue = state
+            .queue
+            .iter()
+            .filter(|job| matches!(job.target, TicketTarget::Hidden { .. }))
+            .count();
+        (captures, queue)
+    })
+}
+
 fn result(status: VaultNativeStatus, flags: u32, ticket: u64) -> VaultLifecycleResult {
     VaultLifecycleResult {
         status,
@@ -418,6 +439,32 @@ pub(crate) fn release_retirement(wallet_id: &[u8; 16]) {
     if let Ok(mut state) = LOG_STATE.lock() {
         state.revision = state.revision.wrapping_add(1);
         state.retired.remove(&key);
+    }
+}
+
+/// Drops queued hidden events and capture tickets for one retired extra-word
+/// context generation so they cannot stay in process-wide lists after close.
+pub(crate) fn retire_hidden(generation: u64) {
+    if let Ok(mut state) = LOG_STATE.lock() {
+        state.captures.retain(|entry| {
+            !matches!(entry.target, TicketTarget::Hidden { generation: current } if current == generation)
+        });
+        state.queue.retain(|job| {
+            !matches!(job.target, TicketTarget::Hidden { generation: current } if current == generation)
+        });
+    }
+}
+
+/// Drops every queued hidden event and capture ticket on Lock or poisoned
+/// terminal cleanup.
+pub(crate) fn retire_all_hidden() {
+    if let Ok(mut state) = LOG_STATE.lock() {
+        state
+            .captures
+            .retain(|entry| !matches!(entry.target, TicketTarget::Hidden { .. }));
+        state
+            .queue
+            .retain(|job| !matches!(job.target, TicketTarget::Hidden { .. }));
     }
 }
 

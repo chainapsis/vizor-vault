@@ -248,7 +248,7 @@ internal object SecuritySource {
 }
 
 internal object SecurityFlag {
-    const val LOG_FLUSH = 1
+    const val LOG_FLUSH = 16
 }
 
 internal object QrDisplay {
