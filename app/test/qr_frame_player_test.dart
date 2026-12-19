@@ -382,21 +382,12 @@ void main() {
         }
 
         expectPosition(1);
-        expect(
-          find.bySemanticsIdentifier(VaultSemanticIds.qrPause),
-          findsOneWidget,
-        );
-        final pauseAction = find.descendant(
-          of: find.bySemanticsIdentifier(VaultSemanticIds.qrPause),
-          matching: find.bySemanticsLabel('Pause QR'),
-        );
-        expect(
-          tester
-              .getSemantics(pauseAction)
-              .getSemanticsData()
-              .hasAction(SemanticsAction.tap),
-          isTrue,
-        );
+        final pause = find.bySemanticsIdentifier(VaultSemanticIds.qrPause);
+        expect(pause, findsOneWidget);
+        final pauseData = tester.getSemantics(pause).getSemanticsData();
+        expect(pauseData.label, 'Pause QR');
+        expect(pauseData.flagsCollection.isButton, isTrue);
+        expect(pauseData.hasAction(SemanticsAction.tap), isTrue);
         expect(find.bySemanticsLabel('Pause QR'), findsOneWidget);
         expect(find.bySemanticsLabel('Next frame'), findsOneWidget);
         await tester.pump(const Duration(milliseconds: 500));
@@ -405,7 +396,7 @@ void main() {
           find.bySemanticsIdentifier(VaultSemanticIds.qrResponseFrame(1)),
           findsNothing,
         );
-        await tester.tap(pauseAction);
+        await tester.tap(pause);
         await tester.pump();
         expect(find.text('Play'), findsOneWidget);
         expect(

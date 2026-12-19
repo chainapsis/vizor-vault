@@ -149,25 +149,27 @@ class ResponseQrControls extends StatelessWidget {
       required String semanticsLabel,
       required VaultGlyph glyph,
       required VoidCallback? onPressed,
-    }) => VaultIdentifiedSemantics(
-      identifier: id,
-      child: VaultTextLink(
-        key: key,
-        style: buttonStyle,
-        onPressed: onPressed,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            VaultIcon(
-              glyph,
-              size: 16,
-              color: onPressed == null
-                  ? foreground.withValues(alpha: .38)
-                  : foreground,
-            ),
-            const SizedBox(width: 6),
-            Flexible(child: Text(label, semanticsLabel: semanticsLabel)),
-          ],
+    }) => MergeSemantics(
+      child: VaultIdentifiedSemantics(
+        identifier: id,
+        child: VaultTextLink(
+          key: key,
+          style: buttonStyle,
+          onPressed: onPressed,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              VaultIcon(
+                glyph,
+                size: 16,
+                color: onPressed == null
+                    ? foreground.withValues(alpha: .38)
+                    : foreground,
+              ),
+              const SizedBox(width: 6),
+              Flexible(child: Text(label, semanticsLabel: semanticsLabel)),
+            ],
+          ),
         ),
       ),
     );
