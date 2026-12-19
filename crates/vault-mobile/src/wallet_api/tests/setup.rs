@@ -1137,9 +1137,27 @@ fn pending_release_retries_with_backoff_and_one_grace_budget_after_a_sleep_gap()
             0,
             "sleep gap is not a fault while the new budget runs"
         );
-        // A second gap inside that budget does not renew it.
-        let expired = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 210_000, FOREGROUND, 0);
-        assert_eq!(expired.wake_ms, 0);
+        // A second gap inside that budget does not renew it; the final
+        // attempt is announced first and a PENDING answer at its end latches.
+        let final_attempt =
+            crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 210_000, FOREGROUND, 0);
+        assert_eq!(final_attempt.wake_ms, 0);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        assert_eq!(snap.revision, before.revision);
+        let (kind, revision, token) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(token.as_slice(), &AUTH);
+        assert_eq!(revision, before.revision);
+        let expired = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_PENDING,
+            revision,
+            &[],
+            NOW + 210_000,
+        );
+        assert_eq!(expired.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
         let snap = snapshot(ticket);
         assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
         assert_eq!(snap.cleanup, 2);
@@ -1191,6 +1209,41 @@ fn pending_release_retries_with_backoff_and_one_grace_budget_after_a_sleep_gap()
         );
         assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
     }
+}
+
+#[test]
+fn unknown_release_handle_after_commit_taken_is_not_proof_of_not_written() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    let commit_revision = drive_save_to_stage(ticket, NOW);
+    let (kind, _, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+    let lost = work_done_with_revision(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_COMMIT,
+        VAULT_SETUP_WORK_RESULT_LOST,
+        commit_revision,
+        &[],
+        NOW + 1,
+    );
+    assert_eq!(lost.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+    let (kind, release_revision, handle) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_RELEASE);
+    assert_eq!(handle, vec![0x11u8; 32]);
+    let unknown = work_done_with_revision(
+        ticket,
+        kind,
+        VAULT_SETUP_WORK_RESULT_OK,
+        release_revision,
+        &[3],
+        NOW + 2,
+    );
+    assert_eq!(unknown.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(snap.cleanup, 2);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
 }
 
 #[test]
@@ -3453,11 +3506,11 @@ fn ended_ticket_with_open_words_allows_next_word_view_and_late_erase_settles() {
         let _guard = crate::lock_process_owner_for_test();
         let ticket = begin_create();
         let (_, _words) = drive_to_words(ticket, NOW);
-        let old_revision = snapshot(ticket).revision;
+        let action_revision = snapshot(ticket).revision + 1;
         assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
         let erased = crate::vault_setup_erased(
             ticket,
-            old_revision,
+            action_revision,
             SETUP_CAUSE_INTERRUPTED,
             1,
             NOW + 1,
@@ -3981,14 +4034,92 @@ fn bound_biometric_factor_is_retired_only_after_proved_non_write() {
         assert_eq!(snapshot(ticket).outcome, VAULT_SETUP_OUTCOME_CANCELLED);
         assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
     }
-    // An uncertain commit is never treated as proved non-write.
+    // An uncertain commit is proved not written only by a byte-0 release, and
+    // the bound factor is removed then by all three ways into cleanup doubt.
+    for way in ["byte2", "lost", "deadline"] {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_biometric_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+        let _ = finish_biometric_stage(ticket, &[0x55u8; 17], NOW);
+        let (kind, revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_BIOMETRIC_BIND);
+        work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[],
+            NOW + 1,
+        );
+        let (kind, commit_revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+        let (expected_outcome, release_at) = match way {
+            "byte2" => {
+                let uncertain = work_done_with_revision(
+                    ticket,
+                    kind,
+                    VAULT_SETUP_WORK_RESULT_OK,
+                    commit_revision,
+                    &[2],
+                    NOW + 2,
+                );
+                assert_eq!(uncertain.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+                (VAULT_SETUP_OUTCOME_STORAGE, NOW + 3)
+            }
+            "lost" => {
+                let lost = work_done_with_revision(
+                    ticket,
+                    kind,
+                    VAULT_SETUP_WORK_RESULT_LOST,
+                    commit_revision,
+                    &[],
+                    NOW + 2,
+                );
+                assert_eq!(lost.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+                (VAULT_SETUP_OUTCOME_STORAGE, NOW + 3)
+            }
+            "deadline" => {
+                let deadline = NOW + 300_000;
+                let wake = crate::vault_lifecycle_event(
+                    LIFECYCLE_WAKE,
+                    deadline,
+                    FOREGROUND,
+                    0,
+                );
+                assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+                let snap = snapshot(ticket);
+                assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+                assert_eq!(snap.cleanup, 2);
+                (VAULT_SETUP_OUTCOME_EXPIRED, deadline + 1)
+            }
+            _ => unreachable!(),
+        };
+        let seen = drive_terminal_releases(ticket, release_at);
+        let kinds: Vec<u32> = seen.iter().map(|entry| entry.0).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                VAULT_SETUP_WORK_SAVE_RELEASE,
+                VAULT_SETUP_WORK_BIOMETRIC_RETIRE
+            ],
+            "way {way}"
+        );
+        assert_eq!(seen[1].1, vec![0x55u8; 17], "way {way}");
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, expected_outcome, "way {way}");
+        assert_eq!(snap.cleanup, 0, "way {way}");
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE, "way {way}");
+    }
+    // Lasting release doubt never removes the factor.
     {
         let _guard = crate::lock_process_owner_for_test();
         let ticket = begin_create();
         prepare_biometric_save_to_stage(ticket, NOW);
         let (kind, _, _) = work(ticket);
         assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
-        finish_biometric_stage(ticket, &[0x55u8; 17], NOW);
+        let _ = finish_biometric_stage(ticket, &[0x77u8; 17], NOW);
         let (kind, revision, _) = work(ticket);
         assert_eq!(kind, VAULT_SETUP_WORK_BIOMETRIC_BIND);
         work_done_with_revision(
@@ -4010,12 +4141,25 @@ fn bound_biometric_factor_is_retired_only_after_proved_non_write() {
             NOW + 2,
         );
         assert_eq!(uncertain.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
-        let seen = drive_terminal_releases(ticket, NOW + 3);
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);
-        assert_eq!(snapshot(ticket).outcome, VAULT_SETUP_OUTCOME_STORAGE);
-        assert_eq!(snapshot(ticket).cleanup, 0);
-        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+        let (kind, release_revision, handle) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_RELEASE);
+        assert_eq!(handle, vec![0x11u8; 32]);
+        let doubtful = work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            release_revision,
+            &[2],
+            NOW + 3,
+        );
+        assert_eq!(doubtful.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+        assert_eq!(snap.cleanup, 2);
+        assert_eq!(
+            snap.action, VAULT_SETUP_ACTION_RETIRE,
+            "lasting doubt must not remove the bound factor"
+        );
     }
 }
 

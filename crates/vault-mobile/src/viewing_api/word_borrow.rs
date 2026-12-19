@@ -242,6 +242,32 @@ impl WordBorrows {
         })
     }
 
+    /// Settles a late native erase report for an orphaned borrow. Native
+    /// reports the SECRET_ERASE action revision, which is newer than the
+    /// borrow's opening revision, so the ticket is the exact identity.
+    pub(super) fn report_erase_orphan(
+        &mut self,
+        ticket: u64,
+        cause: u32,
+        clean: bool,
+    ) -> Option<EraseReport> {
+        let borrow = self.current?;
+        if borrow.ticket != ticket {
+            return None;
+        }
+        let cause = stronger_cause(borrow.cause, cause);
+        if !clean {
+            self.fenced = true;
+        }
+        self.current = None;
+        Some(EraseReport {
+            kind: borrow.kind,
+            round: borrow.round,
+            cause,
+            clean,
+        })
+    }
+
     /// Native reported what erasing actually did. Only the exact active borrow
     /// closes it; an unknown or repeated report changes nothing. An unclean
     /// report latches the process fence, so no later borrow can open.
@@ -372,6 +398,25 @@ mod tests {
     }
 
     #[test]
+    fn orphan_report_matches_the_ticket_not_the_newer_action_revision() {
+        let mut borrows = WordBorrows::default();
+        let generation = borrows
+            .open(21, 4, SETUP_BORROW_KIND_PHRASE, 0)
+            .unwrap();
+        borrows.consume(21, 4, generation).unwrap();
+        assert!(borrows
+            .report_erase(21, 5, SETUP_CAUSE_INTERRUPTED, true)
+            .is_err());
+        assert!(borrows.view_for(21).is_some());
+        let report = borrows
+            .report_erase_orphan(21, SETUP_CAUSE_INTERRUPTED, false)
+            .expect("late orphan report");
+        assert!(!report.clean);
+        assert!(borrows.is_fenced());
+        assert!(borrows.view().is_none());
+    }
+
+    #[test]
     fn phrase_kind_has_a_per_ticket_view_and_open_at_and_owner_gone_release() {
         let mut borrows = WordBorrows::default();
         let generation = borrows
@@ -397,7 +442,8 @@ mod tests {
         assert!(borrows.open_words_at(12, 1));
     }
 
-
+    #[test]
+    fn uncertain_erasure_latches_the_fence_and_keeps_the_cause() {
         let mut borrows = WordBorrows::default();
         let generation = borrows.open(4, 2, SETUP_BORROW_KIND_QUIZ, 3).unwrap();
         borrows.consume(4, 2, generation).unwrap();

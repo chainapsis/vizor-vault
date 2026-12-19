@@ -472,8 +472,10 @@ struct SetupFlow {
     terminal_retry_at_ms: u64,
     terminal_retry_delay_ms: u64,
     terminal_late_announced: bool,
+    terminal_final_announced: bool,
     terminal_fallback: Option<(Phase, u32, u32)>,
     terminal_reason: Option<RevokeReason>,
+    commit_taken: bool,
     work_issued: bool,
     input: RecoveryInput,
     feedback: u32,
@@ -540,8 +542,10 @@ impl SetupFlow {
             terminal_retry_at_ms: 0,
             terminal_retry_delay_ms: RETRY_FIRST_MS,
             terminal_late_announced: false,
+            terminal_final_announced: false,
             terminal_fallback: None,
             terminal_reason: None,
+            commit_taken: false,
             work_issued: false,
             input: RecoveryInput::default(),
             feedback: VAULT_SETUP_FEEDBACK_NONE,
@@ -584,6 +588,7 @@ impl SetupFlow {
         self.terminal_retry_at_ms = 0;
         self.terminal_retry_delay_ms = RETRY_FIRST_MS;
         self.terminal_late_announced = false;
+        self.terminal_final_announced = false;
         self.terminal_fallback = None;
         let was_work_issued = self.work_issued;
         self.work_issued = false;
@@ -625,8 +630,9 @@ impl SetupFlow {
         let mut grant = std::mem::take(&mut self.authorization);
         let mut staged = Zeroizing::new(Vec::new());
         let mut bound_identity = Zeroizing::new(Vec::new());
-        let retire_bound = outcome != VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN
-            && outcome != VAULT_SETUP_OUTCOME_COMPLETED;
+        let retire_bound = outcome != VAULT_SETUP_OUTCOME_COMPLETED;
+        let defer_retire_until_proved_not_written =
+            outcome == VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN;
         let _ = previous_action;
         if let Some(mut save) = self.save.take() {
             if save.step == VAULT_SETUP_WORK_SAVE_STAGE && was_work_issued {
@@ -660,7 +666,9 @@ impl SetupFlow {
         }
         if !bound_identity.is_empty() {
             self.terminal_identity = Some(bound_identity);
-            self.terminal_plan.push_back(TerminalStep::RetireBiometric);
+            if !defer_retire_until_proved_not_written {
+                self.terminal_plan.push_back(TerminalStep::RetireBiometric);
+            }
         } else {
             bound_identity.zeroize();
         }
@@ -678,6 +686,7 @@ impl SetupFlow {
         self.terminal_retry_at_ms = 0;
         self.terminal_retry_delay_ms = RETRY_FIRST_MS;
         self.terminal_late_announced = false;
+        self.terminal_final_announced = false;
         match step {
             TerminalStep::ReleaseGrant => {
                 self.action = VAULT_SETUP_ACTION_WORK;
@@ -704,6 +713,9 @@ impl SetupFlow {
                 ));
             }
             TerminalStep::Retire => {
+                if let Some(mut identity) = self.terminal_identity.take() {
+                    identity.zeroize();
+                }
                 self.action = VAULT_SETUP_ACTION_RETIRE;
                 self.terminal_deadline = None;
             }
@@ -948,22 +960,30 @@ impl SetupFlows {
                     .terminal_deadline
                     .as_ref()
                     .is_some_and(|deadline| deadline.due(now_ms));
-                if deadline_due && flow.terminal_late_announced {
+                if deadline_due && flow.terminal_late_announced && flow.terminal_final_announced
+                {
                     terminal_uncertain_flow(flow, now_ms);
                     self.fault_owed = true;
+                } else if deadline_due {
+                    flow.terminal_retry_at_ms = 0;
+                    flow.action = VAULT_SETUP_ACTION_WORK;
+                    flow.unacked = true;
+                    flow.work_issued = false;
+                    if flow.terminal_late_announced {
+                        // One final attempt when the grace budget ends.
+                        flow.terminal_final_announced = true;
+                    } else {
+                        // One late attempt after a deadline that passed while
+                        // the process slept keeps the same action revision.
+                        flow.terminal_late_announced = true;
+                    }
                 } else {
                     flow.terminal_retry_at_ms = 0;
                     flow.action = VAULT_SETUP_ACTION_WORK;
                     flow.unacked = true;
                     flow.work_issued = false;
-                    if deadline_due {
-                        // One late attempt after a deadline that passed while
-                        // the process slept keeps the same action revision.
-                        flow.terminal_late_announced = true;
-                    } else {
-                        flow.revision = flow.revision.saturating_add(1).max(1);
-                        flow.generation = flow.generation.wrapping_add(1);
-                    }
+                    flow.revision = flow.revision.saturating_add(1).max(1);
+                    flow.generation = flow.generation.wrapping_add(1);
                 }
             }
             let resend = std::mem::take(&mut flow.resend);
@@ -1446,7 +1466,7 @@ fn take_abandoned_tokens(flow: &mut SetupFlow) -> Vec<Zeroizing<Vec<u8>>> {
         identity.zeroize();
     }
     flow.authorization.zeroize();
-    if let Some(save) = flow.save.take() {
+    if let Some(mut save) = flow.save.take() {
         save.clear_secrets();
     }
     flow.terminal_plan.clear();
@@ -1864,7 +1884,8 @@ fn setup_begin_refusal(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<
         || owner.private_work.kinds() != 1 << VAULT_WORK_SETUP
         || owner.private_work.kinds_of(&[ticket]) != 1 << VAULT_WORK_SETUP
         || owner.setup.flow.as_ref().is_some_and(|flow| {
-            flow.active() || (flow.action != 0 && owner.private_work.live(flow.ticket))
+            flow.active()
+                || (flow.action != 0 && owner.private_work.kinds_of(&[flow.ticket]) != 0)
         })
     {
         return Some(VAULT_SETUP_OUTCOME_BUSY);
@@ -1944,7 +1965,7 @@ fn setup_begin_inner(ticket: u64, mode: u32, now_ms: u64, facts: u32) -> VaultLi
         if let Some(old) = setup.flow.as_mut()
             && !old.active()
             && old.ticket != ticket
-            && !private_work.live(old.ticket)
+            && private_work.kinds_of(&[old.ticket]) == 0
         {
             let old_ticket = old.ticket;
             let _ = words.release_owner_gone(old_ticket);
@@ -3097,8 +3118,15 @@ fn setup_erased_inner(
         .is_some_and(|flow| flow.ticket == ticket);
     if !flow_matches {
         // A late report for an older ticket still settles its orphaned word
-        // borrow even after the flow is gone or replaced.
-        let _ = owner.words.report_erase(ticket, revision, cause, clean);
+        // borrow even after the flow is gone or replaced. Native reports the
+        // SECRET_ERASE action revision, not the borrow's opening revision.
+        if let Some(report) = owner.words.report_erase_orphan(ticket, cause, clean)
+            && !report.clean
+        {
+            owner
+                .session_control
+                .report_work_fault(1 << VAULT_WORK_SETUP);
+        }
         return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
     }
     let (active, awaiting, current_revision, outcome, borrow_revision, after) = {
@@ -3217,7 +3245,13 @@ fn setup_erased_inner(
         return result_for(flow, reply, now_ms);
     }
     if !active && !awaiting {
-        let _ = owner.words.report_erase(ticket, revision, cause, clean);
+        if let Some(report) = owner.words.report_erase_orphan(ticket, cause, clean)
+            && !report.clean
+        {
+            owner
+                .session_control
+                .report_work_fault(1 << VAULT_WORK_SETUP);
+        }
         let flow = owner.setup.flow.as_ref().expect("flow exists");
         return result_for(flow, outcome, now_ms);
     }
@@ -3521,10 +3555,11 @@ fn setup_work_inner(ticket: u64) -> VaultSetupWork {
         {
             return empty();
         }
-        if let Some(flow) = owner.setup.flow.as_mut()
-            && let Some(save) = flow.save.as_mut()
-        {
-            save.commit_started = true;
+        if let Some(flow) = owner.setup.flow.as_mut() {
+            flow.commit_taken = true;
+            if let Some(save) = flow.save.as_mut() {
+                save.commit_started = true;
+            }
         }
     }
     let bytes = match work {
@@ -3944,8 +3979,13 @@ fn terminal_work_done(
                 }
                 VAULT_SETUP_WORK_SAVE_RELEASE => match settlement_byte(bytes) {
                     Some(1) => saved_now = true,
-                    Some(0 | 3) if status == VAULT_SETUP_WORK_RESULT_OK => {
+                    Some(0) if status == VAULT_SETUP_WORK_RESULT_OK => {
                         unchanged_proof = true;
+                    }
+                    Some(3)
+                        if status == VAULT_SETUP_WORK_RESULT_OK && !flow.commit_taken =>
+                    {
+                        // Unknown handle is clean only before COMMIT was taken.
                     }
                     _ => uncertain = true,
                 },
@@ -3959,7 +3999,9 @@ fn terminal_work_done(
             if saved_now {
                 flow.terminal_grant = None;
                 flow.terminal_staged = None;
-                flow.terminal_identity = None;
+                if let Some(mut identity) = flow.terminal_identity.take() {
+                    identity.zeroize();
+                }
                 flow.saved_committed = true;
                 flow.phase = Phase::Completed;
                 flow.outcome = VAULT_SETUP_OUTCOME_COMPLETED;
@@ -3996,6 +4038,13 @@ fn terminal_work_done(
                 flow.outcome = outcome;
                 flow.refusal = refusal;
                 flow.cleanup = 0;
+            }
+            if flow.terminal_identity.is_some()
+                && !flow
+                    .terminal_plan
+                    .contains(&TerminalStep::RetireBiometric)
+            {
+                flow.terminal_plan.push_front(TerminalStep::RetireBiometric);
             }
         }
         flow.terminal_deadline = None;
@@ -4300,7 +4349,12 @@ fn save_work_done(
                 save.staged_handle = Zeroizing::new(bytes[..32].to_vec());
                 save.authorization.zeroize();
             }
-            flow.settle(Phase::Failed, outcome, refusal, VAULT_SETUP_ACTION_RETIRE);
+            let phase = if outcome == VAULT_SETUP_OUTCOME_CANCELLED {
+                Phase::Cancelled
+            } else {
+                Phase::Failed
+            };
+            flow.settle(phase, outcome, refusal, VAULT_SETUP_ACTION_RETIRE);
             flow.cleanup = if cleanup_uncertain { 2 } else { 0 };
             // An in-flight commit or acknowledgment may still be proved
             // durable by its late result, including a lost reply. A PENDING
