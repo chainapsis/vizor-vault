@@ -336,6 +336,10 @@ func iosPolicyProtectionApply(
 /// Pending means this process already installed the same area; keep it installed.
 final class IOSWalletStorage {
   static let shared = IOSWalletStorage()
+  static var defaultDirectory: URL {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    return IOSVaultNamespace.directory(support, name: "vault-root-v1")
+  }
   private let lock = NSLock()
   private var installed = false
   #if DEBUG
@@ -349,11 +353,10 @@ final class IOSWalletStorage {
     // File I/O and install belong to the Rust worker. A main-thread observation
     // before that bootstrap fails closed as unavailable instead of installing.
     guard !Thread.isMainThread else { return false }
-    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     #if DEBUG
-    let directory = testPath ?? IOSVaultNamespace.directory(support, name: "vault-root-v1")
+    let directory = testPath ?? Self.defaultDirectory
     #else
-    let directory = IOSVaultNamespace.directory(support, name: "vault-root-v1")
+    let directory = Self.defaultDirectory
     #endif
     var path = Array(directory.path.utf8)
     var protection = VaultStorageProtection(

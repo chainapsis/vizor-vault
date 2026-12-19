@@ -8,6 +8,18 @@ import LocalAuthentication
 import Security
 import UIKit
 
+private func e2eStartupHint() -> Bool {
+  do {
+    let reply = try IOSWalletNative.documentHint()
+    defer { reply.close() }
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 1 else { return false }
+    return try reply.withExtra { bytes in
+      guard bytes.count == 1, bytes[0] <= 1 else { return false }
+      return bytes[0] == 1
+    }
+  } catch { return false }
+}
+
 private let iosBasicRecoveryGateCallback: CFNotificationCallback = { _, _, name, _, _ in
   guard let name else { return }
   let request = name.rawValue as String
@@ -95,7 +107,7 @@ private enum IOSBasicRecoveryGate {
   }
 
   private static func readFile(_ name: String, count: Int) -> (Data, UInt64) {
-    let directory = IOSWalletFiles.forApp().directory
+    let directory = IOSWalletStorage.defaultDirectory
     var parent = stat()
     precondition(lstat(directory.path, &parent) == 0 && parent.st_mode & S_IFMT == S_IFDIR)
     precondition(parent.st_uid == getuid() && parent.st_mode & 0o777 == 0o700)
@@ -115,7 +127,7 @@ private enum IOSBasicRecoveryGate {
   }
 
   private static func attempts(root: Data) -> Int {
-    let sealed = readFile("attempts.bin", count: IOSWalletFiles.counterBytes).0
+    let sealed = readFile("attempts.bin", count: Int(VAULT_LIMIT_WALLET_COUNTER_BYTES)).0
     let box = try! ChaChaPoly.SealedBox(combined: sealed)
     let key = root.withUnsafeBytes { SymmetricKey(data: UnsafeRawBufferPointer(rebasing: $0[32..<64])) }
     var plain = try! ChaChaPoly.open(box, using: key,
@@ -129,17 +141,17 @@ private enum IOSBasicRecoveryGate {
   private static func injectDocumentFault() {
     precondition(!checkpoints.contains(where: { $0["step"] as? String == "faultInjected" }))
     precondition(nativeIdle())
-    let before = readFile("wallets.bin", count: IOSWalletFiles.documentBytes)
-    let location = IOSWalletFiles.forApp().directory.appendingPathComponent("wallets.bin")
+    let before = readFile("wallets.bin", count: Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES))
+    let location = IOSWalletStorage.defaultDirectory.appendingPathComponent("wallets.bin")
     let descriptor = open(location.path, O_WRONLY | O_NOFOLLOW)
     precondition(descriptor >= 0)
     defer { precondition(close(descriptor) == 0) }
     var info = stat()
     precondition(fstat(descriptor, &info) == 0 && UInt64(info.st_ino) == before.1)
-    precondition(info.st_nlink == 1 && info.st_uid == getuid() && info.st_size == IOSWalletFiles.documentBytes)
+    precondition(info.st_nlink == 1 && info.st_uid == getuid() && info.st_size == Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES))
     var byte = before.0[12] ^ 1
     precondition(pwrite(descriptor, &byte, 1, 12) == 1 && fsync(descriptor) == 0)
-    let after = readFile("wallets.bin", count: IOSWalletFiles.documentBytes)
+    let after = readFile("wallets.bin", count: Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES))
     precondition(after.1 == before.1 && before.0.enumerated().allSatisfy {
       after.0[$0.offset] == ($0.offset == 12 ? $0.element ^ 1 : $0.element)
     })
@@ -168,7 +180,7 @@ private enum IOSBasicRecoveryGate {
     precondition(root.count == 64 && authenticationSnapshot?().isEmpty == true)
     if step == "faultInjected" { injectDocumentFault() }
     if step == "addresses" { addresses = addressSnapshot!() }
-    let document = readFile("wallets.bin", count: IOSWalletFiles.documentBytes)
+    let document = readFile("wallets.bin", count: Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES))
     let currentReads = keychain.reads
     checkpoints.append(["step": step, "protectedReads": currentReads,
       "readDelta": currentReads - readBaseline, "attemptFailures": attempts(root: root),
@@ -4080,9 +4092,9 @@ enum IOSAppE2E {
     let admission = IOSRustAdmission()
     // This excluded signing catalog uses the production root/document/selected-slot
     // transaction. Only its OS Keychain/authentication adapter is synthetic.
-    let multiWallet: IOSMultiWalletStore
+    let directory = IOSWalletStorage.defaultDirectory
+    let syntheticRoot = IOSWalletRootStore(keychain: keychain)
     if IOSSystemKeychainE2E.enabled {
-      let directory = IOSWalletFiles.forApp().directory
       let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
       if IOSSystemKeychainE2E.resumingAfterLastRemoval || IOSSystemKeychainE2E.resumingStoredWallet {
         // This is a new process over the same real Keychain and files. Never
@@ -4098,25 +4110,19 @@ enum IOSAppE2E {
         precondition((try? root.present()) == false,
           "The System Keychain lane requires an empty owned Simulator Keychain")
       }
-      // Simulator Foundation does not report NSFileProtectionKey even after
-      // the real protection setter succeeds. This focused test adapter verifies
-      // only that metadata assertion by inode, while production checks and the
-      // actual files, permissions, backup exclusion and F_FULLFSYNC stay intact.
-      let files = IOSWalletFiles(
-        directory: directory,
-        testProtectionVerification: { location in
-          let attributes = try FileManager.default.attributesOfItem(
-            atPath: location.path)
-          var isDirectory: ObjCBool = false
-          guard FileManager.default.fileExists(
-                  atPath: location.path, isDirectory: &isDirectory),
-                (attributes[.posixPermissions] as? NSNumber)?.intValue ==
-                  (isDirectory.boolValue ? 0o700 : 0o600),
-                try location.resourceValues(forKeys: [.isExcludedFromBackupKey])
-                  .isExcludedFromBackup == true else {
-            throw IOSVaultFailure.corrupt
-          }
-        })
+    } else if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
+      // Remove the fixture directory BEFORE the worker installs the real area.
+      try! FileManager.default.removeItem(at: directory)
+    }
+    // Install the real Rust vault area on a worker before any wallet command.
+    // Production protection callbacks run the same metadata checks as the
+    // focused Simulator fixture, while actual F_FULLFSYNC and files stay live.
+    DispatchQueue.global(qos: .userInitiated).sync {
+      precondition(IOSWalletStorage.shared.ensureInstalled(), "Vault storage install failed")
+    }
+    let multiWallet: IOSMultiWalletStore
+    if IOSSystemKeychainE2E.enabled {
+      let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
       IOSWalletSecurityLog.testProtectionVerification = { location, isDirectory in
         let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
         guard (attributes[.posixPermissions] as? NSNumber)?.intValue == (isDirectory ? 0o700 : 0o600),
@@ -4125,28 +4131,15 @@ enum IOSAppE2E {
         }
       }
       if IOSSystemKeychainE2E.resumingAfterLastRemoval {
-        precondition((try? files.startupHint()) == false,
+        precondition(!e2eStartupHint(),
           "The previous process must leave a real zero-slot document")
       } else if IOSSystemKeychainE2E.resumingStoredWallet {
-        precondition((try? files.startupHint()) == true,
+        precondition(e2eStartupHint(),
           "The previous process must leave a committed real wallet")
       }
-      multiWallet = IOSMultiWalletStore(files: files, roots: root)
+      multiWallet = IOSMultiWalletStore(roots: root)
     } else {
-      let directory = IOSWalletFiles.forApp().directory
-      if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
-        try! FileManager.default.removeItem(at: directory)
-      }
-      let files = IOSWalletFiles(directory: directory, testProtectionVerification: { location in
-        let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory),
-              (attributes[.posixPermissions] as? NSNumber)?.intValue ==
-                (isDirectory.boolValue ? 0o700 : 0o600),
-              try location.resourceValues(forKeys: [.isExcludedFromBackupKey])
-                .isExcludedFromBackup == true else { throw IOSVaultFailure.corrupt }
-      })
-      multiWallet = IOSMultiWalletStore(files: files, roots: IOSWalletRootStore(keychain: keychain))
+      multiWallet = IOSMultiWalletStore(roots: syntheticRoot)
     }
     let coordinator = IOSVaultCoordinator(admission: admission,
       sessions: IOSAppE2ESessions(), testMultiWallet: multiWallet)
