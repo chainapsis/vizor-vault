@@ -1308,6 +1308,56 @@ fn ending_a_ticket_while_closing_clears_the_owed_close_for_settle() {
 }
 
 #[test]
+fn viewing_stale_when_a_lock_took_the_context_is_external_draining_not_a_fault() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"stale race", b"stale race", 1_001);
+    let claim = Arc::clone(
+        healthy_lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .authorization
+            .as_ref()
+            .unwrap(),
+    );
+    // Between the drain's owner check and `cancel_inner`, a Lock takes the
+    // pending context into its own closing slot and owns that cleanup.
+    BEFORE_CANCEL_INNER.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(|| {
+            let mut owner = healthy_lock().unwrap();
+            let pending = owner.pending_hidden.take().unwrap();
+            owner.closing_hidden = Some(ClosingHiddenContext {
+                token: pending.token,
+                authorization: pending.authorization,
+                identity: pending.staged,
+                kind: ClosingKind::WalletLockClose,
+                round_closing: None,
+            });
+        }));
+    });
+    assert_eq!(vault_extra_word_cancel(ticket, 1_004).reply, 0);
+    assert_eq!(vault_work_faults(), 0);
+    let waiting = vault_extra_word_snapshot(ticket);
+    assert_eq!(waiting.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
+    assert_eq!(waiting.flags & VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN, 0);
+    assert_eq!(effects_done(ticket, 0, 1_006).reply, 0);
+    // The Lock finishes the close; the next retry sees the context gone and
+    // the flow ends cleanly.
+    drop(claim);
+    healthy_lock().unwrap().closing_hidden = None;
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 1_016, FRONT, 0);
+    let done = vault_extra_word_snapshot(ticket);
+    assert_eq!(done.phase, VAULT_EXTRA_WORD_PHASE_CANCELLED);
+    assert_eq!(done.outcome, VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
+    assert_eq!(vault_work_faults(), 0);
+    finish_clean(ticket);
+}
+
+#[test]
 fn legacy_lifecycle_never_emits_bit_31_without_an_s5b_flow() {
     let _global = crate::global_c_abi_test_guard();
     let payload = payload();

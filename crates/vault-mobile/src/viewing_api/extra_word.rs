@@ -79,6 +79,8 @@ thread_local! {
         std::cell::RefCell::new(None);
     static AFTER_ACK_LOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         std::cell::RefCell::new(None);
+    static BEFORE_CANCEL_INNER: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
 }
 
 const CAPABILITY_BYTES: usize = 32;
@@ -679,6 +681,12 @@ fn drain_context_step(ticket: u64, now_ms: u64) {
     };
     let status = match action {
         Action::Cancel(mut handle) => {
+            #[cfg(test)]
+            BEFORE_CANCEL_INNER.with(|hook| {
+                if let Some(hook) = hook.borrow_mut().take() {
+                    hook();
+                }
+            });
             let status = passphrase_context::cancel_inner(&handle);
             handle.zeroize();
             status
@@ -723,7 +731,7 @@ fn drain_context_step(ticket: u64, now_ms: u64) {
             flow.retry_at_ms = 0;
             flow.retry_delay_ms = RETRY_FIRST_MS;
         }
-        VaultNativeStatus::Pending => {
+        VaultNativeStatus::Pending | VaultNativeStatus::ViewingStale => {
             let delay = flow.retry_delay_ms.clamp(RETRY_FIRST_MS, RETRY_MAX_MS);
             flow.retry_delay_ms = delay.saturating_mul(2).min(RETRY_MAX_MS);
             flow.retry_at_ms = now_ms.saturating_add(delay);
