@@ -68,6 +68,7 @@ internal class QrCameraView(
         return source
     }
     private var physicalCloseDone = false
+    private var physicalCloseClosing = false
     private val physicalCloseWaiters = mutableListOf<(Boolean) -> Unit>()
     private val previewView = PreviewView(activity).apply {
         scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -330,46 +331,55 @@ internal class QrCameraView(
             firstVideoFrameSent && activity.foregroundNow() && activity.hasWindowFocus()
 
     override fun closeCameraPhysically(completion: (Boolean) -> Unit) {
-        performPhysicalClose(completion)
-    }
-
-    private fun performPhysicalClose(completion: (Boolean) -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { closeCameraPhysically(completion) }
+            return
+        }
         val current = lease
         if (current == null) { completion(false); return }
         synchronized(this) {
             if (physicalCloseDone) { completion(true); return }
             physicalCloseWaiters.add(completion)
+            if (physicalCloseClosing) return
+            physicalCloseClosing = true
         }
-        val finish = close@{
-            val waiters = synchronized(this) {
-                if (physicalCloseDone) return@synchronized emptyList<(Boolean) -> Unit>()
-                physicalCloseDone = true
-                physicalCloseWaiters.toList().also { physicalCloseWaiters.clear() }
+        closed = true
+        paused = false
+        fenced = false
+        previewStreaming = false
+        previewView.visibility = View.INVISIBLE
+        previewObserver?.let { previewView.previewStreamState.removeObserver(it) }
+        previewObserver = null
+        torch.closeTorch()
+        val localAnalysis = analysis
+        val localPreview = preview
+        val localProvider = cameraProvider
+        val finish = {
+            val waiters = synchronized(this) { physicalCloseWaiters.toList().also { physicalCloseWaiters.clear() } }
+            var ok = true
+            try {
+                localAnalysis?.clearAnalyzer()
+                localPreview?.setSurfaceProvider(null)
+                val uses = listOfNotNull(localPreview, localAnalysis)
+                if (uses.isNotEmpty()) localProvider?.unbind(*uses.toTypedArray())
+            } catch (_: Throwable) {
+                ok = false
             }
-            if (waiters.isNotEmpty()) {
-                closed = true
-                paused = false
-                fenced = false
-                previewStreaming = false
-                previewView.visibility = View.INVISIBLE
-                torch.closeTorch()
-                previewObserver?.let { previewView.previewStreamState.removeObserver(it) }
-                previewObserver = null
-                try {
-                    analysis?.clearAnalyzer()
-                    preview?.setSurfaceProvider(null)
-                    val uses = listOfNotNull(preview, analysis)
-                    if (uses.isNotEmpty()) cameraProvider?.unbind(*uses.toTypedArray())
+            synchronized(this) {
+                physicalCloseClosing = false
+                if (ok) {
+                    physicalCloseDone = true
                     camera = null; preview = null; analysis = null; cameraProvider = null
-                } catch (_: Throwable) {
-                    waiters.forEach { runCatching { it(false) } }
-                    return@close Unit
                 }
-                RustCameraAdapter.reportHiddenOnce(current.cameraId, 0)
-                waiters.forEach { runCatching { it(true) } }
             }
+            if (ok) RustCameraAdapter.reportHiddenOnce(current.cameraId, 0)
+            waiters.forEach { runCatching { it(ok) } }
         }
-        worker.execute { mainHandler.post { finish() } }
+        try {
+            worker.execute { mainHandler.post(finish) }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            mainHandler.post(finish)
+        }
     }
 
     override fun stop(record: ScanCaptureRecord) {
