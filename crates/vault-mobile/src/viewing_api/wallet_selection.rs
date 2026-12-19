@@ -20,8 +20,8 @@ pub(crate) use read::{read_selected_authorized, read_selected_for_protected_inte
 #[cfg(test)]
 pub(crate) use read::{read_selected_for_network, reopen_attempts_on_this_thread};
 pub(crate) use setup::{
-    begin_addition, begin_setup, claim_addition, commit_setup_switch, renew_addition_setup,
-    return_addition_setup, setup_is_current, take_addition_setup,
+    addition_attempt_is_current, begin_addition, begin_setup, claim_addition, commit_setup_switch,
+    renew_addition_setup, return_addition_setup, setup_is_current, take_addition_setup,
 };
 pub(crate) use switch::cancel_switch;
 use switch::start_switch;

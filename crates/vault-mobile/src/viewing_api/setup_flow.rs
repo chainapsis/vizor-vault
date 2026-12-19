@@ -467,6 +467,7 @@ struct SetupFlow {
     terminal_retry_delay_ms: u64,
     terminal_late_announced: bool,
     terminal_fallback: Option<(Phase, u32, u32)>,
+    terminal_reason: Option<RevokeReason>,
     work_issued: bool,
     input: RecoveryInput,
     feedback: u32,
@@ -475,7 +476,7 @@ struct SetupFlow {
     saving_revision: u32,
     entry: EntryKind,
     addition_result: u32,
-    addition_pending: Option<([u8; 8], bool)>,
+    addition_pending: Option<([u8; 8], bool, bool)>,
 }
 
 impl SetupFlow {
@@ -534,6 +535,7 @@ impl SetupFlow {
             terminal_retry_delay_ms: RETRY_FIRST_MS,
             terminal_late_announced: false,
             terminal_fallback: None,
+            terminal_reason: None,
             work_issued: false,
             input: RecoveryInput::default(),
             feedback: VAULT_SETUP_FEEDBACK_NONE,
@@ -599,10 +601,12 @@ impl SetupFlow {
             && outcome != VAULT_SETUP_OUTCOME_COMPLETED
             && self.addition_result == 0
         {
-            let allow_renew = outcome == VAULT_SETUP_OUTCOME_CANCELLED
+            let lock_reason = self.terminal_reason == Some(RevokeReason::Lock);
+            let allow_renew = !lock_reason
+                && outcome == VAULT_SETUP_OUTCOME_CANCELLED
                 && self.quiz_cleanup_clean
                 && matches!(self.quiz_end, SETUP_CAUSE_NONE | SETUP_CAUSE_CANCELLED);
-            self.addition_pending = Some((attempt, allow_renew));
+            self.addition_pending = Some((attempt, allow_renew, lock_reason));
         }
         if outcome == VAULT_SETUP_OUTCOME_COMPLETED {
             self.authorization.zeroize();
@@ -1295,6 +1299,7 @@ fn revoke(flow: &mut SetupFlow, words: &mut WordBorrows, reason: RevokeReason, n
             return;
         }
     }
+    flow.terminal_reason = Some(reason);
     flow.quiz_end = stronger_cause(flow.quiz_end, reason.cause());
     if flow.quiz_protected || flow.quiz_end != SETUP_CAUSE_NONE {
         flow.quiz_cleanup_clean = flow.quiz_cleanup_clean && reason == RevokeReason::User;
@@ -1331,6 +1336,7 @@ fn revoke(flow: &mut SetupFlow, words: &mut WordBorrows, reason: RevokeReason, n
 }
 
 fn terminal_after_deadline(flow: &mut SetupFlow, reason: RevokeReason) {
+    flow.terminal_reason = Some(reason);
     flow.quiz_end = stronger_cause(flow.quiz_end, reason.cause());
     flow.settle(
         Phase::Failed,
@@ -1386,10 +1392,10 @@ pub(super) fn finalize_deferred(now_ms: u64) {
                 None
             }
         };
-        let Some((attempt, allow_renew)) = pending else {
+        let Some((attempt, allow_renew, lock_reason)) = pending else {
             return;
         };
-        let decision = crate::wallet_api::setup_finish_addition(attempt, allow_renew);
+        let decision = crate::wallet_api::setup_finish_addition(attempt, allow_renew, lock_reason);
         let flag = match decision {
             crate::wallet_api::WalletSetupAddition::Renewed => VAULT_SETUP_FLAG_ADDITION_RENEWED,
             crate::wallet_api::WalletSetupAddition::Locked => VAULT_SETUP_FLAG_ADDITION_LOCKED,
@@ -1831,7 +1837,7 @@ fn setup_begin_inner(ticket: u64, mode: u32, now_ms: u64, facts: u32) -> VaultLi
     };
     let Ok(mut owner) = healthy_lock() else {
         if let EntryKind::Addition(attempt) = entry {
-            let _ = crate::wallet_api::setup_finish_addition(attempt, false);
+            let _ = crate::wallet_api::setup_finish_addition(attempt, false, false);
         }
         let mut result = refused_result(VAULT_SETUP_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
@@ -1844,7 +1850,7 @@ fn setup_begin_inner(ticket: u64, mode: u32, now_ms: u64, facts: u32) -> VaultLi
         };
         drop(owner);
         if let Some(attempt) = addition {
-            let _ = crate::wallet_api::setup_finish_addition(attempt, false);
+            let _ = crate::wallet_api::setup_finish_addition(attempt, false, false);
         }
         return refused_result(reply);
     }
@@ -3877,6 +3883,9 @@ fn terminal_work_done(
 }
 
 fn terminal_uncertain_flow(flow: &mut SetupFlow, now_ms: u64) {
+    if let Some((attempt, _, lock_reason)) = flow.addition_pending.take() {
+        flow.addition_pending = Some((attempt, false, lock_reason));
+    }
     flow.now_ms = now_ms;
     flow.action = 0;
     flow.unacked = false;

@@ -985,14 +985,21 @@ pub(crate) fn setup_entry_prepare(ticket: u64) -> Result<WalletSetupEntry, Multi
 /// Ends a claimed addition flow after its terminal cleanup: renew the one-use
 /// addition permission through the same command 26 rules when cancellation and
 /// quiz cleanup allow it, otherwise lock the wallet. Called with no lock held.
-pub(crate) fn setup_finish_addition(attempt: [u8; 8], allow_renew: bool) -> WalletSetupAddition {
+pub(crate) fn setup_finish_addition(
+    attempt: [u8; 8],
+    allow_renew: bool,
+    lock_reason: bool,
+) -> WalletSetupAddition {
     if allow_renew {
         let fields: [&[u8]; 8] = [&[], &[], &[], &[], &[], &[], &attempt, &[]];
         if addition::renew_addition(fields).is_ok() {
             return WalletSetupAddition::Renewed;
         }
     }
-    let _ = selection::lock();
+    let epoch = u64::from_be_bytes(attempt);
+    if !lock_reason && selection::addition_attempt_is_current(epoch) {
+        let _ = selection::lock();
+    }
     WalletSetupAddition::Locked
 }
 

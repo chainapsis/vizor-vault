@@ -4582,6 +4582,68 @@ fn occupied_addition_completes_through_real_wallet_commands() {
 }
 
 #[test]
+fn user_lock_after_addition_grant_keeps_the_lock_receipt_valid() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _root = prepare_occupied_addition();
+    let ticket = begin_create();
+    let child = credential_ticket();
+    choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    child_done(ticket, child, 1, Some(AUTH), NOW);
+    let lock = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_USER_LOCK,
+        NOW + 1,
+        FOREGROUND,
+        0,
+    );
+    assert_eq!(lock.status, VaultNativeStatus::Ok);
+    assert_ne!(lock.ticket, 0, "user Lock ticket");
+    for _ in 0..4 {
+        let drained = crate::vault_lifecycle_event(
+            crate::viewing_api::lifecycle::LIFECYCLE_DRAIN,
+            NOW + 1,
+            0,
+            0,
+        );
+        assert_eq!(drained.status, VaultNativeStatus::Ok);
+    }
+    let seen = drive_terminal_releases(ticket, NOW + 2);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+    assert_eq!(seen[0].1.as_slice(), &AUTH);
+    let snap = snapshot(ticket);
+    assert_ne!(snap.flags & VAULT_SETUP_FLAG_ADDITION_LOCKED, 0);
+    assert_eq!(snap.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED, 0);
+    let _ = crate::vault_work_end(child);
+    let _ = crate::vault_work_end(ticket);
+    let mut answer = None;
+    for _ in 0..16 {
+        let _ = crate::vault_lifecycle_event(
+            crate::viewing_api::lifecycle::LIFECYCLE_DRAIN,
+            NOW + 3,
+            0,
+            0,
+        );
+        let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 4, FOREGROUND, lock.ticket);
+        if wake.reply != 0 {
+            answer = Some(wake);
+            break;
+        }
+    }
+    let answer = answer.expect("the user Lock answer arrives");
+    assert_eq!(
+        answer.reply,
+        crate::viewing_api::lifecycle::LIFECYCLE_REPLY_LOCKED,
+        "cleanup must not invalidate the user's own Lock receipt"
+    );
+    assert_ne!(
+        answer.effects & crate::viewing_api::lifecycle::LIFECYCLE_EFFECT_RESUME,
+        0,
+        "the user's Lock resume effect is kept"
+    );
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+}
+
+#[test]
 fn stale_addition_claim_is_refused() {
     // Occupied store without a pending transfer: claim of a stale addition fails.
     let _guard = crate::global_c_abi_test_guard();
