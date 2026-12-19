@@ -352,10 +352,11 @@ fn no_slot_entries_keep_todays_results_healthy_and_poisoned() {
     assert_eq!(crate::vault_unified_report(999, 1, 0, 0), report);
     let mut selected = VaultLifecycleResult::new(0, 0);
     selected.status = VaultNativeStatus::InvalidInput;
-    // SAFETY: Null pointers with zero lengths are never read.
+    let empty: [u8; 0] = [];
+    // SAFETY: Empty slices with zero lengths are never read.
     assert_eq!(
         unsafe {
-            crate::vault_flow_selected_event(999, std::ptr::null(), 0, std::ptr::null(), 0, 0)
+            crate::vault_flow_selected_event(999, empty.as_ptr(), 0, empty.as_ptr(), 0, 0)
         },
         selected
     );
@@ -391,10 +392,10 @@ fn no_slot_entries_keep_todays_results_healthy_and_poisoned() {
     assert_eq!(crate::vault_unified_report(999, 1, 0, 0), report);
     let mut selected = VaultLifecycleResult::new(0, 0);
     selected.status = VaultNativeStatus::InvalidInput;
-    // SAFETY: Null pointers with zero lengths are never read.
+    // SAFETY: Empty slices with zero lengths are never read.
     assert_eq!(
         unsafe {
-            crate::vault_flow_selected_event(999, std::ptr::null(), 0, std::ptr::null(), 0, 0)
+            crate::vault_flow_selected_event(999, empty.as_ptr(), 0, empty.as_ptr(), 0, 0)
         },
         selected
     );

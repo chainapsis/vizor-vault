@@ -1632,9 +1632,10 @@ fn pending_camera_effects_and_wake_reach_every_direct_entry() {
     assert_eq!(report.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
 
     closing();
-    // SAFETY: Null pointers with zero lengths are never read.
+    let empty: [u8; 0] = [];
+    // SAFETY: Empty slices with zero lengths are never read.
     let selected = unsafe {
-        crate::vault_flow_selected_event(999, std::ptr::null(), 0, std::ptr::null(), 0, 0)
+        crate::vault_flow_selected_event(999, empty.as_ptr(), 0, empty.as_ptr(), 0, 0)
     };
     assert_eq!(selected.status, VaultNativeStatus::InvalidInput);
     assert_ne!(selected.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
