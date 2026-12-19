@@ -1981,6 +1981,11 @@ fn setup_begin_refusal(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<
         || crate::viewing_api::network::mutation_pending(owner)
         || owner.setup.addition.running()
         || owner.protected.slot_busy()
+        || owner
+            .setup
+            .flow
+            .as_ref()
+            .is_some_and(|flow| flow.addition_pending.is_some())
         || owner.private_work.kinds() != 1 << VAULT_WORK_SETUP
         || owner.private_work.kinds_of(&[ticket]) != 1 << VAULT_WORK_SETUP
         || owner.setup.flow.as_ref().is_some_and(|flow| {
