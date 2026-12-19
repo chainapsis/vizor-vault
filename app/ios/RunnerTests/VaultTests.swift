@@ -5516,8 +5516,8 @@ final class VaultTests: XCTestCase {
           unlocked.fulfill()
         }
       }
-      waitForWalletPIN(in: context.root)
-      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+      waitForRustUnlockChallenge(in: peer)
+      onMain { enterRustUnlockPIN([1, 2, 3, 4, 5, 6], in: peer) }
       wait(for: [unlocked], timeout: 8)
       XCTAssertEqual((inspectReply as? [String: Any])?["status"] as? String, "opened")
     }
@@ -9003,8 +9003,8 @@ final class VaultTests: XCTestCase {
           opened.fulfill()
         }
       }
-      waitForWalletPIN(in: context.root)
-      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+      waitForRustUnlockChallenge(in: peer)
+      onMain { enterRustUnlockPIN([1, 2, 3, 4, 5, 6], in: peer) }
       wait(for: [opened], timeout: 8)
       let phraseClosed = expectation(description: "fresh protected phrase request can ask and cancel normally")
       onMain {
@@ -9131,7 +9131,7 @@ final class VaultTests: XCTestCase {
       let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
         testPresentationSafe: { true }, testMultiWallet: store)
       let old = NativeBridgeTestMessenger(), next = NativeBridgeTestMessenger()
       let context = try privacyWindow(bridge, old)
@@ -9146,10 +9146,10 @@ final class VaultTests: XCTestCase {
           original = $0; replied = true; ended.fulfill()
         }
       }
-      waitForWalletPIN(in: context.root)
+      waitForRustUnlockChallenge(in: old)
       let stale = try XCTUnwrap(onMainValue { old.credentialChallenge })
       keychain.onCopy = { entered.fulfill(); _ = release.wait(timeout: .now() + 8) }
-      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+      onMain { enterRustUnlockPIN([1, 2, 3, 4, 5, 6], in: old) }
       wait(for: [entered], timeout: 3)
       var successor: UIViewController!, window: UIWindow!, oldRoot: UIView!
       try onMain {
@@ -9188,7 +9188,7 @@ final class VaultTests: XCTestCase {
           freshEnded.fulfill()
         }
       }
-      waitForWalletPIN(in: successor)
+      waitForRustUnlockChallenge(in: next)
       onMain {
         XCTAssertEqual(next.credentialChallenge?["purpose"] as? String, "unlock")
         XCTAssertEqual(next.credentialAction(.cancel), .accepted)
@@ -9204,7 +9204,7 @@ final class VaultTests: XCTestCase {
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       try store.lock()
       let admission = IOSRustAdmission()
-      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(
+      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store),
         admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
@@ -9213,7 +9213,7 @@ final class VaultTests: XCTestCase {
       defer { onMain { context.close() } }
       let finished = expectation(description: "detached operation actually ended")
       onMain { old.call("vaultInspect", arguments: ["version": 2]) { _ in finished.fulfill() } }
-      waitForWalletPIN(in: context.root)
+      waitForRustUnlockChallenge(in: old)
       let stale = try XCTUnwrap(onMainValue { old.credentialChallenge })
       var successor: UIViewController!, window: UIWindow!
       try onMain {

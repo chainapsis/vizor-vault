@@ -488,6 +488,10 @@ final class IOSRustCredentialRelay {
       worker.async { [weak self] in
         guard let self else { return }
         _ = vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, self.nowMs())
+        let snap = self.readSnapshot(ticket)
+        if snap.ticket == ticket, snap.revision != 0 {
+          _ = vault_credential_ack_action(ticket, snap.revision, self.nowMs())
+        }
         DispatchQueue.main.async {
           work.end(confirmed: true)
           reply(IOSCredentialOperationOwner.failure(id, code))
@@ -655,11 +659,11 @@ final class IOSRustCredentialRelay {
       syncAgain = false
       guard let flow = active, !flow.settling else { break }
       let snap = readSnapshot(flow.ticket)
-      guard snap.ticket == flow.ticket else {
+      if snap.ticket != flow.ticket {
         erasePendingPIN()
         clearRetryTimer()
         let fallback = IOSRustCredentialOutcome.absent
-        finishOnWorker(flow, outcome: fallback)
+        finishOnWorker(flow, outcome: fallback, revision: 0)
         break
       }
       // Rust's off-main cleanup worker still owns a release; the outcome is
@@ -672,7 +676,7 @@ final class IOSRustCredentialRelay {
       if snap.outcome.isTerminal {
         erasePendingPIN()
         clearRetryTimer()
-        finishOnWorker(flow, outcome: snap.outcome)
+        finishOnWorker(flow, outcome: snap.outcome, revision: snap.revision)
         break
       }
       guard snap.action != 0 else { break }
@@ -935,7 +939,7 @@ final class IOSRustCredentialRelay {
     applyResultOnMain(ack)
   }
 
-  private func finishOnWorker(_ flow: ActiveFlow, outcome: IOSRustCredentialOutcome) {
+  private func finishOnWorker(_ flow: ActiveFlow, outcome: IOSRustCredentialOutcome, revision: UInt32) {
     guard !flow.settling else { return }
     flow.settling = true
     let ticket = flow.ticket
@@ -957,7 +961,9 @@ final class IOSRustCredentialRelay {
         }
       }
       DispatchQueue.main.async {
-        self.finalizeOnMain(flow, outcome: outcome, wasCancelled: wasCancelled, cleanupUncertain: cleanupUncertain)
+        self.finalizeOnMain(
+          flow, outcome: outcome, revision: revision,
+          wasCancelled: wasCancelled, cleanupUncertain: cleanupUncertain)
       }
     }
   }
@@ -985,12 +991,16 @@ final class IOSRustCredentialRelay {
   private func finalizeOnMain(
     _ flow: ActiveFlow,
     outcome: IOSRustCredentialOutcome,
+    revision: UInt32,
     wasCancelled: UInt32?,
     cleanupUncertain: Bool
   ) {
     guard active === flow else { return }
     erasePendingPIN()
     clearRetryTimer()
+    if revision != 0 {
+      _ = vault_credential_ack_action(flow.ticket, revision, nowMs())
+    }
     let confirmed = !cleanupUncertain
     if !confirmed { flow.storageUse.block() }
     flow.storageUse.close()
@@ -1001,6 +1011,8 @@ final class IOSRustCredentialRelay {
     let rawTerminal: [String: Any]
     if !finalConfirmed {
       rawTerminal = IOSCredentialOperationOwner.failure(flow.id, "cleanupUncertain")
+    } else if wasCancelled == VAULT_CREDENTIAL_REASON_DETACHED {
+      rawTerminal = IOSCredentialOperationOwner.failure(flow.id, "inactive")
     } else if outcome.isCompleted {
       if wasCancelled != nil {
         rawTerminal = Self.donePayload(
