@@ -605,19 +605,17 @@ class AndroidMultiWalletStoreTest {
             fixture.close()
         }
 
-        @Test fun aSuccessfulCheckReportsClearedFailuresAndKeepsItsReplyChecks() {
-            for (extra in listOf(ByteArray(0), byteArrayOf(5), byteArrayOf(-1))) {
-                val fixture = fixture(); fixture.installRootAndDocument()
-                fixture.wallet.ackExtra = extra
-                val lifetime = activeLifetime(); val ticket = lifetime.reserve()
-                fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x45 }).use { authorization ->
-                    authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
-                        assertTrue(attempt.commit(lifetime, ticket).isEmpty())
-                    }
+        @Test fun aSuccessfulCheckNotifiesClearedFailuresWithoutAnExtraByte() {
+            val fixture = fixture(); fixture.installRootAndDocument()
+            val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+            fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x45 }).use { authorization ->
+                authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                    assertTrue(attempt.commit(lifetime, ticket).isEmpty())
                 }
-                assertEquals(extra.map { it.toInt() and 255 }, fixture.clearedFailures)
-                fixture.close()
             }
+            assertEquals(1, fixture.clearedFailureSignals)
+            assertTrue(checkNotNull(fixture.wallet.ackReply).extra.isEmpty())
+            fixture.close()
         }
 
         @Test fun accountVerificationRejectsAnUnexpectedGrantInsteadOfCallingProtectedRead() {
@@ -1020,6 +1018,71 @@ class AndroidMultiWalletStoreTest {
         override fun close() = fixture.close()
     }
 
+    @Test
+    fun cancelLockOrBackgroundWhileCommitIsHeldReportsStorageInsteadOfCancelled() {
+        for (action in listOf("cancel", "lock", "background")) {
+            val f = coordinatorFixture()
+            try {
+                val entered = java.util.concurrent.CountDownLatch(1)
+                val release = java.util.concurrent.CountDownLatch(1)
+                f.fixture.wallet.commitEntered = entered
+                f.fixture.wallet.commitRelease = release
+                f.start(5)
+                f.biometric.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+                val worker = f.scheduler.workers.removeFirst()
+                val commitThread = Thread { worker() }.also { it.start() }
+                assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                when (action) {
+                    "cancel" -> f.coordinator.cancel()
+                    "lock" -> { assertTrue(f.fixture.wallet.lock()); f.coordinator.cancel() }
+                    "background" -> f.coordinator.stop()
+                }
+                release.countDown()
+                commitThread.join(2000)
+                assertFalse(commitThread.isAlive)
+                f.scheduler.drain()
+                val failure = checkNotNull(checkNotNull(f.result).exceptionOrNull()) as VaultFailure
+                assertEquals(action, VaultFailureCode.STORAGE, failure.code)
+                assertEquals(1, f.fixture.wallet.commitCalls)
+                assertTrue(action, f.coordinator.hasCleanupFault)
+            } finally { f.close() }
+        }
+    }
+
+    @Test
+    fun deleteInstallFailureRefusesWithoutGateFaultAndRetriesInSameOwner() {
+        val f = coordinatorFixture()
+        try {
+            var calls = 0
+            f.fixture.ensureSecurityLog = { calls++; calls > 1 }
+            f.start(5)
+            f.biometric.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+            f.scheduler.drain()
+            val failure = checkNotNull(checkNotNull(f.result).exceptionOrNull()) as VaultFailure
+            assertEquals(VaultFailureCode.RETIREMENT_REFUSED, failure.code)
+            assertEquals(1, calls)
+            assertEquals(0, f.fixture.wallet.commitCalls)
+            assertEquals(0, f.fixture.wallet.acknowledgeCalls)
+            assertEquals(1, f.fixture.wallet.cancelChangeCount)
+            assertEquals(0, f.fixture.wallet.lockCount)
+            assertTrue(f.fixture.owner.isCurrent)
+            assertFalse(f.coordinator.hasCleanupFault)
+            assertTrue("Refused removal is a verified terminal result, never a gate fault",
+                verifiedCustodyCleanup(checkNotNull(f.result), f.coordinator.hasCleanupFault))
+            f.result = null
+            f.start(5)
+            f.biometric.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+            f.scheduler.drain()
+            val packet = checkNotNull(checkNotNull(f.result).getOrNull())
+            assertEquals(2, calls)
+            assertEquals(1, f.fixture.wallet.commitCalls)
+            assertEquals(0, ByteBuffer.wrap(packet).int)
+            packet.fill(0)
+            assertTrue(f.fixture.owner.isCurrent)
+            assertFalse(f.coordinator.hasCleanupFault)
+        } finally { f.close() }
+    }
+
     private fun coordinatorFixture(): CoordinatorFixture = CoordinatorFixture()
 
     private class PromptBiometricPresenter : WalletBiometricPresenter {
@@ -1180,6 +1243,29 @@ class AndroidMultiWalletStoreTest {
                     prepared.close()
                 }
             }
+        }
+    }
+
+    @Test
+    fun deleteInstallFailureRefusesBeforeCommitAndRetriesAfterInstall() {
+        fixture().use { f ->
+            f.installRootAndDocument()
+            var calls = 0
+            f.ensureSecurityLog = {
+                calls++
+                calls > 1
+            }
+            expect(VaultFailureCode.RETIREMENT_REFUSED) { f.finishAction(kind = 5) }
+            assertEquals(1, calls)
+            assertEquals(0, f.wallet.commitCalls)
+            assertEquals(0, f.wallet.acknowledgeCalls)
+            assertEquals(1, f.wallet.cancelChangeCount)
+            assertEquals(0, f.wallet.lockCount)
+            val packet = f.finishAction(kind = 5)
+            assertEquals(2, calls)
+            assertEquals(1, f.wallet.commitCalls)
+            assertEquals(0, ByteBuffer.wrap(packet).int)
+            packet.fill(0)
         }
     }
 
@@ -1587,7 +1673,9 @@ class AndroidMultiWalletStoreTest {
         val owner = gate.reserveOwner()
         var onRetireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {}
         val clearedFailures = mutableListOf<Int>()
-        var onClearedFailures: (Int) -> Unit = { clearedFailures += it }
+        var clearedFailureSignals = 0
+        var onClearedFailures: () -> Unit = { clearedFailureSignals++ }
+        var ensureSecurityLog: () -> Boolean = { true }
         var store = createStore()
             private set
 
@@ -1724,7 +1812,8 @@ class AndroidMultiWalletStoreTest {
             ensureStorage = { true },
             selectionAdmission = TestSessionDriver().selection(),
             retireBiometricEnrollment = { onRetireBiometricEnrollment(it) },
-            clearedFailures = { onClearedFailures(it) },
+            onClearedFailures = { onClearedFailures() },
+            ensureSecurityLog = { ensureSecurityLog() },
         )
 
         override fun close() {
@@ -1869,6 +1958,8 @@ class AndroidMultiWalletStoreTest {
         var commitThrows: Throwable? = null
         var omitCommitByte = false
         var commitCalls = 0
+        var commitEntered: java.util.concurrent.CountDownLatch? = null
+        var commitRelease: java.util.concurrent.CountDownLatch? = null
         val ackHandles = mutableListOf<ByteArray>()
         var lastReservedToken = ByteArray(0)
         val commandOrder = mutableListOf<Pair<Int, List<ByteArray>>>()
@@ -2027,6 +2118,8 @@ class AndroidMultiWalletStoreTest {
                 }
                 33 -> {
                     commitCalls++
+                    commitEntered?.countDown()
+                    commitRelease?.await(2, java.util.concurrent.TimeUnit.SECONDS)
                     commitThrows?.let { throw it }
                     val result = commitResult ?: if (changeDocument || currentChangesDocument)
                         WalletSettlementResult.COMMITTED_CHANGED else WalletSettlementResult.UNCHANGED

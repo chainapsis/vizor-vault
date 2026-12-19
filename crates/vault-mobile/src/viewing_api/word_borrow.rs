@@ -13,6 +13,14 @@
 /// one-based for the five quiz choices.
 pub const SETUP_BORROW_KIND_WORDS: u32 = 1;
 pub const SETUP_BORROW_KIND_QUIZ: u32 = 2;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "phrase view borrow kind generated into the C header for S6b"
+    )
+)]
+pub const SETUP_BORROW_KIND_PHRASE: u32 = 3;
 
 /// Native-reported reasons a protected display ended. Higher ranked causes win
 /// over lower ones; equal ranks keep the first cause that was recorded.
@@ -94,6 +102,7 @@ struct Borrow {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct BorrowView {
+    pub(super) ticket: u64,
     pub(super) kind: u32,
     pub(super) round: u32,
     pub(super) revision: u32,
@@ -119,10 +128,17 @@ pub(super) struct WordBorrows {
 impl WordBorrows {
     pub(super) fn view(&self) -> Option<BorrowView> {
         self.current.map(|borrow| BorrowView {
+            ticket: borrow.ticket,
             kind: borrow.kind,
             round: borrow.round,
             revision: borrow.revision,
         })
+    }
+
+    /// The borrow state for one exact owner ticket. Another flow's open
+    /// phrase borrow is not this ticket's borrow.
+    pub(super) fn view_for(&self, ticket: u64) -> Option<BorrowView> {
+        self.view().filter(|view| view.ticket == ticket)
     }
 
     pub(super) fn is_fenced(&self) -> bool {
@@ -181,12 +197,12 @@ impl WordBorrows {
         Ok(())
     }
 
-    /// The borrow for this exact ticket/revision is open and displays words.
-    pub(super) fn open_words_at(&self, ticket: u64, revision: u32) -> bool {
+    /// The borrow for this exact ticket/revision is open with this kind.
+    pub(super) fn open_at(&self, ticket: u64, revision: u32, kind: u32) -> bool {
         self.current.is_some_and(|borrow| {
             borrow.ticket == ticket
                 && borrow.revision == revision
-                && borrow.kind == SETUP_BORROW_KIND_WORDS
+                && borrow.kind == kind
                 && borrow.phase == Phase::Open
         })
     }
@@ -204,6 +220,54 @@ impl WordBorrows {
         borrow.phase = Phase::Erasing;
         borrow.cause = stronger_cause(borrow.cause, cause);
         true
+    }
+
+    /// Releases a borrow whose owning ticket ended without a native erasure
+    /// report. This is the bounded end for a dead owner; it never fences the
+    /// next flow.
+    pub(super) fn release_owner_gone(&mut self, ticket: u64) -> Option<EraseReport> {
+        let borrow = self.current?;
+        if borrow.ticket != ticket {
+            return None;
+        }
+        self.current = None;
+        let cause = if borrow.cause == SETUP_CAUSE_NONE {
+            SETUP_CAUSE_INTERRUPTED
+        } else {
+            borrow.cause
+        };
+        Some(EraseReport {
+            kind: borrow.kind,
+            round: borrow.round,
+            cause,
+            clean: true,
+        })
+    }
+
+    /// Settles a late native erase report for an orphaned borrow. Native
+    /// reports the SECRET_ERASE action revision, which is newer than the
+    /// borrow's opening revision, so the ticket is the exact identity.
+    pub(super) fn report_erase_orphan(
+        &mut self,
+        ticket: u64,
+        cause: u32,
+        clean: bool,
+    ) -> Option<EraseReport> {
+        let borrow = self.current?;
+        if borrow.ticket != ticket {
+            return None;
+        }
+        let cause = stronger_cause(borrow.cause, cause);
+        if !clean {
+            self.fenced = true;
+        }
+        self.current = None;
+        Some(EraseReport {
+            kind: borrow.kind,
+            round: borrow.round,
+            cause,
+            clean,
+        })
     }
 
     /// Native reported what erasing actually did. Only the exact active borrow
@@ -256,7 +320,7 @@ mod tests {
             Err(BorrowRefusal::Stale),
             "a consumed borrow cannot be consumed twice"
         );
-        assert!(borrows.open_words_at(7, 3));
+        assert!(borrows.open_at(7, 3, SETUP_BORROW_KIND_WORDS));
         assert!(borrows.begin_erase(7, SETUP_CAUSE_INTERRUPTED));
         assert!(
             borrows.open(7, 4, SETUP_BORROW_KIND_WORDS, 0).is_err(),
@@ -333,6 +397,51 @@ mod tests {
             stronger_cause(SETUP_CAUSE_NONE, SETUP_CAUSE_EXPIRED),
             SETUP_CAUSE_EXPIRED
         );
+    }
+
+    #[test]
+    fn orphan_report_matches_the_ticket_not_the_newer_action_revision() {
+        let mut borrows = WordBorrows::default();
+        let generation = borrows.open(21, 4, SETUP_BORROW_KIND_PHRASE, 0).unwrap();
+        borrows.consume(21, 4, generation).unwrap();
+        assert!(
+            borrows
+                .report_erase(21, 5, SETUP_CAUSE_INTERRUPTED, true)
+                .is_err()
+        );
+        assert!(borrows.view_for(21).is_some());
+        let report = borrows
+            .report_erase_orphan(21, SETUP_CAUSE_INTERRUPTED, false)
+            .expect("late orphan report");
+        assert!(!report.clean);
+        assert!(borrows.is_fenced());
+        assert!(borrows.view().is_none());
+    }
+
+    #[test]
+    fn phrase_kind_has_a_per_ticket_view_and_open_at_and_owner_gone_release() {
+        let mut borrows = WordBorrows::default();
+        let generation = borrows
+            .open(11, 2, SETUP_BORROW_KIND_PHRASE, 0)
+            .expect("phrase borrow");
+        assert!(!borrows.open_at(11, 2, SETUP_BORROW_KIND_PHRASE));
+        borrows.consume(11, 2, generation).unwrap();
+        assert!(borrows.open_at(11, 2, SETUP_BORROW_KIND_PHRASE));
+        assert!(!borrows.open_at(11, 2, SETUP_BORROW_KIND_WORDS));
+        assert_eq!(
+            borrows.view_for(11).expect("exact ticket view").kind,
+            SETUP_BORROW_KIND_PHRASE
+        );
+        assert!(borrows.view_for(12).is_none());
+        assert_eq!(borrows.view().expect("any borrow").ticket, 11);
+        let released = borrows.release_owner_gone(11).expect("owner gone release");
+        assert!(released.clean);
+        assert!(borrows.view().is_none());
+        assert!(!borrows.is_fenced());
+        assert!(borrows.release_owner_gone(11).is_none());
+        let next = borrows.open(12, 1, SETUP_BORROW_KIND_WORDS, 0).unwrap();
+        borrows.consume(12, 1, next).unwrap();
+        assert!(borrows.open_at(12, 1, SETUP_BORROW_KIND_WORDS));
     }
 
     #[test]

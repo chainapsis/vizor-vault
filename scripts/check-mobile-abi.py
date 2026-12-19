@@ -338,11 +338,42 @@ class FinishResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("response", Buffer)]
 
 
+class PolicyResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("value", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32)]
+
+
+_PUBLIC_TESTNET_STORAGE = None
+
+
+def ensure_public_testnet_storage(library):
+    """Install one private temporary vault area for this fixture process."""
+    global _PUBLIC_TESTNET_STORAGE
+    if _PUBLIC_TESTNET_STORAGE is not None:
+        return _PUBLIC_TESTNET_STORAGE
+    wallet_storage = tempfile.mkdtemp(prefix="vault-wallet-abi-")
+    atexit.register(shutil.rmtree, wallet_storage, True)
+    storage_path = wallet_storage.encode()
+    storage_source = (ctypes.c_uint8 * len(storage_path)).from_buffer_copy(storage_path)
+    library.vault_storage_install.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_void_p,
+    ]
+    library.vault_storage_install.restype = ctypes.c_uint32
+    try:
+        assert library.vault_storage_install(1, storage_source, len(storage_path), None) == 0
+    finally:
+        ctypes.memset(storage_source, 0, len(storage_source))
+    _PUBLIC_TESTNET_STORAGE = wallet_storage
+    return wallet_storage
+
+
 def authorize_public_testnet_fixture(library):
     """Create a real selected public vault and ACK its exact Testnet credential proof.
 
-    Uses the installed temporary vault area; this is C ABI evidence, not OS storage evidence.
+    Installs one private temporary vault area for this process; this is C ABI
+    evidence, not OS storage evidence.
     """
+    ensure_public_testnet_storage(library)
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {
         "vault_wallet_call": ([ctypes.c_uint32, pointer, ctypes.c_size_t], FinishResult),
@@ -714,6 +745,24 @@ def main():
         ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64,
     ]
     library.vault_lifecycle_event.restype = LifecycleResult
+    library.vault_policy_setting_logged.argtypes = [ctypes.c_uint32] * 5
+    library.vault_policy_setting_logged.restype = PolicyResult
+    library.vault_security_event.argtypes = [
+        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint32,
+    ]
+    library.vault_security_event.restype = LifecycleResult
+    library.vault_security_signal.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+        ctypes.c_uint32, ctypes.c_uint32,
+    ]
+    library.vault_security_signal.restype = LifecycleResult
+    library.vault_security_log_flush.argtypes = []
+    library.vault_security_log_flush.restype = ctypes.c_uint32
+    library.vault_security_log_read.argtypes = [
+        ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_uint32,
+        ctypes.c_uint32,
+    ]
+    library.vault_security_log_read.restype = FinishResult
     library.vault_unified_flow_snapshot.argtypes = [ctypes.c_uint64]
     library.vault_unified_flow_snapshot.restype = FlowSnapshot
     library.vault_custody_export_finish.argtypes = [Token]
@@ -1038,18 +1087,7 @@ def main():
     assert (after_rejection.status, after_rejection.network, after_rejection.epoch) == (
         initial_network.status, initial_network.network, initial_network.epoch,
     )
-    wallet_storage = tempfile.mkdtemp(prefix="vault-wallet-abi-")
-    atexit.register(shutil.rmtree, wallet_storage, True)
-    storage_path = wallet_storage.encode()
-    storage_source = (ctypes.c_uint8 * len(storage_path)).from_buffer_copy(storage_path)
-    library.vault_storage_install.argtypes = [
-        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_void_p,
-    ]
-    library.vault_storage_install.restype = ctypes.c_uint32
-    try:
-        assert library.vault_storage_install(1, storage_source, len(storage_path), None) == 0
-    finally:
-        ctypes.memset(storage_source, 0, len(storage_source))
+    wallet_storage = ensure_public_testnet_storage(library)
 
     generation, authorization = authorize_public_testnet_fixture(library)
     check_setup_abi(library)
@@ -1498,6 +1536,18 @@ def main():
     assert library.vault_viewing_invalidate() == 0
     assert library.vault_viewing_status() == 14
 
+    policy = library.vault_policy_setting_logged(2, 4, 0, 0, 0)
+    assert policy.status in (0, 7) and policy.value <= 60
+    event = library.vault_security_event(99, 0, 0, 0)
+    assert (event.status, event.effects, event.reply, event.flags, event.ticket, event.wake_ms) == (1, 0, 0, 0, 0, 0)
+    empty_session = (ctypes.c_uint8 * 8)()
+    signal = library.vault_security_signal(8, empty_session, 0, 0, 0)
+    assert (signal.status, signal.ticket) == (1, 0)
+    assert library.vault_security_log_flush() == 0
+    log_read = library.vault_security_log_read(None, 0, 0, 0)
+    assert log_read.status == 1 and not log_read.response.data and log_read.response.len == 0
+    library.vault_mobile_free(log_read.response)
+
     destination = ROOT / "artifacts/mobile-abi.json"
     destination.parent.mkdir(exist_ok=True)
     destination.write_text(json.dumps({
@@ -1516,7 +1566,8 @@ def main():
                    "Quantum-Safe keys account QR buffer and fresh purpose-6 grant consumption",
                    "viewing install staged/cancelled/stale boundary", "round foreign/stale intake exclusion",
                    "camera stop then hidden ACK before review", "round exact binding and one-use finish",
-                   "bounded response metadata and native mutable frames with paired free"],
+                   "bounded response metadata and native mutable frames with paired free",
+                   "policy and security log ABI calls"],
     }, indent=2) + "\n")
     print("Mobile C ABI: BIP39 custody, viewing/network boundaries and canonical round signing passed.")
 
