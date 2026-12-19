@@ -16,14 +16,13 @@ internal sealed class VaultOperationLifecycle(
     protected val onCustodyAdmission: () -> Unit,
     protected val nativeAccess: VaultNativeAccess,
     protected val walletAuthorizationCancel: (ByteArray) -> Boolean,
-    protected val credentialOwner: (AndroidVaultStorageGate.Owner) -> CredentialOperationOwner?,
+    protected val credentialOwner: (AndroidVaultStorageGate.Owner) -> CredentialOperationHandle?,
 ) {
     protected enum class Phase {
         INPUT,
         PREPARING,
         READY_TO_AUTHENTICATE,
         AUTHENTICATING,
-        AUTH_RETRY_READY,
         WORDS_AUTHORIZED,
         RUNNING,
         RESPONDED,
@@ -34,13 +33,11 @@ internal sealed class VaultOperationLifecycle(
     protected sealed interface Intent {
         class Create(
             val profile: AndroidVaultProfile,
-            var passcode: ByteArray,
             val draft: ByteArray,
             val answers: ByteArray,
             val restored: Boolean,
             viewing: AndroidViewingInstallOwner,
-            val passcodeRetry: (VaultFailureCode, () -> Boolean) -> Unit,
-            val setupAuthorization: ByteArray?,
+            val setupAuthorization: ByteArray,
             val setupBiometric: AndroidVaultBiometrics.PendingEnrollment?,
         ) : Intent {
             private var pendingViewing: AndroidViewingInstallOwner? = viewing
@@ -58,7 +55,6 @@ internal sealed class VaultOperationLifecycle(
             val authorization: ByteArray,
             val concealExpired: () -> Unit,
             val biometricPresented: ((Boolean) -> Unit) -> Unit,
-            val biometricEnrollmentRetired: () -> Unit,
             val biometricRemoval: WalletCredentialBinding? = null,
         ) : Intent
         class NetworkEntry(val token: ByteArray) : Intent
@@ -81,7 +77,7 @@ internal sealed class VaultOperationLifecycle(
         fun erase() {
             when (this) {
                 is Create -> {
-                    passcode.fill(0); draft.fill(0); answers.fill(0); setupAuthorization?.fill(0)
+                    draft.fill(0); answers.fill(0); setupAuthorization.fill(0)
                     try {
                         setupBiometric?.close()
                     } finally {
@@ -102,7 +98,7 @@ internal sealed class VaultOperationLifecycle(
     }
     protected class Reservation(val ticket: AndroidVaultLifetime.Ticket,
         val owner: AndroidVaultStorageGate.Owner, val use: AndroidVaultStorageGate.Use,
-        val credential: CredentialOperationOwner? = null)
+        val credential: CredentialOperationHandle? = null)
     protected class UntimedCustody(
         val owner: AndroidVaultStorageGate.Owner, val use: AndroidVaultStorageGate.Use,
     )
@@ -128,8 +124,6 @@ internal sealed class VaultOperationLifecycle(
         var phase = Phase.PREPARING
         var timer: AutoCloseable? = null
         var prompt: AutoCloseable? = null
-        var credentialPresentation: WalletCredentialHandle? = null
-        var biometricPrompt: AutoCloseable? = null
         // The native display borrows this exact array. Discard/inactivity also
         // erases bytes already delivered to its completion callback.
         var response: ByteArray? = null
@@ -164,7 +158,7 @@ internal sealed class VaultOperationLifecycle(
         scheduler.requireMain()
         lifetime.background()
         cancelKeyless()
-        cancel()
+        cancelInternal(null, "background")
     }
 
     fun lifecycleDrainApplied() {
@@ -197,7 +191,12 @@ internal sealed class VaultOperationLifecycle(
         }
     }
 
-    fun cancel(completion: ((Result<Unit>) -> Unit)? = null) {
+    fun cancel(completion: ((Result<Unit>) -> Unit)? = null) = cancelInternal(completion, null)
+
+    fun cancelForLifecycle(credentialReason: String, completion: ((Result<Unit>) -> Unit)? = null) =
+        cancelInternal(completion, credentialReason)
+
+    private fun cancelInternal(completion: ((Result<Unit>) -> Unit)?, credentialReason: String?) {
         scheduler.requireMain()
         completion?.let(cleanupWaiters::add)
         if (pendingReviewScan != null) cancelKeyless()
@@ -205,7 +204,8 @@ internal sealed class VaultOperationLifecycle(
         when {
             // Only the user's own cancellation keeps a signing review.
             current != null -> retire(current, VaultFailure(
-                if (current.intent is Intent.RoundSign) VaultFailureCode.INACTIVE else VaultFailureCode.CANCELLED))
+                if (current.intent is Intent.RoundSign) VaultFailureCode.INACTIVE else VaultFailureCode.CANCELLED),
+                credentialReason = credentialReason)
             passphraseOwner != null -> closePassphraseInput(checkNotNull(passphraseOwner),
                 VaultFailure(VaultFailureCode.CANCELLED))
             phraseDisplay != null -> retirePhraseDisplay(checkNotNull(phraseDisplay))
@@ -397,6 +397,7 @@ internal sealed class VaultOperationLifecycle(
 
     protected fun retire(
         current: Operation, failure: VaultFailure?, cleanupCompletion: ((Result<Unit>) -> Unit)? = null,
+        credentialReason: String? = null,
     ) {
         if (operation !== current) return
         cleanupsPending++
@@ -414,12 +415,17 @@ internal sealed class VaultOperationLifecycle(
         operation = null
         current.phase = Phase.FINISHED
         current.timer?.close()
-        if (current.intent is Intent.RoundSign && failure?.code == VaultFailureCode.EXPIRED)
-            current.reservation.credential?.retire("expired", interruptCredential = false)
+        if (failure != null) {
+            val native = current.reservation.credential as? NativeCredentialOperation
+            if (native != null && native.currentRequest() != null) when {
+                credentialReason != null -> native.retire(credentialReason)
+                failure.code == VaultFailureCode.EXPIRED -> native.retire("expired")
+                else -> native.cancelChild(CredentialReason.USER)
+            } else if (current.intent is Intent.RoundSign && failure.code == VaultFailureCode.EXPIRED)
+                current.reservation.credential?.retire("expired", interruptCredential = false)
+        }
         runCatching { current.prompt?.close() }
         current.prompt = null
-        runCatching { current.biometricPrompt?.close() }
-        current.biometricPrompt = null
         if (uncertainCreation || failure != null &&
             (failure.invalidatesViewing || protectedCustodyFault(current.intent, failure.code))) {
             val invalidated = runCatching { admission.transition { nativeAccess.viewingInvalidate() == 0 } }

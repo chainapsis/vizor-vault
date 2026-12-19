@@ -8,15 +8,39 @@ internal class CredentialOperationRegistry(
     private val revoked: (String, String) -> Unit,
     private val attachPrivacy: ((CredentialOperationReply) -> Unit) -> Unit,
     private val readyPrivacy: (AppPrivacyTuple) -> CredentialOperationReply,
+    private val nativeEffects: NativeCredentialEffects? = null,
+    private val nativeBackend: NativeCredentialBackend = RustCredentialNative,
 ) : CredentialOperationEndpoint {
     private var active: CredentialOperationOwner? = null
+    private var native: NativeCredentialOperation? = null
     private var detached = false
 
-    val hasPrivateWork: Boolean get() = active?.hasPrivateWork == true
+    val hasPrivateWork: Boolean
+        get() = active?.hasPrivateWork == true || native?.hasPrivateWork == true
 
+    /** Legacy Kotlin owner for passcode change (S6b) and S6c callers only. */
     fun admit(operation: String, initialReply: (CredentialOperationStep) -> Unit,
         current: () -> Boolean, cancelParent: () -> Unit): CredentialOperationOwner {
         return create(operation, initialReply, current, cancelParent, workEffects)
+    }
+
+    /** Rust owns the S6a flow; exactly one legacy or Rust operation may be live. */
+    fun admitNative(operation: String, initialReply: (CredentialOperationStep) -> Unit,
+        current: () -> Boolean, cancelParent: () -> Unit): NativeCredentialOperation {
+        if (detached) throw VaultFailure(VaultFailureCode.INACTIVE)
+        if (hasPrivateWork) throw VaultFailure(VaultFailureCode.BUSY)
+        require(CredentialOperationProtocol.operation(operation))
+        active?.close(); active = null
+        native?.close(); native = null
+        val effects = nativeEffects ?: throw VaultFailure(VaultFailureCode.INACTIVE)
+        lateinit var owner: NativeCredentialOperation
+        owner = NativeCredentialOperation(workEffects, operation, initialReply,
+            current = { !detached && native === owner && current() }, safe = safe,
+            protect = protect, revoked = revoked, cancelParent = cancelParent,
+            settled = { if (detached && native === it) { it.close(); native = null } },
+            effects = effects, backend = nativeBackend)
+        native = owner
+        return owner
     }
 
     /** Retain only a terminal transport receipt for a purpose that never requested input. */
@@ -33,6 +57,8 @@ internal class CredentialOperationRegistry(
         require(CredentialOperationProtocol.operation(operation))
         active?.close()
         active = null
+        native?.close()
+        native = null
         lateinit var owner: CredentialOperationOwner
         owner = CredentialOperationOwner(work, operation, initialReply,
             current = { !detached && active === owner && current() }, safe = safe,
@@ -47,29 +73,58 @@ internal class CredentialOperationRegistry(
             CredentialOperationCommand.PrivacyAttach -> attachPrivacy(completed)
             is CredentialOperationCommand.PrivacyReady -> completed(readyPrivacy(command.tuple))
             is CredentialOperationCommand.Submit -> {
-                val owner = active?.takeIf { it.operation == command.operation }
-                if (owner == null || detached) {
-                    command.token.fill(0); command.primary.fill(0); command.confirmation?.fill(0)
-                    completed(stale(command.operation))
-                } else owner.submit(command) { completed(CredentialOperationReply.Step(it)) }
+                val legacy = active?.takeIf { it.operation == command.operation }
+                val modern = native?.takeIf { it.operation == command.operation }
+                when {
+                    detached -> {
+                        command.token.fill(0); command.primary.fill(0); command.confirmation?.fill(0)
+                        completed(stale(command.operation))
+                    }
+                    legacy != null -> legacy.submit(command) { completed(CredentialOperationReply.Step(it)) }
+                    modern != null -> modern.submit(command) { completed(CredentialOperationReply.Step(it)) }
+                    else -> {
+                        command.token.fill(0); command.primary.fill(0); command.confirmation?.fill(0)
+                        completed(stale(command.operation))
+                    }
+                }
             }
             is CredentialOperationCommand.Revoke -> {
-                val owner = active?.takeIf { it.operation == command.operation }
-                if (owner == null || detached) completed(stale(command.operation))
-                else owner.revoke { completed(CredentialOperationReply.Step(it)) }
+                val legacy = active?.takeIf { it.operation == command.operation }
+                val modern = native?.takeIf { it.operation == command.operation }
+                when {
+                    detached -> completed(stale(command.operation))
+                    legacy != null -> legacy.revoke { completed(CredentialOperationReply.Step(it)) }
+                    modern != null -> modern.revoke { completed(CredentialOperationReply.Step(it)) }
+                    else -> completed(stale(command.operation))
+                }
             }
         }
     }
 
-    fun retire(reason: String) { active?.takeIf { it.hasPrivateWork }?.retire(reason) }
-    fun resume() { if (!detached) active?.resume() }
+    fun retire(reason: String) {
+        active?.takeIf { it.hasPrivateWork }?.retire(reason)
+        native?.takeIf { it.hasPrivateWork }?.retire(reason)
+    }
+    fun resume() {
+        if (detached) return
+        active?.resume()
+        native?.resume()
+    }
+    fun nativeChanged() {
+        if (!detached) native?.nativeChanged()
+    }
 
     override fun engineDetached() {
         if (detached) return
         detached = true
-        val owner = active ?: return
-        if (owner.hasPrivateWork) owner.retire("detached")
-        else { owner.close(); active = null }
+        active?.let { owner ->
+            if (owner.hasPrivateWork) owner.retire("detached")
+            else { owner.close(); active = null }
+        }
+        native?.let { owner ->
+            if (owner.hasPrivateWork) owner.retire("detached")
+            else { owner.close(); native = null }
+        }
     }
 
     override fun transportFailed() = engineDetached()

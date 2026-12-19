@@ -109,6 +109,8 @@ internal class AndroidLifecycleDriver(
     fun unifiedReport(ticket: Long, report: Int, value: Int, extra: Int): LifecycleResult =
         LifecycleResult.decode(NativeBridge.unifiedReport(ticket, report, value, extra)).also { apply(it, 0) }
 
+    fun applyCredentialResult(result: LifecycleResult): LifecycleResult = result.also { apply(it, 0) }
+
     fun unifiedSelectedEvent(
         ticket: Long,
         event: ByteArray,

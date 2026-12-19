@@ -13,6 +13,9 @@ internal class CredentialOperationAdmission(
 ) : MethodChannel.Result {
     var owner: CredentialOperationOwner? = null
         private set
+    var nativeOwner: NativeCredentialOperation? = null
+        private set
+    val hasAdmittedOwner: Boolean get() = owner != null || nativeOwner != null
     private var finished = false
     // Observe native purpose results before step encoding; challenges and resumed replies bypass this observer.
     private val completion = observeCompletion(object : MethodChannel.Result {
@@ -23,9 +26,16 @@ internal class CredentialOperationAdmission(
 
     init { require(CredentialOperationProtocol.operation(operation)) }
 
+    /** Legacy Kotlin owner used only by passcode change (S6b) and S6c callers. */
     fun admit(current: () -> Boolean, cancelParent: () -> Unit): CredentialOperationOwner {
-        check(owner == null && !finished)
+        check(owner == null && nativeOwner == null && !finished)
         return registry.admit(operation, ::step, current, cancelParent).also { owner = it }
+    }
+
+    /** Rust-owned credential operation; no Kotlin state-machine decisions. */
+    fun admitNative(current: () -> Boolean, cancelParent: () -> Unit): NativeCredentialOperation {
+        check(owner == null && nativeOwner == null && !finished)
+        return registry.admitNative(operation, ::step, current, cancelParent).also { nativeOwner = it }
     }
 
     private fun step(value: CredentialOperationStep) {
@@ -44,7 +54,7 @@ internal class CredentialOperationAdmission(
         if (finished) return
         val fields = result as? Map<*, *>
         // Shared-spend's existing pre-admission refusal is a typed purpose reply.
-        if (owner == null && fields?.get("kind") == "sharedSpend" && fields["phase"] == "error") {
+        if (!hasAdmittedOwner && fields?.get("kind") == "sharedSpend" && fields["phase"] == "error") {
             finished = true
             reply.success(result)
             return
@@ -56,15 +66,18 @@ internal class CredentialOperationAdmission(
             else -> "completed"
         }
         val admitted = owner
+        val admittedNative = nativeOwner
         finished = true
         try {
             val selection = if (outcome == "completed") selectionSession(value) else null
-            if (admitted != null) admitted.completed(outcome, selection, value = value)
+            if (admittedNative != null) admittedNative.completed(outcome, selection, value = value)
+            else if (admitted != null) admitted.completed(outcome, selection, value = value)
             else registry.completed(operation, ::step, outcome, selection, value)
         } catch (_: Exception) {
             CredentialOperationProtocol.erase(value)
             runCatching { nativeFailure("vault_storage") }
-            if (admitted != null) admitted.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+            if (admittedNative != null) admittedNative.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+            else if (admitted != null) admitted.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
             else reply.error("vault_storage", null, null)
         }
     }
@@ -74,23 +87,30 @@ internal class CredentialOperationAdmission(
         finished = true
         runCatching { nativeFailure(code) }
         val admitted = owner
-        if (admitted == null) reply.error(code, message, details)
-        else if (code == "vault_cancelled") admitted.completed("cancelled")
-        else admitted.settledFailure(when (code) {
-            "invalid_argument", "vault_invalid_input" -> CredentialOperationFailure.INVALID_REQUEST
-            "vault_busy" -> CredentialOperationFailure.BUSY
-            "vault_inactive" -> CredentialOperationFailure.INACTIVE
-            "vault_expired" -> CredentialOperationFailure.EXPIRED
-            "vault_custody_missing" -> CredentialOperationFailure.CUSTODY_MISSING
-            "vault_custody_corrupt" -> CredentialOperationFailure.CUSTODY_CORRUPT
-            "vault_storage" -> CredentialOperationFailure.CLEANUP_UNCERTAIN
-            "vault_denied", "vault_binding_mismatch" -> CredentialOperationFailure.DENIED
-            else -> CredentialOperationFailure.UNAVAILABLE
-        })
+        val admittedNative = nativeOwner
+        if (admitted == null && admittedNative == null) reply.error(code, message, details)
+        else if (code == "vault_cancelled") {
+            if (admittedNative != null) admittedNative.completed("cancelled")
+            else admitted!!.completed("cancelled")
+        } else {
+            val failure = when (code) {
+                "invalid_argument", "vault_invalid_input" -> CredentialOperationFailure.INVALID_REQUEST
+                "vault_busy" -> CredentialOperationFailure.BUSY
+                "vault_inactive" -> CredentialOperationFailure.INACTIVE
+                "vault_expired" -> CredentialOperationFailure.EXPIRED
+                "vault_custody_missing" -> CredentialOperationFailure.CUSTODY_MISSING
+                "vault_custody_corrupt" -> CredentialOperationFailure.CUSTODY_CORRUPT
+                "vault_storage" -> CredentialOperationFailure.CLEANUP_UNCERTAIN
+                "vault_denied", "vault_binding_mismatch" -> CredentialOperationFailure.DENIED
+                else -> CredentialOperationFailure.UNAVAILABLE
+            }
+            if (admittedNative != null) admittedNative.settledFailure(failure)
+            else admitted!!.settledFailure(failure)
+        }
     }
 
     private fun completeNotImplemented() {
-        if (owner == null) {
+        if (!hasAdmittedOwner) {
             if (!finished) { finished = true; reply.notImplemented() }
         } else error("invalid_argument", null, null)
     }

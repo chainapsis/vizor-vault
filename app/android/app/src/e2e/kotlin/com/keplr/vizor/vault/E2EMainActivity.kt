@@ -260,9 +260,8 @@ internal class E2EVaultKeys(
     }
 }
 
-/** Observes native authorization lifecycle while the production Flutter host
- * receives public fixture input through actual accessible controls. */
-internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity) : WalletPasscodePresenter {
+/** Retains the E2E diagnostic accessor while native credential prompts own their lifecycle. */
+internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity) {
     var presentation: WalletCredentialHandle? = null
         private set
     private var sequence = 0
@@ -270,42 +269,14 @@ internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity)
     private var savedSigningSuccess: (() -> Unit)? = null
     @Synchronized fun snapshot() = org.json.JSONArray(events.map { org.json.JSONObject(it.toString()) })
     @Synchronized fun resetEvidence() { sequence = 0; events.clear(); savedSigningSuccess = null }
-    @Synchronized private fun record(sequence: Int, event: String, source: String? = null) {
-        val value = org.json.JSONObject().put("sequence", sequence).put("event", event)
-        if (source != null) value.put("source", source)
+    @Synchronized fun recordPresented() {
+        val value = org.json.JSONObject().put("sequence", ++sequence).put("event", "presented")
         events.add(value)
     }
-    override fun present(
-        authorizationDetail: WalletPinAuthorizationDetail,
-        presentationOwner: WalletPasscodePresentationOwner,
-        attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
-        completed: (Result<ByteArray?>) -> Unit,
-    ): WalletCredentialHandle {
-        val current = synchronized(this) { ++sequence }
-        record(current, "presented")
-        var exact: WalletCredentialHandle? = null
-        var resolved = false
-        val handle = AndroidWalletPasscodePresenter().present(
-            authorizationDetail = authorizationDetail,
-            presentationOwner = presentationOwner,
-            attempt = attempt,
-            completed = { result ->
-                record(current, "resolved", if (result.isSuccess) "passcode" else "cancel")
-                resolved = true
-                if (exact != null && presentation === exact) presentation = null
-                val deliver = { completed(result) }
-                if (result.isSuccess &&
-                    activity.signingFaultScenario == SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION) {
-                    synchronized(this) {
-                        check(savedSigningSuccess == null)
-                        savedSigningSuccess = deliver
-                    }
-                } else deliver()
-            },
-        )
-        exact = handle
-        if (!resolved) presentation = handle
-        return handle
+    @Synchronized fun recordResolved(source: String) {
+        val value = org.json.JSONObject().put("sequence", ++sequence)
+            .put("event", "resolved").put("source", source)
+        events.add(value)
     }
 
     fun dispatchSavedSigningSuccess(): Boolean {
@@ -1407,6 +1378,12 @@ class E2EMainActivity : MainActivity() {
     private val multiWalletKeys: MultiWalletRootKeys
         get() = if (actualSystemStoreMode) actualSystemKeys else testKeys
 
+    internal override fun credentialStore(owner: AndroidVaultStorageGate.Owner): AndroidMultiWalletStore =
+        AndroidMultiWalletStore(
+            applicationContext, owner, keys = multiWalletKeys,
+            ensureStorage = ::ensureE2EWalletStorage,
+        )
+
     internal fun actualSystemKeyObservation(): VaultKeyObservation {
         check(actualSystemStoreMode)
         return actualSystemKeys.observationForInventory(
@@ -1572,6 +1549,7 @@ class E2EMainActivity : MainActivity() {
             override fun viewingStatus() = NativeBridge.viewingStatus()
             override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer) =
                 NativeBridge.passphrasePrepare(token, payload)
+            override fun pqAccountQr(payload: ByteBuffer) = NativeBridge.vaultPqAccountQr(payload)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
         }
         val sessions = object : VaultNativeSessions {
@@ -1685,8 +1663,6 @@ class E2EMainActivity : MainActivity() {
                 exactOwner,
                 onAdmission,
                 nativeAccess = native,
-                passcodePresenter = if (intent.getBooleanExtra("vaultPasswordCustodyCapture", false))
-                    AndroidWalletPasscodePresenter() else testAuth,
                 credentialOwner = ::credentialForNativeOwner,
             )
     }

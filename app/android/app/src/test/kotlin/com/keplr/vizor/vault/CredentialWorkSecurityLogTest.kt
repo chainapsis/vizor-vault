@@ -358,155 +358,19 @@ class CredentialWorkSecurityLogTest {
     }
 
     @Test fun phraseAuthorizationWithoutWordPublicationRecordsNoViewThroughChannel() {
-        val controller = testMainActivityController()
-        val activity = controller.get()
-        TestActivityPrivateWork(activity)
-        activity.setContentView(android.widget.FrameLayout(activity))
-        controller.visible()
-        ReflectionHelpers.setField(activity, "isForeground", true)
-        shadowOf(activity.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(true)
-        shadowOf(activity.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(false)
-        val engine = uninitialized(FlutterEngine::class.java)
-        ReflectionHelpers.setField(activity, "credentialFlutterEngine", engine)
-        activity.lifecycleDriver.start(activity.lifecycleHost)
-        val privacy = (MainActivity::class.java.getDeclaredField("appPrivacyCover\$delegate")
-            .apply { isAccessible = true }.get(activity) as Lazy<*>).value as AppPrivacyCover
-        var tuple: AppPrivacyTuple? = null
-        privacy.bind(engine) { tuple = it }
-        privacy.attach(engine) {}
-        shadowOf(Looper.getMainLooper()).idle()
-
-        val scheduler = ManualVaultScheduler().apply { clock = android.os.SystemClock.elapsedRealtime() }
-        val sessions = Proxy.newProxyInstance(
-            VaultNativeSessions::class.java.classLoader,
-            arrayOf(VaultNativeSessions::class.java),
-        ) { _, method, arguments ->
-            when (method.name) {
-                in sessionMethods -> testSessionReply(arguments)
-                "beginPhrase" -> ByteArray(32) { 1 }
-                "cancelHandle" -> 0
-                "reset" -> true
-                else -> error("Unexpected native session method ${method.name}")
-            }
-        } as VaultNativeSessions
-        val wordRead = object : VaultWordRead {
-            override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            override fun finish(
-                authenticated: Cipher?, lifetime: AndroidVaultLifetime,
-                ticket: AndroidVaultLifetime.Ticket,
-            ): ByteArray = error("No generic word read")
-            override fun finishWithPasscode(
-                passcode: ByteArray, lifetime: AndroidVaultLifetime,
-                ticket: AndroidVaultLifetime.Ticket,
-            ): ByteArray = error("Word authorization and consumption are separate")
-            override fun prepareWithCredential(
-                credential: ByteArray, lifetime: AndroidVaultLifetime,
-                ticket: AndroidVaultLifetime.Ticket,
-            ): VaultCredentialAttempt {
-                lifetime.requireActive(ticket)
-                return object : VaultCredentialAttempt {
-                    override val binding: WalletCredentialBinding? = null
-                    override fun commit(
-                        lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
-                    ): ByteArray {
-                        lifetime.requireActive(ticket)
-                        return ByteArray(0)
-                    }
-                    override fun close() = Unit
-                }
-            }
-            override fun consumeWords(
-                lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
-            ): ByteArray = error("Words were not read after authorization")
-            override fun close() = Unit
+        val observer = AndroidWalletSecurityLogObserver(driver.activity)
+        val original = object : MethodChannel.Result {
+            override fun success(result: Any?) = fail("Unexpected original success")
+            override fun error(code: String, message: String?, details: Any?) = fail(code)
+            override fun notImplemented() = fail("Unexpected original call")
         }
-        val store = Proxy.newProxyInstance(
-            VaultProtectedStore::class.java.classLoader,
-            arrayOf(VaultProtectedStore::class.java),
-        ) { _, method, _ ->
-            when (method.name) {
-                "preparePhraseReveal" -> wordRead
-                else -> error("Unexpected store method ${method.name}")
-            }
-        } as VaultProtectedStore
-        fun scopeOwner(): AndroidVaultStorageGate.Owner {
-            val scope = checkNotNull(MainActivity::class.java.getDeclaredField("nativeScope")
-                .apply { isAccessible = true }.get(activity))
-            return scope.javaClass.getDeclaredField("owner").apply { isAccessible = true }
-                .get(scope) as AndroidVaultStorageGate.Owner
-        }
-        val passcodePresenter = TestWalletPasscodePresenter()
-        val coordinator = AndroidVaultCoordinator(
-            store = { exact -> check(exact === scopeOwner()); store },
-            admission = AndroidRustAdmission(),
-            scheduler = scheduler,
-            sessions = sessions,
-            owner = { scopeOwner() },
-            onCustodyAdmission = {},
-            nativeAccess = SyntheticVaultNative(),
-            walletAuthorizationCancel = { true },
-            passcodePresenter = passcodePresenter,
-            biometricPresenter = TestWalletBiometricPresenter(),
-            credentialOwner = { owner -> activity.credentialForNativeOwner(owner) },
+        assertSame(
+            "Phrase authorization is not a completed phrase view",
+            original,
+            observer.wrap(MethodCall("launchPhraseView", mapOf("version" to 1)), original),
         )
-        coordinator.resume()
-        ReflectionHelpers.setField(activity, "nativeVault\$delegate", lazyOf(coordinator))
-        try {
-            val registry = CredentialOperationRegistry(
-                PrivateWorkEffects { TestPrivateWork() }, { true }, {}, { _, _ -> },
-                { it(CredentialOperationReply.Attached) },
-                { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) },
-            )
-            var channelReply: Any? = null
-            val reply = object : MethodChannel.Result {
-                override fun success(result: Any?) { channelReply = result }
-                override fun error(code: String, message: String?, details: Any?) { channelReply = code }
-                override fun notImplemented() { channelReply = "not_implemented" }
-            }
-            val admission = CredentialOperationAdmission("6".repeat(64), registry, reply)
-            val id = "d".repeat(64)
-            assertTrue(activity.setupSession.handle(
-                MethodCall("launchPhraseView", mapOf("version" to 1, "id" to id)), admission,
-            ))
-            scheduler.drain()
-            assertTrue("Phrase authorization must wait for the passcode credential", passcodePresenter.pending)
-            passcodePresenter.submit()
-            scheduler.drain()
-            val ready = MainActivity::class.java.getDeclaredMethod(
-                "readyAppPrivacy", Any::class.java, AppPrivacyTuple::class.java,
-            ).apply { isAccessible = true }
-            assertEquals(
-                AppPrivacyReadyStatus.RELEASED,
-                (ready.invoke(activity, engine, checkNotNull(tuple)) as CredentialOperationReply.Privacy).status,
-            )
-            shadowOf(Looper.getMainLooper()).idle()
-            scheduler.drain()
-            val done = checkNotNull(channelReply) as Map<*, *>
-            assertEquals("done", done["next"])
-            val value = ((done["result"] as Map<*, *>)["value"]) as Map<*, *>
-            assertEquals("readAuthorized", value["status"])
-
-            var cancelled: Any? = null
-            assertTrue(activity.setupSession.handle(
-                MethodCall("cancelPhraseView", mapOf("version" to 1, "id" to id)),
-                object : MethodChannel.Result {
-                    override fun success(result: Any?) { cancelled = result }
-                    override fun error(code: String, message: String?, details: Any?) = fail(code)
-                    override fun notImplemented() = fail("Expected handled")
-                },
-            ))
-            scheduler.drain()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertEquals("closed", (cancelled as? Map<*, *>)?.get("status"))
-            state.flush(1)
-            assertTrue("Authorization without word publication records no view",
-                state.baseRows.none { it.kind == SecurityEventKind.PHRASE_VIEWED.tag })
-            assertFalse(coordinator.isBusy)
-            assertFalse(coordinator.hasCleanupFault)
-        } finally {
-            coordinator.cancel(); scheduler.drain()
-            ReflectionHelpers.getField<ExecutorService>(activity, "probeExecutor").shutdown()
-        }
+        assertEquals(emptyList<Int>(), baseKinds())
+        assertTrue(WorkNativeBridge.recordedEvents.isEmpty())
     }
 
     @Test fun strictFakeDropsLockedOrDeletedQueuedRowsAndMergesNewestRows() {

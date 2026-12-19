@@ -44,7 +44,6 @@ internal class CredentialSecurityOwner(
     private var waitingForSafety = false
     private var ending = false
     private var delivered = false
-    private var biometricWasPresented = false
     private val expire = Runnable { interrupt(VaultFailure(VaultFailureCode.EXPIRED)) }
     val hasPrivateWork: Boolean get() = !delivered && (token != null || input.isPending || waitingForSafety)
 
@@ -87,10 +86,8 @@ internal class CredentialSecurityOwner(
             if (token !== issued) issued.fill(0)
         }
         val purpose = when (input.purpose) {
-            WalletPasscodePurpose.UNLOCK -> "unlock"
             WalletPasscodePurpose.OLD_PASSCODE -> "current"
             WalletPasscodePurpose.SET -> if (input.confirmingPin) "confirm" else "set"
-            WalletPasscodePurpose.DELETE -> "delete"
             WalletPasscodePurpose.REAUTHORIZE -> "authorize"
         }
         challenge(CredentialOperationStep.Need(request.operation, purpose, input.method,
@@ -108,7 +105,7 @@ internal class CredentialSecurityOwner(
             issued.fill(0); token = null
             if (!live()) { interrupt(VaultFailure(VaultFailureCode.EXPIRED)); return null }
             if (value.commit != (input.purpose == WalletPasscodePurpose.SET) ||
-                value.method != input.method && !input.switchTo(value.method)) {
+                value.method != input.method) {
                 interrupt(VaultFailure(VaultFailureCode.DENIED)); return null
             }
             // A raced inactive/backoff submission costs no comparison and retains no input.
@@ -147,22 +144,9 @@ internal class CredentialSecurityOwner(
     private fun finishAttempt(outcome: Result<ByteArray?>) {
         if (ending) { outcome.getOrNull()?.fill(0); return }
         val failure = outcome.exceptionOrNull() as? VaultFailure
-        val biometricRetry = biometricWasPresented && input.purpose == WalletPasscodePurpose.UNLOCK &&
-            failure?.code in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.UNAVAILABLE,
-                VaultFailureCode.BIOMETRICS_LOCKED_OUT)
-        biometricWasPresented = false
         val advance = input.settled(outcome.isSuccess)
         when {
             !live() -> { outcome.getOrNull()?.fill(0); interrupt(VaultFailure(VaultFailureCode.EXPIRED)) }
-            biometricRetry -> {
-                outcome.getOrNull()?.fill(0)
-                feedback = when (failure!!.code) {
-                    VaultFailureCode.BIOMETRICS_LOCKED_OUT -> "biometricsLockedOut"
-                    VaultFailureCode.UNAVAILABLE -> "biometricsUnavailable"
-                    else -> "biometricCancelled"
-                }
-                waitUntil = 0; next()
-            }
             advance -> {
                 outcome.getOrNull()?.fill(0)
                 request.currentAccepted?.invoke()
@@ -189,9 +173,7 @@ internal class CredentialSecurityOwner(
 
     override fun prepareBiometrics(ready: (Boolean) -> Unit) {
         requireMain()
-        val accepted = !ending && input.isPending && live() && safe()
-        if (accepted) biometricWasPresented = true
-        ready(accepted)
+        ready(!ending && input.isPending && live() && safe())
     }
 
     /** Explicit child revoke at Confirm erases only its candidate, not the parent's authority. */

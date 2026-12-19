@@ -30,8 +30,6 @@ internal object WalletPackets {
         packet(0 to root, 5 to clock)
     fun reserveAction(root: ByteArray, clock: ByteArray, authorization: ByteArray, kind: ByteArray): Array<ByteArray> =
         packet(0 to root, 5 to clock, 6 to authorization, 7 to kind)
-    fun reserveRead(root: ByteArray, intent: ByteArray, clock: ByteArray, session: ByteArray, purpose: Byte): Array<ByteArray> =
-        packet(0 to root, 4 to intent, 5 to clock, 6 to session, 7 to byteArrayOf(purpose))
     fun probe(root: ByteArray, credential: ByteArray, clock: ByteArray, handle: ByteArray): Array<ByteArray> =
         packet(0 to root, 3 to credential, 5 to clock, 6 to handle)
     fun commit(token: ByteArray): Array<ByteArray> = packet(6 to token)

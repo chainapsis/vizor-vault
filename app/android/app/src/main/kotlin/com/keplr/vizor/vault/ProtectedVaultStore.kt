@@ -14,43 +14,26 @@ internal interface VaultProtectedRead : AutoCloseable {
     ): ByteArray
 }
 
-/** Exact selected-vault credential verification; no protected-read authority is implied. */
+/** Exact selected-vault authorization; consumes a Rust-issued grant without a second Kotlin attempt. */
 internal interface VaultSelectedAuthorization : AutoCloseable {
-    fun prepareWithCredential(
-        credential: ByteArray,
+    fun acceptGrant(
+        grant: ByteArray,
         lifetime: AndroidVaultLifetime,
         ticket: AndroidVaultLifetime.Ticket,
-    ): VaultCredentialAttempt
+    ): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
+
+    /** Release a taken Rust grant when the flow ends before command 5 consumed it. */
+    fun releaseGrant(grant: ByteArray): Boolean = false
 }
 
-/** Selected-wallet secret read that reserves and verifies the shared PIN budget on submit. */
-internal interface VaultSelectedRead : VaultProtectedRead, VaultSelectedAuthorization {
-    fun finishWithPasscode(
-        passcode: ByteArray,
-        lifetime: AndroidVaultLifetime,
-        ticket: AndroidVaultLifetime.Ticket,
-    ): ByteArray
-
-    override fun prepareWithCredential(
-        credential: ByteArray,
-        lifetime: AndroidVaultLifetime,
-        ticket: AndroidVaultLifetime.Ticket,
-    ): VaultCredentialAttempt {
-        val result = finishWithPasscode(credential, lifetime, ticket)
-        return object : VaultCredentialAttempt {
-            override val binding: WalletCredentialBinding? = null
-            override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket) = result
-            override fun close() = result.fill(0)
-        }
-    }
-}
+internal interface VaultSelectedRead : VaultProtectedRead, VaultSelectedAuthorization
 
 /** Authorization settles first; only an exact later consume spends the retained native read grant. */
 internal interface VaultWordRead : VaultSelectedRead {
     fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray
 }
 
-/** A credential action whose Rust mutation remains prepared until its optional second factor. */
+/** A credential action whose Kotlin mutation remains prepared until its optional second factor. */
 internal interface VaultCredentialAction : VaultProtectedRead {
     fun prepareFirstFactor(
         authenticated: Cipher?,
@@ -71,14 +54,9 @@ internal interface VaultProtectedCreation : AutoCloseable {
     val cipher: Cipher
     val commitsViewing: Boolean
     val durableMutation: Boolean get() = false
-    val retryableFailure: Boolean get() = false
     fun attachSetupBiometric(enrollment: AndroidVaultBiometrics.PendingEnrollment): Unit {
         throw VaultFailure(VaultFailureCode.NATIVE)
     }
-    fun authorizeSetupPIN(
-        lifetime: AndroidVaultLifetime,
-        ticket: AndroidVaultLifetime.Ticket,
-    ): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
 
     fun confirmAndPersist(
         authenticated: Cipher?,
@@ -97,7 +75,6 @@ internal interface VaultProtectedCreation : AutoCloseable {
 }
 
 internal interface VaultProtectedStore {
-    fun prepareCreation(profile: AndroidVaultProfile, passcode: ByteArray): VaultProtectedCreation
     fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation =
         throw VaultFailure(VaultFailureCode.NATIVE)
     fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization =

@@ -50,7 +50,7 @@ class MultiWalletCoordinatorTest {
                 }
             }
 
-            override fun prepareCreation(profile: AndroidVaultProfile, passcode: ByteArray): VaultProtectedCreation = error("wrong operation")
+            override fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation = error("wrong operation")
             override fun preparePhraseReveal(handle: ByteArray): VaultProtectedRead = error("wrong operation")
             override fun prepareRoundSigning(lease: ByteArray, beforeFinish: () -> Unit): VaultProtectedRead = error("wrong operation")
             override fun prepareNetworkEntry(token: ByteArray): VaultProtectedRead = error("wrong operation")
@@ -89,40 +89,12 @@ class MultiWalletCoordinatorTest {
 
         init { coordinator.resume() }
 
-        fun start(kind: Int = 5) {
+        fun start(kind: Int = 3) {
             val passcode = byteArrayOf(49, 50, 51, 52, 53, 54)
             assertTrue(coordinator.walletAction(kind, passcode) { result = it })
             passcode.fill(0)
             scheduler.drain()
         }
-    }
-
-    private class ManualPasscodePresenter : WalletPasscodePresenter {
-        var attempt: ((ByteArray, (Result<ByteArray?>) -> Unit) -> Unit)? = null
-        var completed: ((Result<ByteArray?>) -> Unit)? = null
-        var closes = 0
-
-        override fun present(
-            authorizationDetail: WalletPinAuthorizationDetail,
-            presentationOwner: WalletPasscodePresentationOwner,
-            attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
-            completed: (Result<ByteArray?>) -> Unit,
-        ): WalletCredentialHandle {
-            this.attempt = attempt
-            this.completed = completed
-            return object : WalletCredentialHandle {
-                override fun close() { closes++ }
-                override fun prepareBiometrics(ready: (Boolean) -> Unit) = ready(true)
-            }
-        }
-
-        fun submit(passcode: ByteArray = byteArrayOf(49, 50, 51, 52, 53, 54)) {
-            checkNotNull(attempt)(passcode) { result ->
-                if (result.isSuccess) checkNotNull(completed)(Result.success(result.getOrNull()))
-            }
-        }
-
-        fun cancel() = checkNotNull(completed)(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
     }
 
     @Test fun walletActionCopiesAndErasesTheSubmittedPasscodeAfterItsRead() {
@@ -188,7 +160,7 @@ class MultiWalletCoordinatorTest {
 
         f.result = null
         f.afterRead = { _, _ -> }
-        f.start(5)
+        f.start(3)
         assertTrue(f.result!!.isSuccess)
         assertEquals(1, f.cancelledAuthorizations.size)
     }

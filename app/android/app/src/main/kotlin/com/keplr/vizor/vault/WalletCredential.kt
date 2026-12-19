@@ -296,6 +296,13 @@ internal object AndroidVaultBiometrics {
         completed: (Outcome) -> Unit,
     ): CancellationSignal? = authenticate(activity, binding, "Turn off biometrics for this vault", false, completed)
 
+    /** Rust decides whether an INVALIDATED result retires through its explicit work action. */
+    internal fun authenticateCredential(
+        activity: Activity,
+        binding: WalletCredentialBinding,
+        completed: (Outcome) -> Unit,
+    ): CancellationSignal? = authenticate(activity, binding, "Confirm the second step", false, completed)
+
     private fun authenticate(
         activity: Activity,
         binding: WalletCredentialBinding,

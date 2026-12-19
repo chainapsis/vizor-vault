@@ -15,12 +15,11 @@ internal sealed class VaultDisclosureOperations(
     onCustodyAdmission: () -> Unit,
     nativeAccess: VaultNativeAccess,
     walletAuthorizationCancel: (ByteArray) -> Boolean,
-    passcodePresenter: WalletPasscodePresenter,
     biometricPresenter: WalletBiometricPresenter,
-    credentialOwner: (AndroidVaultStorageGate.Owner) -> CredentialOperationOwner?,
+    credentialOwner: (AndroidVaultStorageGate.Owner) -> CredentialOperationHandle?,
 ) : VaultOperationExecution(
     store, admission, scheduler, sessions, owner, onCustodyAdmission,
-    nativeAccess, walletAuthorizationCancel, passcodePresenter, biometricPresenter, credentialOwner,
+    nativeAccess, walletAuthorizationCancel, biometricPresenter, credentialOwner,
 ) {
     fun exportAccount(
         id: String,

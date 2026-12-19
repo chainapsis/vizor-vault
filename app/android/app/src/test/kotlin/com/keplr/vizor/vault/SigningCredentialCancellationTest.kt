@@ -2,7 +2,6 @@ package com.keplr.vizor.vault
 
 import android.os.Looper
 import java.lang.reflect.Proxy
-import java.nio.ByteBuffer
 import javax.crypto.Cipher
 import org.junit.Assert.*
 import org.junit.Before
@@ -27,9 +26,9 @@ class SigningCredentialCancellationTest {
         val round = RoundNativeFake()
         val gate = AndroidVaultStorageGate()
         val storage = gate.reserveOwner()
-        val steps = mutableListOf<CredentialOperationStep>()
         var foreground = true
-        var child = newChild("1")
+        var driver = newChild("1")
+        val steps get() = driver.steps
         var comparisons = 0
         var finishes = 0
         var duringFinish: () -> Unit = {}
@@ -40,29 +39,18 @@ class SigningCredentialCancellationTest {
             Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
                 arrayOf(VaultProtectedStore::class.java)) { _, called, arguments ->
                 check(called.name == "prepareRoundSigning")
-                val beforeFinish = arguments[1] as Function0<*>
                 object : VaultSelectedRead {
                     override val cipher: Cipher get() = error("No OS cipher before credential")
                     override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
                         ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No generic read")
-                    override fun finishWithPasscode(passcode: ByteArray, lifetime: AndroidVaultLifetime,
-                        ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No legacy credential path")
-                    override fun prepareWithCredential(credential: ByteArray, lifetime: AndroidVaultLifetime,
-                        ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt {
+                    override fun acceptGrant(grant: ByteArray, lifetime: AndroidVaultLifetime,
+                        ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                        lifetime.requireActive(ticket)
                         comparisons++
-                        return object : VaultCredentialAttempt {
-                            override val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, ByteArray(16) { 3 })
-                            override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
-                                try {
-                                    beforeFinish()
-                                    finishes++
-                                    duringFinish()
-                                    round.signed = true
-                                    return round.pair.copyOf()
-                                } finally { close() }
-                            }
-                            override fun close() = binding.close()
-                        }
+                        finishes++
+                        duringFinish()
+                        round.signed = true
+                        return round.pair.copyOf()
                     }
                     override fun close() { releases++ }
                 }
@@ -71,14 +59,14 @@ class SigningCredentialCancellationTest {
             Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
                 if (method.name in sessionMethods) testSessionReply(arguments) else error("No native session read") } as VaultNativeSessions,
-            { storage }, {}, nativeAccess = native, passcodePresenter = AndroidWalletPasscodePresenter(),
+            { storage }, {}, nativeAccess = native,
             biometricPresenter = object : WalletBiometricPresenter {
                 override fun captureSigningAuthorization() = WalletSigningAuthorization(
                     WalletCredentialBinding(WalletCredentialMethod.PIN, ByteArray(16) { 3 }), WalletSigningPolicy.CREDENTIAL)
                 override fun isConfigured(binding: WalletCredentialBinding) = false
                 override fun present(binding: WalletCredentialBinding,
                     completed: (AndroidVaultBiometrics.Outcome) -> Unit): AutoCloseable = error("No biometric before credential")
-            }, credentialOwner = { child })
+            }, credentialOwner = { driver.owner })
         val adapter = roundCoordinator(scheduler, round, foreground = { foreground }, jsonDecoder = round::decode,
             sign = coordinator::finishRound)
         lateinit var review: Map<String, Any?>
@@ -94,31 +82,28 @@ class SigningCredentialCancellationTest {
             scheduler.drain()
         }
 
-        private fun newChild(digit: String) = CredentialOperationOwner(PrivateWorkEffects { TestPrivateWork() }, digit.repeat(64), steps::add,
-            { foreground }, { foreground }, {}, { _, _ -> }, {})
+        private fun newChild(digit: String): NativeCredentialTestDriver {
+            val created = NativeCredentialTestDriver(digit.repeat(64))
+            created.stagedCommit = true
+            created.workerDispatch = { task -> scheduler.worker(task) }
+            created.mainDispatch = { task -> scheduler.main(task) }
+            return created
+        }
 
         fun finish() {
             adapter.finishRound(id, review["reviewId"] as String, review["binding"] as String) { result ->
                 outcomes += result
-                child.completed(if (result.isSuccess) "completed" else "cancelled")
+                driver.complete(result.map { Unit })
             }
             drain()
             assertTrue(steps.last() is CredentialOperationStep.Need)
-        }
-
-        fun submitToWorker() {
-            val need = steps.last() as CredentialOperationStep.Need
-            child.submit(CredentialOperationCommand.Submit(need.operation, need.fields()["token"] as ByteArray,
-                need.method, byteArrayOf(49, 50, 51, 52, 53, 54), null, false), steps::add)
-            scheduler.workers.removeFirst()()
-            scheduler.mains.removeFirst()()
         }
 
         fun drain() {
             scheduler.drain(); shadowOf(Looper.getMainLooper()).idle(); scheduler.drain()
         }
 
-        fun retry() { child = newChild("2"); finish() }
+        fun retry() { driver = newChild("2"); finish() }
 
         override fun close() {
             adapter.terminateRound(id) {}
@@ -131,7 +116,7 @@ class SigningCredentialCancellationTest {
 
     @Test fun explicitCredentialCancelRestoresTheSameReview() = Fixture().use { f ->
         f.finish()
-        f.child.revoke {}
+        f.driver.owner.revoke {}
         f.drain()
         assertEquals(VaultFailureCode.CANCELLED, (f.outcomes.single().exceptionOrNull() as VaultFailure).code)
         assertTrue("Explicit Cancel must return to the frozen review", f.adapter.hasOwner)
@@ -145,8 +130,8 @@ class SigningCredentialCancellationTest {
 
     @Test fun revokeBeforeFinishPreventsPublication() = Fixture().use { f ->
         f.finish()
-        f.submitToWorker()
-        f.child.revoke(f.steps::add)
+        f.driver.submit()
+        f.driver.owner.revoke(f.steps::add)
         f.drain()
         assertEquals(0, f.finishes)
         assertEquals(1, f.round.rollbacks)
@@ -159,11 +144,9 @@ class SigningCredentialCancellationTest {
 
     private fun checkCommittedRevoke(during: Boolean) = Fixture().use { f ->
         f.finish()
-        f.submitToWorker()
-        if (during) f.duringFinish = { f.child.revoke(f.steps::add) }
-        f.scheduler.workers.removeFirst()()
-        if (!during) f.child.revoke(f.steps::add)
-        assertEquals(1, f.steps.size)
+        f.driver.submit()
+        if (during) f.duringFinish = { f.driver.owner.revoke(f.steps::add) }
+        else f.duringFinish = { f.scheduler.main { f.driver.owner.revoke(f.steps::add) } }
         f.drain()
         assertEquals(1, f.finishes)
         assertEquals(1, f.releases)
@@ -179,10 +162,11 @@ class SigningCredentialCancellationTest {
 
     @Test fun captureStillTerminatesWhileExplicitRevokeWaitsOnFinish() = Fixture().use { f ->
         f.finish()
-        f.submitToWorker()
-        f.scheduler.workers.removeFirst()()
-        f.child.revoke(f.steps::add)
-        f.child.retire("capture")
+        f.driver.submit()
+        f.duringFinish = {
+            f.driver.owner.revoke(f.steps::add)
+            f.driver.owner.retire("capture")
+        }
         f.drain()
         assertEquals(1, f.round.terminals)
         assertTrue(f.outcomes.single().isFailure)
@@ -206,7 +190,7 @@ class SigningCredentialCancellationTest {
         assertTrue(f.adapter.hasSigningDisplay(f.id))
         f.finish()
         assertFalse(f.adapter.hasSigningDisplay(f.id))
-        f.child.retire("expired")
+        f.driver.owner.retire("expired")
         f.drain()
         assertEquals(VaultFailureCode.EXPIRED, (f.outcomes.single().exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.round.rollbacks)
@@ -223,7 +207,7 @@ class SigningCredentialCancellationTest {
             Fixture().use { f ->
                 f.finish()
                 if (reason == "background") f.foreground = false
-                f.child.retire(reason)
+                f.driver.owner.retire(reason)
                 f.drain()
                 assertEquals(1, f.round.terminals)
                 assertEquals(0, f.round.rollbacks)

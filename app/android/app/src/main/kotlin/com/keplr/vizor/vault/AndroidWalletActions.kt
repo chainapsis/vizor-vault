@@ -10,6 +10,8 @@ import io.flutter.plugin.common.MethodChannel
 internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWalletSession(activity) {
     protected abstract var walletFlowId: String?
     protected abstract var walletFlowKind: Int?
+    protected abstract var nativeWalletFlow: NativeWalletAction?
+    protected abstract var nativeWalletFlowId: String?
     protected abstract var vaultInspectEpoch: Long
     protected abstract var recoveryFault: Boolean
     protected abstract val biometricFlow: BiometricConfigurationFlow<NativeScope>
@@ -45,7 +47,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             "cancelVaultRetirement" -> {
                 val id = VaultReviewScanRequest.parse(call.arguments)
                 if (id == null) result.error("invalid_argument", "Invalid wallet removal cancellation.", null)
-                else if (walletFlowId == id && walletFlowKind == 5 && walletFlow != null) walletFlow!!.close { cleanup ->
+                else if (nativeWalletFlowId == id && nativeWalletFlow != null) nativeWalletFlow!!.close { cleanup ->
                     if (cleanup.isSuccess) result.success(mapOf("version" to 1, "id" to id, "status" to "cancelled"))
                     else result.error("vault_storage","Wallet removal closure was not confirmed.", null)
                 }
@@ -162,13 +164,35 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         }
         val scope = try { reserveScope(ScopeKind.WALLET, id) }
             catch (error: Exception) { completion(Result.failure(error)); return }
+        if (kind != 3) {
+            val owner = try {
+                admission.admitNative(
+                    { nativeScope === scope && scope.owner.isCurrent && !activity.isDestroyed && credentialFlutterEngine === engine },
+                    { if (nativeWalletFlowId == id) nativeWalletFlow?.close() })
+            } catch (error: Exception) { finishScope(scope, true) { completion(Result.failure(error)) }; return }
+            scope.credential = owner
+            lateinit var flow: NativeWalletAction
+            flow = NativeWalletAction(activity,
+                kind,
+                owner) {
+                if (nativeWalletFlow === flow) {
+                    nativeWalletFlow = null; nativeWalletFlowId = null
+                }
+                finishScope(scope, verifiedCustodyCleanup(it, activity.nativeVault.hasCleanupFault)) { completion(it) }
+            }
+            nativeWalletFlow = flow; nativeWalletFlowId = id
+            scope.committed = true
+            scope.relayedCleanup = true
+            flow.present()
+            return
+        }
         lateinit var flow: AndroidWalletFlow
         val child = try { admission.admit(
             { nativeScope === scope && scope.owner.isCurrent && !activity.isDestroyed && credentialFlutterEngine === engine },
             { if (walletFlowId == id && walletFlowKind == kind) walletFlow?.close() })
         } catch (error: Exception) { finishScope(scope, true) { completion(Result.failure(error)) }; return }
         scope.credential = child
-        flow = AndroidWalletFlow(activity, activity.nativeVault, probeExecutor, kind, id, child,
+        flow = AndroidWalletFlow(activity, activity.nativeVault, probeExecutor, id, child,
             ownerCurrent = { nativeScope === scope && scope.owner.isCurrent && !activity.isDestroyed && credentialFlutterEngine === engine }) {
             finish(flow, scope, it)
         }
@@ -192,7 +216,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             finishScope(scope, true) { result.error("vault_unavailable", null, null) }
             return
         }
-        scope.credential = try { admission.admit(
+        scope.credential = try { admission.admitNative(
             { nativeScope === scope && scope.owner.isCurrent && credentialFlutterEngine === engine },
             {
                 if (nativeScope === scope) {
@@ -441,16 +465,27 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
     private fun presentVaultInspectUnlock(requestEpoch: Long, result: MethodChannel.Result) {
         appPrivacyCover.observeInventory(PrivacyInventory.OCCUPIED)
         presentWalletAction(1, admission = result as? CredentialOperationAdmission) { outcome ->
+            val failure = outcome.exceptionOrNull() as? VaultFailure
             if (requestEpoch != vaultInspectEpoch) {
-                result.error("vault_inactive", "Vault inspection was interrupted.", null)
+                // Background/Lock stops the presented unlock; report its terminal
+                // cancellation instead of a deferred inactive entry.
+                if (outcome.isFailure && (failure?.code == VaultFailureCode.CANCELLED ||
+                        failure?.code == VaultFailureCode.INACTIVE)) {
+                    result.success(VaultInspectContract.cancelled())
+                } else result.error("vault_inactive", "Vault inspection was interrupted.", null)
                 return@presentWalletAction
             }
-            val failure = outcome.exceptionOrNull() as? VaultFailure
             if (outcome.isFailure) {
-                if (failure?.code == VaultFailureCode.CANCELLED && isForeground) {
-                    result.success(VaultInspectContract.cancelled())
-                } else result.error(androidVaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
-                    "Vault inspection did not complete.", failure?.diagnostic?.wire())
+                when {
+                    failure?.code == VaultFailureCode.CANCELLED && isForeground ->
+                        result.success(VaultInspectContract.cancelled())
+                    // Background/Lock revocation cancels the presented unlock; report that
+                    // terminal cancellation so Dart shows its retry entry, never deferred busy.
+                    failure?.code == VaultFailureCode.INACTIVE ->
+                        result.success(VaultInspectContract.cancelled())
+                    else -> result.error(androidVaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
+                        "Vault inspection did not complete.", failure?.diagnostic?.wire())
+                }
             } else {
                 val refreshedTicket = activity.rustAdmission.ticket()
                 val refreshedStorageTicket = AndroidVaultStorageGate.process.observationTicket()

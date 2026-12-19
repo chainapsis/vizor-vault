@@ -2028,6 +2028,7 @@ class RecoveryInstrumentation : Instrumentation() {
             if (assertReviewHasNoAuthorization) {
                 check(activity.selectedPayloadReads.get() == selectedPayloadReads)
                 check(presentedPasscodes() == passcodePrompts)
+                check(!CredentialUi(this).isVisible())
             }
             activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
             allow(activity)
@@ -4220,9 +4221,9 @@ class RecoveryInstrumentation : Instrumentation() {
         fun home() = flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true &&
             visible(FlutterControlId.SETTINGS_ENTRY)
         fun removed() = flutterNode("Vault removed")?.isVisibleToUser == true
-        fun submit(purpose: WalletPasscodePurpose) {
+        fun submit(removal: Boolean = false) {
             val ui = CredentialUi(this)
-            ui.awaitPrompt(if (purpose == WalletPasscodePurpose.DELETE)
+            ui.awaitPrompt(if (removal)
                 "Enter this vault’s ${if (usePIN) "PIN" else "password"}" else "Vizor Vault")
             if (usePIN) ui.enterPin(publicTestWalletPasscode.toIntArray()) else ui.enterPassword(password)
         }
@@ -4233,9 +4234,9 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(FlutterControlId.SETTINGS_LOCK_WALLET)
             await { CredentialUi(this).isPin() }
             if (!usePIN) selectWalletCredential(activity.window.decorView, "Password")
-            capture.observeProtectedCredential("before-entry", WalletPasscodePurpose.UNLOCK)
+            capture.observeProtectedCredential("before-entry", "UNLOCK")
             capture.event("entry-submission")
-            submit(WalletPasscodePurpose.UNLOCK)
+            submit()
             capture.observeTransition("entry-waiting", ::home, waiting = true,
                 beforeTerminalCheck = { handleHomeConnectionWarningIfPresent(onlyAlreadyOpen = true) })
             awaitSharedSpendHome()
@@ -4255,9 +4256,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 visible(FlutterControlId.RETIREMENT_APPROVE) && flutterNode("Remove this vault?")?.isVisibleToUser == true
             }
             activateFlutterAssistive(FlutterControlId.RETIREMENT_APPROVE)
-            capture.observeProtectedCredential("removal-credential", WalletPasscodePurpose.DELETE)
+            capture.observeProtectedCredential("removal-credential", "DELETE")
             capture.event("removal-credential-submission")
-            submit(WalletPasscodePurpose.DELETE)
+            submit(removal = true)
             capture.observeTransition("removal-pending", ::removed, waiting = false) {
                 flutterNode("Removing vault…")?.isVisibleToUser == true &&
                     flutterNode("Remove this vault?")?.isVisibleToUser == true
@@ -8968,6 +8969,10 @@ class RecoveryInstrumentation : Instrumentation() {
         val lock = SetupLockUi(this)
         await { ui.isVisible() || lock.isVisible() }
         if (lock.isVisible()) lock.select(biometrics = selectSetupBiometrics)
+        if (!setPasscode) {
+            await { ui.isVisible() }
+            activity.testAuth.recordPresented()
+        }
         if (setPasscode) {
             ui.awaitPrompt("Set a PIN")
             captureSetupPage?.invoke(R.string.native_wallet_set)
@@ -8980,6 +8985,7 @@ class RecoveryInstrumentation : Instrumentation() {
             ui.enterPin(publicTestWalletPasscode.toIntArray())
         }
         await { !ui.isVisible() }
+        if (!setPasscode) activity.testAuth.recordResolved("passcode")
         val restoring = mainNowResult { recoveryOwner(activity)?.restoreInputActive == true }
         if (setPasscode && restoring) {
             RecoveryInputUi(this, activity).awaitVisible()
