@@ -2373,7 +2373,7 @@ pub extern "C" fn vault_settings_step(ticket: u64, now_ms: u64) -> VaultLifecycl
 }
 
 fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
-    let (token, commit_sent) = {
+    let (token, commit_sent, stored_reason) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
@@ -2385,7 +2385,7 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
         }
-        flow.cancel_reason.get_or_insert(reason);
+        let stored_reason = *flow.cancel_reason.get_or_insert(reason);
         flow.root = None;
         if let Some(previous) = flow.challenge_token.as_mut() {
             previous.zeroize();
@@ -2404,7 +2404,7 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
         }
         let commit_sent = flow.commit_sent;
         flow.generation = flow.generation.wrapping_add(1);
-        (flow.wallet_token.take(), commit_sent)
+        (flow.wallet_token.take(), commit_sent, stored_reason)
     };
     let canceled = cancel_wallet(token);
     if canceled == CancelOutcome::Changed {
@@ -2437,8 +2437,9 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
         flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
         return result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms);
     }
+    let stored_reason = flow.cancel_reason.unwrap_or(stored_reason);
     if flow.owns_new_enrollment {
-        let outcome = if reason == VAULT_SETTINGS_REASON_EXPIRED {
+        let outcome = if stored_reason == VAULT_SETTINGS_REASON_EXPIRED {
             VAULT_SETTINGS_OUTCOME_EXPIRED
         } else {
             VAULT_SETTINGS_OUTCOME_CANCELLED
@@ -2446,7 +2447,7 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
         flow.prepare_retirement(outcome, false);
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
     }
-    let outcome = if reason == VAULT_SETTINGS_REASON_EXPIRED {
+    let outcome = if stored_reason == VAULT_SETTINGS_REASON_EXPIRED {
         VAULT_SETTINGS_OUTCOME_EXPIRED
     } else {
         VAULT_SETTINGS_OUTCOME_CANCELLED

@@ -785,6 +785,53 @@ fn panic_inside_commit_clears_presentation_in_flight_state_and_token() {
 }
 
 #[test]
+fn presentation_cancel_reports_stored_expiry_not_later_caller_reason() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let session = selected_session();
+    let ticket = new_ticket();
+    let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+    assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    let root_snap = p_snapshot(ticket);
+    let (work, revision, _) = p_work(ticket);
+    assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
+    assert_eq!(revision, root_snap.revision);
+    assert_eq!(
+        p_work_done(
+            ticket,
+            work,
+            VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+            revision,
+            &root,
+            NOW,
+        )
+        .reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    let expired = crate::vault_lifecycle_event(
+        LIFECYCLE_WAKE,
+        1_000_000 + 120_000,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_ne!(expired.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let canceled = p_cancel(
+        ticket,
+        VAULT_PRESENTATION_WRITE_REASON_USER,
+        1_000_000 + 120_001,
+    );
+    assert_eq!(canceled.reply, VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED);
+    let terminal = p_snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed() {
     let _guard = crate::lock_process_owner_for_test();
     assert_eq!(std::mem::size_of::<VaultPresentationWriteSnapshot>(), 24);

@@ -1576,6 +1576,34 @@ fn panic_inside_commit_clears_in_flight_state_and_releases_the_token() {
 }
 
 #[test]
+fn cancel_reports_the_stored_expiry_reason_not_the_later_caller_reason() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT, NOW);
+    let expired = crate::vault_lifecycle_event(
+        LIFECYCLE_WAKE,
+        DEADLINE,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_ne!(expired.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let canceled = cancel(ticket, VAULT_SETTINGS_REASON_USER, DEADLINE + 1);
+    assert_eq!(canceled.reply, VAULT_SETTINGS_OUTCOME_EXPIRED);
+    assert_eq!(snapshot(ticket).outcome, VAULT_SETTINGS_OUTCOME_EXPIRED);
+    assert_eq!(snapshot(ticket).action, 0);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn settings_exports_are_panic_wrapped_by_behavior_on_invalid_inputs() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = new_ticket();
