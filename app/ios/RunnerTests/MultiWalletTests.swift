@@ -297,6 +297,9 @@ extension IOSMultiWalletStore {
     },
     retireBiometricEnrollment: @escaping (IOSWalletCredentialIdentity) throws -> Void = {
       try IOSVaultBiometrics.shared.retire($0)
+    },
+    ensureSecurityLog: @escaping () -> Bool = {
+      IOSWalletSecurityLog.shared.ensureInstalled()
     }
   ) {
     self.init(
@@ -304,7 +307,8 @@ extension IOSMultiWalletStore {
       authenticateBiometricEnrollment: authenticateBiometricEnrollment,
       signingPolicyReader: signingPolicyReader,
       bindBiometricEnrollment: bindBiometricEnrollment,
-      retireBiometricEnrollment: retireBiometricEnrollment)
+      retireBiometricEnrollment: retireBiometricEnrollment,
+      ensureSecurityLog: ensureSecurityLog)
     TestWalletStorageMap.set(self, files)
   }
 }
