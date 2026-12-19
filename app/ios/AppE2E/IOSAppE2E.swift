@@ -8,16 +8,16 @@ import LocalAuthentication
 import Security
 import UIKit
 
-private func e2eStartupHint() -> Bool {
+private func e2eStartupHint() -> Bool? {
   do {
     let reply = try IOSWalletNative.documentHint()
     defer { reply.close() }
-    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 1 else { return false }
-    return try reply.withExtra { bytes in
-      guard bytes.count == 1, bytes[0] <= 1 else { return false }
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 1 else { return nil }
+    return try reply.withExtra { bytes -> Bool? in
+      guard bytes.count == 1, bytes[0] <= 1 else { return nil }
       return bytes[0] == 1
     }
-  } catch { return false }
+  } catch { return nil }
 }
 
 private let iosBasicRecoveryGateCallback: CFNotificationCallback = { _, _, name, _, _ in
@@ -4117,9 +4117,15 @@ enum IOSAppE2E {
     // Install the real Rust vault area on a worker before any wallet command.
     // Production protection callbacks run the same metadata checks as the
     // focused Simulator fixture, while actual F_FULLFSYNC and files stay live.
-    DispatchQueue.global(qos: .userInitiated).sync {
-      precondition(IOSWalletStorage.shared.ensureInstalled(), "Vault storage install failed")
+    // Never use DispatchQueue.sync here: this runs on main, and GCD may execute
+    // a sync block on the caller, where ensureInstalled refuses main-thread I/O.
+    let installed = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .userInitiated).async {
+      _ = IOSWalletStorage.shared.ensureInstalled()
+      installed.signal()
     }
+    installed.wait()
+    precondition(IOSWalletStorage.shared.ensureInstalled(), "Vault storage install failed")
     let multiWallet: IOSMultiWalletStore
     if IOSSystemKeychainE2E.enabled {
       let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
@@ -4131,10 +4137,10 @@ enum IOSAppE2E {
         }
       }
       if IOSSystemKeychainE2E.resumingAfterLastRemoval {
-        precondition(!e2eStartupHint(),
+        precondition(e2eStartupHint() == false,
           "The previous process must leave a real zero-slot document")
       } else if IOSSystemKeychainE2E.resumingStoredWallet {
-        precondition(e2eStartupHint(),
+        precondition(e2eStartupHint() == true,
           "The previous process must leave a committed real wallet")
       }
       multiWallet = IOSMultiWalletStore(roots: root)
