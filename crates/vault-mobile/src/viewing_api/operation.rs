@@ -516,6 +516,8 @@ struct CredentialFlow {
     settlement_changed: bool,
     commit_sent: bool,
     commit_in_flight: bool,
+    retry_delay_ms: u64,
+    ack_timeout_dispatched: bool,
     root: Option<Arc<Zeroizing<Vec<u8>>>>,
     wallet_token: Option<Arc<Zeroizing<Vec<u8>>>>,
     reservation_counter: Option<Zeroizing<Vec<u8>>>,
@@ -573,6 +575,8 @@ impl CredentialFlow {
             settlement_changed: false,
             commit_sent: false,
             commit_in_flight: false,
+            retry_delay_ms: 0,
+            ack_timeout_dispatched: false,
             root: None,
             wallet_token: None,
             reservation_counter: None,
@@ -607,6 +611,7 @@ impl CredentialFlow {
         }
         if self.action != VAULT_CREDENTIAL_ACTION_CANCEL {
             self.action = VAULT_CREDENTIAL_ACTION_CANCEL;
+            self.retry_delay_ms = 0;
             self.bump();
         }
     }
@@ -659,7 +664,33 @@ impl CredentialFlow {
     fn advance(&mut self, phase: Phase, action: u32) {
         self.phase = phase;
         self.action = action;
+        self.retry_delay_ms = 0;
         self.bump();
+    }
+
+    fn repeat_action(&mut self, phase: Phase, action: u32) {
+        self.phase = phase;
+        self.action = action;
+        self.retry_delay_ms = if self.retry_delay_ms == 0 {
+            10
+        } else {
+            (self.retry_delay_ms * 2).min(1_000)
+        };
+        self.bump();
+    }
+
+    fn next_wake(&self, now_ms: u64) -> Option<u64> {
+        if !self.active() {
+            return None;
+        }
+        let deadline = (now_ms < self.deadline_ms).then(|| self.deadline_ms - now_ms);
+        let retry = (self.retry_delay_ms > 0).then_some(self.retry_delay_ms);
+        match (deadline, retry) {
+            (Some(left), Some(retry)) => Some(left.min(retry)),
+            (Some(left), None) => Some(left),
+            (None, Some(retry)) => Some(retry),
+            (None, None) => None,
+        }
     }
 
     fn set_prompt(&mut self, purpose: u32, feedback: u32) {
@@ -682,6 +713,8 @@ impl CredentialFlow {
         self.outcome = outcome;
         self.phase = Phase::Terminal;
         self.action = 0;
+        self.retry_delay_ms = 0;
+        self.ack_timeout_dispatched = false;
         self.bump();
         self.clear_secrets();
         outcome
@@ -727,14 +760,7 @@ impl CredentialOperations {
     }
 
     pub(super) fn wake(&self, now_ms: u64) -> Option<u64> {
-        let flow = self.flow.as_ref()?;
-        if !flow.active() || flow.phase == Phase::Terminal {
-            return None;
-        }
-        if now_ms >= flow.deadline_ms {
-            return None;
-        }
-        Some(flow.deadline_ms - now_ms)
+        self.flow.as_ref()?.next_wake(now_ms)
     }
 
     pub(super) fn revoke(&mut self, reason: u32) {
@@ -778,9 +804,18 @@ impl CredentialOperations {
         if flow.deadline_ms <= now_ms {
             flow.grant = None;
         }
-        if flow.active() && flow.expired(now_ms) && flow.phase != Phase::Ack {
+        if flow.active() && flow.expired(now_ms) {
             flow.now_ms = now_ms;
-            flow.revoke(VAULT_CREDENTIAL_REASON_EXPIRED);
+            if flow.phase == Phase::Ack {
+                if !flow.ack_timeout_dispatched {
+                    flow.ack_timeout_dispatched = true;
+                    flow.cancel_reason
+                        .get_or_insert(VAULT_CREDENTIAL_REASON_EXPIRED);
+                    flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);
+                }
+            } else {
+                flow.revoke(VAULT_CREDENTIAL_REASON_EXPIRED);
+            }
         }
         resend || flow.pending_effect()
     }
@@ -805,11 +840,7 @@ fn result_for(flow: &CredentialFlow, reply: u32, now_ms: u64) -> VaultLifecycleR
     );
     result.ticket = flow.ticket;
     result.reply = reply;
-    result.wake_ms = if flow.active() {
-        flow.deadline_ms.saturating_sub(now_ms).max(1)
-    } else {
-        0
-    };
+    result.wake_ms = flow.next_wake(now_ms).unwrap_or(0);
     result
 }
 
@@ -1353,6 +1384,10 @@ fn apply_reserve_reply(
             flow.delay_until = now_ms.saturating_add(flow.delay_ms);
             let purpose = flow.prompt_purpose;
             flow.set_prompt(purpose, VAULT_CREDENTIAL_FEEDBACK_MISMATCH);
+            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+        }
+        steps::STEP_PENDING => {
+            flow.repeat_action(Phase::Root, VAULT_CREDENTIAL_ACTION_ROOT_READ);
             result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
         }
         steps::STEP_STALE => {
@@ -2242,6 +2277,57 @@ pub extern "C" fn vault_credential_biometric_done(
     biometric_done_inner(ticket, outcome, now_ms)
 }
 
+fn lock_wallet() -> bool {
+    let started = std::time::Instant::now();
+    let mut delay_ms = 10u64;
+    loop {
+        let reply = steps::lock();
+        if reply.code == steps::STEP_OK {
+            return true;
+        }
+        if reply.code != steps::STEP_PENDING || started.elapsed() >= crate::SESSION_TIMEOUT {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        delay_ms = (delay_ms * 2).min(100);
+    }
+}
+
+fn finish_ack_timeout(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    {
+        let Ok(mut owner) = healthy_lock() else {
+            return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+        };
+        let Some(flow) = owner.operation.current_mut(ticket) else {
+            return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+        };
+        if !flow.active() {
+            let outcome = flow.outcome;
+            return result_for(flow, outcome, now_ms);
+        }
+        if flow.phase != Phase::Ack {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
+        }
+        flow.generation = flow.generation.wrapping_add(1);
+        flow.wallet_token = None;
+    }
+    let _ = lock_wallet();
+    let Ok(mut owner) = healthy_lock() else {
+        return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+    };
+    let Some(flow) = owner.operation.current_mut(ticket) else {
+        return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    };
+    if !flow.active() {
+        let outcome = flow.outcome;
+        return result_for(flow, outcome, now_ms);
+    }
+    let outcome = VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN;
+    flow.cancel_reason = Some(VAULT_CREDENTIAL_REASON_EXPIRED);
+    flow.complete(outcome);
+    result_for(flow, outcome, now_ms)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err() {
@@ -2330,7 +2416,7 @@ pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLife
                     }
                     return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
                 }
-                flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+                flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
                 return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
             }
             steps::STEP_STALE => {
@@ -2362,7 +2448,7 @@ pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLife
             }
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
-        flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+        flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     }
     let outcome = match (reply.code, settlement) {
@@ -2395,8 +2481,10 @@ pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> Vaul
         if flow.phase != Phase::Ack {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
         }
-        // A durable commit may acknowledge after the wall deadline or after a
-        // cancel: the late durable success is still the answer.
+        if flow.expired(now_ms) || flow.ack_timeout_dispatched {
+            drop(owner);
+            return finish_ack_timeout(ticket, now_ms);
+        }
         let Some(token) = flow.wallet_token.clone() else {
             flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
@@ -2435,7 +2523,10 @@ pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> Vaul
             flow.complete(outcome);
             result_for(flow, outcome, now_ms)
         }
-        steps::STEP_PENDING => result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms),
+        steps::STEP_PENDING => {
+            flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);
+            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+        }
         steps::STEP_MISMATCH | steps::STEP_DUPLICATE | steps::STEP_DELAYED => {
             let feedback = if reply.code == steps::STEP_DUPLICATE {
                 VAULT_CREDENTIAL_FEEDBACK_DUPLICATE

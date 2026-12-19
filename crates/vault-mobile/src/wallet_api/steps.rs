@@ -124,11 +124,60 @@ pub(crate) fn probe(
 }
 
 pub(crate) fn commit(token: &[u8]) -> StepReply {
+    #[cfg(test)]
+    if let Some(reply) = take_override(TestStep::Commit) {
+        return reply;
+    }
     call(33, [&[], &[], &[], &[], &[], &[], token, &[]])
 }
 
 pub(crate) fn acknowledge(token: &[u8]) -> StepReply {
+    #[cfg(test)]
+    if let Some(reply) = take_override(TestStep::Acknowledge) {
+        return reply;
+    }
     call(4, [&[], &[], &[], &[], &[], &[], token, &[]])
+}
+
+pub(crate) fn lock() -> StepReply {
+    call(6, [&[]; 8])
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) enum TestStep {
+    Commit,
+    Acknowledge,
+}
+
+#[cfg(test)]
+thread_local! {
+    static NEXT_COMMIT: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
+    static NEXT_ACKNOWLEDGE: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn take_override(step: TestStep) -> Option<StepReply> {
+    match step {
+        TestStep::Commit => NEXT_COMMIT.with(|slot| slot.borrow_mut().take()),
+        TestStep::Acknowledge => NEXT_ACKNOWLEDGE.with(|slot| slot.borrow_mut().take()),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_next_reply(step: TestStep, code: u32, wait: u64, extra: &[u8]) {
+    let reply = StepReply {
+        code,
+        wait,
+        token: zeroize::Zeroizing::new(Vec::new()),
+        counter: zeroize::Zeroizing::new(Vec::new()),
+        document: zeroize::Zeroizing::new(Vec::new()),
+        extra: zeroize::Zeroizing::new(extra.to_vec()),
+    };
+    match step {
+        TestStep::Commit => NEXT_COMMIT.with(|slot| *slot.borrow_mut() = Some(reply)),
+        TestStep::Acknowledge => NEXT_ACKNOWLEDGE.with(|slot| *slot.borrow_mut() = Some(reply)),
+    }
 }
 
 pub(crate) fn cancel(token: &[u8]) -> StepReply {
