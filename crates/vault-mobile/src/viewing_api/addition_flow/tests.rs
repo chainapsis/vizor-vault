@@ -247,14 +247,65 @@ fn expiry_on_sleep_inclusive_clock_and_lock_timeout_faults() {
         vault_addition_snapshot(ticket2).phase,
         VAULT_ADDITION_PHASE_LOCKING
     );
-    let timed_out = vault_lifecycle_event(LIFECYCLE_WAKE, 122_002, FRONT, 0);
-    assert_ne!(timed_out.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    // A sleep past the lock deadline asks for one lock attempt; when command 6
+    // succeeds the outcome stays an ordinary storage failure with no fault.
+    let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 122_002, FRONT, 0);
+    assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let late = vault_addition_snapshot(ticket2);
+    assert_eq!(late.phase, VAULT_ADDITION_PHASE_LOCKING);
+    let locked = vault_addition_step(ticket2, late.revision, 122_003);
+    assert_eq!(locked.reply, VAULT_ADDITION_OUTCOME_STALE);
     assert_eq!(
-        vault_addition_snapshot(ticket2).outcome,
+        vault_addition_snapshot(ticket2).phase,
+        VAULT_ADDITION_PHASE_FAILED
+    );
+    assert_eq!(vault_work_faults(), 0);
+    assert_eq!(vault_work_end(ticket2), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn lock_timeout_after_the_attempt_latches_uncertain_when_lock_is_pending() {
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
+    let cap_rev = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, cap_rev, 1_001);
+    healthy_lock().unwrap().wallet = None;
+    let tr_rev = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, tr_rev, 1_002);
+    assert_eq!(
+        vault_addition_snapshot(ticket).phase,
+        VAULT_ADDITION_PHASE_LOCKING
+    );
+    // Keep command 6 pending after the lock deadline: now cleanup is unproved.
+    healthy_lock().unwrap().export_worker_claims = 1;
+    let lock_snap = vault_addition_snapshot(ticket);
+    let timed_out = vault_addition_step(ticket, lock_snap.revision, 122_002);
+    assert_eq!(timed_out.reply, VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(
+        vault_addition_snapshot(ticket).outcome,
         VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN
     );
     assert_ne!(vault_work_faults(), 0);
-    assert_eq!(vault_work_end(ticket2), VaultNativeStatus::Ok);
+    healthy_lock().unwrap().export_worker_claims = 0;
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn ending_ticket_during_capacity_is_not_a_cleanup_fault() {
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
+    assert_eq!(
+        vault_addition_snapshot(ticket).phase,
+        VAULT_ADDITION_PHASE_CAPACITY
+    );
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(vault_addition_snapshot(ticket).ticket, 0);
+    assert_eq!(vault_work_faults(), 0);
+    assert!(healthy_lock().unwrap().addition.flow.is_none());
 }
 
 fn viewing_payload() -> Zeroizing<Vec<u8>> {

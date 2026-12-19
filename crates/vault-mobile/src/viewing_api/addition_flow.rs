@@ -421,11 +421,7 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     let Ok(mut owner) = healthy_lock() else {
         return;
     };
-    let ViewingOwner {
-        addition,
-        session_control,
-        ..
-    } = &mut *owner;
+    let ViewingOwner { addition, .. } = &mut *owner;
     let Some(flow) = addition.flow.as_mut() else {
         return;
     };
@@ -439,9 +435,11 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
                 .lock_deadline_ms
                 .is_some_and(|deadline| now_ms >= deadline)
         {
-            flow.cleanup_uncertain = true;
-            session_control.report_cleanup_fault();
-            flow.set_terminal(Phase::Failed, VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN);
+            // Ask native for the one post-deadline lock attempt. Only that
+            // command's unsettled answer proves cleanup uncertain.
+            flow.retry_at_ms = 0;
+            flow.action = VAULT_ADDITION_ACTION_LOCK;
+            flow.bump();
         } else if flow.retry_at_ms > 0 && now_ms >= flow.retry_at_ms {
             flow.retry_at_ms = 0;
             flow.action = match flow.phase {
@@ -468,10 +466,15 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
             owner.addition.flow = None;
             return;
         }
+        if !flow.transfer_started {
+            // Capacity only read the document; no selection permission moved.
+            owner.addition.flow = None;
+            return;
+        }
         flow.now_ms
     };
-    // Ending the registered ticket before the owner reached its terminal
-    // state cannot prove that the transferred permission or lock settled.
+    // Ending the registered ticket after the transfer started cannot prove
+    // that the transferred permission or lock settled.
     owner.session_control.report_cleanup_fault();
     let Some(flow) = owner.addition.flow.as_mut() else {
         return;
@@ -625,7 +628,11 @@ pub extern "C" fn vault_addition_step(
             if flow.revision != revision {
                 return result_for(flow, VAULT_ADDITION_OUTCOME_STALE, now_ms);
             }
-            if flow.retry_at_ms > 0 && now_ms < flow.retry_at_ms {
+            let lock_deadline_due = flow.phase == Phase::Locking
+                && flow
+                    .lock_deadline_ms
+                    .is_some_and(|deadline| now_ms >= deadline);
+            if !lock_deadline_due && flow.retry_at_ms > 0 && now_ms < flow.retry_at_ms {
                 return result_for(flow, VAULT_ADDITION_OUTCOME_NONE, now_ms);
             }
             if flow.retired {
@@ -659,17 +666,7 @@ pub extern "C" fn vault_addition_step(
                         flow.transfer_started = true;
                     }
                 }
-                Phase::Locking => {
-                    if flow
-                        .lock_deadline_ms
-                        .is_some_and(|deadline| now_ms >= deadline)
-                    {
-                        flow.cleanup_uncertain = true;
-                        session_control.report_cleanup_fault();
-                        flow.set_terminal(Phase::Failed, VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN);
-                        return result_for(flow, VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN, now_ms);
-                    }
-                }
+                Phase::Locking => {}
                 _ => unreachable!("terminal phases return above"),
             }
             flow.phase
@@ -807,6 +804,7 @@ pub extern "C" fn vault_addition_step(
                                 .is_some_and(|deadline| now_ms >= deadline)
                             {
                                 flow.cleanup_uncertain = true;
+                                flow.outcome = VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN;
                                 session_control.report_cleanup_fault();
                                 flow.set_terminal(
                                     Phase::Failed,

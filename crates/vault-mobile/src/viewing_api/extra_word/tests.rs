@@ -295,33 +295,119 @@ fn prepare_then_commit_order_opens_hidden_context() {
 }
 
 #[test]
-fn commit_failure_cancels_once_and_latches_storage_fault() {
+fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, payload) = setup_base(1_000);
     assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
     let token = read_token(ticket);
-    submit(ticket, &token, b"commit fail", b"commit fail", 1_001);
+    submit(ticket, &token, b"commit retry", b"commit retry", 1_001);
     let prep_rev = vault_extra_word_snapshot(ticket).revision;
     assert_eq!(
         prepare(ticket, prep_rev, &payload, 1_002).reply,
         VAULT_EXTRA_WORD_OUTCOME_NONE
     );
     let commit_rev = vault_extra_word_snapshot(ticket).revision;
-    // Simulate a live export worker claim that causes commit_inner to fail Pending.
+    // A live export worker makes commit_inner answer Pending, not a failure.
     healthy_lock().unwrap().export_worker_claims = 1;
+    let pending = vault_extra_word_commit(ticket, commit_rev, 1_003);
+    assert_eq!(pending.reply, VAULT_EXTRA_WORD_OUTCOME_NONE);
+    assert_eq!(pending.wake_ms, 10);
+    assert_eq!(vault_work_faults(), 0);
+    let waiting = vault_extra_word_snapshot(ticket);
+    assert_eq!(waiting.phase, VAULT_EXTRA_WORD_PHASE_COMMITTING);
+    assert_eq!(waiting.action, VAULT_EXTRA_WORD_ACTION_COMMIT);
+    assert_ne!(waiting.revision, commit_rev);
+    assert!(healthy_lock().unwrap().pending_hidden.is_some());
+    // A repeat before the back-off wake does not call commit again.
+    let early = vault_extra_word_commit(ticket, waiting.revision, 1_004);
+    assert_eq!(early.reply, VAULT_EXTRA_WORD_OUTCOME_NONE);
+    assert_eq!(early.wake_ms, 9);
+    healthy_lock().unwrap().export_worker_claims = 0;
+    let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 1_013, FRONT, 0);
+    assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let retry_rev = vault_extra_word_snapshot(ticket).revision;
+    assert_ne!(retry_rev, waiting.revision);
+    let opened = vault_extra_word_commit(ticket, retry_rev, 1_014);
+    assert_eq!(opened.reply, VAULT_EXTRA_WORD_OUTCOME_OPENED);
+    assert_eq!(vault_extra_word_snapshot(ticket).phase, VAULT_EXTRA_WORD_PHASE_OPENED);
+    assert_eq!(vault_work_faults(), 0);
+    finish_clean(ticket);
+}
+
+#[test]
+fn failed_commit_with_proved_cleanup_does_not_block_a_new_flow() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"commit fail", b"commit fail", 1_001);
+    let prep_rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(prepare(ticket, prep_rev, &payload, 1_002).reply, 0);
+    let commit_rev = vault_extra_word_snapshot(ticket).revision;
+    // Move the viewing generation so commit_inner refuses the stale staged
+    // record and drops the pending context before returning an error.
+    let generation = healthy_lock().unwrap().generation;
+    healthy_lock().unwrap().generation = generation.wrapping_add(1);
     let failed = vault_extra_word_commit(ticket, commit_rev, 1_003);
     assert_eq!(failed.reply, VAULT_EXTRA_WORD_OUTCOME_STORAGE);
-    assert_ne!(
+    assert_eq!(
         vault_work_faults(),
         0,
-        "commit failure latches the storage cleanup fault before effects_done"
+        "cleanup of the uncommitted context is proved"
     );
     assert!(healthy_lock().unwrap().pending_hidden.is_none());
     assert!(healthy_lock().unwrap().active_hidden.is_none());
     let done = vault_extra_word_effects_done(ticket, 0, 1_004);
     assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_STORAGE);
-    assert_ne!(vault_work_faults(), 0);
-    healthy_lock().unwrap().export_worker_claims = 0;
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_FAILED
+    );
+    assert_eq!(vault_work_faults(), 0);
+    finish_clean(ticket);
+
+    // The same process admits the user's next attempt.
+    let next = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_ne!(next, 0);
+    assert_eq!(vault_extra_word_begin(next, 1_010, FRONT).reply, 0);
+    assert_eq!(vault_extra_word_cancel(next, 1_011).reply, 0);
+    assert_eq!(
+        vault_extra_word_effects_done(next, 0, 1_012).reply,
+        VAULT_EXTRA_WORD_OUTCOME_CANCELLED
+    );
+    finish_clean(next);
+}
+
+#[test]
+fn long_sleep_before_cancel_drain_tries_cleanup_once_without_a_fault() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"sleep cancel", b"sleep cancel", 1_001);
+    let claim = Arc::clone(
+        healthy_lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .authorization
+            .as_ref()
+            .unwrap(),
+    );
+    assert_eq!(vault_extra_word_cancel(ticket, 1_002).reply, 0);
+    assert_eq!(vault_extra_word_effects_done(ticket, 0, 1_003).reply, 0);
+    // The worker claim drops while the app is suspended past the 120 s drain
+    // deadline. The first wake still tries cancel once and settles cleanly.
+    drop(claim);
+    let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 121_002, FRONT, 0);
+    assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLED);
+    assert_eq!(snap.outcome, VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
+    assert_eq!(vault_work_faults(), 0);
+    assert!(healthy_lock().unwrap().pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().closing_hidden.is_none());
     finish_clean(ticket);
 }
 

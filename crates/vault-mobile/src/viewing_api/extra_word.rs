@@ -261,10 +261,13 @@ impl ExtraWordFlow {
             let wait = target.saturating_sub(now_ms).max(1);
             *earliest = Some(earliest.map_or(wait, |current| current.min(wait)));
         }
-        if matches!(self.phase, Phase::Preparing | Phase::Committing)
-            && let Some(deadline) = self.attempt_deadline_ms
-        {
-            consider(&mut earliest, deadline, now_ms);
+        if matches!(self.phase, Phase::Preparing | Phase::Committing) {
+            if let Some(deadline) = self.attempt_deadline_ms {
+                consider(&mut earliest, deadline, now_ms);
+            }
+            if self.phase == Phase::Committing && self.retry_at_ms > 0 {
+                consider(&mut earliest, self.retry_at_ms, now_ms);
+            }
         }
         if matches!(self.phase, Phase::Cancelling | Phase::RetryCleanup) {
             if !self.context_drained && !self.context_active {
@@ -833,9 +836,6 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
             let Ok(mut owner) = healthy_lock() else {
                 return;
             };
-            if outcome == VAULT_EXTRA_WORD_OUTCOME_STORAGE {
-                owner.session_control.report_cleanup_fault();
-            }
             let Some(flow) = owner
                 .extra_word
                 .flow
@@ -1000,6 +1000,13 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
                     .is_some_and(|deadline| now_ms >= deadline)
             {
                 flow.enter_cancelling(CancelReason::Expired, now_ms);
+            } else if flow.phase == Phase::Committing
+                && flow.retry_at_ms > 0
+                && now_ms >= flow.retry_at_ms
+            {
+                flow.retry_at_ms = 0;
+                flow.action = VAULT_EXTRA_WORD_ACTION_COMMIT;
+                flow.bump();
             }
             if matches!(flow.phase, Phase::Cancelling | Phase::RetryCleanup) {
                 let pending_context = !flow.context_drained && !flow.context_active;
@@ -1496,7 +1503,9 @@ pub unsafe extern "C" fn vault_extra_word_prepare(
 }
 
 /// Publishes the staged hidden viewing identity after native closed its
-/// storage handle. A commit failure cancels once and latches storage.
+/// storage handle. A Pending commit retries with back-off inside the attempt
+/// window; a failed commit cancels once and only latches a fault if its
+/// cleanup remains unproved.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_extra_word_commit(
     ticket: u64,
@@ -1549,6 +1558,8 @@ pub extern "C" fn vault_extra_word_commit(
             {
                 flow.enter_cancelling(CancelReason::Expired, now_ms);
                 immediate = Some(result_for(flow, VAULT_EXTRA_WORD_OUTCOME_EXPIRED, now_ms));
+            } else if flow.retry_at_ms > now_ms {
+                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms);
             } else if let Some(token) = flow.context_token.as_ref() {
                 context_bytes = Zeroizing::new(**token);
             } else {
@@ -1582,8 +1593,15 @@ pub extern "C" fn vault_extra_word_commit(
                 return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
             };
             flow.now_ms = now_ms;
-            if flow.phase == Phase::Cancelling || flow.retired {
+            if flow.phase == Phase::Cancelling
+                || flow.retired
+                || !live
+                || flow.cancel_reason.is_some()
+            {
                 if status == VaultNativeStatus::Ok {
+                    if flow.phase != Phase::Cancelling {
+                        flow.enter_cancelling(CancelReason::Lock, now_ms);
+                    }
                     // The context became active after a cancel or retirement.
                     // It must be closed through the session close path.
                     flow.context_active = true;
@@ -1592,16 +1610,17 @@ pub extern "C" fn vault_extra_word_commit(
             } else if flow.phase != Phase::Committing || flow.revision != revision {
                 (false, false, flow.current_reply())
             } else if status == VaultNativeStatus::Ok {
-                if !live || flow.cancel_reason.is_some() {
-                    flow.context_active = true;
-                    (false, true, 0)
-                } else {
-                    flow.set_terminal(Phase::Opened, VAULT_EXTRA_WORD_OUTCOME_OPENED);
-                    return result_for(flow, flow.outcome, now_ms);
-                }
+                flow.set_terminal(Phase::Opened, VAULT_EXTRA_WORD_OUTCOME_OPENED);
+                return result_for(flow, flow.outcome, now_ms);
+            } else if status == VaultNativeStatus::Pending {
+                let delay = flow.retry_delay_ms.clamp(RETRY_FIRST_MS, RETRY_MAX_MS);
+                flow.retry_delay_ms = delay.saturating_mul(2).min(RETRY_MAX_MS);
+                flow.retry_at_ms = now_ms.saturating_add(delay);
+                flow.action = VAULT_EXTRA_WORD_ACTION_COMMIT;
+                flow.bump();
+                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms);
             } else {
                 flow.enter_cancelling(CancelReason::CommitFailed, now_ms);
-                owner.session_control.report_cleanup_fault();
                 (true, true, VAULT_EXTRA_WORD_OUTCOME_STORAGE)
             }
         };
