@@ -790,10 +790,22 @@ mod seam {
         } else {
             true
         };
+        let grant_valid = authorization
+            .as_ref()
+            .is_some_and(|value| value.iter().any(|byte| *byte != 0));
         let flow = owner.setup.flow.as_mut()?;
         flow.now_ms = now_ms;
         flow.child_ticket = None;
         match outcome {
+            CHILD_COMPLETED if !grant_valid => {
+                fail(
+                    flow,
+                    Phase::Failed,
+                    VAULT_SETUP_OUTCOME_STORAGE,
+                    VAULT_SETUP_REFUSAL_STORAGE,
+                );
+                Some(result_for(flow, VAULT_SETUP_OUTCOME_STORAGE, now_ms))
+            }
             CHILD_COMPLETED => {
                 flow.credential_accepted = true;
                 flow.credential_rewound = false;
@@ -1115,7 +1127,7 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
                             maybe_issue_erase(&mut owner, SETUP_CAUSE_NONE, AfterErase::Suspended);
                     }
                 }
-                Phase::Confirmed | Phase::Exhausted if flow.quiz_protected => {
+                Phase::Confirmed | Phase::Exhausted => {
                     if flow.suspended_revision.is_none() {
                         flow.suspended_revision = Some(flow.revision);
                         flow.suspended_phase = Some(phase);
@@ -2142,12 +2154,16 @@ pub extern "C" fn vault_setup_erased(
     ticket: u64,
     revision: u32,
     cause: u32,
-    clean: bool,
+    clean: u8,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    if crate::round_api::validate_now_ms(now_ms).is_err() || !valid_cause(cause) {
+    if crate::round_api::validate_now_ms(now_ms).is_err()
+        || !valid_cause(cause)
+        || clean > 1
+    {
         return invalid_input_result();
     }
+    let clean = clean == 1;
     if crate::ensure_custody_healthy().is_err() {
         let mut result = refused_result(VAULT_SETUP_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
@@ -2662,10 +2678,12 @@ fn save_work_done(
                 VAULT_SETUP_WORK_SAVE_PREPARE => {
                     if status == VAULT_SETUP_WORK_RESULT_PENDING {
                         SaveDecision::Pending
-                    } else if status == VAULT_SETUP_WORK_RESULT_OK {
-                        SaveDecision::Next(VAULT_SETUP_WORK_SAVE_STAGE)
-                    } else {
+                    } else if status != VAULT_SETUP_WORK_RESULT_OK {
                         failed()
+                    } else if expired {
+                        expired_or_failed()
+                    } else {
+                        SaveDecision::Next(VAULT_SETUP_WORK_SAVE_STAGE)
                     }
                 }
                 VAULT_SETUP_WORK_SAVE_STAGE => {
@@ -2893,7 +2911,7 @@ mod tests {
         let debug = format!("{snapshot:?}");
         assert!(!debug.contains("012345"));
         assert!(!debug.contains("password"));
-        assert_eq!(std::mem::size_of::<VaultSetupSnapshot>(), 8 + 15 * 4);
+        assert_eq!(std::mem::size_of::<VaultSetupSnapshot>(), 72);
     }
 
     #[test]

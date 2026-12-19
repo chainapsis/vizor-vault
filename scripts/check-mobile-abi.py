@@ -516,7 +516,7 @@ def check_setup_abi(library):
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
-    assert ctypes.sizeof(SetupSnapshot) == 68
+    assert ctypes.sizeof(SetupSnapshot) == 72
     assert ctypes.sizeof(SetupWork) == 32
     assert SetupSnapshot.action.offset == 12
     assert SetupSnapshot.revision.offset == 16
