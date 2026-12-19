@@ -726,6 +726,34 @@ final class UnifiedScanTests: XCTestCase {
     })
   }
 
+  func testSameIdContinuationScanDeliversDirectEventsAfterRetirement() throws {
+    let single = try singlePartRequestFixture()
+    let testId = id
+    try assertUnifiedRequestThroughBridge(frames: [single], afterHidden: { bridge, messenger in
+      var outbound: [FlutterMethodCall] = []
+      self.onMain { messenger.outbound = { outbound.append($0) } }
+      let started = try XCTUnwrap(self.channelCall(messenger, "startUnifiedScan",
+        ["version": 2, "id": testId, "purpose": "any"]) as? [String: Any])
+      let handle = try XCTUnwrap(started["handle"] as? String)
+      let generation = try XCTUnwrap(started["generation"] as? Int64)
+      XCTAssertTrue(self.onMain { bridge.unifiedScans.hasOwner })
+      let event: [String: Any] = [
+        "version": 1, "kind": "sharedSpend", "id": testId, "phase": "scanProgress",
+        "result": ["uniqueFragments": 2, "expectedFragments": 3],
+      ]
+      self.onMain { bridge.handleSigningRoundEvent(event) }
+      XCTAssertTrue(outbound.contains { call in
+        guard call.method == "sharedSpendEvent",
+              let value = call.arguments as? [String: Any] else { return false }
+        return value["id"] as? String == testId && value["phase"] as? String == "scanProgress"
+      }, "A same-id continuation scan has no live selected mailbox and must deliver directly")
+      let command = self.unifiedCommand(id: testId, handle: handle, generation: generation)
+      _ = self.channelCall(messenger, "cancelUnifiedScan", command)
+      _ = self.channelCall(messenger, "acknowledgeUnifiedScanCancelledHidden", command)
+      self.onMain { messenger.outbound = nil }
+    })
+  }
+
   func testRevokedAndErrorBetweenScanReadyAndReviewAckAreDeliveredAndEndTheScope() throws {
     let frames = try ordinaryMultipartFrames()
     let testId = id
@@ -769,7 +797,8 @@ final class UnifiedScanTests: XCTestCase {
   private func assertUnifiedRequestThroughBridge(
     frames: [String], acknowledgeSelection: Bool = true,
     selectedHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil,
-    readyHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil
+    readyHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil,
+    afterHidden: ((NativeBridge, NativeBridgeTestMessenger) throws -> Void)? = nil
   ) throws {
     let admission = IOSRustAdmission(), storageGate = IOSVaultStorageGate()
     let fixture = try VaultTests.realUnifiedBridgeFixture(admission: admission, storageGate: storageGate)
@@ -916,6 +945,7 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertTrue(record.hiddenAndRootReleased)
     XCTAssertFalse(bridge.cameraAdmissions.hasOwner)
     XCTAssertFalse(bridge.unifiedScans.hasOwner)
+    try afterHidden?(bridge, messenger)
   }
 }
 
