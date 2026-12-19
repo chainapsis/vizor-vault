@@ -1662,6 +1662,42 @@ fn settings_policy_flow_completes_twice_in_one_process() {
 }
 
 #[test]
+fn commit_and_ack_require_the_current_wallet_binding_session() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let commit = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    assert_eq!(commit.action, VAULT_SETTINGS_ACTION_STEP);
+    assert!(crate::viewing_api::bump_wallet_session_for_test());
+    let refused = step(ticket, NOW + 1);
+    assert_eq!(refused.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let waiting = snapshot(ticket);
+    assert_eq!(
+        waiting.action, VAULT_SETTINGS_ACTION_CANCEL,
+        "a replaced wallet binding cancels instead of committing"
+    );
+    assert_eq!(waiting.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+    assert_eq!(
+        h.record,
+        Some((true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS)),
+        "the stale binding never committed the proof"
+    );
+    assert_eq!(
+        cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 2).reply,
+        VAULT_SETTINGS_OUTCOME_CANCELLED
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn settings_exports_are_panic_wrapped_by_behavior_on_invalid_inputs() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = new_ticket();

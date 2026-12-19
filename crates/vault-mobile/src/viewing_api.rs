@@ -1011,6 +1011,15 @@ pub extern "C" fn vault_test_reset_session_state() -> VaultNativeStatus {
 }
 
 #[cfg(test)]
+pub(crate) fn bump_wallet_session_for_test() -> bool {
+    let Ok(mut owner) = healthy_lock() else {
+        return false;
+    };
+    owner.wallet_epoch = owner.wallet_epoch.wrapping_add(1);
+    true
+}
+
+#[cfg(test)]
 pub(super) fn reset_for_test() {
     network::reset_network_for_test();
     let mut viewing = cleanup_lock();
