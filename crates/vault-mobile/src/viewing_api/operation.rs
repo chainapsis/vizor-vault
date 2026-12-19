@@ -876,6 +876,10 @@ impl CredentialOperations {
                 .is_some_and(CredentialFlow::pending_effect)
     }
 
+    pub(super) fn active(&self) -> bool {
+        self.flow.as_ref().is_some_and(CredentialFlow::active)
+    }
+
     pub(super) fn snapshot(&self, ticket: u64) -> VaultCredentialSnapshot {
         self.current(ticket)
             .map_or(VaultCredentialSnapshot::default(), CredentialFlow::snapshot)
@@ -1176,6 +1180,9 @@ fn begin_inner(
         || owner.private_work.kinds_of(&[ticket]) != 1 << VAULT_WORK_CREDENTIAL
     {
         return invalid_input();
+    }
+    if owner.extra_word.active() || owner.addition.active() {
+        return refused_result(VAULT_CREDENTIAL_OUTCOME_BUSY);
     }
     if kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL && owner.operation.approval_consumed(intent) {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_CONSUMED);
