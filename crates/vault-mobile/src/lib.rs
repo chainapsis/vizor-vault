@@ -117,10 +117,10 @@ pub use viewing_api::{
     vault_passphrase_context_commit, vault_passphrase_context_status,
     vault_passphrase_context_submit, vault_permission_snapshot, vault_privacy_transition,
     vault_session_snapshot, vault_session_transition, vault_setup_ack, vault_setup_action,
-    vault_setup_begin, vault_setup_erased, vault_setup_snapshot, vault_setup_submit,
-    vault_setup_token, vault_setup_work, vault_setup_work_done, vault_viewing_install_begin,
-    vault_viewing_install_cancel, vault_viewing_install_commit, vault_viewing_invalidate,
-    vault_viewing_status, vault_wallet_context_check,
+    vault_setup_begin, vault_setup_effects_done, vault_setup_erased, vault_setup_snapshot,
+    vault_setup_submit, vault_setup_token, vault_setup_work, vault_setup_work_done,
+    vault_viewing_install_begin, vault_viewing_install_cancel, vault_viewing_install_commit,
+    vault_viewing_invalidate, vault_viewing_status, vault_wallet_context_check,
 };
 pub use wallet_api::vault_wallet_call;
 

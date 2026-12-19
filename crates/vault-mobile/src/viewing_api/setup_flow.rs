@@ -931,12 +931,7 @@ fn fail(flow: &mut SetupFlow, phase: Phase, outcome: u32, refusal: u32) {
 /// Ends the flow at once on user cancel, Lock, background or destroy. An
 /// accepted durable save is allowed to answer later; every other step ends
 /// synchronously in Rust and asks native to retire its owners.
-fn revoke(
-    flow: &mut SetupFlow,
-    words: &mut WordBorrows,
-    reason: RevokeReason,
-    now_ms: u64,
-) {
+fn revoke(flow: &mut SetupFlow, words: &mut WordBorrows, reason: RevokeReason, now_ms: u64) {
     flow.now_ms = now_ms;
     flow.input.clear();
     if flow.phase == Phase::Saving
@@ -972,12 +967,7 @@ fn revoke(
         // blocked: wipe the native packet, report the actual result, then
         // retire the rest of the terminal owners.
         words.begin_erase(flow.ticket, reason.cause());
-        flow.settle(
-            phase,
-            outcome,
-            refusal,
-            VAULT_SETUP_ACTION_SECRET_ERASE,
-        );
+        flow.settle(phase, outcome, refusal, VAULT_SETUP_ACTION_SECRET_ERASE);
         flow.awaiting_erase = true;
         flow.after_erase = AfterErase::Terminal {
             phase,
@@ -2178,10 +2168,7 @@ pub extern "C" fn vault_setup_erased(
     clean: u8,
     now_ms: u64,
 ) -> VaultLifecycleResult {
-    if crate::round_api::validate_now_ms(now_ms).is_err()
-        || !valid_cause(cause)
-        || clean > 1
-    {
+    if crate::round_api::validate_now_ms(now_ms).is_err() || !valid_cause(cause) || clean > 1 {
         return invalid_input_result();
     }
     let clean = clean == 1;
@@ -2898,9 +2885,7 @@ fn save_work_done(
 
 #[cfg(test)]
 /// Read-only lengths of the secret holders for lifetime tests.
-pub(crate) fn retained_secret_lengths_for_test(
-    ticket: u64,
-) -> Option<(usize, usize, usize, bool)> {
+pub(crate) fn retained_secret_lengths_for_test(ticket: u64) -> Option<(usize, usize, usize, bool)> {
     let owner = healthy_lock().ok()?;
     let flow = owner
         .setup

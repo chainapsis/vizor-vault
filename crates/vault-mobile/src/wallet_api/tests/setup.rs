@@ -321,7 +321,6 @@ fn start_save(ticket: u64, now_ms: u64, biometrics: bool) -> u32 {
     snap.saving_revision
 }
 
-
 fn prepare_through_quiz(ticket: u64, now_ms: u64) {
     let child = credential_ticket();
     assert_eq!(
@@ -941,8 +940,7 @@ fn save_order_runs_prepare_stage_bind_commit_ack_and_completes_on_settlement_byt
     assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
     assert_eq!(snap.saving_revision, saving_revision);
     // Cleanup confirmation settles the terminal receipt.
-    let done =
-        crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 1);
+    let done = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 1);
     assert_eq!(done.reply, VAULT_SETUP_OUTCOME_COMPLETED);
     let snap = snapshot(ticket);
     assert_eq!(snap.cleanup, 1);
@@ -1307,10 +1305,7 @@ fn lock_erases_an_open_word_borrow_first_and_cleans_after_report() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
     let (_, _words) = drive_to_words(ticket, NOW);
-    assert_ne!(
-        snapshot(ticket).flags & VAULT_SETUP_FLAG_BORROW_OPEN,
-        0
-    );
+    assert_ne!(snapshot(ticket).flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
     let lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
     assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     let snap = snapshot(ticket);
@@ -1329,7 +1324,7 @@ fn lock_erases_an_open_word_borrow_first_and_cleans_after_report() {
 }
 
 #[test]
-fn lock_in_credential_and_pre_commit_saving_ends_at_once_and_wipes_the_draft() {
+fn lock_in_credential_ends_the_flow_at_once() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
     let child = credential_ticket();
@@ -1342,7 +1337,11 @@ fn lock_in_credential_and_pre_commit_saving_ends_at_once_and_wipes_the_draft() {
     assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
     let _ = crate::vault_work_end(child);
     let _ = crate::vault_work_end(ticket);
+}
 
+#[test]
+fn lock_before_commit_ends_at_once_and_wipes_the_draft() {
+    let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
     prepare_through_quiz(ticket, NOW);
     start_save(ticket, NOW, false);
@@ -1491,7 +1490,10 @@ fn lost_commit_or_ack_reply_still_accepts_a_late_durable_settlement() {
             &[1],
             NOW + 2,
         );
-        assert_eq!(late.reply, VAULT_SETUP_OUTCOME_COMPLETED, "work {lost_work}");
+        assert_eq!(
+            late.reply, VAULT_SETUP_OUTCOME_COMPLETED,
+            "work {lost_work}"
+        );
         let snap = snapshot(ticket);
         assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED);
         assert_ne!(snap.flags & VAULT_SETUP_FLAG_SAVE_COMMITTED, 0);
@@ -1499,14 +1501,22 @@ fn lost_commit_or_ack_reply_still_accepts_a_late_durable_settlement() {
 }
 
 #[test]
-fn secret_holders_empty_after_the_step_that_needs_them() {
+fn secret_holders_are_empty_before_save() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
     prepare_through_quiz(ticket, NOW);
     let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(ticket).unwrap();
     assert_eq!(probe, (0, 0, 0, false));
+    let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(ticket).unwrap();
+    assert_eq!(probe, (0, 0, 0, false));
+}
+
+#[test]
+fn secret_holders_empty_after_the_step_that_needs_them() {
+    let _guard = crate::lock_process_owner_for_test();
     // Restore input token exists only while the capability is live.
-    let _ = crate::vault_work_end(ticket);
     let restore = begin_restore();
     let child = credential_ticket();
     choose_method(restore, child, VAULT_SETUP_METHOD_PIN, false, NOW);
@@ -1516,8 +1526,7 @@ fn secret_holders_empty_after_the_step_that_needs_them() {
         unsafe { crate::vault_setup_token(restore, token.as_mut_ptr()) },
         VaultNativeStatus::Ok
     );
-    let probe =
-        crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
+    let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
     assert_eq!(probe.3, true, "input capability active");
     let mut valid = [0u8; 48];
     valid[47] = 102;
@@ -1528,8 +1537,7 @@ fn secret_holders_empty_after_the_step_that_needs_them() {
         .reply,
         VAULT_SETUP_OUTCOME_NONE
     );
-    let probe =
-        crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
+    let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
     assert_eq!(probe.3, false, "input token spent");
     assert_eq!(probe.1, 32, "authorization held for the stage step");
     work_done(
@@ -1549,8 +1557,7 @@ fn secret_holders_empty_after_the_step_that_needs_them() {
         &[0x11u8; 32],
         NOW + 1,
     );
-    let probe =
-        crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
+    let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
     assert_eq!(probe.0, 0);
     assert_eq!(probe.1, 0, "authorization wiped after the stage step");
     assert_eq!(probe.2, 32, "staged handle held for commit and ack");
@@ -1568,8 +1575,7 @@ fn secret_holders_empty_after_the_step_that_needs_them() {
         &[1],
         NOW + 1,
     );
-    let probe =
-        crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
+    let probe = crate::viewing_api::setup_flow::retained_secret_lengths_for_test(restore).unwrap();
     assert_eq!(probe, (0, 0, 0, false));
     let _ = crate::vault_work_end(child);
 }
@@ -2002,14 +2008,7 @@ fn setup_steps_fixture_is_recorded_from_the_state_machine() {
     );
     let bad_words = [0u8; 48];
     let invalid = unsafe {
-        crate::vault_setup_submit(
-            ticket,
-            token.as_ptr(),
-            32,
-            bad_words.as_ptr(),
-            48,
-            NOW + 2,
-        )
+        crate::vault_setup_submit(ticket, token.as_ptr(), 32, bad_words.as_ptr(), 48, NOW + 2)
     };
     rec_result(
         &mut restore_steps,
@@ -2026,14 +2025,7 @@ fn setup_steps_fixture_is_recorded_from_the_state_machine() {
     let mut valid = [0u8; 48];
     valid[47] = 102;
     let submitted = unsafe {
-        crate::vault_setup_submit(
-            ticket,
-            token.as_ptr(),
-            32,
-            valid.as_ptr(),
-            48,
-            NOW + 3,
-        )
+        crate::vault_setup_submit(ticket, token.as_ptr(), 32, valid.as_ptr(), 48, NOW + 3)
     };
     rec_result(
         &mut restore_steps,
