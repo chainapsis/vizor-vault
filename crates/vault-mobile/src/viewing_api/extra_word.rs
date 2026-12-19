@@ -511,8 +511,18 @@ pub(super) fn merge_direct_result(
     let Ok(mut owner) = healthy_lock() else {
         return result;
     };
-    merge_owner_result(&mut owner, now_ms, &mut result);
+    merge_direct_in_lock(&mut owner, now_ms, &mut result);
     result
+}
+
+fn merge_direct_in_lock(
+    owner: &mut ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
+    let earlier = result.wake_ms;
+    merge_owner_result(owner, now_ms, result);
+    lifecycle::keep_earlier_wake(result, earlier);
 }
 
 /// Same merge while the caller already holds the owner lock.
@@ -1874,7 +1884,7 @@ pub extern "C" fn vault_extra_word_close(ticket: u64, now_ms: u64) -> VaultLifec
                     };
                     flow.bump();
                     let mut result = result_for(flow, flow.outcome, now_ms);
-                    merge_owner_result(&mut owner, now_ms, &mut result);
+                    merge_direct_in_lock(&mut owner, now_ms, &mut result);
                     return result;
                 }
                 let mut result = VaultLifecycleResult {
@@ -1886,7 +1896,7 @@ pub extern "C" fn vault_extra_word_close(ticket: u64, now_ms: u64) -> VaultLifec
                     },
                     ..VaultLifecycleResult::new(0, 0)
                 };
-                merge_owner_result(&mut owner, now_ms, &mut result);
+                merge_direct_in_lock(&mut owner, now_ms, &mut result);
                 if !had_context {
                     result.wake_ms = result.wake_ms.max(1);
                 }

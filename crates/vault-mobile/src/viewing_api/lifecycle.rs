@@ -207,12 +207,21 @@ pub extern "C" fn vault_lifecycle_event(
             return camera_permission::event(event, now_ms, facts, arg);
         }
         let mut result = lifecycle_event(event, now_ms, facts, arg);
+        let ready_wake = if matches!(
+            event,
+            LIFECYCLE_DRAIN | LIFECYCLE_CLOSE_HIDDEN | LIFECYCLE_SETTLE
+        ) {
+            result.wake_ms
+        } else {
+            0
+        };
         address_flow::follow(now_ms, &mut result);
         camera_permission::follow(event, &mut result);
         operation::credential_follow(now_ms, &mut result);
         setup_flow::follow(now_ms, &mut result);
         extra_word::follow(now_ms, &mut result);
         addition_flow::follow(now_ms, &mut result);
+        keep_earlier_wake(&mut result, ready_wake);
         result
     })
     .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
@@ -436,6 +445,13 @@ pub(super) fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLife
         result.flags |= LIFECYCLE_FLAG_DRAIN;
     }
     result.wake_ms = next_wake(owner, now_ms).unwrap_or(0);
+}
+
+pub(super) fn keep_earlier_wake(result: &mut VaultLifecycleResult, earlier: u64) {
+    result.wake_ms = match (result.wake_ms, earlier) {
+        (0, earlier) | (earlier, 0) => earlier,
+        (current, earlier) => current.min(earlier),
+    };
 }
 
 /// The earliest of everything that waits, because native keeps one timer.

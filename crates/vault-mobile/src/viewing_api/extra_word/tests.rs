@@ -84,6 +84,29 @@ fn effects_done(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecycleResult {
 }
 
 #[test]
+fn ready_lifecycle_and_direct_close_wakes_survive_owner_merges() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    // DRAIN asks for the ready answer wake even while an owner exists; follow
+    // must not replace it with zero when no other owner has a timer.
+    let drained = vault_lifecycle_event(LIFECYCLE_DRAIN, 1_001, FRONT, 0);
+    assert_eq!(drained.wake_ms, 1);
+    assert_eq!(vault_extra_word_cancel(ticket, 1_002).reply, 0);
+    assert_eq!(
+        effects_done(ticket, 0, 1_003).reply,
+        VAULT_EXTRA_WORD_OUTCOME_CANCELLED
+    );
+    finish_clean(ticket);
+    // The no-flow close advertises a ready answer with 1 ms through guarded.
+    let close = vault_extra_word_close(987_654, 1_010);
+    assert_eq!(close.reply, LIFECYCLE_REPLY_NOT_OPEN);
+    assert_eq!(close.wake_ms, 1);
+    let hidden = vault_lifecycle_event(LIFECYCLE_CLOSE_HIDDEN, 1_011, FRONT, 0);
+    assert_eq!(hidden.wake_ms, 1);
+}
+
+#[test]
 fn effects_done_requires_the_exact_revision_for_clean_and_fault_reports() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, _payload) = setup_base(1_000);
