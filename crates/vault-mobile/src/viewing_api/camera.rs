@@ -145,6 +145,7 @@ struct Slot {
     run_acked: bool,
     paused_from: Option<u32>,
     rebound: bool,
+    selection_pending: bool,
     resend: bool,
 }
 
@@ -173,6 +174,7 @@ impl Slot {
             run_acked: false,
             paused_from: None,
             rebound: false,
+            selection_pending: false,
             resend: false,
         }
     }
@@ -247,6 +249,7 @@ impl Slot {
         self.start_deadline = 0;
         self.run_acked = false;
         self.paused_from = None;
+        self.selection_pending = false;
         self.resend = false;
         self.clear_actions();
         self.refusal = refusal;
@@ -274,6 +277,7 @@ impl Slot {
             self.phase = VAULT_CAMERA_PHASE_CLEANUP_FAULT;
             self.start_deadline = 0;
             self.paused_from = None;
+            self.selection_pending = false;
             self.clear_actions();
             if !self.closed && !self.close_pending {
                 self.close_pending = true;
@@ -299,6 +303,7 @@ impl Slot {
         {
             self.start_deadline = 0;
             self.paused_from = None;
+            self.selection_pending = false;
             self.clear_actions();
             if self.refusal == VaultNativeStatus::Ok
                 && refusal != VaultNativeStatus::Ok
@@ -327,6 +332,7 @@ impl Slot {
         self.refusal = VaultNativeStatus::Internal;
         self.start_deadline = 0;
         self.paused_from = None;
+        self.selection_pending = false;
         self.resend = false;
         self.clear_actions();
         self.close_wait = false;
@@ -346,6 +352,7 @@ impl Slot {
         self.refusal = VaultNativeStatus::Unavailable;
         self.start_deadline = 0;
         self.paused_from = None;
+        self.selection_pending = false;
         self.resend = false;
         self.clear_actions();
         self.close_wait = true;
@@ -557,11 +564,23 @@ impl Slot {
         }
     }
 
+    fn apply_selection(&mut self) {
+        let paused = self.phase == VAULT_CAMERA_PHASE_PAUSED;
+        self.set_phase(VAULT_CAMERA_PHASE_ACTIVE);
+        if !paused && self.streamed && !self.first_frame_issued {
+            self.issue_first_frame();
+        }
+    }
+
     fn on_rebound(&mut self) -> VaultNativeStatus {
         match self.logical_phase() {
             Some(VAULT_CAMERA_PHASE_HANDOFF) => {
                 self.remove_actions(VAULT_CAMERA_ACTION_REBIND);
                 self.rebound = true;
+                if self.selection_pending {
+                    self.selection_pending = false;
+                    self.apply_selection();
+                }
                 VaultNativeStatus::Ok
             }
             Some(VAULT_CAMERA_PHASE_ACTIVE) => {
@@ -581,6 +600,7 @@ impl Slot {
         self.start_deadline = 0;
         self.run_acked = false;
         self.paused_from = None;
+        self.selection_pending = false;
         self.resend = false;
         if self.fault == VAULT_CAMERA_FAULT_CLEANUP {
             self.phase = VAULT_CAMERA_PHASE_CLEANUP_FAULT;
@@ -737,6 +757,7 @@ impl Slot {
         self.purpose = selected_purpose;
         self.consumer_epoch += 1;
         self.rebound = false;
+        self.selection_pending = false;
         self.set_phase(VAULT_CAMERA_PHASE_HANDOFF);
         self.start_deadline = 0;
         self.remove_actions(VAULT_CAMERA_ACTION_FENCE);
@@ -746,18 +767,18 @@ impl Slot {
 
     fn selection_seen(&mut self, epoch: u64) -> bool {
         if self.logical_phase() != Some(VAULT_CAMERA_PHASE_HANDOFF)
-            || !self.rebound
             || self.fault != VAULT_CAMERA_FAULT_NONE
             || self.close_pending
             || self.consumer_epoch != epoch
         {
             return false;
         }
-        let paused = self.phase == VAULT_CAMERA_PHASE_PAUSED;
-        self.set_phase(VAULT_CAMERA_PHASE_ACTIVE);
-        if !paused && self.streamed && !self.first_frame_issued {
-            self.issue_first_frame();
+        if !self.rebound {
+            self.selection_pending = true;
+            return true;
         }
+        self.selection_pending = false;
+        self.apply_selection();
         true
     }
 
@@ -1007,6 +1028,7 @@ impl CameraOwner {
             slot.run_acked = false;
             slot.paused_from = None;
             slot.rebound = false;
+            slot.selection_pending = false;
             slot.resend = false;
             result.ticket = u64::from(next);
             return result;

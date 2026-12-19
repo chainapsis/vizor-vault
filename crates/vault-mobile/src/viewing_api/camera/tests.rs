@@ -1286,10 +1286,27 @@ fn handoff_and_selection_seen_survive_pause_and_require_rebound() {
     )));
     // Ingress stays closed until the rebound completion arrives, even when the
     // acknowledgement itself arrives during the pause.
-    assert!(!with_owner(|owner| selection_seen(owner, work, epoch + 1)));
+    assert!(with_owner(|owner| selection_seen(owner, work, epoch + 1)));
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_PAUSED);
+    assert_eq!(snap.purpose, VAULT_CAMERA_PURPOSE_REQUEST_REVIEW);
+    assert_eq!(snap.consumer_epoch, epoch + 1);
+    with_owner(|owner| {
+        assert!(!frame_admitted(
+            owner,
+            work,
+            VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
+            Some(epoch + 1)
+        ));
+    });
     let rebound = at(LIFECYCLE_CAMERA_REBOUND, 3, FRONT, camera);
     assert_eq!(rebound.status, VaultNativeStatus::Ok);
-    assert!(with_owner(|owner| selection_seen(owner, work, epoch + 1)));
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_PAUSED);
+    assert_eq!(
+        snap.actions,
+        VAULT_CAMERA_ACTION_PAUSE | VAULT_CAMERA_ACTION_TORCH
+    );
     let resumed = at(LIFECYCLE_ACTIVE, 4, FRONT, 0);
     assert_eq!(resumed.status, VaultNativeStatus::Ok);
     let snap = crate::vault_camera_snapshot(camera);
@@ -1302,6 +1319,70 @@ fn handoff_and_selection_seen_survive_pause_and_require_rebound() {
             work,
             VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
             Some(epoch + 1)
+        ));
+        assert!(!frame_admitted(
+            owner,
+            work,
+            VAULT_CAMERA_PURPOSE_UNIFIED,
+            Some(epoch)
+        ));
+    });
+}
+
+#[test]
+fn selection_acknowledgement_before_rebound_opens_on_rebound() {
+    let _guard = crate::global_c_abi_test_guard();
+    foreground_at(0);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
+    assert!(with_owner(|owner| fence(owner, work, epoch)));
+    assert_eq!(
+        at(LIFECYCLE_CAMERA_FENCED, 1, FRONT, camera).status,
+        VaultNativeStatus::Ok
+    );
+    assert!(with_owner(|owner| handoff(
+        owner,
+        work,
+        epoch,
+        VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
+    )));
+    let new_epoch = epoch + 1;
+    assert!(with_owner(|owner| selection_seen(owner, work, new_epoch)));
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(
+        snap.phase,
+        VAULT_CAMERA_PHASE_HANDOFF,
+        "ingress stays closed until REBOUND arrives"
+    );
+    assert_eq!(snap.actions, VAULT_CAMERA_ACTION_REBIND);
+    with_owner(|owner| {
+        assert!(!frame_admitted(
+            owner,
+            work,
+            VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
+            Some(new_epoch)
+        ));
+        assert!(!frame_admitted(
+            owner,
+            work,
+            VAULT_CAMERA_PURPOSE_UNIFIED,
+            Some(epoch)
+        ));
+    });
+    assert_eq!(
+        at(LIFECYCLE_CAMERA_REBOUND, 2, FRONT, camera).status,
+        VaultNativeStatus::Ok
+    );
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_ACTIVE);
+    assert_eq!(snap.actions, 0);
+    with_owner(|owner| {
+        assert!(frame_admitted(
+            owner,
+            work,
+            VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
+            Some(new_epoch)
         ));
         assert!(!frame_admitted(
             owner,
