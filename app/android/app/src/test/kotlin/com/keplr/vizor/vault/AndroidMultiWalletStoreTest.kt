@@ -743,6 +743,63 @@ class AndroidMultiWalletStoreTest {
             }
         }
 
+        @Test fun acceptedGrantIsReleasedWhenUnusedAndAfterTheQuantumReveal() {
+            fixture().use { f ->
+                f.installRootAndDocument()
+                val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+                val expected = ByteArray(32) { 0x51 }
+                val grant = expected.copyOf()
+                val prepared = f.store.preparePqAccountQr(ByteArray(32) { 0x4b })
+                prepared.close()
+                expect(VaultFailureCode.CANCELLED) { prepared.acceptGrant(grant, lifetime, ticket) }
+                assertEquals(1, f.wallet.releaseCount)
+                assertArrayEquals(expected, f.wallet.releasedTokens.single())
+                assertTrue(grant.all { it == 0.toByte() })
+                lifetime.cancel(ticket)
+            }
+            fixture().use { f ->
+                f.installRootAndDocument()
+                val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+                val expected = ByteArray(32) { 0x52 }
+                val grant = expected.copyOf()
+                val prepared = f.store.preparePqAccountQr(ByteArray(32) { 0x4b })
+                lifetime.cancel(ticket)
+                expect(VaultFailureCode.CANCELLED) { prepared.acceptGrant(grant, lifetime, ticket) }
+                assertEquals(1, f.wallet.releaseCount)
+                assertArrayEquals(expected, f.wallet.releasedTokens.single())
+                assertTrue(grant.all { it == 0.toByte() })
+                prepared.close()
+            }
+            fixture().use { f ->
+                f.installRootAndDocument()
+                val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+                val expected = ByteArray(32) { 0x53 }
+                val grant = expected.copyOf()
+                f.wallet.rootRecord[f.wallet.rootRecord.lastIndex] =
+                    (f.wallet.rootRecord.last().toInt() xor 1).toByte()
+                val prepared = f.store.preparePqAccountQr(ByteArray(32) { 0x4b })
+                expect(VaultFailureCode.CUSTODY_CORRUPT) { prepared.acceptGrant(grant, lifetime, ticket) }
+                assertEquals(1, f.wallet.releaseCount)
+                assertArrayEquals(expected, f.wallet.releasedTokens.single())
+                assertTrue(grant.all { it == 0.toByte() })
+                prepared.close(); lifetime.cancel(ticket)
+            }
+            fixture().use { f ->
+                f.installRootAndDocument()
+                val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+                val expected = ByteArray(32) { 0x54 }
+                val grant = expected.copyOf()
+                f.wallet.directGrant = expected
+                val prepared = f.store.preparePqAccountQr(ByteArray(32) { 0x4b })
+                val display = prepared.acceptGrant(grant, lifetime, ticket)
+                display.fill(0)
+                assertEquals(1, f.wallet.releaseCount)
+                assertArrayEquals(expected, f.wallet.releasedTokens.single())
+                assertTrue(grant.all { it == 0.toByte() })
+                prepared.close(); lifetime.cancel(ticket)
+            }
+        }
+
         @Test fun aQuantumSafeReadReleasesItsTokenAfterTheRevealSoNoUnusedGrantRemains() {
             for (refused in listOf(false, true)) {
                 val fixture = fixture(); fixture.installRootAndDocument()
@@ -1861,6 +1918,7 @@ class AndroidMultiWalletStoreTest {
         var selectedReadCalls = 0
         private var selectedAuthorizationMismatch = false
         private var selectedGrant = ByteArray(0)
+        var directGrant: ByteArray? = null
         private var generation = 0
         var currentKind: ByteArray = ByteArray(0)
         private var currentChangesDocument = false
@@ -1956,7 +2014,10 @@ class AndroidMultiWalletStoreTest {
                     selectedReadCalls++
                     selectedReadNetworkTokens.add(field(6).copyOf())
                     if (field(4).isNotEmpty()) {
-                        if (!field(4).contentEquals(lastSelectedIntent) ||
+                        if (directGrant != null && field(7).contentEquals(directGrant)) {
+                            authorizedSelectedReads++
+                            reply(extra = selectedPayload.copyOf())
+                        } else if (!field(4).contentEquals(lastSelectedIntent) ||
                             selectedGrant.isEmpty() ||
                             !field(7).contentEquals(selectedGrant)) reply(outcome = 6)
                         else {

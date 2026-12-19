@@ -28,6 +28,9 @@ internal interface VaultSelectedAuthorization : AutoCloseable {
         lifetime: AndroidVaultLifetime,
         ticket: AndroidVaultLifetime.Ticket,
     ): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
+
+    /** Release a taken Rust grant when the flow ends before command 5 consumed it. */
+    fun releaseGrant(grant: ByteArray): Boolean = false
 }
 
 /** Selected-wallet secret read that reserves and verifies the shared PIN budget on submit. */

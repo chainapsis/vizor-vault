@@ -926,7 +926,7 @@ internal class NativeCredentialOperation(
             effects.main {
                 terminalScheduled = false
                 if (disposed || terminalDelivered) {
-                    grant?.fill(0)
+                    releaseUndeliveredGrant(grant)
                     return@main
                 }
                 deliverTerminal(active, if (releaseFailed) CredentialOutcome.CLEANUP_UNCERTAIN else outcome, grant)
@@ -934,8 +934,15 @@ internal class NativeCredentialOperation(
         }
     }
 
+    private fun releaseUndeliveredGrant(grant: ByteArray?) {
+        if (grant == null) return
+        try {
+            if (grant.any { it != 0.toByte() }) runCatching { effects.releaseGrant(grant) }
+        } finally { grant.fill(0) }
+    }
+
     private fun deliverTerminal(active: NativeCredentialRequest, outcome: Int, grant: ByteArray?) {
-        if (terminalDelivered) { grant?.fill(0); return }
+        if (terminalDelivered) { releaseUndeliveredGrant(grant); return }
         terminalDelivered = true
         cleanupFailed = cleanupFailed || outcome == CredentialOutcome.CLEANUP_UNCERTAIN
         nativeBiometricRetired = credentialBiometricRetired(outcome)
@@ -947,7 +954,7 @@ internal class NativeCredentialOperation(
         try {
             active.onTerminal(outcome, grant)
         } catch (_: Exception) {
-            grant?.fill(0)
+            releaseUndeliveredGrant(grant)
             finish(failed(CredentialOperationFailure.CLEANUP_UNCERTAIN)); return
         }
         val deferred = deferredTerminal

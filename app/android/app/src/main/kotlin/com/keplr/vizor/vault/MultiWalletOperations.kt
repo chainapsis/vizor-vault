@@ -284,40 +284,51 @@ internal sealed class MultiWalletOperations(
                     lifetime: AndroidVaultLifetime,
                     ticket: AndroidVaultLifetime.Ticket,
                 ): ByteArray {
-                    if (closed.get() || !running.compareAndSet(false, true))
-                        throw VaultFailure(VaultFailureCode.CANCELLED)
-                    var ownedRoot: ByteArray? = null
+                    var mustRelease = grant.size == 32 && grant.any { it != 0.toByte() }
                     try {
-                        lifetime.requireActive(ticket)
-                        if (verificationOnly) return ByteArray(0)
-                        if (grant.size != 32 || grant.all { it == 0.toByte() })
-                            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
-                        if (deferWords) {
-                            val copy = grant.copyOf()
-                            if (!wordGrant.compareAndSet(null, copy)) {
-                                copy.fill(0)
-                                throw VaultFailure(VaultFailureCode.CANCELLED)
-                            }
-                            return ByteArray(0)
-                        }
-                        val openedRoot = rootAfterKeyAccess(null, rootCipher(envelope), envelope)
-                        ownedRoot = openedRoot
-                        lifetime.requireActive(ticket)
-                        val result = wallet.call(
-                            5, *WalletPackets.authorizedRead(openedRoot, intent, grant),
-                        ).use { selected ->
-                            if (selected.outcome != 0 || selected.extra.size != 80) throw walletRefusal(selected)
-                            if (native.validate(selected.extra) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                        if (closed.get() || !running.compareAndSet(false, true))
+                            throw VaultFailure(VaultFailureCode.CANCELLED)
+                        var ownedRoot: ByteArray? = null
+                        try {
                             lifetime.requireActive(ticket)
-                            body(selected.extra, null)
+                            if (verificationOnly) return ByteArray(0)
+                            if (grant.size != 32 || grant.all { it == 0.toByte() })
+                                throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+                            if (deferWords) {
+                                val copy = grant.copyOf()
+                                if (!wordGrant.compareAndSet(null, copy)) {
+                                    copy.fill(0)
+                                    throw VaultFailure(VaultFailureCode.CANCELLED)
+                                }
+                                mustRelease = false
+                                return ByteArray(0)
+                            }
+                            val openedRoot = rootAfterKeyAccess(null, rootCipher(envelope), envelope)
+                            ownedRoot = openedRoot
+                            lifetime.requireActive(ticket)
+                            val reply = wallet.call(
+                                5, *WalletPackets.authorizedRead(openedRoot, intent, grant),
+                            )
+                            if (purpose != AndroidPqReveal.ACCOUNT_QR.purpose) mustRelease = false
+                            return reply.use { selected ->
+                                if (selected.outcome != 0 || selected.extra.size != 80) throw walletRefusal(selected)
+                                if (native.validate(selected.extra) != 0) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                                lifetime.requireActive(ticket)
+                                body(selected.extra, null)
+                            }.also { closed.set(true) }
+                        } finally {
+                            ownedRoot?.fill(0)
+                            running.set(false)
                         }
-                        closed.set(true)
-                        return result
                     } finally {
-                        ownedRoot?.fill(0)
-                        running.set(false)
+                        if (mustRelease) {
+                            runCatching { wallet.release(grant) }
+                            grant.fill(0)
+                        }
                     }
                 }
+
+                override fun releaseGrant(grant: ByteArray): Boolean = wallet.release(grant)
 
                 override fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
                     if (!deferWords || closed.get() || !running.compareAndSet(false, true))

@@ -253,7 +253,7 @@ internal sealed class VaultOperationExecution(
             },
             onTerminal = { code, grant ->
                 if (!credentialCompleted(code)) {
-                    grant?.fill(0)
+                    releaseUnusedGrant(prepared, grant)
                     val failure = if (code == CredentialOutcome.CANCELLED && owner.systemRevoked)
                         VaultFailure(VaultFailureCode.INACTIVE)
                     else credentialFailure(code, owner.explicitUserRevoke)
@@ -324,7 +324,7 @@ internal sealed class VaultOperationExecution(
                         }
                     }
                 } catch (failure: Exception) {
-                    grant?.fill(0)
+                    releaseUnusedGrant(prepared, grant)
                     retire(current, stableFailure(failure))
                 }
             },
@@ -336,6 +336,15 @@ internal sealed class VaultOperationExecution(
         } finally {
             intent.fill(0)
         }
+    }
+
+    private fun releaseUnusedGrant(prepared: VaultSelectedAuthorization, grant: ByteArray?) {
+        if (grant == null) return
+        try {
+            if (grant.any { it != 0.toByte() }) {
+                if (!runCatching { prepared.releaseGrant(grant) }.getOrDefault(false)) cleanupFault = true
+            }
+        } finally { grant.fill(0) }
     }
 
     private fun runAuthenticated(current: Operation, cipher: Cipher?) {

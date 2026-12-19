@@ -704,6 +704,24 @@ class NativeCredentialOperationTest {
         noneOwner.close()
     }
 
+    @Test fun undeliveredTakenGrantIsReleasedWhenTerminalCallbackFails() {
+        val f = Fixture()
+        val owner = f.owner()
+        var callbackCalls = 0
+        f.start(owner, grantUse = NativeCredentialGrantUse.USE, onTerminal = { _, _ ->
+            callbackCalls++
+            throw IllegalStateException("terminal callback refused")
+        })
+        f.submit(owner) {}
+        f.drain()
+        assertEquals(1, callbackCalls)
+        assertEquals(1, f.effects.releasedGrants.size)
+        assertArrayEquals(ByteArray(32) { 7 }, f.effects.releasedGrants.single())
+        assertFalse(owner.hasPrivateWork)
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
     @Test fun lifecycleWakeDispatchesCancelActionOnceAndExpires() {
         val f = Fixture()
         val owner = f.owner()
