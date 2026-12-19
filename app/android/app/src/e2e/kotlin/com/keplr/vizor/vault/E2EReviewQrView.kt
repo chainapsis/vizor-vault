@@ -83,7 +83,9 @@ internal class E2ESharedSpendStops {
     @Synchronized fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
 }
 
-internal class E2EUnifiedCaptures {
+internal class E2EUnifiedCaptures(
+    private val readSelected: (Long, String, String) -> Map<String, Any?> = E2ESelectedMailbox::read,
+) {
     private data class AddressRelease(
         val source: ScanCaptureSource,
         val selectedHandle: String,
@@ -106,7 +108,7 @@ internal class E2EUnifiedCaptures {
         JSONArray(sourcePartRecords.map { JSONObject(it.toString()) })
     }
 
-    private fun sourcePartRebound(record: ScanCaptureRecord, consumer: CameraAdmission) {
+    private fun sourcePartRebound(activity: E2EMainActivity, record: ScanCaptureRecord, consumer: CameraAdmission) {
         synchronized(sourcePartGate) {
             val item = activeSourceParts ?: return
             check(record === activeRecord)
@@ -119,7 +121,8 @@ internal class E2EUnifiedCaptures {
                 binding.consumerEpoch == record.consumerEpoch && consumer.token == binding.captureToken &&
                 consumer.viewId == binding.viewId && consumer.generation == binding.captureGeneration &&
                 consumer.purpose == binding.purpose)
-            val snapshot = checkNotNull(record.selectedMailbox).read(binding)
+            val ticket = checkNotNull(activity.unifiedTicketForObservation(binding.id, binding.handle))
+            val snapshot = readSelected(ticket, binding.id, binding.handle)
             check(snapshot["status"] == "snapshot" && snapshot["phase"] == "scanning" &&
                 snapshot["revision"] == 1 && snapshot["consumed"] == false)
             val progress = snapshot["progress"] as Map<*, *>
@@ -257,8 +260,8 @@ internal class E2EUnifiedCaptures {
         }
     }
 
-    fun rebound(record: ScanCaptureRecord, previous: Long, next: Long, consumer: CameraAdmission,
-        frames: List<String>) {
+    fun rebound(activity: E2EMainActivity, record: ScanCaptureRecord, previous: Long, next: Long,
+        consumer: CameraAdmission, frames: List<String>) {
         check(record === activeRecord && consumer.purpose == CameraPurpose.SHARED_SPEND)
         check(record.source.admission.token == consumer.token && record.source.admission.viewId == consumer.viewId)
         check(next == previous + 1 && record.consumerEpoch == next)
@@ -279,7 +282,7 @@ internal class E2EUnifiedCaptures {
             .put("selectedTailCount", frames.size - 1)
             .put("selectedPlatformResultCount", 0)
             .put("firstFragmentReinjected", false)
-        sourcePartRebound(record, consumer)
+        sourcePartRebound(activity, record, consumer)
     }
 
     fun stopped(record: ScanCaptureRecord, syntheticPumpWasRunning: Boolean,
@@ -308,15 +311,24 @@ internal class E2EUnifiedCaptures {
         item.put("appWorkDrained", true)
     }
 
-    fun releasePresentation(record: ScanCaptureRecord) {
+    fun releasePresentation(activity: E2EMainActivity, record: ScanCaptureRecord) {
         check(record === activeRecord && record.closedAndDrained && !record.presentationReleased)
         val item = checkNotNull(activeEvidence)
         val binding = record.selectedBinding
         var selectedSnapshot: Map<String, Any?>? = null
+        var flowObservation: Map<String, Any?>? = null
         if (binding != null) {
-            val snapshot = checkNotNull(record.selectedMailbox).read(binding)
-            check(snapshot["status"] == "snapshot" && snapshot["consumed"] == true)
+            val ticket = checkNotNull(activity.unifiedTicketForObservation(binding.id, binding.handle))
+            val snapshot = readSelected(ticket, binding.id, binding.handle)
+            if (snapshot["status"] != "snapshot" || snapshot["consumed"] != true) {
+                throw AssertionError(
+                    "Selected presentation requires a consumed mailbox: status=${snapshot["status"]} " +
+                        "phase=${snapshot["phase"]} consumed=${snapshot["consumed"]} " +
+                        "revision=${snapshot["revision"]} retired=${snapshot["retired"]}",
+                )
+            }
             selectedSnapshot = snapshot
+            flowObservation = snapshot
             item.put("selectedMailboxRead", true)
                 .put("selectedMailboxRevision", snapshot["revision"])
                 .put("selectedMailboxPhase", snapshot["phase"])
@@ -332,13 +344,24 @@ internal class E2EUnifiedCaptures {
             check(keyField("id") == source.id && keyField("handle") == source.handle &&
                 keyField("generation") == source.generation && field("capture") === record)
             check(field("selectedHandle") == selectedHandle && selectedHandle != source.handle)
-            check(record.selectedBinding == null && record.selectedMailbox == null && record.consumerEpoch == 1L)
-            val phase = field("phase").toString()
-            // Operation.frame is the current nullable ByteArray, erased by adopt's finally.
-            val frameField = operation.javaClass.getDeclaredField("frame").apply { isAccessible = true }
-            check(frameField.type == ByteArray::class.java)
-            val frameWasNull = frameField.get(operation) == null
-            check(phase == "HANDOFF" && frameWasNull)
+            check(record.selectedBinding == null && record.consumerEpoch == 1L)
+            val ticket = checkNotNull(activity.unifiedTicketForObservation(source.id, selectedHandle))
+            val observation = readSelected(ticket, source.id, selectedHandle)
+            check(observation["status"] == "absent")
+            flowObservation = observation
+            val flowPhase = (observation["flowPhase"] as Number).toInt()
+            val phase = when (flowPhase) {
+                UnifiedPhase.HANDOFF -> "HANDOFF"
+                UnifiedPhase.PASSIVE -> "PASSIVE"
+                else -> "OTHER_$flowPhase"
+            }
+            // Rust owns the adopted neutral candidate; the operation keeps no frame bytes.
+            val frameWasNull = operation.javaClass.declaredFields.none { candidate ->
+                candidate.type == ByteArray::class.java && runCatching {
+                    candidate.isAccessible = true; candidate.get(operation) != null
+                }.getOrDefault(false)
+            }
+            check(phase in setOf("HANDOFF", "PASSIVE") && frameWasNull)
             check(item.getString("sourceHandle") == source.handle &&
                 item.getLong("physicalToken") == source.admission.token &&
                 item.getInt("physicalViewId") == source.admission.viewId &&
@@ -354,7 +377,9 @@ internal class E2EUnifiedCaptures {
                 .put("selectedViewId", source.admission.viewId)
                 .put("selectedGeneration", source.admission.generation)
         }
-        item.put("hiddenAdoptionObserved", field("phase").toString() == "HANDOFF")
+        val observedPhase = (flowObservation?.get("flowPhase") as? Number)?.toInt()
+        item.put("hiddenAdoptionObserved",
+                observedPhase == UnifiedPhase.HANDOFF || observedPhase == UnifiedPhase.PASSIVE)
             .put("selection", field("selection"))
             .put("presentationAckExact", true)
             .put("presentationReleased", true)
@@ -373,7 +398,7 @@ internal class E2EUnifiedCaptures {
             expectedIndex != records.lastIndex) return false
         val released = addressReleases[expectedIndex] ?: return false
         val item = records.getOrNull(expectedIndex) ?: return false
-        return released.phase == "HANDOFF" && released.neutralFrameWasNull && released.consumerEpoch == 1L &&
+        return released.phase in setOf("HANDOFF", "PASSIVE") && released.neutralFrameWasNull && released.consumerEpoch == 1L &&
             item.optString("selection") == "address" && item.optBoolean("hiddenAdoptionObserved") &&
             item.optBoolean("presentationAckExact") && item.optBoolean("presentationReleased") &&
             item.optString("sourceHandle") == released.source.handle &&
@@ -406,7 +431,7 @@ internal class E2EUnifiedCaptures {
         check(expectedIndex == records.lastIndex)
         val released = checkNotNull(addressReleases[expectedIndex])
         val item = records[expectedIndex]
-        check(released.phase == "HANDOFF" && released.neutralFrameWasNull && released.consumerEpoch == 1L)
+        check(released.phase in setOf("HANDOFF", "PASSIVE") && released.neutralFrameWasNull && released.consumerEpoch == 1L)
         check(item.getString("selection") == "address" && item.getBoolean("hiddenAdoptionObserved") &&
             item.getBoolean("presentationAckExact") && item.getBoolean("presentationReleased"))
         check(item.getString("sourceHandle") == released.source.handle &&
@@ -424,9 +449,12 @@ internal class E2EUnifiedCaptures {
         latest.put("retiredWithoutSelection", true)
     }
 
-    fun unsupported() {
-        check(field("phase").toString() == "SCANNING" &&
-            field("lastGuidance") == ("unsupported_qr" to null))
+    fun unsupported(activity: E2EMainActivity) {
+        val record = checkNotNull(activeRecord)
+        val ticket = checkNotNull(activity.unifiedTicketForObservation(record.source.id, record.source.handle))
+        val observation = readSelected(ticket, record.source.id, record.source.handle)
+        check(observation["flowPhase"] == UnifiedPhase.SCANNING &&
+            observation["flowKind"] == FlowKind.NONE && observation["status"] == "absent")
         records.last().put("unsupportedObserved", true)
     }
     fun requestPresentationConfirmed(): Boolean = records.lastOrNull()?.let {
@@ -640,7 +668,7 @@ internal class E2EReviewQrView(
                                     // The first decoded fragment enters the native neutral gate once.
                                     if (!activity.acceptUnifiedCamera(
                                             admission, sourceFrames.first().toByteArray(Charsets.US_ASCII))) {
-                                        activity.unifiedCaptures.unsupported()
+                                        activity.unifiedCaptures.unsupported(activity)
                                     }
                                 } finally { nativeDebt.close() }
                             } finally { mainDebt.close() }
@@ -786,7 +814,7 @@ internal class E2EReviewQrView(
         if (record !== captureRecord || closed || admission.purpose != CameraPurpose.UNIFIED) return false
         val consumer = activity.currentCameraConsumer(admission) ?: return false
         if (consumer.purpose != CameraPurpose.SHARED_SPEND || record.consumerEpoch != next) return false
-        activity.unifiedCaptures.rebound(record, previous, next, consumer, sourceFrames)
+        activity.unifiedCaptures.rebound(activity, record, previous, next, consumer, sourceFrames)
         if (sourceFrames.size > 1) {
             selectedTailPending = true
             main.post(selectedTailPump)
@@ -814,7 +842,6 @@ internal class E2EReviewQrView(
     }
 
     fun closeForLifecycle() {
-        if (!captureRecord.closedAndDrained) captureRecord.revokePending()
         captureRecord.close {}
     }
 
@@ -873,7 +900,7 @@ internal class E2EReviewQrView(
         check(Looper.myLooper() == Looper.getMainLooper())
         check(record === captureRecord && record.closedAndDrained)
         surface.view.removeAllViews()
-        if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.releasePresentation(record)
+        if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.releasePresentation(activity, record)
     }
 
     private fun markStopped() {

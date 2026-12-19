@@ -106,6 +106,17 @@ internal class AndroidLifecycleDriver(
         LifecycleResult.decode(NativeBridge.flowFragment(ticket, text)).also { apply(it, 0) }
     override fun snapshot(ticket: Long) = NativeBridge.flowSnapshot(ticket)
     override fun verify(ticket: Long) = NativeBridge.addressVerify(ticket)
+    fun unifiedReport(ticket: Long, report: Int, value: Int, extra: Int): LifecycleResult =
+        LifecycleResult.decode(NativeBridge.unifiedReport(ticket, report, value, extra)).also { apply(it, 0) }
+
+    fun unifiedSelectedEvent(
+        ticket: Long,
+        event: ByteArray,
+        handle: String,
+        progress: Long,
+    ): LifecycleResult = LifecycleResult.decode(
+        NativeBridge.flowSelectedEvent(ticket, event, handle, progress),
+    ).also { apply(it, 0) }
 
     private fun admitted(result: LifecycleResult) = result.flags and LifecycleFlag.ADMITTED != 0
 

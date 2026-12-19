@@ -66,7 +66,7 @@ Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
   state and Rust owns the session transitions.
   `NativeBridge+Responses` maps replies and errors. `QRCameraRegistration`
   registers the platform view, `QRFrameCoordinator` handles frames and
-  `UnifiedScanInput` defines commands and frozen input.
+  `UnifiedScanInput` defines commands and strict channel parsing.
 - `SigningRoundChannel` parses channel requests. `SigningRoundPackets` owns
   native leases, review buffers and response frames.
   `IOSSigningRoundCoordinator` in `SharedSpendCoordinator` keeps the aliases,
@@ -942,6 +942,25 @@ erases the candidate before native runs an effect. The check closes fully only
 after the worker returned, the close effects ran and Flutter acknowledged the
 hidden screen, whichever comes last. Native then releases the storage root, and
 only native ends the ticket. An event with a stale ticket changes nothing.
+
+A unified scan also uses that entry, from `UNIFIED_SCAN_START` to
+`UNIFIED_EFFECTS_DONE` on its own live work ticket.
+[`unified_flow`](../crates/vault-mobile/src/viewing_api/unified_flow.rs) owns its
+phase, purpose, bounded candidate bytes, QR classification and guidance,
+selected mailbox, selection handoff and retirement. Native registers and
+fences/closes the camera, binds the selected capture, alias and selected owner,
+runs cover and keep-awake effects, and relays progress, failure and hidden
+facts; it keeps no candidate copy after `vault_flow_fragment`. The selected
+request mailbox is Rust state read through `vault_unified_flow_snapshot`,
+returned for channel reads through `vault_flow_selected_read`, updated from
+selected-owner events through `vault_flow_selected_event`, and consumed through
+`vault_flow_consume`; native copies those replies into the unchanged channel
+shapes and relays progress, ready, failure, revocation and retirement facts
+through `vault_unified_report`. One Rust notice (`vault_flow_notice` on Android,
+`vault_flow_notice_ios` on iOS) carries each flow event to publish and the
+selected-mailbox hint revision; a repeated read returns no notice. Handoff to an address check or
+signing round transfers the neutral owner inside Rust without native candidate
+bytes. Capture records, consumers and OS callbacks remain native.
 
 One Rust decision admits protected work on both platforms. Native names what it
 is about to do (start, read, close, resume, camera or owned) and reports only

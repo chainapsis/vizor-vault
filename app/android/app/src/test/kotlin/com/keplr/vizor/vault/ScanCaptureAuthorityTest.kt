@@ -86,7 +86,6 @@ class ScanCaptureAuthorityTest {
         assertTrue(fenced)
         assertEquals(0, resources.stops)
         val key = record.selectRequest(source, selected, 1, 3)
-        assertNotNull(record.selectedMailbox)
         assertEquals(2, key.consumerEpoch)
         assertNull(record.admit(ScanCaptureDebt.WORKER, 2))
         assertTrue(record.acknowledgeSelection(source, selected))
@@ -116,7 +115,6 @@ class ScanCaptureAuthorityTest {
     @Test fun preparedAddressCancellationConsumesItsSourceAliasAndNeedsTheRealHiddenAck() {
         record.close {}; drained()
         assertTrue(record.selectAddress(source, selected))
-        assertNull(record.selectedMailbox)
         var joined = false
         record.cancelSelectedAddress(source, selected) { joined = it.isSuccess }
         assertTrue(joined)

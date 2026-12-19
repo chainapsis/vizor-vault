@@ -1,6 +1,9 @@
 use super::{
     super::{
-        camera_permission::*,
+        camera_permission::{
+            LIFECYCLE_EFFECT_PERMISSION_CHANGED, LIFECYCLE_PERMISSION_REQUEST,
+            VAULT_CAMERA_OS_NOT_DETERMINED, vault_permission_snapshot,
+        },
         private_work::*,
         session::{
             test_commands::*,
@@ -295,6 +298,110 @@ fn public_header_matches_the_result_layout() {
         assert!(compact.contains(declaration), "{declaration}");
     }
     assert_eq!(std::mem::size_of::<VaultLifecycleResult>(), 32);
+}
+
+fn without_camera_follow(event: u32, now: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
+    let mut result = lifecycle_event(event, now, facts, arg);
+    address_flow::follow(now, &mut result);
+    camera_permission::follow(event, &mut result);
+    crate::viewing_api::unified_flow::follow(now, &mut result);
+    if result.status != VaultNativeStatus::Ok
+        && matches!(event, LIFECYCLE_ACTIVE..=LIFECYCLE_LOCK_NOW)
+    {
+        result.effects |= LEAVE_EFFECTS;
+    }
+    result
+}
+
+fn poison_viewing_owner() {
+    let _ = std::thread::spawn(|| {
+        let _held = owner().lock().unwrap();
+        panic!("synthetic poison");
+    })
+    .join();
+}
+
+#[test]
+fn no_slot_entries_keep_todays_results_healthy_and_poisoned() {
+    let _global = crate::global_c_abi_test_guard();
+    assert_eq!(
+        vault_lifecycle_event(LIFECYCLE_ACTIVE, 0, FRONT, 0).status,
+        VaultNativeStatus::Ok
+    );
+
+    let address_event = address_flow::LIFECYCLE_SCAN_CANCEL;
+    assert_eq!(
+        vault_lifecycle_event(address_event, 50, FRONT, 999),
+        address_flow::event(address_event, 50, FRONT, 999)
+    );
+    let unified_event = crate::viewing_api::unified_flow::LIFECYCLE_UNIFIED_CANCEL;
+    assert_eq!(
+        vault_lifecycle_event(unified_event, 50, FRONT, 999),
+        crate::viewing_api::unified_flow::event(unified_event, 50, FRONT, 999)
+    );
+    let permission_event = camera_permission::LIFECYCLE_PERMISSION_GRANTED;
+    assert_eq!(
+        vault_lifecycle_event(permission_event, 50, FRONT, 999),
+        camera_permission::event(permission_event, 50, FRONT, 999)
+    );
+    // SAFETY: A null pointer with zero length is never read.
+    let fragment = unsafe { crate::vault_flow_fragment(0, std::ptr::null(), 0) };
+    assert_eq!(fragment, VaultLifecycleResult::new(0, 0));
+    let mut report = VaultLifecycleResult::new(0, 0);
+    report.status = VaultNativeStatus::InvalidHandle;
+    assert_eq!(crate::vault_unified_report(999, 1, 0, 0), report);
+    let mut selected = VaultLifecycleResult::new(0, 0);
+    selected.status = VaultNativeStatus::InvalidInput;
+    let empty: [u8; 0] = [];
+    // SAFETY: Empty slices with zero lengths are never read.
+    assert_eq!(
+        unsafe { crate::vault_flow_selected_event(999, empty.as_ptr(), 0, empty.as_ptr(), 0, 0) },
+        selected
+    );
+    super::FAILED_REPORT_LOCK.store(false, std::sync::atomic::Ordering::SeqCst);
+    let lifecycle = without_camera_follow(LIFECYCLE_SETTLE, 60, FRONT, 0);
+    super::FAILED_REPORT_LOCK.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        vault_lifecycle_event(LIFECYCLE_SETTLE, 60, FRONT, 0),
+        lifecycle
+    );
+
+    poison_viewing_owner();
+    assert_eq!(
+        vault_lifecycle_event(address_event, 50, FRONT, 999),
+        address_flow::event(address_event, 50, FRONT, 999)
+    );
+    assert_eq!(
+        vault_lifecycle_event(unified_event, 50, FRONT, 999),
+        crate::viewing_api::unified_flow::event(unified_event, 50, FRONT, 999)
+    );
+    assert_eq!(
+        vault_lifecycle_event(permission_event, 50, FRONT, 999),
+        camera_permission::event(permission_event, 50, FRONT, 999)
+    );
+    // SAFETY: A null pointer with zero length is never read.
+    assert_eq!(
+        unsafe { crate::vault_flow_fragment(0, std::ptr::null(), 0) },
+        VaultLifecycleResult::new(0, 0)
+    );
+    let mut report = VaultLifecycleResult::new(0, 0);
+    report.status = VaultNativeStatus::Internal;
+    report.effects = crate::viewing_api::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CHANGED;
+    assert_eq!(crate::vault_unified_report(999, 1, 0, 0), report);
+    let mut selected = VaultLifecycleResult::new(0, 0);
+    selected.status = VaultNativeStatus::InvalidInput;
+    // SAFETY: Empty slices with zero lengths are never read.
+    assert_eq!(
+        unsafe { crate::vault_flow_selected_event(999, empty.as_ptr(), 0, empty.as_ptr(), 0, 0) },
+        selected
+    );
+    super::FAILED_REPORT_LOCK.store(false, std::sync::atomic::Ordering::SeqCst);
+    let lifecycle = without_camera_follow(LIFECYCLE_SETTLE, 60, FRONT, 0);
+    super::FAILED_REPORT_LOCK.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        vault_lifecycle_event(LIFECYCLE_SETTLE, 60, FRONT, 0),
+        lifecycle
+    );
 }
 
 #[test]

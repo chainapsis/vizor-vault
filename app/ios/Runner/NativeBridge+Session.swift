@@ -56,7 +56,7 @@ extension NativeBridge {
     let revokedSuccessCleanup: ((Data) throws -> Void)?
     switch kind {
     case .unlock: revokedSuccessCleanup = { _ in try store.lock() }
-    case .oldPasscode: revokedSuccessCleanup = { try store.releasePending($0) }
+    case .oldPasscode: revokedSuccessCleanup = { try store.release($0) }
     case .add, .newPasscode, .delete: revokedSuccessCleanup = nil
     }
     let flow = IOSWalletPINAttemptFlow(
@@ -280,6 +280,8 @@ extension NativeBridge {
   func applyLifecycleEffect(_: SessionCall, _ effect: UInt32) {
     precondition(Thread.isMainThread)
     switch effect {
+    case VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE...VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER:
+      unifiedScans.effect(effect); return
     case VAULT_LIFECYCLE_EFFECT_CAMERA_REGISTER...VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED: addressScans.effect(effect); return
     case VAULT_LIFECYCLE_EFFECT_RETIRE:
       revokeQrKeepAwake()

@@ -150,7 +150,7 @@ class MainActivityAddressCaptureClosureTest {
         f.scheduler.drain()
         assertNull(cancelled.error); assertNotNull(cancelled.value)
         assertFalse(f.record.acknowledgeSelection(f.record.source, f.selected, "address"))
-        assertNull(f.record.selectedMailbox); assertTrue(f.owner.isCurrent); assertTrue(f.addresses.hasOwner)
+        assertTrue(f.owner.isCurrent); assertTrue(f.addresses.hasOwner)
         val cameraHidden = f.call("acknowledgeScanPresentation",
             f.args() + mapOf("handle" to f.selected, "selection" to "address"))
         assertNull(cameraHidden.error); assertEquals(1, f.releases)

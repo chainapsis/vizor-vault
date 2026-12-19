@@ -187,7 +187,7 @@ fn start_admission_refuses_before_publishing_off() {
             VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
             VAULT_POLICY_OP_SET,
             0,
-            FOREGROUND | (1 << 14)
+            FOREGROUND | (1 << 30)
         ),
         (VaultNativeStatus::InvalidInput, 0)
     );
