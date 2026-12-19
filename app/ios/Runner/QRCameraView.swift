@@ -445,16 +445,22 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     let output = metadataOutput
     let queue = metadataQueue
     let session = captureSession
-    sessionQueue.async { [weak self] in
+    DispatchQueue.main.async { [weak self] in
       guard let self, !self.closed, !self.captureLifecycle.isClosed(),
             !self.paused, !self.ingressSuspended else { return }
-      _ = self.coordinator.resumeTransferred()
-      output.setMetadataObjectsDelegate(self, queue: queue)
-      if !session.isRunning { session.startRunning() }
-      if self.captureLifecycle.isClosed(), session.isRunning { session.stopRunning() }
-      DispatchQueue.main.async {
-        guard !self.closed else { return }
-        self.refreshTorchState()
+      guard self.coordinator.resumeTransferred() else {
+        self.adapter?.failCamera(cameraId: self.hostCameraId); return
+      }
+      self.sessionQueue.async { [weak self] in
+        guard let self, !self.closed, !self.captureLifecycle.isClosed(),
+              !self.paused, !self.ingressSuspended else { return }
+        output.setMetadataObjectsDelegate(self, queue: queue)
+        if !session.isRunning { session.startRunning() }
+        if self.captureLifecycle.isClosed(), session.isRunning { session.stopRunning() }
+        DispatchQueue.main.async {
+          guard !self.closed else { return }
+          self.refreshTorchState()
+        }
       }
     }
   }
