@@ -993,6 +993,31 @@ fn settings_surface_is_neutral_without_a_flow_and_exports_have_geometry() {
 }
 
 #[test]
+fn settings_continuation_release_runs_off_the_viewing_lock() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::wallet_api::steps::reset_cancel_records();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let terminal = h.drive_to_terminal(ticket, NOW);
+    assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED);
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert_eq!(records.len(), 1, "proof releases its one-use continuation");
+    assert!(
+        records.iter().all(|(token, free)| token.iter().any(|byte| *byte != 0) && *free),
+        "command 10 runs outside the Viewing lock"
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn settings_exports_are_panic_wrapped_by_behavior_on_invalid_inputs() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = new_ticket();

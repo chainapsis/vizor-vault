@@ -1932,6 +1932,89 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         (token, flow.generation, flow.deadline_ms <= now_ms)
     };
     let reply = steps::acknowledge(token.as_slice());
+    if reply.code == steps::STEP_OK {
+        // The ACK reply carries a live one-use continuation grant. Release it
+        // off the Viewing lock, then recheck the exact flow generation.
+        let continuation_valid = reply.token.len() == 32 && !reply.token_is_empty();
+        {
+            let Ok(mut owner) = healthy_lock() else {
+                return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
+            };
+            let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
+                return refused(
+                    VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
+                    VaultNativeStatus::Ok,
+                );
+            };
+            if !flow.active() {
+                let outcome = flow.outcome;
+                return result_for(flow, outcome, now_ms);
+            }
+            if flow.phase != Phase::Ack || flow.generation != generation {
+                return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+            }
+        }
+        let released = continuation_valid && release_continuation(reply.token.as_slice());
+        let Ok(mut owner) = healthy_lock() else {
+            return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
+        };
+        let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
+            return refused(
+                VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
+                VaultNativeStatus::Ok,
+            );
+        };
+        if !flow.active() {
+            let outcome = flow.outcome;
+            return result_for(flow, outcome, now_ms);
+        }
+        if flow.phase != Phase::Ack || flow.generation != generation {
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+        }
+        if !released {
+            let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_USER);
+            let outcome = if reason == VAULT_SETTINGS_REASON_EXPIRED {
+                VAULT_SETTINGS_OUTCOME_EXPIRED
+            } else if flow.cancel_reason.is_some() {
+                VAULT_SETTINGS_OUTCOME_CANCELLED
+            } else {
+                VAULT_SETTINGS_OUTCOME_STORAGE
+            };
+            flow.complete(outcome);
+            return result_for(flow, outcome, now_ms);
+        }
+        flow.wallet_token = None;
+        if flow.cancel_reason.is_some() || flow.expired(now_ms) {
+            flow.revoke(flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED));
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+        }
+        match flow.operation {
+            VAULT_SETTINGS_OPERATION_DISABLE => {
+                if flow.policy.is_some_and(|record| record.enrolled) {
+                    flow.advance(
+                        Phase::RetireEnrollment,
+                        VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT,
+                    );
+                } else {
+                    flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
+                }
+            }
+            VAULT_SETTINGS_OPERATION_POLICY => {
+                if flow.expected_enrolled {
+                    flow.advance(
+                        Phase::BiometricCheck,
+                        VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT,
+                    );
+                } else {
+                    flow.advance(Phase::PolicyWrite, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+                }
+            }
+            _ => {
+                flow.complete(VAULT_SETTINGS_OUTCOME_INVALID_REQUEST);
+            }
+        }
+        return result_for(flow, flow.exit_reply(), now_ms);
+    }
     let Ok(mut owner) = healthy_lock() else {
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
@@ -1948,63 +2031,11 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     if flow.phase != Phase::Ack || flow.generation != generation {
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
     }
-    if ack_timeout && reply.code != steps::STEP_OK {
+    if ack_timeout {
         flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
         return result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms);
     }
     match reply.code {
-        steps::STEP_OK => {
-            let continuation = Zeroizing::new(reply.token.to_vec());
-            let released = if continuation.len() == 32 && !reply.token_is_empty() {
-                release_continuation(continuation.as_slice())
-            } else {
-                false
-            };
-            if !released {
-                let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_USER);
-                let outcome = if reason == VAULT_SETTINGS_REASON_EXPIRED {
-                    VAULT_SETTINGS_OUTCOME_EXPIRED
-                } else if flow.cancel_reason.is_some() {
-                    VAULT_SETTINGS_OUTCOME_CANCELLED
-                } else {
-                    VAULT_SETTINGS_OUTCOME_STORAGE
-                };
-                flow.complete(outcome);
-                return result_for(flow, outcome, now_ms);
-            }
-            flow.wallet_token = None;
-            flow.credential_identity_matched = true;
-            if flow.cancel_reason.is_some() || flow.expired(now_ms) {
-                flow.revoke(flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED));
-                return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
-            }
-            match flow.operation {
-                VAULT_SETTINGS_OPERATION_DISABLE => {
-                    if flow.policy.is_some_and(|record| record.enrolled) {
-                        flow.advance(
-                            Phase::RetireEnrollment,
-                            VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT,
-                        );
-                    } else {
-                        flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
-                    }
-                }
-                VAULT_SETTINGS_OPERATION_POLICY => {
-                    if flow.expected_enrolled {
-                        flow.advance(
-                            Phase::BiometricCheck,
-                            VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT,
-                        );
-                    } else {
-                        flow.advance(Phase::PolicyWrite, VAULT_SETTINGS_ACTION_POLICY_WRITE);
-                    }
-                }
-                _ => {
-                    flow.complete(VAULT_SETTINGS_OUTCOME_INVALID_REQUEST);
-                }
-            }
-            result_for(flow, flow.exit_reply(), now_ms)
-        }
         steps::STEP_MISMATCH | steps::STEP_DUPLICATE | steps::STEP_DELAYED => {
             flow.wallet_token = None;
             flow.credential_identity_matched = false;
