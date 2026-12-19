@@ -249,7 +249,10 @@ fn claim(
 /// public frame already replaced the wallet on screen.
 pub(in crate::viewing_api) fn user_lock(now: u64, facts: u32, painted: bool) -> Result<u64, u32> {
     let begun = (|| -> Result<Result<u64, u32>, VaultNativeStatus> {
-        let _gate = crate::wallet_api::transition_gate()?;
+        // Publish the fence under Viewing only. The worker's lock step takes
+        // Gate when it drains, so a USER_LOCK during a durable commit returns
+        // without waiting on the main thread; the fence still makes every
+        // secret unusable immediately and the worker locks behind the commit.
         let mut owner = healthy_lock()?;
         if user_lock_refused(facts, owner.private_work.kinds()) || owner.camera_permission.busy() {
             let fault =

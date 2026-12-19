@@ -1970,6 +1970,151 @@ fn staged_uncommitted_add_and_delete_remain_unchanged_across_lock_and_expiry() {
 }
 
 #[test]
+fn user_lock_event_returns_during_commit_then_locks_and_reports_settlement() {
+    use crate::storage::files::{FaultStage, arm_fault_after};
+    use crate::viewing_api::admission::{VAULT_FACT_DEVICE_SAFE, VAULT_FACT_FOREGROUND};
+    use crate::viewing_api::lifecycle::{
+        LIFECYCLE_DRAIN, LIFECYCLE_EFFECT_COVER, LIFECYCLE_EFFECT_REFRESH_COVER,
+        LIFECYCLE_EFFECT_RESUME, LIFECYCLE_EFFECT_RETIRE, LIFECYCLE_FLAG_DRAIN,
+        LIFECYCLE_REPLY_LOCKED, LIFECYCLE_USER_LOCK, LIFECYCLE_WAKE,
+    };
+    use crate::viewing_api::vault_lifecycle_event;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+    use std::time::Duration;
+    let _serial = crate::global_c_abi_test_guard();
+    call(6, [&[]; 8]);
+    let root = call(0, [&[]; 8]).extra;
+    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let prepared = staged_action(&root, &empty, &[], b"012345", 6, &[]);
+    let authorized = call(
+        4,
+        [
+            &[],
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            &[],
+            &[],
+            &prepared.token,
+            &[],
+        ],
+    );
+    assert_eq!(authorized.code, OK);
+    let staged = call(
+        9,
+        [
+            &root,
+            &prepared.doc,
+            &prepared.counter,
+            &[],
+            material().as_slice(),
+            &[],
+            &authorized.token,
+            &[],
+        ],
+    );
+    assert_eq!(staged.code, PENDING);
+    let expected_document = staged.doc.clone();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let release = Arc::new(AtomicBool::new(false));
+    let commit_release = Arc::clone(&release);
+    let commit_done = Arc::new(AtomicBool::new(false));
+    let commit_done_flag = Arc::clone(&commit_done);
+    let token = staged.token.clone();
+    let commit_thread = std::thread::spawn(move || {
+        arm_fault_after(FaultStage::AfterRename, 1, move || {
+            let _ = entered_tx.send(());
+            while !commit_release.load(Ordering::SeqCst) {
+                std::thread::yield_now();
+            }
+            Ok(())
+        });
+        let reply = raw_call(33, [&[], &[], &[], &[], &[], &[], &token, &[]]);
+        commit_done_flag.store(true, Ordering::SeqCst);
+        reply
+    });
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("commit reached the document write under GATE");
+    let (event_tx, event_rx) = mpsc::channel();
+    let mut event_thread = Some(std::thread::spawn(move || {
+        let event = vault_lifecycle_event(
+            LIFECYCLE_USER_LOCK,
+            0,
+            VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND,
+            0,
+        );
+        let _ = event_tx.send(event);
+    }));
+    let event = match event_rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(event) => event,
+        Err(_) => {
+            release.store(true, Ordering::SeqCst);
+            let _ = commit_thread.join();
+            if let Some(thread) = event_thread.take() {
+                let _ = thread.join();
+            }
+            panic!("USER_LOCK waited on the commit's GATE");
+        }
+    };
+    assert_eq!(event.status, VaultNativeStatus::Ok);
+    assert_eq!(event.reply, 0);
+    assert_ne!(event.ticket, 0);
+    assert_eq!(
+        event.effects,
+        LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE
+    );
+    assert_ne!(event.flags & LIFECYCLE_FLAG_DRAIN, 0);
+    assert!(!commit_done.load(Ordering::SeqCst));
+    event_thread.take().unwrap().join().unwrap();
+    assert!(
+        selection::begin_action().is_err(),
+        "the published fence must block secret use while commit is still held"
+    );
+    release.store(true, Ordering::SeqCst);
+    let committed = commit_thread.join().unwrap();
+    assert_eq!(committed.code, OK);
+    assert_eq!(committed.extra.as_slice(), &[COMMITTED_CHANGED]);
+    assert_eq!(
+        crate::storage::with_wallet(|files| files.document())
+            .unwrap()
+            .map(|value| value.to_vec()),
+        Some(expected_document)
+    );
+    assert!(
+        selection::begin_action().is_err(),
+        "a commit finishing behind the fence must not reopen the wallet"
+    );
+    let mut settled = None;
+    for now in 1..64 {
+        vault_lifecycle_event(LIFECYCLE_DRAIN, now, 0, 0);
+        let wake = vault_lifecycle_event(
+            LIFECYCLE_WAKE,
+            now,
+            VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND,
+            event.ticket,
+        );
+        if wake.reply != 0 {
+            settled = Some(wake);
+            break;
+        }
+    }
+    let settled = settled.expect("USER_LOCK did not settle");
+    assert_eq!(settled.reply, LIFECYCLE_REPLY_LOCKED);
+    assert_eq!(
+        settled.effects,
+        LIFECYCLE_EFFECT_RESUME | LIFECYCLE_EFFECT_REFRESH_COVER
+    );
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    assert!(selection::begin_action().is_err());
+    call(6, [&[]; 8]);
+}
+
+#[test]
 fn lock_overlaps_a_commit_and_settles_without_losing_the_durable_result() {
     use crate::storage::files::{FaultStage, arm_fault_after};
     use std::sync::{
