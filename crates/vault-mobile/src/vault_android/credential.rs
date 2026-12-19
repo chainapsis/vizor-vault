@@ -171,7 +171,12 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_credentialSubmit<
         let value = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: token is a live bounded zeroizing owner for this call.
             unsafe {
-                crate::vault_credential_submit(ticket as u64, token.as_ptr(), token.len(), now as u64)
+                crate::vault_credential_submit(
+                    ticket as u64,
+                    token.as_ptr(),
+                    token.len(),
+                    now as u64,
+                )
             }
         }))
         .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
@@ -227,14 +232,16 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_credentialWork<'l
     ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let value = catch_unwind(AssertUnwindSafe(|| crate::vault_credential_work(ticket as u64)))
-            .unwrap_or_else(|_| VaultCredentialWork {
-                status: VaultNativeStatus::Internal,
-                work: 0,
-                revision: 0,
-                reserved: 0,
-                bytes: VaultMobileBuffer::empty(),
-            });
+        let value = catch_unwind(AssertUnwindSafe(|| {
+            crate::vault_credential_work(ticket as u64)
+        }))
+        .unwrap_or_else(|_| VaultCredentialWork {
+            status: VaultNativeStatus::Internal,
+            work: 0,
+            revision: 0,
+            reserved: 0,
+            bytes: VaultMobileBuffer::empty(),
+        });
         let len = if value.status == VaultNativeStatus::Ok {
             value.bytes.len
         } else {
@@ -280,9 +287,11 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_credentialWorkDon
     now: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Ok(work), Ok(status), Ok(revision)) =
-            (u32::try_from(work), u32::try_from(status), u32::try_from(revision))
-        else {
+        let (Ok(work), Ok(status), Ok(revision)) = (
+            u32::try_from(work),
+            u32::try_from(status),
+            u32::try_from(revision),
+        ) else {
             return invalid_lifecycle(&env);
         };
         let Ok(bytes) = bounded_array(&env, &bytes, 128) else {
@@ -339,7 +348,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_credentialBiometr
         let (Ok(revision), Ok(outcome)) = (u32::try_from(revision), u32::try_from(outcome)) else {
             return invalid_lifecycle(&env);
         };
-        let value = crate::vault_credential_biometric_done(ticket as u64, revision, outcome, now as u64);
+        let value =
+            crate::vault_credential_biometric_done(ticket as u64, revision, outcome, now as u64);
         lifecycle(&env, &value)
     }))
     .unwrap_or_else(|_| invalid_lifecycle(&env))
@@ -432,8 +442,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_credentialSnapsho
     ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let value = catch_unwind(AssertUnwindSafe(|| crate::vault_credential_snapshot(ticket as u64)))
-            .unwrap_or_default();
+        let value = catch_unwind(AssertUnwindSafe(|| {
+            crate::vault_credential_snapshot(ticket as u64)
+        }))
+        .unwrap_or_default();
         let mut packet = Zeroizing::new([0u8; 24]);
         packet[..8].copy_from_slice(&value.ticket.to_be_bytes());
         packet[8..12].copy_from_slice(&value.action.to_be_bytes());
@@ -451,8 +463,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_credentialPrompt<
     ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let value = catch_unwind(AssertUnwindSafe(|| crate::vault_credential_prompt(ticket as u64)))
-            .unwrap_or_default();
+        let value = catch_unwind(AssertUnwindSafe(|| {
+            crate::vault_credential_prompt(ticket as u64)
+        }))
+        .unwrap_or_default();
         let mut packet = Zeroizing::new([0u8; 24]);
         packet[..4].copy_from_slice(&value.purpose.to_be_bytes());
         packet[4..8].copy_from_slice(&value.method.to_be_bytes());
