@@ -1369,7 +1369,7 @@ pub extern "C" fn vault_setup_action(
     }
     let encoded = facts & !KNOWN_FACTS;
     if action == VAULT_SETUP_COMMAND_CHOOSE_METHOD {
-        if encoded & !(0x7 << 16) != 0 {
+        if encoded & !(0x7 << 17) != 0 {
             return invalid_input_result();
         }
     } else if encoded != 0 {
@@ -1434,10 +1434,10 @@ fn choose_method(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     let _ = ticket;
-    if encoded & !(0x7 << 16) != 0 {
+    if encoded & !(0x7 << 17) != 0 {
         return invalid_input_result();
     }
-    let params = (encoded >> 16) & 0x7;
+    let params = (encoded >> 17) & 0x7;
     let method = match (params & 0x3) + 1 {
         1 => VAULT_SETUP_METHOD_PIN,
         2 => VAULT_SETUP_METHOD_PASSWORD,

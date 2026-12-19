@@ -80,7 +80,7 @@ fn choose_method(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     let params = ((method - 1) & 0x3) | if biometrics { 0x4 } else { 0 };
-    let facts = FOREGROUND | (params << 16);
+    let facts = FOREGROUND | (params << 17);
     let snap = snapshot(ticket);
     action_with(
         ticket,
