@@ -4,7 +4,7 @@ use super::*;
 use vault_store::native_vault::{PAYLOAD_BYTES, VaultDraft, VaultMaterial, WORD_COUNT};
 
 mod draft;
-mod recovery;
+pub(crate) mod recovery;
 
 pub use recovery::{
     vault_custody_abort, vault_custody_complete_creation, vault_custody_complete_restore,
@@ -146,6 +146,66 @@ pub(super) fn commit_wallet_storage(token: &VaultNativeToken) -> Result<(), Vaul
     })??;
     drop(retired);
     Ok(())
+}
+
+/// One displayed backup-quiz issue over the pending setup draft. The packet is
+/// the existing twenty-two byte native wire; the metadata stays in Rust.
+pub(crate) struct SetupQuiz {
+    pub(crate) outcome: u32,
+    pub(crate) index: u32,
+    pub(crate) remaining: u32,
+    pub(crate) generation: u64,
+    pub(crate) packet: Zeroizing<Vec<u8>>,
+}
+
+pub(crate) fn setup_draft_create() -> Result<(), VaultNativeStatus> {
+    with_draft(|owner| owner.setup_create(Instant::now()))?
+}
+
+pub(crate) fn setup_draft_restore(words: &[u16]) -> Result<(), VaultNativeStatus> {
+    with_draft(|owner| owner.setup_restore(words, Instant::now()))?
+}
+
+pub(crate) fn setup_draft_words() -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+    with_draft(|owner| owner.setup_words(Instant::now()))?
+}
+
+pub(crate) fn setup_draft_quiz_begin() -> Result<SetupQuiz, VaultNativeStatus> {
+    with_draft(|owner| owner.setup_quiz(Instant::now(), VaultDraft::begin_backup_quiz))?
+}
+
+pub(crate) fn setup_draft_quiz_choose(
+    generation: u64,
+    position: u8,
+) -> Result<SetupQuiz, VaultNativeStatus> {
+    with_draft(|owner| {
+        owner.setup_quiz(Instant::now(), |phrase| {
+            phrase.choose_backup_word(generation, position)
+        })
+    })?
+}
+
+pub(crate) fn setup_draft_quiz_resume(generation: u64) -> Result<SetupQuiz, VaultNativeStatus> {
+    with_draft(|owner| {
+        owner.setup_quiz(Instant::now(), |phrase| {
+            phrase.resume_backup_quiz(generation)
+        })
+    })?
+}
+
+pub(crate) fn setup_draft_quiz_return() -> Result<(), VaultNativeStatus> {
+    with_draft(|owner| owner.setup_quiz_return(Instant::now()))?
+}
+
+pub(crate) fn setup_draft_token() -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+    with_draft(|owner| owner.setup_token(Instant::now()))?
+}
+
+pub(crate) fn setup_draft_reset() {
+    let _ = with_draft(|owner| {
+        owner.reset();
+        Ok::<(), VaultNativeStatus>(())
+    });
 }
 
 fn derive_restored_payload(draft: VaultDraft) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {

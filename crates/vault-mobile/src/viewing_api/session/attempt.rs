@@ -231,6 +231,9 @@ fn claim(
     owner
         .private_work
         .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
+    owner
+        .operation
+        .revoke(operation::VAULT_CREDENTIAL_REASON_LOCK);
     let id = owner.session_control.claim(Some(now))?;
     owner.session_control.policy.attempt = Some(Attempt {
         id,

@@ -112,20 +112,27 @@ pub use viewing_api::private_work::{
 pub use viewing_api::unified_flow::*;
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
-    VaultCameraSnapshot, VaultFlowSnapshot, VaultLifecycleResult,
-    VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
-    VaultPassphraseContextStateResult, VaultPermissionSnapshot, VaultPrivacyCoverResult,
-    VaultSessionSnapshotResult, VaultSessionTransitionResult, VaultViewingInstallResult,
-    VaultWalletContextCheckResult, vault_address_verify, vault_camera_reserve,
-    vault_camera_snapshot, vault_custody_passphrase_context_prepare,
+    VaultCameraSnapshot, VaultCredentialPrompt, VaultCredentialSnapshot, VaultCredentialWork,
+    VaultFlowSnapshot, VaultLifecycleResult, VaultPassphraseContextBeginResult,
+    VaultPassphraseContextCloseResult, VaultPassphraseContextStateResult, VaultPermissionSnapshot,
+    VaultPrivacyCoverResult, VaultSessionSnapshotResult, VaultSessionTransitionResult,
+    VaultSetupSnapshot, VaultSetupWork, VaultViewingInstallResult, VaultWalletContextCheckResult,
+    vault_address_verify, vault_camera_reserve, vault_camera_snapshot, vault_credential_ack_action,
+    vault_credential_begin, vault_credential_biometric_done, vault_credential_cancel,
+    vault_credential_probe, vault_credential_prompt, vault_credential_prompt_done,
+    vault_credential_snapshot, vault_credential_step, vault_credential_submit,
+    vault_credential_take_grant, vault_credential_token, vault_credential_work,
+    vault_credential_work_done, vault_custody_passphrase_context_prepare,
     vault_custody_viewing_install_prepare, vault_flow_fragment, vault_flow_snapshot,
     vault_lifecycle_event, vault_passphrase_context_begin, vault_passphrase_context_cancel,
     vault_passphrase_context_close_begin, vault_passphrase_context_close_commit,
     vault_passphrase_context_commit, vault_passphrase_context_status,
     vault_passphrase_context_submit, vault_permission_snapshot, vault_privacy_transition,
-    vault_session_snapshot, vault_session_transition, vault_viewing_install_begin,
-    vault_viewing_install_cancel, vault_viewing_install_commit, vault_viewing_invalidate,
-    vault_viewing_status, vault_wallet_context_check,
+    vault_session_snapshot, vault_session_transition, vault_setup_ack, vault_setup_action,
+    vault_setup_begin, vault_setup_effects_done, vault_setup_erased, vault_setup_snapshot,
+    vault_setup_submit, vault_setup_token, vault_setup_work, vault_setup_work_done,
+    vault_viewing_install_begin, vault_viewing_install_cancel, vault_viewing_install_commit,
+    vault_viewing_invalidate, vault_viewing_status, vault_wallet_context_check,
 };
 pub use wallet_api::vault_wallet_call;
 

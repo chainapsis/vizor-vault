@@ -14,6 +14,7 @@ use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletActio
 mod addition;
 mod authorization;
 mod settlement;
+pub(crate) mod steps;
 
 #[cfg(test)]
 thread_local! {
@@ -920,6 +921,27 @@ pub(crate) fn gate_entry_present_for_test() -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn gate_addition_present_for_test() -> bool {
+    gate().is_ok_and(|gate| gate.addition.is_some())
+}
+
+#[cfg(test)]
+pub(crate) fn read_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.read
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token[..].to_vec()))
+}
+
+#[cfg(test)]
+pub(crate) fn addition_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.addition
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token.bytes.to_vec()))
+}
+
+#[cfg(test)]
 pub(crate) fn mark_entry_deadline_expired_for_test() {
     if let Ok(mut gate) = gate() {
         gate.entry_deadline = Some(Instant::now() - std::time::Duration::from_secs(1));
@@ -932,6 +954,98 @@ fn storage_writer_exclusion() -> Result<std::sync::MutexGuard<'static, Gate>, Mu
         return Err(MultiWalletError::AttemptInProgress);
     }
     Ok(gate)
+}
+
+pub(crate) enum WalletSetupEntry {
+    EmptyStore,
+    Addition([u8; 8]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WalletSetupAddition {
+    Renewed,
+    Locked,
+}
+
+fn response_extra(bytes: &[u8]) -> Option<&[u8]> {
+    if bytes.len() < 56 {
+        return None;
+    }
+    let mut cursor = 44;
+    for _ in 0..2 {
+        let len = u32::from_be_bytes(bytes.get(cursor..cursor + 4)?.try_into().ok()?) as usize;
+        cursor = cursor.checked_add(4)?.checked_add(len)?;
+        if cursor > bytes.len() {
+            return None;
+        }
+    }
+    let len = u32::from_be_bytes(bytes.get(cursor..cursor + 4)?.try_into().ok()?) as usize;
+    let start = cursor + 4;
+    let end = start.checked_add(len)?;
+    bytes.get(start..end)
+}
+
+/// Decides the recovery entry from authenticated-public occupancy: an empty
+/// store locks then resets its draft; an occupied locked store claims its one
+/// pending addition through the same command 18 rules. Called with no Viewing
+/// lock held.
+pub(crate) fn setup_entry_prepare(ticket: u64) -> Result<WalletSetupEntry, MultiWalletError> {
+    let document = crate::storage::with_wallet(|files| files.document())
+        .map_err(|_| MultiWalletError::InvalidDocument)?;
+    let occupied = match document.as_ref() {
+        None => false,
+        Some(bytes) => {
+            let hint = VaultDocument::startup_hint(&bytes[..])?;
+            matches!(
+                hint.screen(),
+                vault_store::multi_wallet::StartupScreen::Passcode
+            )
+        }
+    };
+    if !occupied {
+        if selection::lock_preserving_setup(ticket) != VaultNativeStatus::Ok {
+            return Err(MultiWalletError::AttemptInProgress);
+        }
+        crate::vault_api::setup_draft_reset();
+        return Ok(WalletSetupEntry::EmptyStore);
+    }
+    let reply = addition::addition_entry(18, [&[]; 8])?;
+    let code = u32::from_be_bytes(reply[..4].try_into().expect("response code"));
+    if code != OK {
+        return Err(if code == STALE {
+            MultiWalletError::StaleSelection
+        } else if code == PENDING {
+            MultiWalletError::AttemptInProgress
+        } else {
+            MultiWalletError::InvalidDocument
+        });
+    }
+    let extra = response_extra(&reply).ok_or(MultiWalletError::InvalidDocument)?;
+    let attempt: [u8; 8] = extra
+        .try_into()
+        .map_err(|_| MultiWalletError::InvalidDocument)?;
+    Ok(WalletSetupEntry::Addition(attempt))
+}
+
+/// Ends a claimed addition flow after its terminal cleanup: renew the one-use
+/// addition permission through the same command 26 rules when cancellation and
+/// quiz cleanup allow it, otherwise lock the wallet. Called with no lock held.
+pub(crate) fn setup_finish_addition(
+    attempt: [u8; 8],
+    allow_renew: bool,
+    lock_reason: bool,
+) -> WalletSetupAddition {
+    if allow_renew {
+        let fields: [&[u8]; 8] = [&[], &[], &[], &[], &[], &[], &attempt, &[]];
+        if addition::renew_addition(fields).is_ok() {
+            return WalletSetupAddition::Renewed;
+        }
+    }
+    let epoch = u64::from_be_bytes(attempt);
+    if !lock_reason && selection::addition_attempt_is_current(epoch) {
+        let _ = selection::lock();
+    }
+    WalletSetupAddition::Locked
 }
 
 fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str), MultiWalletError> {
