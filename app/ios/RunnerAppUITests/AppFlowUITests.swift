@@ -3537,7 +3537,7 @@ final class AppFlowUITests: XCTestCase {
     if count > 1 {
       if profile == "pq16" {
         let help = element("Scan not working?")
-        XCTAssertTrue(help.waitForExistence(timeout: 5) && help.isHittable)
+        XCTAssertTrue((help.exists || help.waitForExistence(timeout: 5)) && help.isHittable)
         help.tap()
         XCTAssertEqual(position()?.1, count)
       }
@@ -6692,7 +6692,8 @@ final class AppFlowUITests: XCTestCase {
     else { enterSetupPIN("123456", capture: captureDesign) }
     wait("Enter your secret passphrase")
     if captureDesign { recordDesignScreen("vault-flutter-restore.png") }
-    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
     if exerciseChecksumRestart {
       for _ in 0..<24 { enterRecoveryWord("abandon", useSystemKeyboardKeys: useSystemKeyboardKeys) }
       wait("All 24 words entered.")
@@ -6703,7 +6704,7 @@ final class AppFlowUITests: XCTestCase {
       if captureDesign { recordDesignScreen("restore-checksum-error") }
       XCTAssertEqual(element(identifier: "vault.recovery.input.restart").label, "Start over")
       tap(identifier: "vault.recovery.input.restart")
-      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+      XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10))
       wait("Word 1 of 24")
       XCTAssertTrue(element(identifier: "vault.recovery.input.word").exists)
     }
@@ -7056,7 +7057,8 @@ final class AppFlowUITests: XCTestCase {
     return visible[0]
   }
   private func wait(_ label: String) {
-    guard element(label).waitForExistence(timeout: 15) else {
+    let target = element(label)
+    guard target.exists || target.waitForExistence(timeout: 15) else {
       guard !hiddenCloseCaptureDisabled else { XCTFail("Missing public UI label: \(label)"); return }
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = "missing-public-ui-label.png"
