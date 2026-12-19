@@ -108,21 +108,12 @@ pub(super) struct EraseReport {
     pub(super) clean: bool,
 }
 
+#[derive(Default)]
 pub(super) struct WordBorrows {
     current: Option<Borrow>,
     generation: u64,
     /// Sticky after an uncertain erasure report: no later borrow may open.
     fenced: bool,
-}
-
-impl Default for WordBorrows {
-    fn default() -> Self {
-        Self {
-            current: None,
-            generation: 0,
-            fenced: false,
-        }
-    }
 }
 
 impl WordBorrows {
