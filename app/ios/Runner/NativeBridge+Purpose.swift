@@ -784,26 +784,11 @@ extension NativeBridge {
       case .success(let value): buffer = value
       }
       guard self.routing.accountRevealId == id, root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else { failed(.cancelled); return }
-      let maxCap = revealIntent == VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL
-        ? IOSRustProtectedRelay.plainAccountRevealMaxBytes
-        : IOSRustProtectedRelay.largeRevealMaxBytes
       var conversionFailure: IOSVaultFailure = .native
       let display = buffer?.withBytes { bytes -> Data? in
         guard self.lifecycleGate.ticketIfActive() != nil else { conversionFailure = .cancelled; return nil }
         guard self.accountDisplayIsSafe else { conversionFailure = .unavailable; return nil }
-        guard !bytes.isEmpty, bytes.count <= maxCap else { return nil }
-        // S6d rule (b): for plain ACCOUNT_REVEAL (intent=1), store raw bytes
-        // in reveal_store, read once via reveal_read, and render display only
-        // from those returned bytes while zeroizing raw buffers.
-        if revealIntent == VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL {
-          let stored = self.routing.rustProtectedRelay.storeReveal(ticket: slotTicket, bytes: bytes)
-          guard stored.status == 0 else { conversionFailure = .storage; return nil }
-          let read = self.routing.rustProtectedRelay.readRevealOnce(
-            ticket: slotTicket, maxBytes: IOSRustProtectedRelay.plainAccountRevealMaxBytes)
-          guard let payload = read.payload else { conversionFailure = .storage; return nil }
-          defer { payload.erase() }
-          return payload.withBytes { Data(buffer: $0) }
-        }
+        guard !bytes.isEmpty, bytes.count <= IOSRustProtectedRelay.largeRevealMaxBytes else { return nil }
         return Data(buffer: bytes)
       } ?? nil
       guard var display else { self.vault.cancel { cleanup in

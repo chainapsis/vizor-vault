@@ -1224,7 +1224,7 @@ final class VaultTests: XCTestCase {
     onAdmit: (() -> Void)? = nil
   ) throws -> Data {
     if let onAdmit { DispatchQueue.main.async(execute: onAdmit) }
-    let session = try store.selectionSession()
+    let sessionBytes = kind == VAULT_CREDENTIAL_KIND_UNLOCK ? Data() : (try store.selectionSession()).bytes
     let clock = try IOSWalletNative.clock()
     let now = IOSMonotonicClock.milliseconds
     let createdParent = (kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL && parentTicket == 0)
@@ -1242,12 +1242,12 @@ final class VaultTests: XCTestCase {
       : VAULT_CREDENTIAL_PURPOSE_AUTHORIZE
     let began = clock.withUnsafeBytes { clockRaw in
       material.withUnsafeBytes { intentRaw in
-        session.bytes.withUnsafeBytes { sessRaw in
+        sessionBytes.withUnsafeBytes { sessRaw in
           vault_credential_begin(
             ticket, kind, rustPurpose, effectiveParent,
             VAULT_CREDENTIAL_METHOD_PIN,
             intentRaw.bindMemory(to: UInt8.self).baseAddress, material.count,
-            sessRaw.bindMemory(to: UInt8.self).baseAddress, session.bytes.count,
+            sessRaw.bindMemory(to: UInt8.self).baseAddress, sessionBytes.count,
             now(), VAULT_FACT_FOREGROUND, rustPolicy,
             clockRaw.bindMemory(to: UInt8.self).baseAddress, clock.count)
         }
@@ -2716,7 +2716,7 @@ final class VaultTests: XCTestCase {
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: sessions, admission: admission)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let peer = NativeBridgeTestMessenger(), successor = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, peer)
@@ -7896,7 +7896,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let old = NativeBridgeTestMessenger(), next = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, old)

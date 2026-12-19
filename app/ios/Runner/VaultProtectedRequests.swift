@@ -355,7 +355,35 @@ extension IOSVaultCoordinator {
             guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
                   self.requests.admission.isCurrent(admissionTicket), self.requests.now() < owner.deadline
             else { return .failure(.cancelled) }
-            let display = IOSNativeVaultBuffer(self.requests.sessions.renderAccount(bytes))
+            // S6d rule (b): store raw canonical account QR UR payload bytes
+            // (<= 1,536 bytes) in reveal_store, read once via reveal_read, and
+            // render display output only from those returned bytes while
+            // zeroizing raw buffers on every exit.
+            let slotTicket = custody.owner.privateWork?.ticket ?? 0
+            let display: IOSNativeVaultBuffer
+            if slotTicket != 0,
+               vault_protected_reveal_snapshot(slotTicket).ticket == slotTicket {
+              guard bytes.count > 0, bytes.count <= IOSRustProtectedRelay.plainAccountRevealMaxBytes else {
+                return .failure(.native)
+              }
+              let nowMs = IOSMonotonicClock.milliseconds()
+              let stored = vault_protected_reveal_store(slotTicket, bytes.baseAddress, bytes.count, nowMs)
+              guard stored.status == 0 else { return .failure(.storage) }
+              let rawBuffer = IOSWalletBytes(count: IOSRustProtectedRelay.plainAccountRevealMaxBytes)
+              defer { rawBuffer.erase() }
+              var written: Int = 0
+              let read = vault_protected_reveal_read(
+                slotTicket, rawBuffer.pointer, IOSRustProtectedRelay.plainAccountRevealMaxBytes,
+                &written, IOSMonotonicClock.milliseconds())
+              guard read.status == 0, read.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED,
+                    written > 0, written <= IOSRustProtectedRelay.plainAccountRevealMaxBytes else {
+                return .failure(.storage)
+              }
+              let rendered = UnsafeBufferPointer(start: rawBuffer.pointer, count: written)
+              display = IOSNativeVaultBuffer(self.requests.sessions.renderAccount(rendered))
+            } else {
+              display = IOSNativeVaultBuffer(self.requests.sessions.renderAccount(bytes))
+            }
             guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
                   self.requests.admission.isCurrent(admissionTicket), self.requests.now() < owner.deadline
             else { display.close(); return .failure(.cancelled) }
