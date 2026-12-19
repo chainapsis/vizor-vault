@@ -1611,42 +1611,8 @@ final class VaultTests: XCTestCase {
     let currentId = String(repeating: "a", count: 64)
     let staleId = String(repeating: "b", count: 64)
 
-    do {
-      let coordinator = IOSVaultCoordinator(
-        testMultiWallet: testMultiWalletStore())
-      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: IOSRustAdmission())
-      let messenger = NativeBridgeTestMessenger()
-      let terminal = expectation(description: "exact delete flow cancelled")
-      var completed = false
-      var flow: IOSWalletPINAttemptFlow!
-      onMain {
-        messenger.configure(bridge, presenter: nil)
-        bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
-        flow = IOSWalletPINAttemptFlow(
-          purpose: .delete,
-          worker: DispatchQueue(label: "multi-wallet-delete-id-test"),
-          presenter: { _ in },
-          attempt: { _, _ in XCTFail("Cancellation before input cannot run a worker"); throw IOSVaultFailure.storage })
-        flow.start { result in
-          if case .failure(.cancelled) = result { completed = true; terminal.fulfill() }
-          else { XCTFail("Expected exact delete cancellation") }
-        }
-        bridge.testInstallWalletAttempt(flow, kind: .delete, requestId: currentId)
-      }
-
-      let stale = bridgeCall(
-        messenger, "cancelVaultRetirement", ["version": 1, "id": staleId]) as? [String: Any]
-      XCTAssertEqual(stale?["status"] as? String, "absent")
-      onMain { XCTAssertFalse(completed) }
-      XCTAssertEqual(
-        (bridgeCall(messenger, "lockVaultWallet", ["version": 1]) as? FlutterError)?.code,
-        "vault_busy")
-      let cancelled = bridgeCall(
-        messenger, "cancelVaultRetirement", ["version": 1, "id": currentId]) as? [String: Any]
-      XCTAssertEqual(cancelled?["status"] as? String, "cancelled")
-      wait(for: [terminal], timeout: 2)
-    }
-
+    // Delete exact-id cancellation test moved to RustCredentialDeleteTests.testDeleteCancelAtKeypadAndWrongIdAbsent
+    // because DELETE (kind 2) is now owned by IOSRustCredentialRelay.
     do {
       let coordinator = IOSVaultCoordinator(
         testMultiWallet: testMultiWalletStore())
@@ -1718,7 +1684,12 @@ final class VaultTests: XCTestCase {
       messenger.configure(bridge, presenter: presenter)
       bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
     }
-    defer { onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() } }
+    defer {
+      onMain {
+        bridge.resetSensitiveState()
+        window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+      }
+    }
     let id = String(repeating: "e", count: 64)
     let terminal = expectation(description: "credential exit settles exact removal cancellation")
     var reply: Any?
@@ -1728,20 +1699,13 @@ final class VaultTests: XCTestCase {
         terminal.fulfill()
       }
     }
-    let shown = expectation(for: NSPredicate { _, _ in
-      var visible = false
-      self.onMain { visible = NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt != nil }
-      return visible
-    }, evaluatedWith: nil)
-    wait(for: [shown], timeout: 3)
-    try onMain {
-      let controller = try XCTUnwrap(NativeBridgeTestMessenger.forPresenter(presenter)?.bridge?.testCredentialPrompt)
+    waitForRustUnlockChallenge(in: messenger, timeout: 3)
+    onMain {
       XCTAssertTrue(presenter.view.window === window)
-      XCTAssertTrue(bridge.testCredentialPrompt === controller)
       XCTAssertNil(presenter.presentedViewController, "Shared removal adds no UIKit credential child")
       XCTAssertFalse(coordinator.hasCleanupFault)
       if background { bridge.resetSensitiveState() }
-      else { requestCredentialBack(controller) }
+      else { XCTAssertEqual(messenger.credentialAction(.cancel), .accepted) }
     }
     wait(for: [terminal], timeout: 3)
     let cancelled = try XCTUnwrap(reply as? [String: Any])

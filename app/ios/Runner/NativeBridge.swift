@@ -103,8 +103,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     #endif
   }
   private var walletAttempt: IOSWalletPINAttemptFlow?
-  private var walletAttemptKind: IOSWalletAttemptKind?
-  private var walletAttemptRequestId: String?
   private var walletPasscodeChange: IOSWalletPasscodeChangeFlow?
   private var walletPasscodeChangeRequestId: String?
   private var walletPasscodeChangeReply: ((Result<Void, IOSVaultFailure>) -> Void)?
@@ -136,6 +134,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         multiWallet.evaluateBiometricForRust(identity, current: current)
       },
       retireBiometric: { [multiWallet] identity in try multiWallet.retireBiometricForRust(identity) },
+      ensureSecurityLog: { [multiWallet] in multiWallet.ensureSecurityLogForRust() },
+      onDeleteCompleted: { [weak self] in
+        guard let self else { return }
+        self.qrPresentation?.revokeAll()
+        self.responseDisplayId = nil
+        self.accountDisplayId = nil
+        self.accountRevealObservation = nil
+      },
       biometryDisplayName: { IOSVaultBiometrics.displayName() },
       lockAfterCancelledUnlock: { [multiWallet] in try multiWallet.lockUntilSettled() },
       unlockCompletedPayload: { [weak self] in
@@ -328,14 +334,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     var walletAttempt: IOSWalletPINAttemptFlow? {
       get { owner.walletAttempt }
       nonmutating set { owner.walletAttempt = newValue }
-    }
-    var walletAttemptKind: IOSWalletAttemptKind? {
-      get { owner.walletAttemptKind }
-      nonmutating set { owner.walletAttemptKind = newValue }
-    }
-    var walletAttemptRequestId: String? {
-      get { owner.walletAttemptRequestId }
-      nonmutating set { owner.walletAttemptRequestId = newValue }
     }
     var walletPasscodeChange: IOSWalletPasscodeChangeFlow? {
       get { owner.walletPasscodeChange }
@@ -757,18 +755,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   #if DEBUG
   func testRegisterSigningRoundHiddenResult(_ value: [String: Any]) {
     registerSigningRoundHiddenResult(value)
-  }
-
-  func testInstallWalletAttempt(
-    _ flow: IOSWalletPINAttemptFlow,
-    kind: IOSWalletAttemptKind,
-    requestId: String
-  ) {
-    precondition(Thread.isMainThread)
-    precondition(walletAttempt == nil && walletPasscodeChange == nil)
-    walletAttempt = flow
-    walletAttemptKind = kind
-    walletAttemptRequestId = requestId
   }
 
   func testInstallWalletPasscodeChange(
@@ -1212,8 +1198,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
     var biometricSettingsProvider: IOSBiometricSettingsProvider { owner.biometricSettingsProvider }
     var walletAttempt: IOSWalletPINAttemptFlow? { owner.walletAttempt }
-    var walletAttemptKind: IOSWalletAttemptKind? { owner.walletAttemptKind }
-    var walletAttemptRequestId: String? { owner.walletAttemptRequestId }
     var walletPasscodeChange: IOSWalletPasscodeChangeFlow? { owner.walletPasscodeChange }
     var walletPasscodeChangeRequestId: String? { owner.walletPasscodeChangeRequestId }
     var walletPasscodeChangeReply: ((Result<Void, IOSVaultFailure>) -> Void)? {

@@ -1924,6 +1924,10 @@ final class IOSMultiWalletStore {
     try retireBiometricEnrollment(identity)
   }
 
+  func ensureSecurityLogForRust() -> Bool {
+    ensureSecurityLog()
+  }
+
   func lock() throws {
     try requireStorage()
     let reply = try IOSWalletNative.lockReply()

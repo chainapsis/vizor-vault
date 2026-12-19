@@ -17,7 +17,6 @@ extension NativeBridge {
     _: SessionCall,
     kind: IOSWalletAttemptKind,
     purpose: IOSWalletPINPurpose,
-    requestId: String? = nil,
     from presenter: UIViewController,
     credentialAttemptStarted: (() -> Void)? = nil,
     retainOwnershipWhen: ((IOSWalletAttemptResult) -> Bool)? = nil,
@@ -48,7 +47,7 @@ extension NativeBridge {
       use.close(); owner.close(); completion(.failure(.busy), nil, nil); return
     }
     let selectedMethod: IOSWalletCredentialMethod
-    precondition(kind != .unlock, "unlock is owned by IOSRustCredentialRelay")
+    precondition(kind != .unlock && kind != .delete, "unlock and delete are owned by IOSRustCredentialRelay")
     do {
       selectedMethod = try store.selectedCredentialIdentity().method
     } catch {
@@ -82,14 +81,10 @@ extension NativeBridge {
       },
       revokedSuccessCleanup: revokedSuccessCleanup)
     session.walletAttempt = flow
-    session.walletAttemptKind = kind
-    session.walletAttemptRequestId = requestId
     let clearFlowState: () -> Bool = { [weak self, weak flow] in
       guard let self else { use.block(); return false }
       if self.session.walletAttempt === flow {
         self.session.walletAttempt = nil
-        self.session.walletAttemptKind = nil
-        self.session.walletAttemptRequestId = nil
       }
       return true
     }

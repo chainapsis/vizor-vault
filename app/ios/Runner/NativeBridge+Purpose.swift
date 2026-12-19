@@ -110,6 +110,10 @@ extension NativeBridge {
       handleVaultInspect(operation: operation, arguments: arguments, result: observeContext(result))
       return
     }
+    if method == "launchVaultRetirement" {
+      handleVaultRetirement(operation: operation, arguments: arguments, result: observeContext(result))
+      return
+    }
     // Rust refuses new credential tickets under cover. Preserve the exact
     // review before attempting to register a child that would report busy.
     if method == "finishSharedSpend", !lifecycleGate.foregroundActive,
@@ -186,8 +190,6 @@ extension NativeBridge {
         }
         else { routing.walletPasscodeChange?.cancel() }
       }
-    case "launchVaultRetirement":
-      if routing.walletAttemptRequestId == parentID { routing.walletAttempt?.cancel() }
     case "configureVaultBiometrics", "configureVaultSigningSettings":
       routing.walletAttempt?.cancel(); routing.biometricSettings?.revoke()
     case "networkSwitch":
@@ -419,66 +421,13 @@ extension NativeBridge {
           startSettings(settingsOwner, settingsUse, attempt.continuation, deadline)
         }
       }
-    case "launchVaultRetirement", "cancelVaultRetirement":
+    case "cancelVaultRetirement":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet removal request.")); return
       }
-      if call.method == "cancelVaultRetirement" {
-        guard let flow = routing.walletAttempt, case .delete? = routing.walletAttemptKind,
-              routing.walletAttemptRequestId == id else {
-          result(["version": 1, "id": id, "status": "absent"])
-          return
-        }
-        flow.cancelReporting { outcome in
-          switch outcome {
-          case .success(let attempt) where attempt.outcome == .ok:
-            self.routing.qrPresentation?.revokeAll()
-            self.routing.responseDisplayId = nil
-            self.routing.accountDisplayId = nil
-          self.routing.accountRevealObservation = nil
-            result(["version": 1, "id": id, "status": "removed"])
-          case .success(let attempt):
-            let failure = IOSMultiWalletStore.failure(for: attempt.outcome)
-            result(Self.flutterError(failure: failure,
-              message: "The selected wallet was not removed."))
-          case .failure(.cancelled):
-            result(["version": 1, "id": id, "status": "cancelled"])
-          case .failure(let failure):
-            result(Self.flutterError(failure: failure,
-              message: "The selected wallet was not removed."))
-          }
-        }
-        return
-      }
-      guard !refuses(VAULT_ADMIT_START, result, "Wallet removal is unavailable now.") else { return }
-      guard let presenter = routing.recoveryPresentationSource() else {
-        result(Self.flutterError(code: "vault_busy", message: "Wallet removal is unavailable now.")); return
-      }
-      beginWalletAttempt(
-        routing.sessionCall,
-        kind: .delete, purpose: .delete, requestId: id,
-        from: presenter
-      ) { outcome, _, _ in
-        switch outcome {
-        case .success(let attempt) where attempt.outcome == .ok:
-          self.routing.qrPresentation?.revokeAll()
-          self.routing.responseDisplayId = nil
-          self.routing.accountDisplayId = nil
-          self.routing.accountRevealObservation = nil
-          result(["version": 1, "id": id, "status": "removed"])
-        case .success(let attempt):
-          let failure = IOSMultiWalletStore.failure(for: attempt.outcome)
-          result(Self.flutterError(failure: failure,
-            message: "The selected wallet was not removed."))
-        case .failure(.cancelled):
-          result(["version": 1, "id": id, "status": "cancelled"])
-        case .failure(.retirementRefused):
-          result(["version": 1, "id": id, "status": "refused"])
-        case .failure(let failure):
-          result(Self.flutterError(failure: failure,
-            message: "The selected wallet was not removed."))
-        }
-      }
+      routing.rustCredentialRelay.cancelDelete(requestId: id, reply: result)
+    case "launchVaultRetirement":
+      result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet removal request."))
     case "launchVaultPasscodeChange", "cancelVaultPasscodeChange":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid passcode change request.")); return
@@ -901,6 +850,26 @@ extension NativeBridge {
         result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display)])
       }
     } }
+  }
+
+  private func handleVaultRetirement(operation: String, arguments: Any?, result: @escaping FlutterResult) {
+    guard let id = IOSAccountReveal.parse(arguments) else {
+      result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet removal request.")); return
+    }
+    guard !refuses(VAULT_ADMIT_START, result, "Wallet removal is unavailable now.") else { return }
+    guard routing.recoveryPresentationSource() != nil else {
+      result(Self.flutterError(code: "vault_busy", message: "Wallet removal is unavailable now.")); return
+    }
+    let method: IOSWalletCredentialMethod
+    do { method = try routing.multiWallet.selectedCredentialIdentity().method }
+    catch {
+      result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
+        message: "The selected wallet was not removed.")); return
+    }
+    routing.rustCredentialRelay.beginDelete(
+      id: operation, requestId: id, method: method,
+      facts: routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil),
+      reply: result)
   }
 
   private func handleVaultInspect(operation: String, arguments: Any?, result: @escaping FlutterResult) {
