@@ -43,11 +43,6 @@ class SigningCredentialCancellationTest {
                     override val cipher: Cipher get() = error("No OS cipher before credential")
                     override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
                         ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No generic read")
-                    override fun finishWithPasscode(passcode: ByteArray, lifetime: AndroidVaultLifetime,
-                        ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No legacy credential path")
-                    override fun prepareWithCredential(credential: ByteArray, lifetime: AndroidVaultLifetime,
-                        ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt =
-                        error("Rust owns credential verification")
                     override fun acceptGrant(grant: ByteArray, lifetime: AndroidVaultLifetime,
                         ticket: AndroidVaultLifetime.Ticket): ByteArray {
                         lifetime.requireActive(ticket)
@@ -64,7 +59,7 @@ class SigningCredentialCancellationTest {
             Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
                 if (method.name in sessionMethods) testSessionReply(arguments) else error("No native session read") } as VaultNativeSessions,
-            { storage }, {}, nativeAccess = native, passcodePresenter = AndroidWalletPasscodePresenter(),
+            { storage }, {}, nativeAccess = native,
             biometricPresenter = object : WalletBiometricPresenter {
                 override fun captureSigningAuthorization() = WalletSigningAuthorization(
                     WalletCredentialBinding(WalletCredentialMethod.PIN, ByteArray(16) { 3 }), WalletSigningPolicy.CREDENTIAL)

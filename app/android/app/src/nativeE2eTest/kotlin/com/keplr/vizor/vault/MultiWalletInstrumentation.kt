@@ -1645,10 +1645,12 @@ class MultiWalletInstrumentation : Instrumentation() {
         }
 
         fun finishCreation(token: ByteArray): Result<Unit> = runCatching {
-            val prepared = store.prepareCreation(
-                AndroidVaultProfile.TEE,
-                byteArrayOf(48, 49, 50, 51, 52, 53),
-            )
+            val authorization = ByteArray(32) { 0x51 }
+            val prepared = try {
+                store.prepareAuthorizedCreation(authorization)
+            } finally {
+                authorization.fill(0)
+            }
             val lifetime = AndroidVaultLifetime().also { it.resume() }
             val ticket = lifetime.reserve()
             try {
@@ -1845,16 +1847,17 @@ class MultiWalletInstrumentation : Instrumentation() {
                 val prepared = store.prepareRoundSigning(operation)
                 val lifetime = AndroidVaultLifetime().also { it.resume() }
                 val ticket = lifetime.reserve()
+                val grant = ByteArray(32) { 0x52 }
                 try {
-                    val mismatch = runCatching {
-                        prepared.finishWithPasscode(first, lifetime, ticket).fill(0)
+                    val refused = runCatching {
+                        prepared.acceptGrant(ByteArray(0), lifetime, ticket)
                     }.exceptionOrNull() as? VaultFailure
-                    check(mismatch?.code == VaultFailureCode.PASSCODE_MISMATCH) {
-                        "wrong-PIN failure=${mismatch?.code}"
+                    check(refused?.code == VaultFailureCode.INVALID_INPUT) {
+                        "empty-grant failure=${refused?.code}"
                     }
                     check(selectedFinishDispatches == 0)
 
-                    val response = prepared.finishWithPasscode(changed, lifetime, ticket)
+                    val response = prepared.acceptGrant(grant, lifetime, ticket)
                     try {
                         check(response.contentEquals(byteArrayOf(0xa1.toByte(), 0x02)))
                     } finally {
@@ -1862,6 +1865,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     }
                     check(selectedFinishDispatches == 1)
                 } finally {
+                    grant.fill(0)
                     lifetime.cancel(ticket)
                     prepared.close()
                     operation.fill(0)
@@ -1884,13 +1888,14 @@ class MultiWalletInstrumentation : Instrumentation() {
                 val prepared = store.prepareRoundSigning(ByteArray(32) { 0x41 })
                 val lifetime = AndroidVaultLifetime().also { it.resume() }
                 val ticket = lifetime.reserve()
+                val grant = ByteArray(32) { 0x53 }
                 try {
                     step = "selected-read-without-passcode"
                     val blocked = runCatching {
                         prepared.finish(prepared.cipher, lifetime, ticket)
                     }.exceptionOrNull() as? VaultFailure
                     check(blocked?.code == VaultFailureCode.INVALID_INPUT) {
-                        "no-PIN failure=${blocked?.code}"
+                        "no-grant failure=${blocked?.code}"
                     }
                     step = "selected-read-without-passcode-counters"
                     check(successfulReauthorizationGrants == grantsBefore) {
@@ -1902,18 +1907,19 @@ class MultiWalletInstrumentation : Instrumentation() {
 
                     step = "selected-read-with-fresh-passcode"
                     val afterMaterialRead = runCatching {
-                        prepared.finishWithPasscode(changed, lifetime, ticket).fill(0)
+                        prepared.acceptGrant(grant, lifetime, ticket).fill(0)
                     }
                     step = "selected-read-fresh-reauth-grant"
-                    check(successfulReauthorizationGrants == grantsBefore + 1) {
+                    check(successfulReauthorizationGrants == grantsBefore) {
                         val failure = afterMaterialRead.exceptionOrNull()
-                        "grant delta=${successfulReauthorizationGrants - grantsBefore}, failure=${failure?.javaClass?.simpleName}, code=${(failure as? VaultFailure)?.code}"
+                        "unexpected grant delta=${successfulReauthorizationGrants - grantsBefore}, failure=${failure?.javaClass?.simpleName}, code=${(failure as? VaultFailure)?.code}"
                     }
                     step = "selected-read-command-5-material"
                     check(successfulSelectedPayloadReads == readsBefore + 1) {
                         "selected-read delta=${successfulSelectedPayloadReads - readsBefore}, failure=${afterMaterialRead.exceptionOrNull()?.javaClass?.simpleName}"
                     }
                 } finally {
+                    grant.fill(0)
                     lifetime.cancel(ticket)
                     prepared.close()
                 }
@@ -1926,8 +1932,11 @@ class MultiWalletInstrumentation : Instrumentation() {
                 val ticket = lifetime.reserve()
                 try {
                     store.prepareNetworkSwitchAuthorization(authorization).use { prepared ->
-                        prepared.prepareWithCredential(changed.copyOf(), lifetime, ticket).use { attempt ->
-                            attempt.commit(lifetime, ticket).fill(0)
+                        val grant = ByteArray(32) { 0x54 }
+                        try {
+                            prepared.acceptGrant(grant, lifetime, ticket).fill(0)
+                        } finally {
+                            grant.fill(0)
                         }
                     }
                     val packet = NativeBridge.networkSwitchBegin(2, generation, authorization)

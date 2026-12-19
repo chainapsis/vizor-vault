@@ -11,7 +11,7 @@ import java.lang.reflect.Proxy
 import org.junit.Assert.*
 import org.robolectric.Shadows.shadowOf
 
-/** Component fixtures enter through the same native Set/Confirm and coordinator check as setup. */
+/** Component fixtures enter through the same native Set/Confirm setup grant and release as setup. */
 internal class CheckedRecoverySetup : AutoCloseable {
     private val owner = AndroidVaultStorageGate().reserveOwner()
     private val grant = ByteArray(32) { 7 }
@@ -28,21 +28,16 @@ internal class CheckedRecoverySetup : AutoCloseable {
         override fun timeout(milliseconds: Long, body: () -> Unit) = AutoCloseable {}
     }
     private val prepared = Proxy.newProxyInstance(VaultProtectedCreation::class.java.classLoader,
-        arrayOf(VaultProtectedCreation::class.java)) { _, method, arguments ->
+        arrayOf(VaultProtectedCreation::class.java)) { _, method, _ ->
         when (method.name) {
-            "authorizeSetupPIN" -> {
-                (arguments!![0] as AndroidVaultLifetime).requireActive(arguments[1] as AndroidVaultLifetime.Ticket)
-                checks++
-                grant.copyOf()
-            }
             "close" -> Unit
             else -> error("No storage publication in the recovery component fixture: ${method.name}")
         }
     } as VaultProtectedCreation
     private val store = Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
         arrayOf(VaultProtectedStore::class.java)) { _, method, arguments ->
-        check(method.name == "prepareCreation")
-        assertArrayEquals("123456".encodeToByteArray(), arguments!![1] as ByteArray)
+        check(method.name == "prepareAuthorizedCreation")
+        assertArrayEquals(grant, arguments!![0] as ByteArray)
         prepared
     } as VaultProtectedStore
     private val nativeAccess = Proxy.newProxyInstance(VaultNativeAccess::class.java.classLoader,

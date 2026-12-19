@@ -13,7 +13,7 @@ import org.robolectric.annotation.LooperMode
 @Config(sdk = [35])
 @LooperMode(LooperMode.Mode.PAUSED)
 class CredentialSecurityOwnerTest {
-    private class Fixture(purpose: WalletPasscodePurpose = WalletPasscodePurpose.UNLOCK,
+    private class Fixture(purpose: WalletPasscodePurpose = WalletPasscodePurpose.REAUTHORIZE,
         canRewind: Boolean = false) : AutoCloseable {
         val operation = "1".repeat(64)
         var current = true
@@ -149,39 +149,6 @@ class CredentialSecurityOwnerTest {
         }
     }
 
-    @Test fun biometricCancellationIssuesExplicitRetryAfterSafeReturnWithoutAutomaticComparison() {
-        Fixture().use { f ->
-            f.submit()
-            var allowed = false
-            f.owner.prepareBiometrics { allowed = it }
-            assertTrue(allowed)
-            f.safe = false
-            f.replies.single()(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))); f.idle()
-            assertEquals(1, f.challenges.size)
-            f.safe = true; f.owner.resume()
-            assertEquals("biometricCancelled", f.challenges.last().feedback)
-            assertEquals(1, f.replies.size)
-            assertTrue(f.completed.isEmpty())
-            f.submit(); assertEquals(2, f.replies.size)
-        }
-    }
-
-    @Test fun biometricLockoutAndUnavailableKeepDistinctRetryGuidanceAndRequireFreshSubmission() {
-        for ((code, feedback) in listOf(
-            VaultFailureCode.BIOMETRICS_LOCKED_OUT to "biometricsLockedOut",
-            VaultFailureCode.UNAVAILABLE to "biometricsUnavailable",
-        )) Fixture().use { f ->
-            f.submit()
-            f.owner.prepareBiometrics { assertTrue(it) }
-            f.replies.single()(Result.failure(VaultFailure(code))); f.idle()
-            assertEquals(feedback, f.challenges.last().feedback)
-            assertEquals(1, f.replies.size)
-            assertTrue(f.completed.isEmpty())
-            f.submit()
-            assertEquals(2, f.replies.size)
-        }
-    }
-
     @Test fun cancellationRetainsWorkerBorrowUntilRealDrainAndWipesLateResult() {
         Fixture().use { f ->
             f.autoCleanup = false
@@ -210,18 +177,6 @@ class CredentialSecurityOwnerTest {
             f.idle()
             assertArrayEquals(ByteArray(32) { 7 }, f.completed.single().getOrThrow())
             assertEquals(1, f.completed.size)
-        }
-    }
-
-    @Test fun localUnlockMethodChoiceUsesOriginalTokenAndOnlyOneNativeSubmission() {
-        Fixture().use { f ->
-            val token = f.challenges.single().fields()["token"] as ByteArray
-            assertNull(f.owner.submit(f.command(method = WalletCredentialMethod.PASSWORD,
-                primary = "PublicFixture1!".toByteArray(), token = token)))
-            assertEquals(1, f.challenges.size)
-            assertEquals(1, f.replies.size)
-            f.replies.single()(Result.success(null)); f.idle()
-            assertTrue(f.completed.single().isSuccess)
         }
     }
 

@@ -71,7 +71,6 @@ class WalletCredentialEntryTest {
         assertFalse(entry.settled(true))
         var submitted = entry.consume(pin(), null) as WalletCredentialEntry.Input.Submit
         assertFalse(entry.backToSet())
-        assertFalse(entry.switchTo(WalletCredentialMethod.PASSWORD))
         assertFalse(entry.settled(false))
         submitted.credential.fill(0)
         assertEquals(WalletPasscodePurpose.OLD_PASSCODE, entry.purpose)
@@ -87,14 +86,11 @@ class WalletCredentialEntryTest {
     }
 
     @Test fun pendingOrRetiredInputCannotSubmitAgainAndEveryInputIsWiped() {
-        val entry = WalletCredentialEntry(WalletPasscodePurpose.UNLOCK, WalletCredentialMethod.PIN)
-        assertTrue(entry.switchTo(WalletCredentialMethod.PASSWORD))
-        assertTrue(entry.switchTo(WalletCredentialMethod.PIN))
+        val entry = WalletCredentialEntry(WalletPasscodePurpose.REAUTHORIZE, WalletCredentialMethod.PIN)
         val submitted = entry.consume(pin(), null) as WalletCredentialEntry.Input.Submit
         val repeated = pin()
         assertSame(WalletCredentialEntry.Input.Unavailable, entry.consume(repeated, null))
         assertTrue(repeated.all { it == 0.toByte() })
-        assertFalse(entry.switchTo(WalletCredentialMethod.PASSWORD))
         entry.close()
         val late = password()
         val lateConfirm = password()

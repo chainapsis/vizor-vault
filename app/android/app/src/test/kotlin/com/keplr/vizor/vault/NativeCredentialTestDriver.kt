@@ -3,6 +3,13 @@ package com.keplr.vizor.vault
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
 
+internal sealed interface WalletPinAuthorizationDetail {
+    data object Phrase : WalletPinAuthorizationDetail
+    data object Sign : WalletPinAuthorizationDetail
+    data object Account : WalletPinAuthorizationDetail
+    data object Network : WalletPinAuthorizationDetail
+}
+
 /** Test-only fake Rust backend for UI/transport tests of the S6a relay. */
 internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)) {
     val steps = mutableListOf<CredentialOperationStep>()

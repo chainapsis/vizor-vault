@@ -274,9 +274,10 @@ class NativeCredentialOperationTest {
         fun owner(
             operation: String = "a".repeat(64),
             current: () -> Boolean = { true },
+            safe: () -> Boolean = { true },
             settled: (NativeCredentialOperation) -> Unit = {},
         ) = NativeCredentialOperation(
-            workEffects, operation, { replies += it }, current, { true }, { protects++ },
+            workEffects, operation, { replies += it }, current, safe, { protects++ },
             { _, reason -> revocations += reason }, { cancels++ }, settled, effects, backend,
         )
 
@@ -971,6 +972,77 @@ class NativeCredentialOperationTest {
         assertEquals("completed", result["outcome"])
         assertEquals(true, result["biometricEnrollmentRetired"])
         owner.close()
+    }
+
+    @Test fun unlockMethodSwitchUsesTheSamePromptTokenAndOnlyOnePrompt() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.start(owner, grantUse = NativeCredentialGrantUse.USE)
+        assertNull(f.submit(owner, method = WalletCredentialMethod.PASSWORD,
+            primary = "PublicFixture1!".toByteArray()))
+        f.drain()
+        assertEquals(1, f.replies.count { it is CredentialOperationStep.Need })
+        assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+        assertTrue(f.effects.releasedGrants.isEmpty())
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
+    @Test fun wrongCommitOrMethodDeniesWithoutProbeAndWipesDirectBuffers() {
+        val commitCase = Fixture()
+        val commitOwner = commitCase.owner()
+        commitCase.start(commitOwner)
+        assertEquals(CredentialOperationFailure.DENIED, commitCase.submit(commitOwner, commit = true))
+        commitCase.drain()
+        assertEquals(0, commitCase.backend.probeCalls)
+        assertEquals(listOf(CredentialReason.USER), commitCase.backend.cancelReasons)
+        assertTrue(directBufferIsZero(commitOwner, "credential"))
+        assertTrue(directBufferIsZero(commitOwner, "candidate"))
+        assertTrue(commitCase.work.pending.isEmpty())
+        commitOwner.close()
+
+        val methodCase = Fixture()
+        methodCase.backend.prompt = NativeCredentialPrompt(
+            CredentialPurpose.AUTHORIZE, CredentialMethod.PIN, CredentialFeedback.NONE, 0,
+        )
+        val methodOwner = methodCase.owner("b".repeat(64))
+        methodCase.start(methodOwner, kind = CredentialKind.ACCOUNT_REVEAL,
+            purpose = CredentialPurpose.AUTHORIZE, grantUse = NativeCredentialGrantUse.NONE)
+        assertEquals(CredentialOperationFailure.DENIED, methodCase.submit(methodOwner,
+            method = WalletCredentialMethod.PASSWORD, primary = "PublicFixture1!".toByteArray()))
+        methodCase.drain()
+        assertEquals(0, methodCase.backend.probeCalls)
+        assertEquals(listOf(CredentialReason.USER), methodCase.backend.cancelReasons)
+        assertTrue(directBufferIsZero(methodOwner, "credential"))
+        assertTrue(directBufferIsZero(methodOwner, "candidate"))
+        assertTrue(methodCase.work.pending.isEmpty())
+        methodOwner.close()
+    }
+
+    @Test fun temporarilyInactiveScreenIssuesHeldPromptOnlyAfterResume() {
+        val f = Fixture()
+        var safe = false
+        val owner = f.owner(safe = { safe })
+        f.start(owner)
+        assertTrue(f.replies.isEmpty())
+        safe = true
+        owner.resume()
+        assertEquals(1, f.replies.size)
+        assertTrue(f.replies.single() is CredentialOperationStep.Need)
+        owner.retire("background")
+        f.drain()
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
+    private fun directBufferIsZero(owner: NativeCredentialOperation, name: String): Boolean {
+        val secret = NativeCredentialOperation::class.java.getDeclaredField(name)
+            .apply { isAccessible = true }.get(owner)
+        val buffer = secret.javaClass.getDeclaredField("buffer")
+            .apply { isAccessible = true }.get(secret) as ByteBuffer
+        val copy = buffer.duplicate()
+        val bytes = ByteArray(copy.remaining()).also(copy::get)
+        return bytes.all { it == 0.toByte() }
     }
 
     @Test fun outcomeMappingIsExhaustiveAndNeverGuessesSuccess() {

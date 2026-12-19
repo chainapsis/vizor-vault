@@ -527,10 +527,11 @@ class MainActivitySecretLockTest {
 
     @Test fun lockedWalletFlowStartsWithPinAndLocalChoiceAddsNoNativeNavigation() {
         val f = Fixture()
+        LockTestDictionaryBridge.selectedCredential = byteArrayOf(1) + ByteArray(16) { 7 }
         var completions = 0
         val driver = CredentialOperationTestDriver()
         val flow = AndroidWalletFlow(f.activity, f.coordinator,
-            java.util.concurrent.Executor { it.run() }, 1, driver.operation, driver.owner) {
+            java.util.concurrent.Executor { it.run() }, driver.operation, driver.owner) {
             driver.complete(it); completions++
         }
         driver.cancelParent = flow::close
@@ -540,22 +541,26 @@ class MainActivitySecretLockTest {
         }
         try {
             flow.present(); drain()
+            assertEquals("current", driver.fields["purpose"])
             assertEquals("pin", driver.fields["method"])
-            driver.choose(WalletCredentialMethod.PASSWORD)
-            driver.choose(WalletCredentialMethod.PIN)
             assertEquals(1, driver.steps.size)
             assertEquals(0, completions)
-        } finally { flow.close(); drain() }
+        } finally {
+            flow.close(); drain()
+            LockTestDictionaryBridge.selectedCredential?.fill(0)
+            LockTestDictionaryBridge.selectedCredential = null
+        }
         assertEquals(1, completions)
     }
 
     @Test fun expiredCredentialOwnerCompletesTheNativeFlowWithoutLeavingInputOrAnOwner() {
         val f = Fixture()
+        LockTestDictionaryBridge.selectedCredential = byteArrayOf(1) + ByteArray(16) { 7 }
         var completions = 0
         var failure: VaultFailure? = null
         val driver = CredentialOperationTestDriver().apply { current = false }
         val flow = AndroidWalletFlow(f.activity, f.coordinator,
-            java.util.concurrent.Executor { it.run() }, 1, driver.operation, driver.owner) {
+            java.util.concurrent.Executor { it.run() }, driver.operation, driver.owner) {
             driver.complete(it); completions++
             failure = it.exceptionOrNull() as? VaultFailure
         }
@@ -567,6 +572,8 @@ class MainActivitySecretLockTest {
         assertTrue(driver.steps.none { it is CredentialOperationStep.Need })
         flow.close()
         assertEquals(1, completions)
+        LockTestDictionaryBridge.selectedCredential?.fill(0)
+        LockTestDictionaryBridge.selectedCredential = null
     }
 
     @Test fun oldCredentialRetryBindsOnlyItsSuccessfulGrantDeadlineThroughSetAndConfirm() =
@@ -646,7 +653,7 @@ class MainActivitySecretLockTest {
         var completions = 0
         var terminal: Result<Unit>? = null
         val flow = AndroidWalletFlow(f.activity, coordinator,
-            java.util.concurrent.Executor { it.run() }, 3, renderer.operation, renderer.owner) {
+            java.util.concurrent.Executor { it.run() }, renderer.operation, renderer.owner) {
                 renderer.complete(it); completions++; terminal = it
             }
         set(f.activity, "nativeVault\$delegate", lazyOf(coordinator))
@@ -860,6 +867,7 @@ class MainActivitySecretLockTest {
 
     @Test fun walletFlowExpiryConcealsTheRealPinBeforeAStalledWorkerCanDrain() {
         val f = Fixture()
+        LockTestDictionaryBridge.selectedCredential = byteArrayOf(1) + ByteArray(16) { 7 }
         val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
         var preparedClosed = 0
@@ -888,7 +896,7 @@ class MainActivitySecretLockTest {
         val renderer = CredentialOperationTestDriver()
         val privacy = AppPrivacyCover(f.activity, { true }, { true }, driver = TestPrivacyDriver())
         renderer.protect = privacy::protectForOsTransition
-        val flow = AndroidWalletFlow(f.activity, coordinator, java.util.concurrent.Executor { it.run() }, 1,
+        val flow = AndroidWalletFlow(f.activity, coordinator, java.util.concurrent.Executor { it.run() },
             renderer.operation, renderer.owner) {
             renderer.complete(it)
             outcome = it
@@ -933,7 +941,11 @@ class MainActivitySecretLockTest {
             assertFalse(renderer.owner.hasPrivateWork)
             assertFalse(coordinator.isBusy)
             assertFalse(coordinator.hasCleanupFault)
-        } finally { flow.close(); owner.close() }
+        } finally {
+            flow.close(); owner.close()
+            LockTestDictionaryBridge.selectedCredential?.fill(0)
+            LockTestDictionaryBridge.selectedCredential = null
+        }
     }
 
     @Test fun screenOffLocksAndStopsTheScreenEvenWithoutAnActiveCredentialTicket() {
