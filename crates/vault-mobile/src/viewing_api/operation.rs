@@ -2184,7 +2184,12 @@ fn credential_prompt_done_impl(ticket: u64, reason: u32, now_ms: u64) -> VaultLi
     }
 }
 
-fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycleResult {
+fn biometric_done_inner(
+    ticket: u64,
+    revision: u32,
+    outcome: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
     if !matches!(
         outcome,
         VAULT_CREDENTIAL_BIOMETRIC_SUCCESS
@@ -2208,6 +2213,9 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
         let Some(flow) = owner.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
+        if flow.revision != revision {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
+        }
         flow.now_ms = now_ms;
         if !flow.active() || flow.phase != Phase::Biometric {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
@@ -2354,13 +2362,7 @@ fn credential_biometric_done_impl(
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
-    if let Ok(owner) = healthy_lock()
-        && let Some(flow) = owner.operation.current(ticket)
-        && flow.revision != revision
-    {
-        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
-    }
-    biometric_done_inner(ticket, outcome, now_ms)
+    biometric_done_inner(ticket, revision, outcome, now_ms)
 }
 
 fn lock_wallet() -> bool {
