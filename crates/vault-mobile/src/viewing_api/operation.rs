@@ -23,7 +23,7 @@ use super::{
     },
     auto_lock::AutoLockEvent,
     lifecycle::*,
-    private_work::VAULT_WORK_CREDENTIAL,
+    private_work::{VAULT_WORK_CREDENTIAL, VAULT_WORK_SETUP, VAULT_WORK_SIGNING_ROUND},
     *,
 };
 use crate::wallet_api::steps;
@@ -769,6 +769,16 @@ impl CredentialOperations {
         }
     }
 
+    fn remember_parent(&mut self, parent: u64) {
+        const MAX_CONSUMED_PARENTS: usize = 64;
+        if !self.consumed_parents.contains(&parent) {
+            if self.consumed_parents.len() >= MAX_CONSUMED_PARENTS {
+                self.consumed_parents.remove(0);
+            }
+            self.consumed_parents.push(parent);
+        }
+    }
+
     pub(super) fn observe(&mut self, event: AutoLockEvent, now_ms: u64, lock: bool) {
         let Some(flow) = self.flow.as_mut() else {
             return;
@@ -945,6 +955,20 @@ fn begin_inner(
     if parent == ticket {
         return invalid_input();
     }
+    let expected_parent = match kind {
+        VAULT_CREDENTIAL_KIND_SETUP => Some(VAULT_WORK_SETUP),
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL => Some(VAULT_WORK_SIGNING_ROUND),
+        _ => None,
+    };
+    match expected_parent {
+        Some(_) => {
+            if parent == 0 {
+                return invalid_input();
+            }
+        }
+        None if parent != 0 => return invalid_input(),
+        None => {}
+    }
     if crate::ensure_custody_healthy().is_err() {
         let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
@@ -955,7 +979,18 @@ fn begin_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     };
-    let admission = crate::viewing_api::admission::decide_start(&owner, facts);
+    if let Some(parent_kind) = expected_parent {
+        if !owner.private_work.live(parent)
+            || owner.private_work.kinds_of(&[parent]) != 1 << parent_kind
+        {
+            return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+        }
+    }
+    let admission = if parent == 0 {
+        crate::viewing_api::admission::decide_start(&owner, facts)
+    } else {
+        crate::viewing_api::admission::decide_child(&owner, facts)
+    };
     if admission != VAULT_ADMISSION_OK {
         let reply = match admission {
             VAULT_ADMISSION_STORAGE => VAULT_CREDENTIAL_OUTCOME_STORAGE,
@@ -969,14 +1004,13 @@ fn begin_inner(
     {
         return invalid_input();
     }
-    if parent != 0 {
-        let old_parent = owner
+    if kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL {
+        let old_child = owner
             .operation
             .flow
             .as_ref()
-            .filter(|flow| flow.parent == parent && !flow.active())
-            .map(|flow| flow.parent);
-        if owner.operation.consumed_parents.contains(&parent) || old_parent == Some(parent) {
+            .is_some_and(|flow| flow.parent == parent && !flow.active());
+        if owner.operation.consumed_parents.contains(&parent) || old_child {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_CONSUMED);
         }
     }
@@ -988,11 +1022,10 @@ fn begin_inner(
     {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_BUSY);
     }
-    if let Some(old) = owner.operation.flow.take()
-        && old.parent != 0
-        && !owner.operation.consumed_parents.contains(&old.parent)
-    {
-        owner.operation.consumed_parents.push(old.parent);
+    if let Some(old) = owner.operation.flow.take() {
+        if old.kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL && old.parent != 0 {
+            owner.operation.remember_parent(old.parent);
+        }
     }
     let admission_identity = if reauthorize {
         let Some(identity) = selected_credential_identity(&owner) else {
@@ -2466,7 +2499,7 @@ pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> Vaul
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
-    let (token, generation) = {
+    let (token, generation, timed_out) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
@@ -2481,17 +2514,14 @@ pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> Vaul
         if flow.phase != Phase::Ack {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
         }
-        if flow.expired(now_ms) || flow.ack_timeout_dispatched {
-            drop(owner);
-            return finish_ack_timeout(ticket, now_ms);
-        }
+        let timed_out = flow.expired(now_ms) || flow.ack_timeout_dispatched;
         let Some(token) = flow.wallet_token.clone() else {
             flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
         };
         flow.generation = flow.generation.wrapping_add(1);
         let generation = flow.generation;
-        (token, generation)
+        (token, generation, timed_out)
     };
     let reply = steps::acknowledge(token.as_slice());
     let Ok(mut owner) = healthy_lock() else {
@@ -2506,6 +2536,10 @@ pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> Vaul
     }
     if flow.phase != Phase::Ack || flow.generation != generation {
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+    }
+    if timed_out && reply.code != steps::STEP_OK {
+        drop(owner);
+        return finish_ack_timeout(ticket, now_ms);
     }
     match reply.code {
         steps::STEP_OK => {
@@ -2522,6 +2556,10 @@ pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> Vaul
             }
             flow.complete(outcome);
             result_for(flow, outcome, now_ms)
+        }
+        steps::STEP_PENDING if timed_out => {
+            drop(owner);
+            finish_ack_timeout(ticket, now_ms)
         }
         steps::STEP_PENDING => {
             flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);

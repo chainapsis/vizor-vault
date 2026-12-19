@@ -25,6 +25,18 @@ fn end_ticket(ticket: u64) {
     let _ = crate::vault_work_end(ticket);
 }
 
+fn setup_parent() -> u64 {
+    let ticket = crate::vault_work_begin(crate::VAULT_WORK_SETUP);
+    assert_ne!(ticket, 0, "setup parent registration");
+    ticket
+}
+
+fn signing_parent() -> u64 {
+    let ticket = crate::vault_work_begin(crate::VAULT_WORK_SIGNING_ROUND);
+    assert_ne!(ticket, 0, "signing parent registration");
+    ticket
+}
+
 #[allow(clippy::too_many_arguments)]
 fn begin_with_policy(
     ticket: u64,
@@ -805,6 +817,12 @@ fn ack_phase_expires_with_cleanup_uncertain_and_wallet_lock() {
     let timed_out = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, 0, 0);
     assert_ne!(timed_out.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Acknowledge,
+        crate::wallet_api::steps::STEP_PENDING,
+        0,
+        &[],
+    );
     let finished = crate::vault_credential_acknowledge(ticket, DEADLINE);
     assert_eq!(finished.reply, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
     assert_eq!(
@@ -814,6 +832,137 @@ fn ack_phase_expires_with_cleanup_uncertain_and_wallet_lock() {
     assert_eq!(snapshot(ticket).action, 0);
     assert!(!crate::wallet_api::gate_entry_present_for_test());
     end_ticket(ticket);
+}
+
+#[test]
+fn setup_parent_can_start_another_child_after_cancellation_but_signing_cannot() {
+    let _guard = crate::lock_process_owner_for_test();
+    let parent = setup_parent();
+    let (first, result) = begin(
+        VAULT_CREDENTIAL_KIND_SETUP,
+        VAULT_CREDENTIAL_PURPOSE_SET,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let cancelled =
+        crate::vault_credential_prompt_done(first, VAULT_CREDENTIAL_PROMPT_DONE_CANCEL, NOW);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    end_ticket(first);
+    let (second, result) = begin(
+        VAULT_CREDENTIAL_KIND_SETUP,
+        VAULT_CREDENTIAL_PURPOSE_SET,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let _ = crate::vault_credential_cancel(second, VAULT_CREDENTIAL_REASON_USER, NOW);
+    end_ticket(second);
+    end_ticket(parent);
+
+    // A signing parent is a one-use lease even when the child was cancelled.
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let parent = signing_parent();
+    let (first, result) = begin(
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(first, &root, &[]);
+    let cancelled =
+        crate::vault_credential_prompt_done(first, VAULT_CREDENTIAL_PROMPT_DONE_CANCEL, NOW);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    end_ticket(first);
+    let next = credential_ticket();
+    let refused = begin_with(
+        next,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_CONSUMED);
+    end_ticket(next);
+    end_ticket(parent);
+}
+
+#[test]
+fn setup_and_signing_children_require_a_live_parent_of_the_right_kind() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let setup = setup_parent();
+    // Wrong parent kind for a signing approval child.
+    let ticket = credential_ticket();
+    let wrong = begin_with(
+        ticket,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        setup,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(wrong.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    end_ticket(ticket);
+    // Dead parent.
+    let signing = signing_parent();
+    end_ticket(signing);
+    let ticket = credential_ticket();
+    let dead = begin_with(
+        ticket,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        signing,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(dead.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    end_ticket(ticket);
+    // Child kinds cannot omit their parent.
+    let ticket = credential_ticket();
+    let orphan = begin_with(
+        ticket,
+        VAULT_CREDENTIAL_KIND_SETUP,
+        VAULT_CREDENTIAL_PURPOSE_SET,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+        NOW,
+    );
+    assert_eq!(orphan.status, VaultNativeStatus::InvalidInput);
+    end_ticket(ticket);
+    // A non-child kind cannot borrow a parent.
+    let ticket = credential_ticket();
+    let borrowed = begin_with(
+        ticket,
+        VAULT_CREDENTIAL_KIND_DELETE,
+        VAULT_CREDENTIAL_PURPOSE_DELETE,
+        setup,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+        NOW,
+    );
+    assert_eq!(borrowed.status, VaultNativeStatus::InvalidInput);
+    end_ticket(ticket);
+    end_ticket(setup);
 }
 
 #[test]
@@ -960,12 +1109,17 @@ fn policy_matrix_for_signing_account_phrase_and_unlock() {
                 VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
             ),
         };
+        let parent = if kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL {
+            signing_parent()
+        } else {
+            0
+        };
         let ticket = credential_ticket();
         let result = begin_with_policy(
             ticket,
             kind,
             purpose,
-            0,
+            parent,
             VAULT_CREDENTIAL_METHOD_PIN,
             &intent,
             &session,
@@ -1002,6 +1156,9 @@ fn policy_matrix_for_signing_account_phrase_and_unlock() {
             "kind {kind}"
         );
         end_ticket(ticket);
+        if parent != 0 {
+            end_ticket(parent);
+        }
     }
     // Unlock runs without a selected viewing wallet. Policy still follows the
     // credential comparison that identifies the wallet.
@@ -1384,7 +1541,7 @@ fn setup_child_set_confirm_rewind_back_and_confirmation_mismatch() {
     assert_eq!(call(6, [&[]; 8]).code, OK);
     let root = call(0, [&[]; 8]).extra.to_vec();
     let _doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-    let parent = 7001;
+    let parent = setup_parent();
     let (ticket, result) = begin(
         VAULT_CREDENTIAL_KIND_SETUP,
         VAULT_CREDENTIAL_PURPOSE_SET,
@@ -1492,6 +1649,7 @@ fn setup_child_set_confirm_rewind_back_and_confirmation_mismatch() {
     // keeps the host test process isolated without touching any vault state.
     let _ = raw_call(10, [&[], &[], &[], &[], &[], &[], &grant, &[]]);
     end_ticket(ticket);
+    end_ticket(parent);
 }
 
 #[test]
@@ -1503,7 +1661,7 @@ fn signing_approval_child_close_and_expiries_keep_parent_result_and_consume_pare
             let (root, _current) = open_account_wallet(NetworkId::Mainnet);
             let session = selected_session();
             let intent = signing_intent();
-            let parent = 8101u64;
+            let parent = signing_parent();
             let (ticket, result) = begin(
                 VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
                 VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
@@ -1538,6 +1696,7 @@ fn signing_approval_child_close_and_expiries_keep_parent_result_and_consume_pare
         );
         assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_CONSUMED);
         end_ticket(next);
+        end_ticket(parent);
     }
     // Pre-entry expiry at the original deadline and mid-entry expiry after
     // the reservation readback both end expired and consume their own parent.
@@ -1546,7 +1705,7 @@ fn signing_approval_child_close_and_expiries_keep_parent_result_and_consume_pare
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let intent = signing_intent();
-        let parent = if mid_entry { 8103u64 } else { 8102u64 };
+        let parent = signing_parent();
         let (ticket, result) = begin(
             VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
             VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
@@ -1591,6 +1750,7 @@ fn signing_approval_child_close_and_expiries_keep_parent_result_and_consume_pare
         );
         assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_CONSUMED);
         end_ticket(next);
+        end_ticket(parent);
     }
 }
 
@@ -1600,7 +1760,7 @@ fn signing_approval_child_consumed_lease_and_one_use_grant() {
     let (root, _current) = open_account_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let intent = signing_intent();
-    let parent = 8201;
+    let parent = signing_parent();
     let (ticket, result) = begin(
         VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
         VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
@@ -1655,6 +1815,7 @@ fn signing_approval_child_consumed_lease_and_one_use_grant() {
     assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_CONSUMED);
     end_ticket(replacement);
     end_ticket(ticket);
+    end_ticket(parent);
 }
 
 #[test]
@@ -1713,8 +1874,8 @@ fn lifecycle_events_accept_secret_free_paths_and_refuse_tokenless_submit() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = credential_ticket();
     let facts = FOREGROUND
-        | (VAULT_CREDENTIAL_KIND_SETUP << 16)
-        | (VAULT_CREDENTIAL_PURPOSE_SET << 24)
+        | (VAULT_CREDENTIAL_KIND_UNLOCK << 16)
+        | (VAULT_CREDENTIAL_PURPOSE_UNLOCK << 24)
         | (VAULT_CREDENTIAL_METHOD_PIN << 27);
     let started = crate::vault_lifecycle_event(LIFECYCLE_CREDENTIAL_BEGIN, NOW, facts, ticket);
     assert_eq!(started.status, VaultNativeStatus::Ok);
@@ -1992,10 +2153,15 @@ fn step_event_purpose_matrix_drives_policy_root_prompt_and_cancel_for_every_kind
         } else {
             Vec::new()
         };
+        let parent = match kind {
+            VAULT_CREDENTIAL_KIND_SETUP => setup_parent(),
+            VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL => signing_parent(),
+            _ => 0,
+        };
         let (ticket, result) = begin(
             kind,
             purpose,
-            0,
+            parent,
             VAULT_CREDENTIAL_METHOD_PIN,
             &intent,
             &session,
@@ -2020,5 +2186,8 @@ fn step_event_purpose_matrix_drives_policy_root_prompt_and_cancel_for_every_kind
         assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
         assert_eq!(snapshot(ticket).action, 0);
         end_ticket(ticket);
+        if parent != 0 {
+            end_ticket(parent);
+        }
     }
 }

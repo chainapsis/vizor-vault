@@ -120,8 +120,8 @@ fn second_prompt_token_generation_replaces_the_first_and_submit_is_one_use() {
     let result = unsafe {
         vault_credential_begin(
             ticket,
-            VAULT_CREDENTIAL_KIND_SETUP,
-            VAULT_CREDENTIAL_PURPOSE_SET,
+            VAULT_CREDENTIAL_KIND_UNLOCK,
+            VAULT_CREDENTIAL_PURPOSE_UNLOCK,
             0,
             VAULT_CREDENTIAL_METHOD_PIN,
             std::ptr::null(),
