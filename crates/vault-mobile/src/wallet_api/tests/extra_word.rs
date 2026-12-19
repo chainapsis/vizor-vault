@@ -107,7 +107,7 @@ fn worker_step_raw_reply_bytes_are_wiped_after_parse() {
     // Command 16 returns a 57-byte raw reply: 56 framing bytes + one hint byte.
     let layout = std::alloc::Layout::from_size_align(57, 1).unwrap();
     let (reply, region) =
-        crate::vault_api::RetainedRegion::capture(layout, || crate::wallet_api::steps::capacity());
+        crate::vault_api::RetainedRegion::capture(layout, crate::wallet_api::steps::capacity);
     assert_eq!(reply.code, crate::wallet_api::steps::STEP_OK);
     assert_eq!(reply.extra.as_slice(), &[0]);
     assert!(region.deallocation_requested());
