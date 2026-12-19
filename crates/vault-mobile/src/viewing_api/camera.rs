@@ -1018,6 +1018,19 @@ fn valid_purpose(purpose: u32) -> bool {
     )
 }
 
+/// A camera cleanup fault latches the exact private work kind of its slot.
+fn work_fault_mask(purpose: u32) -> u32 {
+    use super::private_work::{
+        UNATTRIBUTED, VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_SIGNING_ROUND, VAULT_WORK_UNIFIED_SCAN,
+    };
+    match purpose {
+        VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS => 1 << VAULT_WORK_ADDRESS_SCAN,
+        VAULT_CAMERA_PURPOSE_UNIFIED => 1 << VAULT_WORK_UNIFIED_SCAN,
+        VAULT_CAMERA_PURPOSE_REQUEST_REVIEW => 1 << VAULT_WORK_SIGNING_ROUND,
+        _ => UNATTRIBUTED,
+    }
+}
+
 /// Flow registration before a view exists. Returns `Pending` while another
 /// slot owns the process or while the flow already registered.
 #[cfg_attr(
@@ -1162,7 +1175,16 @@ pub(super) fn event(event_num: u32, now_ms: u64, facts: u32, arg: u64) -> VaultL
         result.status = VaultNativeStatus::Internal;
         return result;
     };
+    let previous_fault = owner.camera.slot.as_ref().map(|slot| slot.fault);
     result.status = owner.camera.handle(event_num, now_ms, facts, arg);
+    let latched = owner.camera.slot.as_ref().and_then(|slot| {
+        (slot.fault == VAULT_CAMERA_FAULT_CLEANUP
+            && previous_fault != Some(VAULT_CAMERA_FAULT_CLEANUP))
+        .then(|| work_fault_mask(slot.purpose))
+    });
+    if let Some(mask) = latched {
+        owner.session_control.report_work_fault(mask);
+    }
     result.effects = owner.camera.pending_effects();
     if owner.camera.has_wait() {
         super::lifecycle::wait(&mut owner, now_ms, &mut result);

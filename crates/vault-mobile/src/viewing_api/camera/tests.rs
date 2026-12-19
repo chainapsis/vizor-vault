@@ -632,7 +632,7 @@ fn cleanup_fault_is_sticky_against_reset_lock_background_and_new_scan() {
     let refused = reserve_at(99, 991, 10);
     assert_eq!(
         (refused.status, refused.reply, refused.ticket),
-        (VaultNativeStatus::Ok, LIFECYCLE_REPLY_BUSY, 0)
+        (VaultNativeStatus::Ok, LIFECYCLE_REPLY_STORAGE, 0)
     );
     assert_eq!(
         at(LIFECYCLE_CAMERA_HIDDEN, 11, FRONT, camera).status,
@@ -678,6 +678,54 @@ fn cleanup_fault_is_sticky_against_reset_lock_background_and_new_scan() {
         crate::vault_camera_snapshot(camera).fault,
         VAULT_CAMERA_FAULT_CLEANUP
     );
+}
+
+#[test]
+fn cleanup_fault_reports_the_slot_purpose_work_fault() {
+    use crate::viewing_api::private_work::{
+        VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_SIGNING_ROUND, VAULT_WORK_UNIFIED_SCAN,
+    };
+    let _guard = crate::global_c_abi_test_guard();
+    for (purpose, kind, other) in [
+        (
+            VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS,
+            VAULT_WORK_ADDRESS_SCAN,
+            VAULT_WORK_UNIFIED_SCAN,
+        ),
+        (
+            VAULT_CAMERA_PURPOSE_UNIFIED,
+            VAULT_WORK_UNIFIED_SCAN,
+            VAULT_WORK_SIGNING_ROUND,
+        ),
+        (
+            VAULT_CAMERA_PURPOSE_REQUEST_REVIEW,
+            VAULT_WORK_SIGNING_ROUND,
+            VAULT_WORK_ADDRESS_SCAN,
+        ),
+    ] {
+        reset_slot();
+        let ticket = crate::vault_work_begin(kind);
+        assert_ne!(ticket, 0);
+        let camera = streaming(ticket, purpose, 7);
+        let faulted = at(
+            LIFECYCLE_CAMERA_WORK_FAILED,
+            10,
+            FRONT | VAULT_FACT_CLEANUP_FAULT,
+            camera,
+        );
+        assert_eq!(faulted.status, VaultNativeStatus::Ok);
+        assert_eq!(faulted.wake_ms, 0);
+        assert_eq!(
+            crate::vault_work_faults(),
+            1 << kind,
+            "the fault names the slot purpose's work kind"
+        );
+        assert_eq!(
+            crate::vault_work_begin(other),
+            0,
+            "the latched fault refuses other private work"
+        );
+    }
 }
 
 #[test]
