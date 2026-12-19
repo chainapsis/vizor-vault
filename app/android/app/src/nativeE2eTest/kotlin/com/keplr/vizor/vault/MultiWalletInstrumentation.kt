@@ -604,6 +604,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                         if (stage != "masked") {
                             SetupBackupUi(this).revealWords()
                             if (stage in setOf("quiz", "quiz-complete")) {
+                                WordDisplayUi(this).awaitVisible()
                                 primary()
                                 if (stage == "quiz-complete") {
                                     repeat(24) { index -> check(SetupBackupUi(this).answerGeneratedQuiz(activity) == index + 1) }
