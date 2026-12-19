@@ -114,11 +114,28 @@ internal object AndroidPolicySettings {
     }
 
     /** Runs on the existing Rust worker, never the main thread. */
-    fun callHere(setting: Int, op: Int, value: Int, facts: Int, path: ByteArray): Pair<Int, Int> {
+    fun callHere(
+        setting: Int,
+        op: Int,
+        value: Int,
+        facts: Int,
+        path: ByteArray,
+        localDay: Int = WalletSecurityLog.localEpochDayInt(),
+        onLogFlush: (() -> Unit)? = null,
+    ): Pair<Int, Int> {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Policy storage must run on the worker" }
         if (!ensureInstalled(path)) return VaultStatusCode.UNAVAILABLE to 0
-        val packed = NativeBridge.policySetting(setting, op, value, facts)
-        return (packed ushr 32).toInt() to packed.toInt()
+        val packet = NativeBridge.policySettingLogged(setting, op, value, facts, localDay)
+            ?: return VaultStatusCode.UNAVAILABLE to 0
+        if (packet.size != 12) return VaultStatusCode.UNAVAILABLE to 0
+        val fields = ByteBuffer.wrap(packet)
+        val status = fields.int
+        val out = fields.int
+        val flags = fields.int
+        if (status == VaultStatusCode.OK && (flags and SecurityFlag.LOG_FLUSH) != 0) {
+            onLogFlush?.invoke()
+        }
+        return status to out
     }
 
     fun dispatch(
@@ -129,10 +146,12 @@ internal object AndroidPolicySettings {
         path: ByteArray,
         worker: Executor,
         main: Executor,
+        onLogFlush: (() -> Unit)? = null,
         completion: (Int, Int) -> Unit,
     ) {
+        val localDay = WalletSecurityLog.localEpochDayInt()
         worker.execute {
-            val answer = runCatching { callHere(setting, op, value, facts, path) }
+            val answer = runCatching { callHere(setting, op, value, facts, path, localDay, onLogFlush) }
                 .getOrDefault(VaultStatusCode.UNAVAILABLE to 0)
             main.execute { completion(answer.first, answer.second) }
         }
@@ -141,8 +160,11 @@ internal object AndroidPolicySettings {
     /** Memory-only cached read for a main-thread observer; no file I/O. */
     fun readCached(setting: Int): Pair<Int, Int> {
         if (!installed) return VaultStatusCode.UNAVAILABLE to 0
-        val packed = NativeBridge.policySetting(setting, PolicyOp.READ_CACHED, 0, 0)
-        return (packed ushr 32).toInt() to packed.toInt()
+        val packet = NativeBridge.policySettingLogged(setting, PolicyOp.READ_CACHED, 0, 0, 0)
+            ?: return VaultStatusCode.UNAVAILABLE to 0
+        if (packet.size != 12) return VaultStatusCode.UNAVAILABLE to 0
+        val fields = ByteBuffer.wrap(packet)
+        return fields.int to fields.int
     }
 }
 

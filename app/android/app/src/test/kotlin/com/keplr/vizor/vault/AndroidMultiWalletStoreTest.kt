@@ -605,7 +605,7 @@ class AndroidMultiWalletStoreTest {
             fixture.close()
         }
 
-        @Test fun aSuccessfulCheckReportsClearedFailuresAndKeepsItsReplyChecks() {
+        @Test fun aSuccessfulCheckNotifiesClearedFailuresAndErasesAnyOneByteExtra() {
             for (extra in listOf(ByteArray(0), byteArrayOf(5), byteArrayOf(-1))) {
                 val fixture = fixture(); fixture.installRootAndDocument()
                 fixture.wallet.ackExtra = extra
@@ -615,7 +615,8 @@ class AndroidMultiWalletStoreTest {
                         assertTrue(attempt.commit(lifetime, ticket).isEmpty())
                     }
                 }
-                assertEquals(extra.map { it.toInt() and 255 }, fixture.clearedFailures)
+                assertEquals(1, fixture.clearedFailureSignals)
+                assertTrue(checkNotNull(fixture.wallet.ackReply).extra.all { it == 0.toByte() })
                 fixture.close()
             }
         }
@@ -1587,7 +1588,8 @@ class AndroidMultiWalletStoreTest {
         val owner = gate.reserveOwner()
         var onRetireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {}
         val clearedFailures = mutableListOf<Int>()
-        var onClearedFailures: (Int) -> Unit = { clearedFailures += it }
+        var clearedFailureSignals = 0
+        var onClearedFailures: () -> Unit = { clearedFailureSignals++ }
         var store = createStore()
             private set
 
@@ -1724,7 +1726,8 @@ class AndroidMultiWalletStoreTest {
             ensureStorage = { true },
             selectionAdmission = TestSessionDriver().selection(),
             retireBiometricEnrollment = { onRetireBiometricEnrollment(it) },
-            clearedFailures = { onClearedFailures(it) },
+            onClearedFailures = { onClearedFailures() },
+            ensureSecurityLog = { true },
         )
 
         override fun close() {
