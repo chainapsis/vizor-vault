@@ -103,6 +103,8 @@ pub struct VaultExtraWordSnapshot {
     pub flags: u32,
     pub close_ticket: u64,
     pub reserved: u64,
+    /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
+    pub retry_delay_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -339,6 +341,15 @@ impl ExtraWordFlow {
             flags,
             close_ticket: self.close_ticket,
             reserved: 0,
+            retry_delay_ms: self.retry_remaining(),
+        }
+    }
+
+    fn retry_remaining(&self) -> u64 {
+        if self.active() && !self.retired && self.retry_at_ms > self.now_ms {
+            self.retry_at_ms - self.now_ms
+        } else {
+            0
         }
     }
 
@@ -433,7 +444,7 @@ pub(crate) struct ExtraWordFlows {
 }
 
 impl ExtraWordFlows {
-    pub(super) fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         self.flow.as_ref().is_some_and(ExtraWordFlow::active)
     }
 
@@ -571,7 +582,10 @@ pub(super) fn merge_owner_result(
     {
         result.effects |= camera_permission::LIFECYCLE_EFFECT_PERMISSION_CHANGED;
     }
-    if owner.operation.pending_effect() {
+    if owner.operation.pending_effect()
+        || owner.biometric_settings.pending_effect()
+        || owner.presentation_write.pending_effect()
+    {
         result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }
     if owner.setup.pending_effect()
@@ -1290,6 +1304,8 @@ pub extern "C" fn vault_extra_word_begin(
         if owner.extra_word.active()
             || owner.addition.active()
             || owner.operation.active()
+            || owner.biometric_settings.active()
+            || owner.presentation_write.active()
             || owner.pending_hidden.is_some()
             || owner.active_hidden.is_some()
             || owner.closing_hidden.is_some()

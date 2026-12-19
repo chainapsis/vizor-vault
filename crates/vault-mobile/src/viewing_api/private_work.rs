@@ -270,13 +270,24 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
             super::addition_flow::work_ended(&mut viewing, ticket);
             let address_session = super::address_flow::ended(&mut viewing, ticket);
             let unified_session = super::unified_flow::ended(&mut viewing, ticket);
+            let settings_ended = viewing.biometric_settings.ticket_ended(ticket);
+            let presentation_identity = viewing.presentation_write.identity_for(ticket);
+            let presentation_session_current = presentation_identity.is_some_and(|identity| {
+                !viewing.session_control.lock_pending()
+                    && super::wallet_settings_identity_current(&viewing, &identity)
+            });
+            let presentation_ended = viewing
+                .presentation_write
+                .ticket_ended(ticket, presentation_session_current);
             let _ = viewing.words.release_owner_gone(ticket);
             let abandoned = super::setup_flow::work_ended(&mut viewing, ticket);
             drop(viewing);
             drop(address_session);
             drop(unified_session);
+            crate::wallet_api::biometric_settings::release_ended_token(settings_ended);
+            crate::wallet_api::presentation::release_ended_token(presentation_ended);
             super::operation::parent_work_ended(ticket);
-            super::setup_flow::release_abandoned(abandoned);
+            super::setup_flow::release_abandoned(ticket, abandoned);
             VaultNativeStatus::Ok
         }
         None => {

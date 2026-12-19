@@ -180,12 +180,17 @@ fn snapshot_geometry_and_debug_carry_no_secret_fields() {
         flags: VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY,
         close_ticket: 0,
         reserved: 0,
+        retry_delay_ms: 0,
     };
     let debug = format!("{snapshot:?}");
     assert!(!debug.contains("token"));
     assert!(!debug.contains("passphrase"));
     assert!(!debug.contains("secret"));
-    assert_eq!(std::mem::size_of::<VaultExtraWordSnapshot>(), 48);
+    assert_eq!(std::mem::size_of::<VaultExtraWordSnapshot>(), 56);
+    assert_eq!(
+        std::mem::offset_of!(VaultExtraWordSnapshot, retry_delay_ms),
+        48
+    );
 }
 
 #[test]
@@ -1474,6 +1479,44 @@ fn active_credential_flow_and_extra_word_refuse_each_other() {
     assert_eq!(vault_work_end(addition), VaultNativeStatus::Ok);
 
     assert_eq!(vault_extra_word_begin(ticket, 1_010, FRONT).reply, 0);
+    let mut clock = [1u8; 24];
+    clock[16..].copy_from_slice(&1_010u64.to_be_bytes());
+    let session = [0u8; 8];
+    assert_eq!(
+        unsafe {
+            crate::vault_settings_begin(
+                ticket,
+                crate::wallet_api::biometric_settings::VAULT_SETTINGS_OPERATION_POLICY,
+                crate::wallet_api::biometric_settings::VAULT_SETTINGS_POLICY_CREDENTIAL,
+                session.as_ptr(),
+                session.len(),
+                1_010,
+                FRONT,
+                clock.as_ptr(),
+                clock.len(),
+            )
+        }
+        .reply,
+        crate::wallet_api::biometric_settings::VAULT_SETTINGS_OUTCOME_BUSY
+    );
+    assert_eq!(
+        unsafe {
+            crate::vault_presentation_write_begin(
+                ticket,
+                session.as_ptr(),
+                session.len(),
+                b"Name".as_ptr(),
+                4,
+                1,
+                1_010,
+                FRONT,
+                clock.as_ptr(),
+                clock.len(),
+            )
+        }
+        .reply,
+        crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_OUTCOME_BUSY
+    );
     let second = vault_work_begin(VAULT_WORK_CREDENTIAL);
     let clock = [1u8; 24];
     let refused = unsafe {

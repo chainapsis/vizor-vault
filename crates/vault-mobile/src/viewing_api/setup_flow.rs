@@ -228,6 +228,8 @@ pub struct VaultSetupSnapshot {
     pub flags: u32,
     pub saving_revision: u32,
     pub reserved: u32,
+    /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
+    pub retry_delay_ms: u64,
 }
 
 /// One ordered worker step. `bytes` is the bounded input for this step: the
@@ -854,6 +856,20 @@ impl SetupFlow {
             flags,
             saving_revision: self.saving_revision,
             reserved: 0,
+            retry_delay_ms: self.retry_remaining(),
+        }
+    }
+
+    fn retry_remaining(&self) -> u64 {
+        let target = if self.active() {
+            self.save.as_ref().map_or(0, |save| save.retry_at_ms)
+        } else {
+            self.terminal_retry_at_ms
+        };
+        if target > self.now_ms {
+            target - self.now_ms
+        } else {
+            0
         }
     }
 
@@ -944,6 +960,7 @@ impl SetupFlows {
         let Some(flow) = self.flow.as_mut() else {
             return false;
         };
+        flow.now_ms = now_ms;
         if !flow.active() {
             let deadline_due = flow
                 .terminal_deadline
@@ -1517,13 +1534,33 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) -> Vec<Zeroizing
     }
 }
 
-/// Releases tokens left by an ended setup ticket. Called with no Viewing lock
-/// held from the main-thread `vault_work_end`, so it never waits, sleeps or
-/// retries; one command 10 per token is the bounded release attempt.
-pub(super) fn release_abandoned(tokens: Vec<Zeroizing<Vec<u8>>>) {
-    for token in tokens {
-        let _ = crate::wallet_api::steps::cancel(token.as_slice());
+/// Releases tokens left by an ended setup ticket on the shared cleanup
+/// worker. Called with no Viewing lock held from the main-thread
+/// `vault_work_end`; a failed start or worker panic marks cleanup uncertain.
+pub(super) fn release_abandoned(ticket: u64, tokens: Vec<Zeroizing<Vec<u8>>>) {
+    crate::viewing_api::operation::release_tokens_off_main(
+        "vault-setup-release",
+        tokens,
+        move || report_abandoned_cleanup_uncertain(ticket),
+    );
+}
+
+fn report_abandoned_cleanup_uncertain(ticket: u64) {
+    let Ok(mut owner) = healthy_lock() else {
+        return;
+    };
+    if let Some(flow) = owner
+        .setup
+        .flow
+        .as_mut()
+        .filter(|flow| flow.ticket == ticket)
+    {
+        flow.cleanup = 2;
+        if flow.outcome != VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN {
+            flow.outcome = VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN;
+        }
     }
+    owner.session_control.report_cleanup_fault();
 }
 
 fn poll_child(now_ms: u64) {
@@ -1947,6 +1984,7 @@ fn setup_begin_inner(ticket: u64, mode: u32, now_ms: u64, facts: u32) -> VaultLi
         return refused_result(reply);
     }
     let mut abandoned = Vec::new();
+    let mut abandoned_ticket = 0u64;
     {
         let ViewingOwner {
             setup,
@@ -1962,6 +2000,7 @@ fn setup_begin_inner(ticket: u64, mode: u32, now_ms: u64, facts: u32) -> VaultLi
             let old_ticket = old.ticket;
             let _ = words.release_owner_gone(old_ticket);
             abandoned = take_abandoned_tokens(old);
+            abandoned_ticket = old_ticket;
         }
     }
     owner.setup.generation = owner.setup.generation.wrapping_add(1).max(1);
@@ -1970,7 +2009,7 @@ fn setup_begin_inner(ticket: u64, mode: u32, now_ms: u64, facts: u32) -> VaultLi
     let result = result_for(&flow, VAULT_SETUP_OUTCOME_NONE, now_ms);
     owner.setup.flow = Some(flow);
     drop(owner);
-    release_abandoned(abandoned);
+    release_abandoned(abandoned_ticket, abandoned);
     result
 }
 
@@ -4435,11 +4474,13 @@ mod tests {
             flags: 0,
             saving_revision: 0,
             reserved: 0,
+            retry_delay_ms: 0,
         };
         let debug = format!("{snapshot:?}");
         assert!(!debug.contains("012345"));
         assert!(!debug.contains("password"));
-        assert_eq!(std::mem::size_of::<VaultSetupSnapshot>(), 72);
+        assert_eq!(std::mem::size_of::<VaultSetupSnapshot>(), 80);
+        assert_eq!(std::mem::offset_of!(VaultSetupSnapshot, retry_delay_ms), 72);
     }
 
     #[test]
