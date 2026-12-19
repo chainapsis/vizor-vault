@@ -1217,9 +1217,33 @@ final class VaultTests: XCTestCase {
     let pin = IOSWalletPIN()
     defer { pin.erase() }
     [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-    _ = try Self.rustAuthorizeSelected(
-      store: store, kind: VAULT_CREDENTIAL_KIND_UNLOCK,
-      material: Data(), pin: pin, verificationOnly: false)
+    var root = Data()
+    try store.readRootRecordForRust { root = Data(buffer: $0) }
+    defer { root.resetBytes(in: 0..<root.count) }
+    let clock = try IOSWalletNative.clock()
+    let reserved = try root.withUnsafeBytes { raw in
+      let buf = raw.bindMemory(to: UInt8.self)
+      return try IOSWalletNative.reserveAction(
+        root: buf, clock: clock, authorization: Data(), kind: Data([IOSWalletAttemptKind.unlock.rawValue]))
+    }
+    defer { reserved.close() }
+    XCTAssertEqual(reserved.outcome, IOSWalletOutcome.ok.rawValue)
+    let probed = try root.withUnsafeBytes { raw in
+      let buf = raw.bindMemory(to: UInt8.self)
+      return try pin.withBytes { pinBuf in
+        try IOSWalletNative.probe(
+          root: buf, pin: pinBuf, material: .init(start: nil, count: 0),
+          clock: try IOSWalletNative.clock(), token: reserved.token)
+      }
+    }
+    defer { probed.close() }
+    XCTAssertEqual(probed.outcome, IOSWalletOutcome.pending.rawValue)
+    let committed = try IOSWalletNative.commit(token: probed.token)
+    defer { committed.close() }
+    XCTAssertEqual(committed.outcome, IOSWalletOutcome.ok.rawValue)
+    let acked = try IOSWalletNative.acknowledge(token: probed.token)
+    defer { acked.close() }
+    XCTAssertEqual(acked.outcome, IOSWalletOutcome.ok.rawValue)
   }
 
   static func rustAuthorizeSelected(
