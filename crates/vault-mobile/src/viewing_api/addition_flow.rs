@@ -594,6 +594,7 @@ pub extern "C" fn vault_addition_begin(
         }
         if owner.addition.active()
             || owner.extra_word.active()
+            || owner.operation.active()
             || owner.wallet_transition
             || owner.wallet_addition.is_some()
         {

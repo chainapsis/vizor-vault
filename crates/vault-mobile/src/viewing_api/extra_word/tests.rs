@@ -1428,6 +1428,77 @@ fn viewing_stale_when_a_lock_took_the_context_is_external_draining_not_a_fault()
 }
 
 #[test]
+fn active_credential_flow_and_extra_word_refuse_each_other() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    let credential = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let begun = unsafe {
+        crate::vault_credential_begin(
+            credential,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_KIND_UNLOCK,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            0,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_METHOD_PIN,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            1_000,
+            FRONT,
+            0,
+        )
+    };
+    assert_eq!(begun.reply, 0);
+    assert_eq!(
+        vault_extra_word_begin(ticket, 1_001, FRONT).reply,
+        VAULT_EXTRA_WORD_OUTCOME_BUSY
+    );
+    let addition = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        vault_addition_begin(addition, 0, 1_001, FRONT).reply,
+        crate::viewing_api::addition_flow::VAULT_ADDITION_OUTCOME_BUSY
+    );
+    assert_eq!(
+        crate::vault_credential_cancel(
+            credential,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_REASON_USER,
+            1_002
+        )
+        .reply,
+        crate::viewing_api::operation::VAULT_CREDENTIAL_OUTCOME_CANCELLED
+    );
+    assert_eq!(vault_work_end(credential), VaultNativeStatus::Ok);
+    assert_eq!(vault_work_end(addition), VaultNativeStatus::Ok);
+
+    assert_eq!(vault_extra_word_begin(ticket, 1_010, FRONT).reply, 0);
+    let second = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let refused = unsafe {
+        crate::vault_credential_begin(
+            second,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_KIND_UNLOCK,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            0,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_METHOD_PIN,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            1_010,
+            FRONT,
+            0,
+        )
+    };
+    assert_eq!(
+        refused.reply,
+        crate::viewing_api::operation::VAULT_CREDENTIAL_OUTCOME_BUSY
+    );
+    assert_eq!(vault_work_end(second), VaultNativeStatus::Ok);
+    assert_eq!(vault_extra_word_cancel(ticket, 1_011).reply, 0);
+    effects_done(ticket, 0, 1_012);
+    finish_clean(ticket);
+}
+
+#[test]
 fn legacy_lifecycle_never_emits_bit_31_without_an_s5b_flow() {
     let _global = crate::global_c_abi_test_guard();
     let payload = payload();

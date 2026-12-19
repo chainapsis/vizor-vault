@@ -1289,6 +1289,7 @@ pub extern "C" fn vault_extra_word_begin(
         }
         if owner.extra_word.active()
             || owner.addition.active()
+            || owner.operation.active()
             || owner.pending_hidden.is_some()
             || owner.active_hidden.is_some()
             || owner.closing_hidden.is_some()

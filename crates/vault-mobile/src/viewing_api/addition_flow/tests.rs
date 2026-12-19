@@ -820,6 +820,75 @@ fn lock_after_undelivered_finished_transfer_ends_inactive_without_extra_lock() {
 }
 
 #[test]
+fn active_credential_flow_and_addition_refuse_each_other() {
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    let credential = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let begun = unsafe {
+        crate::vault_credential_begin(
+            credential,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_KIND_UNLOCK,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            0,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_METHOD_PIN,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            1_000,
+            FRONT,
+            0,
+        )
+    };
+    assert_eq!(begun.reply, 0);
+    assert_eq!(
+        vault_addition_begin(ticket, 0, 1_001, FRONT).reply,
+        VAULT_ADDITION_OUTCOME_BUSY
+    );
+    assert_eq!(
+        crate::vault_credential_cancel(
+            credential,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_REASON_USER,
+            1_002
+        )
+        .reply,
+        crate::viewing_api::operation::VAULT_CREDENTIAL_OUTCOME_CANCELLED
+    );
+    assert_eq!(vault_work_end(credential), VaultNativeStatus::Ok);
+
+    assert_eq!(vault_addition_begin(ticket, 0, 1_010, FRONT).reply, 0);
+    let second = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let refused = unsafe {
+        crate::vault_credential_begin(
+            second,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_KIND_UNLOCK,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            0,
+            crate::viewing_api::operation::VAULT_CREDENTIAL_METHOD_PIN,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            1_010,
+            FRONT,
+            0,
+        )
+    };
+    assert_eq!(
+        refused.reply,
+        crate::viewing_api::operation::VAULT_CREDENTIAL_OUTCOME_BUSY
+    );
+    assert_eq!(vault_work_end(second), VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_addition_cancel(ticket, 1_011).reply,
+        VAULT_ADDITION_OUTCOME_CANCELLED
+    );
+    addition_effects_done(ticket, 0, 1_012);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn real_wallet_addition_reaches_locked_and_claimable_setup_permission() {
     let _global = crate::global_c_abi_test_guard();
     let (_root, _doc) = test_wallet_root_and_doc(1);
