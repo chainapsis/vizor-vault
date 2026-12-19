@@ -209,49 +209,61 @@ pub(crate) mod test_hooks {
     use std::sync::{Condvar, Mutex, OnceLock};
 
     #[derive(Default)]
-    struct ProbePause {
+    struct Pause {
         armed: bool,
         reached: bool,
         released: bool,
     }
 
-    static PROBE_PAUSE: OnceLock<(Mutex<ProbePause>, Condvar)> = OnceLock::new();
-    static COMMIT_PAUSE: OnceLock<(Mutex<ProbePause>, Condvar)> = OnceLock::new();
+    type PauseCell = (Mutex<Pause>, Condvar);
 
-    fn probe_pause() -> &'static (Mutex<ProbePause>, Condvar) {
-        PROBE_PAUSE.get_or_init(|| (Mutex::new(ProbePause::default()), Condvar::new()))
+    static RESERVE_PAUSE: OnceLock<PauseCell> = OnceLock::new();
+    static PROBE_PAUSE: OnceLock<PauseCell> = OnceLock::new();
+    static COMMIT_PAUSE: OnceLock<PauseCell> = OnceLock::new();
+    static ACK_PAUSE: OnceLock<PauseCell> = OnceLock::new();
+
+    fn reserve_pause() -> &'static PauseCell {
+        RESERVE_PAUSE.get_or_init(|| (Mutex::new(Pause::default()), Condvar::new()))
     }
 
-    fn commit_pause() -> &'static (Mutex<ProbePause>, Condvar) {
-        COMMIT_PAUSE.get_or_init(|| (Mutex::new(ProbePause::default()), Condvar::new()))
+    fn probe_pause() -> &'static PauseCell {
+        PROBE_PAUSE.get_or_init(|| (Mutex::new(Pause::default()), Condvar::new()))
     }
 
-    pub(crate) fn arm_after_commit() {
-        let (lock, _) = commit_pause();
-        *lock.lock().unwrap() = ProbePause {
+    fn commit_pause() -> &'static PauseCell {
+        COMMIT_PAUSE.get_or_init(|| (Mutex::new(Pause::default()), Condvar::new()))
+    }
+
+    fn ack_pause() -> &'static PauseCell {
+        ACK_PAUSE.get_or_init(|| (Mutex::new(Pause::default()), Condvar::new()))
+    }
+
+    fn arm(cell: &'static PauseCell) {
+        let (lock, _) = cell;
+        *lock.lock().unwrap() = Pause {
             armed: true,
             reached: false,
             released: false,
         };
     }
 
-    pub(crate) fn wait_commit_reached() {
-        let (lock, ready) = commit_pause();
+    fn wait(cell: &'static PauseCell) {
+        let (lock, ready) = cell;
         let mut guard = lock.lock().unwrap();
         while !guard.reached {
             guard = ready.wait(guard).unwrap();
         }
     }
 
-    pub(crate) fn release_after_commit() {
-        let (lock, ready) = commit_pause();
+    fn release(cell: &'static PauseCell) {
+        let (lock, ready) = cell;
         let mut guard = lock.lock().unwrap();
         guard.released = true;
         ready.notify_all();
     }
 
-    pub(super) fn pause_after_commit() {
-        let (lock, ready) = commit_pause();
+    fn pause(cell: &'static PauseCell) {
+        let (lock, ready) = cell;
         let mut guard = lock.lock().unwrap();
         if !guard.armed {
             return;
@@ -261,45 +273,71 @@ pub(crate) mod test_hooks {
         while !guard.released {
             guard = ready.wait(guard).unwrap();
         }
-        *guard = ProbePause::default();
+        *guard = Pause::default();
+    }
+
+    pub(crate) fn arm_after_reserve() {
+        arm(reserve_pause());
+    }
+
+    pub(crate) fn wait_reserve_reached() {
+        wait(reserve_pause());
+    }
+
+    pub(crate) fn release_after_reserve() {
+        release(reserve_pause());
+    }
+
+    pub(super) fn pause_after_reserve() {
+        pause(reserve_pause());
     }
 
     pub(crate) fn arm_after_probe() {
-        let (lock, _) = probe_pause();
-        *lock.lock().unwrap() = ProbePause {
-            armed: true,
-            reached: false,
-            released: false,
-        };
+        arm(probe_pause());
     }
 
     pub(crate) fn wait_probe_reached() {
-        let (lock, ready) = probe_pause();
-        let mut guard = lock.lock().unwrap();
-        while !guard.reached {
-            guard = ready.wait(guard).unwrap();
-        }
+        wait(probe_pause());
     }
 
     pub(crate) fn release_after_probe() {
-        let (lock, ready) = probe_pause();
-        let mut guard = lock.lock().unwrap();
-        guard.released = true;
-        ready.notify_all();
+        release(probe_pause());
     }
 
     pub(super) fn pause_after_probe() {
-        let (lock, ready) = probe_pause();
-        let mut guard = lock.lock().unwrap();
-        if !guard.armed {
-            return;
-        }
-        guard.reached = true;
-        ready.notify_all();
-        while !guard.released {
-            guard = ready.wait(guard).unwrap();
-        }
-        *guard = ProbePause::default();
+        pause(probe_pause());
+    }
+
+    pub(crate) fn arm_after_commit() {
+        arm(commit_pause());
+    }
+
+    pub(crate) fn wait_commit_reached() {
+        wait(commit_pause());
+    }
+
+    pub(crate) fn release_after_commit() {
+        release(commit_pause());
+    }
+
+    pub(super) fn pause_after_commit() {
+        pause(commit_pause());
+    }
+
+    pub(crate) fn arm_after_ack() {
+        arm(ack_pause());
+    }
+
+    pub(crate) fn wait_ack_reached() {
+        wait(ack_pause());
+    }
+
+    pub(crate) fn release_after_ack() {
+        release(ack_pause());
+    }
+
+    pub(super) fn pause_after_ack() {
+        pause(ack_pause());
     }
 }
 
@@ -1650,6 +1688,8 @@ unsafe fn credential_probe_impl(
         now_ms,
         &clock_boot,
     );
+    #[cfg(test)]
+    test_hooks::pause_after_reserve();
     let reserved_token = {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
@@ -2582,6 +2622,8 @@ fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult
         (token, generation, timed_out)
     };
     let reply = steps::acknowledge(token.as_slice());
+    #[cfg(test)]
+    test_hooks::pause_after_ack();
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
@@ -2800,6 +2842,46 @@ pub(crate) fn flow_root_present_for_test(ticket: u64) -> bool {
             .current(ticket)
             .is_some_and(|flow| flow.root.is_some())
     })
+}
+
+#[cfg(test)]
+pub(crate) fn flow_revoked_material_cleared_for_test(ticket: u64) -> bool {
+    healthy_lock().ok().is_some_and(|owner| {
+        owner.operation.current(ticket).is_some_and(|flow| {
+            flow.root.is_none()
+                && flow.challenge_token.is_none()
+                && flow.grant.is_none()
+                && flow.intent.is_empty()
+                && flow.session.is_empty()
+        })
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn bump_generation_for_test(ticket: u64) -> bool {
+    let Ok(mut owner) = healthy_lock() else {
+        return false;
+    };
+    let Some(flow) = owner.operation.current_mut(ticket) else {
+        return false;
+    };
+    flow.generation = flow.generation.wrapping_add(1);
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn flip_admission_identity_for_test(ticket: u64) -> bool {
+    let Ok(mut owner) = healthy_lock() else {
+        return false;
+    };
+    let Some(flow) = owner.operation.current_mut(ticket) else {
+        return false;
+    };
+    let Some(identity) = flow.admission_identity.as_mut() else {
+        return false;
+    };
+    identity[0] ^= 0xff;
+    true
 }
 
 #[cfg(test)]

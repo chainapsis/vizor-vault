@@ -1727,6 +1727,22 @@ fn recorded_flow_step(call: &str, result: VaultLifecycleResult, ticket: u64) -> 
     })
 }
 
+fn recorded_flow_step_masking_other_effects(
+    call: &str,
+    result: VaultLifecycleResult,
+    ticket: u64,
+) -> serde_json::Value {
+    let masked = VaultLifecycleResult {
+        status: result.status,
+        effects: result.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        reply: result.reply,
+        flags: result.flags,
+        ticket: result.ticket,
+        wake_ms: result.wake_ms,
+    };
+    recorded_flow_step(call, masked, ticket)
+}
+
 fn record_phrase_flow() -> serde_json::Value {
     use serde_json::json;
     let _guard = crate::lock_process_owner_for_test();
@@ -1906,6 +1922,119 @@ fn record_setup_flow() -> serde_json::Value {
     })
 }
 
+fn record_wrong_pin_flow() -> serde_json::Value {
+    use serde_json::json;
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let ticket = credential_ticket();
+    let mut steps = Vec::new();
+    let result = begin_with(
+        ticket,
+        VAULT_CREDENTIAL_KIND_UNLOCK,
+        VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+        NOW,
+    );
+    steps.push(recorded_flow_step("begin", result, ticket));
+    let issued = token(ticket);
+    let result = submit(ticket, &issued, NOW);
+    steps.push(recorded_flow_step("submit", result, ticket));
+    let result = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_ROOT_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &root,
+        NOW,
+    );
+    steps.push(recorded_flow_step("work_done", result, ticket));
+    let result = probe(ticket, b"999999", &[], NOW);
+    steps.push(recorded_flow_step("probe", result, ticket));
+    let result = crate::vault_credential_step(ticket, NOW);
+    steps.push(recorded_flow_step("step", result, ticket));
+    let result = crate::vault_credential_step(ticket, NOW);
+    steps.push(recorded_flow_step("step", result, ticket));
+    end_ticket(ticket);
+    json!({
+        "name": "credential.wrong_pin",
+        "kind": VAULT_CREDENTIAL_KIND_UNLOCK,
+        "purpose": VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+        "steps": steps,
+    })
+}
+
+fn record_lock_flow() -> serde_json::Value {
+    use serde_json::json;
+    let _guard = crate::lock_process_owner_for_test();
+    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let ticket = credential_ticket();
+    let mut steps = Vec::new();
+    let result = begin_with(
+        ticket,
+        VAULT_CREDENTIAL_KIND_UNLOCK,
+        VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+        NOW,
+    );
+    steps.push(recorded_flow_step("begin", result, ticket));
+    let result = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_LOCK_NOW,
+        NOW,
+        FOREGROUND,
+        0,
+    );
+    steps.push(recorded_flow_step_masking_other_effects(
+        "lock", result, ticket,
+    ));
+    let result = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_LOCK, NOW);
+    steps.push(recorded_flow_step("cancel", result, ticket));
+    let result = crate::vault_credential_ack_action(ticket, snapshot(ticket).revision, NOW);
+    steps.push(recorded_flow_step("ack_action", result, ticket));
+    end_ticket(ticket);
+    json!({
+        "name": "credential.lock",
+        "kind": VAULT_CREDENTIAL_KIND_UNLOCK,
+        "purpose": VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+        "steps": steps,
+    })
+}
+
+fn record_cancel_flow() -> serde_json::Value {
+    use serde_json::json;
+    let _guard = crate::lock_process_owner_for_test();
+    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = credential_ticket();
+    let mut steps = Vec::new();
+    let result = begin_with(
+        ticket,
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &phrase_intent(),
+        &session,
+        NOW,
+    );
+    steps.push(recorded_flow_step("begin", result, ticket));
+    let result = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
+    steps.push(recorded_flow_step("cancel", result, ticket));
+    let result = crate::vault_credential_ack_action(ticket, snapshot(ticket).revision, NOW);
+    steps.push(recorded_flow_step("ack_action", result, ticket));
+    end_ticket(ticket);
+    json!({
+        "name": "credential.cancel",
+        "kind": VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        "purpose": VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        "steps": steps,
+    })
+}
+
 #[test]
 fn flow_steps_fixture_is_recorded_from_the_state_machine() {
     use serde_json::json;
@@ -1941,6 +2070,9 @@ fn flow_steps_fixture_is_recorded_from_the_state_machine() {
             record_phrase_flow(),
             record_delete_flow(),
             record_setup_flow(),
+            record_wrong_pin_flow(),
+            record_lock_flow(),
+            record_cancel_flow(),
         ],
     });
     let bytes = format!("{}\n", serde_json::to_string_pretty(&value).unwrap()).into_bytes();
@@ -2585,7 +2717,7 @@ fn policy_matrix_reaches_every_biometric_decision() {
 }
 
 #[test]
-fn attempt_order_requires_matching_counter_readback_and_checkpoints_before_biometric() {
+fn credential_actions_are_one_use_and_policy_precedes_biometric() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _session, ticket) = selected_phrase_flow();
     let _ = _session;
@@ -3410,6 +3542,515 @@ fn unknown_cancel_is_absent_and_old_or_foreign_events_do_not_change_the_live_flo
     assert_eq!(snapshot(ticket), before);
     let _ = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
     end_ticket(ticket);
+}
+
+#[test]
+fn user_lock_and_wallet_invalidation_revoke_live_credential_flows() {
+    // USER_LOCK revokes the flow and clears its pending secret material.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        drive_to_prompt(ticket, &root, &[]);
+        let _issued = token(ticket);
+        let before = snapshot(ticket);
+        let facts = FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+        let locked = crate::vault_lifecycle_event(LIFECYCLE_USER_LOCK, NOW, facts, 0);
+        assert_eq!(locked.status, VaultNativeStatus::Ok);
+        assert_ne!(locked.ticket, 0);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+        assert_ne!(snap.revision, before.revision);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert!(
+            crate::viewing_api::operation::flow_revoked_material_cleared_for_test(ticket),
+            "USER_LOCK revokes root, challenge, grant, intent and session"
+        );
+        let mut out = [0u8; 32];
+        assert_eq!(
+            unsafe { crate::vault_credential_token(ticket, out.as_mut_ptr()) },
+            VaultNativeStatus::InvalidHandle
+        );
+        let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_LOCK, NOW);
+        assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        end_ticket(ticket);
+    }
+    // Wallet invalidation revokes an active probe flow.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        drive_to_prompt(ticket, &root, &[]);
+        drive_to_counter_write(ticket, &root, NOW);
+        assert!(crate::viewing_api::operation::flow_root_present_for_test(ticket));
+        let before = snapshot(ticket);
+        assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+        assert_ne!(snap.revision, before.revision);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert!(
+            crate::viewing_api::operation::flow_revoked_material_cleared_for_test(ticket),
+            "wallet invalidation revokes root, challenge, grant, intent and session"
+        );
+        let cancelled = crate::vault_credential_cancel(
+            ticket,
+            VAULT_CREDENTIAL_REASON_SELECTION_REPLACED,
+            NOW,
+        );
+        assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        end_ticket(ticket);
+    }
+}
+
+#[test]
+fn revoke_clears_root_intent_and_session_while_the_flow_stays_active() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    assert!(
+        !crate::viewing_api::operation::flow_revoked_material_cleared_for_test(ticket),
+        "root, intent and session are live before revoke"
+    );
+    let revoked = crate::vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW, 0, 0);
+    assert_ne!(revoked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert!(
+        crate::viewing_api::operation::flow_revoked_material_cleared_for_test(ticket),
+        "revoke wipes root, intent and session before the worker cancels"
+    );
+    let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_BACKGROUND, NOW);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    end_ticket(ticket);
+}
+
+#[test]
+fn cancel_reason_is_checked_in_root_probe_biometric_and_commit() {
+    // Root work result after a revoke is refused without storing the root.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        drive_to_prompt(ticket, &root, &[]);
+        let issued = token(ticket);
+        assert_eq!(
+            submit(ticket, &issued, NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        let before = snapshot(ticket);
+        assert_eq!(before.action, VAULT_CREDENTIAL_ACTION_ROOT_READ);
+        assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
+        let revoked = snapshot(ticket);
+        assert_eq!(revoked.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+        assert_ne!(revoked.revision, before.revision);
+        let late = work_done_with_revision(
+            ticket,
+            VAULT_CREDENTIAL_WORK_ROOT_READ,
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            revoked.revision,
+            &root,
+            NOW,
+        );
+        assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert!(!crate::viewing_api::operation::flow_root_present_for_test(ticket));
+        let cancelled = crate::vault_credential_cancel(
+            ticket,
+            VAULT_CREDENTIAL_REASON_SELECTION_REPLACED,
+            NOW,
+        );
+        assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        end_ticket(ticket);
+    }
+    // Probe after a revoke does not reserve or advance to policy.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        drive_to_prompt(ticket, &root, &[]);
+        drive_to_counter_write(ticket, &root, NOW);
+        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROBE);
+        assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
+        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
+        let late = probe(ticket, PIN, &[], NOW);
+        assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
+        let cancelled = crate::vault_credential_cancel(
+            ticket,
+            VAULT_CREDENTIAL_REASON_SELECTION_REPLACED,
+            NOW,
+        );
+        assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        end_ticket(ticket);
+    }
+    // Biometric result after a revoke with the current revision is cancelled.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        drive_to_prompt(ticket, &root, &[]);
+        drive_to_counter_write(ticket, &root, NOW);
+        assert_eq!(
+            probe(ticket, PIN, &[], NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(
+            complete_checkpoint(ticket, NOW).action,
+            VAULT_CREDENTIAL_ACTION_POLICY_READ
+        );
+        assert_eq!(
+            complete_policy(ticket, &policy(true, 1), NOW).action,
+            VAULT_CREDENTIAL_ACTION_BIOMETRIC
+        );
+        assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
+        let revoked = snapshot(ticket);
+        assert_eq!(revoked.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+        let late = crate::vault_credential_biometric_done(
+            ticket,
+            revoked.revision,
+            VAULT_CREDENTIAL_BIOMETRIC_SUCCESS,
+            NOW,
+        );
+        assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+        let cancelled = crate::vault_credential_cancel(
+            ticket,
+            VAULT_CREDENTIAL_REASON_SELECTION_REPLACED,
+            NOW,
+        );
+        assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        end_ticket(ticket);
+    }
+    // Commit step after a revoke cancels instead of sending commit.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        reach_phrase_commit(ticket, &root);
+        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+        assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
+        let revoked = snapshot(ticket);
+        assert_eq!(revoked.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+        let cancelled = crate::vault_credential_step(ticket, NOW);
+        assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        assert_eq!(snap.action, 0);
+        end_ticket(ticket);
+    }
+}
+
+#[test]
+fn background_after_reserve_drops_the_late_reservation_token() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROBE);
+    crate::viewing_api::operation::test_hooks::arm_after_reserve();
+    let worker = std::thread::spawn(move || probe(ticket, PIN, &[], NOW));
+    crate::viewing_api::operation::test_hooks::wait_reserve_reached();
+    let revoked = crate::vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW, 0, 0);
+    assert_ne!(revoked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
+    crate::viewing_api::operation::test_hooks::release_after_reserve();
+    let late = worker.join().unwrap();
+    assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
+    assert!(
+        !crate::wallet_api::gate_entry_present_for_test(),
+        "the late reserved wallet entry is canceled"
+    );
+    let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_BACKGROUND, NOW);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    end_ticket(ticket);
+}
+
+#[test]
+fn generation_change_during_commit_discards_the_late_commit_result() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    reach_phrase_commit(ticket, &root);
+    let before = snapshot(ticket);
+    assert_eq!(before.action, VAULT_CREDENTIAL_ACTION_STEP);
+    crate::viewing_api::operation::test_hooks::arm_after_commit();
+    let worker = std::thread::spawn(move || crate::vault_credential_step(ticket, NOW));
+    crate::viewing_api::operation::test_hooks::wait_commit_reached();
+    assert!(crate::viewing_api::operation::bump_generation_for_test(ticket));
+    crate::viewing_api::operation::test_hooks::release_after_commit();
+    let late = worker.join().unwrap();
+    assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let after = snapshot(ticket);
+    assert_eq!(after.action, VAULT_CREDENTIAL_ACTION_STEP);
+    assert_eq!(
+        after.revision, before.revision,
+        "a generation change discards the late commit result"
+    );
+    assert_eq!(after.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let _ = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
+    end_ticket(ticket);
+}
+
+#[test]
+fn deadline_wake_during_ack_discards_the_late_ack_result() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    reach_phrase_commit(ticket, &root);
+    assert_eq!(
+        crate::vault_credential_step(ticket, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    let before = snapshot(ticket);
+    crate::viewing_api::operation::test_hooks::arm_after_ack();
+    let worker = std::thread::spawn(move || crate::vault_credential_step(ticket, NOW));
+    crate::viewing_api::operation::test_hooks::wait_ack_reached();
+    let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, 0, 0);
+    assert_ne!(wake.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    crate::viewing_api::operation::test_hooks::release_after_ack();
+    let late = worker.join().unwrap();
+    assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let after = snapshot(ticket);
+    assert_eq!(after.action, VAULT_CREDENTIAL_ACTION_STEP);
+    assert_eq!(after.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_ne!(
+        after.revision, before.revision,
+        "the deadline wake reissues the ACK action"
+    );
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Acknowledge,
+        crate::wallet_api::steps::STEP_STALE,
+        0,
+        &[],
+    );
+    let timed_out = crate::vault_credential_step(ticket, DEADLINE);
+    assert_eq!(timed_out.reply, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(snap.action, 0);
+    end_ticket(ticket);
+}
+
+#[test]
+fn work_done_after_deadline_expires_at_policy_log_and_biometric_retirement() {
+    // Policy work arriving at the deadline expires.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        drive_to_prompt(ticket, &root, &[]);
+        drive_to_counter_write(ticket, &root, NOW);
+        assert_eq!(
+            probe(ticket, PIN, &[], NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(
+            complete_checkpoint(ticket, NOW).action,
+            VAULT_CREDENTIAL_ACTION_POLICY_READ
+        );
+        let expired = work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_POLICY_READ,
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            &policy(true, 1),
+            DEADLINE,
+        );
+        assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+        assert_eq!(snap.action, 0);
+        end_ticket(ticket);
+    }
+    // Delete log retirement arriving at the deadline expires.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (ticket, result) = begin(
+            VAULT_CREDENTIAL_KIND_DELETE,
+            VAULT_CREDENTIAL_PURPOSE_DELETE,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            &[],
+            &[],
+        );
+        assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        drive_to_prompt(ticket, &root, &[]);
+        drive_to_counter_write(ticket, &root, NOW);
+        assert_eq!(
+            probe(ticket, PIN, &[], NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(
+            complete_policy(ticket, &policy(false, 1), NOW).action,
+            VAULT_CREDENTIAL_ACTION_RETIRE_LOG
+        );
+        let (work, identity) = work_bytes(ticket);
+        assert_eq!(work, VAULT_CREDENTIAL_WORK_LOG_RETIRE);
+        assert_eq!(identity.len(), 17);
+        let expired = work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_LOG_RETIRE,
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            &identity,
+            DEADLINE,
+        );
+        assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+        assert_eq!(snap.action, 0);
+        end_ticket(ticket);
+    }
+    // Biometric retirement work arriving at the deadline expires.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        drive_to_prompt(ticket, &root, &[]);
+        drive_to_counter_write(ticket, &root, NOW);
+        assert_eq!(
+            probe(ticket, PIN, &[], NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(
+            complete_checkpoint(ticket, NOW).action,
+            VAULT_CREDENTIAL_ACTION_POLICY_READ
+        );
+        assert_eq!(
+            complete_policy(ticket, &policy(true, 1), NOW).action,
+            VAULT_CREDENTIAL_ACTION_BIOMETRIC
+        );
+        assert_eq!(
+            biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED, NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC
+        );
+        let expired = work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE,
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            &[],
+            DEADLINE,
+        );
+        assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+        assert_eq!(snap.action, 0);
+        end_ticket(ticket);
+    }
+}
+
+#[test]
+fn probe_refuses_present_identity_that_differs_from_admission() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &phrase_intent(),
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert!(crate::viewing_api::operation::flip_admission_identity_for_test(ticket));
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    let refused = probe(ticket, PIN, &[], NOW);
+    assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_DENIED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_DENIED);
+    assert_eq!(snap.action, 0);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    assert!(crate::viewing_api::operation::flow_secrets_cleared_for_test(ticket));
+    end_ticket(ticket);
+}
+
+#[test]
+fn unknown_cancel_after_sent_commit_is_cleanup_uncertain() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    reach_phrase_commit(ticket, &root);
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Commit,
+        crate::wallet_api::steps::STEP_STORAGE,
+        0,
+        &[0],
+    );
+    let retried = crate::vault_credential_step(ticket, NOW);
+    assert_eq!(retried.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Cancel,
+        crate::wallet_api::steps::STEP_OK,
+        0,
+        &[3],
+    );
+    let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(snap.action, 0);
+    end_ticket(ticket);
+}
+
+#[test]
+fn biometric_success_after_lock_or_background_with_current_revision_does_not_advance() {
+    for (name, event, facts, reason) in [
+        (
+            "background",
+            LIFECYCLE_BACKGROUND,
+            0u32,
+            VAULT_CREDENTIAL_REASON_BACKGROUND,
+        ),
+        (
+            "lock",
+            crate::viewing_api::lifecycle::LIFECYCLE_LOCK_NOW,
+            FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
+            VAULT_CREDENTIAL_REASON_LOCK,
+        ),
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _session, ticket) = selected_phrase_flow();
+        drive_to_prompt(ticket, &root, &[]);
+        drive_to_counter_write(ticket, &root, NOW);
+        assert_eq!(
+            probe(ticket, PIN, &[], NOW).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(
+            complete_checkpoint(ticket, NOW).action,
+            VAULT_CREDENTIAL_ACTION_POLICY_READ
+        );
+        assert_eq!(
+            complete_policy(ticket, &policy(true, 1), NOW).action,
+            VAULT_CREDENTIAL_ACTION_BIOMETRIC
+        );
+        let before = snapshot(ticket);
+        let revoked = crate::vault_lifecycle_event(event, NOW, facts, 0);
+        assert_eq!(revoked.status, VaultNativeStatus::Ok, "{name}");
+        let current = snapshot(ticket);
+        assert_eq!(current.action, VAULT_CREDENTIAL_ACTION_CANCEL, "{name}");
+        assert_ne!(current.revision, before.revision, "{name}");
+        let late = crate::vault_credential_biometric_done(
+            ticket,
+            current.revision,
+            VAULT_CREDENTIAL_BIOMETRIC_SUCCESS,
+            NOW,
+        );
+        assert_eq!(
+            late.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+            "{name} must not advance after revoke"
+        );
+        let snap = snapshot(ticket);
+        assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_CANCEL, "{name}");
+        assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE, "{name}");
+        let cancelled = crate::vault_credential_cancel(ticket, reason, NOW);
+        assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        end_ticket(ticket);
+    }
 }
 
 #[test]
