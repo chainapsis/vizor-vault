@@ -104,6 +104,8 @@ internal object RustCameraAdapter {
     private var closeRetryAttempt = 0
     private var closeRetryToken = 0L
     private var closeFailureReportedFor = 0L
+    private var closeFailureReports = 0
+    private val closeAttemptTimes = mutableListOf<Long>()
     private var closeReceiptFor = 0L
     private var ingressOpenFor = 0L
     private var refusalNotified: Pair<Long, Int>? = null
@@ -118,6 +120,9 @@ internal object RustCameraAdapter {
     val activeHost: RustCameraHost? get() = host
     val hasCamera: Boolean get() = lease != null
     fun currentSnapshot(): CameraSnapshot = snapshot
+    internal val closeAttemptCount: Int get() = closeAttemptTimes.size
+    internal val closeFailureReportCount: Int get() = closeFailureReports
+    internal val closeAttemptTimestamps: List<Long> get() = closeAttemptTimes.toList()
 
     fun leaseFor(cameraId: Long): RustCameraLease? = lease?.takeIf { it.cameraId == cameraId }
     fun leaseForHandle(handle: String): RustCameraLease? = lease?.takeIf { it.handle == handle }
@@ -154,6 +159,8 @@ internal object RustCameraAdapter {
         closing = false
         hiddenReportedFor = 0
         closeFailureReportedFor = 0
+        closeFailureReports = 0
+        closeAttemptTimes.clear()
         closeReceiptFor = 0
         closeRetryScheduled = false
         closeRetryAttempt = 0
@@ -200,6 +207,7 @@ internal object RustCameraAdapter {
         val target = host ?: run { completion?.invoke(false); return }
         if (closing) { completion?.let(closeWaiters::add); return }
         closing = true
+        closeAttemptTimes += System.nanoTime() / 1_000_000L
         val finish = { ok: Boolean ->
             closing = false
             actionBatch = null
@@ -231,6 +239,7 @@ internal object RustCameraAdapter {
                     }
                     if (closeFailureReportedFor != current.cameraId) {
                         closeFailureReportedFor = current.cameraId
+                        closeFailureReports++
                         applyingCloseFailure = true
                         reportEvent(
                             LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId,

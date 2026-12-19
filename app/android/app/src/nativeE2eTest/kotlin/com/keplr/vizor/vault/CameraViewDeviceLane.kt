@@ -189,14 +189,37 @@ internal class CameraViewDeviceLane(
         QrCameraView::class.java.getDeclaredField("analyzer")
             .apply { isAccessible = true }.get(view) as ImageAnalysis.Analyzer
 
+    private var nextInjectionTimestamp = 1L
+
+    private fun analyzing(view: QrCameraView): AtomicBoolean =
+        QrCameraView::class.java.getDeclaredField("analyzing")
+            .apply { isAccessible = true }.get(view) as AtomicBoolean
+
+    private fun lastAcceptedFrameTimestamp(view: QrCameraView): Long =
+        QrCameraView::class.java.getDeclaredField("lastAcceptedFrameTimestamp")
+            .apply { isAccessible = true }.getLong(view)
+
     private fun inject(handle: ViewHandle, matrixName: String) {
         val matrix = matrices[matrixName] ?: error("Missing QR fixture $matrixName")
-        val proxy = MatrixImageProxy(render(matrix.first, matrix.second), 640, 480, 0)
-        mainNow { analyzer(handle.view).analyze(proxy) }
-        await("analyzer idle after $matrixName") {
-            (QrCameraView::class.java.getDeclaredField("analyzing")
-                .apply { isAccessible = true }.get(handle.view) as AtomicBoolean).get() == false
+        val deadline = android.os.SystemClock.elapsedRealtime() + 45_000
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            runCatching {
+                await("analyzer idle before $matrixName", timeoutMs = 2_000) {
+                    analyzing(handle.view).get() == false
+                }
+                val timestamp = nextInjectionTimestamp++
+                val proxy = MatrixImageProxy(render(matrix.first, matrix.second), 640, 480, 0, timestamp)
+                mainNow { analyzer(handle.view).analyze(proxy) }
+                if (lastAcceptedFrameTimestamp(handle.view) == timestamp) {
+                    await("analyzer idle after $matrixName", timeoutMs = 5_000) {
+                        analyzing(handle.view).get() == false
+                    }
+                    return
+                }
+            }
+            Thread.sleep(10)
         }
+        error("Timed out injecting QR $matrixName: analyzer did not take the frame")
     }
 
     private fun render(size: Int, modules: String): ByteArray {
@@ -456,8 +479,31 @@ internal class CameraViewDeviceLane(
         }
         check(mainValue { RustCameraAdapter.activeLease?.cameraId } == cameraId)
         check(mainValue { activity.scanSession.currentCapture?.hasCleanupFault } == true)
+        check(mainValue { RustCameraAdapter.closeFailureReportCount } == 1) {
+            "failed close reported cleanup fault more than once"
+        }
+        val attemptsAtFault = mainValue { RustCameraAdapter.closeAttemptCount }
+        check(attemptsAtFault >= 1) { "failed close did not attempt physical close" }
+        await("first delayed close retry") {
+            mainValue { RustCameraAdapter.closeAttemptCount } >= attemptsAtFault + 1
+        }
+        await("second delayed close retry") {
+            mainValue { RustCameraAdapter.closeAttemptCount } >= attemptsAtFault + 2
+        }
+        val attempts = mainValue { RustCameraAdapter.closeAttemptCount }
+        val reports = mainValue { RustCameraAdapter.closeFailureReportCount }
+        val timestamps = mainValue { RustCameraAdapter.closeAttemptTimestamps }
+        check(reports == 1) { "failed close reported cleanup fault $reports times" }
+        check(timestamps.size == attempts) { "close attempt counter mismatch" }
+        check(timestamps.size >= 2) { "failed close did not retry" }
+        val firstGap = timestamps[1] - timestamps[0]
+        check(firstGap >= 50) { "close retry ran without delay: ${firstGap}ms" }
+        check(mainValue { RustCameraAdapter.activeLease?.cameraId } == cameraId)
         // The one report must not recurse or crash the main thread.
         Thread.sleep(300)
+        check(mainValue { RustCameraAdapter.closeFailureReportCount } == 1) {
+            "failed close repeated its cleanup fault report"
+        }
     }
 
 
@@ -505,6 +551,7 @@ internal class CameraViewDeviceLane(
         private val imageWidth: Int,
         private val imageHeight: Int,
         rotation: Int,
+        private val timestamp: Long = 0L,
     ) : ImageProxy {
         private var bounds = Rect(0, 0, imageWidth, imageHeight)
         private var closed = false
@@ -516,7 +563,7 @@ internal class CameraViewDeviceLane(
         }
         private val info = object : ImageInfo {
             override fun getTagBundle(): TagBundle = TagBundle.emptyBundle()
-            override fun getTimestamp() = 0L
+            override fun getTimestamp(): Long = this@MatrixImageProxy.timestamp
             override fun getRotationDegrees() = rotation
             override fun populateExifData(builder: ExifData.Builder) = Unit
         }

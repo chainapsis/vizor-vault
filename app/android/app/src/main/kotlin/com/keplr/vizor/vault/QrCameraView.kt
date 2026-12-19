@@ -90,6 +90,7 @@ internal class QrCameraView(
     private val analyzer = ImageAnalysis.Analyzer { image -> analyze(image) }
     private val decoder by lazy(LazyThreadSafetyMode.NONE) { QrFrameDecoder() }
     private val analyzing = AtomicBoolean(false)
+    @Volatile internal var lastAcceptedFrameTimestamp: Long = Long.MIN_VALUE
     private var previewObserver: Observer<PreviewView.StreamState>? = null
     @Volatile private var previewStreaming = false
     @Volatile private var paused = false
@@ -546,6 +547,7 @@ internal class QrCameraView(
             val current = currentLease()
             if (current == null || paused || fenced) return
             if (!analyzing.compareAndSet(false, true)) return
+            lastAcceptedFrameTimestamp = image.imageInfo.timestamp
             var delivered = false
             try {
                 val fragment = CameraFramePolicy.lowercaseUr(decoder.decode(image) ?: return)
