@@ -336,6 +336,7 @@ struct SetupFlow {
     quiz_protected: bool,
     quiz_chosen: bool,
     quiz_outcome_next: u32,
+    covered: bool,
     suspended_revision: Option<u32>,
     suspended_phase: Option<Phase>,
     released_words_revision: Option<u32>,
@@ -391,6 +392,7 @@ impl SetupFlow {
             quiz_protected: false,
             quiz_chosen: false,
             quiz_outcome_next: 0,
+            covered: false,
             suspended_revision: None,
             suspended_phase: None,
             released_words_revision: None,
@@ -454,6 +456,7 @@ impl SetupFlow {
             self.suspended_phase = None;
             self.released_words_revision = None;
             self.quiz_protected = false;
+            self.covered = false;
         }
     }
 
@@ -477,7 +480,7 @@ impl SetupFlow {
 
     fn snapshot(&self, borrow_open: bool) -> VaultSetupSnapshot {
         let mut flags = 0;
-        if self.suspended_revision.is_some() {
+        if self.covered || self.suspended_revision.is_some() {
             flags |= VAULT_SETUP_FLAG_SUSPENDED;
         }
         if self.quiz_protected {
@@ -1169,10 +1172,14 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
             }
             let phase = flow.phase;
             let awaiting = flow.awaiting_erase;
+            let was_covered = flow.covered;
+            flow.covered = true;
             match phase {
                 Phase::RestoreInput => {
-                    flow.suspended_revision = Some(flow.revision);
-                    flow.suspended_phase = Some(phase);
+                    if flow.suspended_revision.is_none() {
+                        flow.suspended_revision = Some(flow.revision);
+                        flow.suspended_phase = Some(phase);
+                    }
                     flow.input.clear();
                     flow.bump();
                 }
@@ -1184,6 +1191,8 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
                     if borrow_open && !awaiting {
                         let _ =
                             maybe_issue_erase(&mut owner, SETUP_CAUSE_NONE, AfterErase::Suspended);
+                    } else if !was_covered {
+                        flow.bump();
                     }
                 }
                 Phase::Confirmed | Phase::Exhausted => {
@@ -1193,14 +1202,18 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
                     }
                     flow.bump();
                 }
-                _ => {}
+                _ => {
+                    if !was_covered {
+                        flow.bump();
+                    }
+                }
             }
             let flow = owner.setup.flow.as_mut().expect("checked above");
             let reply = flow.outcome;
             result_for(flow, reply, now_ms)
         }
         LIFECYCLE_SETUP_RESUME => {
-            if facts & !KNOWN_FACTS != 0 {
+            if facts & !KNOWN_FACTS != 0 || facts & VAULT_FACT_FOREGROUND == 0 {
                 return invalid_input_result();
             }
             let Ok(mut owner) = healthy_lock() else {
@@ -1213,10 +1226,19 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
                 return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
             }
             flow.now_ms = now_ms;
-            if flow.suspended_phase == Some(Phase::RestoreInput) && flow.active() {
-                flow.suspended_revision = None;
-                flow.suspended_phase = None;
-                flow.bump();
+            if flow.active() {
+                let was_covered = flow.covered;
+                flow.covered = false;
+                if flow.suspended_phase == Some(Phase::RestoreInput) {
+                    flow.suspended_revision = None;
+                    flow.suspended_phase = None;
+                    flow.bump();
+                } else if was_covered {
+                    // Keep the suspended display revision range until the
+                    // revisioned RESUME_DISPLAY refresh, but announce that the
+                    // cover is lowered so actions can run again.
+                    flow.bump();
+                }
             }
             let reply = flow.outcome;
             result_for(flow, reply, now_ms)
@@ -1426,6 +1448,18 @@ pub extern "C" fn vault_setup_action(
     if !active {
         let flow = owner.setup.flow.as_ref().expect("flow exists");
         return result_for(flow, outcome, now_ms);
+    }
+    if facts & VAULT_FACT_FOREGROUND == 0 {
+        let flow = owner.setup.flow.as_ref().expect("flow exists");
+        return result_for(flow, VAULT_SETUP_OUTCOME_INACTIVE, now_ms);
+    }
+    {
+        let flow = owner.setup.flow.as_ref().expect("flow exists");
+        if flow.covered
+            || (flow.suspended_revision.is_some() && action != VAULT_SETUP_COMMAND_RESUME_DISPLAY)
+        {
+            return result_for(flow, VAULT_SETUP_OUTCOME_INACTIVE, now_ms);
+        }
     }
     if action == VAULT_SETUP_COMMAND_RESUME_DISPLAY {
         return resume_display(&mut owner, ticket, revision, now_ms);
@@ -2058,7 +2092,7 @@ pub unsafe extern "C" fn vault_setup_token(ticket: u64, out: *mut u8) -> VaultNa
     else {
         return VaultNativeStatus::InvalidHandle;
     };
-    if flow.phase != Phase::RestoreInput || flow.suspended_revision.is_some() {
+    if flow.phase != Phase::RestoreInput || flow.suspended_revision.is_some() || flow.covered {
         return VaultNativeStatus::InvalidHandle;
     }
     let mut token = match flow.input.begin() {
@@ -2128,7 +2162,7 @@ pub unsafe extern "C" fn vault_setup_submit(
             };
             return result_for(flow, reply, now_ms);
         }
-        if flow.suspended_revision.is_some() {
+        if flow.suspended_revision.is_some() || flow.covered {
             return result_for(flow, VAULT_SETUP_OUTCOME_INACTIVE, now_ms);
         }
         true
@@ -2289,10 +2323,18 @@ pub extern "C" fn vault_setup_erased(
             flow.after_erase = AfterErase::None;
             flow.phase = Phase::WordsReady;
             flow.released_words_revision = None;
-            flow.action = VAULT_SETUP_ACTION_PROMPT;
+            let covered = flow.covered || flow.suspended_revision.is_some();
+            flow.action = if covered {
+                0
+            } else {
+                VAULT_SETUP_ACTION_PROMPT
+            };
             flow.pending_work = VAULT_SETUP_WORK_NONE;
             flow.bump();
             flow.released_words_revision = Some(flow.revision);
+            if covered {
+                flow.quiz_protected = true;
+            }
             result_for(flow, VAULT_SETUP_OUTCOME_NONE, now_ms)
         }
         AfterErase::QuizIssue => {
@@ -2302,7 +2344,25 @@ pub extern "C" fn vault_setup_erased(
             let round = flow.quiz_round;
             let tries = flow.quiz_tries_left;
             let generation = flow.quiz_generation;
+            let covered = flow.covered || flow.suspended_revision.is_some();
             if matches!(next, 0 | 1 | 2 | 5) {
+                if covered {
+                    // The cover stays up: apply the next challenge state but
+                    // install no borrow or work until RESUME_DISPLAY.
+                    let flow = owner.setup.flow.as_mut().expect("flow exists");
+                    flow.phase = Phase::QuizReady;
+                    flow.quiz_packet = None;
+                    flow.pending_work = VAULT_SETUP_WORK_NONE;
+                    flow.action = 0;
+                    flow.quiz_chosen = false;
+                    flow.quiz_generation = generation;
+                    flow.quiz_round = round;
+                    flow.quiz_tries_left = tries;
+                    flow.feedback = VAULT_SETUP_FEEDBACK_NONE;
+                    flow.bump();
+                    flow.unacked = true;
+                    return result_for(flow, VAULT_SETUP_OUTCOME_NONE, now_ms);
+                }
                 let revision = {
                     let flow = owner.setup.flow.as_mut().expect("flow exists");
                     flow.phase = Phase::QuizReady;
@@ -2345,7 +2405,11 @@ pub extern "C" fn vault_setup_erased(
                 flow.quiz_chosen = false;
                 flow.quiz_packet = None;
                 flow.pending_work = VAULT_SETUP_WORK_NONE;
-                flow.action = VAULT_SETUP_ACTION_PROMPT;
+                flow.action = if covered {
+                    0
+                } else {
+                    VAULT_SETUP_ACTION_PROMPT
+                };
                 flow.bump();
                 result_for(flow, VAULT_SETUP_OUTCOME_NONE, now_ms)
             } else {
@@ -2388,7 +2452,7 @@ pub extern "C" fn vault_setup_work(ticket: u64) -> VaultSetupWork {
         value.status = VaultNativeStatus::Internal;
         return value;
     };
-    let (revision, work, action, phase, borrow_generation, borrow_revision, save_parts) = {
+    let (revision, work, action, phase, borrow_generation, borrow_revision, covered, save_parts) = {
         let Some(flow) = owner
             .setup
             .flow
@@ -2407,12 +2471,20 @@ pub extern "C" fn vault_setup_work(ticket: u64) -> VaultSetupWork {
             flow.phase,
             flow.borrow_generation,
             flow.borrow_revision,
+            flow.covered || flow.suspended_revision.is_some(),
             flow.save
                 .as_ref()
                 .map(|save| (save.identity.to_vec(), save.staged_handle.to_vec())),
         )
     };
     if action != VAULT_SETUP_ACTION_WORK {
+        return empty();
+    }
+    let is_word_work = matches!(
+        work,
+        VAULT_SETUP_WORK_DRAFT_WORDS | VAULT_SETUP_WORK_QUIZ_CHOICES
+    );
+    if is_word_work && covered {
         return empty();
     }
     let bytes = match work {

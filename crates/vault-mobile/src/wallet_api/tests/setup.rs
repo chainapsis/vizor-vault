@@ -703,6 +703,14 @@ fn suspend_suspends_only_the_exact_revision_range_and_resume_does_not_replay_a_c
     assert_eq!(erased_clean.reply, VAULT_SETUP_OUTCOME_NONE);
     let current = snapshot(ticket);
     assert_eq!(current.action, 0);
+    // The cover release is a distinct fact from the revisioned resume action.
+    let resumed_cover = crate::vault_lifecycle_event(
+        crate::viewing_api::setup_flow::LIFECYCLE_SETUP_RESUME,
+        NOW + 15,
+        FOREGROUND,
+        ticket,
+    );
+    assert_eq!(resumed_cover.reply, VAULT_SETUP_OUTCOME_NONE);
     // Asking below the suspended range or above current is stale.
     let below = action_with(
         ticket,
@@ -740,6 +748,275 @@ fn suspend_suspends_only_the_exact_revision_range_and_resume_does_not_replay_a_c
     assert_eq!(kind, VAULT_SETUP_WORK_QUIZ_CHOICES);
     assert_eq!(packet[1], 5, "resume issues the Resumed quiz outcome");
     assert_eq!(packet[2] as u32 + 1, snap.round);
+}
+
+fn assert_no_setup_work(ticket: u64) {
+    let value = crate::vault_setup_work(ticket);
+    if !value.bytes.data.is_null() {
+        // SAFETY: free the exact returned allocation once.
+        unsafe { crate::vault_mobile_free(value.bytes) };
+    }
+    assert_eq!(value.status, VaultNativeStatus::InvalidHandle);
+    assert_eq!(value.work, VAULT_SETUP_WORK_NONE);
+}
+
+fn setup_suspend(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    crate::vault_lifecycle_event(
+        crate::viewing_api::setup_flow::LIFECYCLE_SETUP_SUSPEND,
+        now_ms,
+        FOREGROUND,
+        ticket,
+    )
+}
+
+fn setup_resume(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    crate::vault_lifecycle_event(
+        crate::viewing_api::setup_flow::LIFECYCLE_SETUP_RESUME,
+        now_ms,
+        FOREGROUND,
+        ticket,
+    )
+}
+
+#[test]
+fn cover_refuses_setup_actions_in_every_phase_and_missing_foreground() {
+    // Choice: choose method is refused under the cover before any child starts.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        let _ = setup_suspend(ticket, NOW + 1);
+        let snap = snapshot(ticket);
+        assert_ne!(snap.flags & VAULT_SETUP_FLAG_SUSPENDED, 0);
+        let refused = choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW + 1);
+        assert_eq!(refused.reply, VAULT_SETUP_OUTCOME_INACTIVE);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CHOICE);
+        assert_eq!(snapshot(ticket).revision, snap.revision);
+        let _ = setup_resume(ticket, NOW + 2);
+        assert_eq!(
+            choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW + 2).reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CREDENTIAL);
+    }
+    // Introduction: reveal words is refused under cover and opens no borrow.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_INTRODUCTION);
+        let _ = setup_suspend(ticket, NOW + 1);
+        let refused = action(ticket, VAULT_SETUP_COMMAND_REVEAL_WORDS, 0, NOW + 1);
+        assert_eq!(refused.reply, VAULT_SETUP_OUTCOME_INACTIVE);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_INTRODUCTION);
+        assert_eq!(snapshot(ticket).flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
+        assert_no_setup_work(ticket);
+        let _ = setup_resume(ticket, NOW + 2);
+        let revealed = action(ticket, VAULT_SETUP_COMMAND_REVEAL_WORDS, 0, NOW + 2);
+        assert_eq!(revealed.reply, VAULT_SETUP_OUTCOME_NONE);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_WORDS_READY);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_WORK);
+    }
+    // WordsReady: the cover erases the open borrow and refuses actions until
+    // the cover is lowered and RESUME_DISPLAY refreshes the display.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let (_, _) = drive_to_words(ticket, NOW);
+        let suspended_revision = snapshot(ticket).revision;
+        let _ = setup_suspend(ticket, NOW + 1);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_SECRET_ERASE);
+        assert_eq!(
+            erased(ticket, SETUP_CAUSE_NONE, true, NOW + 2).reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let refused = action(ticket, VAULT_SETUP_COMMAND_ADVANCE_WORDS, 0, NOW + 2);
+        assert_eq!(refused.reply, VAULT_SETUP_OUTCOME_INACTIVE);
+        let _ = setup_resume(ticket, NOW + 3);
+        let still_suspended = action(ticket, VAULT_SETUP_COMMAND_ADVANCE_WORDS, 0, NOW + 3);
+        assert_eq!(still_suspended.reply, VAULT_SETUP_OUTCOME_INACTIVE);
+        let resumed = action_with(
+            ticket,
+            VAULT_SETUP_COMMAND_RESUME_DISPLAY,
+            suspended_revision,
+            0,
+            NOW + 4,
+            FOREGROUND,
+        );
+        assert_eq!(resumed.reply, VAULT_SETUP_OUTCOME_NONE);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_WORDS_READY);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_WORK);
+    }
+    // QuizReady: choose is refused under the cover.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let (_words, packet) = drive_to_quiz(ticket, NOW);
+        let _ = setup_suspend(ticket, NOW + 1);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_SECRET_ERASE);
+        assert_eq!(
+            erased(ticket, SETUP_CAUSE_NONE, true, NOW + 2).reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let refused = action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, 0, NOW + 2);
+        assert_eq!(refused.reply, VAULT_SETUP_OUTCOME_INACTIVE);
+        assert_eq!(snapshot(ticket).flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
+        let _ = packet;
+    }
+    // Confirmed: save is refused under cover and while display resume is owed.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        let suspended_revision = snapshot(ticket).revision;
+        let _ = setup_suspend(ticket, NOW + 1);
+        let refused = action(ticket, VAULT_SETUP_COMMAND_SAVE, 0, NOW + 1);
+        assert_eq!(refused.reply, VAULT_SETUP_OUTCOME_INACTIVE);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CONFIRMED);
+        let _ = setup_resume(ticket, NOW + 2);
+        let still_suspended = action(ticket, VAULT_SETUP_COMMAND_SAVE, 0, NOW + 2);
+        assert_eq!(still_suspended.reply, VAULT_SETUP_OUTCOME_INACTIVE);
+        let resumed = action_with(
+            ticket,
+            VAULT_SETUP_COMMAND_RESUME_DISPLAY,
+            suspended_revision,
+            0,
+            NOW + 3,
+            FOREGROUND,
+        );
+        assert_eq!(resumed.reply, VAULT_SETUP_OUTCOME_NONE);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_PROMPT);
+        let saved = action(ticket, VAULT_SETUP_COMMAND_SAVE, 0, NOW + 3);
+        assert_eq!(saved.reply, VAULT_SETUP_OUTCOME_NONE);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_SAVING);
+    }
+    // Restore input: covered input is refused, token and cancel stay closed.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_restore();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        let _ = setup_suspend(ticket, NOW + 1);
+        let refused = action(ticket, VAULT_SETUP_COMMAND_INPUT_CANCEL, 0, NOW + 1);
+        assert_eq!(refused.reply, VAULT_SETUP_OUTCOME_INACTIVE);
+        let mut token = [0u8; 32];
+        assert_eq!(
+            unsafe { crate::vault_setup_token(ticket, token.as_mut_ptr()) },
+            VaultNativeStatus::InvalidHandle
+        );
+        let _ = setup_resume(ticket, NOW + 2);
+        assert_eq!(
+            unsafe { crate::vault_setup_token(ticket, token.as_mut_ptr()) },
+            VaultNativeStatus::Ok
+        );
+        let cancelled = action(ticket, VAULT_SETUP_COMMAND_INPUT_CANCEL, 0, NOW + 2);
+        assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CLOSED);
+    }
+    // Missing foreground fact refuses an otherwise valid action.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        let snap = snapshot(ticket);
+        let facts = ((VAULT_SETUP_METHOD_PIN - 1) & 0x3) << 16;
+        let refused = action_with(
+            ticket,
+            VAULT_SETUP_COMMAND_CHOOSE_METHOD,
+            snap.revision,
+            child,
+            NOW,
+            facts,
+        );
+        assert_eq!(refused.reply, VAULT_SETUP_OUTCOME_INACTIVE);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CHOICE);
+        assert_eq!(snapshot(ticket).revision, snap.revision);
+    }
+}
+
+#[test]
+fn cover_during_pending_word_or_quiz_erase_opens_nothing_until_resume_display() {
+    // Quiz erase after an answer: the cover keeps the next challenge closed.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let (words, packet) = drive_to_quiz(ticket, NOW);
+        let answer = correct_position(&packet, &words);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, answer, NOW).reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let suspended_revision = snapshot(ticket).revision;
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_SECRET_ERASE);
+        let _ = setup_suspend(ticket, NOW + 1);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_SECRET_ERASE);
+        let clean = erased(ticket, SETUP_CAUSE_NONE, true, NOW + 2);
+        assert_eq!(clean.reply, VAULT_SETUP_OUTCOME_NONE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_QUIZ_READY);
+        assert_eq!(snap.action, 0, "no work opens under the cover");
+        assert_eq!(snap.flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
+        assert_no_setup_work(ticket);
+        let _ = setup_resume(ticket, NOW + 3);
+        assert_eq!(snapshot(ticket).action, 0);
+        assert_no_setup_work(ticket);
+        let resumed = action_with(
+            ticket,
+            VAULT_SETUP_COMMAND_RESUME_DISPLAY,
+            suspended_revision,
+            0,
+            NOW + 4,
+            FOREGROUND,
+        );
+        assert_eq!(resumed.reply, VAULT_SETUP_OUTCOME_NONE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_QUIZ_READY);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let (kind, _, next_packet) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_QUIZ_CHOICES);
+        assert_eq!(next_packet.len(), 22);
+    }
+    // Word release erase: the cover installs no prompt or borrow under cover.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let (_, _) = drive_to_words(ticket, NOW);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_ADVANCE_WORDS, 0, NOW).reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let suspended_revision = snapshot(ticket).revision;
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_SECRET_ERASE);
+        let _ = setup_suspend(ticket, NOW + 1);
+        assert_eq!(
+            erased(ticket, SETUP_CAUSE_NONE, true, NOW + 2).reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_WORDS_READY);
+        assert_eq!(snap.action, 0);
+        assert_eq!(snap.flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
+        assert_ne!(snap.flags & VAULT_SETUP_FLAG_WORDS_RELEASED, 0);
+        assert_no_setup_work(ticket);
+        let _ = setup_resume(ticket, NOW + 3);
+        let resumed = action_with(
+            ticket,
+            VAULT_SETUP_COMMAND_RESUME_DISPLAY,
+            suspended_revision,
+            0,
+            NOW + 4,
+            FOREGROUND,
+        );
+        assert_eq!(resumed.reply, VAULT_SETUP_OUTCOME_NONE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_WORDS_READY);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let (kind, _, reread) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_DRAFT_WORDS);
+        assert_eq!(reread.len(), 48);
+    }
 }
 
 #[test]
