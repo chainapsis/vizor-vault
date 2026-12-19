@@ -1006,9 +1006,10 @@ private enum IOSUnifiedScanE2E {
     appendLifecycle("captureClosedAppDrained")
   }
 
-  static func captureRootReleased(wasRunning: Bool) {
-    precondition(Thread.isMainThread)
+  static func captureRootReleased(cameraId: UInt64, wasRunning: Bool) {
+    precondition(Thread.isMainThread && cameraId > 0)
     guard !records.isEmpty else { return }
+    precondition(records[records.count - 1]["captureToken"] as? UInt64 == cameraId)
     let selection = records[records.count - 1]["selection"] as? String
     let selectedAck = records[records.count - 1]["selectedAckObserved"] as? Bool == true
     if selection == "request" && selectedAck {
@@ -1021,6 +1022,7 @@ private enum IOSUnifiedScanE2E {
       records[records.count - 1]["captureConsumerAtRelease"] = "source_unselected"
       appendLifecycle("unselectedSourceRenderedHiddenAcknowledged")
     }
+    records[records.count - 1]["releasedCaptureToken"] = cameraId
     if IOSAppE2E.isSourcePartBoundaryEnabled {
       precondition(records.last?["rootReleaseCallbackObserved"] == nil)
       records[records.count - 1]["rootReleaseCallbackObserved"] = true
@@ -6384,7 +6386,8 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   }
 
   func hostReleaseRoot() {
-    IOSUnifiedScanE2E.captureRootReleased(wasRunning: true)
+    guard unifiedCaptureOrigin else { return }
+    IOSUnifiedScanE2E.captureRootReleased(cameraId: cameraId, wasRunning: true)
   }
 
   private func previewUnavailable() {
