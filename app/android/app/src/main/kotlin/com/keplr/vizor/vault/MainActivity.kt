@@ -1044,7 +1044,7 @@ open class MainActivity : FlutterActivity() {
         val token = owner.authorization
         owner.authorization = ByteArray(0)
         try { probeExecutor.execute {
-            val released = token.isEmpty() || runCatching { WalletNative.cancel(token) }.getOrDefault(false)
+            val released = token.isEmpty() || runCatching { WalletNative.release(token) }.getOrDefault(false)
             token.fill(0)
             val policyCommit = if (released && owner.signingPolicy != null && effectiveStatus == "configured") runCatching {
                 fun current(): Boolean = biometricConfiguration === owner && !owner.revoked &&

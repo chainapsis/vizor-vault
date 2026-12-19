@@ -289,15 +289,17 @@ final class IOSVaultPresentationStore {
 
 }
 
-private func iosPolicyProtectionVerify(
+func iosPolicyProtectionVerify(
   _: UnsafeMutableRawPointer?, _ path: UnsafePointer<CChar>?, _ directory: UInt32
 ) -> UInt32 {
   guard let path else { return 1 }
   let item = String(cString: path), permissions = directory != 0 ? 0o700 : 0o600
   do {
     let attributes = try FileManager.default.attributesOfItem(atPath: item)
+    // 2 is a confirmed mismatch after the attributes were read; 1 stays a
+    // failed check that could not establish mismatch.
     guard let observed = attributes[.posixPermissions] as? NSNumber,
-          observed.intValue & 0o777 == permissions else { return 1 }
+          observed.intValue & 0o777 == permissions else { return 2 }
     // Simulator-only test/E2E builds explicitly substitute the protection
     // observation: Foundation reports no NSFileProtectionKey even after the
     // real setter succeeds. Permissions, backup exclusion and every filesystem
@@ -305,15 +307,15 @@ private func iosPolicyProtectionVerify(
     #if !(DEBUG && targetEnvironment(simulator))
     let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
       ?? (attributes[.protectionKey] as? String)
-    guard protection == FileProtectionType.complete.rawValue else { return 1 }
+    guard protection == FileProtectionType.complete.rawValue else { return 2 }
     #endif
     let values = try URL(fileURLWithPath: item, isDirectory: directory != 0)
       .resourceValues(forKeys: [.isExcludedFromBackupKey])
-    return values.isExcludedFromBackup == true ? 0 : 1
+    return values.isExcludedFromBackup == true ? 0 : 2
   } catch { return 1 }
 }
 
-private func iosPolicyProtectionApply(
+func iosPolicyProtectionApply(
   _ context: UnsafeMutableRawPointer?, _ path: UnsafePointer<CChar>?, _ directory: UInt32
 ) -> UInt32 {
   guard let path else { return 1 }
@@ -328,6 +330,60 @@ private func iosPolicyProtectionApply(
     target.removeAllCachedResourceValues()
   } catch { return 1 }
   return iosPolicyProtectionVerify(context, path, directory)
+}
+
+/// Installs Rust's wallet storage area once per process on the native worker.
+/// Pending means this process already installed the same area; keep it installed.
+final class IOSWalletStorage {
+  static let shared = IOSWalletStorage()
+  static var defaultDirectory: URL {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    return IOSVaultNamespace.directory(support, name: "vault-root-v1")
+  }
+  private let lock = NSLock()
+  private var installed = false
+  #if DEBUG
+  private var testPath: URL?
+  var testBeforeInstall: (() -> Void)?
+  #endif
+  private init() {}
+
+  func ensureInstalled() -> Bool {
+    #if DEBUG
+    if !Thread.isMainThread { testBeforeInstall?() }
+    #endif
+    lock.lock(); defer { lock.unlock() }
+    if installed { return true }
+    // File I/O and install belong to the Rust worker. A main-thread observation
+    // before that bootstrap fails closed as unavailable instead of installing.
+    guard !Thread.isMainThread else { return false }
+    #if DEBUG
+    let directory = testPath ?? Self.defaultDirectory
+    #else
+    let directory = Self.defaultDirectory
+    #endif
+    var path = Array(directory.path.utf8)
+    var protection = VaultStorageProtection(
+      context: nil, apply: iosPolicyProtectionApply, verify: iosPolicyProtectionVerify)
+    let status = path.withUnsafeBufferPointer { buffer in
+      withUnsafePointer(to: &protection) {
+        vault_storage_install(VAULT_STORAGE_AREA_VAULT, buffer.baseAddress, buffer.count, $0)
+      }
+    }
+    installed = status == 0 || status == UInt32(VAULT_STATUS_PENDING)
+    return installed
+  }
+
+  #if DEBUG
+  /// RunnerTests install temporary Rust areas directly and mark the shared
+  /// installer ready; the worker-thread install path has its own tests.
+  func testMarkInstalled() {
+    lock.lock(); installed = true; testPath = nil; lock.unlock()
+  }
+  func testResetInstalled(path: URL? = nil) {
+    lock.lock(); installed = false; testPath = path; lock.unlock()
+  }
+  #endif
 }
 
 /// Thin relay to Rust's settings policy; native stores no setting state.

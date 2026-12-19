@@ -6033,7 +6033,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "Flutter hidden vault entry"
         openFlutterSettings()
-        revealFlutter("Open hidden vault")
+        revealFlutter("Open with extra word")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val extraWord = ExtraWordUi(this, activity)
         extraWord.awaitReady()

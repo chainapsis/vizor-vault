@@ -159,12 +159,29 @@ Explicit Lock, removal, selection replacement, capture-policy failure and
 storage faults still lock immediately. Keep protected-action deadlines
 independent of QR presentation time.
 
-The native single writer commits every mutation through a temporary file,
-`fsync`, atomic replacement, directory `fsync` and exact readback before Rust
-publishes changed selection or key state. Inventory may remove only abandoned
-`.wallet-<UUID>.tmp` files that are no-follow, current-UID, private, single-link
-regular files within the record cap while holding the writer lock. Never treat
-a committed name as temporary or claim forensic erasure from unlinking.
+Rust's wallet-file owner commits every mutation through a temporary file,
+`fsync`, atomic replacement, directory `fsync` and exact readback before it
+publishes changed selection or key state; native code no longer writes or scans
+wallet files. Commit holds GATE across the counter compare and both storage
+writes with only storage-leaf protection callbacks inside, following GATE ->
+storage leaf order and never reverse, re-entering Rust or hopping threads. A
+rooted store without a document is resumable setup only while no attempt counter
+exists. For an external Keychain root this holds with or without a setup journal:
+app reinstall removes files while the Keychain item survives, so that root is
+reused for a fresh setup. For a wrapped root the journal must be pending or
+finished. A surviving counter means setup already finished, so a missing
+document is reported as custody missing with setup hidden and nothing deleted
+or replaced. A setup
+retry rereads a rooted store with no document, validates the journal, store id
+and any wrapped root, and continues or reports the stored definite state
+without deleting the root. Deleting the last wallet keeps the empty document
+present, which remains the ordinary setup-eligible empty-vault state. At
+storage-area install Rust removes only
+abandoned exact-name temporaries
+(`.wallets.bin.<hex>.tmp`, `.attempts.bin.<hex>.tmp`, `.root.prepare.<hex>.tmp`,
+`.root.bin.<hex>.tmp`) without following links; old `.wallet-<UUID>.tmp` names
+are not used. Never treat a committed name as temporary or claim forensic
+erasure from unlinking.
 
 ### Transient inactivity
 
@@ -598,8 +615,8 @@ input is kept outside recordings and retained accessibility observations.
 Unlock, duplicate checks, credential changes, deletion, credential fallback for
 biometric removal, signing, account-QR disclosure and recovery-phrase viewing share
 one durable attempt budget. Opening or dismissing a prompt costs nothing.
-Native code durably reserves and reads back an attempt before Rust compares a
-submitted credential.
+Rust durably reserves and reads back an attempt (with the clock and installed
+vault files) before it compares a submitted credential.
 A valid credential refunds its reservation and clears historical failures at
 most once per hour across all vaults. A success with no remaining history does
 not consume this reset opportunity. Within the hour, only the current reservation

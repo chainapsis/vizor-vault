@@ -521,9 +521,79 @@ final class UnifiedScanTests: XCTestCase {
     return value
   }
 
+  func testSameIdContinuationScanDeliversDirectEventsAfterRetirement() throws {
+    let single = try singlePartRequestFixture()
+    let testId = id
+    try assertUnifiedRequestThroughBridge(frames: [single], afterHidden: { bridge, messenger in
+      var outbound: [FlutterMethodCall] = []
+      self.onMain { messenger.outbound = { outbound.append($0) } }
+      let started = try XCTUnwrap(self.channelCall(messenger, "startUnifiedScan",
+        ["version": 2, "id": testId, "purpose": "any"]) as? [String: Any])
+      let handle = try XCTUnwrap(started["handle"] as? String)
+      let generation = try XCTUnwrap(started["generation"] as? Int64)
+      XCTAssertTrue(self.onMain { bridge.unifiedScans.hasOwner })
+      let event: [String: Any] = [
+        "version": 1, "kind": "sharedSpend", "id": testId, "phase": "scanProgress",
+        "result": ["uniqueFragments": 2, "expectedFragments": 3],
+      ]
+      self.onMain { bridge.handleSigningRoundEvent(event) }
+      XCTAssertTrue(outbound.contains { call in
+        guard call.method == "sharedSpendEvent",
+              let value = call.arguments as? [String: Any] else { return false }
+        return value["id"] as? String == testId && value["phase"] as? String == "scanProgress"
+      }, "A same-id continuation scan has no live selected mailbox and must deliver directly")
+      let command = self.unifiedCommand(id: testId, handle: handle, generation: generation)
+      _ = self.channelCall(messenger, "cancelUnifiedScan", command)
+      _ = self.channelCall(messenger, "acknowledgeUnifiedScanCancelledHidden", command)
+      self.onMain { messenger.outbound = nil }
+    })
+  }
+
+  func testRevokedAndErrorBetweenScanReadyAndReviewAckAreDeliveredAndEndTheScope() throws {
+    let frames = try ordinaryMultipartFrames()
+    let testId = id
+    for phase in ["revoked", "error"] {
+      try assertUnifiedRequestThroughBridge(frames: frames, readyHook: { bridge, messenger, selectedHandle, _ in
+        var outbound: [FlutterMethodCall] = []
+        self.onMain { messenger.outbound = { outbound.append($0) } }
+        if phase == "revoked" {
+          self.onMain { bridge.captureProtectionChanged() }
+        } else {
+          self.onMain { bridge.signingRounds.previewFailed(id: testId, handle: selectedHandle) }
+        }
+        let delivered = outbound.contains { call in
+          guard call.method == "sharedSpendEvent",
+                let value = call.arguments as? [String: Any] else { return false }
+          return value["id"] as? String == testId && value["phase"] as? String == phase
+        }
+        XCTAssertTrue(delivered, "\(phase) must take the direct sharedSpend path while the mailbox is live")
+        if phase == "revoked" {
+          // Native notified the exact owner; product Dart terminates that round.
+          _ = self.channelCall(messenger, "terminateSigningOperation", ["version": 1, "id": testId])
+        }
+        let scopeEnded = self.expectation(description: "\(phase) ends signing scope")
+        func pollScope(_ remaining: Int) {
+          self.onMain {
+            if !bridge.signingRounds.hasOwner || remaining == 0 {
+              scopeEnded.fulfill()
+            } else {
+              DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { pollScope(remaining - 1) }
+            }
+          }
+        }
+        pollScope(150)
+        self.wait(for: [scopeEnded], timeout: 4)
+        self.onMain { XCTAssertFalse(bridge.signingRounds.hasOwner, "\(phase) must end the signing scope") }
+        self.onMain { messenger.outbound = nil }
+      })
+    }
+  }
+
   private func assertUnifiedRequestThroughBridge(
     frames: [String], acknowledgeSelection: Bool = true,
-    selectedHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil
+    selectedHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil,
+    readyHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil,
+    afterHidden: ((NativeBridge, NativeBridgeTestMessenger) throws -> Void)? = nil
   ) throws {
     let admission = IOSRustAdmission(), storageGate = IOSVaultStorageGate()
     let fixture = try VaultTests.realUnifiedBridgeFixture(admission: admission, storageGate: storageGate)
@@ -621,6 +691,8 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertTrue(stopped)
     }
 
+    try readyHook?(bridge, messenger, selectedHandle, expectedFragments)
+
     let terminated = channelCall(messenger, "terminateSigningOperation", ["version": 1, "id": id])
     XCTAssertNil(terminated as? FlutterError)
     let hidden = channelCall(messenger, "acknowledgeScanPresentation", [
@@ -629,6 +701,7 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual((hidden as? [String: Any])?["status"] as? String, "hidden")
     XCTAssertFalse(bridge.cameraAdapter.hasCamera)
     XCTAssertFalse(bridge.unifiedScans.hasOwner)
+    try afterHidden?(bridge, messenger)
   }
 
 }

@@ -305,12 +305,14 @@ extension NativeBridge {
         message: "Setup is unavailable now.")); return
     }
     let ownerTicket = rustAdmission.ticket()
+    let engine = flowContext.credentialMessenger.map { ObjectIdentifier($0 as AnyObject) }
     rustQueue.async {
       let inventory = preflight.isCurrent ? self.flowContext.inspectVaultInventory() : .unavailable
       DispatchQueue.main.async {
         var transferred = false
         defer { preflight.close(); if !transferred { root.close() } }
-        guard preflight.isCurrent, self.lifecycleGate.isCurrent(ticket),
+        guard self.flowContext.credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == engine,
+              preflight.isCurrent, self.lifecycleGate.isCurrent(ticket),
               self.rustAdmission.isCurrent(ownerTicket), self.accountDisplayIsSafe else {
           result(Self.flutterError(code: "vault_inactive", message: "Setup was interrupted.")); return
         }

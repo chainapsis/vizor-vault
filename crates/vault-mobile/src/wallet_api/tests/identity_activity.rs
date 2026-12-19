@@ -555,15 +555,25 @@ fn corrupt_counter_is_repaired_by_the_actual_abi_before_waiting() {
         } else {
             corrupted[20] ^= 1;
         }
+        crate::storage::with_wallet(|files| files.set_test_file("attempts.bin", &corrupted))
+            .unwrap();
         let now = clock();
         assert_eq!(
-            call(8, [&root, &added.doc, &corrupted, &[], &[], &now, &[], &[]]).code,
+            call(8, [&root, &[], &[], &[], &[], &now, &[], &[]]).code,
             OK
         );
-        let delayed = call(
-            2,
-            [&root, &added.doc, &corrupted, &[], &[], &now, &[], &[1]],
+        assert_eq!(
+            crate::storage::with_wallet(|files| files.counter())
+                .unwrap()
+                .map(|value| value.to_vec()),
+            if malformed_length {
+                None
+            } else {
+                Some(corrupted.clone())
+            },
+            "authenticated validate removes only structurally unreadable counters"
         );
+        let delayed = call(2, [&root, &[], &[], &[], &[], &now, &[], &[1]]);
         assert_eq!(delayed.code, DELAYED);
         assert_eq!(delayed.counter.len(), 128);
         assert_eq!(delayed.token, EMPTY_TOKEN);

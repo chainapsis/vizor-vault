@@ -30,7 +30,7 @@ internal class UnifiedScheduler(private val queuedMain: Boolean = false) : Vault
 }
 
 /** Scripted Rust side of the unified flow: states and effects only, no native owners. */
-private class ScriptedUnifiedNative(
+internal class ScriptedUnifiedNative(
     private val selectedAlias: String,
 ) : UnifiedFlowNative {
     var phase = UnifiedPhase.NONE

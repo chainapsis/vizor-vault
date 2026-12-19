@@ -74,7 +74,7 @@ internal data class WalletCredentialBinding(
     }
 }
 
-internal fun readSelectedCredentialBinding(): WalletCredentialBinding = WalletNative.call(22).use { reply ->
+internal fun readSelectedCredentialBinding(): WalletCredentialBinding = WalletNative.call(22, *WalletPackets.credentialBinding()).use { reply ->
     if (reply.outcome != 0) throw walletRefusal(reply)
     WalletCredentialBinding.parse(reply.extra) ?: throw VaultFailure(VaultFailureCode.NATIVE)
 }

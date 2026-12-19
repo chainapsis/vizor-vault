@@ -2,12 +2,15 @@
 """Exercise the real host-built mobile C ABI with frozen synthetic bytes."""
 
 import argparse
+import atexit
 import ctypes
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 import sys
 
@@ -307,7 +310,7 @@ class FinishResult(ctypes.Structure):
 def authorize_public_testnet_fixture(library):
     """Create a real selected public vault and ACK its exact Testnet credential proof.
 
-    Checkpoints use owned memory here; this is C ABI evidence, not OS storage evidence.
+    Uses the installed temporary vault area; this is C ABI evidence, not OS storage evidence.
     """
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {
@@ -335,7 +338,7 @@ def authorize_public_testnet_fixture(library):
             packet[:] = bytes(len(packet))
 
     assert library.vault_viewing_invalidate() == 0
-    root = bytearray(call(0)["extra"])
+    root = bytearray(call(0, (b"", b"", b"", b"", b"", b"", b"", b"\x00"))["extra"])
     document = bytearray(call(1, (root,))["document"])
     counter = bytearray()
     pin = bytearray(b"012345")
@@ -343,24 +346,26 @@ def authorize_public_testnet_fixture(library):
     words = (ctypes.c_uint8 * 48).from_buffer_copy(bytes(46) + b"\x00\x66")
     try:
         def prepare(kind, material=b"", session=b""):
-            reserved = call(2, (root, document, counter, b"", material, clock, session, bytes([kind])))
+            reserved = call(2, (root, b"", b"", b"", material, clock, session, bytes([kind])))
             assert reserved["outcome"] == 0
             counter[:] = reserved["counter"]
-            checked = call(3, (root, document, counter, pin, b"", clock, reserved["token"]))
+            checked = call(3, (root, b"", b"", pin, b"", clock, reserved["token"], b""))
             assert checked["outcome"] == 7
             counter[:] = checked["counter"]
             document[:] = checked["document"]
             return checked
 
         def ack(prepared):
-            value = call(4, (b"", document, counter, b"", b"", b"", prepared["token"]))
+            committed = call(33, (b"", b"", b"", b"", b"", b"", prepared["token"], b""))
+            assert committed["outcome"] == 0
+            value = call(4, (b"", b"", b"", b"", b"", b"", prepared["token"], b""))
             assert value["outcome"] == 0
             return value
 
         authorized = ack(prepare(6))
         draft = library.vault_custody_restore(words, len(words))
         assert draft.status == 0
-        staged = call(14, (root, document, counter, b"", bytes(draft.lease.bytes), b"",
+        staged = call(14, (root, b"", b"", b"", bytes(draft.lease.bytes), b"",
                            authorized["token"], b"\x022026-11"))
         assert staged["outcome"] == 7
         counter[:] = staged["counter"]
@@ -847,6 +852,19 @@ def main():
     assert (after_rejection.status, after_rejection.network, after_rejection.epoch) == (
         initial_network.status, initial_network.network, initial_network.epoch,
     )
+    wallet_storage = tempfile.mkdtemp(prefix="vault-wallet-abi-")
+    atexit.register(shutil.rmtree, wallet_storage, True)
+    storage_path = wallet_storage.encode()
+    storage_source = (ctypes.c_uint8 * len(storage_path)).from_buffer_copy(storage_path)
+    library.vault_storage_install.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_void_p,
+    ]
+    library.vault_storage_install.restype = ctypes.c_uint32
+    try:
+        assert library.vault_storage_install(1, storage_source, len(storage_path), None) == 0
+    finally:
+        ctypes.memset(storage_source, 0, len(storage_source))
+
     generation, authorization = authorize_public_testnet_fixture(library)
     assert library.vault_network_switch_begin(2, generation, 32, None, 0).status == 6
     switch = library.vault_network_switch_begin(2, generation, 32, authorization.bytes, 32)
@@ -883,9 +901,9 @@ def main():
     for operation in ("review", "scanframe", "cancel", "sign", "authorize", "seed", "recover"):
         assert call({"op": operation}) == {"ok": False, "error": "invalid_json"}
 
-    def wallet_call(command, *, root=b"", document=b"", counter=b"", pin=b"",
-                    material=b"", clock=b"", token=b"", kind=b""):
-        packet = wallet_packet((root, document, counter, pin, material, clock, token, kind))
+    def wallet_call(command, *, root=b"", pin=b"", material=b"", clock=b"", token=b"", kind=b""):
+        # Document and counter fields are Rust-owned and must stay empty.
+        packet = wallet_packet((root, b"", b"", pin, material, clock, token, kind))
         try:
             source = (ctypes.c_uint8 * len(packet)).from_buffer(packet)
             status, reply = take(library.vault_wallet_call(command, source, len(packet)))
@@ -895,11 +913,16 @@ def main():
             packet[:] = bytes(len(packet))
 
     # Real native selected-wallet setup, using the same public restored seed.
-    # The host fixture models durable checkpoint/readback in owned memory; it
-    # makes no claim about OS storage or production filesystem persistence.
+    # A temporary installed vault area models Rust-owned wallet files on the
+    # host; document and counter fields stay empty in every command packet.
+    # The earlier public fixture used the same single installed area. Start
+    # this scenario from fresh files while keeping its live selection, so the
+    # next setup refusal is still exercised before the explicit Lock.
+    for name in ("wallets.bin", "attempts.bin", "root.bin", "root.prepare"):
+        (Path(wallet_storage) / name).unlink(missing_ok=True)
     wallet_clock = bytes([0xD1]) * 16 + bytes(8)
     wallet_pin = bytearray(b"012345")
-    root_reply = wallet_call(0)
+    root_reply = wallet_call(0, kind=b"\x00")
     assert root_reply["outcome"] == 0 and len(root_reply["extra"]) == 64
     wallet_root = bytearray(root_reply["extra"])
     empty = wallet_call(1, root=wallet_root)
@@ -916,8 +939,7 @@ def main():
 
     # The earlier selected public fixture is still live. Native setup must refuse
     # to replace it implicitly; retire it explicitly without changing networks.
-    blocked_wallet = wallet_call(2, root=wallet_root, document=wallet_document,
-                                clock=wallet_clock, kind=b"\x06")
+    blocked_wallet = wallet_call(2, root=wallet_root, clock=wallet_clock, kind=b"\x06")
     assert blocked_wallet["outcome"] == 6 and not any(blocked_wallet["token"]), (
         "live-view setup refusal: outcome=" + str(blocked_wallet["outcome"]) +
         " wait=" + str(blocked_wallet["wait"]) +
@@ -929,33 +951,32 @@ def main():
     assert (network_after_retirement.status, network_after_retirement.network, network_after_retirement.epoch) == (
         selected_network.status, selected_network.network, selected_network.epoch,
     )
-    reserved_wallet = wallet_call(2, root=wallet_root, document=wallet_document,
-                                 clock=wallet_clock, kind=b"\x06")
+    reserved_wallet = wallet_call(2, root=wallet_root, clock=wallet_clock, kind=b"\x06")
     assert reserved_wallet["outcome"] == 0 and any(reserved_wallet["token"]), (
         "selected-wallet setup reservation: outcome=" + str(reserved_wallet["outcome"]) +
         " wait=" + str(reserved_wallet["wait"]) +
         " checkpointBytes=" + str(len(reserved_wallet["counter"])))
     assert len(reserved_wallet["counter"]) == 128
     wallet_counter[:] = reserved_wallet["counter"]
-    checked_wallet = wallet_call(3, root=wallet_root, document=wallet_document,
-                                counter=bytes(wallet_counter), pin=wallet_pin,
+    checked_wallet = wallet_call(3, root=wallet_root, pin=wallet_pin,
                                 clock=wallet_clock, token=reserved_wallet["token"])
     assert checked_wallet["outcome"] == 7 and any(checked_wallet["token"])
     persist_wallet_reply(checked_wallet)
-    checked_ack = wallet_call(4, document=bytes(wallet_document), counter=bytes(wallet_counter),
-                              token=checked_wallet["token"])
+    checked_commit = wallet_call(33, token=checked_wallet["token"])
+    assert checked_commit["outcome"] == 0
+    checked_ack = wallet_call(4, token=checked_wallet["token"])
     assert checked_ack["outcome"] == 0 and any(checked_ack["token"])
     setup_draft = secret_call(library.vault_custody_restore, word_bytes)
     assert setup_draft.status == 0
-    staged_wallet = wallet_call(14, root=wallet_root, document=wallet_document,
-                               counter=wallet_counter, material=bytes(setup_draft.lease.bytes),
+    staged_wallet = wallet_call(14, root=wallet_root, material=bytes(setup_draft.lease.bytes),
                                token=checked_ack["token"],
                                kind=b"\x02" + b"2026-11")
     assert staged_wallet["outcome"] == 7 and any(staged_wallet["token"])
     assert len(staged_wallet["extra"]) == 17
     persist_wallet_reply(staged_wallet)
-    setup_ack = wallet_call(4, document=bytes(wallet_document), counter=bytes(wallet_counter),
-                            token=staged_wallet["token"])
+    staged_commit = wallet_call(33, token=staged_wallet["token"])
+    assert staged_commit["outcome"] == 0
+    setup_ack = wallet_call(4, token=staged_wallet["token"])
     assert setup_ack["outcome"] == 0 and not any(setup_ack["token"])
     selected_identity = wallet_call(22)
     assert selected_identity["outcome"] == 0
@@ -1001,27 +1022,24 @@ def main():
             assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
             selected_session = wallet_call(15)
             assert selected_session["outcome"] == 0 and len(selected_session["extra"]) == 8
-            attempt = wallet_call(2, root=wallet_root, document=wallet_document,
-                                  counter=wallet_counter, material=bytes(reserved.lease.bytes),
+            attempt = wallet_call(2, root=wallet_root, material=bytes(reserved.lease.bytes),
                                   clock=wallet_clock, token=selected_session["extra"], kind=b"\x08")
             assert attempt["outcome"] == 0 and any(attempt["token"])
             assert len(attempt["counter"]) == 128
             wallet_counter[:] = attempt["counter"]
-            prepared = wallet_call(3, root=wallet_root, document=wallet_document,
-                                   counter=bytes(wallet_counter), pin=wallet_pin,
+            prepared = wallet_call(3, root=wallet_root, pin=wallet_pin,
                                    clock=wallet_clock, token=attempt["token"])
             assert prepared["outcome"] == 7 and any(prepared["token"])
             assert prepared["document"] == bytes(wallet_document)
             assert prepared["extra"] == selected_identity["extra"]
             persist_wallet_reply(prepared)
-            verified = wallet_call(4, document=bytes(wallet_document), counter=bytes(wallet_counter),
-                                   token=prepared["token"])
+            assert wallet_call(33, token=prepared["token"])["outcome"] == 0
+            verified = wallet_call(4, token=prepared["token"])
             check_account_verification_reply(verified)
             for token in (prepared["token"], verified["token"]):
-                denied = wallet_call(5, root=wallet_root, document=wallet_document, kind=token)
+                denied = wallet_call(5, root=wallet_root, kind=token)
                 assert denied["outcome"] == 6 and not denied["extra"]
-            replay = wallet_call(4, document=bytes(wallet_document), counter=bytes(wallet_counter),
-                                 token=prepared["token"])
+            replay = wallet_call(4, token=prepared["token"])
             assert replay["outcome"] == 6 and not replay["extra"]
             result = take(library.vault_custody_export_finish(reserved.lease))
             assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
@@ -1040,32 +1058,27 @@ def main():
     assert payload == original_payload
     # Purpose 5 is gone at both raw authorization and raw read boundaries.
     retired_intent = bytes([5]) + export_intent
-    retired = wallet_call(2, root=wallet_root, document=wallet_document,
-                          counter=wallet_counter, material=retired_intent,
+    retired = wallet_call(2, root=wallet_root, material=retired_intent,
                           clock=wallet_clock, token=display_session, kind=b"\x07")
     assert retired["outcome"] != 0 and not any(retired["token"])
-    denied = wallet_call(5, root=wallet_root, document=wallet_document,
-                         material=retired_intent, kind=bytes([0x75]) * 32)
+    denied = wallet_call(5, root=wallet_root, material=retired_intent, kind=bytes([0x75]) * 32)
     assert denied["outcome"] != 0 and not denied["extra"]
 
     def authorize_pq_account_read():
         intent = bytes([6]) + export_intent
         session = wallet_call(15)["extra"]
-        attempt = wallet_call(2, root=wallet_root, document=wallet_document,
-                              counter=wallet_counter, material=intent,
+        attempt = wallet_call(2, root=wallet_root, material=intent,
                               clock=wallet_clock, token=session, kind=b"\x07")
         assert attempt["outcome"] == 0 and any(attempt["token"])
         wallet_counter[:] = attempt["counter"]
-        prepared = wallet_call(3, root=wallet_root, document=wallet_document,
-                               counter=wallet_counter, pin=wallet_pin,
+        prepared = wallet_call(3, root=wallet_root, pin=wallet_pin,
                                clock=wallet_clock, token=attempt["token"])
         assert prepared["outcome"] == 7
         persist_wallet_reply(prepared)
-        grant = wallet_call(4, document=wallet_document, counter=wallet_counter,
-                            token=prepared["token"])
+        assert wallet_call(33, token=prepared["token"])["outcome"] == 0
+        grant = wallet_call(4, token=prepared["token"])
         assert grant["outcome"] == 0 and any(grant["token"])
-        read = wallet_call(5, root=wallet_root, document=wallet_document,
-                           material=intent, kind=grant["token"])
+        read = wallet_call(5, root=wallet_root, material=intent, kind=grant["token"])
         assert read["outcome"] == 0 and read["extra"] == payload
         return bytearray(read["extra"])
 

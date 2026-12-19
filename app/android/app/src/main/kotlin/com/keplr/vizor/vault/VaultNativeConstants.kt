@@ -396,6 +396,7 @@ internal object VaultLimits {
     const val SETUP_DRAFT_MS = 300000L
     const val WALLET_DOCUMENT_BYTES = 1652
     const val WALLET_COUNTER_BYTES = 128
+    const val WALLET_ROOT_RECORD_BYTES = 103
     const val VAULT_PAYLOAD_BYTES = 80
     const val SECURITY_LOG_BYTES = 211
     const val SECURITY_LOG_MAX_DAY = 2932896
@@ -407,6 +408,48 @@ internal object VaultLimits {
     const val PASSWORD_MAX_BYTES = 64
     const val PASSPHRASE_BYTES = 256
     const val UR_FRAGMENT_BYTES = 4096
+}
+
+internal object WalletCommand {
+    const val COMMIT = 33
+    const val OBSERVE = 34
+    const val ROOT_RECORD = 35
+    const val READ_ROOT_RECORD = 36
+}
+
+internal object WalletOrphanCode {
+    const val ABSENT = 0
+    const val PREPARE_ONLY = 1
+    const val ROOT_ONLY = 2
+    const val DOCUMENT_ONLY = 3
+    const val BOTH = 4
+    const val CUSTODY_MISSING = 5
+    const val INTERRUPTED_SETUP = 6
+    const val CORRUPT = 7
+    const val UNAVAILABLE = 8
+    const val UNCERTAIN = 9
+}
+
+internal object WalletObserveFlag {
+    const val ROOT_RECORD = 1
+    const val DOCUMENT = 2
+    const val COUNTER = 4
+    const val JOURNAL_PENDING = 8
+    const val JOURNAL_FINISHED = 16
+    const val UNCERTAIN = 32
+}
+
+internal object WalletSettlementResult {
+    const val UNCHANGED = 0
+    const val COMMITTED_CHANGED = 1
+    const val UNCERTAIN = 2
+    const val UNKNOWN_HANDLE = 3
+}
+
+internal object WalletRootFact {
+    const val ABSENT = 0
+    const val KEYCHAIN = 1
+    const val WRAPPED_KEY = 2
 }
 
 internal val AUTO_LOCK_DELAYS = setOf(0, 30, 60)

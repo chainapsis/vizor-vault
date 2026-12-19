@@ -622,7 +622,7 @@ class VaultCoordinatorTest {
             onCustodyAdmission = {},
             nativeAccess = native,
             walletAuthorizationCancel = { token ->
-                if (setupProbe == null) WalletNative.cancel(token)
+                if (setupProbe == null) WalletNative.release(token)
                 else { releasedSetupGrants.add(token.copyOf()); true }
             },
             passcodePresenter = passcodePresenter,

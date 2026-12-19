@@ -242,3 +242,43 @@ fn protection_failure_at_apply_or_verify_is_storage_failure_and_cleans_temporary
     assert!(probe.verify_calls >= 2);
     assert!(probe.apply_calls >= 4);
 }
+
+#[test]
+fn abandoned_temporaries_of_fixed_wallet_names_are_removed_without_following_links() {
+    let f = Fixture::new();
+    let directory = f.open();
+    let old_document = vec![7u8; 32];
+    fs::write(
+        f.directory.join(".wallets.bin.0123456789abcdef.tmp"),
+        &old_document,
+    )
+    .unwrap();
+    fs::write(
+        f.directory.join(".attempts.bin.fedcba9876543210.tmp"),
+        [1u8; 4],
+    )
+    .unwrap();
+    fs::write(f.directory.join(".wallets.bin.nothex.tmp"), [2u8; 4]).unwrap();
+    fs::write(f.directory.join("wallets.bin"), [3u8; 4]).unwrap();
+    directory
+        .remove_abandoned_temporaries(&[b"wallets.bin", b"attempts.bin"])
+        .unwrap();
+    assert!(
+        !f.directory
+            .join(".wallets.bin.0123456789abcdef.tmp")
+            .exists()
+    );
+    assert!(
+        !f.directory
+            .join(".attempts.bin.fedcba9876543210.tmp")
+            .exists()
+    );
+    assert_eq!(
+        fs::read(f.directory.join(".wallets.bin.nothex.tmp")).unwrap(),
+        vec![2; 4]
+    );
+    assert_eq!(
+        fs::read(f.directory.join("wallets.bin")).unwrap(),
+        vec![3; 4]
+    );
+}

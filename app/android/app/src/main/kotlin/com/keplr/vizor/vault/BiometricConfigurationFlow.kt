@@ -69,7 +69,7 @@ internal class BiometricConfigurationFlow<Scope : Any>(
             owner.attemptState.start()
             val received: (Result<ByteArray?>) -> Unit = received@{ outcome ->
                 if (biometricConfiguration !== owner || owner.settled.get()) {
-                    val clean = releaseStaleBiometricAuthorization(outcome.getOrNull(), WalletNative::cancel)
+                    val clean = releaseStaleBiometricAuthorization(outcome.getOrNull(), WalletNative::release)
                     if (!clean) latchBiometricCleanupFault()
                     val deferredStatus = owner.attemptState.finish()
                     try { reply(Result.failure(VaultFailure(if (clean) VaultFailureCode.CANCELLED

@@ -693,6 +693,7 @@ fn selected_event_mailbox_flag_is_a_table_over_phase_and_lifecycle() {
             "{{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"scanReady\",\"result\":{{\"handle\":\"{ready_handle}\"}}}}"
         )
     };
+    let malformed_progress = "{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"scanProgress\",\"result\":{\"uniqueFragments\":2}}";
     let error_event = "{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"error\",\"result\":{\"code\":\"native\"}}";
     let revoked_event = "{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"revoked\",\"result\":{}}";
     let cleanup_event = "{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"cleanupDelayed\",\"result\":{}}";
@@ -703,6 +704,15 @@ fn selected_event_mailbox_flag_is_a_table_over_phase_and_lifecycle() {
     assert_eq!(applied.status, VaultNativeStatus::Ok);
     assert_ne!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
     assert_eq!(snapshot(ticket).revision, 2);
+    let _ = finish_close(ticket, true, false);
+
+    // A repeated progress count is still owned by the live scanning mailbox.
+    let (ticket, expected) = live_mailbox();
+    let applied = selected_event(ticket, &progress_event(1, expected), &handle, u64::MAX);
+    assert_eq!(applied.status, VaultNativeStatus::Ok);
+    assert_eq!(applied.effects, 0);
+    assert_ne!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    assert_eq!(snapshot(ticket).revision, 1);
     let _ = finish_close(ticket, true, false);
 
     // scanReady: live scanning mailbox owns the ready event.
@@ -727,7 +737,7 @@ fn selected_event_mailbox_flag_is_a_table_over_phase_and_lifecycle() {
     let _ = finish_close(ticket, true, false);
 
     // error: always direct, never mailbox-owned.
-    let (ticket, _) = live_mailbox();
+    let (ticket, expected) = live_mailbox();
     let applied = selected_event(ticket, error_event, &handle, u64::MAX);
     assert_eq!(applied.status, VaultNativeStatus::Ok);
     assert_eq!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
@@ -735,10 +745,13 @@ fn selected_event_mailbox_flag_is_a_table_over_phase_and_lifecycle() {
         snapshot(ticket).flags & FLOW_FLAG_MAILBOX_ERROR,
         FLOW_FLAG_MAILBOX_ERROR
     );
+    // A progress event after the mailbox entered error is still not owned.
+    let after_error = selected_event(ticket, &progress_event(2, expected), &handle, u64::MAX);
+    assert_eq!(after_error.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
     let _ = finish_close(ticket, true, false);
 
     // revoked: always direct, never mailbox-owned.
-    let (ticket, _) = live_mailbox();
+    let (ticket, expected) = live_mailbox();
     let applied = selected_event(ticket, revoked_event, &handle, u64::MAX);
     assert_eq!(applied.status, VaultNativeStatus::Ok);
     assert_eq!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
@@ -746,6 +759,34 @@ fn selected_event_mailbox_flag_is_a_table_over_phase_and_lifecycle() {
         snapshot(ticket).flags & FLOW_FLAG_MAILBOX_REVOKED,
         FLOW_FLAG_MAILBOX_REVOKED
     );
+    // A progress event after the mailbox was revoked is still not owned.
+    let after_revoked = selected_event(ticket, &progress_event(2, expected), &handle, u64::MAX);
+    assert_eq!(after_revoked.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    let _ = finish_close(ticket, true, false);
+
+    // Malformed progress moves the mailbox to error, so the bit stays clear.
+    let (ticket, _) = live_mailbox();
+    let malformed = selected_event(ticket, malformed_progress, &handle, u64::MAX);
+    assert_eq!(malformed.status, VaultNativeStatus::Ok);
+    assert_eq!(malformed.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    assert_eq!(
+        snapshot(ticket).flags & FLOW_FLAG_MAILBOX_ERROR,
+        FLOW_FLAG_MAILBOX_ERROR
+    );
+    let _ = finish_close(ticket, true, false);
+
+    // A contract fault also clears the bit for this and later progress.
+    let (ticket, expected) = live_mailbox();
+    let faulted = selected_event(ticket, &progress_event(0, expected), &handle, u64::MAX);
+    assert_eq!(faulted.status, VaultNativeStatus::Internal);
+    assert_eq!(faulted.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    assert_eq!(
+        snapshot(ticket).flags & FLOW_FLAG_MAILBOX_FAULT,
+        FLOW_FLAG_MAILBOX_FAULT
+    );
+    let after_fault = selected_event(ticket, &progress_event(2, expected), &handle, u64::MAX);
+    assert_eq!(after_fault.status, VaultNativeStatus::Internal);
+    assert_eq!(after_fault.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
     let _ = finish_close(ticket, true, false);
 
     // cleanupDelayed: an ignored phase returns status 0 but no mailbox bit.

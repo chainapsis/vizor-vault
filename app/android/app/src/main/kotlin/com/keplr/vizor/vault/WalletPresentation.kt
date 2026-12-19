@@ -27,7 +27,7 @@ internal class WalletPresentation(
             AndroidPassphraseContextKind.UNAVAILABLE -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
         }
 
-        fun read(): WalletPresentation = WalletNative.call(11).use {
+        fun read(): WalletPresentation = WalletNative.call(11, *WalletPackets.presentationRead()).use {
             if (it.outcome != 0) throw walletRefusal(it)
             decode(it.extra)
         }
@@ -46,7 +46,7 @@ internal class WalletPresentation(
             return WalletPresentation(name.takeIf { it.isNotEmpty() }, bytes[130].toInt(), bytes[132].toInt(), month, session)
         }
 
-        fun selectionSessionBytes(): ByteArray = WalletNative.call(15).use {
+        fun selectionSessionBytes(): ByteArray = WalletNative.call(15, *WalletPackets.session()).use {
             if (it.outcome != 0 || it.extra.size != 8 || it.extra.all { byte -> byte == 0.toByte() }) {
                 throw walletRefusal(it)
             }
@@ -59,8 +59,7 @@ internal class WalletPresentation(
         }
 
         fun selectedWalletSummary(session: ByteArray): Pair<Int, Int> = WalletNative.call(
-            21, ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0),
-            ByteArray(0), session
+            21, *WalletPackets.selectedSummary(session),
         ).use {
             if (it.outcome != 0 || it.extra.size != 2 ||
                 it.extra.any { byte -> byte.toInt() !in 1..5 }
@@ -85,8 +84,7 @@ internal class WalletPresentation(
             require(generation > 0uL)
             val bytes = ByteArray(8) { index -> (generation shr (index * 8)).toByte() }
             return WalletNative.call(
-            27, ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0),
-            ByteArray(0), session, bytes
+            27, *WalletPackets.selectedDisplayIdentity(session, bytes),
         ).use {
             if (it.outcome != 0) throw walletRefusal(it)
             decodeDisplayIdentity(it.extra)
@@ -94,8 +92,7 @@ internal class WalletPresentation(
         }
 
         fun binding(networkToken: ByteArray = ByteArray(0)): ByteArray = WalletNative.call(
-            13, ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0),
-            ByteArray(0), networkToken
+            13, *WalletPackets.networkBinding(networkToken),
         ).use {
             if (it.outcome != 0 || it.extra.size != 32) throw walletRefusal(it)
             it.extra.copyOf()

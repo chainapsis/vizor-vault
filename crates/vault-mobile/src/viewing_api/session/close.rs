@@ -3,7 +3,8 @@
 use super::*;
 
 pub(in crate::viewing_api) fn request_close(now: u64) -> Result<(u64, bool), VaultNativeStatus> {
-    let _gate = crate::wallet_api::transition_gate()?;
+    // Publish the request under Viewing only. close_step checks the Lock fence
+    // and any GATE-backed cleanup runs later on the worker, not on this thread.
     let mut owner = healthy_lock()?;
     if owner.session_control.cleanup_faulted() {
         return Err(VaultNativeStatus::Internal);

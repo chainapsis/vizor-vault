@@ -12,9 +12,11 @@ use crate::native_api::VaultNativeStatus;
 
 pub(crate) mod files;
 mod policy;
+pub(crate) mod wallet_files;
 
 use files::{Directory, Protection};
 use policy::policy_setting;
+use wallet_files::WalletFiles;
 
 pub const VAULT_STORAGE_AREA_VAULT: u32 = 1;
 pub const VAULT_STORAGE_AREA_SECURITY_LOG: u32 = 2;
@@ -39,7 +41,7 @@ pub struct VaultStorageProtection {
 }
 
 struct Areas {
-    vault: Option<Directory>,
+    vault: Option<WalletFiles>,
     security_log: Option<Directory>,
     policy: Option<Directory>,
 }
@@ -56,6 +58,21 @@ impl Areas {
 
 static AREAS: Mutex<Areas> = Mutex::new(Areas::new());
 
+#[cfg(test)]
+thread_local! {
+    static WALLET_HOLD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_wallet_hold_count() {
+    WALLET_HOLD_COUNT.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn wallet_hold_count() -> usize {
+    WALLET_HOLD_COUNT.with(|count| count.get())
+}
+
 fn storage_error() -> io::Error {
     io::Error::new(io::ErrorKind::NotFound, "storage area is not installed")
 }
@@ -66,6 +83,18 @@ pub(crate) fn with_policy<R>(body: impl FnOnce(&Directory) -> io::Result<R>) -> 
         .map_err(|_| io::Error::other("storage lock poisoned"))?;
     let directory = areas.policy.as_ref().ok_or_else(storage_error)?;
     body(directory)
+}
+
+pub(crate) fn with_wallet<R>(
+    body: impl FnOnce(&mut WalletFiles) -> io::Result<R>,
+) -> io::Result<R> {
+    #[cfg(test)]
+    WALLET_HOLD_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+    let mut areas = AREAS
+        .lock()
+        .map_err(|_| io::Error::other("storage lock poisoned"))?;
+    let wallet = areas.vault.as_mut().ok_or_else(storage_error)?;
+    body(wallet)
 }
 
 /// Installs one fixed storage area once per process. `area` is
@@ -127,7 +156,12 @@ pub unsafe extern "C" fn vault_storage_install(
                 Err(_) => return VaultNativeStatus::Unavailable,
             };
             match area {
-                VAULT_STORAGE_AREA_VAULT => areas.vault = Some(directory),
+                VAULT_STORAGE_AREA_VAULT => {
+                    let Ok(wallet) = WalletFiles::new(directory) else {
+                        return VaultNativeStatus::Unavailable;
+                    };
+                    areas.vault = Some(wallet);
+                }
                 VAULT_STORAGE_AREA_SECURITY_LOG => areas.security_log = Some(directory),
                 VAULT_STORAGE_AREA_POLICY => areas.policy = Some(directory),
                 _ => return VaultNativeStatus::InvalidInput,
@@ -169,6 +203,62 @@ pub unsafe extern "C" fn vault_policy_setting(
     .unwrap_or(VaultNativeStatus::Internal)
 }
 
+/// XCTest isolation for per-test temporary vault areas. Only the Simulator
+/// Debug testable feature exports this symbol; device and release builds omit it.
+#[cfg(feature = "native-test-isolation")]
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_test_reset_vault_storage() -> VaultNativeStatus {
+    match AREAS.lock() {
+        Ok(mut areas) => {
+            areas.vault = None;
+            VaultNativeStatus::Ok
+        }
+        Err(_) => VaultNativeStatus::Internal,
+    }
+}
+
+#[cfg(test)]
+static TEST_VAULT_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// Installs a fresh vault-area directory for the legacy wallet API tests that
+/// still drive the replacement field contract through their shared call helper.
+#[cfg(test)]
+pub(crate) fn ensure_test_wallet_storage() {
+    {
+        let Ok(areas) = AREAS.lock() else {
+            return;
+        };
+        if areas.vault.is_some() {
+            return;
+        }
+    }
+    let mut nonce = [0u8; 8];
+    if getrandom::fill(&mut nonce).is_err() {
+        return;
+    }
+    let directory = std::env::temp_dir().join(format!(
+        "vault-wallet-helper-{}-{}",
+        std::process::id(),
+        hex::encode(nonce)
+    ));
+    use std::os::unix::ffi::OsStrExt;
+    let path = directory.as_os_str().as_bytes().to_vec();
+    // SAFETY: path is live for this call and host tests use null protection.
+    let status = unsafe {
+        vault_storage_install(
+            VAULT_STORAGE_AREA_VAULT,
+            path.as_ptr(),
+            path.len(),
+            std::ptr::null(),
+        )
+    };
+    if status == VaultNativeStatus::Ok
+        && let Ok(mut tracked) = TEST_VAULT_PATH.lock()
+    {
+        *tracked = Some(directory);
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn reset_for_test() {
     if let Ok(mut areas) = AREAS.lock() {
@@ -183,6 +273,11 @@ pub(crate) fn reset_for_test() {
         areas.security_log = None;
         areas.policy = None;
         AREAS.clear_poison();
+    }
+    if let Ok(mut tracked) = TEST_VAULT_PATH.lock()
+        && let Some(directory) = tracked.take()
+    {
+        let _ = std::fs::remove_dir_all(directory);
     }
     files::clear_fault();
     policy::reset_for_test();

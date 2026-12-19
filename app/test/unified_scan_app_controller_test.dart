@@ -1327,6 +1327,9 @@ void main() {
 
       expect(rig.app.requests.phase, RequestPhase.scanning);
       expect(rig.app.requests.hasOwner, isTrue);
+      expect(rig.app.requests.message, isNull);
+      expect(rig.app.unifiedScanFailureNotice, isNull);
+      expect(rig.app.unified.terminalFailure, isNull);
       expect(rig.request.terminated, isEmpty);
 
       rig.hiddenFrameGate = Completer<void>();
@@ -1334,7 +1337,7 @@ void main() {
         ..selectedPhase = 'scanReady'
         ..selectedRevision = 3
         ..selectedUniqueFragments = 3
-        ..emitSelectedHint();
+        ..emitSelectedHint(3);
       await _flush(10);
       expect(rig.app.requests.phase, RequestPhase.verifying);
       rig.hiddenFrameGate!.complete();

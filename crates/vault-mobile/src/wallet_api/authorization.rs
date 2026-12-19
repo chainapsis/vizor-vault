@@ -2,6 +2,9 @@ use super::*;
 use vault_store::multi_wallet::AttemptKind;
 
 pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    if !f[1].is_empty() || !f[2].is_empty() {
+        return Err(MultiWalletError::InvalidInput);
+    }
     // Each one-use grant is bound to its intent.
     let read_intent = if f[7] == [7] {
         let intent: [u8; 33] = f[4]
@@ -22,27 +25,6 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     } else {
         None
     };
-    let root = RootRecord::from_protected_record(f[0])?;
-    let document = VaultDocument::open(&root, f[1])?;
-    let now = clock(f[5])?;
-    let mut budget = AttemptBudget::restore(
-        &root,
-        (!f[2].is_empty()).then_some(f[2]),
-        document.occupied() != 0,
-        now,
-    )?;
-    if f[2].is_empty() && document.occupied() != 0 {
-        // Persist loss recovery before showing the delay. Recreating this checkpoint on
-        // every retry would restart the maximum wait forever, even without a reboot.
-        return Ok(response(
-            DELAYED,
-            vault_store::multi_wallet::FAILURE_DECAY_MS,
-            &EMPTY_TOKEN,
-            &budget.seal(&root)?,
-            &[],
-            &[],
-        ));
-    }
     let kind = match f[7] {
         [ENTRY_UNLOCK] => AttemptKind::Unlock,
         [ENTRY_ADD] | [ENTRY_ADD, 1] | [ENTRY_NEW_PASSCODE] => AttemptKind::Duplicate,
@@ -51,6 +33,16 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         [7] | [8] | [9] => AttemptKind::Reauthorize,
         _ => return Err(MultiWalletError::InvalidInput),
     };
+    let root = RootRecord::from_protected_record(f[0])?;
+    let now = clock(f[5])?;
+    let session_fence = if f[6].len() == 8 {
+        Some(f[6].try_into().expect("fixed selected session epoch"))
+    } else {
+        None
+    };
+    // The reservation, counter write and readback are one GATE-held step.
+    // Storage leaf locks are taken only below GATE and never held across it;
+    // only file-protection callbacks run inside, with no re-entry or thread hop.
     let mut gate = gate()?;
     if gate.busy
         || gate.entry.is_some()
@@ -60,17 +52,47 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     {
         return Err(MultiWalletError::AttemptInProgress);
     }
+    let document_bytes = crate::storage::with_wallet(|files| files.document_required())
+        .map_err(|_| MultiWalletError::InvalidDocument)?;
+    let document = VaultDocument::open(&root, &document_bytes[..])?;
+    // Only after authenticating the document, an unusable counter is treated
+    // as lost. Re-read once inside the storage lock before unlinking it.
+    let stored_counter = crate::storage::with_wallet(|files| files.counter_or_lost())
+        .map_err(|_| MultiWalletError::InvalidDocument)?;
+    let mut budget = AttemptBudget::restore(
+        &root,
+        stored_counter.as_ref().map(|value| &value[..]),
+        document.occupied() != 0,
+        now,
+    )?;
+    if stored_counter.is_none() && document.occupied() != 0 {
+        // Persist loss recovery before showing the delay. Recreating this checkpoint on
+        // every retry would restart the maximum wait forever, even without a reboot.
+        let sealed = budget.seal(&root)?;
+        crate::storage::with_wallet(|files| files.persist_counter(&sealed))
+            .map_err(|_| MultiWalletError::InvalidDocument)?;
+        return Ok(response(
+            DELAYED,
+            vault_store::multi_wallet::FAILURE_DECAY_MS,
+            &EMPTY_TOKEN,
+            &sealed,
+            &[],
+            &[],
+        ));
+    }
     let reservation = match budget.begin(kind, now, &root) {
         Ok(reservation) => reservation,
         Err(MultiWalletError::Delayed(remaining)) => {
             // restore/begin may have rebased this wait after reboot or clock rollback.
-            // Native must durably publish the new clock before reporting the delay;
-            // otherwise every retry restores the old boot and restarts the wait.
+            // Persist the new checkpoint before reporting the delay.
+            let sealed = budget.seal(&root)?;
+            crate::storage::with_wallet(|files| files.persist_counter(&sealed))
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
             return Ok(response(
                 DELAYED,
                 remaining,
                 &EMPTY_TOKEN,
-                &budget.seal(&root)?,
+                &sealed,
                 &[],
                 &[],
             ));
@@ -157,8 +179,11 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         }
         _ => return Err(MultiWalletError::InvalidDocument),
     };
+    let checkpoint = reservation.checkpoint().to_vec();
+    crate::storage::with_wallet(|files| files.persist_counter(&checkpoint))
+        .map_err(|_| MultiWalletError::InvalidDocument)?;
     let handle = token()?;
-    let result = response(OK, 0, &handle.bytes, reservation.checkpoint(), &[], &[]);
+    let result = response(OK, 0, &handle.bytes, &checkpoint, &[], &[]);
     gate.entry_deadline = Some(match &operation {
         Operation::Change(auth) => auth.deadline,
         Operation::Reauthorize(auth) => auth.deadline,
@@ -169,32 +194,40 @@ pub(super) fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     gate.entry = Some((
         handle,
         Entry::Reserved(Reserved {
-            snapshot: f[1].to_vec(),
+            snapshot: document_bytes,
             budget,
             reservation,
             operation,
+            session_fence,
         }),
     ));
     Ok(result)
 }
 
 pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    if !f[1].is_empty() || !f[2].is_empty() {
+        return Err(MultiWalletError::InvalidInput);
+    }
     let (_worker, epoch, handle, entry) = claim(f[6])?;
     let Entry::Reserved(mut reserved) = entry else {
-        if retire_claim(epoch, handle, entry, None)? {
+        if retire_claim(epoch, handle, entry)? {
             return pending_reply(f[6]);
         }
         return Err(MultiWalletError::InvalidAttempt);
     };
     let result = (|| {
-        if reserved.snapshot != f[1] {
+        let (stored_document, stored_counter) =
+            crate::storage::with_wallet(|files| Ok((files.document_required()?, files.counter()?)))
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+        if reserved.snapshot[..] != stored_document[..] {
             return Err(MultiWalletError::StaleSelection);
         }
+        let stored_counter = stored_counter.ok_or(MultiWalletError::InvalidAttempt)?;
         let root = RootRecord::from_protected_record(f[0])?;
-        let (mut document, committed) = VaultDocument::open_committed(&root, f[1])?;
+        let (mut document, committed) = VaultDocument::open_committed(&root, &stored_document[..])?;
         let mut attempt = reserved
             .budget
-            .acknowledge_reserved(reserved.reservation, f[2])?;
+            .acknowledge_reserved(reserved.reservation, &stored_counter[..])?;
         let pin = Passcode::from_bytes(f[3])?;
         let publication = match reserved.operation {
             Operation::Open(ticket) => match document.unlock(&pin, &mut attempt) {
@@ -290,7 +323,7 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
             Err(error) => return Err(error),
         };
-        let counter = reserved.budget.seal(&root)?;
+        let counter = Zeroizing::new(reserved.budget.seal(&root)?);
         let original_document = reserved.snapshot.clone();
         let staged = match &publication {
             Publication::Open(
@@ -308,23 +341,35 @@ pub(super) fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     pending: Some(write),
                     ..
                 },
-            ) => write.bytes().to_vec(),
-            Publication::Removal(removal) => removal.bytes().to_vec(),
+            ) => Zeroizing::new(write.bytes().to_vec()),
+            Publication::Removal(removal) => Zeroizing::new(removal.bytes().to_vec()),
             _ => reserved.snapshot,
         };
         let remaining_delay_ms = reserved.budget.remaining_delay_ms();
-        publish_prepared(
-            epoch,
-            handle,
-            Prepared {
-                remaining_delay_ms,
-                cleared_failures,
-                original_document,
-                document: staged,
-                counter,
-                publication,
-            },
-        )
+        let session_fence = reserved.session_fence;
+        let commits_counter_early = publication.credential_identity().is_some();
+        let original_counter = if commits_counter_early {
+            Some(counter.clone())
+        } else {
+            Some(stored_counter.clone())
+        };
+        let prepared = Prepared {
+            remaining_delay_ms,
+            cleared_failures,
+            original_document,
+            original_counter,
+            counter_written: commits_counter_early,
+            document: staged,
+            counter,
+            publication,
+            receipt: None,
+            session_fence,
+        };
+        if commits_counter_early {
+            crate::storage::with_wallet(|files| files.persist_counter(&prepared.counter[..]))
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+        }
+        publish_prepared(epoch, handle, prepared)
     })();
     if result.is_err() {
         clear_claim(epoch);
