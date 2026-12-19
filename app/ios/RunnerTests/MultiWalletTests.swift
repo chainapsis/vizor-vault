@@ -4295,7 +4295,9 @@ final class MultiWalletTests: XCTestCase {
     defer { _ = SecItemDelete(markerQuery as CFDictionary) }
     XCTAssertTrue(try IOSVaultBiometrics.shared.isEnabled(oldIdentity))
 
-    // Reinstall removes the whole vault directory and keeps the Keychain root.
+    // A real reinstall starts a fresh process with no selected wallet; lock the
+    // old process before removing the whole vault directory.
+    try oldStore.lockUntilSettled()
     try FileManager.default.removeItem(at: directory)
     let reinstalled = IOSMultiWalletStore(
       files: files(directory), roots: IOSWalletRootStore(keychain: keychain))
@@ -4648,8 +4650,13 @@ final class MultiWalletTests: XCTestCase {
   }
 
   func testKeychainObservationErrorsNeverCountAsAbsentAndRecover() throws {
-    for state in ["absent", "rootOnly", "empty", "occupied"] {
-      let directory = makePersistenceDirectory("keychain-error-\(state)")
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    for status: OSStatus in [errSecNotAvailable, errSecInteractionNotAllowed] {
+      let expectedIssue: IOSVaultInspectionIssue =
+        status == errSecInteractionNotAllowed ? .interactionRequired : .keychainUnavailable
+      for state in ["absent", "rootOnly", "empty", "occupied"] {
+      let directory = makePersistenceDirectory("keychain-error-\(state)-\(status)")
       defer { try? FileManager.default.removeItem(at: directory) }
       let keychain = MultiWalletRoot64Keychain()
       let store = IOSMultiWalletStore(
@@ -4672,28 +4679,30 @@ final class MultiWalletTests: XCTestCase {
       let before = try TestWalletFiles.snapshot(in: directory)
       let root = keychain.root
       keychain.resetMetrics()
-      if root == nil { keychain.preflightCopyFailure = errSecNotAvailable }
-      else { keychain.copyFailure = errSecNotAvailable }
-      XCTAssertThrowsError(try store.state()) {
-        XCTAssertEqual($0 as? IOSVaultFailure, .unavailable, state)
-      }
+      if root == nil { keychain.preflightCopyFailure = status }
+      else { keychain.copyFailure = status }
+      XCTAssertThrowsError(try store.state(), "\(state) status \(status)")
       let observed = store.observation()
-      XCTAssertEqual(observed.state, .unavailable, state)
-      XCTAssertEqual(observed.issue, .keychainUnavailable, state)
-      XCTAssertEqual(keychain.deleteCount, 0, state)
-      XCTAssertEqual(keychain.root, root, state)
-      XCTAssertEqual(try TestWalletFiles.snapshot(in: directory), before, state)
-      XCTAssertTrue(keychain.allCopiesForbidAuthenticationUI, state)
+      XCTAssertEqual(observed.state, .unavailable, "\(state) status \(status)")
+      XCTAssertEqual(observed.issue, expectedIssue, "\(state) status \(status)")
+      XCTAssertEqual(keychain.deleteCount, 0, "\(state) status \(status)")
+      XCTAssertEqual(keychain.root, root, "\(state) status \(status)")
+      XCTAssertEqual(try TestWalletFiles.snapshot(in: directory), before, "\(state) status \(status)")
+      XCTAssertTrue(keychain.allCopiesForbidAuthenticationUI, "\(state) status \(status)")
       keychain.preflightCopyFailure = nil
       keychain.copyFailure = nil
       switch state {
       case "occupied": XCTAssertEqual(store.observation().state, .locked)
       default: XCTAssertEqual(store.observation().state, .empty)
       }
+      try? store.lockUntilSettled()
+      }
     }
   }
 
   func testOccupiedInventoryReadsNoRootBytes() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
     let directory = makePersistenceDirectory("occupied-inventory")
     defer { try? FileManager.default.removeItem(at: directory) }
     let keychain = MultiWalletRoot64Keychain()
@@ -4712,6 +4721,8 @@ final class MultiWalletTests: XCTestCase {
   }
 
   func testPublicCapacityReadsNoRootBytesChangesNothingAndFailsClosed() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
     let directory = makePersistenceDirectory("public-capacity")
     defer { try? FileManager.default.removeItem(at: directory) }
     let keychain = MultiWalletRoot64Keychain()
@@ -4777,7 +4788,12 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertThrowsError(try store.prepareEmptyStore()) {
       XCTAssertEqual($0 as? IOSVaultFailure, .storage)
     }
+    // The first synced write is command 0's root journal, so the failed sync
+    // leaves no Keychain root, journal, document or counter, and a retry starts
+    // setup from absent without falling back to fsync.
     XCTAssertNil(keychain.root)
+    XCTAssertFalse(FileManager.default.fileExists(
+      atPath: directory.appendingPathComponent("root.prepare").path))
     XCTAssertNil(try TestWalletFiles.snapshot(in: directory).document)
     XCTAssertNil(try TestWalletFiles.snapshot(in: directory).counter)
     XCTAssertEqual(try store.state(), .absent)

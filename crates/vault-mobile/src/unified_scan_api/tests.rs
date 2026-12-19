@@ -1,4 +1,6 @@
 use super::*;
+use crate::viewing_api::address_flow;
+use crate::viewing_api::unified_flow::{self, TEST_FRONT};
 use vault_store::native_vault::{PAYLOAD_BYTES, VaultDraft, WORD_COUNT};
 
 fn install_viewing() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
@@ -24,21 +26,28 @@ fn own_address() -> String {
     .unwrap()
 }
 
-/// Adopts through the product entry, then leaves only the bare session.
-fn adopt_address(neutral: VaultNativeToken, address: &[u8]) -> VaultNativeLeaseResult {
-    let ticket = crate::vault_work_begin(VAULT_WORK_UNIFIED_SCAN);
-    assert_ne!(ticket, 0);
-    // SAFETY: The borrowed address remains readable throughout adoption.
-    let status = unsafe {
-        vault_unified_scan_adopt_address(neutral, ticket, address.as_ptr(), address.len())
+fn neutral_token() -> Option<VaultNativeToken> {
+    let owner = OWNER.get()?.lock().ok()?;
+    let SessionState::UnifiedScan(current) = &owner.state else {
+        return None;
     };
-    let lease = address_flow::detach_for_test();
+    Some(VaultNativeToken {
+        bytes: *current.token,
+    })
+}
+
+/// Starts a unified flow through the product entry and adopts the address
+/// candidate Rust classified. The ticket is ended so the test can start again.
+fn adopt_address(address: &str) -> Result<VaultNativeToken, VaultNativeStatus> {
+    let ticket = unified_flow::test_begin_unified(Some(address));
+    let status = crate::vault_unified_scan_adopt_address(ticket);
+    if status != VaultNativeStatus::Ok {
+        unified_flow::test_cancel_and_end(ticket);
+        return Err(status);
+    }
+    let lease = address_flow::detach_for_test().ok_or(VaultNativeStatus::InvalidHandle)?;
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
-    assert_eq!(lease.is_some(), status == VaultNativeStatus::Ok);
-    lease.map_or_else(
-        || VaultNativeLeaseResult::failure(status),
-        VaultNativeLeaseResult::success,
-    )
+    Ok(lease)
 }
 
 #[test]
@@ -47,17 +56,8 @@ fn prepared_quantum_safe_receive_qr_requires_the_current_selection() {
     let payload = install_viewing();
     let identity = viewing_api::snapshot().unwrap().identity;
     let address = identity.prepared_pq_receive_address().unwrap();
-    let adopt = |address: &str| {
-        let neutral = vault_unified_scan_begin();
-        assert_eq!(neutral.status, VaultNativeStatus::Ok);
-        let adopted = adopt_address(neutral.lease, address.as_bytes());
-        assert_eq!(adopted.status, VaultNativeStatus::Ok);
-        adopted.lease
-    };
-    let verify =
-        |lease: VaultNativeToken, address: &str| address_api::verify(&lease, address.as_bytes());
-    let handle = adopt(address);
-    let result = verify(handle.clone(), address);
+    let handle = adopt_address(address).expect("prepared address adopts");
+    let result = address_api::verify(&handle, address.as_bytes());
     assert_eq!(result.status, VaultNativeStatus::Ok);
     assert_eq!(result.verdict, 1);
     assert_eq!(result.receiver_mask, vault_core::address_check::PQ_RECEIVE);
@@ -77,8 +77,8 @@ fn prepared_quantum_safe_receive_qr_requires_the_current_selection() {
         .into_process_viewing_identity_with_passphrase(&passphrase)
         .unwrap();
     let foreign = other.prepared_pq_receive_address().unwrap();
-    let handle = adopt(foreign);
-    let result = verify(handle.clone(), foreign);
+    let handle = adopt_address(foreign).expect("foreign address adopts");
+    let result = address_api::verify(&handle, foreign.as_bytes());
     assert_eq!(result.status, VaultNativeStatus::Ok);
     assert_eq!(
         result.verdict,
@@ -91,7 +91,7 @@ fn prepared_quantum_safe_receive_qr_requires_the_current_selection() {
     );
 
     // Only the exact prepared bytes are ours: a changed form of the same
-    // address is refused before it can reach a verdict.
+    // address never becomes an address candidate.
     let altered = [
         address.to_ascii_uppercase(),
         format!("{address} "),
@@ -105,17 +105,16 @@ fn prepared_quantum_safe_receive_qr_requires_the_current_selection() {
         ),
     ];
     for candidate in &altered {
-        let neutral = vault_unified_scan_begin();
-        assert_eq!(neutral.status, VaultNativeStatus::Ok);
-        let adopted = adopt_address(neutral.lease.clone(), candidate.as_bytes());
-        assert_ne!(adopted.status, VaultNativeStatus::Ok, "{candidate:?}");
-        let _ = crate::vault_native_cancel_handle(neutral.lease);
+        assert!(
+            adopt_address(candidate).is_err(),
+            "altered address must not adopt: {candidate:?}"
+        );
     }
 
-    let stale = adopt(address);
+    let stale = adopt_address(address).expect("fresh address adopts");
     viewing_api::owner().lock().unwrap().generation += 1;
     assert_eq!(
-        verify(stale, address).status,
+        address_api::verify(&stale, address.as_bytes()).status,
         VaultNativeStatus::ViewingStale
     );
 }
@@ -124,9 +123,9 @@ fn prepared_quantum_safe_receive_qr_requires_the_current_selection() {
 fn neutral_address_transfer_is_fresh_exact_and_keeps_invalid_input_scanning() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
-    let neutral = vault_unified_scan_begin();
-    assert_eq!(neutral.status, VaultNativeStatus::Ok);
-    assert_ne!(neutral.lease.bytes, [0; HANDLE_BYTES]);
+    let ticket = unified_flow::test_begin_unified(None);
+    let neutral = neutral_token().expect("neutral owner must be active");
+    assert_ne!(neutral.bytes, [0; HANDLE_BYTES]);
     assert_eq!(
         crate::address_api::address_scan_begin().status,
         VaultNativeStatus::Pending
@@ -137,31 +136,47 @@ fn neutral_address_transfer_is_fresh_exact_and_keeps_invalid_input_scanning() {
     );
 
     let uri = format!("zcash:{}", own_address());
-    let rejected = adopt_address(neutral.lease.clone(), uri.as_bytes());
-    assert_eq!(rejected.status, VaultNativeStatus::InvalidInput);
-    let over_limit = vec![b'a'; MAX_SCANNED_ADDRESS_BYTES + 1];
-    let rejected = adopt_address(neutral.lease.clone(), &over_limit);
-    assert_eq!(rejected.status, VaultNativeStatus::ResourceLimit);
+    // SAFETY: The owned string remains readable for this call.
+    let ignored = unsafe { crate::vault_flow_fragment(ticket, uri.as_ptr(), uri.len()) };
+    assert_eq!(ignored.status, VaultNativeStatus::Ok);
     assert_eq!(
-        crate::vault_native_cancel_handle(neutral.lease),
-        VaultNativeStatus::Ok
+        crate::vault_unified_flow_snapshot(ticket).phase,
+        viewing_api::unified_flow::UNIFIED_PHASE_SCANNING
+    );
+    assert_eq!(
+        neutral_token().map(|token| token.bytes),
+        Some(neutral.bytes)
     );
 
-    let neutral = vault_unified_scan_begin();
     let address = own_address();
-    let adopted = adopt_address(neutral.lease.clone(), address.as_bytes());
-    assert_eq!(adopted.status, VaultNativeStatus::Ok);
-    assert_ne!(adopted.lease.bytes, [0; HANDLE_BYTES]);
-    assert_ne!(adopted.lease.bytes, neutral.lease.bytes);
+    // The same neutral scan still accepts an address after ignored input.
+    // SAFETY: The owned address remains readable for this call.
+    let accepted = unsafe { crate::vault_flow_fragment(ticket, address.as_ptr(), address.len()) };
     assert_eq!(
-        crate::vault_native_cancel_handle(neutral.lease),
+        accepted.effects,
+        viewing_api::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE
+    );
+    let closed = crate::vault_lifecycle_event(
+        viewing_api::unified_flow::LIFECYCLE_UNIFIED_CAMERA_CLOSED,
+        2,
+        TEST_FRONT,
+        ticket,
+    );
+    assert_eq!(closed.status, VaultNativeStatus::Ok);
+    let adopted = crate::vault_unified_scan_adopt_address(ticket);
+    assert_eq!(adopted, VaultNativeStatus::Ok);
+    let handle = address_flow::detach_for_test().expect("address handle");
+    assert_ne!(handle.bytes, neutral.bytes);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(
+        crate::vault_native_cancel_handle(neutral),
         VaultNativeStatus::InvalidHandle
     );
-    let verified = address_api::verify(&adopted.lease, address.as_bytes());
+    let verified = address_api::verify(&handle, address.as_bytes());
     assert_eq!(verified.status, VaultNativeStatus::Ok);
     assert_eq!(verified.verdict, 1);
     assert_eq!(
-        crate::vault_native_cancel_handle(adopted.lease),
+        crate::vault_native_cancel_handle(handle),
         VaultNativeStatus::Ok
     );
 }
@@ -170,8 +185,7 @@ fn neutral_address_transfer_is_fresh_exact_and_keeps_invalid_input_scanning() {
 fn transfer_preserves_selection_and_retires_cancelled_or_stale_neutral() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();
-    let neutral = vault_unified_scan_begin();
-    assert_eq!(neutral.status, VaultNativeStatus::Ok);
+    let ticket = unified_flow::test_begin_unified(None);
     let captured = {
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::UnifiedScan(value) = &owner.state else {
@@ -179,51 +193,66 @@ fn transfer_preserves_selection_and_retires_cancelled_or_stale_neutral() {
         };
         Arc::clone(&value.selection.identity)
     };
+    let neutral = neutral_token().expect("neutral owner must be active");
     let address = own_address();
-    let adopted = adopt_address(neutral.lease.clone(), address.as_bytes());
-    assert_eq!(adopted.status, VaultNativeStatus::Ok);
-    assert_ne!(neutral.lease.bytes, adopted.lease.bytes);
-    let viewing = viewing_api::owner().lock().unwrap();
-    let selected = viewing_api::selected_identity(&viewing).unwrap();
-    assert!(Arc::ptr_eq(&selected, &captured));
-    drop(viewing);
+    // SAFETY: The owned address remains readable for this call.
+    let scanned = unsafe { crate::vault_flow_fragment(ticket, address.as_ptr(), address.len()) };
     assert_eq!(
-        crate::vault_native_cancel_handle(neutral.lease),
+        scanned.effects,
+        viewing_api::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE
+    );
+    let closed = crate::vault_lifecycle_event(
+        viewing_api::unified_flow::LIFECYCLE_UNIFIED_CAMERA_CLOSED,
+        2,
+        TEST_FRONT,
+        ticket,
+    );
+    assert_eq!(closed.status, VaultNativeStatus::Ok);
+    let adopted = crate::vault_unified_scan_adopt_address(ticket);
+    assert_eq!(adopted, VaultNativeStatus::Ok);
+    let adopted_lease = address_flow::detach_for_test().expect("address handle");
+    assert_ne!(neutral.bytes, adopted_lease.bytes);
+    {
+        let viewing = viewing_api::owner().lock().unwrap();
+        let selected = viewing_api::selected_identity(&viewing).unwrap();
+        assert!(Arc::ptr_eq(&selected, &captured));
+    }
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(
+        crate::vault_native_cancel_handle(neutral),
         VaultNativeStatus::InvalidHandle
     );
-
-    assert!(Arc::ptr_eq(&selected, &captured));
-
     assert_eq!(
-        crate::vault_native_cancel_handle(adopted.lease),
+        crate::vault_native_cancel_handle(adopted_lease),
         VaultNativeStatus::Ok
     );
 
-    let expired = vault_unified_scan_begin();
-    assert_eq!(
-        crate::vault_native_cancel_handle(expired.lease.clone()),
-        VaultNativeStatus::Ok
+    // A cancelled candidate releases the neutral session and cannot transfer.
+    let cancelled = unified_flow::test_begin_unified(Some(&address));
+    let cancel = crate::vault_lifecycle_event(
+        viewing_api::unified_flow::LIFECYCLE_UNIFIED_CANCEL,
+        3,
+        TEST_FRONT | crate::VAULT_FACT_DELIBERATE,
+        cancelled,
     );
-
-    let result = adopt_address(expired.lease, address.as_bytes());
-    assert_eq!(result.status, VaultNativeStatus::InvalidHandle);
+    assert_eq!(cancel.status, VaultNativeStatus::Ok);
+    let result = crate::vault_unified_scan_adopt_address(cancelled);
+    assert_eq!(result, VaultNativeStatus::InvalidHandle);
     assert!(matches!(
         OWNER.get().unwrap().lock().unwrap().state,
         SessionState::Idle
     ));
+    unified_flow::test_cancel_and_end(cancelled);
 
-    let stale = vault_unified_scan_begin();
+    // Stale viewing selection refuses transfer and releases the neutral owner.
+    let stale = unified_flow::test_begin_unified(Some(&address));
     viewing_api::owner().lock().unwrap().generation += 1;
-    let result = adopt_address(stale.lease, address.as_bytes());
-    assert_eq!(result.status, VaultNativeStatus::ViewingStale);
+    let result = crate::vault_unified_scan_adopt_address(stale);
+    assert_eq!(result, VaultNativeStatus::ViewingStale);
     assert!(matches!(
         OWNER.get().unwrap().lock().unwrap().state,
         SessionState::Idle
     ));
-    let replacement = vault_unified_scan_begin();
-    assert_eq!(replacement.status, VaultNativeStatus::Ok);
-    assert_eq!(
-        crate::vault_native_cancel_handle(replacement.lease),
-        VaultNativeStatus::Ok
-    );
+    unified_flow::test_cancel_and_end(stale);
+    unified_flow::test_fresh_flow_available();
 }

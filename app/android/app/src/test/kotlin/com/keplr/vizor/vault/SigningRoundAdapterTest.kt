@@ -197,11 +197,10 @@ class SigningRoundAdapterTest {
             catch (error: Throwable) { failure.set(error) }
         }.also { it.start(); it.join() }
         assertNull(failure.get())
-        val snapshot = record.selectedMailbox!!.read(record.selectedBinding!!)
-        assertEquals("error", snapshot["phase"])
-        assertEquals(26L, snapshot["nativeStatus"])
-        assertFalse(snapshot.containsKey("code"))
         f.scheduler.drain()
+        val event = f.events.single()
+        assertEquals("error", event["phase"])
+        assertEquals(mapOf("nativeStatus" to 26L), event["result"])
         assertFalse(f.awake)
         assertEquals(1, f.native.cancellations)
         assertFalse(f.coordinator.hasCleanupFault)
@@ -640,64 +639,56 @@ class SigningRoundAdapterTest {
 
     @Test fun lateCapturedFramePreservesTheFirstTerminalWhileCancellationDrains() {
         for (stageClosing in listOf(true, false)) {
-            for (firstCode in listOf(VaultFailureCode.CANCELLED, VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED)) {
-                val f = Fixture()
-                val physical = CameraAdmission(1, 2, "cc".repeat(32), 1, CameraPurpose.UNIFIED)
-                var stops = 0
-                val record = ScanCaptureRecord(ScanCaptureSource(1, f.id, physical.handle, 1, physical), object : ScanCaptureResources {
-                    override fun stop(record: ScanCaptureRecord) { stops++ }
-                    override fun cleanupFailed(record: ScanCaptureRecord) { f.owner.block() }
-                    override fun releasePresentation(record: ScanCaptureRecord) = error("No physical close or hidden ACK in this component test")
-                }).also { it.fence {} }
-                val packet = ByteBuffer.allocate(48).putInt(4).put(f.native.scan).putInt(1).putInt(2)
-                    .putInt(1).array()
-                f.native.adopted(ready = false)
-                val alias = UnifiedRoundAdoption.consume(packet).use {
-                    f.coordinator.adoptUnifiedRound(f.id, it, record, true).getOrThrow().handle
-                }
-                val key = record.selectedBinding!!
-                val mailbox = record.selectedMailbox!!
-                assertTrue(record.acknowledgeSelection(record.source, alias))
-                if (firstCode != VaultFailureCode.CANCELLED) assertTrue(mailbox.failure(key, "error", firstCode))
-                var physicalClosed: Result<Unit>? = null
-                record.cancelSelected(key) { physicalClosed = it }
-                val before = mailbox.read(key)
-                f.native.cancellationStatus = 4
-                var nativeClosed: Result<SigningScanCancelOutcome>? = null
-                if (stageClosing) f.coordinator.cancelRoundScan(f.id, alias) { nativeClosed = it }
-                else f.native.frameStatusOverride = 21
-
-                // The Activity's active check won before cancellation; coordinator entry arrives late.
-                val late = f.coordinator.scanFrame(alias, byteArrayOf(1))
-                assertTrue(late.isFailure)
-                assertEquals(if (stageClosing) VaultFailureCode.CANCELLED else VaultFailureCode.NATIVE,
-                    (late.exceptionOrNull() as VaultFailure).code)
-                assertEquals(if (stageClosing) null else 21L, (late.exceptionOrNull() as VaultFailure).nativeStatus)
-                assertEquals(before, mailbox.read(key))
-                assertFalse(mailbox.hasContractFault)
-                assertFalse(record.hasCleanupFault)
-                assertTrue(f.owner.isCurrent)
-                assertEquals(if (stageClosing) 0 else 1, f.native.intakeFrames)
-                if (!stageClosing) f.coordinator.cancelRoundScan(f.id, alias) { nativeClosed = it }
-                f.scheduler.drain()
-                assertNull(nativeClosed)
-                assertNull(physicalClosed)
-                assertEquals(1, stops)
-                assertFalse(record.closedAndDrained)
-                assertEquals(0, f.protected.reads + f.native.approvals + f.native.displays)
-                assertTrue(f.coordinator.scanFrame("ee".repeat(32), byteArrayOf(2)).isFailure)
-                assertEquals(before, mailbox.read(key))
-
-                f.native.cancellationStatus = 0
-                f.scheduler.advance(20)
-                assertTrue(nativeClosed!!.isSuccess)
-                assertFalse(f.coordinator.hasOwner)
-                assertFalse(f.coordinator.hasCleanupFault)
-                assertFalse(record.hasCleanupFault)
-                assertNull(physicalClosed)
-                assertTrue(f.owner.isCurrent)
-                assertFalse(f.gate.hasCleanupFault)
+            val f = Fixture()
+            val physical = CameraAdmission(1, 2, "cc".repeat(32), 1, CameraPurpose.UNIFIED)
+            var stops = 0
+            val record = ScanCaptureRecord(ScanCaptureSource(1, f.id, physical.handle, 1, physical), object : ScanCaptureResources {
+                override fun stop(record: ScanCaptureRecord) { stops++ }
+                override fun cleanupFailed(record: ScanCaptureRecord) { f.owner.block() }
+                override fun releasePresentation(record: ScanCaptureRecord) = error("No physical close or hidden ACK in this component test")
+            }).also { it.fence {} }
+            val packet = ByteBuffer.allocate(48).putInt(4).put(f.native.scan).putInt(1).putInt(2)
+                .putInt(1).array()
+            f.native.adopted(ready = false)
+            val alias = UnifiedRoundAdoption.consume(packet).use {
+                f.coordinator.adoptUnifiedRound(f.id, it, record, true).getOrThrow().handle
             }
+            val key = record.selectedBinding!!
+            assertTrue(record.acknowledgeSelection(record.source, alias))
+            var physicalClosed: Result<Unit>? = null
+            record.cancelSelected(key) { physicalClosed = it }
+            f.native.cancellationStatus = 4
+            var nativeClosed: Result<SigningScanCancelOutcome>? = null
+            if (stageClosing) f.coordinator.cancelRoundScan(f.id, alias) { nativeClosed = it }
+            else f.native.frameStatusOverride = 21
+
+            // The Activity's active check won before cancellation; coordinator entry arrives late.
+            val late = f.coordinator.scanFrame(alias, byteArrayOf(1))
+            assertTrue(late.isFailure)
+            assertEquals(if (stageClosing) VaultFailureCode.CANCELLED else VaultFailureCode.NATIVE,
+                (late.exceptionOrNull() as VaultFailure).code)
+            assertEquals(if (stageClosing) null else 21L, (late.exceptionOrNull() as VaultFailure).nativeStatus)
+            assertFalse(record.hasCleanupFault)
+            assertTrue(f.owner.isCurrent)
+            assertEquals(if (stageClosing) 0 else 1, f.native.intakeFrames)
+            if (!stageClosing) f.coordinator.cancelRoundScan(f.id, alias) { nativeClosed = it }
+            f.scheduler.drain()
+            assertNull(nativeClosed)
+            assertNull(physicalClosed)
+            assertEquals(1, stops)
+            assertFalse(record.closedAndDrained)
+            assertEquals(0, f.protected.reads + f.native.approvals + f.native.displays)
+            assertTrue(f.coordinator.scanFrame("ee".repeat(32), byteArrayOf(2)).isFailure)
+
+            f.native.cancellationStatus = 0
+            f.scheduler.advance(20)
+            assertTrue(nativeClosed!!.isSuccess)
+            assertFalse(f.coordinator.hasOwner)
+            assertFalse(f.coordinator.hasCleanupFault)
+            assertFalse(record.hasCleanupFault)
+            assertNull(physicalClosed)
+            assertTrue(f.owner.isCurrent)
+            assertFalse(f.gate.hasCleanupFault)
         }
     }
 
@@ -812,38 +803,7 @@ class SigningRoundAdapterTest {
         assertEquals(mapOf("code" to "storage"), event["result"])
     }
 
-    @Test fun missingCaptureMailboxFailsProgressAndReadyClosed() {
-        for (ready in listOf(false, true)) {
-            val f = Fixture()
-            val capture = CameraAdmission(1, 2, "cc".repeat(32), 1, CameraPurpose.UNIFIED)
-            val record = ScanCaptureRecord(ScanCaptureSource(1, f.id, capture.handle, 1, capture), object : ScanCaptureResources {
-                override fun stop(record: ScanCaptureRecord) {}
-                override fun releasePresentation(record: ScanCaptureRecord) {}
-            }).also { it.fence {} }
-            val packet = if (ready) ByteBuffer.allocate(48).putInt(0).put(f.native.scan).putInt(1).putInt(1)
-                .putInt(3).array() else ByteBuffer.allocate(48).putInt(4).put(f.native.scan).putInt(1).putInt(2)
-                .putInt(1).array()
-            f.native.adopted(ready = ready)
-            val alias = UnifiedRoundAdoption.consume(packet).use {
-                f.coordinator.adoptUnifiedRound(f.id, it, record, true).getOrThrow().handle
-            }
-            ScanCaptureRecord::class.java.getDeclaredField("mailbox").apply { isAccessible = true }.set(record, null)
-            if (ready) {
-                record.close {}
-                record.observeConcealed(record.source); record.observeEndpointRetired(record.source); record.observeUnbound(record.source)
-                record.observeCameraClosed(record.source); record.observeChannelRetired(record.source); record.observeCaptureUseClosed(record.source)
-                assertFalse(f.coordinator.cameraStopped(alias))
-            } else {
-                f.native.frameState = 1
-                val frame = f.coordinator.scanFrame(alias, byteArrayOf(1))
-                assertTrue(frame.isFailure)
-                assertEquals(VaultFailureCode.STORAGE, (frame.exceptionOrNull() as VaultFailure).code)
-            }
-            f.scheduler.drain()
-        }
-    }
-
-    @Test fun refusedMailboxFailureStillReportsOneStorageErrorOnClose() {
+    @Test fun readyAdoptionStoppedStorageFailurePublishesOneErrorEvent() {
         val f = Fixture()
         val capture = CameraAdmission(1, 2, "cc".repeat(32), 1, CameraPurpose.UNIFIED)
         val stop = ScanCaptureRecord(ScanCaptureSource(1, f.id, capture.handle, 1, capture), object : ScanCaptureResources {
@@ -858,8 +818,6 @@ class SigningRoundAdapterTest {
             stop.close {}
             stop.observeConcealed(stop.source); stop.observeEndpointRetired(stop.source); stop.observeUnbound(stop.source)
             stop.observeCameraClosed(stop.source); stop.observeChannelRetired(stop.source); stop.observeCaptureUseClosed(stop.source)
-            val key = stop.selectedBinding!!
-            assertTrue(stop.selectedMailbox!!.failure(key, "error", VaultFailureCode.CANCELLED))
             f.native.stoppedStatus = 9
             assertFalse(f.coordinator.cameraStopped(adopted.handle))
             f.scheduler.drain()

@@ -667,10 +667,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     rustQueue.async { [weak self] in
       let storage = IOSWalletStorage.shared.ensureInstalled()
       let policy = IOSPolicySettings.shared.ensureInstalled()
-      let answer = storage && policy
+      let policyAnswer: (UInt32, UInt32) = policy
         ? IOSPolicySettings.shared.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_BOOTSTRAP, 0,
                                         facts: 0)
         : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
+      let answer = storage ? policyAnswer : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
       if answer.0 != VAULT_STATUS_OK { DispatchQueue.main.async { self?.lifecycle.lockImmediately() } }
     }
     wordCoverObserver = NotificationCenter.default.addObserver(
