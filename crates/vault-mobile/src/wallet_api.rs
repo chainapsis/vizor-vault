@@ -1245,9 +1245,27 @@ pub(crate) fn setup_entry_prepare(ticket: u64) -> Result<WalletSetupEntry, Multi
     Ok(WalletSetupEntry::Addition(attempt))
 }
 
+#[cfg(test)]
+static SETUP_ADDITION_RENEW_BUSY: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn setup_addition_renew_busy_attempts_for_test() -> usize {
+    SETUP_ADDITION_RENEW_BUSY.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[cfg(test)]
+pub(crate) fn set_gate_busy_for_test(busy: bool) {
+    if let Ok(mut gate) = gate() {
+        gate.busy = busy;
+    }
+}
+
 /// Ends a claimed addition flow after its terminal cleanup: renew the one-use
 /// addition permission through the same command 26 rules when cancellation and
 /// quiz cleanup allow it, otherwise lock the wallet. Called with no lock held.
+/// A busy gate is retried with the shared cleanup back-off inside one hard
+/// 120-second total limit instead of locking the wallet at once.
 pub(crate) fn setup_finish_addition(
     attempt: [u8; 8],
     allow_renew: bool,
@@ -1255,8 +1273,28 @@ pub(crate) fn setup_finish_addition(
 ) -> WalletSetupAddition {
     if allow_renew {
         let fields: [&[u8]; 8] = [&[], &[], &[], &[], &[], &[], &attempt, &[]];
-        if addition::renew_addition(fields).is_ok() {
-            return WalletSetupAddition::Renewed;
+        let started = std::time::Instant::now();
+        let mut budget = CleanupBudget::new(0, crate::SESSION_TIMEOUT.as_millis() as u64);
+        let mut delay_ms = CLEANUP_RETRY_FIRST_MS;
+        loop {
+            match addition::renew_addition(fields) {
+                Ok(_) => return WalletSetupAddition::Renewed,
+                Err(MultiWalletError::AttemptInProgress) => {
+                    #[cfg(test)]
+                    SETUP_ADDITION_RENEW_BUSY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    if budget.pending(now_ms) {
+                        break;
+                    }
+                    let sleep_ms = budget.sleep_ms(now_ms, delay_ms);
+                    if sleep_ms == 0 {
+                        continue;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+                    delay_ms = cleanup_next_retry_ms(delay_ms);
+                }
+                Err(_) => break,
+            }
         }
     }
     let epoch = u64::from_be_bytes(attempt);
