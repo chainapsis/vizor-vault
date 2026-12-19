@@ -657,7 +657,8 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
         return CancelOutcome::NoToken;
     };
     let started = std::time::Instant::now();
-    let mut delay_ms = 10u64;
+    let mut budget = super::CleanupBudget::new(0, crate::SESSION_TIMEOUT.as_millis() as u64);
+    let mut delay_ms = super::CLEANUP_RETRY_FIRST_MS;
     loop {
         let reply = steps::cancel(token.as_slice());
         if reply.code == steps::STEP_OK {
@@ -666,11 +667,16 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
         if reply.code != steps::STEP_PENDING {
             return CancelOutcome::Uncertain;
         }
-        if started.elapsed() >= crate::SESSION_TIMEOUT {
+        let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if budget.pending(now_ms) {
             return CancelOutcome::Uncertain;
         }
-        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-        delay_ms = (delay_ms * 2).min(100);
+        let sleep_ms = budget.sleep_ms(now_ms, delay_ms);
+        if sleep_ms == 0 {
+            continue;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+        delay_ms = delay_ms.saturating_mul(2).min(super::CLEANUP_RETRY_MAX_MS);
     }
 }
 
@@ -1112,6 +1118,9 @@ pub extern "C" fn vault_settings_work(ticket: u64) -> VaultSettingsWork {
             return empty();
         }
         flow.taken_revision = Some(flow.revision);
+        if work == VAULT_SETTINGS_WORK_BIOMETRIC_BIND {
+            flow.bind_action_revision = Some(flow.revision);
+        }
         VaultSettingsWork {
             status: VaultNativeStatus::Ok,
             work,
@@ -1704,7 +1713,6 @@ pub extern "C" fn vault_settings_biometric_done(
                 VAULT_SETTINGS_OPERATION_ENABLE => {
                     if outcome == VAULT_SETTINGS_BIOMETRIC_SUCCESS {
                         flow.advance(Phase::BiometricBind, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
-                        flow.bind_action_revision = Some(flow.revision);
                         result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
                     } else if matches!(
                         outcome,

@@ -393,6 +393,91 @@ pub(crate) fn wallet_gate_available_for_release() -> bool {
     }
 }
 
+pub(crate) const CLEANUP_SLEEP_GRACE_MS: u64 = 10_000;
+/// Normal retry pauses are at most 1 s, so a longer silence is a wake gap.
+pub(crate) const CLEANUP_WAKE_GAP_MS: u64 = 1_000;
+pub(crate) const CLEANUP_RETRY_FIRST_MS: u64 = 10;
+pub(crate) const CLEANUP_RETRY_MAX_MS: u64 = 1_000;
+
+/// One cleanup deadline shared by the S6c settings and presentation release
+/// loops. A cleanup still pending when the process slept past its deadline
+/// gets one new 10-second budget; a later gap never renews it. Callers act at
+/// the next retry or at the deadline, whichever is due first.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CleanupBudget {
+    base_ms: u64,
+    grace_until_ms: Option<u64>,
+    last_attempt_ms: u64,
+}
+
+impl CleanupBudget {
+    pub(crate) fn new(now_ms: u64, base_ms: u64) -> Self {
+        Self {
+            base_ms,
+            grace_until_ms: None,
+            last_attempt_ms: now_ms,
+        }
+    }
+
+    pub(crate) fn due_ms(&self) -> u64 {
+        self.grace_until_ms.unwrap_or(self.base_ms)
+    }
+
+    /// Records a PENDING cleanup reply at `now_ms` and returns whether the
+    /// cleanup budget has ended with the claim still held.
+    pub(crate) fn pending(&mut self, now_ms: u64) -> bool {
+        let gap = now_ms.saturating_sub(self.last_attempt_ms) > CLEANUP_WAKE_GAP_MS;
+        self.last_attempt_ms = now_ms;
+        if now_ms < self.base_ms {
+            return false;
+        }
+        if self.grace_until_ms.is_none() {
+            if gap {
+                self.grace_until_ms = Some(now_ms.saturating_add(CLEANUP_SLEEP_GRACE_MS));
+                return false;
+            }
+            return true;
+        }
+        now_ms >= self.due_ms()
+    }
+
+    pub(crate) fn sleep_ms(&self, now_ms: u64, retry_delay_ms: u64) -> u64 {
+        retry_delay_ms.min(self.due_ms().saturating_sub(now_ms))
+    }
+}
+
+#[cfg(test)]
+mod cleanup_budget_tests {
+    use super::*;
+
+    #[test]
+    fn normal_deadline_latches_without_a_sleep_gap() {
+        let mut budget = CleanupBudget::new(1_000, 121_000);
+        let mut now = 1_000;
+        while now < 121_000 {
+            assert!(!budget.pending(now));
+            now += 1_000;
+        }
+        assert!(budget.pending(now));
+        assert!(budget.grace_until_ms.is_none());
+    }
+
+    #[test]
+    fn sleep_gap_grants_one_fixed_ten_second_budget() {
+        let mut budget = CleanupBudget::new(1_000, 121_000);
+        assert!(!budget.pending(1_000));
+        assert!(!budget.pending(200_000));
+        assert_eq!(budget.due_ms(), 210_000);
+        // A second gap inside the budget does not renew it.
+        assert!(!budget.pending(209_999));
+        assert_eq!(budget.due_ms(), 210_000);
+        // Sleeping no longer than the retry or deadline reaches the attempt.
+        assert_eq!(budget.sleep_ms(209_000, 1_000), 1_000);
+        assert_eq!(budget.sleep_ms(209_500, 1_000), 500);
+        assert!(budget.pending(210_000));
+    }
+}
+
 fn gate() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
     match GATE.get_or_init(|| Mutex::new(Gate::default())).lock() {
         Ok(guard) => Ok(guard),

@@ -858,6 +858,10 @@ fn expired_late_bind_retirement_finishes_and_never_stays_busy() {
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
     let bind_snap = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
     let bind_revision = bind_snap.revision;
+    let (work, work_revision, bytes) = work_bytes(ticket);
+    assert_eq!(work, VAULT_SETTINGS_WORK_BIOMETRIC_BIND);
+    assert_eq!(work_revision, bind_revision);
+    assert_eq!(bytes.len(), 17);
     let expired = crate::vault_lifecycle_event(
         LIFECYCLE_WAKE,
         DEADLINE,
@@ -1863,7 +1867,7 @@ fn settings_wait_for_foreground_before_issuing_the_policy_write() {
 }
 
 #[test]
-fn ending_the_work_ticket_finishes_a_never_reported_bind_wait() {
+fn ending_the_work_ticket_finishes_a_taken_bind_wait() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(None);
     let ticket = new_ticket();
@@ -1871,6 +1875,10 @@ fn ending_the_work_ticket_finishes_a_never_reported_bind_wait() {
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
     let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
     assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+    let (work, work_revision, bytes) = work_bytes(ticket);
+    assert_eq!(work, VAULT_SETTINGS_WORK_BIOMETRIC_BIND);
+    assert_eq!(work_revision, bind.revision);
+    assert_eq!(bytes.len(), 17);
     let canceled = cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 1);
     assert_eq!(
         canceled.reply, VAULT_SETTINGS_OUTCOME_NONE,
@@ -2616,5 +2624,168 @@ fn wake_at_or_after_deadline_with_retry_ahead_ends_expired_without_waiting_for_r
         assert_eq!(terminal.action, 0);
         assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_EXPIRED);
         assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
+fn enable_bind_not_taken_is_cancelled_or_expired_by_interruptions_and_ticket_end() {
+    for interruption in [
+        SettingsInterruption::Lock,
+        SettingsInterruption::Cancel,
+        SettingsInterruption::Background,
+        SettingsInterruption::Expire,
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(None);
+        let ticket = new_ticket();
+        let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+        assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+        // Do not call vault_settings_work: native never took the bind.
+        let at = if interruption == SettingsInterruption::Expire {
+            DEADLINE
+        } else {
+            NOW + 1
+        };
+        let interrupted = interrupt_settings(ticket, interruption, at);
+        let expected = if interruption == SettingsInterruption::Expire {
+            VAULT_SETTINGS_OUTCOME_EXPIRED
+        } else {
+            VAULT_SETTINGS_OUTCOME_CANCELLED
+        };
+        if interruption == SettingsInterruption::Cancel {
+            assert_eq!(interrupted.reply, expected);
+        } else {
+            let waiting = snapshot(ticket);
+            assert_eq!(
+                waiting.action, VAULT_SETTINGS_ACTION_CANCEL,
+                "{interruption:?}: an untaken bind is revoked at once"
+            );
+            assert_eq!(waiting.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+        }
+        let finished = cancel(
+            ticket,
+            if interruption == SettingsInterruption::Expire {
+                VAULT_SETTINGS_REASON_EXPIRED
+            } else {
+                VAULT_SETTINGS_REASON_USER
+            },
+            at + 1,
+        );
+        assert_eq!(finished.reply, expected, "{interruption:?}");
+        let terminal = snapshot(ticket);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(terminal.outcome, expected);
+        assert_eq!(h.record, None);
+        assert_eq!(h.retires, 0);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(None);
+        let ticket = new_ticket();
+        let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+        assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0);
+        assert_eq!(ended.outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
+        assert_eq!(h.record, None);
+    }
+}
+
+#[test]
+fn enable_bind_taken_waits_for_interruptions_and_late_retirement() {
+    for interruption in [
+        SettingsInterruption::Lock,
+        SettingsInterruption::Cancel,
+        SettingsInterruption::Background,
+        SettingsInterruption::Expire,
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(None);
+        let ticket = new_ticket();
+        let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+        assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+        let (work, work_revision, bytes) = work_bytes(ticket);
+        assert_eq!(work, VAULT_SETTINGS_WORK_BIOMETRIC_BIND);
+        assert_eq!(work_revision, bind.revision);
+        assert_eq!(bytes.len(), 17);
+        let at = if interruption == SettingsInterruption::Expire {
+            DEADLINE
+        } else {
+            NOW + 1
+        };
+        let interrupted = interrupt_settings(ticket, interruption, at);
+        if interruption == SettingsInterruption::Cancel {
+            assert_eq!(
+                interrupted.reply, VAULT_SETTINGS_OUTCOME_NONE,
+                "cancel waits for the taken bind result"
+            );
+        } else if interruption == SettingsInterruption::Lock {
+            assert_ne!(interrupted.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+        }
+        let waiting = snapshot(ticket);
+        assert_eq!(
+            waiting.action, VAULT_SETTINGS_ACTION_CANCEL,
+            "{interruption:?}: a taken bind waits for its result"
+        );
+        assert_eq!(waiting.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+        let late = work_done(
+            ticket,
+            VAULT_SETTINGS_WORK_BIOMETRIC_BIND,
+            VAULT_SETTINGS_WORK_RESULT_OK,
+            work_revision,
+            &[],
+            at + 2,
+        );
+        assert_eq!(late.reply, VAULT_SETTINGS_OUTCOME_NONE, "{interruption:?}");
+        let retiring = snapshot(ticket);
+        assert_eq!(retiring.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT);
+        assert_eq!(retiring.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+        let (retire, retire_revision, retire_bytes) = work_bytes(ticket);
+        assert_eq!(retire, VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE);
+        assert_eq!(retire_revision, retiring.revision);
+        assert_eq!(retire_bytes.len(), 17);
+        let retired = work_done(
+            ticket,
+            VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE,
+            VAULT_SETTINGS_WORK_RESULT_OK,
+            retiring.revision,
+            &[],
+            at + 3,
+        );
+        let expected = if interruption == SettingsInterruption::Expire {
+            VAULT_SETTINGS_OUTCOME_EXPIRED
+        } else {
+            VAULT_SETTINGS_OUTCOME_CANCELLED
+        };
+        assert_eq!(retired.reply, expected, "{interruption:?}");
+        let terminal = snapshot(ticket);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(terminal.outcome, expected);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(None);
+        let ticket = new_ticket();
+        let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let bind = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND, NOW);
+        assert_eq!(bind.action, VAULT_SETTINGS_ACTION_BIOMETRIC_BIND);
+        let (work, work_revision, bytes) = work_bytes(ticket);
+        assert_eq!(work, VAULT_SETTINGS_WORK_BIOMETRIC_BIND);
+        assert_eq!(work_revision, bind.revision);
+        assert_eq!(bytes.len(), 17);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0);
+        assert_eq!(ended.outcome, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
     }
 }

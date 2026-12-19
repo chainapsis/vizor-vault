@@ -106,7 +106,6 @@ const ROOT_RECORD_BYTES: usize = vault_store::multi_wallet::ROOT_RECORD_BYTES;
 const WALLET_COUNTER_BYTES: usize = vault_store::multi_wallet::COUNTER_BYTES;
 const WALLET_DOCUMENT_BYTES: usize = vault_store::multi_wallet::DOCUMENT_BYTES;
 const PRESENTATION_BYTES: usize = 149;
-const ACK_DEADLINE_MS: u64 = 120_000;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -531,13 +530,27 @@ impl PresentationWrite {
         }
     }
 
+    pub(crate) fn identity_for(&self, ticket: u64) -> Option<[u8; 17]> {
+        self.current(ticket).map(|flow| flow.identity)
+    }
+
     fn resolve_ended_after_cancel(&mut self, ticket: u64, cancel: CancelOutcome) {
         if let Some(flow) = self.current_mut(ticket) {
             resolve_ended_flow(flow, cancel);
         }
     }
 
-    pub(crate) fn ticket_ended(&mut self, ticket: u64) -> Option<EndedPresentationRelease> {
+    fn resolve_ended_proof(&mut self, ticket: u64, outcome: u32) {
+        if let Some(flow) = self.current_mut(ticket) {
+            resolve_ended_proof_flow(flow, outcome);
+        }
+    }
+
+    pub(crate) fn ticket_ended(
+        &mut self,
+        ticket: u64,
+        session_current: bool,
+    ) -> Option<EndedPresentationRelease> {
         let flow = self.flow.as_mut()?;
         if flow.ticket != ticket || !flow.active() {
             return None;
@@ -545,14 +558,28 @@ impl PresentationWrite {
         let fixed_changed = flow.commit_changed;
         let worker_owns_release = flow.step_in_flight;
         let phase = flow.phase;
-        let token = if worker_owns_release || fixed_changed {
+        let proof = if fixed_changed && session_current && !worker_owns_release {
+            Some(EndedPresentationProof::from_flow(flow))
+        } else {
             None
+        };
+        let token = if worker_owns_release {
+            None
+        } else if fixed_changed {
+            if proof.is_some() {
+                flow.token.take()
+            } else {
+                None
+            }
         } else {
             flow.token.take()
         };
         let base_outcome = ended_reason_outcome(flow.cancel_reason);
-        let pending =
-            !fixed_changed && (token.is_some() || (worker_owns_release && flow.commit_sent));
+        let pending = if fixed_changed {
+            session_current && (worker_owns_release || proof.is_some())
+        } else {
+            token.is_some() || (worker_owns_release && flow.commit_sent)
+        };
         let outcome = if fixed_changed {
             VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED
         } else if worker_owns_release && phase == Phase::Commit {
@@ -562,7 +589,15 @@ impl PresentationWrite {
         };
         flow.complete(outcome);
         flow.end_pending_decision = pending;
-        token.map(|token| EndedPresentationRelease { ticket, token })
+        if token.is_some() || proof.is_some() {
+            Some(EndedPresentationRelease {
+                ticket,
+                token,
+                proof,
+            })
+        } else {
+            None
+        }
     }
 }
 
@@ -612,9 +647,85 @@ fn settle_ended_cancel_result(
     Some(result_for(flow, flow.outcome, now_ms))
 }
 
+struct EndedPresentationProof {
+    name: Zeroizing<Vec<u8>>,
+    avatar: u8,
+    identity: [u8; 17],
+}
+
+impl EndedPresentationProof {
+    fn from_flow(flow: &PresentationFlow) -> Self {
+        Self {
+            name: Zeroizing::new(flow.name.to_vec()),
+            avatar: flow.avatar,
+            identity: flow.identity,
+        }
+    }
+}
+
+fn readback_ended_proof(proof: &EndedPresentationProof) -> u32 {
+    let expected_session = healthy_lock()
+        .ok()
+        .and_then(|owner| crate::viewing_api::wallet_settings_current_session(&owner));
+    let Some(session) = expected_session else {
+        return VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED;
+    };
+    let reply = wallet_call(11, [&[]; 8]);
+    if reply.code != steps::STEP_OK {
+        return VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED;
+    }
+    if parse_presentation(&reply.extra, &session, &proof.name, proof.avatar) {
+        VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED
+    } else {
+        VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE
+    }
+}
+
+fn complete_ended_proof(
+    token: Option<Arc<Zeroizing<Vec<u8>>>>,
+    proof: &EndedPresentationProof,
+) -> u32 {
+    if let Some(token) = token {
+        let reply = steps::acknowledge(token.as_slice());
+        if reply.code != steps::STEP_OK {
+            let _ = release_presentation_token(Some(token), true);
+            return VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED;
+        }
+        drop(token);
+    }
+    readback_ended_proof(proof)
+}
+
+fn resolve_ended_proof_flow(flow: &mut PresentationFlow, outcome: u32) {
+    if flow.active() || !flow.end_pending_decision {
+        return;
+    }
+    flow.end_pending_decision = false;
+    if flow.outcome != outcome {
+        flow.complete(outcome);
+    }
+}
+
+fn settle_ended_proof_result(
+    ticket: u64,
+    outcome: u32,
+    now_ms: u64,
+) -> Option<VaultLifecycleResult> {
+    let Ok(mut owner) = healthy_lock() else {
+        return None;
+    };
+    let flow = owner.presentation_write.current_mut(ticket)?;
+    if flow.active() {
+        return None;
+    }
+    resolve_ended_proof_flow(flow, outcome);
+    Some(result_for(flow, flow.outcome, now_ms))
+}
+
 pub(crate) struct EndedPresentationRelease {
     ticket: u64,
-    token: Arc<Zeroizing<Vec<u8>>>,
+    token: Option<Arc<Zeroizing<Vec<u8>>>>,
+    proof: Option<EndedPresentationProof>,
 }
 
 fn apply_ended_release(ticket: u64, token: Arc<Zeroizing<Vec<u8>>>, cancel: CancelOutcome) {
@@ -627,7 +738,26 @@ fn apply_ended_release(ticket: u64, token: Arc<Zeroizing<Vec<u8>>>, cancel: Canc
 }
 
 pub(crate) fn release_ended_token(release: Option<EndedPresentationRelease>) {
-    let Some(EndedPresentationRelease { ticket, token }) = release else {
+    let Some(EndedPresentationRelease {
+        ticket,
+        token,
+        proof,
+    }) = release
+    else {
+        return;
+    };
+    if let Some(proof) = proof {
+        let _ = std::thread::spawn(move || {
+            let outcome = complete_ended_proof(token, &proof);
+            if let Ok(mut owner) = healthy_lock() {
+                owner
+                    .presentation_write
+                    .resolve_ended_proof(ticket, outcome);
+            }
+        });
+        return;
+    }
+    let Some(token) = token else {
         return;
     };
     if crate::wallet_api::wallet_gate_available_for_release()
@@ -838,6 +968,28 @@ fn wallet_call(command: u32, fields: [&[u8]; 8]) -> WalletReply {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static NEXT_PREPARE: std::cell::RefCell<Option<WalletReply>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn take_prepare_override() -> Option<WalletReply> {
+    NEXT_PREPARE.with(|slot| slot.borrow_mut().take())
+}
+
+#[cfg(test)]
+pub(crate) fn set_next_prepare_reply(code: u32, extra: &[u8]) {
+    NEXT_PREPARE.with(|slot| {
+        *slot.borrow_mut() = Some(WalletReply {
+            code,
+            extra: Zeroizing::new(extra.to_vec()),
+            ..WalletReply::default()
+        });
+    });
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CancelOutcome {
     NoToken,
@@ -875,7 +1027,8 @@ fn release_presentation_token(
         return CancelOutcome::NoToken;
     };
     let started = std::time::Instant::now();
-    let mut delay_ms = 10u64;
+    let mut budget = super::CleanupBudget::new(0, crate::SESSION_TIMEOUT.as_millis() as u64);
+    let mut delay_ms = super::CLEANUP_RETRY_FIRST_MS;
     loop {
         let reply = steps::cancel(token.as_slice());
         if reply.code == steps::STEP_OK {
@@ -884,11 +1037,16 @@ fn release_presentation_token(
         if reply.code != steps::STEP_PENDING {
             return CancelOutcome::Uncertain;
         }
-        if started.elapsed() >= std::time::Duration::from_millis(ACK_DEADLINE_MS) {
+        let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if budget.pending(now_ms) {
             return CancelOutcome::Uncertain;
         }
-        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-        delay_ms = (delay_ms * 2).min(100);
+        let sleep_ms = budget.sleep_ms(now_ms, delay_ms);
+        if sleep_ms == 0 {
+            continue;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+        delay_ms = delay_ms.saturating_mul(2).min(super::CLEANUP_RETRY_MAX_MS);
     }
 }
 
@@ -1239,7 +1397,7 @@ pub unsafe extern "C" fn vault_presentation_write_work_done(
 }
 
 fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
-    let (phase, generation, root, token, clock, name, avatar, session, boot) = {
+    let (phase, generation, root, token, clock, name, avatar, session, boot, identity) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused(
                 VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
@@ -1278,17 +1436,22 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         }
         if !live {
             if flow.commit_changed {
-                let token = flow.token.take();
-                let result = {
-                    flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
-                    result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED, now_ms)
-                };
-                drop(owner);
-                drop(token);
-                return result;
+                if !binding_current {
+                    let token = flow.token.take();
+                    let result = {
+                        flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
+                        result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED, now_ms)
+                    };
+                    drop(owner);
+                    drop(token);
+                    return result;
+                }
+                // Same wallet open and no Lock pending: a retired ticket does
+                // not stop the worker from finishing ACK and readback.
+            } else {
+                flow.revoke(VAULT_PRESENTATION_WRITE_REASON_LOCK);
+                return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
             }
-            flow.revoke(VAULT_PRESENTATION_WRITE_REASON_LOCK);
-            return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
         }
         if flow.cancel_reason.is_some() && !flow.commit_changed {
             flow.revoke(
@@ -1315,6 +1478,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             flow.revoke(VAULT_PRESENTATION_WRITE_REASON_SELECTION_REPLACED);
             return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
         }
+        let identity = flow.identity;
         match flow.phase {
             Phase::Prepare => {
                 let Some(root) = flow.root.clone() else {
@@ -1334,6 +1498,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     flow.avatar,
                     flow.session,
                     boot,
+                    identity,
                 )
             }
             Phase::Commit => {
@@ -1352,10 +1517,11 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     None,
                     Some(token),
                     [0u8; 24],
-                    Zeroizing::new(Vec::new()),
+                    Zeroizing::new(flow.name.to_vec()),
                     flow.avatar,
                     flow.session,
                     boot,
+                    identity,
                 )
             }
             Phase::Ack => {
@@ -1372,10 +1538,11 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     None,
                     Some(token),
                     [0u8; 24],
-                    Zeroizing::new(Vec::new()),
+                    Zeroizing::new(flow.name.to_vec()),
                     flow.avatar,
                     flow.session,
                     boot,
+                    identity,
                 )
             }
             Phase::Readback => {
@@ -1396,6 +1563,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     flow.avatar,
                     expected_session,
                     boot,
+                    identity,
                 )
             }
             _ => {
@@ -1411,19 +1579,20 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         Phase::Prepare => {
             let root = root.expect("prepare carries the protected root");
             let avatar = [avatar];
-            let reply = wallet_call(
-                12,
-                [
-                    root.as_slice(),
-                    &[],
-                    &[],
-                    &[],
-                    name.as_slice(),
-                    &clock,
-                    &session,
-                    &avatar,
-                ],
-            );
+            let fields = [
+                root.as_slice(),
+                &[],
+                &[],
+                &[],
+                name.as_slice(),
+                &clock,
+                &session,
+                &avatar,
+            ];
+            #[cfg(test)]
+            let reply = take_prepare_override().unwrap_or_else(|| wallet_call(12, fields));
+            #[cfg(not(test))]
+            let reply = wallet_call(12, fields);
             #[cfg(test)]
             flow_test_hooks::pause(Point::Prepare);
             reply
@@ -1476,9 +1645,35 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
             VaultNativeStatus::Ok,
         );
+        let proof = EndedPresentationProof {
+            name: Zeroizing::new(name.to_vec()),
+            avatar,
+            identity,
+        };
+        let session_open = crate::viewing_api::wallet_settings_identity_current(&owner, &identity);
         drop(owner);
-        if !commit_settled_changed
-            && let Some(cancel) = release_presentation_token_opt(late_token.take())
+        if commit_settled_changed {
+            if session_open {
+                let _ = complete_ended_proof(late_token.take(), &proof);
+            } else {
+                drop(late_token.take());
+            }
+            return result;
+        }
+        if phase == Phase::Ack {
+            if reply.code == steps::STEP_OK {
+                drop(late_token.take());
+                if session_open {
+                    let _ = readback_ended_proof(&proof);
+                }
+            } else if session_open {
+                let _ = release_presentation_token(late_token.take(), true);
+            } else {
+                drop(late_token.take());
+            }
+            return result;
+        }
+        if let Some(cancel) = release_presentation_token_opt(late_token.take())
             && let Some(updated) = settle_ended_cancel_result(ticket, cancel, now_ms)
         {
             return updated;
@@ -1489,12 +1684,63 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     if !flow.active() {
         let outcome = flow.outcome;
         let result = result_for(flow, outcome, now_ms);
+        let proof = EndedPresentationProof::from_flow(flow);
+        let commit_changed = flow.commit_changed;
+        let session_open =
+            crate::viewing_api::wallet_settings_identity_current(&owner, &proof.identity);
         drop(owner);
         if commit_settled_changed {
+            if session_open {
+                let proof_outcome = complete_ended_proof(late_token.take(), &proof);
+                drop(late_token.take());
+                if let Some(updated) = settle_ended_proof_result(ticket, proof_outcome, now_ms) {
+                    return updated;
+                }
+                return result;
+            }
             drop(late_token.take());
             if let Some(updated) =
                 settle_ended_cancel_result(ticket, CancelOutcome::Changed, now_ms)
             {
+                return updated;
+            }
+            return result;
+        }
+        if phase == Phase::Ack {
+            let proof_outcome = if reply.code == steps::STEP_OK {
+                drop(late_token.take());
+                if session_open {
+                    readback_ended_proof(&proof)
+                } else {
+                    VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED
+                }
+            } else {
+                if session_open {
+                    let _ = release_presentation_token(late_token.take(), true);
+                } else {
+                    drop(late_token.take());
+                }
+                VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED
+            };
+            if let Some(updated) = settle_ended_proof_result(ticket, proof_outcome, now_ms) {
+                return updated;
+            }
+            return result;
+        }
+        if phase == Phase::Readback {
+            drop(late_token.take());
+            let proof_outcome = if reply.code == steps::STEP_OK {
+                if parse_presentation(&reply.extra, &session, &name, avatar) {
+                    VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED
+                } else {
+                    VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE
+                }
+            } else if commit_changed {
+                VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED
+            } else {
+                VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE
+            };
+            if let Some(updated) = settle_ended_proof_result(ticket, proof_outcome, now_ms) {
                 return updated;
             }
             return result;
@@ -1545,26 +1791,28 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     }
     match phase {
         Phase::Prepare => {
-            if reply.code == steps::STEP_PENDING || reply.code == steps::STEP_OK {
-                if reply.token.len() != 32
-                    || reply.token_is_empty()
-                    || reply.counter.len() != WALLET_COUNTER_BYTES
-                    || reply.document.len() != WALLET_DOCUMENT_BYTES
-                {
-                    let token = (reply.token.len() == 32 && !reply.token_is_empty())
-                        .then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
-                    let result = {
-                        flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE);
-                        result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE, now_ms)
-                    };
-                    drop(owner);
-                    let _ = release_presentation_token(token, false);
-                    return result;
-                }
+            let valid_prepare = reply.token.len() == 32
+                && !reply.token_is_empty()
+                && reply.counter.len() == WALLET_COUNTER_BYTES
+                && reply.document.len() == WALLET_DOCUMENT_BYTES;
+            if matches!(reply.code, steps::STEP_PENDING | steps::STEP_OK) && valid_prepare {
                 flow.token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
                 flow.root = None;
                 flow.advance(Phase::Commit, VAULT_PRESENTATION_WRITE_ACTION_STEP);
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
+            } else if reply.code == steps::STEP_PENDING && reply.token_is_empty() {
+                flow.repeat(Phase::Prepare, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+                return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
+            } else if matches!(reply.code, steps::STEP_PENDING | steps::STEP_OK) {
+                let token = (reply.token.len() == 32 && !reply.token_is_empty())
+                    .then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
+                let result = {
+                    flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE);
+                    result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE, now_ms)
+                };
+                drop(owner);
+                let _ = release_presentation_token(token, false);
+                return result;
             } else {
                 let outcome = match reply.code {
                     steps::STEP_INVALID => VAULT_PRESENTATION_WRITE_OUTCOME_INVALID_REQUEST,
