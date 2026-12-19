@@ -103,6 +103,8 @@ pub struct VaultExtraWordSnapshot {
     pub flags: u32,
     pub close_ticket: u64,
     pub reserved: u64,
+    /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
+    pub retry_delay_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -339,6 +341,15 @@ impl ExtraWordFlow {
             flags,
             close_ticket: self.close_ticket,
             reserved: 0,
+            retry_delay_ms: self.retry_remaining(),
+        }
+    }
+
+    fn retry_remaining(&self) -> u64 {
+        if self.active() && !self.retired && self.retry_at_ms > self.now_ms {
+            self.retry_at_ms - self.now_ms
+        } else {
+            0
         }
     }
 

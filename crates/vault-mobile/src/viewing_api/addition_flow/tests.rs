@@ -98,7 +98,11 @@ fn effects_done_requires_the_exact_revision_for_clean_and_fault_reports() {
 
 #[test]
 fn snapshot_geometry_and_ack_exact_revision() {
-    assert_eq!(std::mem::size_of::<VaultAdditionSnapshot>(), 32);
+    assert_eq!(std::mem::size_of::<VaultAdditionSnapshot>(), 40);
+    assert_eq!(
+        std::mem::offset_of!(VaultAdditionSnapshot, retry_delay_ms),
+        32
+    );
     let _global = crate::global_c_abi_test_guard();
     let (_root, _doc) = test_wallet_root_and_doc(1);
     let ticket = setup_active_ticket(1_000);

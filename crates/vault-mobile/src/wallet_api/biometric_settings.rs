@@ -130,6 +130,8 @@ pub struct VaultSettingsSnapshot {
     pub revision: u32,
     /// `VAULT_SETTINGS_OUTCOME_*`; zero while active and after cancel cleanup.
     pub outcome: u32,
+    /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
+    pub retry_delay_ms: u64,
 }
 
 #[repr(C)]
@@ -222,6 +224,7 @@ struct SettingsFlow {
     feedback: u32,
     delay_ms: u64,
     delay_until: u64,
+    retry_at_ms: u64,
     retry_delay_ms: u64,
     deadline_ms: u64,
     now_ms: u64,
@@ -273,6 +276,7 @@ impl SettingsFlow {
             feedback: VAULT_SETTINGS_FEEDBACK_NONE,
             delay_ms: 0,
             delay_until: 0,
+            retry_at_ms: 0,
             retry_delay_ms: 0,
             deadline_ms: now_ms.saturating_add(FLOW_TIMEOUT_MS),
             now_ms,
@@ -331,6 +335,7 @@ impl SettingsFlow {
             self.awaiting_foreground = true;
             self.phase = Phase::PolicyWrite;
             self.action = 0;
+            self.retry_at_ms = 0;
             self.retry_delay_ms = 0;
             self.bump();
         }
@@ -356,11 +361,12 @@ impl SettingsFlow {
     fn advance(&mut self, phase: Phase, action: u32) {
         self.phase = phase;
         self.action = action;
+        self.retry_at_ms = 0;
         self.retry_delay_ms = 0;
         self.bump();
     }
 
-    fn repeat(&mut self, phase: Phase, action: u32) {
+    fn repeat(&mut self, phase: Phase, action: u32, now_ms: u64) {
         self.phase = phase;
         self.action = action;
         self.retry_delay_ms = if self.retry_delay_ms == 0 {
@@ -368,7 +374,16 @@ impl SettingsFlow {
         } else {
             (self.retry_delay_ms * 2).min(1_000)
         };
+        self.now_ms = now_ms;
+        self.retry_at_ms = now_ms.saturating_add(self.retry_delay_ms);
         self.bump();
+    }
+
+    fn clear_due_retry(&mut self, now_ms: u64) {
+        self.now_ms = now_ms;
+        if self.retry_at_ms > 0 && now_ms >= self.retry_at_ms {
+            self.retry_at_ms = 0;
+        }
     }
 
     fn next_wake(&self, now_ms: u64) -> Option<u64> {
@@ -376,8 +391,8 @@ impl SettingsFlow {
             return None;
         }
         let deadline = self.deadline_ms - now_ms;
-        if self.retry_delay_ms > 0 {
-            Some(deadline.min(self.retry_delay_ms))
+        if self.retry_at_ms > now_ms {
+            Some(deadline.min(self.retry_at_ms - now_ms))
         } else {
             Some(deadline)
         }
@@ -395,6 +410,15 @@ impl SettingsFlow {
             target: self.target,
             revision: self.revision,
             outcome: self.outcome,
+            retry_delay_ms: self.retry_remaining(),
+        }
+    }
+
+    fn retry_remaining(&self) -> u64 {
+        if self.active() && self.action != 0 && self.retry_at_ms > self.now_ms {
+            self.retry_at_ms - self.now_ms
+        } else {
+            0
         }
     }
 
@@ -459,6 +483,7 @@ impl SettingsFlow {
         }
         self.phase = Phase::Cancel;
         self.action = VAULT_SETTINGS_ACTION_CANCEL;
+        self.retry_at_ms = 0;
         self.retry_delay_ms = 0;
         self.bump();
     }
@@ -467,6 +492,7 @@ impl SettingsFlow {
         self.outcome = outcome;
         self.phase = Phase::Terminal;
         self.action = 0;
+        self.retry_at_ms = 0;
         self.retry_delay_ms = 0;
         self.prepared_outcome = None;
         self.bind_action_revision = None;
@@ -489,6 +515,7 @@ impl SettingsFlow {
         self.phase = Phase::RetireEnrollment;
         self.action = VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT;
         self.prepared_outcome = Some(outcome);
+        self.retry_at_ms = 0;
         self.retry_delay_ms = 0;
         self.bind_action_revision = if late_bind {
             self.bind_action_revision
@@ -784,11 +811,10 @@ impl BiometricSettings {
         let Some(flow) = self.flow.as_mut() else {
             return false;
         };
+        flow.clear_due_retry(now_ms);
         if flow.active() && flow.expired(now_ms) && !flow.durable_wait() {
-            flow.now_ms = now_ms;
             flow.revoke(VAULT_SETTINGS_REASON_EXPIRED);
         } else if flow.active() && flow.awaiting_foreground && foreground {
-            flow.now_ms = now_ms;
             flow.resume_policy_write(true);
         }
         resend || flow.pending_effect()
@@ -809,7 +835,7 @@ impl BiometricSettings {
         let Some(flow) = self.flow.as_mut() else {
             return;
         };
-        flow.now_ms = now_ms;
+        flow.clear_due_retry(now_ms);
         let reason = match event {
             crate::viewing_api::auto_lock::AutoLockEvent::Background => Some(if lock {
                 VAULT_SETTINGS_REASON_LOCK
@@ -1920,7 +1946,7 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
                 return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
             }
             steps::STEP_PENDING => {
-                flow.repeat(Phase::Probe, VAULT_SETTINGS_ACTION_PROBE);
+                flow.repeat(Phase::Probe, VAULT_SETTINGS_ACTION_PROBE, now_ms);
                 return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
             }
             steps::STEP_STALE => {
@@ -2182,7 +2208,7 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             && matches!(reply.code, steps::STEP_STORAGE | steps::STEP_PENDING)
             && settlement.is_none() =>
         {
-            flow.repeat(Phase::Commit, VAULT_SETTINGS_ACTION_STEP);
+            flow.repeat(Phase::Commit, VAULT_SETTINGS_ACTION_STEP, now_ms);
             result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
         }
         _ => {
@@ -2464,7 +2490,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             result
         }
         steps::STEP_PENDING => {
-            flow.repeat(Phase::Ack, VAULT_SETTINGS_ACTION_STEP);
+            flow.repeat(Phase::Ack, VAULT_SETTINGS_ACTION_STEP, now_ms);
             result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
         }
         steps::STEP_STALE => {

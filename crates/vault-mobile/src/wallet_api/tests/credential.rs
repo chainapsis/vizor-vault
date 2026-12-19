@@ -790,11 +790,15 @@ fn credential_numbers_are_additive_and_keep_old_events_bits() {
     assert_eq!(LIFECYCLE_HIDDEN, 39);
     assert_eq!(LIFECYCLE_EFFECTS_DONE, 40);
     // Geometry stays fixed for native decoders.
-    assert_eq!(std::mem::size_of::<VaultCredentialSnapshot>(), 24);
+    assert_eq!(std::mem::size_of::<VaultCredentialSnapshot>(), 32);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, ticket), 0);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, action), 8);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, revision), 12);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, outcome), 16);
+    assert_eq!(
+        std::mem::offset_of!(VaultCredentialSnapshot, retry_delay_ms),
+        24
+    );
     assert_eq!(std::mem::size_of::<VaultCredentialPrompt>(), 24);
     assert_eq!(std::mem::size_of::<VaultCredentialWork>(), 32);
 }

@@ -352,6 +352,8 @@ pub struct VaultCredentialSnapshot {
     pub revision: u32,
     /// `VAULT_CREDENTIAL_OUTCOME_*`: zero while active, then one explicit code.
     pub outcome: u32,
+    /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
+    pub retry_delay_ms: u64,
 }
 
 #[repr(C)]
@@ -603,6 +605,7 @@ struct CredentialFlow {
     settlement_changed: bool,
     commit_sent: bool,
     commit_in_flight: bool,
+    retry_at_ms: u64,
     retry_delay_ms: u64,
     ack_timeout_dispatched: bool,
     root: Option<Arc<Zeroizing<Vec<u8>>>>,
@@ -614,6 +617,7 @@ struct CredentialFlow {
     intent: Zeroizing<Vec<u8>>,
     session: Zeroizing<Vec<u8>>,
     cancel_reason: Option<u32>,
+    release_in_flight: bool,
     end_pending_decision: bool,
     generation: u64,
 }
@@ -667,6 +671,7 @@ impl CredentialFlow {
             settlement_changed: false,
             commit_sent: false,
             commit_in_flight: false,
+            retry_at_ms: 0,
             retry_delay_ms: 0,
             ack_timeout_dispatched: false,
             root: None,
@@ -678,6 +683,7 @@ impl CredentialFlow {
             intent: Zeroizing::new(intent.to_vec()),
             session: Zeroizing::new(session.to_vec()),
             cancel_reason: None,
+            release_in_flight: false,
             end_pending_decision: false,
             generation: 0,
         };
@@ -705,6 +711,7 @@ impl CredentialFlow {
         }
         if self.action != VAULT_CREDENTIAL_ACTION_CANCEL {
             self.action = VAULT_CREDENTIAL_ACTION_CANCEL;
+            self.retry_at_ms = 0;
             self.retry_delay_ms = 0;
             self.bump();
         }
@@ -747,6 +754,15 @@ impl CredentialFlow {
             action: self.action,
             revision: self.revision,
             outcome: self.outcome,
+            retry_delay_ms: self.retry_remaining(),
+        }
+    }
+
+    fn retry_remaining(&self) -> u64 {
+        if self.active() && self.action != 0 && self.retry_at_ms > self.now_ms {
+            self.retry_at_ms - self.now_ms
+        } else {
+            0
         }
     }
 
@@ -773,11 +789,12 @@ impl CredentialFlow {
     fn advance(&mut self, phase: Phase, action: u32) {
         self.phase = phase;
         self.action = action;
+        self.retry_at_ms = 0;
         self.retry_delay_ms = 0;
         self.bump();
     }
 
-    fn repeat_action(&mut self, phase: Phase, action: u32) {
+    fn repeat_action(&mut self, phase: Phase, action: u32, now_ms: u64) {
         self.phase = phase;
         self.action = action;
         self.retry_delay_ms = if self.retry_delay_ms == 0 {
@@ -785,7 +802,16 @@ impl CredentialFlow {
         } else {
             (self.retry_delay_ms * 2).min(1_000)
         };
+        self.now_ms = now_ms;
+        self.retry_at_ms = now_ms.saturating_add(self.retry_delay_ms);
         self.bump();
+    }
+
+    fn clear_due_retry(&mut self, now_ms: u64) {
+        self.now_ms = now_ms;
+        if self.retry_at_ms > 0 && now_ms >= self.retry_at_ms {
+            self.retry_at_ms = 0;
+        }
     }
 
     fn next_wake(&self, now_ms: u64) -> Option<u64> {
@@ -793,7 +819,7 @@ impl CredentialFlow {
             return None;
         }
         let deadline = (now_ms < self.deadline_ms).then(|| self.deadline_ms - now_ms);
-        let retry = (self.retry_delay_ms > 0).then_some(self.retry_delay_ms);
+        let retry = (self.retry_at_ms > now_ms).then(|| self.retry_at_ms - now_ms);
         match (deadline, retry) {
             (Some(left), Some(retry)) => Some(left.min(retry)),
             (Some(left), None) => Some(left),
@@ -842,8 +868,10 @@ impl CredentialFlow {
         self.outcome = outcome;
         self.phase = Phase::Terminal;
         self.action = 0;
+        self.retry_at_ms = 0;
         self.retry_delay_ms = 0;
         self.ack_timeout_dispatched = false;
+        self.release_in_flight = false;
         self.end_pending_decision = false;
         self.bump();
         self.clear_secrets();
@@ -935,7 +963,7 @@ impl CredentialOperations {
         let Some(flow) = self.flow.as_mut() else {
             return;
         };
-        flow.now_ms = now_ms;
+        flow.clear_due_retry(now_ms);
         let revoke = match event {
             AutoLockEvent::Background => Some(if lock {
                 VAULT_CREDENTIAL_REASON_LOCK
@@ -957,13 +985,14 @@ impl CredentialOperations {
                     flow.ack_timeout_dispatched = true;
                     flow.cancel_reason
                         .get_or_insert(VAULT_CREDENTIAL_REASON_EXPIRED);
-                    flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
+                    flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP, now_ms);
                 } else {
                     flow.retry_delay_ms = if flow.retry_delay_ms == 0 {
                         10
                     } else {
                         (flow.retry_delay_ms * 2).min(1_000)
                     };
+                    flow.retry_at_ms = now_ms.saturating_add(flow.retry_delay_ms);
                 }
             } else {
                 flow.revoke(VAULT_CREDENTIAL_REASON_EXPIRED);
@@ -981,14 +1010,14 @@ impl CredentialOperations {
         if flow.deadline_ms <= now_ms {
             flow.drop_grant();
         }
+        flow.clear_due_retry(now_ms);
         if flow.active() && flow.expired(now_ms) {
-            flow.now_ms = now_ms;
             if flow.phase == Phase::Ack {
                 if !flow.ack_timeout_dispatched {
                     flow.ack_timeout_dispatched = true;
                     flow.cancel_reason
                         .get_or_insert(VAULT_CREDENTIAL_REASON_EXPIRED);
-                    flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
+                    flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP, now_ms);
                 }
             } else {
                 flow.revoke(VAULT_CREDENTIAL_REASON_EXPIRED);
@@ -1205,7 +1234,9 @@ fn begin_inner(
         None
     };
     let mut dropped_grants = Vec::new();
+    let mut dropped_ticket = 0u64;
     if let Some(mut old) = owner.operation.flow.take() {
+        dropped_ticket = old.ticket;
         dropped_grants.append(&mut old.dropped_grants);
         if let Some(grant) = old.grant.take()
             && grant.len() == 32
@@ -1235,7 +1266,7 @@ fn begin_inner(
     let result = result_for(&flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     owner.operation.flow = Some(flow);
     drop(owner);
-    release_dropped_grants(dropped_grants);
+    release_credential_grants_off_main(dropped_ticket, dropped_grants);
     result
 }
 
@@ -1409,61 +1440,85 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     }
 }
 
-/// One non-waiting command-10 attempt for a main-thread ticket ending.
-/// `None` means the wallet gate was busy and a cleanup worker must retry.
-fn cancel_wallet_once(token: &[u8]) -> Option<CancelOutcome> {
-    let reply = steps::cancel(token);
-    if reply.code == steps::STEP_OK {
-        Some(cancel_outcome(&reply))
-    } else if reply.code == steps::STEP_PENDING {
-        None
-    } else {
-        Some(CancelOutcome::Uncertain)
-    }
-}
-
 fn reply_grant_token(token: &[u8]) -> Option<Arc<Zeroizing<Vec<u8>>>> {
     (token.len() == 32 && token.iter().any(|byte| *byte != 0))
         .then(|| Arc::new(Zeroizing::new(token.to_vec())))
 }
 
-fn release_dropped_grants(grants: Vec<Zeroizing<Vec<u8>>>) {
-    for grant in grants {
-        let _ = cancel_wallet(Some(Arc::new(grant)));
+/// Starts one shared cleanup worker for held wallet tokens. The worker owns
+/// the 120 s command-10 retry loop off the caller's thread; a failed start or
+/// a worker panic runs `on_failure` instead of blocking or aborting.
+pub(crate) fn release_tokens_off_main<F>(
+    name: &'static str,
+    grants: Vec<Zeroizing<Vec<u8>>>,
+    on_failure: F,
+) where
+    F: Fn() + Send + Sync + 'static,
+{
+    if grants.is_empty() {
+        return;
+    }
+    let failure = Arc::new(on_failure);
+    let panic_failure = Arc::clone(&failure);
+    let started = crate::wallet_api::spawn_cleanup_worker(
+        name,
+        move || {
+            for grant in grants {
+                let _ = cancel_wallet(Some(Arc::new(grant)));
+            }
+        },
+        move || panic_failure(),
+    );
+    if started.is_err() {
+        failure();
     }
 }
 
-/// Releases tokens on a worker path: one attempt when the wallet gate is
-/// free, otherwise a cleanup worker waits and releases them off the caller.
-fn release_dropped_grants_off_main(grants: Vec<Zeroizing<Vec<u8>>>) {
-    for grant in grants {
-        let token = Arc::new(grant);
-        if crate::wallet_api::wallet_gate_available_for_release()
-            && cancel_wallet_once(token.as_slice()).is_some()
-        {
-            continue;
+fn report_credential_cleanup_uncertain(ticket: u64) {
+    let Ok(mut owner) = healthy_lock() else {
+        return;
+    };
+    if let Some(flow) = owner
+        .operation
+        .flow
+        .as_mut()
+        .filter(|flow| flow.ticket == ticket)
+    {
+        if !flow.active() && flow.end_pending_decision {
+            flow.end_pending_decision = false;
+            if flow.outcome != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN {
+                flow.complete(VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+            }
+        } else if flow.outcome != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN {
+            flow.cancel_reason
+                .get_or_insert(VAULT_CREDENTIAL_REASON_USER);
+            flow.complete(VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
         }
-        let _ = std::thread::spawn(move || {
-            let _ = cancel_wallet(Some(token));
-        });
+    } else {
+        owner.session_control.report_cleanup_fault();
     }
+}
+
+fn release_credential_grants_off_main(ticket: u64, grants: Vec<Zeroizing<Vec<u8>>>) {
+    release_tokens_off_main("vault-credential-grants", grants, move || {
+        report_credential_cleanup_uncertain(ticket)
+    });
 }
 
 /// Cancels grants Rust dropped before native could take them. The Viewing
-/// owner is held only long enough to take the tokens; wallet command 10 runs
-/// after it is released.
+/// owner is held only long enough to take the tokens; a cleanup worker runs
+/// wallet command 10 off the caller's thread after that lock is released.
 pub(super) fn release_pending_grants() {
-    let dropped = {
+    let (ticket, dropped) = {
         let Ok(mut owner) = healthy_lock() else {
             return;
         };
-        owner
-            .operation
-            .flow
-            .as_mut()
-            .map_or_else(Vec::new, |flow| std::mem::take(&mut flow.dropped_grants))
+        let Some(flow) = owner.operation.flow.as_mut() else {
+            return;
+        };
+        (flow.ticket, std::mem::take(&mut flow.dropped_grants))
     };
-    release_dropped_grants(dropped);
+    release_credential_grants_off_main(ticket, dropped);
 }
 
 fn clean_before_commit(cancel: CancelOutcome, commit_sent: bool) -> bool {
@@ -1528,32 +1583,34 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
         let commit_sent = flow.commit_sent;
         let token = flow.wallet_token.clone();
         if token.is_none() {
-            let outcome = outcome_for_cancel(CancelOutcome::NoToken, reason, commit_sent);
-            flow.cancel_reason = Some(reason);
+            let stored = *flow.cancel_reason.get_or_insert(reason);
+            let outcome = outcome_for_cancel(CancelOutcome::NoToken, stored, commit_sent);
             flow.complete(outcome);
             return result_for(flow, outcome, now_ms);
         }
         flow.generation = flow.generation.wrapping_add(1);
         flow.action = VAULT_CREDENTIAL_ACTION_CANCEL;
+        flow.release_in_flight = true;
         flow.bump();
         (token, commit_sent)
     };
     let canceled = cancel_wallet(token);
-    let outcome = outcome_for_cancel(canceled, reason, commit_sent);
     let Ok(mut owner) = healthy_lock() else {
-        let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-        result.status = VaultNativeStatus::Internal;
-        return result;
+        return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
     let Some(flow) = owner.operation.current_mut(ticket) else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_ABSENT);
     };
+    flow.release_in_flight = false;
     if !flow.active() {
-        let outcome = flow.outcome;
+        let stored = flow.cancel_reason.unwrap_or(reason);
+        let outcome = outcome_for_cancel(canceled, stored, commit_sent);
+        apply_ended_outcome(flow, outcome);
         flow.drop_grant();
-        return result_for(flow, outcome, now_ms);
+        return result_for(flow, flow.outcome, now_ms);
     }
-    flow.cancel_reason = Some(reason);
+    let stored = *flow.cancel_reason.get_or_insert(reason);
+    let outcome = outcome_for_cancel(canceled, stored, commit_sent);
     flow.complete(outcome);
     result_for(flow, outcome, now_ms)
 }
@@ -1571,6 +1628,7 @@ fn finish_storage_with_cleanup(ticket: u64, now_ms: u64, outcome: u32) -> VaultL
             return result_for(flow, outcome, now_ms);
         }
         flow.generation = flow.generation.wrapping_add(1);
+        flow.release_in_flight = true;
         (flow.wallet_token.take(), flow.commit_sent)
     };
     let cancel = cancel_wallet(token);
@@ -1586,9 +1644,10 @@ fn finish_storage_with_cleanup(ticket: u64, now_ms: u64, outcome: u32) -> VaultL
     let Some(flow) = owner.operation.current_mut(ticket) else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
     };
+    flow.release_in_flight = false;
     if !flow.active() {
-        let outcome = flow.outcome;
-        return result_for(flow, outcome, now_ms);
+        apply_ended_outcome(flow, outcome);
+        return result_for(flow, flow.outcome, now_ms);
     }
     flow.complete(outcome);
     result_for(flow, outcome, now_ms)
@@ -1894,7 +1953,7 @@ unsafe fn credential_probe_impl(
                 return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
             }
             steps::STEP_PENDING => {
-                flow.repeat_action(Phase::Probe, VAULT_CREDENTIAL_ACTION_PROBE);
+                flow.repeat_action(Phase::Probe, VAULT_CREDENTIAL_ACTION_PROBE, now_ms);
                 return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
             }
             steps::STEP_STALE => {
@@ -2187,6 +2246,7 @@ unsafe fn credential_work_done_impl(
                 return result_for(flow, outcome, now_ms);
             }
             flow.generation = flow.generation.wrapping_add(1);
+            flow.release_in_flight = true;
             (flow.wallet_token.take(), flow.commit_sent)
         };
         let canceled = cancel_wallet(token);
@@ -2202,15 +2262,17 @@ unsafe fn credential_work_done_impl(
         let Some(flow) = owner.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
+        flow.release_in_flight = false;
         if !flow.active() {
-            let outcome = flow.outcome;
-            return result_for(flow, outcome, now_ms);
+            apply_ended_outcome(flow, outcome);
+            return result_for(flow, flow.outcome, now_ms);
         }
-        flow.cancel_reason = Some(if outcome == VAULT_CREDENTIAL_OUTCOME_EXPIRED {
-            VAULT_CREDENTIAL_REASON_EXPIRED
-        } else {
-            VAULT_CREDENTIAL_REASON_USER
-        });
+        flow.cancel_reason
+            .get_or_insert(if outcome == VAULT_CREDENTIAL_OUTCOME_EXPIRED {
+                VAULT_CREDENTIAL_REASON_EXPIRED
+            } else {
+                VAULT_CREDENTIAL_REASON_USER
+            });
         flow.complete(outcome);
         result_for(flow, outcome, now_ms)
     } else {
@@ -2470,6 +2532,7 @@ fn biometric_done_inner(
                 return result_for(flow, outcome, now_ms);
             }
             flow.generation = flow.generation.wrapping_add(1);
+            flow.release_in_flight = true;
             (flow.wallet_token.take(), flow.commit_sent)
         };
         let canceled = cancel_wallet(token);
@@ -2488,9 +2551,10 @@ fn biometric_done_inner(
         let Some(flow) = owner.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
+        flow.release_in_flight = false;
         if !flow.active() {
-            let outcome = flow.outcome;
-            return result_for(flow, outcome, now_ms);
+            apply_ended_outcome(flow, outcome);
+            return result_for(flow, flow.outcome, now_ms);
         }
         flow.wallet_token = None;
         flow.identity = None;
@@ -2674,7 +2738,7 @@ fn credential_commit_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     }
                     return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
                 }
-                flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
+                flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP, now_ms);
                 return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
             }
             steps::STEP_STALE => {
@@ -2700,7 +2764,7 @@ fn credential_commit_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             }
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
-        flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
+        flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP, now_ms);
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     }
     let outcome = match (reply.code, settlement) {
@@ -2790,10 +2854,11 @@ fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult
                 flow.note_dropped_grant(reply.token.as_slice());
             }
             flow.complete(outcome);
+            let ticket = flow.ticket;
             let dropped = std::mem::take(&mut flow.dropped_grants);
             let result = result_for(flow, outcome, now_ms);
             drop(owner);
-            release_dropped_grants(dropped);
+            release_credential_grants_off_main(ticket, dropped);
             result
         }
         steps::STEP_PENDING if timed_out => {
@@ -2801,7 +2866,7 @@ fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult
             finish_ack_timeout(ticket, now_ms)
         }
         steps::STEP_PENDING => {
-            flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
+            flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP, now_ms);
             result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
         }
         steps::STEP_MISMATCH | steps::STEP_DUPLICATE | steps::STEP_DELAYED => {
@@ -2867,11 +2932,12 @@ pub unsafe extern "C" fn vault_credential_take_grant(
         let Ok(mut owner) = healthy_lock() else {
             return VaultNativeStatus::Internal;
         };
-        let (status, dropped) = {
+        let (ticket, status, dropped) = {
             let live = owner.private_work.live(ticket);
             let Some(flow) = owner.operation.current_mut(ticket) else {
                 return VaultNativeStatus::InvalidHandle;
             };
+            let flow_ticket = flow.ticket;
             if flow.active() {
                 return VaultNativeStatus::Pending;
             }
@@ -2889,12 +2955,14 @@ pub unsafe extern "C" fn vault_credential_take_grant(
             if refused {
                 flow.drop_grant();
                 (
+                    flow_ticket,
                     VaultNativeStatus::InvalidHandle,
                     std::mem::take(&mut flow.dropped_grants),
                 )
             } else if let Some(grant) = flow.grant.take() {
                 if grant.len() != 32 || grant.iter().all(|byte| *byte == 0) {
                     (
+                        flow_ticket,
                         VaultNativeStatus::InvalidHandle,
                         std::mem::take(&mut flow.dropped_grants),
                     )
@@ -2904,19 +2972,21 @@ pub unsafe extern "C" fn vault_credential_take_grant(
                     let out = unsafe { std::slice::from_raw_parts_mut(out, 32) };
                     out.copy_from_slice(grant.as_slice());
                     (
+                        flow_ticket,
                         VaultNativeStatus::Ok,
                         std::mem::take(&mut flow.dropped_grants),
                     )
                 }
             } else {
                 (
+                    flow_ticket,
                     VaultNativeStatus::InvalidHandle,
                     std::mem::take(&mut flow.dropped_grants),
                 )
             }
         };
         drop(owner);
-        release_dropped_grants(dropped);
+        release_credential_grants_off_main(ticket, dropped);
         status
     }))
     .unwrap_or_else(|_| {
@@ -3119,8 +3189,8 @@ struct EndedCredentialRelease {
 /// Ends an active flow for a finishing work ticket without waiting on the
 /// wallet gate. Durable ACK and enrollment cleanup keep their in-flight
 /// result. Otherwise the flow ends now as cancelled or expired; a held wallet
-/// token is returned for an off-main release that resolves the outcome when
-/// command 10 reports.
+/// token or an in-flight worker release is tracked so the outcome stays
+/// uncertain until the real command-10 answer settles.
 fn end_flow_without_waiting(
     flow: &mut CredentialFlow,
     reason: u32,
@@ -3134,29 +3204,44 @@ fn end_flow_without_waiting(
         flow.cancel_reason.get_or_insert(reason);
         return None;
     }
+    let stored_reason = *flow.cancel_reason.get_or_insert(reason);
     let commit_sent = flow.commit_sent;
     let token = flow.wallet_token.take();
-    flow.cancel_reason = Some(reason);
-    let outcome = outcome_for_cancel(CancelOutcome::NoToken, reason, commit_sent);
+    let release_pending = token.is_some() || flow.release_in_flight;
+    let first = if release_pending {
+        CancelOutcome::Unknown
+    } else {
+        CancelOutcome::NoToken
+    };
+    let outcome = outcome_for_cancel(first, stored_reason, commit_sent);
     flow.complete(outcome);
-    let token = token?;
+    if !release_pending {
+        return None;
+    }
     flow.end_pending_decision = true;
-    Some(EndedCredentialRelease {
+    token.map(|token| EndedCredentialRelease {
         ticket: flow.ticket,
         token,
     })
+}
+
+fn apply_ended_outcome(flow: &mut CredentialFlow, outcome: u32) {
+    if flow.active() || !flow.end_pending_decision {
+        return;
+    }
+    flow.end_pending_decision = false;
+    if outcome != flow.outcome {
+        flow.complete(outcome);
+    }
 }
 
 fn resolve_ended_after_cancel(flow: &mut CredentialFlow, cancel: CancelOutcome) {
     if flow.active() || !flow.end_pending_decision {
         return;
     }
-    flow.end_pending_decision = false;
     let reason = flow.cancel_reason.unwrap_or(VAULT_CREDENTIAL_REASON_USER);
     let outcome = outcome_for_cancel(cancel, reason, flow.commit_sent);
-    if outcome != flow.outcome {
-        flow.complete(outcome);
-    }
+    apply_ended_outcome(flow, outcome);
 }
 
 fn apply_ended_credential_release(ticket: u64, cancel: CancelOutcome) {
@@ -3177,24 +3262,27 @@ fn release_ended_credential(release: Option<EndedCredentialRelease>) {
     let Some(EndedCredentialRelease { ticket, token }) = release else {
         return;
     };
-    if crate::wallet_api::wallet_gate_available_for_release()
-        && let Some(cancel) = cancel_wallet_once(token.as_slice())
-    {
-        apply_ended_credential_release(ticket, cancel);
-        return;
+    let worker_token = Arc::clone(&token);
+    let started = crate::wallet_api::spawn_cleanup_worker(
+        "vault-credential-release",
+        move || {
+            let cancel = cancel_wallet(Some(worker_token));
+            apply_ended_credential_release(ticket, cancel);
+        },
+        move || apply_ended_credential_release(ticket, CancelOutcome::Uncertain),
+    );
+    if started.is_err() {
+        apply_ended_credential_release(ticket, CancelOutcome::Uncertain);
     }
-    let _ = std::thread::spawn(move || {
-        let cancel = cancel_wallet(Some(Arc::clone(&token)));
-        apply_ended_credential_release(ticket, cancel);
-    });
+    drop(token);
 }
 
 /// Ends the credential flow owned by a finishing work ticket, or the active
 /// credential child of a finishing parent ticket, without waiting on the
-/// wallet gate. Held tokens and grants are handed to a cleanup worker when the
-/// gate is busy.
+/// wallet gate. Held tokens and grants are handed to one shared cleanup
+/// worker; a failed start or worker panic resolves the flow as uncertain.
 pub(super) fn parent_work_ended(parent: u64) {
-    let (ended, dropped) = {
+    let (ended, dropped_ticket, dropped) = {
         let Ok(mut owner) = healthy_lock() else {
             return;
         };
@@ -3221,15 +3309,14 @@ pub(super) fn parent_work_ended(parent: u64) {
                 }
             }
         }
-        let dropped = owner
-            .operation
-            .flow
-            .as_mut()
-            .map_or_else(Vec::new, |flow| std::mem::take(&mut flow.dropped_grants));
-        (ended, dropped)
+        let (dropped_ticket, dropped) = owner.operation.flow.as_mut().map_or_else(
+            || (0, Vec::new()),
+            |flow| (flow.ticket, std::mem::take(&mut flow.dropped_grants)),
+        );
+        (ended, dropped_ticket, dropped)
     };
     release_ended_credential(ended);
-    release_dropped_grants_off_main(dropped);
+    release_credential_grants_off_main(dropped_ticket, dropped);
 }
 
 /// Acknowledges the exact ticket and action revision. An old or foreign
@@ -3260,7 +3347,7 @@ fn credential_ack_action_impl(ticket: u64, revision: u32, now_ms: u64) -> VaultL
 /// Repeats the pending credential effect after any ordinary lifecycle event
 /// and adds the credential deadline to the single wake when due.
 pub(super) fn credential_follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let dropped = {
+    let (ticket, dropped) = {
         let Ok(mut owner) = healthy_lock() else {
             return;
         };
@@ -3275,13 +3362,12 @@ pub(super) fn credential_follow(now_ms: u64, result: &mut VaultLifecycleResult) 
                 result.wake_ms.min(wake)
             };
         }
-        owner
-            .operation
-            .flow
-            .as_mut()
-            .map_or_else(Vec::new, |flow| std::mem::take(&mut flow.dropped_grants))
+        owner.operation.flow.as_mut().map_or_else(
+            || (0, Vec::new()),
+            |flow| (flow.ticket, std::mem::take(&mut flow.dropped_grants)),
+        )
     };
-    release_dropped_grants(dropped);
+    release_credential_grants_off_main(ticket, dropped);
 }
 
 #[cfg(test)]

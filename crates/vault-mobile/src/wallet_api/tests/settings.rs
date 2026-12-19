@@ -1534,11 +1534,15 @@ fn enable_failed_readback_retires_new_enrollment_before_storage_failure() {
 #[test]
 fn settings_surface_is_neutral_without_a_flow_and_exports_have_geometry() {
     let _guard = crate::lock_process_owner_for_test();
-    assert_eq!(std::mem::size_of::<VaultSettingsSnapshot>(), 32);
+    assert_eq!(std::mem::size_of::<VaultSettingsSnapshot>(), 40);
     assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, ticket), 0);
     assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, action), 12);
     assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, revision), 20);
     assert_eq!(std::mem::offset_of!(VaultSettingsSnapshot, outcome), 24);
+    assert_eq!(
+        std::mem::offset_of!(VaultSettingsSnapshot, retry_delay_ms),
+        32
+    );
     assert_eq!(std::mem::size_of::<VaultSettingsPrompt>(), 24);
     assert_eq!(std::mem::size_of::<VaultSettingsWork>(), 32);
     let unknown = snapshot(0xDEAD_BEEF);

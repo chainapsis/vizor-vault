@@ -90,11 +90,15 @@ fn policy_decode_rejects_unknown_or_inconsistent_states() {
 
 #[test]
 fn snapshot_prompt_and_work_geometry_and_no_secret_fields() {
-    assert_eq!(std::mem::size_of::<VaultCredentialSnapshot>(), 24);
+    assert_eq!(std::mem::size_of::<VaultCredentialSnapshot>(), 32);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, ticket), 0);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, action), 8);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, revision), 12);
     assert_eq!(std::mem::offset_of!(VaultCredentialSnapshot, outcome), 16);
+    assert_eq!(
+        std::mem::offset_of!(VaultCredentialSnapshot, retry_delay_ms),
+        24
+    );
     assert_eq!(std::mem::size_of::<VaultCredentialPrompt>(), 24);
     assert_eq!(std::mem::size_of::<VaultCredentialWork>(), 32);
     let snapshot = VaultCredentialSnapshot {
@@ -102,6 +106,7 @@ fn snapshot_prompt_and_work_geometry_and_no_secret_fields() {
         action: VAULT_CREDENTIAL_ACTION_PROMPT,
         revision: 3,
         outcome: VAULT_CREDENTIAL_OUTCOME_NONE,
+        retry_delay_ms: 0,
     };
     let debug = format!("{snapshot:?}");
     assert!(!debug.contains("012345"));

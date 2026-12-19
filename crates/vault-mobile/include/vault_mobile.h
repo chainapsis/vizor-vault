@@ -1441,12 +1441,21 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
  * Ending a setup or signing parent with vault_work_end cancels its active
  * credential child inside Rust. Every call replies with an explicit
  * VAULT_CREDENTIAL_OUTCOME_* code; native never derives an answer from effect
- * bits or a later phase read. */
+ * bits or a later phase read.
+ *
+ * Retry-delay rule for every snapshot below that carries retry_delay_ms
+ * (credential, setup, extra-word, addition, settings, presentation write):
+ * 0 means run the action in the snapshot now. Above 0 means hold the action
+ * for that many milliseconds, then send the lifecycle WAKE event and read the
+ * snapshot again; never compare revisions or result wake_ms to decide a hold.
+ * VaultLifecycleResult::wake_ms always remains the earliest timer (deadline,
+ * retry or cleanup wake), separate from this explicit retry delay. */
 typedef struct VaultCredentialSnapshot {
   uint64_t ticket; /* credential flow ticket; zero for an unknown ticket */
   uint32_t action; /* ordered VAULT_CREDENTIAL_ACTION_* bits */
   uint32_t revision; /* action revision acknowledged by vault_credential_ack_action */
   uint32_t outcome; /* VAULT_CREDENTIAL_OUTCOME_*; 0 while active */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultCredentialSnapshot;
 typedef struct VaultCredentialPrompt {
   uint32_t purpose; /* VAULT_CREDENTIAL_PURPOSE_* */
@@ -1531,6 +1540,7 @@ typedef struct VaultSettingsSnapshot {
   uint32_t target; /* VAULT_SETTINGS_POLICY_* for a policy write */
   uint32_t revision; /* action revision for every result and acknowledgement */
   uint32_t outcome; /* VAULT_SETTINGS_OUTCOME_*; zero while active */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultSettingsSnapshot;
 typedef struct VaultSettingsPrompt {
   uint32_t method; /* credential method */
@@ -1585,6 +1595,7 @@ typedef struct VaultPresentationWriteSnapshot {
   uint32_t action; /* VAULT_PRESENTATION_WRITE_ACTION_* */
   uint32_t revision;
   uint32_t outcome; /* VAULT_PRESENTATION_WRITE_OUTCOME_* */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultPresentationWriteSnapshot;
 typedef struct VaultPresentationWriteWork {
   uint32_t status;
@@ -1660,6 +1671,7 @@ typedef struct VaultSetupSnapshot {
   uint32_t flags; /* VAULT_SETUP_FLAG_* */
   uint32_t saving_revision; /* revision that entered saving */
   uint32_t reserved; /* zero */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultSetupSnapshot;
 typedef struct VaultSetupWork {
   uint32_t status; /* VaultNativeStatus value */
@@ -1813,6 +1825,7 @@ typedef struct VaultExtraWordSnapshot {
   uint32_t flags; /* VAULT_EXTRA_WORD_FLAG_* */
   uint64_t close_ticket;
   uint64_t reserved;
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultExtraWordSnapshot;
 typedef struct VaultAdditionSnapshot {
   uint64_t ticket;
@@ -1822,6 +1835,7 @@ typedef struct VaultAdditionSnapshot {
   uint32_t outcome; /* VAULT_ADDITION_OUTCOME_* */
   uint32_t flags; /* VAULT_ADDITION_FLAG_* */
   uint32_t reserved;
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
 } VaultAdditionSnapshot;
 VaultExtraWordSnapshot vault_extra_word_snapshot(uint64_t ticket);
 VaultLifecycleResult vault_extra_word_begin(uint64_t ticket, uint64_t now_ms,

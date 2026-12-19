@@ -180,12 +180,17 @@ fn snapshot_geometry_and_debug_carry_no_secret_fields() {
         flags: VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY,
         close_ticket: 0,
         reserved: 0,
+        retry_delay_ms: 0,
     };
     let debug = format!("{snapshot:?}");
     assert!(!debug.contains("token"));
     assert!(!debug.contains("passphrase"));
     assert!(!debug.contains("secret"));
-    assert_eq!(std::mem::size_of::<VaultExtraWordSnapshot>(), 48);
+    assert_eq!(std::mem::size_of::<VaultExtraWordSnapshot>(), 56);
+    assert_eq!(
+        std::mem::offset_of!(VaultExtraWordSnapshot, retry_delay_ms),
+        48
+    );
 }
 
 #[test]

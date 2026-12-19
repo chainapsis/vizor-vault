@@ -287,7 +287,7 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
             crate::wallet_api::biometric_settings::release_ended_token(settings_ended);
             crate::wallet_api::presentation::release_ended_token(presentation_ended);
             super::operation::parent_work_ended(ticket);
-            super::setup_flow::release_abandoned(abandoned);
+            super::setup_flow::release_abandoned(ticket, abandoned);
             VaultNativeStatus::Ok
         }
         None => {

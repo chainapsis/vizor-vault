@@ -1066,7 +1066,11 @@ fn presentation_write_completes_twice_in_one_process() {
 #[test]
 fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed() {
     let _guard = crate::lock_process_owner_for_test();
-    assert_eq!(std::mem::size_of::<VaultPresentationWriteSnapshot>(), 24);
+    assert_eq!(std::mem::size_of::<VaultPresentationWriteSnapshot>(), 32);
+    assert_eq!(
+        std::mem::offset_of!(VaultPresentationWriteSnapshot, retry_delay_ms),
+        24
+    );
     assert_eq!(
         std::mem::offset_of!(VaultPresentationWriteSnapshot, ticket),
         0

@@ -114,6 +114,8 @@ pub struct VaultPresentationWriteSnapshot {
     pub action: u32,
     pub revision: u32,
     pub outcome: u32,
+    /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
+    pub retry_delay_ms: u64,
 }
 
 #[repr(C)]
@@ -281,6 +283,7 @@ struct PresentationFlow {
     revision: u32,
     outcome: u32,
     unacked: bool,
+    retry_at_ms: u64,
     retry_delay_ms: u64,
     deadline_ms: u64,
     now_ms: u64,
@@ -319,6 +322,7 @@ impl PresentationFlow {
             revision: 0,
             outcome: VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
             unacked: false,
+            retry_at_ms: 0,
             retry_delay_ms: 0,
             deadline_ms: now_ms.saturating_add(PRESENTATION_TIMEOUT_MS),
             now_ms,
@@ -353,11 +357,12 @@ impl PresentationFlow {
     fn advance(&mut self, phase: Phase, action: u32) {
         self.phase = phase;
         self.action = action;
+        self.retry_at_ms = 0;
         self.retry_delay_ms = 0;
         self.bump();
     }
 
-    fn repeat(&mut self, phase: Phase, action: u32) {
+    fn repeat(&mut self, phase: Phase, action: u32, now_ms: u64) {
         self.phase = phase;
         self.action = action;
         self.retry_delay_ms = if self.retry_delay_ms == 0 {
@@ -365,7 +370,16 @@ impl PresentationFlow {
         } else {
             (self.retry_delay_ms * 2).min(1_000)
         };
+        self.now_ms = now_ms;
+        self.retry_at_ms = now_ms.saturating_add(self.retry_delay_ms);
         self.bump();
+    }
+
+    fn clear_due_retry(&mut self, now_ms: u64) {
+        self.now_ms = now_ms;
+        if self.retry_at_ms > 0 && now_ms >= self.retry_at_ms {
+            self.retry_at_ms = 0;
+        }
     }
 
     fn next_wake(&self, now_ms: u64) -> Option<u64> {
@@ -373,8 +387,8 @@ impl PresentationFlow {
             return None;
         }
         let deadline = self.deadline_ms - now_ms;
-        if self.retry_delay_ms > 0 {
-            Some(deadline.min(self.retry_delay_ms))
+        if self.retry_at_ms > now_ms {
+            Some(deadline.min(self.retry_at_ms - now_ms))
         } else {
             Some(deadline)
         }
@@ -390,6 +404,15 @@ impl PresentationFlow {
             action: self.action,
             revision: self.revision,
             outcome: self.outcome,
+            retry_delay_ms: self.retry_remaining(),
+        }
+    }
+
+    fn retry_remaining(&self) -> u64 {
+        if self.active() && self.action != 0 && self.retry_at_ms > self.now_ms {
+            self.retry_at_ms - self.now_ms
+        } else {
+            0
         }
     }
 
@@ -415,6 +438,7 @@ impl PresentationFlow {
         }
         self.phase = Phase::Cancel;
         self.action = VAULT_PRESENTATION_WRITE_ACTION_CANCEL;
+        self.retry_at_ms = 0;
         self.retry_delay_ms = 0;
         self.bump();
     }
@@ -423,6 +447,7 @@ impl PresentationFlow {
         self.outcome = outcome;
         self.phase = Phase::Terminal;
         self.action = 0;
+        self.retry_at_ms = 0;
         self.retry_delay_ms = 0;
         self.step_in_flight = false;
         self.commit_in_flight = false;
@@ -477,8 +502,8 @@ impl PresentationWrite {
         let Some(flow) = self.flow.as_mut() else {
             return false;
         };
+        flow.clear_due_retry(now_ms);
         if flow.active() && flow.expired(now_ms) && !flow.commit_changed {
-            flow.now_ms = now_ms;
             flow.revoke(VAULT_PRESENTATION_WRITE_REASON_EXPIRED);
         }
         resend || flow.pending_effect()
@@ -499,7 +524,7 @@ impl PresentationWrite {
         let Some(flow) = self.flow.as_mut() else {
             return;
         };
-        flow.now_ms = now_ms;
+        flow.clear_due_retry(now_ms);
         let reason = match event {
             crate::viewing_api::auto_lock::AutoLockEvent::Background => Some(if lock {
                 VAULT_PRESENTATION_WRITE_REASON_LOCK
@@ -1811,7 +1836,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 flow.advance(Phase::Commit, VAULT_PRESENTATION_WRITE_ACTION_STEP);
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
             } else if reply.code == steps::STEP_PENDING && reply.token_is_empty() {
-                flow.repeat(Phase::Prepare, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+                flow.repeat(Phase::Prepare, VAULT_PRESENTATION_WRITE_ACTION_STEP, now_ms);
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
             } else if matches!(reply.code, steps::STEP_PENDING | steps::STEP_OK) {
                 let token = (reply.token.len() == 32 && !reply.token_is_empty())
@@ -1834,7 +1859,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                         }
                     }
                     steps::STEP_PENDING => {
-                        flow.repeat(Phase::Prepare, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+                        flow.repeat(Phase::Prepare, VAULT_PRESENTATION_WRITE_ACTION_STEP, now_ms);
                         return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
                     }
                     _ => VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
@@ -1867,14 +1892,14 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     if matches!(reply.code, steps::STEP_STORAGE | steps::STEP_PENDING)
                         && flow.cancel_reason.is_none() =>
                 {
-                    flow.repeat(Phase::Commit, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+                    flow.repeat(Phase::Commit, VAULT_PRESENTATION_WRITE_ACTION_STEP, now_ms);
                     result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
                 }
                 _ if reply.code == steps::STEP_PENDING
                     && flow.cancel_reason.is_none()
                     && settlement.is_none() =>
                 {
-                    flow.repeat(Phase::Commit, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+                    flow.repeat(Phase::Commit, VAULT_PRESENTATION_WRITE_ACTION_STEP, now_ms);
                     result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
                 }
                 _ => {
@@ -1990,7 +2015,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
             }
             steps::STEP_PENDING if !(flow.commit_changed && flow.expired(now_ms)) => {
-                flow.repeat(Phase::Ack, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+                flow.repeat(Phase::Ack, VAULT_PRESENTATION_WRITE_ACTION_STEP, now_ms);
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
             }
             _ => {
