@@ -14,10 +14,6 @@ class UnifiedScanContractTest {
         }.exceptionOrNull() as VaultFailure
         assertEquals("MIXED_PURPOSE", failure.code.name)
         assertTrue(packet.all { it == 0.toByte() })
-        val lease = ByteBuffer.allocate(36).putInt(30).array()
-        assertEquals(VaultFailureCode.MIXED_PURPOSE,
-            (runCatching { consumeUnifiedLease(lease) }.exceptionOrNull() as VaultBeginRejection).code)
-        assertTrue(lease.all { it == 0.toByte() })
         val malformed = ByteBuffer.allocate(48).putInt(30).put(1).array()
         assertEquals(VaultFailureCode.STORAGE,
             (runCatching { UnifiedRoundAdoption.consume(malformed) }
@@ -39,21 +35,12 @@ class UnifiedScanContractTest {
 
     @Test fun closedRoundContinuationKeepsItsLocalReasonAndRejectsPayloadOnRefusal() {
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, unifiedFailure(26))
-        val lease = ByteBuffer.allocate(36).putInt(26).array()
-        val leaseFailure = runCatching { consumeUnifiedLease(lease) }.exceptionOrNull() as VaultBeginRejection
-        assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, leaseFailure.code)
-        assertTrue(lease.all { it == 0.toByte() })
         val packet = ByteBuffer.allocate(48).putInt(26).array()
         val failure = runCatching { UnifiedRoundAdoption.consume(packet) }
             .exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, failure.code)
         assertTrue(packet.all { it == 0.toByte() })
         for (status in listOf(-1, 12, 17, 18, 24, 25, 32, 33, 36)) {
-            val leasePacket = ByteBuffer.allocate(36).putInt(status).array()
-            assertEquals(VaultFailureCode.STORAGE, (runCatching {
-                consumeUnifiedLease(leasePacket)
-            }.exceptionOrNull() as VaultFailure).code)
-            assertTrue(leasePacket.all { it == 0.toByte() })
             val unknown = ByteBuffer.allocate(48).putInt(status).array()
             assertEquals(VaultFailureCode.STORAGE, (runCatching {
                 UnifiedRoundAdoption.consume(unknown)
@@ -78,10 +65,6 @@ class UnifiedScanContractTest {
             31 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
         )) {
             assertEquals(expected, unifiedFailure(status))
-            val lease = ByteBuffer.allocate(36).putInt(status).array()
-            assertEquals(expected,
-                (runCatching { consumeUnifiedLease(lease) }.exceptionOrNull() as VaultBeginRejection).code)
-            assertTrue(lease.all { it == 0.toByte() })
             val packet = ByteBuffer.allocate(48).putInt(status).array()
             assertEquals(expected,
                 (runCatching { UnifiedRoundAdoption.consume(packet) }

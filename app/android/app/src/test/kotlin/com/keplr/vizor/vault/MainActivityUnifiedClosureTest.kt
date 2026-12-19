@@ -95,7 +95,6 @@ class MainActivityUnifiedClosureTest {
             record.close {}; stopped()
             val adapter = rounds
             if (adapter != null) assertTrue(adapter.cameraStopped(selected))
-            else assertTrue(record.selectedMailbox!!.ready(binding, 3, 3))
         }
 
         fun scopeId(): String? {
@@ -161,6 +160,261 @@ class MainActivityUnifiedClosureTest {
             }
             return alias
         }
+    }
+
+    /** Real coordinator and Activity wiring, with a scripted unified flow until HANDOFF. */
+    private class UnifiedHandoffFixture(private val withSharedSpends: Boolean) {
+        val id = "ab".repeat(32)
+        val sourceHandle = "cd".repeat(32)
+        val scheduler = RoundScheduler()
+        val activity = testMainActivityController().get()
+        val sent = mutableListOf<MethodCall>()
+        val cameras = MainActivity::class.java.getDeclaredField("cameraAdmissions")
+            .apply { isAccessible = true }.get(activity) as CameraAdmissionRegistry
+        var gate = AndroidVaultStorageGate()
+        var owner = gate.reserveOwner()
+        var scope = MainActivity.NativeScope(MainActivity.ScopeKind.UNIFIED, id, owner, 1L)
+        var physical: CameraAdmission? = null
+        var record: ScanCaptureRecord? = null
+        var selectedHandle: String? = null
+        var currentGeneration = 0L
+        var stops = 0
+        var viewReleases = 0
+        var rebinds = 0
+        val script = ScriptedUnifiedNative("ef".repeat(32))
+        private lateinit var channel: MethodChannel
+        lateinit var rounds: AndroidSharedSpendCoordinator
+        lateinit var coordinator: AndroidUnifiedScanCoordinator
+        val native: UnifiedFlowNative = object : UnifiedFlowNative by script {
+            override fun selectedEvent(
+                ticket: Long, event: ByteArray, handle: String, progress: Long,
+            ): LifecycleResult {
+                val result = script.selectedEvent(ticket, event, handle, progress)
+                val phase = runCatching {
+                    org.json.JSONObject(event.toString(Charsets.UTF_8)).optString("phase")
+                }.getOrDefault("")
+                val live = script.mailbox && !script.retired &&
+                    (script.flags and (FlowFlag.MAILBOX_ERROR or FlowFlag.MAILBOX_REVOKED)) == 0 &&
+                    (script.flags and (FlowFlag.MAILBOX_SCANNING or FlowFlag.MAILBOX_READY)) != 0
+                return if (phase in setOf("scanProgress", "scanReady") && live) {
+                    LifecycleResult(result.effects, result.reply,
+                        result.flags or LifecycleFlag.SELECTED_MAILBOX, result.ticket, result.wakeMs, result.status)
+                } else result
+            }
+        }
+        val nativeScopeId: String?
+            get() = (MainActivity::class.java.getDeclaredField("nativeScope")
+                .apply { isAccessible = true }.get(activity))?.let { value ->
+                value.javaClass.getDeclaredField("id").apply { isAccessible = true }.get(value) as String
+            }
+
+        init {
+            val messenger = object : io.flutter.plugin.common.BinaryMessenger {
+                override fun send(channel: String, message: java.nio.ByteBuffer?) = send(channel, message, null)
+                override fun send(channel: String, message: java.nio.ByteBuffer?,
+                    callback: io.flutter.plugin.common.BinaryMessenger.BinaryReply?) {
+                    sent += io.flutter.plugin.common.StandardMethodCodec.INSTANCE
+                        .decodeMethodCall(message!!.also { it.rewind() })
+                }
+                override fun setMessageHandler(channel: String,
+                    handler: io.flutter.plugin.common.BinaryMessenger.BinaryMessageHandler?) {}
+            }
+            channel = MethodChannel(messenger, "test/account")
+            MainActivity::class.java.getDeclaredField("accountChannel").apply { isAccessible = true }
+                .set(activity, channel)
+            MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }
+                .set(activity, scope)
+            val deliver = AndroidScanSession::class.java.getDeclaredMethod(
+                "deliverSharedSpendEvent", Map::class.java).apply { isAccessible = true }
+            script.adoptExpected = 3
+            val roundNative = RoundNativeFake().also { it.scheduler = scheduler }
+            roundNative.adopted(ready = false)
+            rounds = roundCoordinator(scheduler, roundNative,
+                registerCamera = { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) },
+                clearCamera = { cameras.clearHandle(it)?.invoke() },
+                event = { value -> deliver.invoke(activity.scanSession, value) },
+                jsonDecoder = roundNative::decode)
+            MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply { isAccessible = true }
+                .set(activity, lazyOf(rounds))
+            val releaseCaptureSlot = AndroidCameraSession::class.java.getDeclaredMethod(
+                "releaseCaptureSlot", ScanCaptureRecord::class.java).apply { isAccessible = true }
+            val target = object : UnifiedScanTarget {
+                override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
+                    activate: Boolean): Result<Map<String, Any?>> = runCatching {
+                    val handle = if (withSharedSpends) {
+                        rounds.adoptUnifiedRound(id, round, capture, activate).getOrThrow().handle
+                    } else {
+                        capture.selectRequest(capture.source, "ef".repeat(32), round.unique, round.expected)
+                        "ef".repeat(32)
+                    }
+                    selectedHandle = handle
+                    mapOf("version" to 1, "id" to id, "handle" to handle, "phase" to "scanning",
+                        "replacementCandidate" to false, "signingRound" to true)
+                }
+                override fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>> =
+                    Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
+                override fun cameraStopped(id: String, handle: String): Boolean = false
+                override fun current(id: String, selection: String, handle: String): Boolean =
+                    selection == "request" && handle == selectedHandle &&
+                        (!withSharedSpends || rounds.ownsUnifiedRound(id, handle))
+                override fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean,
+                    completion: (Result<Unit>) -> Unit) {
+                    if (selection == "request" && withSharedSpends) {
+                        rounds.terminateRound(id) { completion(it.map { Unit }) }
+                    } else completion(Result.success(Unit))
+                }
+                override fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit) {
+                    completion(Result.success(Unit))
+                }
+            }
+            coordinator = AndroidUnifiedScanCoordinator(
+                scheduler = scheduler,
+                native = native,
+                ticket = { 7L },
+                target = target,
+                foreground = { true },
+                registerCamera = { handle -> registerCamera(handle) },
+                stopCamera = { handle, reply ->
+                    reply(Result.success(UnifiedCaptureStop(handle, null, CameraStopEvidence.NEVER_STARTED)))
+                },
+                retireCamera = { true },
+                selected = { _, selection -> scope.kind =
+                    if (selection == "request") MainActivity.ScopeKind.SHARED_SPEND
+                    else MainActivity.ScopeKind.ADDRESS },
+                selectedStateChanged = { channel.invokeMethod("selectedScanStateChanged", it) },
+                event = { channel.invokeMethod("unifiedScanEvent", it) },
+                revoke = { revokedId, _ -> channel.invokeMethod("privacyRevoked",
+                    mapOf("version" to 1, "kind" to "unifiedScan", "id" to revokedId)) },
+                protect = {},
+                releaseRoot = { releasedId, verified ->
+                    if (releasedId == id && MainActivity::class.java.getDeclaredField("nativeScope")
+                            .apply { isAccessible = true }.get(activity) === scope) finishScope(verified)
+                },
+                captureForSource = { requestId, handle, generation ->
+                    record?.takeIf { it.source.id == requestId && it.source.handle == handle &&
+                        it.source.generation == generation }
+                },
+                installConsumer = { capture, binding ->
+                    cameras.transferConsumer(capture.source.admission, binding.handle) != null &&
+                        capture.rebindSelectedConsumer(binding)
+                },
+                releaseCapture = { capture ->
+                    releaseCaptureSlot.invoke(activity.scanSession, capture) as Boolean
+                },
+                identity = { sourceHandle },
+            )
+            script.coordinator = coordinator
+            script.host = { coordinator.effect(it) }
+            MainActivity::class.java.getDeclaredField("unifiedScans\$delegate")
+                .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
+        }
+
+        private fun registerCamera(handle: String): Boolean {
+            if (!cameras.beginScan(handle, CameraPurpose.UNIFIED)) return false
+            val admission = cameras.reserve(9, handle) ?: return false
+            physical = admission
+            val use = owner.acquireUse()
+            val created = ScanCaptureRecord(
+                ScanCaptureSource(1L, id, handle, currentGeneration, admission),
+                object : ScanCaptureResources {
+                    override fun stop(record: ScanCaptureRecord) { stops++ }
+                    override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
+                        rebinds++; return previous == 1L && next == 2L
+                    }
+                    override fun appWorkDrained(record: ScanCaptureRecord) {
+                        record.observeChannelRetired(record.source)
+                        use.close()
+                        record.observeCaptureUseClosed(record.source)
+                    }
+                    override fun releasePresentation(record: ScanCaptureRecord) { viewReleases++ }
+                },
+            )
+            record = created
+            check(cameras.associateRecord(admission, created))
+            activity.scanSession.installTestCapture(created)
+            return true
+        }
+
+        private fun finishScope(verified: Boolean) {
+            val method = MainActivity::class.java.getDeclaredMethod(
+                "finishScope", scope.javaClass, Boolean::class.javaPrimitiveType,
+                kotlin.jvm.functions.Function0::class.java)
+            method.isAccessible = true
+            val delivery: () -> Unit = {}
+            method.invoke(activity, scope, verified, delivery)
+        }
+
+        fun drain() {
+            repeat(4) {
+                scheduler.drain()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
+        }
+
+        fun prepareNextScope() {
+            check(!cameras.hasOwner)
+            gate = AndroidVaultStorageGate()
+            owner = gate.reserveOwner()
+            scope = MainActivity.NativeScope(MainActivity.ScopeKind.UNIFIED, id, owner, 1L)
+            physical = null
+            record = null
+            selectedHandle = null
+            MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }
+                .set(activity, scope)
+        }
+
+        fun start(): Map<String, Any?> {
+            currentGeneration++
+            val started = coordinator.start(id, UnifiedScanPurpose.ANY).getOrThrow()
+            drain()
+            return started
+        }
+
+        fun frame(): Boolean {
+            val accepted = coordinator.frame(checkNotNull(physical), "ur:test-request/public".encodeToByteArray())
+            drain()
+            return accepted
+        }
+
+        fun adopt(): Result<Map<String, Any?>> {
+            var outcome: Result<Map<String, Any?>>? = null
+            coordinator.adopt(command("adoptUnifiedScan")) { outcome = it }
+            drain()
+            return checkNotNull(outcome)
+        }
+
+        fun cancel(): Result<Map<String, Any?>> {
+            var outcome: Result<Map<String, Any?>>? = null
+            coordinator.cancel(command("cancelUnifiedScan")) { outcome = it }
+            drain()
+            return checkNotNull(outcome)
+        }
+
+        fun observeCaptureDrain() {
+            val current = checkNotNull(record)
+            current.observeConcealed(current.source)
+            current.observeEndpointRetired(current.source)
+            current.observeUnbound(current.source)
+            current.observeCameraClosed(current.source)
+            drain()
+        }
+
+        fun completeHidden(): Result<Map<String, Any?>> {
+            var outcome: Result<Map<String, Any?>>? = null
+            coordinator.cancelledHidden(command("acknowledgeUnifiedScanCancelledHidden")) { outcome = it }
+            drain()
+            return checkNotNull(outcome)
+        }
+
+        fun deliver(value: Map<String, Any?>) {
+            val method = AndroidScanSession::class.java.getDeclaredMethod(
+                "deliverSharedSpendEvent", Map::class.java).apply { isAccessible = true }
+            method.invoke(activity.scanSession, value)
+            drain()
+        }
+
+        fun command(method: String, handle: String = checkNotNull(physical).handle) =
+            UnifiedScanCommand(method, id, handle, currentGeneration)
     }
 
     @Test fun joinedCancelCannotAdvertiseRetainedOwnerAfterTerminalDrain() {
@@ -501,13 +755,6 @@ class MainActivityUnifiedClosureTest {
         assertFalse(f.record.closedAndDrained); assertEquals(0, f.viewReleases)
     }
 
-    @Test fun consumeOfScanningStateReturnsATypedErrorInsteadOfThrowingOnThePlatformThread() {
-        val f = Fixture()
-        val reply = f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to 1))
-        assertEquals("vault_busy", reply.error); assertNull(reply.value)
-        assertTrue(f.owner.isCurrent); assertEquals(0, f.stops)
-    }
-
     @Test fun actualDartOrderPreparesReviewAfterClosedAndOnlyThenAcknowledgesRenderedPresentation() {
         val f = Fixture(withSdk = true); f.ready()
         assertFalse(f.record.presentationReleased)
@@ -537,20 +784,10 @@ class MainActivityUnifiedClosureTest {
         assertFalse(f.rounds!!.hasOwner)
         assertTrue("SDK retirement is not the rendered capture hidden ACK", f.owner.isCurrent)
         assertFalse(f.record.presentationReleased)
-        assertFalse(f.record.selectedMailbox!!.hasContractFault)
         f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertFalse(f.owner.isCurrent); assertNotNull(f.gate.observationTicket())
     }
 
-    @Test fun normalReadyPresentationReleasesCaptureWithoutClosingTheSelectedCustodyOwner() {
-        val f = Fixture(); f.ready()
-        val hidden = f.call("acknowledgeScanPresentation", f.presentationArgs())
-        assertEquals("hidden", (hidden.value as Map<*, *>)["status"])
-        assertTrue(f.owner.isCurrent); assertEquals(1, f.viewReleases)
-        assertFalse(f.cameras.hasOwner)
-        val retired = f.call("readSelectedScanState", f.selectedArgs())
-        assertEquals("retired", (retired.value as Map<*, *>)["status"])
-    }
     @Test fun prematureWrongSelectionAndExtraFieldsCannotHideTheLiveCamera() {
         val f = Fixture()
         assertEquals("vault_storage", f.call("acknowledgeScanPresentation", f.presentationArgs()).error)
@@ -570,21 +807,6 @@ class MainActivityUnifiedClosureTest {
         assertEquals("hidden", (repeat.value as Map<*, *>)["status"]); assertEquals(1, f.viewReleases)
         assertTrue(f.owner.isCurrent)
     }
-    @Test fun readAndConsumeKeepTheNativeRevisionAfterElapsedPresentationTime() {
-        val f = Fixture(); f.ready()
-        val read = f.call("readSelectedScanState", f.selectedArgs()).value as Map<*, *>
-        val revision = read["revision"] as Int
-        val consumed = f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to revision)).value as Map<*, *>
-        assertEquals("consumed", consumed["status"])
-        ShadowSystemClock.advanceBy(Duration.ofSeconds(121))
-        val retained = f.call("readSelectedScanState", f.selectedArgs()).value as Map<*, *>
-        assertEquals("scanReady", retained["phase"])
-        assertEquals(true, retained["consumed"])
-        assertEquals(revision, retained["revision"])
-        assertFalse(retained.containsKey("lifetime"))
-        val repeated = f.call("consumeSelectedScanState", f.selectedArgs() + ("revision" to revision)).value as Map<*, *>
-        assertEquals("consumed", repeated["status"])
-    }
     @Test fun foreignSelectedHandleCannotCancelOrRetireTheCurrentCapture() {
         val f = Fixture()
         val wrong = f.selectedArgs() + ("handle" to "99".repeat(32))
@@ -595,5 +817,120 @@ class MainActivityUnifiedClosureTest {
         f.ready()
         f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertTrue("A foreign cancel must not leave a deferred parent close", f.owner.isCurrent)
+    }
+
+    @Test fun cancelUnifiedInHandoffEndsScopeOnceWithoutCleanupFault() {
+        val f = UnifiedHandoffFixture(withSharedSpends = true)
+        f.start()
+        assertTrue(f.frame())
+        val adopted = f.adopt().getOrThrow()
+        assertEquals("scanning", adopted["requestState"])
+        assertTrue(f.coordinator.hasOwner)
+        assertEquals(UnifiedPhase.HANDOFF, f.script.phase)
+        assertEquals(MainActivity.ScopeKind.SHARED_SPEND, f.scope.kind)
+        assertTrue("Adoption sets the unified operation before the selection ACK",
+            f.coordinator.passiveSelection(f.id))
+        assertEquals("revoked", f.cancel().getOrThrow()["status"])
+        f.observeCaptureDrain()
+        assertEquals("closed", f.completeHidden().getOrThrow()["status"])
+        f.drain()
+        assertEquals(1, f.stops)
+        assertEquals(1, f.viewReleases)
+        assertEquals(1, f.sent.count { it.method == "privacyRevoked" })
+        assertEquals(1, f.sent.count { it.method == "sharedSpendEvent" })
+        assertTrue("privacyRevoked must precede the direct sharedSpendEvent",
+            f.sent.indexOfFirst { it.method == "privacyRevoked" } <
+                f.sent.indexOfFirst { it.method == "sharedSpendEvent" })
+        assertNull("The selected scope must end exactly through the joined close", f.nativeScopeId)
+        assertFalse("The selected scope owner must be closed", f.owner.isCurrent)
+        assertFalse("Cancellation must not latch a cleanup fault", f.coordinator.hasCleanupFault)
+    }
+
+    @Test fun selectedRequestMailboxHintSuppressesDirectSharedSpendUntilPresentationRetired() {
+        val f = UnifiedHandoffFixture(withSharedSpends = false)
+        f.start()
+        assertTrue(f.frame())
+        f.adopt().getOrThrow()
+        assertTrue(f.coordinator.hasOwner)
+        assertEquals(UnifiedPhase.HANDOFF, f.script.phase)
+        f.sent.clear()
+        val progress = mapOf(
+            "version" to 1, "kind" to "sharedSpend", "id" to f.id, "phase" to "scanProgress",
+            "result" to mapOf("uniqueFragments" to 2, "expectedFragments" to 3),
+        )
+        f.deliver(progress)
+        assertEquals(listOf("selectedScanStateChanged"), f.sent.map { it.method })
+        val hint = f.sent.single().arguments as Map<*, *>
+        assertEquals(f.id, hint["id"])
+        assertEquals(f.selectedHandle, hint["handle"])
+        assertEquals(2, (hint["revision"] as Number).toInt())
+
+        f.coordinator.selectedRetired(f.id)
+        f.drain()
+        f.sent.clear()
+        f.deliver(progress)
+        assertEquals(listOf("sharedSpendEvent"), f.sent.map { it.method })
+    }
+
+    @Test fun selectedRequestRevokedAndErrorWhileMailboxLiveAreDeliveredAndEndTheScope() {
+        for (phase in listOf("revoked", "error")) {
+            val f = UnifiedHandoffFixture(withSharedSpends = false)
+            f.start()
+            assertTrue(f.frame())
+            f.adopt().getOrThrow()
+            assertTrue(f.coordinator.hasOwner)
+            assertEquals(UnifiedPhase.HANDOFF, f.script.phase)
+            f.sent.clear()
+            f.deliver(mapOf(
+                "version" to 1, "kind" to "sharedSpend", "id" to f.id, "phase" to phase,
+                "result" to if (phase == "error") mapOf("code" to "native") else emptyMap<String, Any?>(),
+            ))
+            assertTrue("$phase must be delivered directly while the mailbox is live",
+                f.sent.any { it.method == "sharedSpendEvent" &&
+                    (it.arguments as? Map<*, *>)?.get("phase") == phase })
+            // Dart closes the selected request after this terminal event.
+            assertEquals("revoked", f.cancel().getOrThrow()["status"])
+            f.observeCaptureDrain()
+            assertEquals("closed", f.completeHidden().getOrThrow()["status"])
+            f.drain()
+            assertEquals(1, f.sent.count { it.method == "sharedSpendEvent" })
+            assertEquals(1, f.viewReleases)
+            assertNull("$phase must end the selected scope", f.nativeScopeId)
+            assertFalse("$phase must close the scope owner", f.owner.isCurrent)
+            assertFalse("$phase must not latch a cleanup fault", f.coordinator.hasCleanupFault)
+        }
+    }
+
+    @Test fun sameIdContinuationScanDeliversDirectSharedSpendEventAgain() {
+        val f = UnifiedHandoffFixture(withSharedSpends = false)
+        f.start()
+        assertTrue(f.frame())
+        f.adopt().getOrThrow()
+        assertEquals(UnifiedPhase.HANDOFF, f.script.phase)
+        f.coordinator.selectedRetired(f.id)
+        f.drain()
+        assertEquals("revoked", f.cancel().getOrThrow()["status"])
+        f.observeCaptureDrain()
+        assertEquals("closed", f.completeHidden().getOrThrow()["status"])
+        f.drain()
+        assertNull(f.nativeScopeId)
+        f.prepareNextScope()
+        f.sent.clear()
+        val next = f.start()
+        assertEquals("scanning", next["phase"])
+        assertTrue(f.coordinator.hasOwner)
+        f.deliver(mapOf(
+            "version" to 1, "kind" to "sharedSpend", "id" to f.id, "phase" to "scanProgress",
+            "result" to mapOf("uniqueFragments" to 2, "expectedFragments" to 3),
+        ))
+        assertEquals(1, f.sent.count { it.method == "sharedSpendEvent" })
+        val event = f.sent.single { it.method == "sharedSpendEvent" }.arguments as Map<*, *>
+        assertEquals(f.id, event["id"])
+        assertEquals("scanProgress", event["phase"])
+        assertFalse("A continuation scan has no live selected mailbox",
+            f.sent.any { it.method == "selectedScanStateChanged" })
+        assertEquals("revoked", f.cancel().getOrThrow()["status"])
+        f.observeCaptureDrain()
+        assertEquals("closed", f.completeHidden().getOrThrow()["status"])
     }
 }

@@ -130,7 +130,7 @@ extension IOSSigningRoundCoordinator {
     return native.phase() == VAULT_ROUND_PHASE_SCANNING && retained(current)
   }
 
-  private static func progress(_ result: VaultRoundScanResult) -> IOSSelectedScanMailbox.Progress? {
+  private static func progress(_ result: VaultRoundScanResult) -> IOSSelectedScanProgress? {
     let incomplete = result.status == VaultStatusCode.pending && [UInt32(1), 2].contains(result.frame_state)
     guard incomplete || result.status == 0 && result.frame_state == 3 else { return nil }
     return .init(unique: result.unique_fragments, expected: result.expected_fragments)
@@ -159,7 +159,7 @@ extension IOSSigningRoundCoordinator {
   }
 
   // The Flutter scanReady payload carries only the handle.
-  func readyProgress(id: String, handle: String) -> IOSSelectedScanMailbox.Progress? {
+  func readyProgress(id: String, handle: String) -> IOSSelectedScanProgress? {
     precondition(Thread.isMainThread)
     return operation?.id == id ? scan(handle)?.progress : nil
   }

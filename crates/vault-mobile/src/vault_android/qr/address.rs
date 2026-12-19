@@ -11,12 +11,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowFragment<'loc
     fragment: JByteArray<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let bytes = address_bytes(
-            &env,
-            &fragment,
-            vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES,
-        )
-        .unwrap_or_default();
+        let bytes = address_bytes(&env, &fragment, vault_protocol::MAX_UR_FRAGMENT_BYTES)
+            .unwrap_or_default();
         // SAFETY: The bounded zeroizing copy remains immutable through return.
         let result = unsafe { vault_flow_fragment(ticket as u64, bytes.as_ptr(), bytes.len()) };
         session::lifecycle_packet(&env, &result)

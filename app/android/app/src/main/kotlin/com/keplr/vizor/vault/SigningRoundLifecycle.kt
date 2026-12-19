@@ -38,6 +38,7 @@ internal sealed class SigningRoundLifecycle(
         var captureBinding: SelectedScanBinding? = null
         var unique = 0
         var expected = 0
+        var finalProgress: Pair<Int, Int>? = null
         var ownerCurrent: () -> Boolean = { true }
         var closing = false
         var prepared: PreparedReview? = null
@@ -217,15 +218,25 @@ internal sealed class SigningRoundLifecycle(
             // must not discard its result; the original ownership still applies.
             if (!retained(current)) fail(VaultFailureCode.CANCELLED)
             scan.unique = unique; scan.expected = expected
+            if (state == 3) scan.finalProgress = unique to expected
             if (state != 3) publishScanEvent(current, scan, "scanProgress", mapOf(
                 "uniqueFragments" to unique, "expectedFragments" to expected,
             ))
             SharedSpendScanProgress(state == 3, unique, expected)
         } finally { packet.fill(0) }
     }.onFailure { error ->
-        val scan = scan(alias)
-        if ((error as? VaultFailure)?.code != VaultFailureCode.INACTIVE && scan?.closing == false) publishScanError(scan, error)
+        val failed = scan(alias)
+        if ((error as? VaultFailure)?.code != VaultFailureCode.INACTIVE && failed?.closing == false) {
+            publishScanError(failed, error)
+            if (failed.captureBinding != null) {
+                failed.capture?.close {}
+                operation?.let { close(it, LifecycleEvent.ROUND_CANCEL) }
+            }
+        }
     }
+
+    @Synchronized fun readyProgress(id: String, handle: String): Pair<Int, Int>? =
+        if (operation?.id == id) scan(handle)?.finalProgress else null
 
     @Synchronized fun cameraStopped(alias: String): Boolean {
         val scan = scan(alias)?.takeIf { !it.closing && native.phase() == RoundPhase.STOPPING } ?: return false
@@ -453,40 +464,15 @@ internal sealed class SigningRoundLifecycle(
         if (delivered && result["code"] == "storage") operation?.storageErrorReported = true
     }
 
-    /** Returns whether this event was delivered to the mailbox or queued as a scan event. */
+    /** Returns whether this event was queued for main delivery. */
     private fun publishScanEvent(current: Operation, scan: Scan, phase: String, result: Map<String, Any?>): Boolean {
         val capture = scan.capture
-        val key = scan.captureBinding
-        if (capture != null && key != null) {
-            val mailbox = capture.selectedMailbox ?: when (phase) {
-                "error" -> return false
-                else -> fail(VaultFailureCode.STORAGE)
-            }
-            val accepted = when (phase) {
-                "scanProgress" -> mailbox.progress(key, scan.unique, scan.expected)
-                "scanReady" -> mailbox.ready(key, scan.unique, scan.expected)
-                else -> mailbox.failureIfPending(key, phase, VaultFailureCode.entries.firstOrNull {
-                    it.name.lowercase(java.util.Locale.ROOT) == result["code"]
-                } ?: VaultFailureCode.NATIVE, result["nativeStatus"] as? Long)
-            }
-            if (!accepted) {
-                if (mailbox.hasContractFault) capture.failCleanup()
-                return false
-            }
-            if (phase == "error") {
-                capture.close {}
-                close(current, LifecycleEvent.ROUND_CANCEL)
-            }
-            // Hints are optional: a closed capture retains terminal state for the passive reader.
-            val debt = capture.admit(ScanCaptureDebt.MAIN, key.consumerEpoch) ?: return true
-            val delivery = SelectedScanHintDelivery(event, mailbox.hint(key), debt)
-            scheduler.main(delivery::run)
-            return true
-        }
         val recipient = WeakReference(this)
         val original = WeakReference(scan)
         val value = envelope(current.id, phase, result)
-        val debt = capture?.admit(ScanCaptureDebt.MAIN, capture.consumerEpoch)
+        // A terminal refusal must reach the Rust mailbox even when the source
+        // capture closes before the queued main-thread delivery runs.
+        val debt = if (phase == "error") null else capture?.admit(ScanCaptureDebt.MAIN, capture.consumerEpoch)
         scheduler.main {
             try {
                 val adapter = if (debt == null) recipient.get() else debt.promoteActor(recipient)
@@ -499,16 +485,5 @@ internal sealed class SigningRoundLifecycle(
     @Synchronized private fun deliverScanEvent(original: WeakReference<Scan>, value: Map<String, Any?>) {
         val scan = original.get() ?: return
         if (operation?.scan === scan && (!scan.closing || value["phase"] == "error")) event(value)
-    }
-}
-
-/** The queued hint cannot strongly retain the callback's Activity or custody root. */
-internal class SelectedScanHintDelivery(callback: (Map<String, Any?>) -> Unit,
-    private val hint: Map<String, Any?>, private val debt: ScanCaptureRecord.Debt) : Runnable {
-    private val recipient = WeakReference(callback)
-    override fun run() {
-        try { debt.promoteActor(recipient)?.invoke(hint + ("kind" to "selectedScanStateChanged")) }
-        catch (_: Throwable) { debt.failCapture() }
-        finally { debt.close() }
     }
 }

@@ -855,24 +855,10 @@ mod seam {
     pub(super) const CHILD_CONSUMED: u32 = 21;
     pub(super) const CHILD_DENIED: u32 = 22;
 
-    /// Reads the credential child's explicit outcome for this parent. This is
-    /// the only call into the credential owner; a replaced or unknown child
-    /// is reported as stale so the parent returns to its choice.
-    pub(super) fn poll_outcome(
-        operation: &crate::viewing_api::operation::CredentialOperations,
-        flow: &SetupFlow,
-    ) -> Option<(u64, u32)> {
-        if flow.phase != Phase::Credential {
-            return None;
-        }
-        let child = flow.child_ticket?;
-        let snapshot = operation.snapshot(child);
-        if snapshot.ticket != child {
-            // Native may not have entered the child yet; wait for its report.
-            return None;
-        }
-        let outcome = match snapshot.outcome {
-            VAULT_CREDENTIAL_OUTCOME_NONE => return None,
+    /// Maps one explicit credential child outcome to the seam code.
+    pub(super) fn map_outcome(outcome: u32) -> u32 {
+        match outcome {
+            VAULT_CREDENTIAL_OUTCOME_NONE => CHILD_STALE,
             VAULT_CREDENTIAL_OUTCOME_COMPLETED
             | VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
             | VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED
@@ -890,8 +876,7 @@ mod seam {
             VAULT_CREDENTIAL_OUTCOME_CONSUMED => CHILD_CONSUMED,
             VAULT_CREDENTIAL_OUTCOME_DENIED => CHILD_DENIED,
             _ => CHILD_CANCELLED,
-        };
-        Some((child, outcome))
+        }
     }
 
     pub(super) fn start(flow: &mut SetupFlow, child: u64, method: u32, biometrics: bool) -> bool {
@@ -921,7 +906,7 @@ mod seam {
         parent: u64,
         child: u64,
         outcome: u32,
-        authorization: Option<[u8; 32]>,
+        authorization: Option<Zeroizing<Vec<u8>>>,
         now_ms: u64,
     ) -> Option<VaultLifecycleResult> {
         let matches = owner.setup.flow.as_ref().is_some_and(|flow| {
@@ -942,30 +927,27 @@ mod seam {
         } else {
             true
         };
-        let grant_valid = authorization
-            .as_ref()
-            .is_some_and(|value| value.iter().any(|byte| *byte != 0));
+        let grant_valid = authorization.as_ref().is_some_and(|value| {
+            value.len() == 32 && value.iter().any(|byte| *byte != 0)
+        });
         let flow = owner.setup.flow.as_mut()?;
         flow.now_ms = now_ms;
         flow.child_ticket = None;
         match outcome {
             CHILD_COMPLETED if !grant_valid => {
-                fail(
-                    flow,
-                    Phase::Failed,
-                    VAULT_SETUP_OUTCOME_STORAGE,
-                    VAULT_SETUP_REFUSAL_STORAGE,
-                );
-                Some(result_for(flow, VAULT_SETUP_OUTCOME_STORAGE, now_ms))
+                // A completed child without a usable grant (cancelled or past
+                // its deadline) returns to the choice; it never fails storage.
+                flow.credential_choice = None;
+                flow.credential_rewound = false;
+                flow.credential_accepted = false;
+                flow.authorization.zeroize();
+                flow.advance(Phase::Choice, VAULT_SETUP_ACTION_PROMPT);
+                Some(result_for(flow, VAULT_SETUP_OUTCOME_CANCELLED, now_ms))
             }
             CHILD_COMPLETED => {
                 flow.credential_accepted = true;
                 flow.credential_rewound = false;
-                flow.authorization = Zeroizing::new(
-                    authorization
-                        .map(|value| value.to_vec())
-                        .unwrap_or_default(),
-                );
+                flow.authorization = authorization.unwrap_or_default();
                 flow.feedback = VAULT_SETUP_FEEDBACK_NONE;
                 if create {
                     if draft_ready {
@@ -1148,37 +1130,54 @@ fn maybe_issue_erase(owner: &mut ViewingOwner, cause: u32, after: AfterErase) ->
     true
 }
 
-/// Reconciles a finished credential child into the parent. The grant is taken
-/// outside the Viewing lock; only the seam maps the child result.
-fn poll_child() {
+/// Reconciles a finished credential child into the parent. The child outcome
+/// and grant are read and moved under one Viewing lock; any refused grant is
+/// released by the wallet layer after that lock is dropped.
+fn poll_child(now_ms: u64) {
     let Ok(mut owner) = healthy_lock() else {
         return;
     };
     let pending = owner.setup.flow.as_ref().and_then(|flow| {
-        seam::poll_outcome(&owner.operation, flow)
-            .map(|(child, outcome)| (flow.ticket, child, outcome, flow.now_ms))
+        if flow.phase != Phase::Credential {
+            return None;
+        }
+        let child = flow.child_ticket?;
+        Some((flow.ticket, child, flow.now_ms.max(now_ms)))
     });
-    let Some((parent, child, outcome, now_ms)) = pending else {
+    let Some((parent, child, now)) = pending else {
         return;
     };
-    let mut grant = [0u8; 32];
-    let authorization = if outcome == seam::CHILD_COMPLETED {
-        drop(owner);
-        // SAFETY: the 32 writable bytes belong to this stack buffer.
-        let status = unsafe { crate::vault_credential_take_grant(child, grant.as_mut_ptr()) };
-        owner = match healthy_lock() {
-            Ok(owner) => owner,
-            Err(_) => {
-                grant.zeroize();
+    let taken =
+        crate::viewing_api::operation::take_setup_child(&mut owner, parent, child, now);
+    let (outcome, authorization) = match taken {
+        crate::viewing_api::operation::SetupChildTaken::Active => return,
+        crate::viewing_api::operation::SetupChildTaken::Foreign => {
+            let snapshot = owner.operation.snapshot(child);
+            if snapshot.ticket != child || snapshot.outcome == VAULT_CREDENTIAL_OUTCOME_NONE {
+                // Native may not have entered the child yet; wait for its report.
                 return;
             }
-        };
-        (status == VaultNativeStatus::Ok).then_some(grant)
-    } else {
-        None
+            // The child exists but is not this setup parent's live SETUP child.
+            (seam::CHILD_STALE, None)
+        }
+        crate::viewing_api::operation::SetupChildTaken::Completed { grant } => {
+            (seam::CHILD_COMPLETED, Some(grant))
+        }
+        crate::viewing_api::operation::SetupChildTaken::CompletedWithoutGrant { expired } => (
+            if expired {
+                seam::CHILD_EXPIRED
+            } else {
+                seam::CHILD_CANCELLED
+            },
+            None,
+        ),
+        crate::viewing_api::operation::SetupChildTaken::Terminal { outcome } => {
+            (seam::map_outcome(outcome), None)
+        }
     };
-    let _ = seam::finished(&mut owner, parent, child, outcome, authorization, now_ms);
-    grant.zeroize();
+    let _ = seam::finished(&mut owner, parent, child, outcome, authorization, now);
+    drop(owner);
+    crate::viewing_api::operation::release_pending_grants();
 }
 
 // ---------------------------------------------------------------------------
@@ -1376,7 +1375,7 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
 }
 
 pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    poll_child();
+    poll_child(0);
     let Ok(mut owner) = healthy_lock() else {
         return;
     };
@@ -1462,7 +1461,7 @@ fn setup_begin_inner(ticket: u64, mode: u32, now_ms: u64, facts: u32) -> VaultLi
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_setup_snapshot(ticket: u64) -> VaultSetupSnapshot {
-    poll_child();
+    poll_child(0);
     let Ok(owner) = healthy_lock() else {
         return VaultSetupSnapshot {
             phase: VAULT_SETUP_PHASE_FAILED,
@@ -1495,7 +1494,7 @@ pub extern "C" fn vault_setup_ack(ticket: u64, revision: u32) -> VaultLifecycleR
 }
 
 fn setup_ack_inner(ticket: u64, revision: u32) -> (VaultLifecycleResult, Option<u64>) {
-    poll_child();
+    poll_child(0);
     let Ok(mut owner) = healthy_lock() else {
         let mut result = refused_result(VAULT_SETUP_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
@@ -1551,7 +1550,7 @@ fn setup_action_inner(
     }
     let encoded = facts & !KNOWN_FACTS;
     if action == VAULT_SETUP_COMMAND_CHOOSE_METHOD {
-        if encoded & !(0x7 << 16) != 0 {
+        if encoded & !(0x7 << 20) != 0 {
             return invalid_input_result();
         }
     } else if encoded != 0 {
@@ -1562,7 +1561,7 @@ fn setup_action_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     }
-    poll_child();
+    poll_child(0);
     let Ok(mut owner) = healthy_lock() else {
         let mut result = refused_result(VAULT_SETUP_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
@@ -1628,10 +1627,10 @@ fn choose_method(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     let _ = ticket;
-    if encoded & !(0x7 << 16) != 0 {
+    if encoded & !(0x7 << 20) != 0 {
         return invalid_input_result();
     }
-    let params = (encoded >> 16) & 0x7;
+    let params = (encoded >> 20) & 0x7;
     let method = match (params & 0x3) + 1 {
         1 => VAULT_SETUP_METHOD_PIN,
         2 => VAULT_SETUP_METHOD_PASSWORD,
@@ -3355,7 +3354,8 @@ pub(crate) fn child_finished_for_test(
     now_ms: u64,
 ) -> Option<VaultLifecycleResult> {
     let mut owner = healthy_lock().ok()?;
-    seam::finished(&mut owner, parent, child, outcome, authorization, now_ms)
+    let auth = authorization.map(|value| Zeroizing::new(value.to_vec()));
+    seam::finished(&mut owner, parent, child, outcome, auth, now_ms)
 }
 
 #[cfg(test)]

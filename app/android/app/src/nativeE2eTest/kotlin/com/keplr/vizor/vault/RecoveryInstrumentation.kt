@@ -2093,7 +2093,6 @@ class RecoveryInstrumentation : Instrumentation() {
         return JSONObject()
             .put("case", fixture.case)
             .put("round", fixture.round)
-            .put("replay", replay)
             .put("requestFrameCount", fixture.frames.size)
             .put("requestSha256", fixture.requestSha256)
             .put("acceptedFixtureResponseSha256", fixture.responseSha256)
@@ -2105,8 +2104,6 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("responseMatrices", frameEvidence)
             .put("decodedResponseFrames", decodedFrames)
             .put("displayedResponseFrames", uiFrames)
-            .put("responsePixelEvidence", "ZXing native-matrix raster and displayed screenshot crop")
-            .put("responseCryptographicVerification", "pending-independent-host-verifier")
     }
 
     private fun verifyVotingRoundReview(case: String) {
@@ -2810,6 +2807,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val independentOnly = signingRoundProfile == "independent"
         val votingOnly = signingRoundProfile in setOf("voting-single", "voting-multi")
         val pq16 = signingRoundProfile == "pq16"
+        var secondRequestCancellationEvidence: JSONObject? = null
         if (votingOnly || pq16) {
             val single = signingRoundAsset(checkNotNull(signingRoundProfile), 0)
             cases.put(presentSigningRound(activity, single, replay = false, assertReviewHasNoAuthorization = true))
@@ -2856,9 +2854,18 @@ class RecoveryInstrumentation : Instrumentation() {
             scrollFlutterToTop()
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
             awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review payment", readyAction = FlutterControlId.REVIEW_APPROVE)
-            check(activity.selectedPayloadReads.get() == readsBeforeReview)
-            check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+            val readsAfterReview = activity.selectedPayloadReads.get()
+            check(readsAfterReview == readsBeforeReview)
+            val backActionReturned = uiAutomation.performGlobalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
+            )
+            check(backActionReturned)
             awaitSigningRoundHome(expectedOwners = 0)
+            secondRequestCancellationEvidence = JSONObject()
+                .put("selectedPayloadReadsBefore", readsBeforeReview)
+                .put("selectedPayloadReadsAfter", readsAfterReview)
+                .put("selectedPayloadReadDelta", readsAfterReview - readsBeforeReview)
+                .put("backActionReturned", backActionReturned)
 
             cases.put(presentSigningRound(activity, linked0, replay = false))
             cases.put(presentSigningRound(activity, linked1, replay = false))
@@ -2907,14 +2914,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("hiddenPairing", hiddenPairingEvidence ?: JSONObject.NULL)
                 .put("hiddenBackground", hiddenBackgroundEvidence ?: JSONObject.NULL)
                 .put("cases", cases)
-                .put("secondRequestCancelledBeforeProtectedRead", !independentOnly && !hiddenOnly && !votingOnly && !pq16)
-                .put("doneTerminallyRetiresOwner", true)
+                .put("secondRequestCancellation", secondRequestCancellationEvidence ?: JSONObject.NULL)
                 .put("syntheticLogicalHandoffs", mainNowResult { activity.unifiedCaptures.snapshot() })
                 .put("finalNative", mainNowResult {
                     activity.unifiedRuntimeDiagnostic().put("selectedOwnerCount",
                         activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount"))
                 })
-                .put("votingReviewValidated", votingOnly)
                 .toString()
         // Keep the 209 native reference matrices off Binder.
         val result = if (pq16) {
@@ -6028,7 +6033,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "Flutter hidden vault entry"
         openFlutterSettings()
-        revealFlutter("Open hidden vault")
+        revealFlutter("Open with extra word")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val extraWord = ExtraWordUi(this, activity)
         extraWord.awaitReady()

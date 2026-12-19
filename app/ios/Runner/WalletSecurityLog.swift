@@ -260,9 +260,8 @@ final class IOSWalletSecurityLog {
   }
   private static func nativeOperation(_ command: UInt32, stored: Data, value: Data, session: String, walletID: Data) throws -> Data {
     guard let selection = IOSWalletSelectionSession(wire: session) else { throw IOSVaultFailure.invalidInput }
-    let reply = try stored.withUnsafeBytes {
-      try IOSWalletNative.call(command, material: $0.bindMemory(to: UInt8.self), clock: value, token: selection.bytes, kind: walletID)
-    }
+    let reply = try IOSWalletNative.securityLog(
+      command, stored: stored, value: value, session: selection.bytes, walletID: walletID)
     guard reply.outcome == 0 else { throw IOSVaultFailure.cancelled }
     return try reply.withExtra { Data($0) }
   }

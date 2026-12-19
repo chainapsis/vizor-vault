@@ -47,6 +47,9 @@ pub(in crate::viewing_api) struct LockPolicy {
     foreground_retry: bool,
     /// The worker owes one `DRAIN`.
     drain_queued: bool,
+    /// An attempt hit its deadline without a worker step; the worker still
+    /// owes the failed-Lock retirement under GATE.
+    failed_retire: Option<u64>,
     /// The last ticket that waits for every drain instead of one answer.
     settling: Option<u64>,
     /// A hidden close whose answer native has not collected. Native is busy
@@ -130,6 +133,7 @@ impl SessionControl {
     fn drain_needed(&self) -> bool {
         self.policy.due && self.lock_pending
             || self.close.is_some()
+            || self.policy.failed_retire.is_some()
             || self
                 .policy
                 .running()
@@ -227,6 +231,9 @@ fn claim(
     owner
         .private_work
         .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
+    owner
+        .operation
+        .revoke(operation::VAULT_CREDENTIAL_REASON_LOCK);
     let id = owner.session_control.claim(Some(now))?;
     owner.session_control.policy.attempt = Some(Attempt {
         id,
@@ -249,7 +256,11 @@ fn claim(
 /// public frame already replaced the wallet on screen.
 pub(in crate::viewing_api) fn user_lock(now: u64, facts: u32, painted: bool) -> Result<u64, u32> {
     let begun = (|| -> Result<Result<u64, u32>, VaultNativeStatus> {
-        let _gate = crate::wallet_api::transition_gate()?;
+        // Publish the fence under Viewing only. The worker's lock step takes
+        // Gate when it drains, so a USER_LOCK during a durable commit returns
+        // without waiting on the main thread. No new secret use can start
+        // after the fence; a read already past its last check can still return
+        // its record, as with automatic Lock. The worker locks behind the commit.
         let mut owner = healthy_lock()?;
         if user_lock_refused(facts, owner.private_work.kinds()) || owner.camera_permission.busy() {
             let fault =
@@ -301,8 +312,10 @@ pub(in crate::viewing_api) fn drain(now: u64) -> bool {
     let claimed = (|| {
         let _gate = crate::wallet_api::transition_gate()?;
         let mut owner = healthy_lock()?;
+        let failed_retire = owner.session_control.policy.failed_retire.take();
         // Without the fence a trusted Lock already drained, and `settle` says so.
-        if owner.session_control.lock_pending
+        if failed_retire.is_none()
+            && owner.session_control.lock_pending
             && std::mem::take(&mut owner.session_control.policy.due)
         {
             match claim(&mut owner, now, false, false) {
@@ -317,15 +330,19 @@ pub(in crate::viewing_api) fn drain(now: u64) -> bool {
         Ok((
             running.filter(|a| a.drained.is_none()).map(|a| a.id),
             control.close.as_ref().map(|close| close.id),
+            failed_retire,
         ))
     })();
-    let (lock, close) = match claimed {
+    let (lock, close, failed_retire) = match claimed {
         Ok(work) => work,
         Err(_) => {
             retire_failed_lock(None);
-            (None, None)
+            (None, None, None)
         }
     };
+    if let Some(id) = failed_retire {
+        retire_failed_lock(Some(id));
+    }
     if let Some(id) = lock {
         let status = lock_step(id, Some(now));
         if status != VaultNativeStatus::Pending
@@ -352,7 +369,7 @@ pub(in crate::viewing_api) fn drain(now: u64) -> bool {
 /// of that answer. The deadline faults cleanup that is still owed; it never
 /// attests it.
 pub(in crate::viewing_api) fn settle(now: u64, facts: u32) -> u32 {
-    let (effects, failed) = {
+    {
         let Ok(mut owner) = healthy_lock() else {
             return 0;
         };
@@ -402,6 +419,7 @@ pub(in crate::viewing_api) fn settle(now: u64, facts: u32) -> u32 {
             VaultNativeStatus::Expired => LIFECYCLE_REPLY_BUSY,
             _ => LIFECYCLE_REPLY_STORAGE,
         };
+        let failed = drained == VaultNativeStatus::Expired && control.owns_executor(id);
         let policy = &mut control.policy;
         if let Some(attempt) = policy.attempt.as_mut() {
             attempt.reply = Some(reply);
@@ -413,21 +431,18 @@ pub(in crate::viewing_api) fn settle(now: u64, facts: u32) -> u32 {
         {
             policy.due = true;
         }
-        // The worker never finished this attempt, so release its executor here.
-        let failed =
-            (drained == VaultNativeStatus::Expired && control.owns_executor(id)).then_some(id);
-        let effects = match reply {
+        // The worker never finished this attempt. Its failed-Lock retirement
+        // takes GATE, so hand it to the worker instead of blocking this wake.
+        if failed {
+            policy.failed_retire = Some(id);
+        }
+        match reply {
             LIFECYCLE_REPLY_INTERRUPTED => 0,
             LIFECYCLE_REPLY_LOCKED if keep_frame && facts & VAULT_FACT_UNCOVERED != 0 => {
                 LIFECYCLE_EFFECT_RESUME | LIFECYCLE_EFFECT_KEEP_FRAME
             }
             LIFECYCLE_REPLY_LOCKED => LIFECYCLE_EFFECT_RESUME | LIFECYCLE_EFFECT_REFRESH_COVER,
             _ => LIFECYCLE_EFFECT_LOCK_FAILED,
-        };
-        (effects, failed)
-    };
-    if let Some(id) = failed {
-        retire_failed_lock(Some(id));
+        }
     }
-    effects
 }

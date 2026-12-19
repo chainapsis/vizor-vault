@@ -177,49 +177,113 @@ fn uncertain_writer_refuses_mutation_until_an_empty_store_is_reconciled() {
 }
 
 #[test]
-fn orphan_classification_matrix_covers_root_document_and_journal_states() {
+fn observe_contract_table_covers_key_root_document_counter_and_journal() {
     let _guard = crate::global_c_abi_test_guard();
-    for journal_state in ["none", "pending", "finished", "corrupt"] {
-        for document_present in [false, true] {
-            for root_present in [false, true] {
-                let f = Fixture::new();
-                if document_present {
-                    f.store("wallets.bin", &Fixture::document(&id(8)));
+    for fact in [RootFact::Absent, RootFact::Keychain, RootFact::WrappedKey] {
+        for root_record in [false, true] {
+            for document_present in [false, true] {
+                for counter_present in [false, true] {
+                    for journal_state in ["none", "pending", "finished"] {
+                        let f = Fixture::new();
+                        if root_record {
+                            f.store("root.bin", &valid_root_record());
+                        }
+                        if document_present {
+                            f.store("wallets.bin", &Fixture::document(&id(8)));
+                        }
+                        if counter_present {
+                            f.store("attempts.bin", &[3u8; COUNTER_BYTES]);
+                        }
+                        let journal = match journal_state {
+                            "none" => None,
+                            "pending" => Some(WalletFiles::journal_bytes(&id(8), false)),
+                            "finished" => Some(WalletFiles::journal_bytes(&id(8), true)),
+                            _ => unreachable!(),
+                        };
+                        if let Some(bytes) = journal {
+                            f.store("root.prepare", &bytes);
+                        }
+                        let observed =
+                            crate::storage::with_wallet(|files| Ok(files.observe(fact))).unwrap();
+                        let pending = journal_state == "pending";
+                        let finished = journal_state == "finished";
+                        let mut expected = match (
+                            fact,
+                            root_record,
+                            document_present,
+                            counter_present,
+                            journal_state,
+                        ) {
+                            // No root fact: lost key/record custody stays missing; a
+                            // finished journal without document/counter/record is the
+                            // resumable step before the first document.
+                            (RootFact::Absent, _, true, _, _) => OrphanState::DocumentOnly,
+                            (RootFact::Absent, true, false, _, _) => OrphanState::CustodyMissing,
+                            (RootFact::Absent, false, false, false, "pending" | "finished") => {
+                                OrphanState::PrepareOnly
+                            }
+                            (RootFact::Absent, false, false, false, "none") => OrphanState::Absent,
+                            (RootFact::Absent, false, false, true, _) => OrphanState::Unavailable,
+                            // External Keychain root: a document-less, counter-free
+                            // store is resumable setup, with or without a journal. A
+                            // surviving counter makes a missing document lost custody.
+                            (RootFact::Keychain, _, true, _, "pending") => OrphanState::Corrupt,
+                            (RootFact::Keychain, _, true, _, _) => OrphanState::Both,
+                            (RootFact::Keychain, _, false, false, _) => OrphanState::RootOnly,
+                            (RootFact::Keychain, _, false, true, _) => OrphanState::CustodyMissing,
+                            // Wrapped root: root.bin must exist. A missing document next
+                            // to root.bin with a counter or absent journal is lost custody.
+                            (RootFact::WrappedKey, true, true, _, "pending") => {
+                                OrphanState::Corrupt
+                            }
+                            (RootFact::WrappedKey, true, true, _, _) => OrphanState::Both,
+                            (RootFact::WrappedKey, true, false, false, "pending" | "finished") => {
+                                OrphanState::RootOnly
+                            }
+                            (RootFact::WrappedKey, true, false, _, _) => {
+                                OrphanState::CustodyMissing
+                            }
+                            (RootFact::WrappedKey, false, true, _, "pending") => {
+                                OrphanState::Corrupt
+                            }
+                            (RootFact::WrappedKey, false, true, _, _) => {
+                                OrphanState::CustodyMissing
+                            }
+                            (RootFact::WrappedKey, false, false, false, "pending") => {
+                                OrphanState::InterruptedSetup
+                            }
+                            (RootFact::WrappedKey, false, false, _, "finished") => {
+                                OrphanState::Corrupt
+                            }
+                            (RootFact::WrappedKey, false, false, _, _) => OrphanState::Unavailable,
+                            _ => unreachable!(),
+                        };
+                        if document_present && pending {
+                            expected = OrphanState::Corrupt;
+                        }
+                        assert_eq!(
+                            observed.state, expected,
+                            "fact={fact:?} record={root_record} doc={document_present} counter={counter_present} journal={journal_state}"
+                        );
+                        let expected_flags = (if root_record { OBSERVE_ROOT_RECORD } else { 0 })
+                            | (if document_present {
+                                OBSERVE_DOCUMENT
+                            } else {
+                                0
+                            })
+                            | (if counter_present { OBSERVE_COUNTER } else { 0 })
+                            | (if pending { OBSERVE_JOURNAL_PENDING } else { 0 })
+                            | (if finished {
+                                OBSERVE_JOURNAL_FINISHED
+                            } else {
+                                0
+                            });
+                        assert_eq!(
+                            observed.flags, expected_flags,
+                            "flags fact={fact:?} record={root_record} doc={document_present} counter={counter_present} journal={journal_state}"
+                        );
+                    }
                 }
-                let journal = match journal_state {
-                    "none" => None,
-                    "pending" => Some(WalletFiles::journal_bytes(&id(8), false)),
-                    "finished" => Some(WalletFiles::journal_bytes(&id(8), true)),
-                    "corrupt" => Some(vec![0u8; JOURNAL_BYTES]),
-                    _ => unreachable!(),
-                };
-                if let Some(bytes) = journal {
-                    f.store("root.prepare", &bytes);
-                }
-                let observed = crate::storage::with_wallet(|files| {
-                    Ok(files.observe(if root_present {
-                        RootFact::Keychain
-                    } else {
-                        RootFact::Absent
-                    }))
-                })
-                .unwrap();
-                if journal_state == "corrupt" {
-                    assert_eq!(observed.state, OrphanState::Corrupt);
-                    continue;
-                }
-                let expected = match (root_present, document_present, journal_state) {
-                    (true, true, "pending") => OrphanState::Corrupt,
-                    (true, true, _) => OrphanState::Both,
-                    (true, false, _) => OrphanState::RootOnly,
-                    (false, true, "pending") => OrphanState::Corrupt,
-                    (false, true, _) => OrphanState::DocumentOnly,
-                    (false, false, "none") => OrphanState::Absent,
-                    (false, false, "pending") => OrphanState::PrepareOnly,
-                    (false, false, "finished") => OrphanState::Corrupt,
-                    _ => unreachable!(),
-                };
-                assert_eq!(observed.state, expected);
             }
         }
     }

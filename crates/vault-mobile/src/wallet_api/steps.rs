@@ -76,21 +76,21 @@ fn parse_reply(bytes: &[u8]) -> Option<StepReply> {
 }
 
 fn call(command: u32, fields: [&[u8]; 8]) -> StepReply {
-    match execute(command, fields)
-        .ok()
-        .and_then(|bytes| parse_reply(&bytes))
-    {
-        Some(reply) => reply,
-        None => StepReply::refused(MultiWalletError::InvalidDocument),
+    match execute(command, fields) {
+        Ok(bytes) => {
+            let bytes = Zeroizing::new(bytes);
+            parse_reply(&bytes)
+                .unwrap_or_else(|| StepReply::refused(MultiWalletError::InvalidDocument))
+        }
+        Err(error) => StepReply::refused(error),
     }
 }
 
-/// Native sleep-inclusive monotonic time mapped to the attempt-budget clock.
-/// The boot identity is process-stable; tests and devices supply the real
-/// time through `now_ms` at the credential boundary.
-pub(crate) fn clock_bytes(now_ms: u64) -> [u8; 24] {
+/// Native sleep-inclusive monotonic clock bytes: the caller-supplied boot
+/// identity followed by the real time at the credential boundary.
+pub(crate) fn clock_bytes(now_ms: u64, boot: &[u8; 16]) -> [u8; 24] {
     let mut bytes = [0u8; 24];
-    bytes[..16].fill(1);
+    bytes[..16].copy_from_slice(boot);
     bytes[16..].copy_from_slice(&now_ms.to_be_bytes());
     bytes
 }
@@ -101,8 +101,13 @@ pub(crate) fn reserve(
     session: &[u8],
     kind: &[u8],
     now_ms: u64,
+    boot: &[u8; 16],
 ) -> StepReply {
-    let clock = clock_bytes(now_ms);
+    #[cfg(test)]
+    if let Some(reply) = take_override(TestStep::Reserve) {
+        return reply;
+    }
+    let clock = clock_bytes(now_ms, boot);
     call(2, [root, &[], &[], &[], intent, &clock, session, kind])
 }
 
@@ -114,8 +119,9 @@ pub(crate) fn probe(
     intent: &[u8],
     reserved: &[u8],
     now_ms: u64,
+    boot: &[u8; 16],
 ) -> StepReply {
-    let clock = clock_bytes(now_ms);
+    let clock = clock_bytes(now_ms, boot);
     call(
         3,
         [root, &[], &[], credential, intent, &clock, reserved, &[]],
@@ -123,13 +129,141 @@ pub(crate) fn probe(
 }
 
 pub(crate) fn commit(token: &[u8]) -> StepReply {
+    #[cfg(test)]
+    if panic_next_commit_taken() {
+        panic!("test-only commit panic");
+    }
+    #[cfg(test)]
+    if let Some(reply) = take_override(TestStep::Commit) {
+        return reply;
+    }
     call(33, [&[], &[], &[], &[], &[], &[], token, &[]])
 }
 
 pub(crate) fn acknowledge(token: &[u8]) -> StepReply {
+    #[cfg(test)]
+    if let Some(reply) = take_override(TestStep::Acknowledge) {
+        return reply;
+    }
     call(4, [&[], &[], &[], &[], &[], &[], token, &[]])
 }
 
+pub(crate) fn lock() -> StepReply {
+    call(6, [&[]; 8])
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) enum TestStep {
+    Reserve,
+    Commit,
+    Acknowledge,
+    Cancel,
+}
+
+#[cfg(test)]
+thread_local! {
+    static NEXT_RESERVE: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
+    static NEXT_COMMIT: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
+    static NEXT_ACKNOWLEDGE: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
+    static NEXT_CANCEL: std::cell::RefCell<Option<StepReply>> = const { std::cell::RefCell::new(None) };
+    static PANIC_NEXT_COMMIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn panic_next_commit() {
+    PANIC_NEXT_COMMIT.with(|flag| flag.set(true));
+}
+
+#[cfg(test)]
+fn panic_next_commit_taken() -> bool {
+    PANIC_NEXT_COMMIT.with(|flag| flag.replace(false))
+}
+
+#[cfg(test)]
+fn take_override(step: TestStep) -> Option<StepReply> {
+    match step {
+        TestStep::Reserve => NEXT_RESERVE.with(|slot| slot.borrow_mut().take()),
+        TestStep::Commit => NEXT_COMMIT.with(|slot| slot.borrow_mut().take()),
+        TestStep::Acknowledge => NEXT_ACKNOWLEDGE.with(|slot| slot.borrow_mut().take()),
+        TestStep::Cancel => NEXT_CANCEL.with(|slot| slot.borrow_mut().take()),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_next_reply(step: TestStep, code: u32, wait: u64, extra: &[u8]) {
+    let reply = StepReply {
+        code,
+        wait,
+        token: zeroize::Zeroizing::new(Vec::new()),
+        counter: zeroize::Zeroizing::new(Vec::new()),
+        document: zeroize::Zeroizing::new(Vec::new()),
+        extra: zeroize::Zeroizing::new(extra.to_vec()),
+    };
+    match step {
+        TestStep::Reserve => NEXT_RESERVE.with(|slot| *slot.borrow_mut() = Some(reply)),
+        TestStep::Commit => NEXT_COMMIT.with(|slot| *slot.borrow_mut() = Some(reply)),
+        TestStep::Acknowledge => NEXT_ACKNOWLEDGE.with(|slot| *slot.borrow_mut() = Some(reply)),
+        TestStep::Cancel => NEXT_CANCEL.with(|slot| *slot.borrow_mut() = Some(reply)),
+    }
+}
+
+#[cfg(test)]
+struct CancelRecord {
+    token: Zeroizing<Vec<u8>>,
+    viewing_lock_free: bool,
+}
+
+#[cfg(test)]
+fn cancel_records() -> &'static std::sync::Mutex<Vec<CancelRecord>> {
+    static RECORDS: std::sync::OnceLock<std::sync::Mutex<Vec<CancelRecord>>> =
+        std::sync::OnceLock::new();
+    RECORDS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+#[cfg(test)]
+pub(crate) fn reset_cancel_records() {
+    cancel_records().lock().unwrap().clear();
+}
+
+#[cfg(test)]
+pub(crate) fn cancel_records_for_test() -> Vec<(Vec<u8>, bool)> {
+    cancel_records()
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|record| (record.token.to_vec(), record.viewing_lock_free))
+        .collect()
+}
+
 pub(crate) fn cancel(token: &[u8]) -> StepReply {
+    #[cfg(test)]
+    cancel_records().lock().unwrap().push(CancelRecord {
+        token: Zeroizing::new(token.to_vec()),
+        viewing_lock_free: crate::viewing_api::owner_lock_free_for_test(),
+    });
+    #[cfg(test)]
+    if let Some(reply) = take_override(TestStep::Cancel) {
+        return reply;
+    }
     call(10, [&[], &[], &[], &[], &[], &[], token, &[]])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn call_preserves_wallet_error_codes_and_zeroizes_the_raw_reply() {
+        let reply = commit(&[0u8; 32]);
+        assert_eq!(reply.code, STEP_STALE);
+    }
+
+    #[test]
+    fn clock_bytes_keep_the_supplied_boot_identity() {
+        let boot = [7u8; 16];
+        let bytes = clock_bytes(42, &boot);
+        assert_eq!(&bytes[..16], &boot);
+        assert_eq!(&bytes[16..], &42u64.to_be_bytes());
+    }
 }

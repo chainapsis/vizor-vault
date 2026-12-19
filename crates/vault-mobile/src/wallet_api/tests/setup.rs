@@ -80,7 +80,7 @@ fn choose_method(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     let params = ((method - 1) & 0x3) | if biometrics { 0x4 } else { 0 };
-    let facts = FOREGROUND | (params << 16);
+    let facts = FOREGROUND | (params << 20);
     let snap = snapshot(ticket);
     action_with(
         ticket,
@@ -490,7 +490,7 @@ fn credential_child_failures_end_with_their_explicit_outcome() {
 }
 
 #[test]
-fn completed_child_without_a_valid_grant_fails_storage() {
+fn completed_child_without_a_valid_grant_returns_to_the_choice() {
     let _guard = crate::lock_process_owner_for_test();
     for grant in [None, Some([0u8; 32])] {
         let ticket = begin_create();
@@ -500,8 +500,12 @@ fn completed_child_without_a_valid_grant_fails_storage() {
             VAULT_SETUP_OUTCOME_NONE
         );
         let result = child_done(ticket, child, 1, grant, NOW);
-        assert_eq!(result.reply, VAULT_SETUP_OUTCOME_STORAGE);
-        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(result.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CHOICE);
+        assert_eq!(
+            action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
+        );
         let _ = crate::vault_work_end(child);
         let _ = crate::vault_work_end(ticket);
     }
@@ -953,7 +957,7 @@ fn cover_refuses_setup_actions_in_every_phase_and_missing_foreground() {
         let ticket = begin_create();
         let child = credential_ticket();
         let snap = snapshot(ticket);
-        let facts = ((VAULT_SETUP_METHOD_PIN - 1) & 0x3) << 16;
+        let facts = ((VAULT_SETUP_METHOD_PIN - 1) & 0x3) << 20;
         let refused = action_with(
             ticket,
             VAULT_SETUP_COMMAND_CHOOSE_METHOD,
