@@ -76,12 +76,10 @@ fn parse_reply(bytes: &[u8]) -> Option<StepReply> {
 }
 
 fn call(command: u32, fields: [&[u8]; 8]) -> StepReply {
-    match execute(command, fields)
-        .ok()
-        .and_then(|bytes| parse_reply(&bytes))
-    {
-        Some(reply) => reply,
-        None => StepReply::refused(MultiWalletError::InvalidDocument),
+    match execute(command, fields) {
+        Ok(bytes) => parse_reply(&bytes)
+            .unwrap_or_else(|| StepReply::refused(MultiWalletError::InvalidDocument)),
+        Err(error) => StepReply::refused(error),
     }
 }
 
@@ -132,4 +130,20 @@ pub(crate) fn acknowledge(token: &[u8]) -> StepReply {
 
 pub(crate) fn cancel(token: &[u8]) -> StepReply {
     call(10, [&[], &[], &[], &[], &[], &[], token, &[]])
+}
+
+/// Command 16: the durable document's capacity hint (one byte 0 or 1).
+pub(crate) fn capacity() -> StepReply {
+    call(16, [&[]; 8])
+}
+
+/// Command 17: transfer the exact open selection into one-use setup permission.
+/// `PENDING` means the switch's old claims are still draining.
+pub(crate) fn begin_addition() -> StepReply {
+    call(17, [&[]; 8])
+}
+
+/// Command 6: generic lock, returning `PENDING` while a drain is owed.
+pub(crate) fn lock() -> StepReply {
+    call(6, [&[]; 8])
 }

@@ -388,7 +388,9 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
         // SAFETY: The exact length was checked above, and the caller
         // contract keeps this payload valid and unchanged without concurrent
         // mutation during this borrow.
-        prepare_inner(&context, unsafe { std::slice::from_raw_parts(payload, len) })
+        prepare_inner(&context, unsafe {
+            std::slice::from_raw_parts(payload, len)
+        })
     }))
     .unwrap_or(VaultNativeStatus::Internal)
 }

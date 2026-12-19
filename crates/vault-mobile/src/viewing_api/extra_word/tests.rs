@@ -2,7 +2,7 @@ use super::*;
 use crate::viewing_api::private_work::{VAULT_WORK_ADDRESS_SCAN, vault_work_begin, vault_work_end};
 use vault_store::native_vault::{VaultDraft, WORD_COUNT};
 
-const FRONT: u32 = VAULT_FACT_FOREGROUND | VAULT_FACT_DEVICE_SAFE;
+const FRONT: u32 = VAULT_FACT_FOREGROUND | VAULT_FACT_DEVICE_SAFE | VAULT_FACT_UNCOVERED;
 
 fn payload() -> Zeroizing<Vec<u8>> {
     let mut words = Zeroizing::new([0u16; WORD_COUNT]);
@@ -119,6 +119,11 @@ fn capability_is_one_use_and_wrong_token_preserves_it() {
         vault_extra_word_snapshot(ticket).phase,
         VAULT_EXTRA_WORD_PHASE_PREPARING
     );
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).flags & VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY,
+        0,
+        "accepted submit wipes the one-use capability"
+    );
     // Replaying the spent capability is refused.
     assert_eq!(
         submit(ticket, &token, b"alpha", b"alpha", 1_003).reply,
@@ -224,6 +229,15 @@ fn input_is_untimed_and_120s_attempt_expires_on_sleep_inclusive_clock() {
     assert_eq!(
         vault_extra_word_snapshot(ticket).phase,
         VAULT_EXTRA_WORD_PHASE_FAILED
+    );
+    assert_eq!(
+        vault_work_faults(),
+        0,
+        "a plain 120-second expiry whose cleanup completed must not latch a fault"
+    );
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).flags & VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN,
+        0
     );
     finish_clean(ticket);
 
@@ -478,40 +492,146 @@ fn lock_background_and_destroy_wipe_capability_and_context() {
     }
 }
 
+fn public_fields(snapshot: VaultExtraWordSnapshot) -> [u64; 9] {
+    [
+        snapshot.ticket,
+        u64::from(snapshot.phase),
+        u64::from(snapshot.action),
+        u64::from(snapshot.revision),
+        u64::from(snapshot.outcome),
+        u64::from(snapshot.feedback),
+        u64::from(snapshot.flags),
+        snapshot.close_ticket,
+        snapshot.reserved,
+    ]
+}
+
+fn public_result(result: VaultLifecycleResult) -> [u64; 6] {
+    [
+        result.status as u64,
+        u64::from(result.effects),
+        u64::from(result.reply),
+        u64::from(result.flags),
+        result.ticket,
+        result.wake_ms,
+    ]
+}
+
 #[test]
 fn hidden_wallet_existence_does_not_leak_in_public_outputs() {
-    let mut snapshots = Vec::new();
+    let mut snapshots: Vec<Vec<u64>> = Vec::new();
     for phrase in [&b""[..], b"ordinary passphrase", b"never-used-hidden-98765"] {
         let _global = crate::global_c_abi_test_guard();
         let (ticket, payload) = setup_base(1_000);
+        let mut seen = Vec::new();
         let b = vault_extra_word_begin(ticket, 1_000, FRONT);
+        seen.extend(public_result(b));
         let token = read_token(ticket);
-        let s = submit(ticket, &token, phrase, phrase, 1_001);
+        // Mismatch/retry is public too and must not branch on the phrase.
+        let mismatch = submit(ticket, &token, phrase, b"other phrase", 1_001);
+        seen.extend(public_result(mismatch));
+        seen.extend(public_fields(vault_extra_word_snapshot(ticket)));
+        let cleaned = vault_extra_word_effects_done(ticket, 0, 1_002);
+        seen.extend(public_result(cleaned));
+        seen.extend(public_fields(vault_extra_word_snapshot(ticket)));
+        let token = read_token(ticket);
+        let s = submit(ticket, &token, phrase, phrase, 1_003);
+        seen.extend(public_result(s));
         let snap_p = vault_extra_word_snapshot(ticket);
-        let p = prepare(ticket, snap_p.revision, &payload, 1_002);
+        seen.extend(public_fields(snap_p));
+        let p = prepare(ticket, snap_p.revision, &payload, 1_004);
+        seen.extend(public_result(p));
         let snap_c = vault_extra_word_snapshot(ticket);
-        let c = vault_extra_word_commit(ticket, snap_c.revision, 1_003);
+        seen.extend(public_fields(snap_c));
+        let c = vault_extra_word_commit(ticket, snap_c.revision, 1_005);
+        seen.extend(public_result(c));
         let snap_o = vault_extra_word_snapshot(ticket);
-        snapshots.push([
-            b.reply,
-            s.reply,
-            p.reply,
-            c.reply,
-            snap_p.phase,
-            snap_p.action,
-            snap_p.feedback,
-            snap_p.flags,
-            snap_c.phase,
-            snap_c.action,
-            snap_o.phase,
-            snap_o.outcome,
-            snap_o.feedback,
-            snap_o.flags,
-        ]);
+        seen.extend(public_fields(snap_o));
+        let debug = format!("{snap_o:?}");
+        let phrase_text = std::str::from_utf8(phrase).unwrap_or("");
+        if !phrase_text.is_empty() {
+            assert!(!debug.contains(phrase_text));
+        }
+        snapshots.push(seen);
         finish_clean(ticket);
     }
     assert_eq!(snapshots[0], snapshots[1]);
     assert_eq!(snapshots[1], snapshots[2]);
+}
+
+#[test]
+fn user_close_of_an_opened_flow_with_live_ticket_finishes_closed() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    assert_eq!(
+        submit(ticket, &token, b"close opened", b"close opened", 1_001).reply,
+        0
+    );
+    let rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(prepare(ticket, rev, &payload, 1_002).reply, 0);
+    let commit_rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(
+        vault_extra_word_commit(ticket, commit_rev, 1_003).reply,
+        VAULT_EXTRA_WORD_OUTCOME_OPENED
+    );
+    let close = vault_extra_word_close(ticket, 1_010);
+    assert_eq!(close.status, VaultNativeStatus::Ok);
+    let snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT);
+    assert_eq!(snap.action, VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT);
+    assert_ne!(snap.close_ticket, 0);
+    let mut now = 1_020;
+    for _ in 0..32 {
+        let _ = vault_lifecycle_event(LIFECYCLE_DRAIN, now, FRONT, 0);
+        let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now + 1, FRONT, snap.close_ticket);
+        let current = vault_extra_word_snapshot(ticket);
+        if current.phase == VAULT_EXTRA_WORD_PHASE_CLOSED {
+            assert_eq!(current.outcome, VAULT_EXTRA_WORD_OUTCOME_CLOSED);
+            break;
+        }
+        now += 20;
+    }
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_CLOSED
+    );
+    assert_eq!(vault_passphrase_context_status().kind, 1);
+    assert_eq!(vault_work_faults(), 0);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn native_work_end_while_active_drains_context_and_finishes_terminal() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    assert_eq!(
+        submit(ticket, &token, b"work ended", b"work ended", 1_001).reply,
+        0
+    );
+    assert!(healthy_lock().unwrap().pending_hidden.is_some());
+    // Native ends its registered extra-word input work before the effects
+    // confirmation; Rust must still cancel and erase the pending authorization.
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    let mut now = 1_010;
+    for _ in 0..16 {
+        let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, 0);
+        if healthy_lock().unwrap().pending_hidden.is_none()
+            && vault_extra_word_snapshot(ticket).ticket == 0
+        {
+            break;
+        }
+        now += 20;
+    }
+    let owner = healthy_lock().unwrap();
+    assert!(owner.pending_hidden.is_none());
+    assert!(owner.active_hidden.is_none());
+    assert!(owner.extra_word.flow.is_none());
+    drop(owner);
+    assert_eq!(vault_work_faults(), 0);
 }
 
 #[test]
@@ -541,22 +661,29 @@ fn ack_requires_exact_revision_and_wrong_work_kind_is_refused() {
     crate::install_viewing_for_test(&payload);
     vault_lifecycle_event(LIFECYCLE_ACTIVE, 1_000, FRONT, 0);
     let wrong_kind = vault_work_begin(VAULT_WORK_ADDRESS_SCAN);
+    // Another registered kind makes START admission busy before ticket checks.
     assert_eq!(
         vault_extra_word_begin(wrong_kind, 1_000, FRONT).reply,
-        VAULT_EXTRA_WORD_OUTCOME_STALE
+        VAULT_EXTRA_WORD_OUTCOME_BUSY
     );
     assert_eq!(vault_work_end(wrong_kind), VaultNativeStatus::Ok);
+    let absent = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(vault_work_end(absent), VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_extra_word_begin(absent, 1_000, FRONT).reply,
+        VAULT_EXTRA_WORD_OUTCOME_STALE
+    );
 
     let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     let begun = vault_extra_word_begin(ticket, 1_000, FRONT);
     assert_ne!(begun.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     let rev = vault_extra_word_snapshot(ticket).revision;
     assert_ne!(
-        vault_extra_word_ack(ticket, rev + 1).effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        vault_extra_word_ack(ticket, rev + 1, 1_001).effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
         0
     );
     assert_eq!(
-        vault_extra_word_ack(ticket, rev).effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        vault_extra_word_ack(ticket, rev, 1_001).effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
         0
     );
     vault_extra_word_cancel(ticket, 1_001);
@@ -569,6 +696,11 @@ fn poisoned_owner_fails_closed_without_aborting() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, _payload) = setup_base(1_000);
     assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    assert_eq!(
+        submit(ticket, &token, b"panic secret", b"panic secret", 1_005).reply,
+        VAULT_EXTRA_WORD_OUTCOME_NONE
+    );
     let panic = catch_unwind(|| {
         let _guard = owner().lock().unwrap();
         panic!("poison for test");
@@ -579,4 +711,309 @@ fn poisoned_owner_fails_closed_without_aborting() {
         VaultNativeStatus::Internal
     );
     assert_eq!(vault_extra_word_snapshot(ticket).ticket, 0);
+    // Terminal erasure drops the capability, the flow token and the pending
+    // hidden authorization as soon as the poisoned owner is contacted.
+    let erased = cleanup_lock();
+    assert!(erased.extra_word.flow.is_none());
+    assert!(erased.pending_hidden.is_none());
+    assert!(erased.active_hidden.is_none());
+    assert!(erased.closing_hidden.is_none());
+}
+
+#[test]
+fn retry_cleanup_fault_latches_uncertain_and_never_mints_a_capability() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    assert_eq!(
+        submit(ticket, &token, b"first", b"second", 1_001).reply,
+        VAULT_EXTRA_WORD_OUTCOME_NONE
+    );
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP
+    );
+    let faulted = vault_extra_word_effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_002);
+    assert_eq!(faulted.reply, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+    let snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
+    assert_eq!(snap.flags & VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY, 0);
+    assert_ne!(vault_work_faults(), 0);
+    let mut out = [0u8; 32];
+    assert_eq!(
+        unsafe { vault_extra_word_token(ticket, out.as_mut_ptr()) },
+        VaultNativeStatus::Pending
+    );
+    finish_clean(ticket);
+}
+
+#[test]
+fn lock_during_prepare_wipes_pending_authorization_and_ends_inactive() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    assert_eq!(
+        submit(ticket, &token, b"lock context", b"lock context", 1_001).reply,
+        VAULT_EXTRA_WORD_OUTCOME_NONE
+    );
+    assert!(healthy_lock().unwrap().pending_hidden.is_some());
+    let locked = vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 1_010, FRONT, 0);
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
+    assert_eq!(snap.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
+    assert_eq!(
+        snap.flags
+            & (VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY | VAULT_EXTRA_WORD_FLAG_CONTEXT_ACTIVE),
+        0
+    );
+    assert!(healthy_lock().unwrap().pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().active_hidden.is_none());
+    let done = vault_extra_word_effects_done(ticket, 0, 1_011);
+    assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_INACTIVE);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_FAILED
+    );
+    assert_eq!(vault_work_faults(), 0);
+    finish_clean(ticket);
+    let _ = payload;
+}
+
+#[test]
+fn lock_between_prepare_and_commit_ends_without_publishing_a_context() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(2_000);
+    assert_eq!(vault_extra_word_begin(ticket, 2_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    assert_eq!(
+        submit(ticket, &token, b"lock commit", b"lock commit", 2_001).reply,
+        VAULT_EXTRA_WORD_OUTCOME_NONE
+    );
+    let rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(prepare(ticket, rev, &payload, 2_002).reply, 0);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_COMMITTING
+    );
+    let _ = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 2_010, VAULT_FACT_DEVICE_SAFE, 0);
+    let snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
+    assert!(healthy_lock().unwrap().pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().active_hidden.is_none());
+    assert_eq!(
+        vault_extra_word_effects_done(ticket, 0, 2_011).reply,
+        VAULT_EXTRA_WORD_OUTCOME_INACTIVE
+    );
+    assert_eq!(vault_work_faults(), 0);
+    finish_clean(ticket);
+}
+
+#[test]
+fn lock_decided_on_active_or_admission_ends_the_flow() {
+    for event in [LIFECYCLE_ACTIVE, LIFECYCLE_ADMISSION] {
+        let _global = crate::global_c_abi_test_guard();
+        let (ticket, _payload) = setup_base(1_000);
+        assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+        let unsafe_facts = VAULT_FACT_FOREGROUND | VAULT_FACT_UNCOVERED;
+        let result = vault_lifecycle_event(event, 1_010, unsafe_facts, 0);
+        assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        let snap = vault_extra_word_snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
+        assert_eq!(snap.flags & VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY, 0);
+        assert_eq!(
+            vault_extra_word_effects_done(ticket, 0, 1_011).reply,
+            VAULT_EXTRA_WORD_OUTCOME_INACTIVE
+        );
+        finish_clean(ticket);
+    }
+}
+
+#[test]
+fn wake_lock_decision_is_treated_as_a_lock() {
+    let capability = mint_capability().unwrap();
+    let mut flows = ExtraWordFlows {
+        flow: Some(ExtraWordFlow::new(7, capability, 100)),
+    };
+    flows.observe(AutoLockEvent::Wake, 150, true);
+    let flow = flows.flow.as_ref().unwrap();
+    assert_eq!(flow.phase, Phase::Cancelling);
+    assert_eq!(flow.cancel_reason, Some(CancelReason::Lock));
+    assert!(flow.capability.is_none());
+}
+
+#[test]
+fn begin_refuses_covered_foreground_and_input_is_not_a_timing_class() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    let covered = VAULT_FACT_FOREGROUND | VAULT_FACT_DEVICE_SAFE;
+    assert_eq!(
+        vault_extra_word_begin(ticket, 1_000, covered).reply,
+        VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE
+    );
+    let inactive = VAULT_FACT_UNCOVERED | VAULT_FACT_DEVICE_SAFE;
+    assert_eq!(
+        vault_extra_word_begin(ticket, 1_000, inactive).reply,
+        VAULT_EXTRA_WORD_OUTCOME_INACTIVE
+    );
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    let under_cover = submit_with_facts(ticket, &token, b"x", b"x", 1_001, covered);
+    assert_eq!(under_cover.reply, VAULT_EXTRA_WORD_OUTCOME_INACTIVE);
+    let snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
+    assert_eq!(snap.flags & VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY, 0);
+    assert_eq!(
+        vault_extra_word_effects_done(ticket, 0, 1_002).reply,
+        VAULT_EXTRA_WORD_OUTCOME_INACTIVE
+    );
+    finish_clean(ticket);
+}
+
+fn submit_with_facts(
+    ticket: u64,
+    token: &[u8; 32],
+    first: &[u8],
+    confirmation: &[u8],
+    now_ms: u64,
+    facts: u32,
+) -> VaultLifecycleResult {
+    unsafe {
+        vault_extra_word_submit(
+            ticket,
+            token.as_ptr(),
+            token.len(),
+            if first.is_empty() {
+                std::ptr::null()
+            } else {
+                first.as_ptr()
+            },
+            first.len(),
+            if confirmation.is_empty() {
+                std::ptr::null()
+            } else {
+                confirmation.as_ptr()
+            },
+            confirmation.len(),
+            now_ms,
+            facts,
+        )
+    }
+}
+
+#[test]
+fn fail_refuses_stale_revision_and_unknown_outcome() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    assert_eq!(submit(ticket, &token, b"fail", b"fail", 1_001).reply, 0);
+    let rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(
+        vault_extra_word_fail(ticket, rev + 1, VAULT_EXTRA_WORD_OUTCOME_CANCELLED, 1_002).reply,
+        VAULT_EXTRA_WORD_OUTCOME_STALE
+    );
+    assert_eq!(
+        vault_extra_word_fail(ticket, rev, 77, 1_003).status,
+        VaultNativeStatus::InvalidInput
+    );
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_PREPARING
+    );
+    let failed = vault_extra_word_fail(ticket, rev, VAULT_EXTRA_WORD_OUTCOME_STORAGE, 1_004);
+    assert_eq!(failed.reply, 0);
+    vault_extra_word_effects_done(ticket, 0, 1_005);
+    let done = vault_extra_word_effects_done(ticket, 0, 1_006);
+    assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_STORAGE);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_FAILED
+    );
+    finish_clean(ticket);
+}
+
+fn drive_lifecycle_until_reply(ticket: u64, mut now_ms: u64) -> u32 {
+    for _ in 0..64 {
+        let drained = vault_lifecycle_event(LIFECYCLE_DRAIN, now_ms, FRONT, 0);
+        now_ms = now_ms.saturating_add(10);
+        let woke = vault_lifecycle_event(LIFECYCLE_WAKE, now_ms, FRONT, ticket);
+        if woke.reply != 0 {
+            return woke.reply;
+        }
+        if drained.wake_ms == 0 && woke.wake_ms == 0 {
+            break;
+        }
+    }
+    0
+}
+
+#[test]
+fn real_hidden_open_retries_wrong_word_then_commits_and_user_close_releases() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    // A mismatched confirmation is the wrong extra word: it spends the
+    // capability, cleans up and only then mints a fresh one with feedback.
+    assert_eq!(
+        submit(ticket, &token, b"public first", b"public second", 1_001).reply,
+        VAULT_EXTRA_WORD_OUTCOME_NONE
+    );
+    let retry_snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(retry_snap.phase, VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP);
+    assert_eq!(retry_snap.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
+    assert_eq!(vault_extra_word_effects_done(ticket, 0, 1_002).reply, 0);
+    let ready = vault_extra_word_snapshot(ticket);
+    assert_eq!(ready.phase, VAULT_EXTRA_WORD_PHASE_INPUT);
+    assert_eq!(ready.feedback, VAULT_EXTRA_WORD_FEEDBACK_MISMATCH);
+    assert_ne!(ready.revision, retry_snap.revision);
+    let fresh = read_token(ticket);
+    assert_ne!(fresh, token);
+    assert_eq!(
+        submit(
+            ticket,
+            &fresh,
+            b"public hidden phrase",
+            b"public hidden phrase",
+            1_003
+        )
+        .reply,
+        VAULT_EXTRA_WORD_OUTCOME_NONE
+    );
+    let prep_rev = vault_extra_word_snapshot(ticket).revision;
+    let prepared = prepare(ticket, prep_rev, &payload, 1_004);
+    assert_eq!(prepared.reply, VAULT_EXTRA_WORD_OUTCOME_NONE);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_COMMITTING
+    );
+    let commit_rev = vault_extra_word_snapshot(ticket).revision;
+    let committed = vault_extra_word_commit(ticket, commit_rev, 1_005);
+    assert_eq!(committed.reply, VAULT_EXTRA_WORD_OUTCOME_OPENED);
+    assert_eq!(vault_passphrase_context_status().kind, 2);
+    assert_eq!(vault_work_faults(), 0);
+    // Native acknowledges the terminal retire and ends its input work.
+    vault_extra_word_effects_done(ticket, 0, 1_006);
+    finish_clean(ticket);
+    // User close runs the real hidden-context close through lifecycle drain.
+    let close = vault_extra_word_close(ticket, 1_010);
+    assert_eq!(close.status, VaultNativeStatus::Ok);
+    let close_ticket = if close.ticket != 0 {
+        close.ticket
+    } else {
+        vault_extra_word_snapshot(ticket).close_ticket
+    };
+    assert_ne!(close_ticket, 0);
+    let reply = if close.reply != 0 {
+        close.reply
+    } else {
+        // Flow was cleared at work_end, so the direct close ticket answers.
+        drive_lifecycle_until_reply(close_ticket, 1_020)
+    };
+    assert_eq!(reply, LIFECYCLE_REPLY_CLOSED);
+    assert_eq!(vault_passphrase_context_status().kind, 1);
+    assert_eq!(vault_work_faults(), 0);
 }
