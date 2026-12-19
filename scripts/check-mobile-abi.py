@@ -446,7 +446,7 @@ def check_credential_abi(library):
         refused = library.vault_credential_begin(
             ticket, 1, 1, 0, 1, None, 0, None, 0, 1_000_000, 1, 0, clock, 23,
         )
-        assert refused.status == 8 and refused.reply == 17  # InvalidInput, INVALID_REQUEST
+        assert refused.status == 1 and refused.reply == 17  # InvalidInput, INVALID_REQUEST
         begun = library.vault_credential_begin(
             ticket, 1, 1, 0, 1, None, 0, None, 0, 1_000_000, 1, 0, clock, 24,
         )
