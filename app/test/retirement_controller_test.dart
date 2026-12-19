@@ -23,8 +23,10 @@ import 'package:vizor_vault/core/native/credential_operation_client.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
+
 import 'support/credential_operation_actor.dart';
 import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -343,8 +345,8 @@ void main() {
   test(
     'plain unavailable launch with absent query keeps removal unconfirmed',
     () async {
-      rig.retirement.onLaunch =
-          (_) => Future.error(const NativeFailure('vault_unavailable'));
+      rig.retirement.onLaunch = (_) =>
+          Future.error(const NativeFailure('vault_unavailable'));
       rig.retirement.onCancel = (_) async => RetirementStatus.absent;
       rig.app.openRetirement();
       await rig.app.launchRetirement();
@@ -357,57 +359,61 @@ void main() {
     },
   );
 
-  final unconfirmedCases = <
-    (String, (CredentialOperationRunner, Future<void> Function()) Function())
-  >[
-    (
-      'completed removal rejected by route accept() = false',
-      () {
-        final actor = CredentialOperationActor();
-        final controller = CredentialRouteController(
-          actor,
-          contextFor: (flow) => CredentialContext(flow, accept: (_) => false),
-        );
-        return (
-          controller,
-          () async {
-            controller.dispose();
-            await actor.dispose();
+  final unconfirmedCases =
+      <
+        (
+          String,
+          (CredentialOperationRunner, Future<void> Function()) Function(),
+        )
+      >[
+        (
+          'completed removal rejected by route accept() = false',
+          () {
+            final actor = CredentialOperationActor();
+            final controller = CredentialRouteController(
+              actor,
+              contextFor: (flow) =>
+                  CredentialContext(flow, accept: (_) => false),
+            );
+            return (
+              controller,
+              () async {
+                controller.dispose();
+                await actor.dispose();
+              },
+            );
           },
-        );
-      },
-    ),
-    (
-      'completed removal with accept() throwing',
-      () {
-        final actor = CredentialOperationActor();
-        final controller = CredentialRouteController(
-          actor,
-          contextFor:
-              (flow) => CredentialContext(
+        ),
+        (
+          'completed removal with accept() throwing',
+          () {
+            final actor = CredentialOperationActor();
+            final controller = CredentialRouteController(
+              actor,
+              contextFor: (flow) => CredentialContext(
                 flow,
                 accept: (_) => throw StateError('synthetic context failure'),
               ),
-        );
-        return (
-          controller,
-          () async {
-            controller.dispose();
-            await actor.dispose();
+            );
+            return (
+              controller,
+              () async {
+                controller.dispose();
+                await actor.dispose();
+              },
+            );
           },
-        );
-      },
-    ),
-    for (final code in [
-      CredentialFailureCode.staleOperation,
-      CredentialFailureCode.invalidRequest,
-      CredentialFailureCode.transport,
-    ])
-      (
-        'real credential runner ${code.name}',
-        () => (_ThrowingCredentialRunner(code), () async {}),
-      ),
-  ];
+        ),
+        for (final code in [
+          CredentialFailureCode.staleOperation,
+          CredentialFailureCode.invalidRequest,
+          CredentialFailureCode.transport,
+        ])
+          (
+            'real credential runner ${code.name}',
+            () => (_ThrowingCredentialRunner(code), () async {}),
+          ),
+      ];
   for (final (name, build) in unconfirmedCases) {
     test('$name with native absent query stays unconfirmed', () async {
       const channel = MethodChannel('com.keplr.vizor.vault/native');
