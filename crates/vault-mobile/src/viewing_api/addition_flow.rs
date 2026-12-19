@@ -14,8 +14,9 @@
 //! owner's snapshot or ack never hides or clears another owner's action.
 
 use super::{
-    admission::*, auto_lock::AutoLockEvent, extra_word::merge_owner_result, lifecycle::*,
-    private_work::VAULT_WORK_CREDENTIAL, setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED, *,
+    admission::*, auto_lock::AutoLockEvent, cleanup_deadline::CleanupDeadline,
+    extra_word::merge_owner_result, lifecycle::*, private_work::VAULT_WORK_CREDENTIAL,
+    setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED, *,
 };
 use crate::VaultNativeStatus;
 use crate::wallet_api::steps;
@@ -140,7 +141,8 @@ struct AdditionFlow {
     painted: bool,
     transfer_started: bool,
     deadline_ms: u64,
-    lock_deadline_ms: Option<u64>,
+    lock_deadline: Option<CleanupDeadline>,
+    lock_deadline_final_announced: bool,
     retry_at_ms: u64,
     retry_delay_ms: u64,
     revoke_reason: Option<RevokeReason>,
@@ -164,7 +166,8 @@ impl AdditionFlow {
             painted,
             transfer_started: false,
             deadline_ms,
-            lock_deadline_ms: None,
+            lock_deadline: None,
+            lock_deadline_final_announced: false,
             retry_at_ms: 0,
             retry_delay_ms: RETRY_FIRST_MS,
             revoke_reason: None,
@@ -204,10 +207,11 @@ impl AdditionFlow {
         if self.retry_at_ms > 0 {
             consider(&mut earliest, self.retry_at_ms, now_ms);
         }
-        if let Some(lock_deadline) = self.lock_deadline_ms
-            && now_ms < lock_deadline
-        {
-            consider(&mut earliest, lock_deadline, now_ms);
+        if let Some(lock_deadline) = self.lock_deadline {
+            let due = lock_deadline.due_ms();
+            if now_ms < due {
+                consider(&mut earliest, due, now_ms);
+            }
         }
         earliest
     }
@@ -240,7 +244,8 @@ impl AdditionFlow {
     fn set_terminal(&mut self, phase: Phase, outcome: u32) {
         self.retry_at_ms = 0;
         self.retry_delay_ms = RETRY_FIRST_MS;
-        self.lock_deadline_ms = None;
+        self.lock_deadline = None;
+        self.lock_deadline_final_announced = false;
         self.late_lock_announced = false;
         self.phase = phase;
         self.outcome = outcome;
@@ -252,12 +257,15 @@ impl AdditionFlow {
         if self.preserved_outcome.is_none() {
             self.preserved_outcome = Some(outcome);
         }
-        if self.lock_deadline_ms.is_none() {
-            self.lock_deadline_ms = now_ms.checked_add(ACTION_TIMEOUT_MS);
+        if self.lock_deadline.is_none() {
+            self.lock_deadline = now_ms
+                .checked_add(ACTION_TIMEOUT_MS)
+                .map(|base_ms| CleanupDeadline::new(now_ms, base_ms));
         }
         self.retry_at_ms = 0;
         self.retry_delay_ms = RETRY_FIRST_MS;
         self.late_lock_announced = false;
+        self.lock_deadline_final_announced = false;
         self.phase = Phase::Locking;
         self.action = VAULT_ADDITION_ACTION_LOCK;
         self.bump();
@@ -276,12 +284,15 @@ impl AdditionFlow {
             }
             self.preserved_outcome = Some(reason.outcome());
             self.outcome = reason.outcome();
-            if self.lock_deadline_ms.is_none() {
-                self.lock_deadline_ms = now_ms.checked_add(ACTION_TIMEOUT_MS);
+            if self.lock_deadline.is_none() {
+                self.lock_deadline = now_ms
+                    .checked_add(ACTION_TIMEOUT_MS)
+                    .map(|base_ms| CleanupDeadline::new(now_ms, base_ms));
             }
             self.retry_at_ms = 0;
             self.retry_delay_ms = RETRY_FIRST_MS;
             self.late_lock_announced = false;
+            self.lock_deadline_final_announced = false;
             self.phase = Phase::Locking;
             self.action = VAULT_ADDITION_ACTION_LOCK;
             self.bump();
@@ -466,8 +477,9 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
         flow.now_ms = now_ms;
         let lock_deadline_due = flow.phase == Phase::Locking
             && flow
-                .lock_deadline_ms
-                .is_some_and(|deadline| now_ms >= deadline);
+                .lock_deadline
+                .as_ref()
+                .is_some_and(|deadline| deadline.due(now_ms));
         if matches!(flow.phase, Phase::Capacity | Phase::Transferring) && now_ms >= flow.deadline_ms
         {
             flow.revoke(RevokeReason::Expired, now_ms);
@@ -476,6 +488,16 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
                 // Ask native for the one post-deadline lock attempt. Only that
                 // command's unsettled answer proves cleanup uncertain.
                 flow.late_lock_announced = true;
+                flow.retry_at_ms = 0;
+                flow.action = VAULT_ADDITION_ACTION_LOCK;
+                flow.bump();
+            } else if flow
+                .lock_deadline
+                .as_ref()
+                .is_some_and(CleanupDeadline::in_grace)
+                && !flow.lock_deadline_final_announced
+            {
+                flow.lock_deadline_final_announced = true;
                 flow.retry_at_ms = 0;
                 flow.action = VAULT_ADDITION_ACTION_LOCK;
                 flow.bump();
@@ -674,8 +696,9 @@ pub extern "C" fn vault_addition_step(
             }
             let lock_deadline_due = flow.phase == Phase::Locking
                 && flow
-                    .lock_deadline_ms
-                    .is_some_and(|deadline| now_ms >= deadline);
+                    .lock_deadline
+                    .as_ref()
+                    .is_some_and(|deadline| deadline.due(now_ms));
             if lock_deadline_due {
                 // This step is the single announced post-deadline attempt.
                 flow.late_lock_announced = true;
@@ -851,10 +874,11 @@ pub extern "C" fn vault_addition_step(
                             result_for(flow, outcome, now_ms)
                         }
                         REPLY_PENDING => {
-                            if flow
-                                .lock_deadline_ms
-                                .is_some_and(|deadline| now_ms >= deadline)
-                            {
+                            let ended = flow
+                                .lock_deadline
+                                .as_mut()
+                                .is_some_and(|deadline| deadline.pending(now_ms));
+                            if ended {
                                 flow.cleanup_uncertain = true;
                                 flow.outcome = VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN;
                                 session_control.report_cleanup_fault();

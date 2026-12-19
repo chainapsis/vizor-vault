@@ -505,6 +505,93 @@ fn long_sleep_before_cancel_drain_tries_cleanup_once_without_a_fault() {
 }
 
 #[test]
+fn long_sleep_with_claimed_context_cleans_up_inside_one_new_budget() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"sleep grace", b"sleep grace", 1_001);
+    let claim = Arc::clone(
+        healthy_lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .authorization
+            .as_ref()
+            .unwrap(),
+    );
+    assert_eq!(vault_extra_word_cancel(ticket, 1_002).reply, 0);
+    assert_eq!(effects_done(ticket, 0, 1_003).reply, 0);
+    // The suspension crossed the 120 s deadline while the worker still held
+    // the claim. The first Pending answer starts one 10 s budget, not a fault.
+    let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 121_002, FRONT, 0);
+    let waiting = vault_extra_word_snapshot(ticket);
+    assert_eq!(waiting.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
+    assert_eq!(waiting.flags & VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN, 0);
+    assert_eq!(vault_work_faults(), 0);
+    assert_eq!(woke.wake_ms, 20);
+    // The claim drops inside the new budget and the next back-off settles clean.
+    drop(claim);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 121_022, FRONT, 0);
+    let snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLED);
+    assert_eq!(snap.outcome, VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
+    assert_eq!(vault_work_faults(), 0);
+    assert!(healthy_lock().unwrap().pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().closing_hidden.is_none());
+    finish_clean(ticket);
+    let next = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_ne!(next, 0);
+    assert_eq!(vault_extra_word_begin(next, 1_030, FRONT).reply, 0);
+    assert_eq!(vault_extra_word_cancel(next, 1_031).reply, 0);
+    effects_done(next, 0, 1_032);
+    finish_clean(next);
+}
+
+#[test]
+fn long_sleep_budget_is_not_renewed_by_a_second_gap_and_latches_at_its_end() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"budget end", b"budget end", 1_001);
+    let claim = Arc::clone(
+        healthy_lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .authorization
+            .as_ref()
+            .unwrap(),
+    );
+    assert_eq!(vault_extra_word_cancel(ticket, 1_002).reply, 0);
+    assert_eq!(effects_done(ticket, 0, 1_003).reply, 0);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 121_002, FRONT, 0);
+    assert_eq!(vault_work_faults(), 0);
+    // A second large gap inside the first budget must not renew it.
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 131_001, FRONT, 0);
+    assert_eq!(vault_work_faults(), 0);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 131_002, FRONT, 0);
+    let ended = vault_extra_word_snapshot(ticket);
+    assert_eq!(ended.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
+    assert_eq!(ended.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_ne!(ended.flags & VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN, 0);
+    assert_ne!(vault_work_faults(), 0);
+    drop(claim);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 131_082, FRONT, 0);
+    let final_snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(final_snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
+    assert_eq!(
+        final_snap.outcome,
+        VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN
+    );
+    assert!(healthy_lock().unwrap().closing_hidden.is_none());
+    finish_clean(ticket);
+}
+
+#[test]
 fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, _payload) = setup_base(1_000);
@@ -565,6 +652,13 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
     );
     vault_extra_word_cancel(ticket2, 2_010);
     effects_done(ticket2, 0, 2_011);
+    // Normal wake cadence reaches the deadline: no sleep gap, so today's
+    // immediate cleanup-fault rule stays.
+    let mut now = 2_020;
+    while now < 122_010 {
+        let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, 0);
+        now += 1_000;
+    }
     let timed_out = vault_lifecycle_event(LIFECYCLE_WAKE, 122_010, FRONT, 0);
     assert_ne!(timed_out.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     let snap2 = vault_extra_word_snapshot(ticket2);
@@ -576,8 +670,8 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
     assert!(healthy_lock().unwrap().closing_hidden.is_some());
     assert_ne!(vault_work_faults(), 0);
     drop(stuck);
-    assert_eq!(timed_out.wake_ms, 20);
-    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 122_030, FRONT, 0);
+    assert_eq!(timed_out.wake_ms, 1_000);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 123_010, FRONT, 0);
     let final_snap = vault_extra_word_snapshot(ticket2);
     assert_eq!(final_snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
     assert_eq!(

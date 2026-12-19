@@ -17,8 +17,9 @@
 //! of one owner is never hidden or cleared by another owner's snapshot or ack.
 
 use super::{
-    admission::*, auto_lock::AutoLockEvent, lifecycle::*, passphrase_context,
-    private_work::VAULT_WORK_CREDENTIAL, setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED, *,
+    admission::*, auto_lock::AutoLockEvent, cleanup_deadline::CleanupDeadline, lifecycle::*,
+    passphrase_context, private_work::VAULT_WORK_CREDENTIAL,
+    setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED, *,
 };
 use crate::VaultNativeStatus;
 use vault_store::native_vault::PAYLOAD_BYTES;
@@ -191,7 +192,7 @@ struct ExtraWordFlow {
     capability: Option<Zeroizing<[u8; CAPABILITY_BYTES]>>,
     context_token: Option<Zeroizing<[u8; HANDLE_BYTES]>>,
     attempt_deadline_ms: Option<u64>,
-    cancel_deadline_ms: Option<u64>,
+    cleanup_deadline: Option<CleanupDeadline>,
     retry_at_ms: u64,
     retry_delay_ms: u64,
     retry_feedback: u32,
@@ -222,7 +223,7 @@ impl ExtraWordFlow {
             capability: Some(capability),
             context_token: None,
             attempt_deadline_ms: None,
-            cancel_deadline_ms: None,
+            cleanup_deadline: None,
             retry_at_ms: 0,
             retry_delay_ms: RETRY_FIRST_MS,
             retry_feedback: VAULT_EXTRA_WORD_FEEDBACK_NONE,
@@ -286,9 +287,10 @@ impl ExtraWordFlow {
         if matches!(self.phase, Phase::Cancelling | Phase::RetryCleanup) {
             if !self.context_drained && !self.context_active {
                 if !self.cleanup_uncertain
-                    && let Some(deadline) = self.cancel_deadline_ms
+                    && let Some(deadline) = self.cleanup_deadline
+                    && now_ms < deadline.due_ms()
                 {
-                    consider(&mut earliest, deadline, now_ms);
+                    consider(&mut earliest, deadline.due_ms(), now_ms);
                 }
                 if self.retry_at_ms > 0 {
                     consider(&mut earliest, self.retry_at_ms, now_ms);
@@ -342,7 +344,7 @@ impl ExtraWordFlow {
         self.wipe_capability();
         self.wipe_context_token();
         self.attempt_deadline_ms = None;
-        self.cancel_deadline_ms = None;
+        self.cleanup_deadline = None;
         self.retry_at_ms = 0;
         self.retry_delay_ms = RETRY_FIRST_MS;
         self.retry_feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
@@ -363,8 +365,10 @@ impl ExtraWordFlow {
         if self.cancel_reason.is_none() {
             self.cancel_reason = Some(reason);
         }
-        if self.cancel_deadline_ms.is_none() {
-            self.cancel_deadline_ms = now_ms.checked_add(CANCEL_TIMEOUT_MS);
+        if self.cleanup_deadline.is_none() {
+            self.cleanup_deadline = now_ms
+                .checked_add(CANCEL_TIMEOUT_MS)
+                .map(|base_ms| CleanupDeadline::new(now_ms, base_ms));
         }
         self.context_drained = self.context_token.is_none() && !self.context_active;
         self.input_cleanup_done = false;
@@ -401,13 +405,22 @@ struct OrphanedClosingContext {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     retry_at_ms: u64,
     retry_delay_ms: u64,
-    deadline_ms: u64,
+    deadline: CleanupDeadline,
     uncertain: bool,
 }
 
 impl OrphanedClosingContext {
     fn wake(&self, now_ms: u64) -> Option<u64> {
-        Some(self.retry_at_ms.saturating_sub(now_ms).max(1))
+        let retry = self.retry_at_ms.saturating_sub(now_ms).max(1);
+        if self.uncertain {
+            return Some(retry);
+        }
+        let due = self.deadline.due_ms();
+        if now_ms < due {
+            Some(retry.min(due.saturating_sub(now_ms).max(1)))
+        } else {
+            Some(1)
+        }
     }
 }
 
@@ -623,8 +636,9 @@ fn drain_context_step(ticket: u64, now_ms: u64) {
         flow.now_ms = now_ms;
         let deadline_due = !flow.cleanup_uncertain
             && flow
-                .cancel_deadline_ms
-                .is_some_and(|deadline| now_ms >= deadline);
+                .cleanup_deadline
+                .as_ref()
+                .is_some_and(|deadline| deadline.due(now_ms));
         if !deadline_due && flow.retry_at_ms > now_ms {
             return;
         }
@@ -713,11 +727,12 @@ fn drain_context_step(ticket: u64, now_ms: u64) {
             let delay = flow.retry_delay_ms.clamp(RETRY_FIRST_MS, RETRY_MAX_MS);
             flow.retry_delay_ms = delay.saturating_mul(2).min(RETRY_MAX_MS);
             flow.retry_at_ms = now_ms.saturating_add(delay);
-            if !flow.cleanup_uncertain
+            let ended = !flow.cleanup_uncertain
                 && flow
-                    .cancel_deadline_ms
-                    .is_some_and(|deadline| now_ms >= deadline)
-            {
+                    .cleanup_deadline
+                    .as_mut()
+                    .is_some_and(|deadline| deadline.pending(now_ms));
+            if ended {
                 flow.cleanup_uncertain = true;
                 flow.outcome = VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN;
                 session_control.report_cleanup_fault();
@@ -820,7 +835,7 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
                     flow.capability = Some(capability);
                     flow.feedback = flow.retry_feedback;
                     flow.retry_feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
-                    flow.cancel_deadline_ms = None;
+                    flow.cleanup_deadline = None;
                     flow.retry_at_ms = 0;
                     flow.retry_delay_ms = RETRY_FIRST_MS;
                     flow.input_cleanup_done = false;
@@ -895,7 +910,7 @@ fn start_context_close(ticket: u64, now_ms: u64, terminal: Option<(Phase, u32)>)
             flow.wipe_context_token();
             flow.close_ticket = close_ticket;
             flow.close_after_cleanup = false;
-            flow.cancel_deadline_ms = None;
+            flow.cleanup_deadline = None;
             flow.retry_at_ms = 0;
             flow.retry_feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
             flow.context_active = false;
@@ -1021,13 +1036,13 @@ fn drain_orphaned_closing(owner: &mut ViewingOwner, now_ms: u64) {
         owner.extra_word.orphan = None;
         return;
     }
-    if now_ms < orphan.retry_at_ms {
+    if now_ms < orphan.retry_at_ms && !orphan.deadline.due(now_ms) {
         return;
     }
-    let deadline_due = now_ms >= orphan.deadline_ms;
     let mut fault = false;
     if let Some(orphan) = owner.extra_word.orphan.as_mut() {
-        if deadline_due && !orphan.uncertain {
+        let ended = orphan.deadline.pending(now_ms);
+        if ended && !orphan.uncertain {
             orphan.uncertain = true;
             fault = true;
         }
@@ -1075,8 +1090,9 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
                     let deadline_due = pending_context
                         && !flow.cleanup_uncertain
                         && flow
-                            .cancel_deadline_ms
-                            .is_some_and(|deadline| now_ms >= deadline);
+                            .cleanup_deadline
+                            .as_ref()
+                            .is_some_and(|deadline| deadline.due(now_ms));
                     let drain_due = pending_context
                         && (deadline_due || flow.retry_at_ms == 0 || now_ms >= flow.retry_at_ms);
                     work = Some((flow.ticket, drain_due, false));
@@ -1127,9 +1143,9 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
     flow.wipe_capability();
     flow.retired = true;
     let now_ms = flow.now_ms;
-    let deadline_ms = flow
-        .cancel_deadline_ms
-        .unwrap_or_else(|| now_ms.saturating_add(CANCEL_TIMEOUT_MS));
+    let cleanup_deadline = flow
+        .cleanup_deadline
+        .unwrap_or_else(|| CleanupDeadline::new(now_ms, now_ms.saturating_add(CANCEL_TIMEOUT_MS)));
     let token = flow.context_token.take().map(|value| *value);
     let closing_ticket = (flow.phase == Phase::ClosingContext && flow.close_ticket != 0)
         .then_some(flow.close_ticket);
@@ -1175,7 +1191,7 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
             token: Zeroizing::new(token),
             retry_at_ms: now_ms.saturating_add(RETRY_FIRST_MS),
             retry_delay_ms: RETRY_FIRST_MS.saturating_mul(2).min(RETRY_MAX_MS),
-            deadline_ms,
+            deadline: cleanup_deadline,
             uncertain: false,
         });
         return;
@@ -1208,7 +1224,7 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
             token: Zeroizing::new(token),
             retry_at_ms: now_ms.saturating_add(RETRY_FIRST_MS),
             retry_delay_ms: RETRY_FIRST_MS.saturating_mul(2).min(RETRY_MAX_MS),
-            deadline_ms,
+            deadline: cleanup_deadline,
             uncertain: false,
         });
     } else {
@@ -1438,7 +1454,9 @@ pub unsafe extern "C" fn vault_extra_word_submit(
             flow.input_cleanup_done = false;
             flow.context_drained = true;
             flow.context_active = false;
-            flow.cancel_deadline_ms = now_ms.checked_add(CANCEL_TIMEOUT_MS);
+            flow.cleanup_deadline = now_ms
+                .checked_add(CANCEL_TIMEOUT_MS)
+                .map(|base_ms| CleanupDeadline::new(now_ms, base_ms));
             flow.retry_at_ms = 0;
             flow.retry_delay_ms = RETRY_FIRST_MS;
             flow.phase = Phase::RetryCleanup;

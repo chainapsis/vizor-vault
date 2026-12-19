@@ -378,11 +378,96 @@ fn lock_timeout_after_the_attempt_latches_uncertain_when_lock_is_pending() {
         vault_addition_snapshot(ticket).phase,
         VAULT_ADDITION_PHASE_LOCKING
     );
-    // Keep command 6 pending after the lock deadline: now cleanup is unproved.
+    // Keep command 6 pending across normal wakes up to the lock deadline: no
+    // sleep gap, so the deadline itself latches cleanup uncertain.
     healthy_lock().unwrap().export_worker_claims = 1;
-    let lock_snap = vault_addition_snapshot(ticket);
-    let timed_out = vault_addition_step(ticket, lock_snap.revision, 122_002);
+    let mut now = 1_003;
+    let mut timed_out = None;
+    while now <= 121_003 {
+        let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, 0);
+        let revision = vault_addition_snapshot(ticket).revision;
+        let stepped = vault_addition_step(ticket, revision, now);
+        if stepped.reply == VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN {
+            timed_out = Some(stepped);
+            break;
+        }
+        assert_eq!(stepped.reply, VAULT_ADDITION_OUTCOME_NONE);
+        now += 1_000;
+    }
+    let timed_out = timed_out.expect("lock timeout still latches without a sleep gap");
     assert_eq!(timed_out.reply, VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(
+        vault_addition_snapshot(ticket).outcome,
+        VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN
+    );
+    assert_ne!(vault_work_faults(), 0);
+    healthy_lock().unwrap().export_worker_claims = 0;
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn long_sleep_with_pending_lock_cleans_up_inside_one_new_budget() {
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
+    let cap_rev = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, cap_rev, 1_001);
+    healthy_lock().unwrap().wallet = None;
+    let tr_rev = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, tr_rev, 1_002);
+    healthy_lock().unwrap().export_worker_claims = 1;
+    // The process slept past the lock deadline. One late attempt is announced,
+    // its Pending answer starts one 10 s budget instead of latching a fault.
+    let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 121_002, FRONT, 0);
+    assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let announced = vault_addition_snapshot(ticket);
+    assert_eq!(announced.phase, VAULT_ADDITION_PHASE_LOCKING);
+    let first = vault_addition_step(ticket, announced.revision, 121_002);
+    assert_eq!(first.reply, VAULT_ADDITION_OUTCOME_NONE);
+    assert_eq!(first.wake_ms, 10);
+    assert_eq!(vault_work_faults(), 0);
+    let waiting = vault_addition_snapshot(ticket);
+    assert_eq!(waiting.phase, VAULT_ADDITION_PHASE_LOCKING);
+    assert_eq!(waiting.outcome, VAULT_ADDITION_OUTCOME_NONE);
+    // The claim drops inside the budget; the next back-off locks cleanly.
+    healthy_lock().unwrap().export_worker_claims = 0;
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 121_012, FRONT, 0);
+    let lock_rev = vault_addition_snapshot(ticket).revision;
+    let locked = vault_addition_step(ticket, lock_rev, 121_012);
+    assert_eq!(locked.reply, VAULT_ADDITION_OUTCOME_STALE);
+    assert_eq!(vault_work_faults(), 0);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn long_sleep_lock_budget_is_not_renewed_and_latches_at_its_end() {
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
+    let cap_rev = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, cap_rev, 1_001);
+    healthy_lock().unwrap().wallet = None;
+    let tr_rev = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, tr_rev, 1_002);
+    healthy_lock().unwrap().export_worker_claims = 1;
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 121_002, FRONT, 0);
+    let announced = vault_addition_snapshot(ticket);
+    let first = vault_addition_step(ticket, announced.revision, 121_002);
+    assert_eq!(first.reply, VAULT_ADDITION_OUTCOME_NONE);
+    assert_eq!(vault_work_faults(), 0);
+    // A second large gap inside the budget must not renew it.
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 131_001, FRONT, 0);
+    let retry_rev = vault_addition_snapshot(ticket).revision;
+    let retried = vault_addition_step(ticket, retry_rev, 131_001);
+    assert_eq!(retried.reply, VAULT_ADDITION_OUTCOME_NONE);
+    assert_eq!(vault_work_faults(), 0);
+    // The fixed ten-second budget ends with the claim still held.
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 131_002, FRONT, 0);
+    let final_rev = vault_addition_snapshot(ticket).revision;
+    let ended = vault_addition_step(ticket, final_rev, 131_002);
+    assert_eq!(ended.reply, VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN);
     assert_eq!(
         vault_addition_snapshot(ticket).outcome,
         VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN
