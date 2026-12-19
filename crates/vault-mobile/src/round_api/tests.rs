@@ -5375,11 +5375,12 @@ fn lifecycle_wakes_at_the_approval_deadline_and_repeats_until_rollback() {
     let event = |event, now| vault_lifecycle_event(event, now, VAULT_FACT_DEVICE_SAFE, 0);
     let expires =
         |result: &VaultLifecycleResult| result.effects & LIFECYCLE_EFFECT_EXPIRE_APPROVAL != 0;
-    assert_eq!(event(LIFECYCLE_WAKE, NOW_MS).wake_ms, 0);
+    assert_eq!(event(LIFECYCLE_WAKE, 0).wake_ms, 0);
     let lease = approve(begun.review(), binding, NOW_MS).unwrap().lease;
-    let armed = event(LIFECYCLE_WAKE, NOW_MS + 20_000);
+    let wake_at = NOW_MS + 20_000;
+    let armed = event(LIFECYCLE_WAKE, wake_at);
     assert!(!expires(&armed));
-    assert!((99_000..=100_000).contains(&armed.wake_ms));
+    assert_eq!(armed.wake_ms, NOW_MS + 120_000 - wake_at);
     // The timer slept too, so a foreground return reports the jump first.
     for source in [LIFECYCLE_ACTIVE, LIFECYCLE_WAKE, LIFECYCLE_WAKE] {
         let expired = event(source, NOW_MS + 120_000);
