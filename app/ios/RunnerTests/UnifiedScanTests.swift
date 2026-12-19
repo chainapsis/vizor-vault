@@ -879,6 +879,7 @@ final class UnifiedScanTests: XCTestCase {
     var armed = false
     var cameraId: UInt64 = 0
     var downgradedFaults = 0
+    var isolatedWorkFaults = 0
     let fixture = try VaultTests.realUnifiedBridgeFixture(
       admission: admission, storageGate: storageGate,
       lifecycleEvent: { event, now, facts, arg in
@@ -890,6 +891,9 @@ final class UnifiedScanTests: XCTestCase {
           return vault_lifecycle_event(event, now, facts & ~VAULT_FACT_CLEANUP_FAULT, arg)
         }
         return vault_lifecycle_event(event, now, facts, arg)
+      },
+      privateWorkFactory: { kind in
+        FaultIsolatedRustPrivateWork(kind: kind) { isolatedWorkFaults += 1 }
       })
     let bridge = fixture.bridge, vault = fixture.vault, messenger = NativeBridgeTestMessenger()
     onMain {
@@ -999,9 +1003,30 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertFalse(bridge.cameraAdapter.hasCamera, "destroy must still release the replaced/current lease")
       XCTAssertEqual(bridge.cameraAdapter.snapshot(0).ticket, 0)
       XCTAssertGreaterThanOrEqual(host.releaseCount, 1)
+      XCTAssertEqual(isolatedWorkFaults, 1,
+                     "failed close still reports the work fault to the owner")
+      XCTAssertEqual(vault_work_faults(), 0,
+                     "isolated test must not latch the process-wide work fault")
     }
   }
 
+}
+
+private final class FaultIsolatedRustPrivateWork: IOSPrivateWork {
+  private let inner: IOSRustPrivateWork
+  private let onFault: () -> Void
+  private var localFaulted = false
+  init(kind: UInt32, onFault: @escaping () -> Void) {
+    self.inner = IOSRustPrivateWork(kind: kind)
+    self.onFault = onFault
+  }
+  func begin() -> UInt64? { inner.begin() }
+  func phase(_ ticket: UInt64, _ phase: UInt32) -> Bool { inner.phase(ticket, phase) }
+  func retirement(_ ticket: UInt64) -> IOSPrivateWorkRetirement { inner.retirement(ticket) }
+  func retained(_ ticket: UInt64, facts: UInt32) -> Bool { inner.retained(ticket, facts: facts) }
+  func end(_ ticket: UInt64) { inner.end(ticket) }
+  func fault() { localFaulted = true; onFault() }
+  var faulted: Bool { localFaulted || inner.faulted }
 }
 
 private final class CloseRetryCameraHost: IOSRustCameraHost {

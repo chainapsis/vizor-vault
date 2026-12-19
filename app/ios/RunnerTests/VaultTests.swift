@@ -843,7 +843,8 @@ final class VaultTests: XCTestCase {
   static func realUnifiedBridgeFixture(
     admission: IOSRustAdmission, storageGate: IOSVaultStorageGate,
     sessionSnapshot: IOSSessionSnapshot? = nil,
-    lifecycleEvent: IOSLifecycleDriver.Report? = nil
+    lifecycleEvent: IOSLifecycleDriver.Report? = nil,
+    privateWorkFactory: ((UInt32) -> IOSPrivateWork)? = nil
   ) throws -> (bridge: NativeBridge, vault: IOSVaultCoordinator,
                store: IOSMultiWalletStore, directory: URL) {
     let sessions = FaultVaultSessions()
@@ -851,7 +852,8 @@ final class VaultTests: XCTestCase {
     let (vault, _, store, directory) = try VaultTests().actualMultiWalletCoordinatorWithStore(
       sessions: sessions, admission: admission, storageGate: storageGate)
     let bridge = NativeBridge(
-      testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+      testPrivateWorkEffects: IOSPrivateWorkEffects(
+        makeWork: privateWorkFactory ?? { IOSRustPrivateWork(kind: $0) }),
       testVault: vault, admission: admission, testPresentationSafe: { true },
       testCameraAuthorized: { true }, testSessionSnapshot: sessionSnapshot,
       testMultiWallet: store)
