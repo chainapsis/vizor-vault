@@ -57,6 +57,27 @@ pub(super) fn active_handle(state: &SessionState) -> Option<&[u8; HANDLE_BYTES]>
     }
 }
 
+/// True while the exact selected viewing identity has a verified account-reveal
+/// lease that has not expired. The reveal flow uses this as its own proof
+/// check before moving to rendering.
+pub(crate) fn account_reveal_proof_valid(owner: &viewing_api::ViewingOwner) -> bool {
+    if viewing_api::selection_mutation_pending(owner) {
+        return false;
+    }
+    let session = crate::OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let Ok(session) = session.lock() else {
+        return false;
+    };
+    let SessionState::ExportAuthorizing(value) = &session.state else {
+        return false;
+    };
+    value.kind == ExportKind::Account
+        && value
+            .verified_until
+            .is_some_and(|deadline| Instant::now() < deadline)
+        && value.viewing.is_current(owner)
+}
+
 fn begin(
     kind: ExportKind,
     intent: Zeroizing<[u8; EXPORT_INTENT_BYTES]>,

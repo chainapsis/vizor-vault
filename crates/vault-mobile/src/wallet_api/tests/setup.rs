@@ -6431,6 +6431,20 @@ fn addition_decision_running_refuses_begin_busy_without_changing_permission_unti
         refused.reply, VAULT_SETUP_OUTCOME_BUSY,
         "begin must answer BUSY before touching the wallet while the decision runs"
     );
+    let slot_ticket = crate::vault_work_begin(crate::VAULT_WORK_CREDENTIAL);
+    assert_ne!(slot_ticket, 0);
+    let protected = crate::viewing_api::protected::vault_protected_begin(
+        slot_ticket,
+        crate::viewing_api::protected::VAULT_PROTECTED_INTENT_INSPECT,
+        NOW + 3,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
+    );
+    assert_eq!(
+        protected.reply,
+        crate::viewing_api::protected::VAULT_PROTECTED_OUTCOME_BUSY,
+        "slot begin must refuse while the setup addition decision runs"
+    );
+    let _ = crate::vault_work_end(slot_ticket);
     assert_eq!(
         snapshot(ticket).flags
             & (VAULT_SETUP_FLAG_ADDITION_LOCKED | VAULT_SETUP_FLAG_ADDITION_RENEWED),

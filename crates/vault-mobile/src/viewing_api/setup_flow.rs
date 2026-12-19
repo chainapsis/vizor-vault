@@ -910,6 +910,10 @@ pub(crate) struct SetupFlows {
 }
 
 impl SetupFlows {
+    pub(super) fn addition_running(&self) -> bool {
+        self.addition.running()
+    }
+
     pub(super) fn pending_effect(&self) -> bool {
         self.flow.as_ref().is_some_and(SetupFlow::pending_effect)
     }
@@ -919,7 +923,7 @@ impl SetupFlows {
         let addition_wake = self
             .addition
             .running()
-            .then(|| self.addition.pending_wait_ms());
+            .then(|| self.addition.pending_wait_ms(now_ms));
         match (flow_wake, addition_wake) {
             (Some(left), Some(right)) => Some(left.min(right)),
             (Some(left), None) => Some(left),
@@ -935,6 +939,13 @@ impl SetupFlows {
         now_ms: u64,
         lock: bool,
     ) {
+        if event == AutoLockEvent::Wake
+            && !lock
+            && self.addition.on_wake(now_ms)
+            && let Some(flow) = self.flow.as_mut()
+        {
+            flow.unacked = true;
+        }
         let Some(flow) = self.flow.as_mut() else {
             return;
         };
@@ -1969,6 +1980,7 @@ fn setup_begin_refusal(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<
         || owner.closing_hidden.is_some()
         || crate::viewing_api::network::mutation_pending(owner)
         || owner.setup.addition.running()
+        || owner.protected.slot_busy()
         || owner.private_work.kinds() != 1 << VAULT_WORK_SETUP
         || owner.private_work.kinds_of(&[ticket]) != 1 << VAULT_WORK_SETUP
         || owner.setup.flow.as_ref().is_some_and(|flow| {
@@ -2109,9 +2121,10 @@ fn setup_snapshot_inner(ticket: u64) -> VaultSetupSnapshot {
         return VaultSetupSnapshot::default();
     };
     let borrow_open = owner.words.view_for(ticket).is_some();
+    let now_ms = flow.now_ms;
     let mut snapshot = flow.snapshot(borrow_open);
     if owner.setup.addition.running() {
-        snapshot.retry_delay_ms = owner.setup.addition.pending_wait_ms();
+        snapshot.retry_delay_ms = owner.setup.addition.pending_wait_ms(now_ms);
     }
     snapshot
 }

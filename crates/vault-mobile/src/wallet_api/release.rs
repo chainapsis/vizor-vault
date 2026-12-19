@@ -43,9 +43,19 @@ impl ReleaseTruth {
     }
 }
 
-/// First wake/report delay while a release is running.  Native follows the
-/// snapshot `retry_delay_ms` and sends WAKE after it.
-pub(crate) const RELEASE_PENDING_FIRST_MS: u64 = 10;
+/// The one back-off rule for every cleanup wait: first report 10 ms, then
+/// double each WAKE/attempt up to 1 s.  Native follows the snapshot
+/// `retry_delay_ms` and sends WAKE after it.
+pub(crate) const RETRY_FIRST_MS: u64 = 10;
+pub(crate) const RETRY_MAX_MS: u64 = 1_000;
+
+pub(crate) fn next_retry_delay(current: u64) -> u64 {
+    if current == 0 {
+        RETRY_FIRST_MS
+    } else {
+        current.saturating_mul(2).min(RETRY_MAX_MS)
+    }
+}
 
 /// The shared release state.  It intentionally has no Clone/Debug: the token
 /// and grants are zeroizing secrets owned only here.
@@ -57,6 +67,7 @@ pub(crate) struct ReleaseState {
     truth: ReleaseTruth,
     attempts: u32,
     retry_delay_ms: u64,
+    retry_at_ms: u64,
     worker_result: Option<ReleaseTruth>,
 }
 
@@ -70,6 +81,7 @@ impl Default for ReleaseState {
             truth: ReleaseTruth::Clean,
             attempts: 0,
             retry_delay_ms: 0,
+            retry_at_ms: 0,
             worker_result: None,
         }
     }
@@ -131,12 +143,28 @@ impl ReleaseState {
 
     /// Snapshot retry delay and the matching next wake while a release runs.
     /// Zero once it has settled.
-    pub(crate) fn pending_wait_ms(&self) -> u64 {
-        if self.running {
-            self.retry_delay_ms.max(1)
-        } else {
-            0
+    pub(crate) fn pending_wait_ms(&self, now_ms: u64) -> u64 {
+        if !self.running {
+            return 0;
         }
+        if self.retry_at_ms == 0 {
+            RETRY_FIRST_MS
+        } else {
+            self.retry_at_ms.saturating_sub(now_ms).max(1)
+        }
+    }
+
+    /// One WAKE while the release runs grows the waiting back-off from 10 ms
+    /// to 1 s, matching the native-owned workers' single delay rule.
+    pub(crate) fn on_wake(&mut self, now_ms: u64) -> bool {
+        if !self.running || (self.retry_at_ms != 0 && now_ms < self.retry_at_ms) {
+            return false;
+        }
+        let next = next_retry_delay(self.retry_delay_ms);
+        self.retry_delay_ms = next;
+        self.retry_at_ms = now_ms.saturating_add(next);
+        self.attempts = self.attempts.saturating_add(1);
+        true
     }
 
     #[cfg(test)]
@@ -164,8 +192,9 @@ impl ReleaseState {
             return false;
         }
         self.running = true;
-        self.attempts = 1;
-        self.retry_delay_ms = RELEASE_PENDING_FIRST_MS;
+        self.attempts = 0;
+        self.retry_delay_ms = 0;
+        self.retry_at_ms = 0;
         self.worker_result = None;
         true
     }
@@ -195,6 +224,7 @@ impl ReleaseState {
         self.running = false;
         self.attempts = 0;
         self.retry_delay_ms = 0;
+        self.retry_at_ms = 0;
         self.worker_result = Some(result);
         self.truth = self.truth.strongest(result);
         self.truth

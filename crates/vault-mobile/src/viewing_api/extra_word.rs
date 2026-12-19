@@ -1308,6 +1308,7 @@ pub extern "C" fn vault_extra_word_begin(
             || owner.operation.active()
             || owner.biometric_settings.active()
             || owner.presentation_write.active()
+            || owner.protected.slot_busy()
             || owner.pending_hidden.is_some()
             || owner.active_hidden.is_some()
             || owner.closing_hidden.is_some()
