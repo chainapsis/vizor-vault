@@ -10,6 +10,20 @@ import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
+/** Thin relay over Rust `vault_appearance_begin` / `vault_appearance_finish`. */
+internal interface AppearanceTicketBackend {
+    fun begin(nowMs: Long): ByteArray?
+    fun finish(ticket: Long, workStatus: Int, theme: Int, nowMs: Long): ByteArray?
+}
+
+internal object RustAppearanceTicketBackend : AppearanceTicketBackend {
+    override fun begin(nowMs: Long): ByteArray? = NativeBridge.appearanceBegin(nowMs)
+    override fun finish(ticket: Long, workStatus: Int, theme: Int, nowMs: Long): ByteArray? =
+        NativeBridge.appearanceFinish(ticket, workStatus, theme, nowMs)
+}
+
+internal var appearanceTicketBackend: AppearanceTicketBackend = RustAppearanceTicketBackend
+
 /** Only public display preferences cross this channel; no wallet/session authority. */
 internal class AppAppearanceChannel(
     activity: Activity,
@@ -81,7 +95,7 @@ internal class AppAppearanceChannel(
             result.error("invalid_argument", "Invalid theme request.", null); return
         }
         val context = currentActivity()?.applicationContext ?: return unavailable(result)
-        val begun = NativeBridge.appearanceBegin(SystemClock.elapsedRealtime())
+        val begun = appearanceTicketBackend.begin(SystemClock.elapsedRealtime())
         if (begun == null || begun.size != 20) return unavailable(result)
         val b = java.nio.ByteBuffer.wrap(begun).order(java.nio.ByteOrder.BIG_ENDIAN)
         val beginStatus = b.int
@@ -106,7 +120,7 @@ internal class AppAppearanceChannel(
                 else -> AppearanceTheme.SYSTEM
             }
             main.post {
-                val finished = NativeBridge.appearanceFinish(
+                val finished = appearanceTicketBackend.finish(
                     ticket, workStatus, themeCode, SystemClock.elapsedRealtime(),
                 )
                 val activity = currentActivity()

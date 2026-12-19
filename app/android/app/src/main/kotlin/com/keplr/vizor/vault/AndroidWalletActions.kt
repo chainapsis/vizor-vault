@@ -29,9 +29,9 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                 else activity.presentRetirement(id, result as? CredentialOperationAdmission) { outcome -> outcome.fold(
                     { status ->
                         val raw = when (status) {
-                            VaultRetirementOutcome.REMOVED -> RetirementOutcome.REMOVED
-                            VaultRetirementOutcome.CANCELLED -> RetirementOutcome.CANCELLED
-                            else -> RetirementOutcome.ABSENT
+                            VaultRetirementOutcome.REMOVED -> CredentialOutcome.COMPLETED_CHANGED
+                            VaultRetirementOutcome.CANCELLED -> CredentialOutcome.CANCELLED
+                            else -> CredentialOutcome.ABSENT
                         }
                         val mapped = mapRustRetirementOutcome(raw, targetCurrent = true)
                         if (mapped == RetirementOutcome.REMOVED) {
@@ -46,8 +46,8 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                     },
                     { failure ->
                         val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
-                        val raw = if (code == VaultFailureCode.STORAGE) RetirementOutcome.CLEANUP_UNCERTAIN
-                            else RetirementOutcome.ABSENT
+                        val raw = if (code == VaultFailureCode.STORAGE) CredentialOutcome.CLEANUP_UNCERTAIN
+                            else CredentialOutcome.ABSENT
                         val mapped = mapRustRetirementOutcome(raw, targetCurrent = true)
                         if (code == VaultFailureCode.RETIREMENT_REFUSED)
                             result.success(mapOf("version" to 1, "id" to id, "status" to "refused"))
@@ -62,7 +62,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                 if (id == null) result.error("invalid_argument", "Invalid wallet removal cancellation.", null)
                 else if (nativeWalletFlowId == id && nativeWalletFlow != null) nativeWalletFlow!!.close { cleanup ->
                     val mapped = mapRustRetirementOutcome(
-                        if (cleanup.isSuccess) RetirementOutcome.CANCELLED else RetirementOutcome.CLEANUP_UNCERTAIN,
+                        if (cleanup.isSuccess) CredentialOutcome.CANCELLED else CredentialOutcome.CLEANUP_UNCERTAIN,
                         targetCurrent = true,
                     )
                     if (retirementOutcomeIsError(mapped))
@@ -70,7 +70,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                     else result.success(mapOf("version" to 1, "id" to id, "status" to retirementOutcomeName(mapped)))
                 }
                 else {
-                    val mapped = mapRustRetirementOutcome(RetirementOutcome.ABSENT, targetCurrent = false)
+                    val mapped = mapRustRetirementOutcome(CredentialOutcome.ABSENT, targetCurrent = false)
                     result.success(mapOf("version" to 1, "id" to id, "status" to retirementOutcomeName(mapped)))
                 }
             }

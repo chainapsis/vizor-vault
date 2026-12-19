@@ -42,7 +42,8 @@ class NativeSettingsAndPresentationTest {
         }
         override fun wake() { wakeCount++ }
         override fun worker(block: () -> Unit) { pendingWorkers.addLast(block) }
-        override fun apply(result: LifecycleResult) {}
+        var onApply: (LifecycleResult) -> Unit = {}
+        override fun apply(result: LifecycleResult) { onApply(result) }
         override fun ensureStorage(): Boolean = true
         override fun releaseGrant(token: ByteArray): Boolean = true
         override fun readRoot(profile: AndroidVaultProfile?): ByteArray = nextRoot.copyOf()
@@ -558,5 +559,37 @@ class NativeSettingsAndPresentationTest {
         effects.drain()
         assertEquals(listOf(SettingsReason.BACKGROUND), backend.cancelReasons)
         assertEquals(SettingsOutcome.CANCELLED, terminal)
+    }
+
+    @Test
+    fun credentialChangedDuringTerminalAckReReadsSnapshotBeforeFinishing() {
+        val effects = FakeEffects()
+        val backend = FakePresentationBackend()
+        var terminal: Int? = null
+        var snapshotReads = 0
+        val op = NativePresentationWriteOperation(
+            workEffects = fakeWork(15),
+            effects = effects,
+            backend = object : NativePresentationWriteBackend by backend {
+                override fun snapshot(ticket: Long): NativePresentationWriteSnapshot {
+                    snapshotReads++
+                    return backend.snapshot(ticket)
+                }
+                override fun ackAction(ticket: Long, revision: Int, nowMs: Long): LifecycleResult =
+                    LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, status = VaultStatusCode.OK)
+            },
+            onTerminal = { terminal = it },
+        )
+        effects.onApply = { result ->
+            if ((result.effects and LifecycleEffect.CREDENTIAL_CHANGED) != 0) op.nativeChanged()
+        }
+        backend.enqueue(
+            NativePresentationWriteSnapshot(15, 0, 1, PresentationWriteOutcome.CANCELLED, 0, 0L),
+            NativePresentationWriteSnapshot(15, 0, 2, PresentationWriteOutcome.CLEANUP_UNCERTAIN, 0, 0L),
+        )
+        op.start(ByteArray(8) { 2 }, "Name".toByteArray(), 0)
+        effects.drain()
+        assertEquals(2, snapshotReads)
+        assertEquals(PresentationWriteOutcome.CLEANUP_UNCERTAIN, terminal)
     }
 }

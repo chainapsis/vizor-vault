@@ -206,7 +206,9 @@ internal class NativeSettingsOperation(
     }
 
     override fun dispatchAction(snap: SlotSnapshot) {
-        if (snap.action != SettingsAction.PROBE) clearCredential()
+        if (snap.action != SettingsAction.PROBE && snap.action != SettingsAction.ROOT_READ && snap.action != SettingsAction.STEP) {
+            clearCredential()
+        }
         when (snap.action) {
             SettingsAction.POLICY_READ, SettingsAction.BIOMETRIC_BIND,
             SettingsAction.ROOT_READ, SettingsAction.POLICY_WRITE,

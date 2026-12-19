@@ -61,6 +61,7 @@ internal abstract class NativeSlotOperation(
     protected var disposed = false
     protected var workerBusy = false
     private var dispatching = false
+    private var recheckPending = false
     protected var terminalDone = false
     private var terminalConfirmed = true
     private var terminalAcked = false
@@ -108,34 +109,39 @@ internal abstract class NativeSlotOperation(
     }
 
     protected fun dispatch() {
-        if (disposed || dispatching || !started || workerBusy || terminalDone) return
+        if (disposed || !started || workerBusy || terminalDone) return
+        if (dispatching) { recheckPending = true; return }
         dispatching = true
         try {
-            val snap = try { readSnapshot() } catch (_: Exception) {
-                startCancel(cancelReasonFor("user")); return
-            }
-            if (snap.ticket != ticket) {
-                finish(if (snap.outcome != outcomeNone) snap.outcome else outcomeStorage)
-                return
-            }
-            if (snap.retryDelayMs > 0L) {
-                scheduleRetry(snap.retryDelayMs)
-                return
-            }
-            clearRetry()
-            if (snap.action == 0) {
-                if (snap.outcome != outcomeNone) {
-                    if (snap.releasePending) return
-                    if (!terminalAcked) {
-                        terminalAcked = true
-                        val ack = try { ackTerminal(snap.revision) } catch (_: Exception) { LifecycleResult.lost }
-                        effects.apply(ack)
-                    }
-                    finish(snap.outcome)
+            do {
+                recheckPending = false
+                val snap = try { readSnapshot() } catch (_: Exception) {
+                    startCancel(cancelReasonFor("user")); return
                 }
-                return
-            }
-            dispatchAction(snap)
+                if (snap.ticket != ticket) {
+                    finish(if (snap.outcome != outcomeNone) snap.outcome else outcomeStorage)
+                    return
+                }
+                if (snap.retryDelayMs > 0L) {
+                    scheduleRetry(snap.retryDelayMs)
+                    return
+                }
+                clearRetry()
+                if (snap.action == 0) {
+                    if (snap.outcome != outcomeNone) {
+                        if (snap.releasePending) return
+                        if (!terminalAcked) {
+                            terminalAcked = true
+                            val ack = try { ackTerminal(snap.revision) } catch (_: Exception) { LifecycleResult.lost }
+                            effects.apply(ack)
+                            if (recheckPending && !disposed && !workerBusy && !terminalDone) continue
+                        }
+                        finish(snap.outcome)
+                    }
+                    return
+                }
+                dispatchAction(snap)
+            } while (recheckPending && !disposed && !workerBusy && !terminalDone)
         } finally { dispatching = false }
     }
 

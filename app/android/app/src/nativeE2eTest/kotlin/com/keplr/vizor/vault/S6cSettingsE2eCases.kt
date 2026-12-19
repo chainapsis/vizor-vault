@@ -55,11 +55,14 @@ internal object S6cSettingsE2eCases {
 
     /** Verifies real Rust `vault_retirement_result` mapping for durable delete vs uncertain. */
     fun verifyRetirementResultMapping(): Boolean {
-        val removed = mapRustRetirementOutcome(RetirementOutcome.REMOVED, targetCurrent = true)
-        val cancelled = mapRustRetirementOutcome(RetirementOutcome.CANCELLED, targetCurrent = true)
-        val uncertain = mapRustRetirementOutcome(RetirementOutcome.CLEANUP_UNCERTAIN, targetCurrent = true)
+        val removed = mapRustRetirementOutcome(CredentialOutcome.COMPLETED_CHANGED, targetCurrent = true)
+        val cancelled = mapRustRetirementOutcome(CredentialOutcome.CANCELLED, targetCurrent = true)
+        val absent = mapRustRetirementOutcome(CredentialOutcome.CANCELLED, targetCurrent = false)
+        val uncertain = mapRustRetirementOutcome(CredentialOutcome.CLEANUP_UNCERTAIN, targetCurrent = true)
         return removed == RetirementOutcome.REMOVED &&
             cancelled == RetirementOutcome.CANCELLED &&
+            absent == RetirementOutcome.ABSENT &&
+            uncertain == RetirementOutcome.CLEANUP_UNCERTAIN &&
             retirementOutcomeIsError(uncertain) &&
             !retirementOutcomeIsError(removed)
     }

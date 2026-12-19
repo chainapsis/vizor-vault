@@ -65,8 +65,12 @@ internal fun retirementOutcomeName(outcome: Int): String = when (outcome) {
 internal fun retirementOutcomeIsError(outcome: Int): Boolean =
     outcome !in setOf(RetirementOutcome.REMOVED, RetirementOutcome.CANCELLED, RetirementOutcome.ABSENT)
 
+internal var retirementResultBackend: (Int, Boolean) -> ByteArray? = { outcome, targetCurrent ->
+    NativeBridge.retirementResult(outcome, if (targetCurrent) 1 else 0)
+}
+
 internal fun mapRustRetirementOutcome(outcome: Int, targetCurrent: Boolean): Int {
-    val packet = NativeBridge.retirementResult(outcome, if (targetCurrent) 1 else 0)
+    val packet = retirementResultBackend(outcome, targetCurrent)
         ?: return RetirementOutcome.STORAGE
     try {
         if (packet.size != 12) return RetirementOutcome.STORAGE
