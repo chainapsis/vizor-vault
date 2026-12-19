@@ -3251,7 +3251,7 @@ final class AppFlowUITests: XCTestCase {
       tapQrPlaybackButton(identifier: "vault.qr.pause")
       XCTAssertTrue(waitForStableAction(identifier: "vault.qr.play"))
       XCTAssertEqual(app.buttons["vault.qr.play"].label, "Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
+      rewindQrToFirstFrame(count: count, position: position)
     }
     var captured: [[String: Any]] = []
     for index in 1...count {
@@ -3314,7 +3314,7 @@ final class AppFlowUITests: XCTestCase {
       tapQrPlaybackButton(identifier: "vault.qr.pause")
       waitForQrPlaybackButton(identifier: "vault.qr.play")
       XCTAssertEqual(app.buttons["vault.qr.play"].label, "Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
+      rewindQrToFirstFrame(count: count, position: position)
     }
     var captured: [[String: Any]] = []
     for index in 1...count {
@@ -3547,7 +3547,7 @@ final class AppFlowUITests: XCTestCase {
       tapQrPlaybackButton(identifier: "vault.qr.pause")
       waitForQrPlaybackButton(identifier: "vault.qr.play")
       XCTAssertEqual(app.buttons["vault.qr.play"].label, "Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
+      rewindQrToFirstFrame(count: count, position: position)
     }
     for index in 1...count {
       let frame = waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
@@ -7412,7 +7412,7 @@ final class AppFlowUITests: XCTestCase {
     let count = initial.1
     if count > 1 {
       tapQrPlaybackButton(identifier: "vault.qr.pause")
-      for _ in 0..<count where position()?.0 != 1 { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
+      rewindQrToFirstFrame(count: count, position: position)
       XCTAssertEqual(position()?.0, 1)
     }
     for index in 1...count {
@@ -7726,6 +7726,20 @@ final class AppFlowUITests: XCTestCase {
     "vault.qr.play",
     "vault.qr.next_frame",
   ]
+
+  private func rewindQrToFirstFrame(count: Int, position: () -> (Int, Int)?) {
+    var rewindIndex = position()?.0
+    guard let start = rewindIndex, start != 1 else { return }
+    let backwardSteps = start - 1
+    let forwardSteps = count - start + 1
+    let rewindButton = backwardSteps < forwardSteps && app.buttons["vault.qr.previous_frame"].exists
+      ? "vault.qr.previous_frame"
+      : "vault.qr.next_frame"
+    for _ in 0..<count where rewindIndex != 1 {
+      tapQrPlaybackButton(identifier: rewindButton)
+      rewindIndex = position()?.0
+    }
+  }
 
   private func tapQrPlaybackButton(identifier: String) {
     precondition(Self.qrPlaybackButtonIdentifiers.contains(identifier))
