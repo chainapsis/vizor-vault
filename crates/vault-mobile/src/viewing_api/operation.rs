@@ -657,10 +657,8 @@ impl CredentialFlow {
         self.intent.zeroize();
         self.session.zeroize();
         if !self.active()
-            || matches!(
-                self.phase,
-                Phase::Commit | Phase::RemoveEnrollment | Phase::Ack
-            )
+            || matches!(self.phase, Phase::RemoveEnrollment | Phase::Ack)
+            || (self.phase == Phase::Commit && self.commit_in_flight)
         {
             return;
         }

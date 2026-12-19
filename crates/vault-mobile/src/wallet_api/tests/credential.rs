@@ -949,6 +949,85 @@ fn reach_phrase_commit(ticket: u64, root: &[u8]) {
 }
 
 #[test]
+fn lock_before_commit_is_sent_sets_cancel_action_and_cancels() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let (ticket, _) = begin(
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &phrase_intent(),
+        &session,
+    );
+    reach_phrase_commit(ticket, &root);
+    let before = snapshot(ticket);
+    assert_eq!(before.action, VAULT_CREDENTIAL_ACTION_STEP);
+    let locked = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_LOCK_NOW,
+        NOW,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let after = snapshot(ticket);
+    assert_eq!(after.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+    assert_ne!(after.revision, before.revision);
+    assert_eq!(after.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_LOCK, NOW);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert_eq!(snapshot(ticket).action, 0);
+    end_ticket(ticket);
+}
+
+#[test]
+fn expiry_at_commit_through_wake_sets_cancel_action_and_allows_next_begin() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let (ticket, _) = begin(
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &phrase_intent(),
+        &session,
+    );
+    reach_phrase_commit(ticket, &root);
+    let before = snapshot(ticket);
+    assert_eq!(before.action, VAULT_CREDENTIAL_ACTION_STEP);
+    let expired = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
+    assert_ne!(expired.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let after = snapshot(ticket);
+    assert_eq!(after.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+    assert_ne!(after.revision, before.revision);
+    assert_eq!(after.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_EXPIRED, DEADLINE);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+    assert_eq!(snap.action, 0);
+    let next = credential_ticket();
+    let began = begin_with(
+        next,
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &phrase_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(began.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(next).action, VAULT_CREDENTIAL_ACTION_PROMPT);
+    let _ = crate::vault_credential_cancel(next, VAULT_CREDENTIAL_REASON_USER, NOW);
+    end_ticket(next);
+    end_ticket(ticket);
+}
+
+#[test]
 fn repeated_commit_and_pending_ack_reissue_with_a_new_revision_and_short_wake() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _current) = open_account_wallet(NetworkId::Mainnet);
