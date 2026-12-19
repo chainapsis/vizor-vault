@@ -238,8 +238,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
         }
         bridge.submitScanFrame(
           cameraId: self.hostCameraId, handle: self.handle, fragment: fragment
-        ) { [weak self] response in
-          guard let self else { completion(response); return }
+        ) { response in
           completion(response)
         }
       },
@@ -561,8 +560,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       return
     }
     if let selectedHandle { handle = selectedHandle }
-    // N4: rebind happens at UNIFIED_SELECTED; metadata ingress stays closed
-    // until Rust processes UNIFIED_SELECTION_SEEN and native opens it.
+    // Rebind keeps ingress closed until Rust processes UNIFIED_SELECTION_SEEN.
     fenced = true
     ingressSuspended = true
     adapter?.hostDidRebind(cameraId: hostCameraId, true)

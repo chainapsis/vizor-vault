@@ -135,7 +135,10 @@ final class IOSRustCameraAdapter {
     bridge.cameraApplyResult(result)
     guard result.status == 0, result.reply == 0, result.ticket != 0 else { return nil }
     let current = vault_camera_snapshot(result.ticket)
-    guard current.ticket == result.ticket else { return nil }
+    guard current.ticket == result.ticket else {
+      releaseUnattachedCamera(result.ticket)
+      return nil
+    }
     let next = IOSRustCameraLease(
       cameraId: result.ticket, ownerTicket: ticket, viewId: viewId, handle: handle,
       consumerEpoch: current.consumer_epoch, purpose: current.purpose)
@@ -172,6 +175,13 @@ final class IOSRustCameraAdapter {
     return next
   }
 
+  private func releaseUnattachedCamera(_ cameraId: UInt64) {
+    let now = IOSMonotonicClock.milliseconds()
+    _ = vault_lifecycle_event(VAULT_LIFECYCLE_CAMERA_DISPOSED, now, 0, cameraId)
+    _ = vault_lifecycle_event(VAULT_LIFECYCLE_CAMERA_CAPTURE_CLOSED, now, 0, cameraId)
+    _ = vault_lifecycle_event(VAULT_LIFECYCLE_CAMERA_RELEASED, now, 0, cameraId)
+  }
+
   private func failReservedCameraWithoutUse(bridge: NativeBridge, cameraId: UInt64) {
     // No physical capture opened; report a cleanup fault so the slot is never
     // reused while the storage lease is unproven.
@@ -199,13 +209,16 @@ final class IOSRustCameraAdapter {
   /// snapshot. Repeats until CAMERA_CAPTURE_CLOSED is reported.
   func closeWithoutSnapshot() {
     precondition(Thread.isMainThread)
-    guard let current = lease, let target = host else { return }
-    guard !closing, cleanupFailedFor != current.cameraId else { return }
+    guard let current = lease, host != nil else { return }
+    if closing { return }
     closing = true
-    target.closeCameraPhysically { [weak self] ok in
-      guard let self, self.lease?.cameraId == current.cameraId else { return }
-      self.closing = false
-      self.finishPhysicalClose(cameraId: current.cameraId, ownerTicket: current.ownerTicket, ok: ok)
+    host?.closeCameraPhysically { [weak self] ok in
+      guard let self else { return }
+      let deliver = {
+        self.completePhysicalClose(cameraId: current.cameraId,
+                                   ownerTicket: current.ownerTicket, ok: ok)
+      }
+      if Thread.isMainThread { deliver() } else { DispatchQueue.main.async(execute: deliver) }
     }
   }
 
@@ -214,17 +227,29 @@ final class IOSRustCameraAdapter {
   func closeAfterTerminalFrame(completion: @escaping (Bool) -> Void) {
     precondition(Thread.isMainThread)
     guard let current = lease, let target = host else { completion(false); return }
-    guard cleanupFailedFor != current.cameraId else { completion(false); return }
-    if closing {
-      completion(false); return
-    }
+    if closing { closeWaiters.append((current.cameraId, completion)); return }
     closing = true
     target.closeCameraPhysically { [weak self] ok in
-      guard let self, self.lease?.cameraId == current.cameraId else { completion(ok); return }
-      self.closing = false
-      self.finishPhysicalClose(cameraId: current.cameraId, ownerTicket: current.ownerTicket, ok: ok)
-      completion(ok)
+      let deliver = {
+        guard let self else { completion(ok); return }
+        self.completePhysicalClose(cameraId: current.cameraId,
+                                   ownerTicket: current.ownerTicket, ok: ok)
+        completion(ok)
+      }
+      if Thread.isMainThread { deliver() } else { DispatchQueue.main.async(execute: deliver) }
     }
+  }
+
+  private func completePhysicalClose(cameraId: UInt64, ownerTicket: UInt64, ok: Bool) {
+    precondition(Thread.isMainThread)
+    closing = false
+    if lease?.cameraId == cameraId {
+      finishPhysicalClose(cameraId: cameraId, ownerTicket: ownerTicket, ok: ok)
+      return
+    }
+    let waiters = closeWaiters.filter { $0.0 == cameraId }
+    closeWaiters.removeAll { $0.0 == cameraId }
+    waiters.forEach { $0.1(ok) }
   }
 
   private func finishPhysicalClose(cameraId: UInt64, ownerTicket: UInt64, ok: Bool) {
@@ -339,16 +364,19 @@ final class IOSRustCameraAdapter {
   // MARK: - Host facts
 
   func hostDidStream(cameraId: UInt64) {
+    precondition(Thread.isMainThread)
     guard lease?.cameraId == cameraId else { return }
     _ = reportEvent(VAULT_LIFECYCLE_CAMERA_STREAMING, cameraId: cameraId)
   }
 
   func hostDidOpen(cameraId: UInt64) {
+    precondition(Thread.isMainThread)
     guard lease?.cameraId == cameraId else { return }
     _ = reportEvent(VAULT_LIFECYCLE_CAMERA_OPENED, cameraId: cameraId)
   }
 
   func hostDidFence(cameraId: UInt64, _ ok: Bool) {
+    precondition(Thread.isMainThread)
     guard let current = lease, current.cameraId == cameraId else { return }
     if ok {
       _ = reportEvent(VAULT_LIFECYCLE_CAMERA_FENCED, cameraId: cameraId)
@@ -361,6 +389,7 @@ final class IOSRustCameraAdapter {
   }
 
   func hostDidRebind(cameraId: UInt64, _ ok: Bool) {
+    precondition(Thread.isMainThread)
     guard lease?.cameraId == cameraId else { return }
     if ok {
       _ = reportEvent(VAULT_LIFECYCLE_CAMERA_REBOUND, cameraId: cameraId)
@@ -372,6 +401,7 @@ final class IOSRustCameraAdapter {
   }
 
   func hostDidRelease(cameraId: UInt64, ok: Bool) {
+    precondition(Thread.isMainThread)
     guard let current = lease, current.cameraId == cameraId else { return }
     guard ok else {
       cleanupFailedFor = cameraId
@@ -393,6 +423,7 @@ final class IOSRustCameraAdapter {
 
   /// Opens camera ingress after Rust processed UNIFIED_SELECTION_SEEN.
   func openIngress(ownerTicket: UInt64) {
+    precondition(Thread.isMainThread)
     guard let current = lease, current.ownerTicket == ownerTicket else { return }
     host?.cameraIngressOpened()
   }
@@ -405,6 +436,7 @@ final class IOSRustCameraAdapter {
   }
 
   func reportHiddenOnce(cameraId: UInt64) {
+    precondition(Thread.isMainThread)
     guard let current = lease, current.cameraId == cameraId,
           hiddenReportedFor != cameraId else { return }
     hiddenReportedFor = cameraId
@@ -413,6 +445,7 @@ final class IOSRustCameraAdapter {
 
   /// The Flutter view is gone; Rust counts DISPOSED as hidden.
   func hostDisposed(cameraId: UInt64) {
+    precondition(Thread.isMainThread)
     guard let current = lease, current.cameraId == cameraId,
           disposedReportedFor != cameraId else { return }
     disposedReportedFor = cameraId

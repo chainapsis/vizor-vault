@@ -955,10 +955,13 @@ internal class E2EReviewQrView(
         }
     }
 
-    override fun releaseCameraHost() {
-        try { channel.setMethodCallHandler(null) } catch (_: Exception) {}
-        try { worker.shutdownNow() } catch (_: Exception) {}
-        RustCameraAdapter.detach(this)
+    override fun releaseCameraHost(): Boolean {
+        return try {
+            try { channel.setMethodCallHandler(null) } catch (_: Exception) {}
+            try { worker.shutdownNow() } catch (_: Exception) {}
+            RustCameraAdapter.detach(this)
+            true
+        } catch (_: Throwable) { false }
     }
 
     override fun captureClosedReported(ok: Boolean) {

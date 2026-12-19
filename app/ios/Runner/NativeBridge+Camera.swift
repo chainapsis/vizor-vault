@@ -156,9 +156,6 @@ extension NativeBridge {
 
   func cameraDidReleaseHost(ownerTicket: UInt64) {
     precondition(Thread.isMainThread)
-    if let lease = cameraAdapter.lease(ownerTicket: ownerTicket) {
-      _ = lease
-    }
     notifyPrivacyCoverMayBeRemovedIfSafe()
   }
 
@@ -182,6 +179,5 @@ extension NativeBridge {
     revokeUnifiedScan()
     signingRounds.interrupt()
     addressScans.interrupt()
-    _ = root
   }
 }

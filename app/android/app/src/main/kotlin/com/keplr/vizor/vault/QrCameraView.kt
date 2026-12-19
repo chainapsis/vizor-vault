@@ -40,7 +40,10 @@ internal class QrCameraViewFactory(
         val handle = (args as? Map<*, *>)?.get("handle") as? String
         val lease = handle?.let { activity.reserveCamera(viewId, it) }
         val view = QrCameraView(activity, messenger, viewId, handle, lease)
-        if (lease == null || !RustCameraAdapter.attach(view, lease.cameraId)) view.rejectStale()
+        if (lease == null || !RustCameraAdapter.attach(view, lease.cameraId)) {
+            if (lease != null) RustCameraAdapter.abandonReserved(lease.cameraId)
+            view.rejectStale()
+        }
         return view
     }
 }
@@ -126,7 +129,7 @@ internal class QrCameraView(
                     } else {
                         result.success(null)
                         val current = lease ?: return@setMethodCallHandler
-                        RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_DISPOSED, current.cameraId, 0)
+                        RustCameraAdapter.reportDisposed(current.cameraId, 0)
                     }
                 }
                 else -> result.notImplemented()
@@ -496,13 +499,18 @@ internal class QrCameraView(
         }
     }
 
-    override fun releaseCameraHost() {
+    override fun releaseCameraHost(): Boolean {
         val current = lease
-        streamlessRelease()
-        if (current != null) {
-            try { storageUse?.close() } catch (_: Throwable) { }
-            storageUse = null
-            RustCameraAdapter.detach(this)
+        return try {
+            streamlessRelease()
+            if (current != null) {
+                try { storageUse?.close() } catch (_: Throwable) { }
+                storageUse = null
+                RustCameraAdapter.detach(this)
+            }
+            true
+        } catch (_: Throwable) {
+            false
         }
     }
 
@@ -617,7 +625,9 @@ internal class QrCameraView(
             "camera_permission", "camera_unavailable" -> VaultFailureCode.UNAVAILABLE
             else -> VaultFailureCode.NATIVE
         }
-        admission?.let { activity.failUnifiedCamera(it, reason) }
+        if (current.purpose == CameraPurpose.UNIFIED) {
+            admission?.let { activity.failUnifiedCamera(it, reason) }
+        }
         val cleanup = error !in setOf("camera_permission", "camera_unavailable", "camera_timeout")
         RustCameraAdapter.reportEvent(
             LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId,

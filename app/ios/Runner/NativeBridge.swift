@@ -1394,10 +1394,9 @@ extension NativeBridge {
 
   func closeCameraAfterTerminalFrame(ownerTicket: UInt64, completion: @escaping (Bool) -> Void) {
     precondition(Thread.isMainThread)
-    guard let lease = cameraAdapter.lease(ownerTicket: ownerTicket) else {
+    guard cameraAdapter.lease(ownerTicket: ownerTicket) != nil else {
       completion(false); return
     }
-    _ = lease
     cameraAdapter.closeAfterTerminalFrame { ok in
       if Thread.isMainThread { completion(ok) }
       else { DispatchQueue.main.async { completion(ok) } }
