@@ -99,6 +99,34 @@ private class HeldSetupEntryActivity : MainActivity() {
     override fun revokeNativeWalletAddition(current: () -> Boolean) { check(current()) }
 }
 
+private class HeldSetupBeginActivity : MainActivity() {
+    val entered = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    var presentations = 0
+    var admissionChecks = 0
+
+    override fun inspectNativeInventory(): AndroidVaultInventory {
+        entered.countDown()
+        while (true) {
+            try {
+                if (release.await(5, TimeUnit.SECONDS)) break
+            } catch (_: InterruptedException) {}
+        }
+        return AndroidVaultInventory(VaultInventoryState.EMPTY)
+    }
+
+    override fun admitSetupFlow(request: SetupFlowRequest, result: MethodChannel.Result) {
+        presentations++
+        result.success(mapOf("phase" to "lockChoice"))
+    }
+
+    override fun recoveryCustodyFault() = false
+    override fun admissionRefusal(purpose: Admit, observed: Int): VaultFailureCode? {
+        admissionChecks++
+        return foregroundAdmission(purpose, observed)
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class MainActivityRecoveryEntryTest {
@@ -426,6 +454,84 @@ class MainActivityRecoveryEntryTest {
         assertNull(field(activity, "nativeScope"))
         assertTrue(activity.work.pending.isEmpty())
         assertNotNull(AndroidVaultStorageGate.process.observationTicket())
+    }
+
+    private fun beginSetupArguments() = mapOf(
+        "version" to 1,
+        "id" to "ab".repeat(32),
+        "mode" to "restore",
+        "profile" to "android-tee",
+    )
+
+    private fun assertRefusedSetupAdmission(activity: HeldSetupBeginActivity, reply: Reply) {
+        assertEquals("vault_inactive", reply.error)
+        assertNull(reply.value)
+        assertEquals(2, activity.admissionChecks,
+            "Admission must be checked before and after the held worker inventory read")
+        assertEquals(0, activity.presentations)
+        assertNull(field(activity, "setupFlow"))
+        assertNull(field(activity, "setupScope"))
+        assertEquals(false, field(activity, "setupBeginPending"))
+        assertNotNull("A refused setup admission must not fault the process storage gate",
+            AndroidVaultStorageGate.process.observationTicket())
+        assertTrue(!AndroidVaultStorageGate.process.hasCleanupFault)
+    }
+
+    @Test fun lockingDuringSetupBeginRechecksAdmissionAndReleasesStorage() {
+        val controller = testMainActivityController(HeldSetupBeginActivity::class.java)
+        val activity = controller.get()
+        setField(activity, "isForeground", true)
+        val reply = Reply()
+        activity.handleSetupFlow("beginSetupFlow", beginSetupArguments(), reply)
+        assertTrue(activity.entered.await(5, TimeUnit.SECONDS))
+        activity.lifecycleDriver.lockImmediately(screenLost = true)
+        activity.release.countDown()
+        await(reply)
+        assertRefusedSetupAdmission(activity, reply)
+    }
+
+    @Test fun backgroundingDuringSetupBeginRechecksAdmissionAndReleasesStorage() {
+        val controller = testMainActivityController(HeldSetupBeginActivity::class.java)
+        val activity = controller.get()
+        setField(activity, "isForeground", true)
+        val reply = Reply()
+        activity.handleSetupFlow("beginSetupFlow", beginSetupArguments(), reply)
+        assertTrue(activity.entered.await(5, TimeUnit.SECONDS))
+        controller.pause().stop()
+        activity.release.countDown()
+        await(reply)
+        assertRefusedSetupAdmission(activity, reply)
+    }
+
+    @Test fun replacingEngineDuringSetupBeginRechecksAdmissionAndLeavesStorageUsable() {
+        val controller = testMainActivityController(HeldSetupBeginActivity::class.java)
+        val activity = controller.get()
+        val firstEngine = engineIdentity()
+        setField(activity, "credentialFlutterEngine", firstEngine)
+        setField(activity, "isForeground", true)
+        val reply = Reply()
+        activity.handleSetupFlow("beginSetupFlow", beginSetupArguments(), reply)
+        assertTrue(activity.entered.await(5, TimeUnit.SECONDS))
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "retireCredentialEngine",
+            ReflectionHelpers.ClassParameter.from(FlutterEngine::class.java, firstEngine))
+        setField(activity, "credentialFlutterEngine", engineIdentity())
+        activity.release.countDown()
+        await(reply)
+        assertRefusedSetupAdmission(activity, reply)
+    }
+
+    @Test fun destroyingActivityDuringSetupBeginRechecksAdmissionAndReleasesStorage() {
+        val controller = testMainActivityController(HeldSetupBeginActivity::class.java)
+        val activity = controller.get()
+        setField(activity, "credentialFlutterEngine", engineIdentity())
+        setField(activity, "isForeground", true)
+        val reply = Reply()
+        activity.handleSetupFlow("beginSetupFlow", beginSetupArguments(), reply)
+        assertTrue(activity.entered.await(5, TimeUnit.SECONDS))
+        controller.destroy()
+        activity.release.countDown()
+        await(reply)
+        assertRefusedSetupAdmission(activity, reply)
     }
 
     private fun engineIdentity(): FlutterEngine {
