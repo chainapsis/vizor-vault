@@ -671,8 +671,14 @@ fn remember_retired(handle: &[u8], result: SettlementResult) {
 }
 
 fn release_retired_log_if_unchanged(entry: &mut Entry, result: SettlementResult) {
+    if let Entry::Prepared(prepared) = entry {
+        release_retired_log_if_unchanged_prepared(prepared, result);
+    }
+}
+
+/// Releases the delete-fence only after a proved unchanged document result.
+fn release_retired_log_if_unchanged_prepared(prepared: &mut Prepared, result: SettlementResult) {
     if result == SettlementResult::Unchanged
-        && let Entry::Prepared(prepared) = entry
         && let Some(wallet_id) = prepared.retired_log_wallet.take()
     {
         crate::storage::security_log::release_retirement(&wallet_id);
