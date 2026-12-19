@@ -2570,3 +2570,51 @@ fn settings_starts_a_second_flow_after_cancel_expiry_and_ended_ticket() {
         assert_eq!(crate::vault_work_end(second), VaultNativeStatus::Ok);
     }
 }
+
+#[test]
+fn wake_at_or_after_deadline_with_retry_ahead_ends_expired_without_waiting_for_retry() {
+    for wake_at in [DEADLINE, DEADLINE + 3, DEADLINE + 10_000] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let _ = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        crate::wallet_api::steps::set_next_reply(
+            crate::wallet_api::steps::TestStep::Commit,
+            PENDING,
+            0,
+            &[],
+        );
+        let pending = step(ticket, DEADLINE - 5);
+        assert_eq!(pending.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        assert_eq!(pending.wake_ms, 5);
+        let action = crate::vault_settings_ack_action(ticket, 0, wake_at);
+        assert_eq!(
+            action.wake_ms, 0,
+            "wake_at {wake_at}: no wake is scheduled after the passed deadline"
+        );
+        let wake = wake_now(ticket, wake_at);
+        assert_eq!(wake.status, VaultNativeStatus::Ok);
+        let revoked = snapshot(ticket);
+        assert_eq!(
+            revoked.action, VAULT_SETTINGS_ACTION_CANCEL,
+            "wake_at {wake_at}: the deadline acts even while the retry is ahead"
+        );
+        assert_eq!(revoked.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+        assert_eq!(
+            cancel(ticket, VAULT_SETTINGS_REASON_USER, wake_at + 1).reply,
+            VAULT_SETTINGS_OUTCOME_EXPIRED
+        );
+        let terminal = snapshot(ticket);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_EXPIRED);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+}

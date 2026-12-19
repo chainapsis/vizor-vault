@@ -370,16 +370,14 @@ impl PresentationFlow {
     }
 
     fn next_wake(&self, now_ms: u64) -> Option<u64> {
-        if !self.active() {
+        if !self.active() || now_ms >= self.deadline_ms {
             return None;
         }
-        let deadline = (now_ms < self.deadline_ms).then(|| self.deadline_ms - now_ms);
-        let retry = (self.retry_delay_ms > 0).then_some(self.retry_delay_ms);
-        match (deadline, retry) {
-            (Some(left), Some(retry)) => Some(left.min(retry)),
-            (Some(left), None) => Some(left),
-            (None, Some(retry)) => Some(retry),
-            (None, None) => None,
+        let deadline = self.deadline_ms - now_ms;
+        if self.retry_delay_ms > 0 {
+            Some(deadline.min(self.retry_delay_ms))
+        } else {
+            Some(deadline)
         }
     }
 
@@ -1733,7 +1731,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 flow.advance(Phase::Readback, VAULT_PRESENTATION_WRITE_ACTION_STEP);
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
             }
-            steps::STEP_PENDING => {
+            steps::STEP_PENDING if !(flow.commit_changed && flow.expired(now_ms)) => {
                 flow.repeat(Phase::Ack, VAULT_PRESENTATION_WRITE_ACTION_STEP);
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
             }

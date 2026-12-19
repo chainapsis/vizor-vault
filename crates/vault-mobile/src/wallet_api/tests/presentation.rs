@@ -10,6 +10,7 @@ use crate::wallet_api::tests::{call, clock, open_account_wallet};
 use vault_protocol::NetworkId;
 
 const NOW: u64 = 1_000_000;
+const DEADLINE: u64 = NOW + 120_000;
 const FOREGROUND: u32 = crate::viewing_api::admission::VAULT_FACT_FOREGROUND;
 const AVATAR: u8 = 4;
 const NAME: &[u8] = b"Settings Vault";
@@ -1558,4 +1559,57 @@ fn ending_ticket_during_real_commit_reports_changed_without_command10_or_lock() 
         !crate::viewing_api::wallet_locked_for_test(),
         "ending the ticket does not add a second Lock"
     );
+}
+
+#[test]
+fn wake_at_or_after_deadline_with_ack_retry_ahead_ends_changed_without_endless_wake() {
+    for wake_at in [DEADLINE, DEADLINE + 3, DEADLINE + 10_000] {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let session = selected_session();
+        let ticket = new_ticket();
+        let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+        assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+        assert_eq!(
+            p_step(ticket, NOW + 1).reply,
+            VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+            "real command 33 proves the changed document"
+        );
+        crate::wallet_api::steps::set_next_reply(
+            crate::wallet_api::steps::TestStep::Acknowledge,
+            PENDING,
+            0,
+            &[],
+        );
+        let pending = p_step(ticket, DEADLINE - 5);
+        assert_eq!(pending.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+        assert_eq!(pending.wake_ms, 5);
+        let facts = FOREGROUND | VAULT_FACT_DEVICE_SAFE;
+        let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, wake_at, facts, ticket);
+        assert_eq!(wake.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            wake.wake_ms, 0,
+            "wake_at {wake_at}: no wake is scheduled after the passed deadline"
+        );
+        let waiting = p_snapshot(ticket);
+        assert_eq!(waiting.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+        assert_eq!(waiting.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+        crate::wallet_api::steps::set_next_reply(
+            crate::wallet_api::steps::TestStep::Acknowledge,
+            PENDING,
+            0,
+            &[],
+        );
+        let last = p_step(ticket, wake_at);
+        assert_eq!(last.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+        assert_eq!(
+            last.wake_ms, 0,
+            "wake_at {wake_at}: the last attempt at the deadline does not reschedule forever"
+        );
+        let read = p_step(ticket, wake_at + 1);
+        assert_eq!(read.reply, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
+        let terminal = p_snapshot(ticket);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
+    }
 }
