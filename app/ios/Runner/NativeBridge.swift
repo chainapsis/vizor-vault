@@ -1107,6 +1107,10 @@ final class NativeBridge {
       completion: completion)
   }
 
+  func selectedAuthorizationPresentationSource() -> UIViewController? {
+    recoveryPresentationSource()
+  }
+
   func configure(messenger: FlutterBinaryMessenger, presenter: @escaping () -> UIViewController?) {
     precondition(Thread.isMainThread)
     let successor = presenter()
