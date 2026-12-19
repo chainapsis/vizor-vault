@@ -944,7 +944,7 @@ fn response_extra(bytes: &[u8]) -> Option<&[u8]> {
 /// store locks then resets its draft; an occupied locked store claims its one
 /// pending addition through the same command 18 rules. Called with no Viewing
 /// lock held.
-pub(crate) fn setup_entry_prepare() -> Result<WalletSetupEntry, MultiWalletError> {
+pub(crate) fn setup_entry_prepare(ticket: u64) -> Result<WalletSetupEntry, MultiWalletError> {
     let document = crate::storage::with_wallet(|files| files.document())
         .map_err(|_| MultiWalletError::InvalidDocument)?;
     let occupied = match document.as_ref() {
@@ -958,7 +958,7 @@ pub(crate) fn setup_entry_prepare() -> Result<WalletSetupEntry, MultiWalletError
         }
     };
     if !occupied {
-        if selection::lock() != VaultNativeStatus::Ok {
+        if selection::lock_preserving_setup(ticket) != VaultNativeStatus::Ok {
             return Err(MultiWalletError::AttemptInProgress);
         }
         crate::vault_api::setup_draft_reset();

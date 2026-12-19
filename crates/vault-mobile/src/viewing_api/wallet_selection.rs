@@ -81,6 +81,11 @@ pub fn lock() -> VaultNativeStatus {
     super::session::lock_once()
 }
 
+/// Empty-store setup bootstrap Lock: the caller's exact setup ticket stays live.
+pub(crate) fn lock_preserving_setup(ticket: u64) -> VaultNativeStatus {
+    super::session::lock_once_preserving_setup(ticket)
+}
+
 pub fn begin_action() -> Result<WalletAction, VaultNativeStatus> {
     begin_scoped_action(None)
 }

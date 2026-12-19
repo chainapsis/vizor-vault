@@ -114,8 +114,14 @@ impl Registry {
     }
 
     pub(super) fn retire_all(&mut self, reason: u32) {
+        self.retire_all_except(reason, 0);
+    }
+
+    /// Retires every other ticket. Empty-store setup admission locks before
+    /// its own flow exists and must keep the caller's setup ticket live.
+    pub(super) fn retire_all_except(&mut self, reason: u32, preserve: u64) {
         for work in &mut self.pending {
-            if work.retirement == 0 {
+            if work.ticket != preserve && work.retirement == 0 {
                 work.retirement = reason;
             }
         }

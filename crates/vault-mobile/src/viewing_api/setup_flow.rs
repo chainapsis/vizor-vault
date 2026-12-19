@@ -1653,7 +1653,7 @@ fn setup_begin_inner(ticket: u64, mode: u32, now_ms: u64, facts: u32) -> VaultLi
             return refused_result(reply);
         }
     }
-    let entry = match crate::wallet_api::setup_entry_prepare() {
+    let entry = match crate::wallet_api::setup_entry_prepare(ticket) {
         Ok(crate::wallet_api::WalletSetupEntry::EmptyStore) => EntryKind::EmptyStore,
         Ok(crate::wallet_api::WalletSetupEntry::Addition(attempt)) => EntryKind::Addition(attempt),
         Err(error) => {

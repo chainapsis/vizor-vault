@@ -3882,6 +3882,378 @@ fn real_wallet_save_reports_completed_around_commit_and_ack_errors() {
     }
 }
 
+fn real_credential_snapshot(ticket: u64) -> VaultCredentialSnapshot {
+    crate::vault_credential_snapshot(ticket)
+}
+
+fn real_credential_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    let snap = real_credential_snapshot(ticket);
+    crate::vault_credential_ack_action(ticket, snap.revision, now_ms)
+}
+
+fn real_credential_token(ticket: u64) -> Vec<u8> {
+    let mut out = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_credential_token(ticket, out.as_mut_ptr()) },
+        VaultNativeStatus::Ok
+    );
+    assert!(out.iter().any(|byte| *byte != 0));
+    out.to_vec()
+}
+
+fn real_credential_submit(ticket: u64, token: &[u8], now_ms: u64) -> VaultLifecycleResult {
+    unsafe { crate::vault_credential_submit(ticket, token.as_ptr(), token.len(), now_ms) }
+}
+
+fn real_credential_work_done(
+    ticket: u64,
+    work: u32,
+    status: u32,
+    bytes: &[u8],
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let snap = real_credential_snapshot(ticket);
+    let ptr = if bytes.is_empty() {
+        std::ptr::null()
+    } else {
+        bytes.as_ptr()
+    };
+    unsafe {
+        crate::vault_credential_work_done(
+            ticket,
+            work,
+            status,
+            snap.revision,
+            ptr,
+            bytes.len(),
+            now_ms,
+        )
+    }
+}
+
+fn real_credential_probe(
+    ticket: u64,
+    credential: &[u8],
+    candidate: &[u8],
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let cptr = if candidate.is_empty() {
+        std::ptr::null()
+    } else {
+        candidate.as_ptr()
+    };
+    unsafe {
+        crate::vault_credential_probe(
+            ticket,
+            credential.as_ptr(),
+            credential.len(),
+            cptr,
+            candidate.len(),
+            now_ms,
+        )
+    }
+}
+
+fn real_credential_begin(
+    ticket: u64,
+    kind: u32,
+    purpose: u32,
+    parent: u64,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let boot = [1u8; 24];
+    unsafe {
+        crate::vault_credential_begin(
+            ticket,
+            kind,
+            purpose,
+            parent,
+            crate::viewing_api::VAULT_CREDENTIAL_METHOD_PIN,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            now_ms,
+            FOREGROUND,
+            0,
+            boot.as_ptr(),
+            boot.len(),
+        )
+    }
+}
+
+fn drive_real_setup_child(parent: u64, child: u64, root: &[u8], pin: &[u8], now_ms: u64) {
+    let begun = real_credential_begin(
+        child,
+        crate::viewing_api::VAULT_CREDENTIAL_KIND_SETUP,
+        crate::viewing_api::VAULT_CREDENTIAL_PURPOSE_SET,
+        parent,
+        now_ms,
+    );
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        begun.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    let first_snap = real_credential_snapshot(child);
+    assert_eq!(
+        first_snap.action,
+        crate::viewing_api::VAULT_CREDENTIAL_ACTION_PROMPT
+    );
+    let _ = real_credential_ack(child, now_ms);
+    let first = real_credential_token(child);
+    assert_eq!(
+        real_credential_submit(child, &first, now_ms).reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    let second_snap = real_credential_snapshot(child);
+    assert_eq!(
+        second_snap.action,
+        crate::viewing_api::VAULT_CREDENTIAL_ACTION_PROMPT
+    );
+    let _ = real_credential_ack(child, now_ms);
+    let second = real_credential_token(child);
+    assert_eq!(
+        real_credential_submit(child, &second, now_ms).reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        real_credential_snapshot(child).action,
+        crate::viewing_api::VAULT_CREDENTIAL_ACTION_ROOT_READ
+    );
+    let rooted = real_credential_work_done(
+        child,
+        crate::viewing_api::VAULT_CREDENTIAL_WORK_ROOT_READ,
+        crate::viewing_api::VAULT_CREDENTIAL_WORK_RESULT_OK,
+        root,
+        now_ms,
+    );
+    assert_eq!(
+        rooted.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        real_credential_snapshot(child).action,
+        crate::viewing_api::VAULT_CREDENTIAL_ACTION_PROBE
+    );
+    let probed = real_credential_probe(child, pin, pin, now_ms);
+    assert_eq!(
+        probed.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE,
+        "real setup child probe"
+    );
+    assert_eq!(
+        real_credential_snapshot(child).action,
+        crate::viewing_api::VAULT_CREDENTIAL_ACTION_STEP
+    );
+    let committed = crate::vault_credential_step(child, now_ms);
+    assert_eq!(
+        committed.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    let acknowledged = crate::vault_credential_step(child, now_ms);
+    assert_eq!(
+        acknowledged.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_COMPLETED
+    );
+}
+
+fn unlock_saved_wallet_with_real_pin(root: &[u8], pin: &[u8], now_ms: u64) {
+    let ticket = credential_ticket();
+    let begun = real_credential_begin(
+        ticket,
+        crate::viewing_api::VAULT_CREDENTIAL_KIND_UNLOCK,
+        crate::viewing_api::VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+        0,
+        now_ms,
+    );
+    assert_eq!(
+        begun.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    let issued = real_credential_token(ticket);
+    assert_eq!(
+        real_credential_submit(ticket, &issued, now_ms).reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        real_credential_snapshot(ticket).action,
+        crate::viewing_api::VAULT_CREDENTIAL_ACTION_ROOT_READ
+    );
+    let rooted = real_credential_work_done(
+        ticket,
+        crate::viewing_api::VAULT_CREDENTIAL_WORK_ROOT_READ,
+        crate::viewing_api::VAULT_CREDENTIAL_WORK_RESULT_OK,
+        root,
+        now_ms,
+    );
+    assert_eq!(
+        rooted.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        real_credential_snapshot(ticket).action,
+        crate::viewing_api::VAULT_CREDENTIAL_ACTION_PROBE
+    );
+    let probed = real_credential_probe(ticket, pin, &[], now_ms);
+    assert_eq!(
+        probed.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE,
+        "unlock probe"
+    );
+    assert_eq!(
+        real_credential_snapshot(ticket).action,
+        crate::viewing_api::VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    let policy = real_credential_work_done(
+        ticket,
+        crate::viewing_api::VAULT_CREDENTIAL_WORK_POLICY_READ,
+        crate::viewing_api::VAULT_CREDENTIAL_WORK_RESULT_OK,
+        &[0, 1],
+        now_ms,
+    );
+    assert_eq!(
+        policy.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        real_credential_snapshot(ticket).action,
+        crate::viewing_api::VAULT_CREDENTIAL_ACTION_STEP
+    );
+    let committed = crate::vault_credential_step(ticket, now_ms);
+    assert_eq!(
+        committed.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    let completed = crate::vault_credential_step(ticket, now_ms);
+    assert_eq!(
+        completed.reply,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_COMPLETED,
+        "saved wallet unlocks with the PIN"
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn real_first_setup_keeps_its_ticket_runs_a_real_credential_child_and_unlocks() {
+    let _guard = crate::global_c_abi_test_guard();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra;
+    let initial = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+    assert_eq!(initial.code, OK);
+    let ticket = begin_create();
+    assert_eq!(
+        crate::vault_work_retirement(ticket),
+        0,
+        "empty-store begin must not retire its own setup ticket"
+    );
+    let child = credential_ticket();
+    assert_eq!(
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW + 1).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    drive_real_setup_child(ticket, child, &root, b"123456", NOW + 1);
+    let introduced = snapshot(ticket);
+    assert_eq!(
+        introduced.phase, VAULT_SETUP_PHASE_INTRODUCTION,
+        "real child grant is taken by the setup parent"
+    );
+    let words = words_for_create(ticket, NOW + 2);
+    let packet = release_words(ticket, NOW + 2);
+    answer_all_quiz(ticket, &words, packet, NOW + 2);
+    start_save(ticket, NOW + 2, false);
+    let (kind, _, prepare) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_PREPARE);
+    assert!(prepare.is_empty());
+    let reply = raw_call(8, [&root, &[], &[], &[], &[], &tx_clock(NOW + 2), &[], &[]]);
+    assert_eq!(reply.code, OK, "real wallet command 8");
+    assert_eq!(
+        work_done(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            &reply.extra,
+            NOW + 2
+        )
+        .reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let (kind, _, buffer) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+    assert_eq!(buffer.len(), 64);
+    let draft_token = &buffer[..32];
+    let real_grant = &buffer[32..];
+    assert_eq!(real_grant.len(), 32);
+    assert!(real_grant.iter().any(|byte| *byte != 0));
+    let staged = raw_call(
+        14,
+        [
+            &root,
+            &[],
+            &[],
+            &[],
+            draft_token,
+            &[],
+            real_grant,
+            b"\x012026-11",
+        ],
+    );
+    assert_eq!(staged.code, PENDING, "real wallet command 14");
+    assert_eq!(staged.token.len(), 32);
+    assert_eq!(
+        work_done(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            &staged.token,
+            NOW + 2
+        )
+        .reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let (kind, _, handle) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+    assert_eq!(handle, staged.token);
+    let committed = raw_call(33, [&[], &[], &[], &[], &[], &[], &handle, &[]]);
+    assert_eq!(committed.code, OK, "real wallet command 33");
+    assert_eq!(committed.extra.as_slice(), &[1]);
+    assert_eq!(
+        work_done(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            &committed.extra,
+            NOW + 2
+        )
+        .reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let (kind, _, handle) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_ACK);
+    let acknowledged = raw_call(4, [&[], &[], &[], &[], &[], &[], &handle, &[]]);
+    assert_eq!(acknowledged.code, OK, "real wallet command 4");
+    assert!(acknowledged.extra.is_empty());
+    let completed = work_done(
+        ticket,
+        kind,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &acknowledged.extra,
+        NOW + 2,
+    );
+    assert_eq!(completed.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+    let saved = crate::storage::with_wallet(|files| files.document_required()).unwrap();
+    assert_ne!(saved.as_slice(), initial.doc.as_slice());
+    crate::vault_api::assert_draft_empty_for_test();
+    let _ = crate::vault_work_end(child);
+    if snapshot(ticket).action == VAULT_SETUP_ACTION_RETIRE {
+        let _ = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 3);
+    }
+    let _ = crate::vault_work_end(ticket);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    unlock_saved_wallet_with_real_pin(&root, b"123456", NOW + 3);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+}
+
 fn prepare_occupied_addition() -> zeroize::Zeroizing<Vec<u8>> {
     assert_eq!(call(6, [&[]; 8]).code, OK);
     let root = call(0, [&[]; 8]).extra;

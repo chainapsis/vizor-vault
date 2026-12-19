@@ -298,6 +298,17 @@ fn lock_step_inner(id: u64, now: Option<u64>) -> VaultNativeStatus {
 /// Trusted synchronous cleanup calls use the same managed retirement body.
 /// They release their executor on Pending so an OS-host executor can take over.
 pub(in crate::viewing_api) fn lock_once() -> VaultNativeStatus {
+    lock_once_except(0)
+}
+
+/// Empty-store setup admission runs the bootstrap Lock before its own flow is
+/// admitted. Only the caller's exact setup ticket must stay live so its
+/// credential child can begin.
+pub(in crate::viewing_api) fn lock_once_preserving_setup(ticket: u64) -> VaultNativeStatus {
+    lock_once_except(ticket)
+}
+
+fn lock_once_except(preserve_setup_ticket: u64) -> VaultNativeStatus {
     // Gate-owned decrypted publications must retire even when another custody
     // owner is poisoned. Cleanup failure cannot skip the remaining owners.
     crate::wallet_api::invalidate_pending();
@@ -312,7 +323,7 @@ pub(in crate::viewing_api) fn lock_once() -> VaultNativeStatus {
         Ok(mut owner) => {
             owner
                 .private_work
-                .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
+                .retire_all_except(private_work::VAULT_WORK_RETIRE_LOCK, preserve_setup_ticket);
             owner.session_control.lock_pending
         }
         Err(status) => return status,
