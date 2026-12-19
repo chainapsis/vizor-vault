@@ -233,7 +233,7 @@ impl WalletFiles {
     }
 
     fn file_failure(error: io::Error) -> OrphanState {
-        if error.kind() == io::ErrorKind::InvalidData || error.raw_os_error() == Some(libc::ELOOP) {
+        if crate::storage::files::Directory::structural_error(&error) {
             OrphanState::Corrupt
         } else {
             OrphanState::Unavailable
