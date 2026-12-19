@@ -2183,6 +2183,40 @@ fn terminal_flow_wipes_root_tokens_intent_and_session() {
 }
 
 #[test]
+fn work_done_cleanup_unknown_before_commit_keeps_the_clean_outcome() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        snapshot(ticket).action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Cancel,
+        crate::wallet_api::steps::STEP_OK,
+        0,
+        &[3],
+    );
+    let failed = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_POLICY_READ,
+        VAULT_CREDENTIAL_WORK_RESULT_FAILED,
+        &[],
+        NOW,
+    );
+    assert_eq!(failed.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_STORAGE);
+    assert_eq!(snap.action, 0);
+    end_ticket(ticket);
+}
+
+#[test]
 fn cancel_unknown_before_commit_is_reported_as_the_real_cancel() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _current) = open_account_wallet(NetworkId::Mainnet);

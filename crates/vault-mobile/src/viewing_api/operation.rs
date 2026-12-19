@@ -2009,7 +2009,7 @@ unsafe fn credential_work_done_impl(
     if cleanup_requested {
         // The caller's drive of the wallet entry happens without the Viewing
         // lock, so a cleanup that needs selection cannot deadlock.
-        let token = {
+        let (token, commit_sent) = {
             let Ok(mut owner) = healthy_lock() else {
                 return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             };
@@ -2021,14 +2021,13 @@ unsafe fn credential_work_done_impl(
                 return result_for(flow, outcome, now_ms);
             }
             flow.generation = flow.generation.wrapping_add(1);
-            flow.wallet_token.take()
+            (flow.wallet_token.take(), flow.commit_sent)
         };
         let canceled = cancel_wallet(token);
         let outcome = match canceled {
             CancelOutcome::Changed => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
-            CancelOutcome::Uncertain | CancelOutcome::Unknown => {
-                VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
-            }
+            CancelOutcome::Uncertain => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+            CancelOutcome::Unknown if commit_sent => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
             _ => cleanup_outcome,
         };
         let Ok(mut owner) = healthy_lock() else {
