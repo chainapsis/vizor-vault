@@ -1036,7 +1036,8 @@ fn poll_child() {
     let authorization = if outcome == seam::CHILD_COMPLETED {
         drop(owner);
         // SAFETY: the 32 writable bytes belong to this stack buffer.
-        let status = unsafe { crate::vault_credential_take_grant(child, grant.as_mut_ptr(), now_ms) };
+        let status =
+            unsafe { crate::vault_credential_take_grant(child, grant.as_mut_ptr(), now_ms) };
         owner = match healthy_lock() {
             Ok(owner) => owner,
             Err(_) => {
