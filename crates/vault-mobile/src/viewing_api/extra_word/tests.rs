@@ -374,7 +374,7 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
     assert_eq!(vault_extra_word_begin(ticket2, 2_000, FRONT).reply, 0);
     let token2 = read_token(ticket2);
     submit(ticket2, &token2, b"stuck", b"stuck", 2_001);
-    let _stuck = Arc::clone(
+    let stuck = Arc::clone(
         healthy_lock()
             .unwrap()
             .pending_hidden
@@ -389,10 +389,122 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
     let timed_out = vault_lifecycle_event(LIFECYCLE_WAKE, 122_010, FRONT, 0);
     assert_ne!(timed_out.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     let snap2 = vault_extra_word_snapshot(ticket2);
-    assert_eq!(snap2.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
+    // The claimed context is still owned and drained; only its absence ends.
+    assert_eq!(snap2.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
     assert_eq!(snap2.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_ne!(
+        snap2.flags & VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN,
+        0
+    );
+    assert!(healthy_lock().unwrap().pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().closing_hidden.is_some());
     assert_ne!(vault_work_faults(), 0);
+    drop(stuck);
+    assert_eq!(timed_out.wake_ms, 20);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 122_030, FRONT, 0);
+    let final_snap = vault_extra_word_snapshot(ticket2);
+    assert_eq!(final_snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
+    assert_eq!(final_snap.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+    assert!(healthy_lock().unwrap().closing_hidden.is_none());
     finish_clean(ticket2);
+}
+
+#[test]
+fn cleanup_fault_in_prepare_and_commit_cancels_pending_context_first() {
+    for commit_phase in [false, true] {
+        let _global = crate::global_c_abi_test_guard();
+        let (ticket, payload) = setup_base(1_000);
+        assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+        let token = read_token(ticket);
+        assert_eq!(
+            submit(ticket, &token, b"fault secret", b"fault secret", 1_001).reply,
+            VAULT_EXTRA_WORD_OUTCOME_NONE
+        );
+        if commit_phase {
+            let rev = vault_extra_word_snapshot(ticket).revision;
+            assert_eq!(prepare(ticket, rev, &payload, 1_002).reply, 0);
+        }
+        assert!(healthy_lock().unwrap().pending_hidden.is_some());
+        let failed = vault_extra_word_effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_003);
+        assert_eq!(failed.reply, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+        let owner = healthy_lock().unwrap();
+        assert!(
+            owner.pending_hidden.is_none(),
+            "pending words must leave the owner before the token is wiped"
+        );
+        assert!(owner.closing_hidden.is_none());
+        drop(owner);
+        let snap = vault_extra_word_snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+        assert_eq!(snap.flags & VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY, 0);
+        assert_ne!(vault_work_faults(), 0);
+        finish_clean(ticket);
+    }
+}
+
+#[test]
+fn cleanup_fault_with_a_claimed_context_keeps_draining_until_gone() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    assert_eq!(
+        submit(ticket, &token, b"claimed secret", b"claimed secret", 1_001).reply,
+        VAULT_EXTRA_WORD_OUTCOME_NONE
+    );
+    let claim = Arc::clone(
+        healthy_lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .authorization
+            .as_ref()
+            .unwrap(),
+    );
+    let failed = vault_extra_word_effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_002);
+    assert_eq!(failed.reply, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+    let owner = healthy_lock().unwrap();
+    assert!(owner.pending_hidden.is_none());
+    assert!(owner.closing_hidden.is_some());
+    drop(owner);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_CANCELLING
+    );
+    assert_ne!(vault_work_faults(), 0);
+    drop(claim);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 1_012, FRONT, 0);
+    let snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+    assert!(healthy_lock().unwrap().closing_hidden.is_none());
+    finish_clean(ticket);
+}
+
+#[test]
+fn cleanup_fault_after_opened_keeps_the_open_hidden_wallet() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"open secret", b"open secret", 1_001);
+    let rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(prepare(ticket, rev, &payload, 1_002).reply, 0);
+    let commit_rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(
+        vault_extra_word_commit(ticket, commit_rev, 1_003).reply,
+        VAULT_EXTRA_WORD_OUTCOME_OPENED
+    );
+    let faulted = vault_extra_word_effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_004);
+    assert_eq!(faulted.reply, VAULT_EXTRA_WORD_OUTCOME_OPENED);
+    let snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_OPENED);
+    assert_eq!(snap.outcome, VAULT_EXTRA_WORD_OUTCOME_OPENED);
+    assert!(healthy_lock().unwrap().active_hidden.is_some());
+    assert_ne!(vault_work_faults(), 0);
+    finish_clean(ticket);
 }
 
 #[test]
