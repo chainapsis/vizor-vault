@@ -441,11 +441,10 @@ where
         .map_err(|_| ())
 }
 
-pub(crate) const CLEANUP_RETRY_FIRST_MS: u64 = 10;
-pub(crate) const CLEANUP_RETRY_MAX_MS: u64 = 1_000;
+pub(crate) const CLEANUP_RETRY_FIRST_MS: u64 = release::RETRY_FIRST_MS;
 
 pub(crate) fn cleanup_next_retry_ms(delay_ms: u64) -> u64 {
-    delay_ms.saturating_mul(2).min(CLEANUP_RETRY_MAX_MS)
+    release::next_retry_delay(delay_ms)
 }
 
 /// One hard cleanup deadline shared by the credential, settings and

@@ -101,7 +101,7 @@ impl Sim {
             let owner = crate::viewing_api::healthy_lock().unwrap();
             let running = owner.setup.addition.running();
             if running {
-                let wait = owner.setup.addition.pending_wait_ms();
+                let wait = owner.setup.addition.pending_wait_ms(self.now);
                 assert!(wait > 0);
                 assert_eq!(owner.setup.wake(self.now), Some(wait));
                 assert_eq!(
@@ -115,7 +115,7 @@ impl Sim {
         if running {
             let wait = {
                 let owner = crate::viewing_api::healthy_lock().unwrap();
-                owner.setup.addition.pending_wait_ms()
+                owner.setup.addition.pending_wait_ms(self.now)
             };
             assert_eq!(setup_snapshot_inner(TICKET).retry_delay_ms, wait);
         }
@@ -199,7 +199,7 @@ impl Sim {
             if control::job_pending() {
                 let wait = {
                     let owner = crate::viewing_api::healthy_lock().unwrap();
-                    owner.setup.addition.pending_wait_ms().max(1)
+                    owner.setup.addition.pending_wait_ms(self.now).max(1)
                 };
                 self.now = self.now.saturating_add(wait);
                 control::discard_job();

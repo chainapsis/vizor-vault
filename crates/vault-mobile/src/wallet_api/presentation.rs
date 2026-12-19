@@ -387,7 +387,7 @@ impl PresentationFlow {
 
     fn next_wake(&self, now_ms: u64) -> Option<u64> {
         if self.release.running() {
-            return Some(self.release.pending_wait_ms());
+            return Some(self.release.pending_wait_ms(now_ms));
         }
         if !self.active() || now_ms >= self.deadline_ms {
             return None;
@@ -421,7 +421,7 @@ impl PresentationFlow {
 
     fn retry_remaining(&self) -> u64 {
         if self.release.pending() {
-            self.release.pending_wait_ms()
+            self.release.pending_wait_ms(self.now_ms)
         } else if self.active() && self.action != 0 && self.retry_at_ms > self.now_ms {
             self.retry_at_ms - self.now_ms
         } else {
@@ -482,6 +482,12 @@ impl PresentationWrite {
         self.flow.as_ref().is_some_and(PresentationFlow::active)
     }
 
+    pub(crate) fn busy(&self) -> bool {
+        self.flow
+            .as_ref()
+            .is_some_and(|flow| flow.active() || flow.release.running())
+    }
+
     fn current(&self, ticket: u64) -> Option<&PresentationFlow> {
         self.flow.as_ref().filter(|flow| flow.ticket == ticket)
     }
@@ -537,6 +543,12 @@ impl PresentationWrite {
             return;
         };
         flow.clear_due_retry(now_ms);
+        if event == crate::viewing_api::auto_lock::AutoLockEvent::Wake
+            && !lock
+            && flow.release.on_wake(now_ms)
+        {
+            flow.unacked = true;
+        }
         let reason = match event {
             crate::viewing_api::auto_lock::AutoLockEvent::Background => Some(if lock {
                 VAULT_PRESENTATION_WRITE_REASON_LOCK
@@ -1231,6 +1243,7 @@ fn begin_inner(
         || owner.biometric_settings.active()
         || owner.extra_word.active()
         || owner.addition.active()
+        || owner.protected.slot_busy()
     {
         return refused(VAULT_PRESENTATION_WRITE_OUTCOME_BUSY, VaultNativeStatus::Ok);
     }
