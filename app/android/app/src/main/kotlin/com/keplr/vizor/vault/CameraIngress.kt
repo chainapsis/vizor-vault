@@ -15,25 +15,30 @@ internal fun MainActivity.unsupportedUnifiedCamera(admission: CameraAdmission) =
     if (admission.purpose == CameraPurpose.UNIFIED) unifiedScans.unsupported(admission.handle)
 }
 
-internal fun MainActivity.dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? {
+internal data class CameraFrameReply(val payload: ByteArray, val terminal: Boolean)
+
+internal fun MainActivity.dispatchCameraFrame(admission: CameraAdmission, payload: ByteArray): ByteArray? =
+    dispatchCameraFrameReply(admission, payload)?.payload
+
+internal fun MainActivity.dispatchCameraFrameReply(admission: CameraAdmission, payload: ByteArray): CameraFrameReply? {
     if (admission.purpose != CameraPurpose.REQUEST_REVIEW) return null
     val progress = rustAdmission.transition {
         sharedSpends.scanFrame(admission.handle, payload)
     } ?: return null
     return progress.fold(
-        { value -> JSONObject()
+        { value -> CameraFrameReply(JSONObject()
             .put("ok", true)
             .put("handle", admission.handle)
             .put("status", if (value.complete) "preflightComplete" else "incomplete")
             .put("uniqueFragments", value.uniqueFragments)
             .put("expectedFragments", value.expectedFragments)
-            .toString().encodeToByteArray() },
+            .toString().encodeToByteArray(), value.complete) },
         { error -> if ((error as? VaultFailure)?.code == VaultFailureCode.INACTIVE) return null
-            JSONObject()
+            CameraFrameReply(JSONObject()
                 .put("ok", false)
                 .put("handle", admission.handle)
                 .put("error", ((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT))
-                .toString().encodeToByteArray() },
+                .toString().encodeToByteArray(), false) },
     )
 }
 

@@ -518,7 +518,11 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
         if !session.isRunning { session.startRunning() }
         if self.captureLifecycle.isClosed(), session.isRunning { session.stopRunning() }
         DispatchQueue.main.async {
-          if !self.closed { self.refreshTorchState() }
+          if !self.closed {
+            self.reportFirstFrameIfReady()
+            self.publishFirstVideoFrameIfCurrent()
+            self.refreshTorchState()
+          }
           finish()
         }
       }
@@ -602,13 +606,20 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
 
   func previewDidRender() {
     onMain { [weak self] in
-      guard let self, !self.closed, !self.captureLifecycle.isClosed(),
-            !self.paused, !self.fenced else { return }
+      guard let self, !self.closed, !self.captureLifecycle.isClosed() else { return }
+      // The first rendered frame stays observed while paused or fenced; the
+      // later RESUME/FIRST_FRAME retry publishes it instead of dropping it.
       self.observedFirstVideoFrame = true
-      guard !self.streamingReported else { return }
-      self.streamingReported = true
-      self.adapter?.hostDidStream(cameraId: self.hostCameraId)
+      self.reportFirstFrameIfReady()
     }
+  }
+
+  private func reportFirstFrameIfReady() {
+    precondition(Thread.isMainThread)
+    guard observedFirstVideoFrame, !streamingReported, !paused, !fenced,
+          !closed, !captureLifecycle.isClosed() else { return }
+    streamingReported = true
+    adapter?.hostDidStream(cameraId: hostCameraId)
   }
 
   private func publishFirstVideoFrameIfCurrent() {

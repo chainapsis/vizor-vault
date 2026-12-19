@@ -84,6 +84,7 @@ final class IOSRustCameraAdapter {
   private var closeRetryToken: UInt64 = 0
   private var closeFailureReportedFor: UInt64 = 0
   private var closeReceiptFor: UInt64 = 0
+  private var ingressOpenFor: UInt64 = 0
   #if DEBUG
   /// Test-only host factory. It still runs the real Rust slot, events and actions.
   var testMakeHost: ((IOSRustCameraLease, IOSVaultStorageGate.Use, FlutterBinaryMessenger) -> IOSRustCameraHost)?
@@ -162,6 +163,7 @@ final class IOSRustCameraAdapter {
     closeRetryAttempt = 0
     closeRetryToken &+= 1
     applyingCloseFailure = false
+    ingressOpenFor = 0
     releasedOwnerTickets.remove(ticket)
 
     guard let root = bridge.cameraStorageOwner(handle),
@@ -256,6 +258,8 @@ final class IOSRustCameraAdapter {
   private func completePhysicalClose(cameraId: UInt64, ownerTicket: UInt64, ok: Bool) {
     precondition(Thread.isMainThread)
     closing = false
+    actionBatch = nil
+    syncAgain = false
     if lease?.cameraId == cameraId {
       finishPhysicalClose(cameraId: cameraId, ownerTicket: ownerTicket, ok: ok)
       return
@@ -354,6 +358,14 @@ final class IOSRustCameraAdapter {
       guard next.ticket == current.cameraId else { break }
       current.consumerEpoch = next.consumer_epoch
       current.purpose = next.purpose
+      if next.phase == VAULT_CAMERA_PHASE_ACTIVE {
+        if ingressOpenFor != current.cameraId {
+          ingressOpenFor = current.cameraId
+          host?.cameraIngressOpened()
+        }
+      } else {
+        ingressOpenFor = 0
+      }
       if next.actions != 0 {
         var selectedHandle: String?
         if next.actions & VAULT_CAMERA_ACTION_REBIND != 0 {
@@ -401,7 +413,11 @@ final class IOSRustCameraAdapter {
     actionBatch = nil
     let arg = (UInt64(revision) << 32) | cameraId
     _ = reportEvent(VAULT_LIFECYCLE_CAMERA_EFFECTS_DONE, cameraId: cameraId, arg: arg)
-    if syncAgain { syncAgain = false; sync() }
+    syncAgain = true
+    if !syncing {
+      syncAgain = false
+      sync()
+    }
   }
 
   /// Native view asked Flutter start. Rust accepts only foreground facts and
@@ -478,7 +494,7 @@ final class IOSRustCameraAdapter {
   func openIngress(ownerTicket: UInt64) {
     precondition(Thread.isMainThread)
     guard let current = lease, current.ownerTicket == ownerTicket else { return }
-    host?.cameraIngressOpened()
+    sync()
   }
 
   /// Native reports an app-rendered hidden receipt once per exact camera.
@@ -532,5 +548,6 @@ final class IOSRustCameraAdapter {
     startRequested = false
     actionBatch = nil
     syncAgain = false
+    ingressOpenFor = 0
   }
 }

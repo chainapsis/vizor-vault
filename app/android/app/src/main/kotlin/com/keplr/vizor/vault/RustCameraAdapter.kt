@@ -55,8 +55,10 @@ internal interface RustCameraHost {
     fun closeCameraPhysically(completion: (Boolean) -> Unit)
     /** Executes the real host release after closed and hidden were reported. */
     fun releaseCameraHost(): Boolean
-    /** Opens frame ingress after Rust processed UNIFIED_SELECTION_SEEN. */
+    /** Opens frame ingress after Rust entered ACTIVE. */
     fun openIngress(cameraId: Long) {}
+    /** Re-asks for START after Rust refused an inactive start and ACTIVE returned. */
+    fun restartStart(cameraId: Long) {}
     /** Runs after CAMERA_CAPTURE_CLOSED or its cleanup failure was reported. */
     fun captureClosedReported(ok: Boolean) {}
 }
@@ -92,6 +94,7 @@ internal object RustCameraAdapter {
     private var closeRetryToken = 0L
     private var closeFailureReportedFor = 0L
     private var closeReceiptFor = 0L
+    private var ingressOpenFor = 0L
 
     fun initialize(context: Context, deliver: (LifecycleResult) -> Unit) {
         deliverResult = deliver
@@ -137,6 +140,7 @@ internal object RustCameraAdapter {
         closeRetryAttempt = 0
         closeRetryToken++
         applyingCloseFailure = false
+        ingressOpenFor = 0L
         return next
     }
 
@@ -178,6 +182,8 @@ internal object RustCameraAdapter {
         closing = true
         val finish = { ok: Boolean ->
             closing = false
+            actionBatch = null
+            syncAgain = false
             val waiters = closeWaiters.toList().also { closeWaiters.clear() }
             val same = lease?.cameraId == current.cameraId
             if (same) {
@@ -239,6 +245,13 @@ internal object RustCameraAdapter {
                 if (next.ticket != current.cameraId) break
                 current.consumerEpoch = next.consumerEpoch
                 CameraPurpose.fromRust(next.purpose)?.let { current.purpose = it }
+                if (next.phase == CameraPhase.ACTIVE) {
+                    if (ingressOpenFor != current.cameraId) {
+                        ingressOpenFor = current.cameraId
+                        host?.openIngress(current.cameraId)
+                    }
+                } else ingressOpenFor = 0L
+                if (next.phase == CameraPhase.RESERVED) host?.restartStart(current.cameraId)
                 val actions = next.actions
                 if (actions != 0) {
                     val target = host
@@ -278,7 +291,8 @@ internal object RustCameraAdapter {
         actionBatch = null
         val arg = (revision.toLong() shl 32) or cameraId
         reportEvent(LifecycleEvent.CAMERA_EFFECTS_DONE, cameraId, 0, arg)
-        if (syncAgain) {
+        syncAgain = true
+        if (!syncing) {
             syncAgain = false
             sync()
         }
@@ -313,7 +327,9 @@ internal object RustCameraAdapter {
         if (!onMainNow()) { main.post { openIngress(cameraId) }; return }
         val current = lease ?: return
         if (current.cameraId != cameraId) return
-        host?.openIngress(cameraId)
+        // Ingress opens only once Rust itself reaches ACTIVE. If REBIND is
+        // still running, the action completion refreshes the snapshot later.
+        sync()
     }
 
     private fun applyResult(result: LifecycleResult) {
@@ -362,6 +378,7 @@ internal object RustCameraAdapter {
         snapshot = CameraSnapshot.EMPTY
         closing = false
         actionBatch = null
+        ingressOpenFor = 0L
     }
 
     /** Native reports the real host release; Rust clears the slot on RELEASED. */

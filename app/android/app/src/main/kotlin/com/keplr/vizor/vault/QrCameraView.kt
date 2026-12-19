@@ -103,6 +103,7 @@ internal class QrCameraView(
     private var analysis: ImageAnalysis? = null
     @Volatile private var lastFragment: String? = null
     private var startSeen = false
+    private var startPending = false
     private var startupError: String? = null
     private var pendingAddressReply: String? = null
     private var storageUse: AndroidVaultStorageGate.Use? = null
@@ -157,9 +158,13 @@ internal class QrCameraView(
         val facts = activity.admissionFacts() or
             if (AndroidAutoLock.deviceSafe(activity)) AdmissionFact.DEVICE_SAFE else 0
         val result = RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_START, current.cameraId, facts)
-        if (result.status != VaultStatusCode.OK) {
-            emitStandaloneError("camera_inactive")
-        }
+        startPending = result.status != VaultStatusCode.OK
+    }
+
+    override fun restartStart(cameraId: Long) {
+        val current = lease ?: return
+        if (current.cameraId != cameraId || !startPending || disposed || closed) return
+        start()
     }
 
     override fun executeCameraAction(action: Int, snapshot: CameraSnapshot, completion: () -> Unit) {
@@ -581,14 +586,12 @@ internal class QrCameraView(
                             try {
                                 if (!stillCurrent(current)) return@post
                                 val ad = frameAdmission(current)
-                                val response = ad?.let { activity.dispatchCameraFrame(it, command) }
-                                if (response == null) {
+                                val reply = ad?.let { activity.dispatchCameraFrameReply(it, command) }
+                                if (reply == null) {
                                     lastFragment = null
                                 } else {
-                                    emitResult(response)
-                                    if (response.toString(Charsets.UTF_8).contains("\"preflightComplete\"")) {
-                                        RustCameraAdapter.closeWithoutSnapshot()
-                                    }
+                                    emitResult(reply.payload)
+                                    if (reply.terminal) RustCameraAdapter.closeWithoutSnapshot()
                                 }
                             } finally {
                                 command.fill(0); analyzing.set(false)
