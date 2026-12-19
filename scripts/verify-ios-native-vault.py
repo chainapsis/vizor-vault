@@ -35,6 +35,7 @@ MINIMUM_SUITE_PASSES = {
     "PrivateCredentialWorkTests": 5,
     "PrivateWorkEffectsTests": 5,
     "PrivateWorkRootDrainTests": 7,
+    "ProtectionCallbackTests": 2,
     "QrBoundaryVectorTests": 3,
     "QrCameraTeardownTests": 6,
     "QuizDisplayTests": 3,
