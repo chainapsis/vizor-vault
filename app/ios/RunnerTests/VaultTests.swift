@@ -3517,17 +3517,10 @@ final class VaultTests: XCTestCase {
     let peer = NativeBridgeTestMessenger(), successor = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, peer)
     defer { onMain { context.close() } }
-    awaitPrivacyTuple(peer)
     installFixedSelectedReauthorization(on: coordinator, store: store)
     let args: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64)]
-    func describe(_ value: Any?) -> String {
-      if let error = value as? FlutterError { return "\(error.code): \(error.message ?? "")" }
-      return String(describing: value)
-    }
-    let revealReply = bridgeCall(peer, "revealAccount", args)
-    XCTAssertNotNil((revealReply as? [String: Any])?["display"], describe(revealReply))
-    let readReply = bridgeCall(peer, "readAccountReveal", args)
-    XCTAssertNotNil((readReply as? [String: Any])?["display"], describe(readReply))
+    XCTAssertNotNil((bridgeCall(peer, "revealAccount", args) as? [String: Any])?["display"])
+    XCTAssertNotNil((bridgeCall(peer, "readAccountReveal", args) as? [String: Any])?["display"])
     XCTAssertEqual(sessions.pairingExports, 1, "Reading the current display does not reauthorize or regenerate it")
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
     onMain { successor.configure(bridge, presenter: context.root) }
