@@ -231,6 +231,7 @@ fn unified_round_adoption_replays_first_fragment_once_without_camera_ack() {
     let first = adopt_first(&fragments[0]);
     assert_eq!(first.status, VaultNativeStatus::Pending);
     assert_eq!(first.frame_state, FRAME_INCOMPLETE);
+    assert_eq!(first.frame_reply, 0);
     assert_ne!(first.scan.bytes, [0; 32]);
     let status = vault_round_scan_status(first.scan.clone());
     assert_eq!(status.status, VaultNativeStatus::Ok);
@@ -264,6 +265,7 @@ fn unified_one_frame_adoption_returns_ready_without_fabricating_stop_receipts() 
     let adopted = adopt_first(&fragment);
     assert_eq!(adopted.status, VaultNativeStatus::Ok);
     assert_eq!(adopted.frame_state, FRAME_READY);
+    assert_eq!(adopted.frame_reply, 0);
     assert_eq!(
         (adopted.unique_fragments, adopted.expected_fragments),
         (1, 1)

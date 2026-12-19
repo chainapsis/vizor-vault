@@ -156,7 +156,11 @@ pub(crate) fn adopt_unified_round_ticket(ticket: u64) -> VaultRoundScanResult {
                     viewing_api::unified_flow::round_adopt_succeeded(
                         ticket, ready, unique, expected,
                     );
-                    scan_frame_result(begun.scan, value)
+                    let mut result = scan_frame_result(begun.scan, value);
+                    // Replay is internal to adoption: only a camera frame call
+                    // carries a VAULT_CAMERA_FRAME_* reply (C header contract).
+                    result.frame_reply = 0;
+                    result
                 }
                 Err(status) => {
                     viewing_api::unified_flow::round_adopt_failed(ticket, status);
