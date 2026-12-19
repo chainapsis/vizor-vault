@@ -137,8 +137,6 @@ internal class AndroidLifecycleDriver(
 
     internal fun applyResult(result: LifecycleResult, ticket: Long = 0, host: Host? = null) =
         apply(result, ticket, host)
-    /** A direct Rust owner result (for example one camera frame) uses the same driver. */
-    internal fun applyNativeResult(result: LifecycleResult) = applyResult(result, 0)
 
     /** Every direct owner result uses the same driver as a lifecycle event result. */
     fun applyNativeResult(result: LifecycleResult): LifecycleResult {
