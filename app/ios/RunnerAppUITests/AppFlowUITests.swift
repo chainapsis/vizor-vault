@@ -917,12 +917,14 @@ final class AppFlowUITests: XCTestCase {
         throw NSError(domain: "SystemKeychainE2ESelection", code: 1)
       }
       app.launchArguments += ["--vault-system-keychain-e2e"]
-      if name.contains("testS7bStorageLostDocumentShowsMissingNoSetup") {
-        app.launchArguments += ["--vault-system-keychain-resume-stored-e2e"]
+      if name.contains("testS7bStorageAfterReinstallSetupAndUnlock") {
+        app.launchArguments += ["--vault-system-keychain-resume-reinstalled-e2e"]
       }
-      if name.contains("testS7bStorageAfterReinstallSetupAndUnlock")
-          || name.contains("testS7bStorageStopDuringSetupPhase2") {
-        app.launchArguments += ["--vault-system-keychain-resume-empty-e2e"]
+      if name.contains("testS7bStorageLostDocumentShowsMissingNoSetup") {
+        app.launchArguments += ["--vault-system-keychain-resume-lost-document-e2e"]
+      }
+      if name.contains("testS7bStorageStopDuringSetupPhase2") {
+        app.launchArguments += ["--vault-system-keychain-resume-stopped-setup-e2e"]
       }
       app.launchEnvironment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] = runId
     }
@@ -1581,7 +1583,9 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
   }
 
-  // S7b storage gate case (a), phase 2: after host simctl uninstall/reinstall, setup works and opens with PIN.
+  // S7b storage gate case (a), phase 2: after host simctl uninstall/reinstall the
+  // wallet folder is absent and the Keychain root is whatever the OS retained;
+  // setup works and opens with PIN.
   func testS7bStorageAfterReinstallSetupAndUnlock() throws {
     XCTAssertTrue(isSystemKeychainRestoreSignTest)
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
@@ -1592,6 +1596,7 @@ final class AppFlowUITests: XCTestCase {
     waitForStandalonePIN()
     enterFlowMotionPIN("123456")
     waitForLockedHome()
+    refreshSystemKeychainEvidence()
     XCTAssertFalse(element("Storage could not be checked").exists)
     XCTAssertFalse(element("Protected storage is missing").exists)
   }
@@ -1604,33 +1609,46 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
   }
 
-  // S7b storage gate case (b), phase 2: with only wallets.bin removed and Keychain root intact,
-  // verify "Protected storage is missing" is shown and setup is not offered.
+  // S7b storage gate case (b), phase 2: host removed only wallets.bin while the
+  // wallet folder, attempts.bin and Keychain root remain intact; verify
+  // "Protected storage is missing" is shown and setup is not offered.
   func testS7bStorageLostDocumentShowsMissingNoSetup() throws {
     XCTAssertTrue(isSystemKeychainRestoreSignTest)
     wait("Protected storage is missing")
+    refreshSystemKeychainEvidence()
     XCTAssertFalse(element(identifier: "vault.setup.create").exists)
     XCTAssertFalse(element(identifier: "vault.screen.welcome").exists)
   }
 
-  // S7b storage gate case (c), phase 1: advance setup past PIN to backup intro so the host
-  // can inspect root.prepare and the Keychain inventory JSON before terminating the app.
+  // S7b storage gate case (c), phase 1: advance setup past PIN to backup introduction.
+  // The root journal has already finished and been removed; the Keychain root, empty
+  // wallets.bin and attempts.bin remain, proving a process stopped during setup leaves
+  // resumable setup state rather than losing custody.
   func testS7bStorageStopDuringSetupPhase1() throws {
     XCTAssertTrue(isSystemKeychainRestoreSignTest)
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     launchRecoveryFromWelcome(entryIdentifier: "vault.setup.create", expectedAction: "Create Wallet")
     waitForPublicBackupIntroduction()
+    refreshSystemKeychainEvidence()
   }
 
-  // S7b storage gate case (c), phase 2: relaunch with existing container/Keychain root and
-  // complete setup.
+  // S7b storage gate case (c), phase 2: relaunch over those exact stopped-setup files
+  // (Keychain root, attempts.bin, wallets.bin; no root.prepare) and complete setup.
   func testS7bStorageStopDuringSetupPhase2() throws {
     XCTAssertTrue(isSystemKeychainRestoreSignTest)
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     restoreFixture()
     waitForLockedHome()
+    refreshSystemKeychainEvidence()
     XCTAssertFalse(element("Storage could not be checked").exists)
     XCTAssertFalse(element("Protected storage is missing").exists)
+  }
+
+  private func refreshSystemKeychainEvidence() {
+    let request = "com.keplr.vizor.vault.system-keychain-e2e.refresh-evidence"
+    let written = DarwinSignal(test: self, name: request + "-written", oneShot: true)
+    DarwinSignal.post(request)
+    wait(for: [written.expectation], timeout: 10)
   }
 
   private func createAndCompleteQuiz(runId: String, method: String) throws {
