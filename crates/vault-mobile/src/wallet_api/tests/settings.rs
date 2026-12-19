@@ -2084,3 +2084,160 @@ fn settings_exports_are_panic_wrapped_by_behavior_on_invalid_inputs() {
     );
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
 }
+
+#[test]
+fn ending_ticket_after_enable_bind_during_readback_is_cleanup_uncertain() {
+    for interruption in [
+        SettingsInterruption::Cancel,
+        SettingsInterruption::Lock,
+        SettingsInterruption::Background,
+        SettingsInterruption::Expire,
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(None);
+        let ticket = new_ticket();
+        let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let _ = h.perform_action(ticket, NOW);
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT
+        );
+        let _ = h.perform_action(ticket, NOW);
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_SETTINGS_ACTION_BIOMETRIC_BIND
+        );
+        let readback = h.perform_action(ticket, NOW);
+        assert_eq!(readback.action, VAULT_SETTINGS_ACTION_POLICY_READ);
+        assert_eq!(h.record, Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)));
+        let at = if interruption == SettingsInterruption::Expire {
+            DEADLINE
+        } else {
+            NOW + 1
+        };
+        let _ = interrupt_settings(ticket, interruption, at);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0, "{interruption:?}");
+        assert_eq!(
+            ended.outcome, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
+            "{interruption:?}: a newly enrolled factor was not retired before the ticket ended"
+        );
+        assert_eq!(
+            h.record,
+            Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)),
+            "{interruption:?}: the test fixture never retired the new factor"
+        );
+    }
+}
+
+#[test]
+fn ending_ticket_without_sent_work_reports_cancelled_and_untaken_removal_cancelled() {
+    enum Case {
+        InitialRead,
+        Prompt,
+        UntakenWrite,
+        UntakenRemoval,
+    }
+    for case in [
+        Case::InitialRead,
+        Case::Prompt,
+        Case::UntakenWrite,
+        Case::UntakenRemoval,
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        match case {
+            Case::InitialRead => {
+                let started =
+                    begin_settings(ticket, VAULT_SETTINGS_OPERATION_ENABLE, 1, &h.session, NOW);
+                assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+                assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_POLICY_READ);
+            }
+            Case::Prompt => {
+                let started = begin_settings(
+                    ticket,
+                    VAULT_SETTINGS_OPERATION_POLICY,
+                    VAULT_SETTINGS_POLICY_CREDENTIAL,
+                    &h.session,
+                    NOW,
+                );
+                assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+                let _ = h.perform_action(ticket, NOW);
+                assert_eq!(
+                    snapshot(ticket).action,
+                    VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT
+                );
+            }
+            Case::UntakenWrite => {
+                let ready = drive_to_policy_write(&mut h, ticket);
+                assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+            }
+            Case::UntakenRemoval => {
+                let ready = drive_to_removal(&mut h, ticket);
+                assert_eq!(ready.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT);
+            }
+        }
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0);
+        assert_eq!(
+            ended.outcome,
+            VAULT_SETTINGS_OUTCOME_CANCELLED,
+            "case {} must not report storage doubt or cleanup uncertainty",
+            match case {
+                Case::InitialRead => "initial read",
+                Case::Prompt => "prompt",
+                Case::UntakenWrite => "untaken write",
+                Case::UntakenRemoval => "untaken removal",
+            }
+        );
+        assert_eq!(h.policy_writes, 0);
+        assert_eq!(h.retires, 0);
+    }
+}
+
+#[test]
+fn ending_ticket_uses_command10_result_for_settings_commit_handle() {
+    for (extra, expected) in [
+        (vec![0], VAULT_SETTINGS_OUTCOME_CANCELLED),
+        (vec![2], VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN),
+        (vec![3], VAULT_SETTINGS_OUTCOME_CANCELLED),
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        assert_eq!(ready.action, VAULT_SETTINGS_ACTION_STEP);
+        assert!(crate::wallet_api::gate_entry_present_for_test());
+        crate::wallet_api::steps::reset_cancel_records();
+        crate::wallet_api::steps::set_next_reply(
+            crate::wallet_api::steps::TestStep::Cancel,
+            OK,
+            0,
+            &extra,
+        );
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0);
+        assert_eq!(
+            ended.outcome, expected,
+            "command 10 settlement {extra:?} must decide the ended handle"
+        );
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert!(
+            records.len() == 1 && records[0].1 && records[0].0.iter().any(|b| *b != 0),
+            "the ended handle is released once off the Viewing lock"
+        );
+    }
+}

@@ -1106,3 +1106,177 @@ fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed()
     let invalid_appearance = crate::vault_appearance_begin(u64::MAX);
     assert_eq!(invalid_appearance.status, VaultNativeStatus::InvalidInput);
 }
+
+fn reach_prepared_presentation(
+    ticket: u64,
+    root: &[u8],
+    session: &[u8; 8],
+    at: u64,
+) -> VaultPresentationWriteSnapshot {
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let started = presentation_begin(ticket, session, NAME, AVATAR, at, FOREGROUND);
+    assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    let root_snap = p_snapshot(ticket);
+    let (work, revision, _) = p_work(ticket);
+    assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
+    assert_eq!(revision, root_snap.revision);
+    assert_eq!(
+        p_work_done(
+            ticket,
+            work,
+            VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+            revision,
+            root,
+            at,
+        )
+        .reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    assert_eq!(
+        p_step(ticket, at).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+        "command 12 stages the rewrite"
+    );
+    p_snapshot(ticket)
+}
+
+#[test]
+fn ending_ticket_reports_cancelled_when_nothing_sent_and_uses_command10_for_committed_zero() {
+    enum Case {
+        RootRead,
+        Prepared,
+        AckAfterZeroSettlement,
+    }
+    for (case, cancel_extra, expected) in [
+        (
+            Case::RootRead,
+            None,
+            VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED,
+        ),
+        (
+            Case::Prepared,
+            Some(0u8),
+            VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED,
+        ),
+        (
+            Case::Prepared,
+            Some(1u8),
+            VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED,
+        ),
+        (
+            Case::AckAfterZeroSettlement,
+            Some(0u8),
+            VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED,
+        ),
+        (
+            Case::AckAfterZeroSettlement,
+            Some(1u8),
+            VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED,
+        ),
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let session = selected_session();
+        let ticket = new_ticket();
+        let action = match case {
+            Case::RootRead => {
+                let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+                assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+                assert_eq!(
+                    p_snapshot(ticket).action,
+                    VAULT_PRESENTATION_WRITE_ACTION_ROOT_READ
+                );
+                VAULT_PRESENTATION_WRITE_ACTION_ROOT_READ
+            }
+            Case::Prepared => {
+                let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+                assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+                VAULT_PRESENTATION_WRITE_ACTION_STEP
+            }
+            Case::AckAfterZeroSettlement => {
+                let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+                assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+                crate::wallet_api::steps::set_next_reply(
+                    crate::wallet_api::steps::TestStep::Commit,
+                    OK,
+                    0,
+                    &[0],
+                );
+                assert_eq!(
+                    p_step(ticket, NOW + 1).reply,
+                    VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+                );
+                assert_eq!(
+                    p_snapshot(ticket).action,
+                    VAULT_PRESENTATION_WRITE_ACTION_STEP
+                );
+                VAULT_PRESENTATION_WRITE_ACTION_STEP
+            }
+        };
+        let _ = action;
+        crate::wallet_api::steps::reset_cancel_records();
+        if let Some(byte) = cancel_extra {
+            crate::wallet_api::steps::set_next_reply(
+                crate::wallet_api::steps::TestStep::Cancel,
+                OK,
+                0,
+                &[byte],
+            );
+        }
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = p_snapshot(ticket);
+        assert_eq!(ended.action, 0);
+        assert_eq!(
+            ended.outcome, expected,
+            "case cancel_extra={cancel_extra:?}"
+        );
+        if matches!(case, Case::Prepared | Case::AckAfterZeroSettlement) {
+            let records = crate::wallet_api::steps::cancel_records_for_test();
+            assert!(
+                records.len() == 1 && records[0].1 && records[0].0.iter().any(|b| *b != 0),
+                "cancel_extra={cancel_extra:?}: the staged handle is released once off the Viewing lock"
+            );
+        }
+    }
+}
+
+#[test]
+fn presentation_readback_mismatch_is_storage_not_changed() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = new_ticket();
+    let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+    assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Commit,
+        OK,
+        0,
+        &[1],
+    );
+    assert_eq!(
+        p_step(ticket, NOW + 1).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Acknowledge,
+        OK,
+        0,
+        &[],
+    );
+    assert_eq!(
+        p_step(ticket, NOW + 2).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    let read = p_step(ticket, NOW + 3);
+    assert_eq!(read.reply, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE);
+    let terminal = p_snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(
+        terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
+        "a successful command 11 reply with another name or picture is a real mismatch"
+    );
+}

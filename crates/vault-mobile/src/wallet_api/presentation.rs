@@ -284,6 +284,7 @@ struct PresentationFlow {
     step_in_flight: bool,
     commit_in_flight: bool,
     commit_changed: bool,
+    end_pending_decision: bool,
     cancel_reason: Option<u32>,
     generation: u64,
 }
@@ -321,6 +322,7 @@ impl PresentationFlow {
             step_in_flight: false,
             commit_in_flight: false,
             commit_changed: false,
+            end_pending_decision: false,
             cancel_reason: None,
             generation: 0,
         };
@@ -420,6 +422,7 @@ impl PresentationFlow {
         self.retry_delay_ms = 0;
         self.step_in_flight = false;
         self.commit_in_flight = false;
+        self.end_pending_decision = false;
         self.bump();
         self.root = None;
         self.token = None;
@@ -523,51 +526,114 @@ impl PresentationWrite {
         }
     }
 
-    pub(crate) fn ticket_ended(&mut self, ticket: u64) -> Option<(Arc<Zeroizing<Vec<u8>>>, bool)> {
+    fn resolve_ended_after_cancel(&mut self, ticket: u64, cancel: CancelOutcome) {
+        if let Some(flow) = self.current_mut(ticket) {
+            resolve_ended_flow(flow, cancel);
+        }
+    }
+
+    pub(crate) fn ticket_ended(&mut self, ticket: u64) -> Option<EndedPresentationRelease> {
         let flow = self.flow.as_mut()?;
         if flow.ticket != ticket || !flow.active() {
             return None;
         }
+        let fixed_changed = flow.commit_changed;
         let worker_owns_release = flow.step_in_flight;
+        let phase = flow.phase;
         let token = if worker_owns_release {
             None
         } else {
             flow.token.take()
         };
-        let commit_sent = flow.commit_sent;
-        let outcome = if flow.commit_changed {
+        let base_outcome = ended_reason_outcome(flow.cancel_reason);
+        let pending =
+            !fixed_changed && (token.is_some() || (worker_owns_release && flow.commit_sent));
+        let outcome = if fixed_changed {
             VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED
-        } else if flow.commit_sent {
+        } else if worker_owns_release && phase == Phase::Commit {
             VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
-        } else if let Some(reason) = flow.cancel_reason {
-            if reason == VAULT_PRESENTATION_WRITE_REASON_EXPIRED {
-                VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED
-            } else {
-                VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
-            }
-        } else if flow.phase == Phase::Cancel
-            && flow.action == VAULT_PRESENTATION_WRITE_ACTION_CANCEL
-        {
-            VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
         } else {
-            VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE
+            base_outcome
         };
         flow.complete(outcome);
-        token.map(|token| (token, commit_sent))
+        flow.end_pending_decision = pending;
+        token.map(|token| EndedPresentationRelease { ticket, token })
     }
 }
 
-pub(crate) fn release_ended_token(token: Option<(Arc<Zeroizing<Vec<u8>>>, bool)>) {
-    let Some((token, commit_sent)) = token else {
+fn ended_reason_outcome(reason: Option<u32>) -> u32 {
+    if reason == Some(VAULT_PRESENTATION_WRITE_REASON_EXPIRED) {
+        VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED
+    } else {
+        VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
+    }
+}
+
+fn resolve_ended_flow(flow: &mut PresentationFlow, cancel: CancelOutcome) {
+    if flow.active() || !flow.end_pending_decision {
+        return;
+    }
+    flow.end_pending_decision = false;
+    if flow.commit_changed {
+        return;
+    }
+    let base = ended_reason_outcome(flow.cancel_reason);
+    let outcome = match cancel {
+        CancelOutcome::NoToken | CancelOutcome::Unchanged => base,
+        CancelOutcome::Unknown if !flow.commit_sent => base,
+        CancelOutcome::Changed => VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED,
+        CancelOutcome::Uncertain | CancelOutcome::Unknown => {
+            VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+        }
+    };
+    if outcome != flow.outcome {
+        flow.complete(outcome);
+    }
+}
+
+fn settle_ended_cancel_result(
+    ticket: u64,
+    cancel: CancelOutcome,
+    now_ms: u64,
+) -> Option<VaultLifecycleResult> {
+    let Ok(mut owner) = healthy_lock() else {
+        return None;
+    };
+    let flow = owner.presentation_write.current_mut(ticket)?;
+    if flow.active() {
+        return None;
+    }
+    resolve_ended_flow(flow, cancel);
+    Some(result_for(flow, flow.outcome, now_ms))
+}
+
+pub(crate) struct EndedPresentationRelease {
+    ticket: u64,
+    token: Arc<Zeroizing<Vec<u8>>>,
+}
+
+fn apply_ended_release(ticket: u64, token: Arc<Zeroizing<Vec<u8>>>, cancel: CancelOutcome) {
+    if let Ok(mut owner) = healthy_lock() {
+        owner
+            .presentation_write
+            .resolve_ended_after_cancel(ticket, cancel);
+    }
+    drop(token);
+}
+
+pub(crate) fn release_ended_token(release: Option<EndedPresentationRelease>) {
+    let Some(EndedPresentationRelease { ticket, token }) = release else {
         return;
     };
     if crate::wallet_api::wallet_gate_available_for_release()
-        && release_presentation_token_once(token.as_slice()).is_some()
+        && let Some(cancel) = release_presentation_token_once(token.as_slice())
     {
+        apply_ended_release(ticket, token, cancel);
         return;
     }
     let _ = std::thread::spawn(move || {
-        let _ = release_presentation_token(Some(token), commit_sent);
+        let cancel = release_presentation_token(Some(Arc::clone(&token)), true);
+        apply_ended_release(ticket, token, cancel);
     });
 }
 
@@ -832,10 +898,8 @@ fn release_presentation_token_once(token: &[u8]) -> Option<CancelOutcome> {
     }
 }
 
-fn release_presentation_token_opt(token: Option<Arc<Zeroizing<Vec<u8>>>>) {
-    if let Some(token) = token {
-        let _ = release_presentation_token(Some(token), true);
-    }
+fn release_presentation_token_opt(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> Option<CancelOutcome> {
+    token.map(|token| release_presentation_token(Some(token), true))
 }
 
 fn finish_presentation_with_cancel(
@@ -1390,7 +1454,12 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         _ => None,
     };
     let Ok(mut owner) = healthy_lock() else {
-        release_presentation_token_opt(late_token.take());
+        let cancel = release_presentation_token_opt(late_token.take());
+        if let Some(cancel) = cancel
+            && let Some(updated) = settle_ended_cancel_result(ticket, cancel, now_ms)
+        {
+            return updated;
+        }
         return refused(
             VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
             VaultNativeStatus::Internal,
@@ -1402,21 +1471,33 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             VaultNativeStatus::Ok,
         );
         drop(owner);
-        release_presentation_token_opt(late_token.take());
+        if let Some(cancel) = release_presentation_token_opt(late_token.take())
+            && let Some(updated) = settle_ended_cancel_result(ticket, cancel, now_ms)
+        {
+            return updated;
+        }
         return result;
     };
     if !flow.active() {
         let outcome = flow.outcome;
         let result = result_for(flow, outcome, now_ms);
         drop(owner);
-        release_presentation_token_opt(late_token.take());
+        if let Some(cancel) = release_presentation_token_opt(late_token.take())
+            && let Some(updated) = settle_ended_cancel_result(ticket, cancel, now_ms)
+        {
+            return updated;
+        }
         return result;
     }
     flow.step_in_flight = false;
     if flow.generation != generation {
         let result = result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
         drop(owner);
-        release_presentation_token_opt(late_token.take());
+        if let Some(cancel) = release_presentation_token_opt(late_token.take())
+            && let Some(updated) = settle_ended_cancel_result(ticket, cancel, now_ms)
+        {
+            return updated;
+        }
         return result;
     }
     let commit_settled_changed =
@@ -1601,11 +1682,14 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             }
         },
         Phase::Readback => {
-            if reply.code == steps::STEP_OK
-                && parse_presentation(&reply.extra, &session, &name, avatar)
-            {
-                flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED);
-                result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED, now_ms)
+            if reply.code == steps::STEP_OK {
+                if parse_presentation(&reply.extra, &session, &name, avatar) {
+                    flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED);
+                    result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED, now_ms)
+                } else {
+                    flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE);
+                    result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE, now_ms)
+                }
             } else if flow.commit_changed {
                 flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
                 result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED, now_ms)
