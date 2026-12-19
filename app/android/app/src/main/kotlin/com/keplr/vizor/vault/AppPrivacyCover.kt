@@ -18,6 +18,7 @@ internal class AppPrivacyCover(
     private val showGuidance: () -> Unit = {},
     private val driver: PrivacyTransitionDriver = RustPrivacyTransitionDriver,
     private val faulted: () -> Boolean = { false },
+    private val coverReleased: () -> Unit = {},
 ) {
     private val window = activity.window
     private val main = Handler(Looper.getMainLooper())
@@ -28,7 +29,7 @@ internal class AppPrivacyCover(
     private val siblings = mutableMapOf<View, Int>()
     private val gate = AppPrivacyCoverGate(
         driver, faulted, ::protect, ::release,
-        { tuple -> publisher?.invoke(tuple) })
+        { tuple -> publisher?.invoke(tuple) }, coverReleased)
     val held: Boolean get() = gate.held || cover?.parent != null
 
     fun bind(engine: Any, publish: (AppPrivacyTuple) -> Unit) {

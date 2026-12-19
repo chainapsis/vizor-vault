@@ -7,6 +7,7 @@ internal class AppPrivacyCoverGate(
     private val protect: () -> Unit,
     private val release: () -> Unit,
     private val publish: (AppPrivacyTuple) -> Unit,
+    private val coverReleased: () -> Unit = {},
 ) {
     private var context = 0L
     val current: AppPrivacyTuple? get() = snapshot()?.tuple
@@ -90,6 +91,7 @@ internal class AppPrivacyCoverGate(
         if (captured != context || !engineCurrent()) return unsafe()
         if (begun?.reply != PrivacyCommand.REPLY_REMOVE) return reply(begun)
         val removed = runCatching { release(); true }.getOrDefault(false)
+        if (removed) runCatching(coverReleased)
         if (captured != context || !engineCurrent()) return unsafe()
         val finished = call(PrivacyCommand.REMOVED, eligibility(removed), tuple)
         val released = removed && finished?.reply == PrivacyCommand.REPLY_RELEASED && finished.tuple == tuple &&

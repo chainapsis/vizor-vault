@@ -144,3 +144,46 @@ internal object CredentialOperationProtocol {
         }
     }
 }
+
+internal fun copyCredentialValue(value: Map<String, Any?>): Map<String, Any?> =
+    value.mapValues { (_, item) -> copyCredentialItem(item) }
+
+private fun copyCredentialItem(item: Any?): Any? = when (item) {
+    is ByteArray -> item.copyOf()
+    is Map<*, *> -> item.entries.associate { (key, value) -> checkNotNull(key as? String) to copyCredentialItem(value) }
+    is List<*> -> item.map(::copyCredentialItem)
+    else -> item
+}
+
+/** Fixed mapping from Rust private-work retirement to the one credential revocation reason. */
+internal fun credentialRevocation(reason: PrivateWorkRetirement): String = when (reason) {
+    PrivateWorkRetirement.LOCK -> "lock"
+    PrivateWorkRetirement.BACKGROUND, PrivateWorkRetirement.INACTIVE -> "background"
+    else -> "selectionReplaced"
+}
+
+internal class OwnedCredentialStep(
+    val owned: Map<String, Any?>?,
+    val step: CredentialOperationStep,
+) : AutoCloseable {
+    override fun close() = CredentialOperationProtocol.erase(owned)
+}
+
+/** One owned terminal receipt for the Rust relay and the legacy passcode-change owner. */
+internal fun ownedCredentialDone(
+    operation: String,
+    outcome: String,
+    selectionSession: String?,
+    biometricEnrollmentRetired: Boolean,
+    value: Map<String, Any?>?,
+): OwnedCredentialStep {
+    val owned = value?.let(::copyCredentialValue)
+    return try {
+        OwnedCredentialStep(owned, CredentialOperationStep.Done(
+            operation, outcome, selectionSession, biometricEnrollmentRetired, owned,
+        ))
+    } catch (error: Exception) {
+        CredentialOperationProtocol.erase(owned)
+        throw error
+    }
+}

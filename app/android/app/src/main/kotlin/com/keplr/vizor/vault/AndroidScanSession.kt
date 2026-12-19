@@ -438,7 +438,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                     val scope = cleanupScope
                     if (admission == null || scope == null) failed(VaultFailure(VaultFailureCode.CANCELLED))
                     else activity.sharedSpends.finishRound(id, review, binding, admitted = {
-                        scope.credential = admission.admit(
+                        scope.credential = admission.admitNative(
                             { host.nativeScope === scope && scope.owner.isCurrent && scope.id == id },
                             {
                                 if (host.nativeScope === scope && scope.id == id) activity.nativeVault.cancel { cleanup ->
@@ -447,7 +447,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                             })
                     }) { outcome ->
                         outcome.fold(::reply) { error ->
-                            val refusal = (error as? VaultFailure)?.takeIf { admission.owner != null }?.signingRefusal(id)
+                            val refusal = (error as? VaultFailure)?.takeIf { admission.hasAdmittedOwner }?.signingRefusal(id)
                             if (refusal != null) reply(refusal) else failed(error)
                         }
                     }

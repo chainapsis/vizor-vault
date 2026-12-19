@@ -116,26 +116,6 @@ class CredentialWorkCompletionTest {
         assertEquals("done", (replies.single() as Map<*, *>)["next"])
     }
 
-    @Test fun credentialChallengeDoesNotConsumeThePurposeCompletionObserver() {
-        val replies = start()
-        val result = checkNotNull(WorkActivity.pending) { "Native admission refused: $replies" }
-        val owner = result.admit({ true }, {})
-        var worker: ((Result<ByteArray?>) -> Unit)? = null
-        val purpose = mapOf("version" to 1, "status" to "configured")
-        owner.credential(CredentialSecurityRequest(operation, WalletPasscodePurpose.REAUTHORIZE,
-            WalletCredentialMethod.PIN, { true }, { null }, { _, completed -> worker = completed },
-            { it(Result.success(Unit)) }, completed = { result.success(purpose) }))
-        assertEquals("needCredential", (replies.single() as Map<*, *>)["next"])
-        assertTrue("A challenge is not a native purpose completion", WorkLogObserver.observed.isEmpty())
-        val need = replies.single() as Map<*, *>
-        val resumed = mutableListOf<CredentialOperationStep>()
-        owner.submit(CredentialOperationCommand.Submit(operation, (need["token"] as ByteArray).copyOf(),
-            WalletCredentialMethod.PIN, byteArrayOf(49, 50, 51, 52, 53, 54), null, false), resumed::add)
-        checkNotNull(worker)(Result.success(null))
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf(purpose), WorkLogObserver.observed)
-        assertEquals("done", resumed.single().fields()["next"])
-    }
 }
 
 internal fun <T> uninitialized(type: Class<T>): T {

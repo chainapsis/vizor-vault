@@ -1,0 +1,203 @@
+package com.keplr.vizor.vault
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+internal data class ProtectedSnapshot(
+    val ticket: Long, val kind: Int, val phase: Int, val action: Int, val revision: Int,
+    val outcome: Int, val flags: Int, val deadlineMs: Long, val retryDelayMs: Long,
+) {
+    companion object {
+        fun decode(packet: ByteArray?): ProtectedSnapshot {
+            val bytes = packet ?: throw VaultFailure(VaultFailureCode.NATIVE)
+            try {
+                if (bytes.size != 48) throw VaultFailure(VaultFailureCode.NATIVE)
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return ProtectedSnapshot(b.long, b.int, b.int, b.int, b.int, b.int, b.int, b.long, b.long)
+            } finally { bytes.fill(0) }
+        }
+    }
+}
+
+internal data class RevealReadResult(val status: Int, val outcome: Int, val revision: Int, val bytes: ByteArray) {
+    fun erase() = bytes.fill(0)
+    companion object {
+        fun decode(packet: ByteArray?): RevealReadResult {
+            val p = packet ?: throw VaultFailure(VaultFailureCode.NATIVE)
+            try {
+                if (p.size < 12) throw VaultFailure(VaultFailureCode.NATIVE)
+                val b = ByteBuffer.wrap(p).order(ByteOrder.BIG_ENDIAN)
+                val s = b.int; val o = b.int; val r = b.int
+                return RevealReadResult(s, o, r, ByteArray(b.remaining()).also(b::get))
+            } finally { p.fill(0) }
+        }
+    }
+}
+
+internal fun decodeProtectedLifecycle(p: ByteArray?): LifecycleResult = try { LifecycleResult.decode(p) } finally { p?.fill(0) }
+
+internal fun protectedFailureCode(outcome: Int): VaultFailureCode = when (outcome) {
+    ProtectedOutcome.CANCELLED, ProtectedOutcome.ABSENT, ProtectedOutcome.INTERRUPTED -> VaultFailureCode.CANCELLED
+    ProtectedOutcome.INACTIVE -> VaultFailureCode.INACTIVE
+    ProtectedOutcome.EXPIRED -> VaultFailureCode.EXPIRED
+    ProtectedOutcome.LOCKED -> VaultFailureCode.CANCELLED
+    ProtectedOutcome.BUSY -> VaultFailureCode.BUSY
+    ProtectedOutcome.DENIED -> VaultFailureCode.DENIED
+    ProtectedOutcome.INVALID_REQUEST -> VaultFailureCode.INVALID_INPUT
+    ProtectedOutcome.STORAGE, ProtectedOutcome.CLEANUP_UNCERTAIN -> VaultFailureCode.STORAGE
+    else -> VaultFailureCode.NATIVE
+}
+
+internal interface RevealBackend {
+    fun begin(ticket: Long, intent: Int, nowMs: Long, facts: Int): LifecycleResult
+    fun snapshot(ticket: Long): ProtectedSnapshot
+    fun step(ticket: Long, step: Int, nowMs: Long): LifecycleResult
+    fun store(ticket: Long, bytes: ByteArray, nowMs: Long): LifecycleResult
+    fun read(ticket: Long, nowMs: Long): RevealReadResult
+    fun cancel(ticket: Long, reason: Int, nowMs: Long): LifecycleResult
+    fun ack(ticket: Long, revision: Int, nowMs: Long): LifecycleResult
+}
+
+internal object RustRevealBackend : RevealBackend {
+    override fun begin(ticket: Long, intent: Int, nowMs: Long, facts: Int) = decodeProtectedLifecycle(NativeBridge.protectedRevealBegin(ticket, intent, nowMs, facts))
+    override fun snapshot(ticket: Long) = ProtectedSnapshot.decode(NativeBridge.protectedRevealSnapshot(ticket))
+    override fun step(ticket: Long, step: Int, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedRevealStep(ticket, step, nowMs))
+    override fun store(ticket: Long, bytes: ByteArray, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedRevealStore(ticket, bytes, nowMs))
+    override fun read(ticket: Long, nowMs: Long) = RevealReadResult.decode(NativeBridge.protectedRevealRead(ticket, nowMs))
+    override fun cancel(ticket: Long, reason: Int, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedRevealCancel(ticket, reason, nowMs))
+    override fun ack(ticket: Long, revision: Int, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedRevealAck(ticket, revision, nowMs))
+}
+
+internal interface SwitchBackend {
+    fun begin(ticket: Long, target: Int, nowMs: Long, facts: Int): LifecycleResult
+    fun snapshot(ticket: Long): ProtectedSnapshot
+    fun step(ticket: Long, step: Int, status: Int, nowMs: Long): LifecycleResult
+    fun cancel(ticket: Long, reason: Int, nowMs: Long): LifecycleResult
+    fun ack(ticket: Long, revision: Int, nowMs: Long): LifecycleResult
+}
+
+internal object RustSwitchBackend : SwitchBackend {
+    override fun begin(ticket: Long, target: Int, nowMs: Long, facts: Int) = decodeProtectedLifecycle(NativeBridge.protectedSwitchBegin(ticket, target, nowMs, facts))
+    override fun snapshot(ticket: Long) = ProtectedSnapshot.decode(NativeBridge.protectedSwitchSnapshot(ticket))
+    override fun step(ticket: Long, step: Int, status: Int, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedSwitchStep(ticket, step, status, nowMs))
+    override fun cancel(ticket: Long, reason: Int, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedSwitchCancel(ticket, reason, nowMs))
+    override fun ack(ticket: Long, revision: Int, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedSwitchAck(ticket, revision, nowMs))
+}
+
+/** Re-reads Rust snapshot whenever effect bit 30 (`CREDENTIAL_CHANGED`) fires, including during dispatch/ack. */
+internal abstract class ProtectedRelay(
+    val ticket: Long,
+    protected val nowMs: () -> Long,
+    protected val apply: (LifecycleResult) -> Unit,
+    private val releasePendingFlag: Int,
+    private val onTerminal: (Int) -> Unit,
+    private val onClose: () -> Unit = {},
+) : AutoCloseable {
+    protected var closed = false
+    private var dispatching = false
+    private var recheck = false
+    private var terminalAcked = false
+    protected abstract fun readSnapshot(): ProtectedSnapshot
+    protected abstract fun ackTerminal(revision: Int): LifecycleResult
+    protected abstract fun cancelRemote(reason: Int): LifecycleResult
+    protected open fun onAction(snap: ProtectedSnapshot) = Unit
+
+    fun nativeChanged() = dispatch()
+    protected fun dispatch() {
+        if (closed) return
+        if (dispatching) { recheck = true; return }
+        dispatching = true
+        try {
+            do {
+                recheck = false
+                val snap = runCatching(::readSnapshot).getOrNull() ?: return
+                if (snap.ticket != ticket || snap.retryDelayMs > 0L) return
+                onAction(snap)
+                if (snap.action == 0 && snap.outcome != ProtectedOutcome.NONE && (snap.flags and releasePendingFlag) == 0) {
+                    if (!terminalAcked) {
+                        terminalAcked = true
+                        apply(ackTerminal(snap.revision))
+                        if (recheck) continue
+                    }
+                    closed = true
+                    onTerminal(snap.outcome)
+                }
+            } while (recheck && !closed)
+        } finally { dispatching = false }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        runCatching { cancelRemote(ProtectedReason.USER) }
+        runCatching { onClose() }
+    }
+}
+
+/** Thin relay for Rust `vault_protected_reveal_*`; replaces `AccountRevealObservationOwner`. */
+internal class NativeRevealRelay(
+    val id: String, ticket: Long, private val engine: Any, nowMs: () -> Long, apply: (LifecycleResult) -> Unit,
+    private val current: () -> Boolean, private val onShow: () -> Unit = {}, onTerminal: (Int) -> Unit = {},
+    private val backend: RevealBackend = RustRevealBackend, onClose: () -> Unit = {},
+) : ProtectedRelay(ticket, nowMs, apply, RevealFlag.RELEASE_PENDING, onTerminal, onClose) {
+    private var lastShownRev = -1
+    private var renderedDisplay: ByteArray? = null
+    private var displayConsumed = false
+    fun begin(intent: Int, facts: Int) { apply(backend.begin(ticket, intent, nowMs(), facts)); dispatch() }
+    fun step(step: Int) { apply(backend.step(ticket, step, nowMs())); dispatch() }
+    fun store(bytes: ByteArray) { try { apply(backend.store(ticket, bytes, nowMs())) } finally { bytes.fill(0) }; dispatch() }
+    /** Reads the raw canonical account QR payload once from Rust so display JSON stays outside the 1,536-byte cap. */
+    fun readRaw(candidate: Any?): ByteArray {
+        if (candidate !== engine || closed) { cancel(ProtectedReason.USER); throw VaultFailure(VaultFailureCode.CANCELLED) }
+        val res = backend.read(ticket, nowMs())
+        if (res.status != VaultStatusCode.OK || res.outcome != ProtectedOutcome.COMPLETED || res.bytes.isEmpty()) {
+            res.erase()
+            throw VaultFailure(if (res.outcome != 0) protectedFailureCode(res.outcome) else VaultFailureCode.CANCELLED)
+        }
+        return res.bytes
+    }
+    fun stageRendered(bytes: ByteArray) {
+        if (closed || displayConsumed || renderedDisplay != null) { bytes.fill(0); throw VaultFailure(VaultFailureCode.CANCELLED) }
+        renderedDisplay = bytes
+    }
+    fun cancel(reason: Int) { if (!closed) { apply(backend.cancel(ticket, reason, nowMs())); dispatch() } }
+    fun read(candidate: Any?): Map<String, Any> {
+        if (candidate !== engine || closed || !current()) { cancel(ProtectedReason.USER); throw VaultFailure(VaultFailureCode.CANCELLED) }
+        val staged = renderedDisplay
+        if (staged != null) {
+            if (displayConsumed) { renderedDisplay?.fill(0); renderedDisplay = null; throw VaultFailure(VaultFailureCode.CANCELLED) }
+            displayConsumed = true
+            renderedDisplay = null
+            return mapOf("version" to 1, "id" to id, "display" to staged)
+        }
+        val res = backend.read(ticket, nowMs())
+        if (res.status != VaultStatusCode.OK || res.outcome != ProtectedOutcome.COMPLETED || res.bytes.isEmpty()) {
+            res.erase()
+            throw VaultFailure(if (res.outcome != 0) protectedFailureCode(res.outcome) else VaultFailureCode.CANCELLED)
+        }
+        return mapOf("version" to 1, "id" to id, "display" to res.bytes)
+    }
+    override fun close() {
+        renderedDisplay?.fill(0); renderedDisplay = null
+        super.close()
+    }
+    override fun readSnapshot() = backend.snapshot(ticket)
+    override fun ackTerminal(revision: Int) = backend.ack(ticket, revision, nowMs())
+    override fun cancelRemote(reason: Int) = backend.cancel(ticket, reason, nowMs())
+    override fun onAction(snap: ProtectedSnapshot) {
+        if ((snap.action and RevealAction.SHOW) != 0 && snap.revision != lastShownRev) { lastShownRev = snap.revision; onShow() }
+    }
+}
+
+/** Thin relay for Rust `vault_protected_switch_*`. */
+internal class NativeSwitchRelay(
+    ticket: Long, nowMs: () -> Long, apply: (LifecycleResult) -> Unit, onTerminal: (Int) -> Unit = {},
+    private val backend: SwitchBackend = RustSwitchBackend, onClose: () -> Unit = {},
+) : ProtectedRelay(ticket, nowMs, apply, SwitchFlag.RELEASE_PENDING, onTerminal, onClose) {
+    fun begin(target: Int, facts: Int) = backend.begin(ticket, target, nowMs(), facts).also { apply(it); dispatch() }
+    fun step(step: Int, status: Int) = backend.step(ticket, step, status, nowMs()).also { apply(it); dispatch() }
+    fun cancel(reason: Int) = backend.cancel(ticket, reason, nowMs()).also { apply(it); dispatch() }
+    override fun readSnapshot() = backend.snapshot(ticket)
+    override fun ackTerminal(revision: Int) = backend.ack(ticket, revision, nowMs())
+    override fun cancelRemote(reason: Int) = backend.cancel(ticket, reason, nowMs())
+}

@@ -14,7 +14,9 @@ import java.nio.ByteBuffer
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -25,6 +27,38 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [30, 31, 35])
 class AppThemePreferencesTest {
+    private var nextTicket = 0L
+    private var activeTicket = 0L
+    private var activeDeadline = 0L
+
+    @Before fun installAppearanceFake() {
+        nextTicket = 0L
+        activeTicket = 0L
+        activeDeadline = 0L
+        appearanceTicketBackend = object : AppearanceTicketBackend {
+            override fun begin(nowMs: Long): ByteArray {
+                val ticket = ++nextTicket
+                activeTicket = ticket
+                activeDeadline = nowMs + 1_500L
+                return ByteBuffer.allocate(20)
+                    .putInt(VaultStatusCode.OK).putLong(ticket).putLong(activeDeadline).array()
+            }
+            override fun finish(ticket: Long, workStatus: Int, theme: Int, nowMs: Long): ByteArray {
+                val apply = ticket == activeTicket && workStatus == AppearanceWork.OK && nowMs < activeDeadline
+                if (ticket == activeTicket) activeTicket = 0L
+                return ByteBuffer.allocate(16)
+                    .putInt(VaultStatusCode.OK)
+                    .putInt(if (apply) AppearanceOutcome.COMPLETED else AppearanceOutcome.STALE)
+                    .putInt(theme)
+                    .putInt(if (apply) 1 else 0)
+                    .array()
+            }
+        }
+    }
+
+    @After fun restoreAppearanceBackend() {
+        appearanceTicketBackend = RustAppearanceTicketBackend
+    }
     class SlowActivity : Activity() {
         var delayed: Context? = null
         override fun getApplicationContext(): Context = delayed ?: super.getApplicationContext()
