@@ -6012,19 +6012,26 @@ final class IOSAppE2ECameraHost: IOSRustCameraHost {
     precondition(Thread.isMainThread)
     if closed { completion(true); return }
     closed = true
-    let wasRunning = true
-    if unifiedOrigin {
-      IOSUnifiedScanE2E.captureFactsClosed(wasRunning: wasRunning)
-    }
-    if let use {
-      self.use = nil
-      if !use.closeAfterDrain() {
-        use.block(); use.close()
-        DispatchQueue.main.async { completion(false) }
-        return
+    let finish: (Bool) -> Void = { [weak self] wasRunning in
+      guard let self else { completion(false); return }
+      var drained = true
+      if let use = self.use {
+        self.use = nil
+        if !use.closeAfterDrain() {
+          use.block(); use.close()
+          drained = false
+        }
       }
+      if self.unifiedOrigin {
+        IOSUnifiedScanE2E.captureFactsClosed(wasRunning: wasRunning)
+        if drained && wasRunning {
+          IOSUnifiedScanE2E.stopped(confirmed: true)
+        }
+      }
+      completion(drained)
     }
-    DispatchQueue.main.async { completion(true) }
+    if let view { view.stopFixture(finish) }
+    else { DispatchQueue.main.async { finish(false) } }
   }
 
   func releaseCameraHost() -> Bool {
@@ -6264,8 +6271,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       guard let self else { return }
       self.bridge.cameraAdapter.closeAfterTerminalFrame { [weak self] ok in
         guard let self else { stopped(); return }
-        IOSAppE2E.recordSharedSpendCameraStop(
-          handle: self.handle, wasRunning: self.cameraFixture.lastStopWasRunning, confirmed: ok)
+        if !self.unifiedCaptureOrigin || IOSAppE2E.isSourcePartBoundaryEnabled {
+          IOSAppE2E.recordSharedSpendCameraStop(
+            handle: self.handle, wasRunning: self.cameraFixture.lastStopWasRunning, confirmed: ok)
+        }
         if ok { stopped() } else { self.coordinator.invalidate() }
       }
     }, stopUnified: { [weak self] stopped in
@@ -6334,6 +6343,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     let continuation = unifiedContinuationFrames
     unifiedContinuationFrames.removeAll()
     pendingSelectedContinuation = continuation.isEmpty ? nil : continuation
+  }
+
+  func stopFixture(_ completion: @escaping (Bool) -> Void) {
+    cameraFixture.stop(completion)
   }
 
   func hostIngressOpened() {
