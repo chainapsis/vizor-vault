@@ -45,6 +45,7 @@ pub const VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL: u32 = 4;
 pub const VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL: u32 = 5;
 pub const VAULT_CREDENTIAL_KIND_PHRASE_VIEW: u32 = 6;
 pub const VAULT_CREDENTIAL_KIND_NETWORK_SWITCH: u32 = 7;
+pub const VAULT_CREDENTIAL_KIND_CHANGE: u32 = 8;
 
 /// Operation wire purpose values.
 pub const VAULT_CREDENTIAL_PURPOSE_UNLOCK: u32 = 1;
@@ -467,7 +468,9 @@ fn intent_biometric_purpose(kind: u32, intent: &[u8]) -> Option<u32> {
 
 fn simple_biometric_purpose(kind: u32) -> u32 {
     match kind {
-        VAULT_CREDENTIAL_KIND_UNLOCK => VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK,
+        VAULT_CREDENTIAL_KIND_UNLOCK | VAULT_CREDENTIAL_KIND_CHANGE => {
+            VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK
+        }
         VAULT_CREDENTIAL_KIND_DELETE => VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE,
         _ => VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_NONE,
     }
@@ -505,6 +508,11 @@ fn initial_prompt_purpose(kind: u32, purpose: u32) -> Option<u32> {
         (VAULT_CREDENTIAL_KIND_SETUP, VAULT_CREDENTIAL_PURPOSE_SET)
         | (VAULT_CREDENTIAL_KIND_SETUP, VAULT_CREDENTIAL_PURPOSE_CONFIRM) => {
             Some(VAULT_CREDENTIAL_PURPOSE_SET)
+        }
+        (VAULT_CREDENTIAL_KIND_CHANGE, VAULT_CREDENTIAL_PURPOSE_CURRENT)
+        | (VAULT_CREDENTIAL_KIND_CHANGE, VAULT_CREDENTIAL_PURPOSE_SET)
+        | (VAULT_CREDENTIAL_KIND_CHANGE, VAULT_CREDENTIAL_PURPOSE_CONFIRM) => {
+            Some(VAULT_CREDENTIAL_PURPOSE_CURRENT)
         }
         (
             VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
@@ -546,6 +554,7 @@ fn valid_kind(kind: u32) -> bool {
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
             | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
             | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
+            | VAULT_CREDENTIAL_KIND_CHANGE
     )
 }
 
@@ -558,6 +567,7 @@ fn kind_needs_policy(kind: u32) -> bool {
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
             | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
             | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
+            | VAULT_CREDENTIAL_KIND_CHANGE
     )
 }
 
@@ -568,6 +578,12 @@ fn wallet_kind_field(flow: &CredentialFlow) -> Vec<u8> {
         VAULT_CREDENTIAL_KIND_SETUP => vec![6, 1],
         VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL if flow.verification_only => vec![8],
         VAULT_CREDENTIAL_KIND_NETWORK_SWITCH => vec![9],
+        VAULT_CREDENTIAL_KIND_CHANGE
+            if flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_CURRENT =>
+        {
+            vec![crate::wallet_api::ENTRY_OLD_PASSCODE]
+        }
+        VAULT_CREDENTIAL_KIND_CHANGE => vec![crate::wallet_api::ENTRY_NEW_PASSCODE],
         VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
         | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
         | VAULT_CREDENTIAL_KIND_PHRASE_VIEW => vec![7],
@@ -591,6 +607,7 @@ struct CredentialFlow {
     delay_ms: u64,
     delay_until: u64,
     deadline_ms: u64,
+    deadline_started: bool,
     now_ms: u64,
     policy: Option<PolicyState>,
     expected_policy: Option<u32>,
@@ -637,6 +654,7 @@ impl CredentialFlow {
         clock_boot: [u8; 16],
         verification_only: bool,
     ) -> Self {
+        let deadline_started = kind != VAULT_CREDENTIAL_KIND_CHANGE;
         let mut flow = Self {
             ticket,
             kind,
@@ -654,6 +672,7 @@ impl CredentialFlow {
             delay_ms: 0,
             delay_until: 0,
             deadline_ms: now_ms.saturating_add(FLOW_TIMEOUT_MS),
+            deadline_started,
             now_ms,
             policy: None,
             expected_policy,
@@ -793,7 +812,8 @@ impl CredentialFlow {
         if !self.active() {
             return None;
         }
-        let deadline = (now_ms < self.deadline_ms).then(|| self.deadline_ms - now_ms);
+        let deadline = (self.deadline_started && now_ms < self.deadline_ms)
+            .then(|| self.deadline_ms - now_ms);
         let retry = (self.retry_delay_ms > 0).then_some(self.retry_delay_ms);
         match (deadline, retry) {
             (Some(left), Some(retry)) => Some(left.min(retry)),
@@ -855,7 +875,7 @@ impl CredentialFlow {
     }
 
     fn expired(&self, now_ms: u64) -> bool {
-        now_ms >= self.deadline_ms
+        self.deadline_started && now_ms >= self.deadline_ms
     }
 }
 
@@ -968,7 +988,7 @@ impl CredentialOperations {
             } else {
                 flow.revoke(VAULT_CREDENTIAL_REASON_EXPIRED);
             }
-        } else if flow.deadline_ms <= now_ms {
+        } else if flow.expired(now_ms) {
             flow.drop_grant();
         }
     }
@@ -978,7 +998,7 @@ impl CredentialOperations {
         let Some(flow) = self.flow.as_mut() else {
             return false;
         };
-        if flow.deadline_ms <= now_ms {
+        if flow.expired(now_ms) {
             flow.drop_grant();
         }
         if flow.active() && flow.expired(now_ms) {
@@ -1496,8 +1516,13 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
         if token.is_none() {
             let outcome = outcome_for_cancel(CancelOutcome::NoToken, reason, commit_sent);
             flow.cancel_reason = Some(reason);
+            flow.drop_grant();
+            let dropped = std::mem::take(&mut flow.dropped_grants);
             flow.complete(outcome);
-            return result_for(flow, outcome, now_ms);
+            let result = result_for(flow, outcome, now_ms);
+            drop(owner);
+            release_dropped_grants(dropped);
+            return result;
         }
         flow.generation = flow.generation.wrapping_add(1);
         flow.action = VAULT_CREDENTIAL_ACTION_CANCEL;
@@ -1619,13 +1644,20 @@ unsafe fn credential_submit_impl(
         }
         flow.delay_ms = 0;
         flow.delay_until = 0;
-        // First PIN entry in setup only advances to Confirm. The candidate
-        // stays in native's zeroizing buffer; Rust compares both in probe.
-        if flow.kind == VAULT_CREDENTIAL_KIND_SETUP
-            && flow.purpose == VAULT_CREDENTIAL_PURPOSE_SET
-            && flow.method == VAULT_CREDENTIAL_METHOD_PIN
-            && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_SET
+        if flow.kind == VAULT_CREDENTIAL_KIND_CHANGE
+            && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_CURRENT
         {
+            flow.deadline_started = true;
+            flow.deadline_ms = now_ms.saturating_add(FLOW_TIMEOUT_MS);
+        }
+        // A first new PIN entry only advances to Confirm. The candidate stays
+        // in native's zeroizing buffer; Rust compares both in probe.
+        let confirms_pin = flow.method == VAULT_CREDENTIAL_METHOD_PIN
+            && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_SET
+            && ((flow.kind == VAULT_CREDENTIAL_KIND_SETUP
+                && flow.purpose == VAULT_CREDENTIAL_PURPOSE_SET)
+                || flow.kind == VAULT_CREDENTIAL_KIND_CHANGE);
+        if confirms_pin {
             flow.set_prompt(
                 VAULT_CREDENTIAL_PURPOSE_CONFIRM,
                 VAULT_CREDENTIAL_FEEDBACK_NONE,
@@ -1747,12 +1779,17 @@ unsafe fn credential_probe_impl(
             drop(owner);
             return finish_storage_with_cleanup(ticket, now_ms, VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
-        let confirm = flow.kind == VAULT_CREDENTIAL_KIND_SETUP
-            && matches!(
-                flow.prompt_purpose,
-                VAULT_CREDENTIAL_PURPOSE_CONFIRM | VAULT_CREDENTIAL_PURPOSE_SET
-            );
-        let candidate_invalid = if confirm {
+        let confirms_pin = if flow.kind == VAULT_CREDENTIAL_KIND_CHANGE {
+            flow.method == VAULT_CREDENTIAL_METHOD_PIN
+                && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_CONFIRM
+        } else {
+            flow.kind == VAULT_CREDENTIAL_KIND_SETUP
+                && matches!(
+                    flow.prompt_purpose,
+                    VAULT_CREDENTIAL_PURPOSE_CONFIRM | VAULT_CREDENTIAL_PURPOSE_SET
+                )
+        };
+        let candidate_invalid = if confirms_pin {
             candidate.is_empty()
         } else {
             !candidate.is_empty()
@@ -1760,7 +1797,7 @@ unsafe fn credential_probe_impl(
         if candidate_invalid {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
         }
-        if confirm && !constant_time_equal(credential.as_slice(), candidate.as_slice()) {
+        if confirms_pin && !constant_time_equal(credential.as_slice(), candidate.as_slice()) {
             // A typo at Confirm returns to Set without reserving an attempt.
             flow.root = None;
             flow.delay_ms = 0;
@@ -1777,16 +1814,27 @@ unsafe fn credential_probe_impl(
         }
         flow.generation = flow.generation.wrapping_add(1);
         let generation = flow.generation;
-        let session = Zeroizing::new(flow.session.to_vec());
+        let change_new = flow.kind == VAULT_CREDENTIAL_KIND_CHANGE
+            && flow.prompt_purpose != VAULT_CREDENTIAL_PURPOSE_CURRENT;
+        let session = if change_new {
+            Zeroizing::new(
+                flow.grant
+                    .as_ref()
+                    .map(|grant| grant.to_vec())
+                    .unwrap_or_default(),
+            )
+        } else {
+            Zeroizing::new(flow.session.to_vec())
+        };
         (
             root,
             Zeroizing::new(flow.intent.to_vec()),
-            (kind_field, session),
+            (kind_field, session, change_new),
             generation,
             flow.clock_boot,
         )
     };
-    let (kind_field, session) = token_for_probe;
+    let (kind_field, session, change_new) = token_for_probe;
     let reserved = steps::reserve(
         root.as_slice(),
         intent.as_slice(),
@@ -1843,6 +1891,10 @@ unsafe fn credential_probe_impl(
                 let token = Arc::new(Zeroizing::new(reserved.token.to_vec()));
                 flow.wallet_token = Some(Arc::clone(&token));
                 flow.root = None;
+                if change_new {
+                    // The new-passcode reservation consumed the continuation.
+                    flow.grant = None;
+                }
                 let generation = flow.generation;
                 (token, generation)
             }
@@ -2304,7 +2356,7 @@ fn credential_prompt_done_impl(ticket: u64, reason: u32, now_ms: u64) -> VaultLi
             expire_now = true;
             cancel_reason = VAULT_CREDENTIAL_REASON_EXPIRED;
         } else if reason == VAULT_CREDENTIAL_PROMPT_DONE_BACK
-            && flow.kind == VAULT_CREDENTIAL_KIND_SETUP
+            && matches!(flow.kind, VAULT_CREDENTIAL_KIND_SETUP | VAULT_CREDENTIAL_KIND_CHANGE)
             && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_CONFIRM
         {
             flow.feedback = VAULT_CREDENTIAL_FEEDBACK_NONE;
@@ -2765,6 +2817,30 @@ fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult
     }
     match reply.code {
         steps::STEP_OK => {
+            if flow.kind == VAULT_CREDENTIAL_KIND_CHANGE
+                && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_CURRENT
+                && flow.cancel_reason.is_none()
+                && reply.token.len() == 32
+                && !reply.token_is_empty()
+            {
+                flow.grant = Some(Zeroizing::new(reply.token.to_vec()));
+                flow.wallet_token = None;
+                flow.identity = None;
+                flow.policy = None;
+                flow.biometric_retired = false;
+                flow.settlement_changed = false;
+                flow.delay_ms = 0;
+                flow.delay_until = 0;
+                flow.feedback = VAULT_CREDENTIAL_FEEDBACK_NONE;
+                flow.challenge_token = None;
+                flow.prompt_purpose = VAULT_CREDENTIAL_PURPOSE_SET;
+                flow.advance(Phase::Prompt, VAULT_CREDENTIAL_ACTION_PROMPT);
+                let result = result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+                let dropped = std::mem::take(&mut flow.dropped_grants);
+                drop(owner);
+                release_dropped_grants(dropped);
+                return result;
+            }
             let outcome = completed_outcome(flow.settlement_changed, flow.biometric_retired);
             if !flow.verification_only
                 && reply.token.len() == 32
@@ -2797,16 +2873,26 @@ fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult
             } else {
                 VAULT_CREDENTIAL_FEEDBACK_MISMATCH
             };
+            let change_new = flow.kind == VAULT_CREDENTIAL_KIND_CHANGE
+                && flow.prompt_purpose != VAULT_CREDENTIAL_PURPOSE_CURRENT;
             flow.wallet_token = None;
             flow.identity = None;
             flow.settlement_changed = false;
             flow.commit_sent = false;
+            if change_new {
+                if reply.token.len() == 32 && !reply.token_is_empty() {
+                    flow.grant = Some(Zeroizing::new(reply.token.to_vec()));
+                } else {
+                    flow.drop_grant();
+                }
+                flow.prompt_purpose = VAULT_CREDENTIAL_PURPOSE_SET;
+            } else {
+                flow.prompt_purpose = initial_prompt_purpose(flow.kind, flow.purpose)
+                    .unwrap_or(VAULT_CREDENTIAL_PURPOSE_UNLOCK);
+            }
             let delay = reply.wait.min(3_600_000);
             flow.delay_ms = delay;
             flow.delay_until = now_ms.saturating_add(delay);
-            flow.feedback = feedback;
-            flow.prompt_purpose = initial_prompt_purpose(flow.kind, flow.purpose)
-                .unwrap_or(VAULT_CREDENTIAL_PURPOSE_UNLOCK);
             let purpose = flow.prompt_purpose;
             flow.set_prompt(purpose, feedback);
             result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
@@ -2864,7 +2950,7 @@ pub unsafe extern "C" fn vault_credential_take_grant(
             }
             let refused = flow.verification_only
                 || flow.cancel_reason.is_some()
-                || now_ms >= flow.deadline_ms
+                || flow.expired(now_ms)
                 || !live
                 || !matches!(
                     flow.outcome,
