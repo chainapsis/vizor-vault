@@ -70,6 +70,14 @@ pub const VAULT_EXTRA_WORD_FLAG_CLOSING_AFTER_INPUT: u32 = 8;
 pub const VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN: u32 = 16;
 pub const VAULT_EXTRA_WORD_FLAG_RETIRED: u32 = 32;
 
+#[cfg(test)]
+thread_local! {
+    static AFTER_SUBMIT_INSTALL: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+    static AFTER_COMMIT_INNER: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
 const CAPABILITY_BYTES: usize = 32;
 const ATTEMPT_TIMEOUT_MS: u64 = 120_000;
 const CANCEL_TIMEOUT_MS: u64 = 120_000;
@@ -438,31 +446,6 @@ impl ExtraWordFlows {
         {
             flow.resend = true;
         }
-    }
-
-    pub(super) fn work_ended(&mut self, ticket: u64) {
-        let Some(flow) = self.flow.as_mut() else {
-            return;
-        };
-        if flow.ticket != ticket {
-            return;
-        }
-        flow.wipe_capability();
-        flow.retired = true;
-        if flow.phase.terminal() {
-            self.flow = None;
-            return;
-        }
-        if flow.phase == Phase::ClosingContext {
-            return;
-        }
-        let now = flow.now_ms;
-        if flow.phase != Phase::Cancelling {
-            flow.enter_cancelling(CancelReason::Destroy, now);
-        }
-        flow.input_cleanup_done = true;
-        flow.unacked = false;
-        flow.resend = false;
     }
 }
 
@@ -1048,7 +1031,34 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
 }
 
 pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
-    owner.extra_word.work_ended(ticket);
+    let Some(flow) = owner.extra_word.flow.as_mut() else {
+        return;
+    };
+    if flow.ticket != ticket {
+        return;
+    }
+    flow.wipe_capability();
+    flow.retired = true;
+    let token = flow.context_token.take().map(|value| *value);
+    if let Some(token) = token {
+        if owner
+            .pending_hidden
+            .as_ref()
+            .is_some_and(|pending| *pending.token == token)
+        {
+            owner.pending_hidden = None;
+        }
+        if owner
+            .closing_hidden
+            .as_ref()
+            .is_some_and(|closing| *closing.token == token)
+        {
+            owner.closing_hidden = None;
+        }
+    }
+    // The registered work is gone, so this owner can no longer be driven by
+    // events. Drop its words and end the flow now rather than wait for a Lock.
+    owner.extra_word.flow = None;
 }
 
 // ---------------------------------------------------------------------------
@@ -1334,40 +1344,51 @@ pub unsafe extern "C" fn vault_extra_word_submit(
                 return result_for(flow, outcome, now_ms);
             }
         };
-        let abort_token = {
+        #[cfg(test)]
+        AFTER_SUBMIT_INSTALL.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
+        let mut abort_token = Some(context_token);
+        let mut abort_reply = refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+        {
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
             let live = owner.private_work.live(ticket);
-            let Some(flow) = owner
+            if let Some(flow) = owner
                 .extra_word
                 .flow
                 .as_mut()
                 .filter(|flow| flow.ticket == ticket)
-            else {
-                return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
-            };
-            if flow.phase != Phase::Input || !live || flow.retired || flow.cancel_reason.is_some() {
-                Some(context_token)
-            } else {
-                flow.context_token = Some(context_token);
-                flow.context_drained = false;
-                flow.context_active = false;
-                flow.feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
-                flow.attempt_deadline_ms = Some(deadline);
-                flow.now_ms = now_ms;
-                flow.phase = Phase::Preparing;
-                flow.action = VAULT_EXTRA_WORD_ACTION_PREPARE;
-                flow.bump();
-                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms);
+            {
+                if flow.phase != Phase::Input
+                    || !live
+                    || flow.retired
+                    || flow.cancel_reason.is_some()
+                {
+                    abort_reply = refused_result(VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
+                } else {
+                    flow.context_token = abort_token.take();
+                    flow.context_drained = false;
+                    flow.context_active = false;
+                    flow.feedback = VAULT_EXTRA_WORD_FEEDBACK_NONE;
+                    flow.attempt_deadline_ms = Some(deadline);
+                    flow.now_ms = now_ms;
+                    flow.phase = Phase::Preparing;
+                    flow.action = VAULT_EXTRA_WORD_ACTION_PREPARE;
+                    flow.bump();
+                    return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_NONE, now_ms);
+                }
             }
-        };
+        }
         if let Some(orphan) = abort_token {
             let mut handle = VaultNativeToken { bytes: *orphan };
             let _ = passphrase_context::cancel_inner(&handle);
             handle.zeroize();
         }
-        refused_result(VAULT_EXTRA_WORD_OUTCOME_CANCELLED)
+        abort_reply
     })
 }
 
@@ -1587,6 +1608,12 @@ pub extern "C" fn vault_extra_word_commit(
         };
         let status = passphrase_context::commit_inner(&handle);
         handle.zeroize();
+        #[cfg(test)]
+        AFTER_COMMIT_INNER.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
 
         let finish = {
             let Ok(mut owner) = healthy_lock() else {

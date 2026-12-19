@@ -827,24 +827,108 @@ fn native_work_end_while_active_drains_context_and_finishes_terminal() {
     );
     assert!(healthy_lock().unwrap().pending_hidden.is_some());
     // Native ends its registered extra-word input work before the effects
-    // confirmation; Rust must still cancel and erase the pending authorization.
+    // confirmation; Rust makes the words and owner absent at once, with no
+    // wake or later lifecycle event required.
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(vault_extra_word_snapshot(ticket).ticket, 0);
+    let owner = healthy_lock().unwrap();
+    assert!(owner.pending_hidden.is_none());
+    assert!(owner.active_hidden.is_none());
+    assert!(owner.closing_hidden.is_none());
+    assert!(owner.extra_word.flow.is_none());
+    drop(owner);
+    assert_eq!(vault_work_faults(), 0);
+}
+
+#[test]
+fn ending_a_ticket_in_input_wipes_its_capability_immediately() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let _token = read_token(ticket);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    let owner = healthy_lock().unwrap();
+    assert!(owner.extra_word.flow.is_none());
+    assert!(owner.pending_hidden.is_none());
+    drop(owner);
+    let mut out = [0u8; 32];
+    assert_eq!(
+        unsafe { vault_extra_word_token(ticket, out.as_mut_ptr()) },
+        VaultNativeStatus::ViewingStale
+    );
+    assert_eq!(vault_work_faults(), 0);
+}
+
+#[test]
+fn submit_cancels_the_just_installed_context_when_its_flow_disappears() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    AFTER_SUBMIT_INSTALL.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(|| {
+            healthy_lock().unwrap().extra_word.flow = None;
+        }));
+    });
+    let result = submit(ticket, &token, b"orphan", b"orphan", 1_001);
+    assert_eq!(result.reply, VAULT_EXTRA_WORD_OUTCOME_ABSENT);
+    let owner = healthy_lock().unwrap();
+    assert!(owner.pending_hidden.is_none());
+    assert!(owner.active_hidden.is_none());
+    assert!(owner.closing_hidden.is_none());
+    drop(owner);
+    finish_clean(ticket);
+}
+
+#[test]
+fn commit_with_a_late_retired_ticket_closes_the_new_context() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"late lock", b"late lock", 1_001);
+    let prep_rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(prepare(ticket, prep_rev, &payload, 1_002).reply, 0);
+    let commit_rev = vault_extra_word_snapshot(ticket).revision;
+    AFTER_COMMIT_INNER.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(|| {
+            healthy_lock()
+                .unwrap()
+                .private_work
+                .retire_all(VAULT_WORK_RETIRE_LOCK);
+        }));
+    });
+    let committed = vault_extra_word_commit(ticket, commit_rev, 1_003);
+    assert_eq!(committed.reply, 0);
+    let after = vault_extra_word_snapshot(ticket);
+    assert_eq!(after.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
+    assert_eq!(after.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
+    assert!(healthy_lock().unwrap().active_hidden.is_some());
+    assert_eq!(
+        vault_extra_word_effects_done(ticket, 0, 1_004).reply,
+        0
+    );
+    let closing = vault_extra_word_snapshot(ticket);
+    assert_eq!(closing.phase, VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT);
+    assert_ne!(closing.close_ticket, 0);
     let mut now = 1_010;
-    for _ in 0..16 {
-        let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, 0);
-        if healthy_lock().unwrap().pending_hidden.is_none()
-            && vault_extra_word_snapshot(ticket).ticket == 0
-        {
+    for _ in 0..32 {
+        let _ = vault_lifecycle_event(LIFECYCLE_DRAIN, now, FRONT, 0);
+        let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now + 10, FRONT, closing.close_ticket);
+        if vault_extra_word_snapshot(ticket).phase == VAULT_EXTRA_WORD_PHASE_FAILED {
             break;
         }
         now += 20;
     }
+    let final_snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(final_snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
+    assert_eq!(final_snap.outcome, VAULT_EXTRA_WORD_OUTCOME_INACTIVE);
     let owner = healthy_lock().unwrap();
-    assert!(owner.pending_hidden.is_none());
     assert!(owner.active_hidden.is_none());
-    assert!(owner.extra_word.flow.is_none());
+    assert!(owner.closing_hidden.is_none());
     drop(owner);
     assert_eq!(vault_work_faults(), 0);
+    finish_clean(ticket);
 }
 
 #[test]
