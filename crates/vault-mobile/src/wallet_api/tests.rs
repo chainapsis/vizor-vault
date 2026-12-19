@@ -4,6 +4,7 @@ mod account_name;
 mod account_network;
 mod addition;
 mod authorization;
+mod change;
 mod credential;
 mod identity_activity;
 mod mutation;
