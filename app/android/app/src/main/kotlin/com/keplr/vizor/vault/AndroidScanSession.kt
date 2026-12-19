@@ -8,6 +8,12 @@ import com.keplr.vizor.vault.MainActivity.ScopeKind
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
+internal data class CaptureClosedRoute(val purpose: CameraPurpose, val handle: String)
+
+/** Close routing uses the live Rust lease purpose/handle, never a frozen admission descriptor. */
+internal fun captureClosedRoute(lease: RustCameraLease): CaptureClosedRoute =
+    CaptureClosedRoute(lease.purpose, lease.handle)
+
 /** Routes address, signing and unified scans through the same capture and closure barriers. */
 internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidCameraSession(activity, host) {
     // Read live Activity state even when a callback runs after a lifecycle transition.
@@ -134,15 +140,16 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
 
     internal fun onCameraCaptureClosed(lease: RustCameraLease): Boolean {
         if (currentCapture == null) return false
-        return when (lease.purpose) {
-            CameraPurpose.RECEIVE_ADDRESS -> activity.addressScans.cameraStopped(lease.handle)
+        val route = captureClosedRoute(lease)
+        return when (route.purpose) {
+            CameraPurpose.RECEIVE_ADDRESS -> activity.addressScans.cameraStopped(route.handle)
             CameraPurpose.UNIFIED -> {
-                activity.unifiedScans.cameraClosed(lease.handle)
+                activity.unifiedScans.cameraClosed(route.handle)
                 true
             }
             CameraPurpose.REQUEST_REVIEW -> {
-                if (activity.sharedSpends.ownsCamera(lease.handle)) {
-                    activity.sharedSpends.cameraStoppedAfterEvent64(lease.handle)
+                if (activity.sharedSpends.ownsCamera(route.handle)) {
+                    activity.sharedSpends.cameraStoppedAfterEvent64(route.handle)
                 } else false
             }
         }

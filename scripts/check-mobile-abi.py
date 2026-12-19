@@ -164,12 +164,51 @@ class AddressFlow:
             ("vault_lifecycle_event", [ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64], LifecycleResult),
             ("vault_flow_fragment", [ctypes.c_uint64, pointer, ctypes.c_size_t], LifecycleResult),
             ("vault_flow_snapshot", [ctypes.c_uint64], FlowSnapshot),
+            ("vault_camera_reserve", [ctypes.c_uint64, ctypes.c_int64, ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
+            ("vault_camera_snapshot", [ctypes.c_uint64], VaultCameraSnapshot),
         ):
             function = getattr(library, name)
             function.argtypes, function.restype = arguments, result
         self.library = library
+        self.kind = kind
         self.ticket = library.vault_work_begin(kind)
         assert self.ticket != 0
+        self.camera = 0
+
+    CAMERA_START, CAMERA_OPENED, CAMERA_STREAMING = 57, 58, 59
+    CAMERA_RELEASED, CAMERA_CAPTURE_CLOSED, CAMERA_HIDDEN, CAMERA_EFFECTS_DONE = 62, 64, 65, 67
+
+    def start_camera(self, now=20):
+        reserved = self.library.vault_camera_reserve(self.ticket, 7, now, 1)
+        assert reserved.status == 0 and reserved.reply == 0 and reserved.ticket != 0
+        self.camera = reserved.ticket
+        started = self.library.vault_lifecycle_event(self.CAMERA_START, now, 1, self.camera)
+        assert started.status == 0
+        snap = self.library.vault_camera_snapshot(self.camera)
+        assert snap.ticket == self.camera and snap.actions & 1
+        assert self.library.vault_lifecycle_event(
+            self.CAMERA_EFFECTS_DONE, now, 1, (snap.revision << 32) | self.camera).status == 0
+        assert self.library.vault_lifecycle_event(self.CAMERA_OPENED, now + 1, 1, self.camera).status == 0
+        assert self.library.vault_lifecycle_event(self.CAMERA_STREAMING, now + 2, 1, self.camera).status == 0
+        snap = self.library.vault_camera_snapshot(self.camera)
+        assert snap.phase == 5
+        assert self.library.vault_lifecycle_event(
+            self.CAMERA_EFFECTS_DONE, now + 2, 1, (snap.revision << 32) | self.camera).status == 0
+        return self.camera
+
+    def close_camera(self, now=30):
+        if self.camera == 0:
+            return
+        camera = self.camera
+        assert self.library.vault_lifecycle_event(self.CAMERA_HIDDEN, now, 1, camera).status == 0
+        assert self.library.vault_lifecycle_event(self.CAMERA_CAPTURE_CLOSED, now + 1, 1, camera).status == 0
+        snap = self.library.vault_camera_snapshot(camera)
+        assert snap.phase == 13 and snap.actions & 128
+        assert self.library.vault_lifecycle_event(
+            self.CAMERA_EFFECTS_DONE, now + 1, 1, (snap.revision << 32) | camera).status == 0
+        assert self.library.vault_lifecycle_event(self.CAMERA_RELEASED, now + 2, 1, camera).status == 0
+        assert self.library.vault_camera_snapshot(0).ticket == 0
+        self.camera = 0
 
     def event(self, event):
         # The only fact is the foreground.
@@ -198,8 +237,18 @@ class AddressFlow:
         assert self.library.vault_work_end(self.ticket) == 0
 
     def close(self):
-        for event in (self.CANCEL, self.EFFECTS_DONE, self.HIDDEN):
-            assert self.event(event).status == 0
+        if self.kind == 4:
+            assert self.event(53).status == 0
+            if self.camera:
+                self.close_camera()
+            for event in (56, 54):
+                assert self.event(event).status == 0
+        else:
+            assert self.event(self.CANCEL).status == 0
+            if self.camera:
+                self.close_camera()
+            for event in (self.EFFECTS_DONE, self.HIDDEN):
+                assert self.event(event).status == 0
         assert self.state()[0] == self.CLOSED
         self.end()
 
