@@ -636,6 +636,21 @@ fn clean_before_commit(cancel: CancelOutcome, commit_sent: bool) -> bool {
         || (cancel == CancelOutcome::Unknown && !commit_sent)
 }
 
+fn cancel_outcome(reply: &steps::StepReply) -> CancelOutcome {
+    match reply
+        .extra
+        .first()
+        .copied()
+        .filter(|_| reply.extra.len() == 1)
+    {
+        Some(0) => CancelOutcome::Unchanged,
+        Some(1) => CancelOutcome::Changed,
+        Some(2) => CancelOutcome::Uncertain,
+        Some(3) => CancelOutcome::Unknown,
+        _ => CancelOutcome::Uncertain,
+    }
+}
+
 fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     let Some(token) = token else {
         return CancelOutcome::NoToken;
@@ -645,18 +660,7 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     loop {
         let reply = steps::cancel(token.as_slice());
         if reply.code == steps::STEP_OK {
-            return match reply
-                .extra
-                .first()
-                .copied()
-                .filter(|_| reply.extra.len() == 1)
-            {
-                Some(0) => CancelOutcome::Unchanged,
-                Some(1) => CancelOutcome::Changed,
-                Some(2) => CancelOutcome::Uncertain,
-                Some(3) => CancelOutcome::Unknown,
-                _ => CancelOutcome::Uncertain,
-            };
+            return cancel_outcome(&reply);
         }
         if reply.code != steps::STEP_PENDING {
             return CancelOutcome::Uncertain;
@@ -666,6 +670,19 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
         }
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
         delay_ms = (delay_ms * 2).min(100);
+    }
+}
+
+/// One non-waiting command-10 attempt for a main-thread ticket ending.
+/// `None` means the wallet gate was busy and a cleanup worker must retry.
+fn cancel_wallet_once(token: &[u8]) -> Option<CancelOutcome> {
+    let reply = steps::cancel(token);
+    if reply.code == steps::STEP_OK {
+        Some(cancel_outcome(&reply))
+    } else if reply.code == steps::STEP_PENDING {
+        None
+    } else {
+        Some(CancelOutcome::Uncertain)
     }
 }
 
@@ -777,7 +794,12 @@ impl BiometricSettings {
         if flow.ticket != ticket || !flow.active() {
             return None;
         }
-        let token = flow.wallet_token.take();
+        let worker_owns_release = flow.commit_in_flight || flow.ack_in_flight;
+        let token = if worker_owns_release {
+            None
+        } else {
+            flow.wallet_token.take()
+        };
         let commit_sent = flow.commit_sent;
         let outcome = if flow.durable_wait()
             || flow.bind_action_revision.is_some()
@@ -803,9 +825,17 @@ impl BiometricSettings {
 }
 
 pub(crate) fn release_ended_token(token: Option<(Arc<Zeroizing<Vec<u8>>>, bool)>) {
-    if let Some((token, _commit_sent)) = token {
-        let _ = cancel_wallet(Some(token));
+    let Some((token, _commit_sent)) = token else {
+        return;
+    };
+    if crate::wallet_api::wallet_gate_available_for_release()
+        && cancel_wallet_once(token.as_slice()).is_some()
+    {
+        return;
     }
+    let _ = std::thread::spawn(move || {
+        let _ = cancel_wallet(Some(token));
+    });
 }
 
 fn lock_after_panic() {
@@ -2018,18 +2048,34 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     };
     let reply = steps::commit(token.as_slice());
     let Ok(mut owner) = healthy_lock() else {
+        let _ = cancel_wallet(Some(token));
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
-    let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
-        return refused(
+    if owner.biometric_settings.current(ticket).is_none() {
+        let result = refused(
             VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
             VaultNativeStatus::Ok,
         );
-    };
-    if !flow.active() {
-        let outcome = flow.outcome;
-        return result_for(flow, outcome, now_ms);
+        drop(owner);
+        let _ = cancel_wallet(Some(token));
+        return result;
     }
+    let inactive = {
+        let flow = owner
+            .biometric_settings
+            .current(ticket)
+            .expect("checked ticket flow");
+        (!flow.active()).then(|| result_for(flow, flow.outcome, now_ms))
+    };
+    if let Some(result) = inactive {
+        drop(owner);
+        let _ = cancel_wallet(Some(token));
+        return result;
+    }
+    let flow = owner
+        .biometric_settings
+        .current_mut(ticket)
+        .expect("checked ticket flow");
     flow.commit_in_flight = false;
     if flow.phase != Phase::Commit || flow.generation != generation {
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
@@ -2042,13 +2088,13 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     let cancelled = flow.cancel_reason.is_some() || flow.expired(now_ms);
     match settlement {
         Some(1) => {
-            let token = flow.wallet_token.take();
+            let pending = flow.wallet_token.take().or(Some(token));
             let result = {
                 flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
                 result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms)
             };
             drop(owner);
-            let _ = cancel_wallet(token);
+            let _ = cancel_wallet(pending);
             result
         }
         Some(0) if matches!(reply.code, steps::STEP_OK | steps::STEP_PENDING) && !cancelled => {
@@ -2080,13 +2126,13 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     _ => VAULT_SETTINGS_OUTCOME_STORAGE,
                 }
             };
-            let token = flow.wallet_token.take();
+            let pending = flow.wallet_token.take().or(Some(token));
             let result = {
                 flow.complete(outcome);
                 result_for(flow, outcome, now_ms)
             };
             drop(owner);
-            let _ = cancel_wallet(token);
+            let _ = cancel_wallet(pending);
             result
         }
     }
@@ -2151,23 +2197,34 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         // The ACK reply carries a live one-use continuation grant. Release it
         // off the Viewing lock, then recheck the exact flow generation.
         let continuation_valid = reply.token.len() == 32 && !reply.token_is_empty();
-        {
-            let Ok(mut owner) = healthy_lock() else {
-                return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
-            };
-            let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
-                return refused(
-                    VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
-                    VaultNativeStatus::Ok,
-                );
-            };
-            if !flow.active() {
-                let outcome = flow.outcome;
-                return result_for(flow, outcome, now_ms);
+        let late_grant = continuation_valid.then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
+        let early = match healthy_lock() {
+            Ok(owner) => {
+                let value = if let Some(flow) = owner.biometric_settings.current(ticket) {
+                    if !flow.active() {
+                        Some(result_for(flow, flow.outcome, now_ms))
+                    } else if flow.phase != Phase::Ack || flow.generation != generation {
+                        Some(result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms))
+                    } else {
+                        None
+                    }
+                } else {
+                    Some(refused(
+                        VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
+                        VaultNativeStatus::Ok,
+                    ))
+                };
+                drop(owner);
+                value
             }
-            if flow.phase != Phase::Ack || flow.generation != generation {
-                return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
-            }
+            Err(_) => Some(refused(
+                VAULT_SETTINGS_OUTCOME_STORAGE,
+                VaultNativeStatus::Internal,
+            )),
+        };
+        if let Some(result) = early {
+            let _ = cancel_wallet(late_grant);
+            return result;
         }
         let released = continuation_valid && release_continuation(reply.token.as_slice());
         let Ok(mut owner) = healthy_lock() else {

@@ -708,6 +708,82 @@ fn lock_after_known_commit_change_reports_changed_not_cleanup_uncertain() {
 }
 
 #[test]
+fn ending_ticket_during_prepare_releases_late_staged_token_for_live_and_replaced_flows() {
+    for replaced in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        assert_eq!(
+            unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
+            VaultNativeStatus::Ok
+        );
+        let session = selected_session();
+        let ticket = new_ticket();
+        let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
+        assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+        let root_snap = p_snapshot(ticket);
+        let (work, revision, _) = p_work(ticket);
+        assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
+        assert_eq!(revision, root_snap.revision);
+        assert_eq!(
+            p_work_done(
+                ticket,
+                work,
+                VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+                revision,
+                &root,
+                NOW,
+            )
+            .reply,
+            VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+        );
+        assert_eq!(
+            p_snapshot(ticket).action,
+            VAULT_PRESENTATION_WRITE_ACTION_STEP
+        );
+        crate::wallet_api::steps::reset_cancel_records();
+        crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Prepare);
+        let worker = std::thread::spawn(move || p_step(ticket, NOW));
+        crate::wallet_api::flow_test_hooks::wait_reached(
+            crate::wallet_api::flow_test_hooks::Point::Prepare,
+        );
+        let staged = crate::wallet_api::gate_entry_token_for_test()
+            .expect("command 12 published a staged prepare entry");
+        assert!(staged.iter().any(|byte| *byte != 0));
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = p_snapshot(ticket);
+        assert_eq!(ended.action, 0, "replaced={replaced}");
+        let replacement = if replaced {
+            let next = new_ticket();
+            let started = presentation_begin(next, &session, NAME, AVATAR, NOW, FOREGROUND);
+            assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+            Some(next)
+        } else {
+            None
+        };
+        crate::wallet_api::flow_test_hooks::release(
+            crate::wallet_api::flow_test_hooks::Point::Prepare,
+        );
+        let finished = worker.join().unwrap();
+        let _ = finished;
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert!(
+            records
+                .iter()
+                .any(|(token, free)| *free && token.as_slice() == staged.as_slice()),
+            "replaced={replaced}: the late staged prepare token is released off the Viewing lock"
+        );
+        assert!(
+            crate::wallet_api::gate_entry_token_for_test().is_none(),
+            "replaced={replaced}: the staged entry is retired from the gate"
+        );
+        if let Some(next) = replacement {
+            let _ = p_cancel(next, VAULT_PRESENTATION_WRITE_REASON_USER, NOW + 2);
+            assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
+        }
+    }
+}
+
+#[test]
 fn presentation_begin_without_foreground_fact_is_inactive_not_invalid() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _current) = open_account_wallet(NetworkId::Mainnet);

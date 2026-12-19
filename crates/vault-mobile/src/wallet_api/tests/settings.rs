@@ -1190,6 +1190,111 @@ fn late_policy_write_failure_keeps_the_storage_doubt_not_cancellation() {
 }
 
 #[test]
+fn ending_ticket_during_ack_releases_late_grant_for_live_and_replaced_flows() {
+    for replaced in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let _commit = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_STEP);
+        // Perform commit command 33; the next STEP is ACK command 4.
+        let ack = h.perform_action(ticket, NOW);
+        assert_eq!(ack.action, VAULT_SETTINGS_ACTION_STEP);
+        crate::wallet_api::steps::reset_cancel_records();
+        crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Ack);
+        let worker = std::thread::spawn(move || step(ticket, NOW + 1));
+        crate::wallet_api::flow_test_hooks::wait_reached(
+            crate::wallet_api::flow_test_hooks::Point::Ack,
+        );
+        let grant = crate::wallet_api::change_grant_token_for_test()
+            .expect("command 4 published a live continuation grant");
+        assert!(grant.iter().any(|byte| *byte != 0));
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let ended = snapshot(ticket);
+        assert_eq!(ended.action, 0, "replaced={replaced}");
+        let replacement = if replaced {
+            let next = new_ticket();
+            let started = begin_settings(
+                next,
+                VAULT_SETTINGS_OPERATION_POLICY,
+                VAULT_SETTINGS_POLICY_CREDENTIAL,
+                &h.session,
+                NOW,
+            );
+            assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+            Some(next)
+        } else {
+            None
+        };
+        crate::wallet_api::flow_test_hooks::release(crate::wallet_api::flow_test_hooks::Point::Ack);
+        let finished = worker.join().unwrap();
+        let _ = finished;
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert!(
+            records
+                .iter()
+                .any(|(token, free)| *free && token.as_slice() == grant.as_slice()),
+            "replaced={replaced}: the late continuation grant is released off the Viewing lock"
+        );
+        assert!(
+            crate::wallet_api::change_grant_token_for_test().is_none(),
+            "replaced={replaced}: the live continuation grant is gone from the gate"
+        );
+        if let Some(next) = replacement {
+            let _ = cancel(next, VAULT_SETTINGS_REASON_USER, NOW + 2);
+            assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
+        }
+    }
+}
+
+#[test]
+fn ending_ticket_never_waits_for_wallet_gate() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    assert_eq!(ready.action, VAULT_SETTINGS_ACTION_STEP);
+    assert!(crate::wallet_api::gate_entry_present_for_test());
+    let gate = crate::wallet_api::transition_gate().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = sender.send(crate::vault_work_end(ticket));
+    });
+    let fast = receiver
+        .recv_timeout(std::time::Duration::from_millis(300))
+        .ok();
+    drop(gate);
+    worker.join().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(
+        fast,
+        Some(VaultNativeStatus::Ok),
+        "vault_work_end waited on the wallet gate instead of returning at once"
+    );
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+}
+
+#[test]
 fn invalidated_retirement_waits_for_lock_and_reports_unavailable() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));

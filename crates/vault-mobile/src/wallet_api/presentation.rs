@@ -528,7 +528,12 @@ impl PresentationWrite {
         if flow.ticket != ticket || !flow.active() {
             return None;
         }
-        let token = flow.token.take();
+        let worker_owns_release = flow.step_in_flight;
+        let token = if worker_owns_release {
+            None
+        } else {
+            flow.token.take()
+        };
         let commit_sent = flow.commit_sent;
         let outcome = if flow.commit_changed {
             VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED
@@ -553,9 +558,17 @@ impl PresentationWrite {
 }
 
 pub(crate) fn release_ended_token(token: Option<(Arc<Zeroizing<Vec<u8>>>, bool)>) {
-    if let Some((token, commit_sent)) = token {
-        let _ = release_presentation_token(Some(token), commit_sent);
+    let Some((token, commit_sent)) = token else {
+        return;
+    };
+    if crate::wallet_api::wallet_gate_available_for_release()
+        && release_presentation_token_once(token.as_slice()).is_some()
+    {
+        return;
     }
+    let _ = std::thread::spawn(move || {
+        let _ = release_presentation_token(Some(token), commit_sent);
+    });
 }
 
 fn lock_after_panic() {
@@ -768,6 +781,21 @@ fn clean_before_commit(cancel: CancelOutcome, commit_sent: bool) -> bool {
         || (cancel == CancelOutcome::Unknown && !commit_sent)
 }
 
+fn presentation_cancel_outcome(reply: &steps::StepReply) -> CancelOutcome {
+    match reply
+        .extra
+        .first()
+        .copied()
+        .filter(|_| reply.extra.len() == 1)
+    {
+        Some(0) => CancelOutcome::Unchanged,
+        Some(1) => CancelOutcome::Changed,
+        Some(2) => CancelOutcome::Uncertain,
+        Some(3) => CancelOutcome::Unknown,
+        _ => CancelOutcome::Uncertain,
+    }
+}
+
 fn release_presentation_token(
     token: Option<Arc<Zeroizing<Vec<u8>>>>,
     _commit_sent: bool,
@@ -780,18 +808,7 @@ fn release_presentation_token(
     loop {
         let reply = steps::cancel(token.as_slice());
         if reply.code == steps::STEP_OK {
-            return match reply
-                .extra
-                .first()
-                .copied()
-                .filter(|_| reply.extra.len() == 1)
-            {
-                Some(0) => CancelOutcome::Unchanged,
-                Some(1) => CancelOutcome::Changed,
-                Some(2) => CancelOutcome::Uncertain,
-                Some(3) => CancelOutcome::Unknown,
-                _ => CancelOutcome::Uncertain,
-            };
+            return presentation_cancel_outcome(&reply);
         }
         if reply.code != steps::STEP_PENDING {
             return CancelOutcome::Uncertain;
@@ -801,6 +818,23 @@ fn release_presentation_token(
         }
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
         delay_ms = (delay_ms * 2).min(100);
+    }
+}
+
+fn release_presentation_token_once(token: &[u8]) -> Option<CancelOutcome> {
+    let reply = steps::cancel(token);
+    if reply.code == steps::STEP_OK {
+        Some(presentation_cancel_outcome(&reply))
+    } else if reply.code == steps::STEP_PENDING {
+        None
+    } else {
+        Some(CancelOutcome::Uncertain)
+    }
+}
+
+fn release_presentation_token_opt(token: Option<Arc<Zeroizing<Vec<u8>>>>) {
+    if let Some(token) = token {
+        let _ = release_presentation_token(Some(token), true);
     }
 }
 
@@ -1328,14 +1362,14 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             reply
         }
         Phase::Commit => {
-            let token = token.expect("commit carries the staged token");
+            let token = token.as_ref().expect("commit carries the staged token");
             let reply: WalletReply = steps::commit(token.as_slice()).into();
             #[cfg(test)]
             flow_test_hooks::pause(Point::Commit);
             reply
         }
         Phase::Ack => {
-            let token = token.expect("ack carries the staged token");
+            let token = token.as_ref().expect("ack carries the staged token");
             let reply: WalletReply = steps::acknowledge(token.as_slice()).into();
             #[cfg(test)]
             flow_test_hooks::pause(Point::Ack);
@@ -1345,25 +1379,45 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         _ => unreachable!(),
     };
     let _ = boot;
+    let mut late_token = match phase {
+        Phase::Prepare => (matches!(reply.code, steps::STEP_PENDING | steps::STEP_OK)
+            && reply.token.len() == 32
+            && !reply.token_is_empty()
+            && reply.counter.len() == WALLET_COUNTER_BYTES
+            && reply.document.len() == WALLET_DOCUMENT_BYTES)
+            .then(|| Arc::new(Zeroizing::new(reply.token.to_vec()))),
+        Phase::Commit | Phase::Ack => token,
+        _ => None,
+    };
     let Ok(mut owner) = healthy_lock() else {
+        release_presentation_token_opt(late_token.take());
         return refused(
             VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
             VaultNativeStatus::Internal,
         );
     };
     let Some(flow) = owner.presentation_write.current_mut(ticket) else {
-        return refused(
+        let result = refused(
             VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
             VaultNativeStatus::Ok,
         );
+        drop(owner);
+        release_presentation_token_opt(late_token.take());
+        return result;
     };
     if !flow.active() {
         let outcome = flow.outcome;
-        return result_for(flow, outcome, now_ms);
+        let result = result_for(flow, outcome, now_ms);
+        drop(owner);
+        release_presentation_token_opt(late_token.take());
+        return result;
     }
     flow.step_in_flight = false;
     if flow.generation != generation {
-        return result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
+        let result = result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
+        drop(owner);
+        release_presentation_token_opt(late_token.take());
+        return result;
     }
     let commit_settled_changed =
         phase == Phase::Commit && reply.extra.len() == 1 && reply.extra[0] == 1;
