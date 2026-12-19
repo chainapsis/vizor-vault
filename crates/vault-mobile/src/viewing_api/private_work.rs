@@ -259,6 +259,7 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
             drop(viewing);
             drop(address_session);
             drop(unified_session);
+            super::operation::own_work_ended(ticket);
             super::operation::parent_work_ended(ticket);
             VaultNativeStatus::Ok
         }

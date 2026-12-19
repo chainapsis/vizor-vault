@@ -374,9 +374,13 @@ fn change_cancel_during_held_commit_drops_late_worker_result_and_new_pin() {
     crate::viewing_api::operation::test_hooks::arm_after_commit();
     let worker = std::thread::spawn(move || crate::vault_credential_step(ticket, NOW));
     crate::viewing_api::operation::test_hooks::wait_commit_reached();
+    let cancel = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW + 1);
+    assert_eq!(cancel.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     crate::viewing_api::operation::test_hooks::release_after_commit();
     let committed = worker.join().unwrap();
     assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let acked = crate::vault_credential_step(ticket, NOW + 2);
+    assert_ne!(acked.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
     let _ = crate::vault_work_end(ticket);
 }
 

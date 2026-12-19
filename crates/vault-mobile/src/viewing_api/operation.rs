@@ -2830,6 +2830,7 @@ fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult
                 flow.policy = None;
                 flow.biometric_retired = false;
                 flow.settlement_changed = false;
+                flow.commit_sent = false;
                 flow.delay_ms = 0;
                 flow.delay_until = 0;
                 flow.feedback = VAULT_CREDENTIAL_FEEDBACK_NONE;
@@ -3191,6 +3192,29 @@ pub(crate) fn flow_secrets_cleared_for_test(ticket: u64) -> bool {
                 && flow.session.is_empty()
         })
     })
+}
+
+/// Ends the flow owned by a work ticket that is finishing, releasing any
+/// terminal grant or cancelling an active step with a late-result rejection.
+pub(super) fn own_work_ended(ticket: u64) {
+    let dropped = {
+        let Ok(mut owner) = healthy_lock() else {
+            return;
+        };
+        let Some(flow) = owner.operation.flow.as_mut().filter(|flow| flow.ticket == ticket) else {
+            return;
+        };
+        flow.revoke(VAULT_CREDENTIAL_REASON_DETACHED);
+        flow.drop_grant();
+        if flow.active()
+            && flow.wallet_token.is_none()
+            && !matches!(flow.phase, Phase::Ack | Phase::RemoveEnrollment)
+        {
+            flow.complete(VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        }
+        std::mem::take(&mut flow.dropped_grants)
+    };
+    release_dropped_grants(dropped);
 }
 
 /// Ends the active credential child of a parent work ticket that is finishing.
