@@ -26,6 +26,7 @@ pub(super) mod presentation;
 pub(super) mod privacy;
 pub(super) mod private_work;
 pub(super) mod protected;
+pub(crate) mod reveal_flow;
 pub(super) mod session;
 pub(super) mod setup_flow;
 pub mod unified_flow;
@@ -54,6 +55,11 @@ pub use protected::{
     VaultProtectedSnapshot, vault_protected_ack, vault_protected_begin, vault_protected_begin_work,
     vault_protected_cancel, vault_protected_is_slot_free, vault_protected_snapshot,
     vault_protected_work_done,
+};
+pub use reveal_flow::{
+    VaultRevealReadResult, VaultRevealSnapshot, vault_protected_reveal_ack,
+    vault_protected_reveal_begin, vault_protected_reveal_cancel, vault_protected_reveal_read,
+    vault_protected_reveal_snapshot, vault_protected_reveal_step, vault_protected_reveal_store,
 };
 pub(crate) use session::pay_retirement_owed;
 pub use setup_flow::{
@@ -250,6 +256,7 @@ pub(super) struct ViewingOwner {
     privacy_cover: privacy::PrivacyCover,
     pub(super) operation: operation::CredentialOperations,
     pub(super) protected: protected::ProtectedSlot,
+    pub(super) reveal: reveal_flow::RevealFlowState,
     words: word_borrow::WordBorrows,
     pub(super) setup: setup_flow::SetupFlows,
     pub(super) extra_word: extra_word::ExtraWordFlows,

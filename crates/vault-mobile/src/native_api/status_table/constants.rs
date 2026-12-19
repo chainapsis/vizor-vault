@@ -23,8 +23,8 @@ use crate::storage::{
 use crate::viewing_api::{
     addition_flow::*, address_flow::*, admission::*, camera::*, camera_permission::*,
     extra_word::*, lifecycle::*, network::protected_switch::*, operation::*, presentation::*,
-    privacy, private_work::*, protected::*, session::*, setup_flow::*, unified_flow::*,
-    word_borrow::*,
+    privacy, private_work::*, protected::*, reveal_flow::*, session::*, setup_flow::*,
+    unified_flow::*, word_borrow::*,
 };
 use crate::wallet_api::biometric_settings::*;
 use crate::wallet_api::presentation::*;
@@ -454,6 +454,21 @@ fn groups() -> Vec<Group> {
             VAULT_SWITCH_FLAG_RELEASE_PENDING VAULT_SWITCH_FLAG_REQUIRES_READ
             VAULT_SWITCH_FLAG_HIDDEN_CLOSING VAULT_SWITCH_FLAG_CLEANUP_UNCERTAIN
             VAULT_SWITCH_FLAG_SLOT_FREE),
+        group!("RevealPhase", "REVEAL_PHASE_",
+            VAULT_REVEAL_PHASE_NONE VAULT_REVEAL_PHASE_AUTHORIZING
+            VAULT_REVEAL_PHASE_RENDERING VAULT_REVEAL_PHASE_READY
+            VAULT_REVEAL_PHASE_CANCELLING VAULT_REVEAL_PHASE_TERMINAL),
+        group!("RevealAction", "REVEAL_ACTION_",
+            VAULT_REVEAL_ACTION_NONE VAULT_REVEAL_ACTION_AUTHORIZE
+            VAULT_REVEAL_ACTION_RENDER VAULT_REVEAL_ACTION_SHOW
+            VAULT_REVEAL_ACTION_CANCEL VAULT_REVEAL_ACTION_RETIRE),
+        group!("RevealFlag", "REVEAL_FLAG_",
+            VAULT_REVEAL_FLAG_RELEASE_PENDING VAULT_REVEAL_FLAG_READY
+            VAULT_REVEAL_FLAG_CONSUMED VAULT_REVEAL_FLAG_HIDDEN_CLOSING
+            VAULT_REVEAL_FLAG_CLEANUP_UNCERTAIN VAULT_REVEAL_FLAG_SLOT_FREE),
+        group!("RevealStep", "REVEAL_STEP_",
+            VAULT_REVEAL_STEP_AUTHORIZED VAULT_REVEAL_STEP_RENDER_FAILED
+            VAULT_REVEAL_STEP_RENDER_UNCERTAIN VAULT_REVEAL_STEP_RENDER_PANIC),
         group!("SetupFeedback", "SETUP_FEEDBACK_",
             VAULT_SETUP_FEEDBACK_NONE VAULT_SETUP_FEEDBACK_INVALID_WORDS
             VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED

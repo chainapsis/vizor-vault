@@ -600,6 +600,28 @@ enum {
 #define VAULT_SWITCH_FLAG_HIDDEN_CLOSING 4u
 #define VAULT_SWITCH_FLAG_CLEANUP_UNCERTAIN 8u
 #define VAULT_SWITCH_FLAG_SLOT_FREE 16u
+#define VAULT_REVEAL_PHASE_NONE 0u
+#define VAULT_REVEAL_PHASE_AUTHORIZING 1u
+#define VAULT_REVEAL_PHASE_RENDERING 2u
+#define VAULT_REVEAL_PHASE_READY 3u
+#define VAULT_REVEAL_PHASE_CANCELLING 4u
+#define VAULT_REVEAL_PHASE_TERMINAL 5u
+#define VAULT_REVEAL_ACTION_NONE 0u
+#define VAULT_REVEAL_ACTION_AUTHORIZE 1u
+#define VAULT_REVEAL_ACTION_RENDER 2u
+#define VAULT_REVEAL_ACTION_SHOW 4u
+#define VAULT_REVEAL_ACTION_CANCEL 8u
+#define VAULT_REVEAL_ACTION_RETIRE 16u
+#define VAULT_REVEAL_FLAG_RELEASE_PENDING 1u
+#define VAULT_REVEAL_FLAG_READY 2u
+#define VAULT_REVEAL_FLAG_CONSUMED 4u
+#define VAULT_REVEAL_FLAG_HIDDEN_CLOSING 8u
+#define VAULT_REVEAL_FLAG_CLEANUP_UNCERTAIN 16u
+#define VAULT_REVEAL_FLAG_SLOT_FREE 32u
+#define VAULT_REVEAL_STEP_AUTHORIZED 1u
+#define VAULT_REVEAL_STEP_RENDER_FAILED 2u
+#define VAULT_REVEAL_STEP_RENDER_UNCERTAIN 3u
+#define VAULT_REVEAL_STEP_RENDER_PANIC 4u
 #define VAULT_SETUP_FEEDBACK_NONE 0u
 #define VAULT_SETUP_FEEDBACK_INVALID_WORDS 1u
 #define VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED 2u
@@ -1980,6 +2002,41 @@ VaultLifecycleResult vault_protected_switch_step(uint64_t ticket,
 VaultLifecycleResult vault_protected_switch_cancel(uint64_t ticket,
     uint32_t reason, uint64_t now_ms);
 VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
+    uint32_t revision, uint64_t now_ms);
+
+/* Protected account and receive-address reveal coordinator over the single
+ * protected slot. Reuses bit 30. One-time read erases the buffer on every exit.
+ * Plain account QR output is capped at 1,536 bytes; receive-address and
+ * Quantum-Safe display JSON are capped at 96 KiB. */
+typedef struct VaultRevealSnapshot {
+  uint64_t ticket;
+  uint32_t intent;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultRevealSnapshot;
+typedef struct VaultRevealReadResult {
+  uint32_t status;
+  uint32_t outcome;
+  uint32_t revision;
+  size_t bytes_written;
+} VaultRevealReadResult;
+VaultLifecycleResult vault_protected_reveal_begin(uint64_t ticket,
+    uint32_t intent, uint64_t now_ms, uint32_t facts);
+VaultRevealSnapshot vault_protected_reveal_snapshot(uint64_t ticket);
+VaultLifecycleResult vault_protected_reveal_step(uint64_t ticket,
+    uint32_t step, uint64_t now_ms);
+VaultLifecycleResult vault_protected_reveal_store(uint64_t ticket,
+    const uint8_t *bytes, size_t len, uint64_t now_ms);
+VaultRevealReadResult vault_protected_reveal_read(uint64_t ticket,
+    uint8_t *out, size_t out_cap, size_t *out_len, uint64_t now_ms);
+VaultLifecycleResult vault_protected_reveal_cancel(uint64_t ticket,
+    uint32_t reason, uint64_t now_ms);
+VaultLifecycleResult vault_protected_reveal_ack(uint64_t ticket,
     uint32_t revision, uint64_t now_ms);
 
 #ifdef __cplusplus

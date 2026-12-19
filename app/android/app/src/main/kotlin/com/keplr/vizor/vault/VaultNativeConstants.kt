@@ -734,6 +734,40 @@ internal object SwitchFlag {
     const val SLOT_FREE = 16
 }
 
+internal object RevealPhase {
+    const val NONE = 0
+    const val AUTHORIZING = 1
+    const val RENDERING = 2
+    const val READY = 3
+    const val CANCELLING = 4
+    const val TERMINAL = 5
+}
+
+internal object RevealAction {
+    const val NONE = 0
+    const val AUTHORIZE = 1
+    const val RENDER = 2
+    const val SHOW = 4
+    const val CANCEL = 8
+    const val RETIRE = 16
+}
+
+internal object RevealFlag {
+    const val RELEASE_PENDING = 1
+    const val READY = 2
+    const val CONSUMED = 4
+    const val HIDDEN_CLOSING = 8
+    const val CLEANUP_UNCERTAIN = 16
+    const val SLOT_FREE = 32
+}
+
+internal object RevealStep {
+    const val AUTHORIZED = 1
+    const val RENDER_FAILED = 2
+    const val RENDER_UNCERTAIN = 3
+    const val RENDER_PANIC = 4
+}
+
 internal object SetupFeedback {
     const val NONE = 0
     const val INVALID_WORDS = 1

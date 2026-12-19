@@ -219,6 +219,29 @@ class SwitchSnapshot(ctypes.Structure):
     ]
 
 
+class RevealSnapshot(ctypes.Structure):
+    _fields_ = [
+        ("ticket", ctypes.c_uint64),
+        ("intent", ctypes.c_uint32),
+        ("phase", ctypes.c_uint32),
+        ("action", ctypes.c_uint32),
+        ("revision", ctypes.c_uint32),
+        ("outcome", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("deadline_ms", ctypes.c_uint64),
+        ("retry_delay_ms", ctypes.c_uint64),
+    ]
+
+
+class RevealReadResult(ctypes.Structure):
+    _fields_ = [
+        ("status", ctypes.c_uint32),
+        ("outcome", ctypes.c_uint32),
+        ("revision", ctypes.c_uint32),
+        ("bytes_written", ctypes.c_size_t),
+    ]
+
+
 class SettingsSnapshot(ctypes.Structure):
     _fields_ = [("ticket", ctypes.c_uint64)] + [
         (name, ctypes.c_uint32) for name in (
@@ -804,6 +827,44 @@ def check_switch_abi(library):
     assert library.vault_protected_switch_ack(0xDEAD, 1, 1_000_000).reply == 11
 
 
+def check_reveal_abi(library):
+    """Check the additive protected reveal ABI geometry and refusals."""
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    size_pointer = ctypes.POINTER(ctypes.c_size_t)
+    functions = {
+        "vault_protected_reveal_begin": ([ctypes.c_uint64, ctypes.c_uint32,
+                                          ctypes.c_uint64, ctypes.c_uint32],
+                                         LifecycleResult),
+        "vault_protected_reveal_snapshot": ([ctypes.c_uint64], RevealSnapshot),
+        "vault_protected_reveal_step": ([ctypes.c_uint64, ctypes.c_uint32,
+                                         ctypes.c_uint64], LifecycleResult),
+        "vault_protected_reveal_store": ([ctypes.c_uint64, pointer,
+                                          ctypes.c_size_t, ctypes.c_uint64],
+                                         LifecycleResult),
+        "vault_protected_reveal_read": ([ctypes.c_uint64, pointer,
+                                         ctypes.c_size_t, size_pointer,
+                                         ctypes.c_uint64], RevealReadResult),
+        "vault_protected_reveal_cancel": ([ctypes.c_uint64, ctypes.c_uint32,
+                                           ctypes.c_uint64], LifecycleResult),
+        "vault_protected_reveal_ack": ([ctypes.c_uint64, ctypes.c_uint32,
+                                        ctypes.c_uint64], LifecycleResult),
+    }
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert set(functions) <= declared, sorted(set(functions) - declared)
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(RevealSnapshot) == 48
+    assert RevealSnapshot.retry_delay_ms.offset == 40
+    assert ctypes.sizeof(RevealReadResult) == 24
+    unknown = library.vault_protected_reveal_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.phase, unknown.action, unknown.outcome) == (0, 0, 0, 0)
+    assert library.vault_protected_reveal_cancel(0xDEAD, 1, 1_000_000).reply == 11
+    assert library.vault_protected_reveal_ack(0xDEAD, 1, 1_000_000).reply == 11
+
+
 def check_settings_abi(library):
     """Check the additive settings ABI's geometry and refusal decoders."""
     pointer = ctypes.POINTER(ctypes.c_uint8)
@@ -1362,6 +1423,7 @@ def main():
     check_addition_abi(library)
     check_protected_abi(library)
     check_switch_abi(library)
+    check_reveal_abi(library)
     check_credential_abi(library)
     assert library.vault_network_switch_begin(2, generation, 32, None, 0).status == 6
     switch = library.vault_network_switch_begin(2, generation, 32, authorization.bytes, 32)
