@@ -694,7 +694,10 @@ fn release_continuation(token: &[u8]) -> bool {
         return false;
     }
     let completed = std::sync::Arc::new(Zeroizing::new(token.to_vec()));
-    clean_before_commit(cancel_wallet(Some(completed)), true)
+    matches!(
+        cancel_wallet(Some(completed)),
+        CancelOutcome::NoToken | CancelOutcome::Unchanged | CancelOutcome::Unknown
+    )
 }
 
 // `cancel_wallet` reports a clean release only for an explicit unchanged
@@ -2120,6 +2123,8 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         (token, flow.generation)
     };
     let reply = steps::commit(token.as_slice());
+    #[cfg(test)]
+    crate::wallet_api::flow_test_hooks::pause(crate::wallet_api::flow_test_hooks::Point::Commit);
     let Ok(mut owner) = healthy_lock() else {
         let _ = cancel_wallet(Some(token));
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
@@ -2186,31 +2191,55 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
         }
         _ => {
-            let outcome = if !matches!(settlement, Some(0) | Some(1)) {
-                VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
-            } else if cancelled {
-                let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
-                if reason == VAULT_SETTINGS_REASON_EXPIRED {
-                    VAULT_SETTINGS_OUTCOME_EXPIRED
-                } else {
-                    VAULT_SETTINGS_OUTCOME_CANCELLED
-                }
+            let pending = flow.wallet_token.take().or(Some(token));
+            let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
+            let commit_sent = flow.commit_sent;
+            let reply_code = reply.code;
+            drop(owner);
+            let canceled = cancel_wallet(pending);
+            let Ok(mut owner) = healthy_lock() else {
+                return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
+            };
+            let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
+                return refused(
+                    VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
+                    VaultNativeStatus::Ok,
+                );
+            };
+            if !flow.active() {
+                return result_for(flow, flow.outcome, now_ms);
+            }
+            let reason_outcome = if reason == VAULT_SETTINGS_REASON_EXPIRED {
+                VAULT_SETTINGS_OUTCOME_EXPIRED
             } else {
-                match reply.code {
+                VAULT_SETTINGS_OUTCOME_CANCELLED
+            };
+            let outcome = if cancelled {
+                if (settlement == Some(0)
+                    && !matches!(canceled, CancelOutcome::Changed | CancelOutcome::Uncertain))
+                    || matches!(canceled, CancelOutcome::NoToken | CancelOutcome::Unchanged)
+                    || (canceled == CancelOutcome::Unknown && !commit_sent)
+                {
+                    reason_outcome
+                } else {
+                    VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+                }
+            } else if settlement == Some(1) {
+                VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+            } else if matches!(canceled, CancelOutcome::NoToken | CancelOutcome::Unchanged)
+                || (canceled == CancelOutcome::Unknown && !commit_sent)
+            {
+                match reply_code {
                     steps::STEP_STALE => VAULT_SETTINGS_OUTCOME_STALE,
                     steps::STEP_INVALID => VAULT_SETTINGS_OUTCOME_INVALID_REQUEST,
                     _ if settlement == Some(2) => VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
                     _ => VAULT_SETTINGS_OUTCOME_STORAGE,
                 }
+            } else {
+                VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
             };
-            let pending = flow.wallet_token.take().or(Some(token));
-            let result = {
-                flow.complete(outcome);
-                result_for(flow, outcome, now_ms)
-            };
-            drop(owner);
-            let _ = cancel_wallet(pending);
-            result
+            flow.complete(outcome);
+            result_for(flow, outcome, now_ms)
         }
     }
 }
@@ -2311,6 +2340,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
         let foreground = crate::viewing_api::wallet_settings_foreground(&owner);
+        let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
             return refused(
                 VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
@@ -2342,6 +2372,9 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             return result_for(flow, outcome, now_ms);
         }
         flow.wallet_token = None;
+        if !live && flow.cancel_reason.is_none() {
+            flow.revoke(VAULT_SETTINGS_REASON_LOCK);
+        }
         if !flow.credential_identity_matched {
             flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);

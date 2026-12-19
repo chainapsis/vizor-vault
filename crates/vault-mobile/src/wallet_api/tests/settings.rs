@@ -2241,3 +2241,108 @@ fn ending_ticket_uses_command10_result_for_settings_commit_handle() {
         );
     }
 }
+
+#[test]
+fn cancelled_commit_without_byte_uses_command10_unchanged_and_does_not_block_storage() {
+    for code in [PENDING, STALE] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        assert_eq!(ready.action, VAULT_SETTINGS_ACTION_STEP);
+        assert!(crate::wallet_api::gate_entry_present_for_test());
+        crate::wallet_api::steps::reset_cancel_records();
+        crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Commit);
+        let worker = std::thread::spawn(move || {
+            crate::wallet_api::steps::set_next_reply(
+                crate::wallet_api::steps::TestStep::Commit,
+                code,
+                0,
+                &[],
+            );
+            step(ticket, NOW + 1)
+        });
+        crate::wallet_api::flow_test_hooks::wait_reached(
+            crate::wallet_api::flow_test_hooks::Point::Commit,
+        );
+        let cancelled = cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 2);
+        assert_eq!(cancelled.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        crate::wallet_api::flow_test_hooks::release(
+            crate::wallet_api::flow_test_hooks::Point::Commit,
+        );
+        let finished = worker.join().unwrap();
+        assert_eq!(
+            finished.reply, VAULT_SETTINGS_OUTCOME_CANCELLED,
+            "reply code {code}: command 10 unchanged settles the cancelled commit"
+        );
+        let terminal = snapshot(ticket);
+        assert_eq!(terminal.action, 0);
+        assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
+        assert!(
+            !crate::wallet_api::gate_entry_present_for_test(),
+            "command 10 unchanged routed the cancelled commit entry honestly"
+        );
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert!(
+            records.len() == 1 && records[0].1 && records[0].0.iter().any(|b| *b != 0),
+            "command 10 runs once off the Viewing lock"
+        );
+    }
+}
+
+#[test]
+fn lock_between_ack_and_grant_release_treats_unknown_grant_as_released() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let _ = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    let ack = h.perform_action(ticket, NOW);
+    assert_eq!(ack.action, VAULT_SETTINGS_ACTION_STEP);
+    crate::wallet_api::steps::reset_cancel_records();
+    crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Ack);
+    let worker = std::thread::spawn(move || step(ticket, NOW + 1));
+    crate::wallet_api::flow_test_hooks::wait_reached(
+        crate::wallet_api::flow_test_hooks::Point::Ack,
+    );
+    assert!(crate::wallet_api::change_grant_token_for_test().is_some());
+    let locked = lock_now(NOW + 2);
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    // The real Lock executor's invalidation drops the grant, not just entries.
+    crate::wallet_api::invalidate_pending();
+    assert!(crate::wallet_api::change_grant_token_for_test().is_none());
+    crate::wallet_api::flow_test_hooks::release(crate::wallet_api::flow_test_hooks::Point::Ack);
+    let finished = worker.join().unwrap();
+    assert_eq!(
+        finished.reply, VAULT_SETTINGS_OUTCOME_CANCELLED,
+        "an unknown grant is released, not cleanup doubt"
+    );
+    let terminal = snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert_eq!(
+        records.len(),
+        1,
+        "the lost grant release was attempted once"
+    );
+    assert!(
+        records[0].1 && records[0].0.iter().any(|byte| *byte != 0),
+        "command 10 ran off the Viewing lock with the exact grant"
+    );
+}

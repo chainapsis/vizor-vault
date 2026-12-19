@@ -485,58 +485,31 @@ fn real_delete_commands_change_files_and_map_to_removed() {
 
 #[test]
 fn commit_uncertain_under_lock_or_cancel_reports_cleanup_uncertain_and_releases_token() {
-    let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
-    assert_eq!(
-        unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
-        VaultNativeStatus::Ok
-    );
-    let session = selected_session();
     // Non-lock interruptions first; the final case performs a lifecycle Lock.
     for (extra, use_lock) in [(vec![3], false), (Vec::new(), false), (vec![2], true)] {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let session = selected_session();
         let ticket = new_ticket();
-        let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
-        assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
-        let root_snap = p_snapshot(ticket);
-        let (work, revision, _) = p_work(ticket);
-        assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
-        assert_eq!(revision, root_snap.revision);
-        assert_eq!(
-            p_work_done(
-                ticket,
-                work,
-                VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
-                revision,
-                &root,
-                NOW,
-            )
-            .reply,
-            VAULT_PRESENTATION_WRITE_OUTCOME_NONE
-        );
-        assert_eq!(
-            p_snapshot(ticket).action,
-            VAULT_PRESENTATION_WRITE_ACTION_STEP
-        );
-        assert_eq!(
-            p_step(ticket, NOW).reply,
-            VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
-            "command 12 prepares the staged token"
-        );
-        assert_eq!(
-            p_snapshot(ticket).action,
-            VAULT_PRESENTATION_WRITE_ACTION_STEP
-        );
+        let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+        assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
         crate::wallet_api::steps::reset_cancel_records();
         let worker_extra = extra.clone();
         crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Commit);
         let worker = std::thread::spawn(move || {
             // Test reply overrides are thread-local, so arm on the worker that
-            // issues command 33.
+            // issues command 33 and command 10.
             crate::wallet_api::steps::set_next_reply(
                 crate::wallet_api::steps::TestStep::Commit,
                 OK,
                 0,
                 &worker_extra,
+            );
+            crate::wallet_api::steps::set_next_reply(
+                crate::wallet_api::steps::TestStep::Cancel,
+                OK,
+                0,
+                &[2],
             );
             p_step(ticket, NOW + 1)
         });
@@ -560,7 +533,7 @@ fn commit_uncertain_under_lock_or_cancel_reports_cleanup_uncertain_and_releases_
         let finished = worker.join().unwrap();
         assert_eq!(
             finished.reply, VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN,
-            "settlement {extra:?} with a lock/cancel interruption is doubt, never cancellation"
+            "settlement {extra:?} with an unresolved command 10 is doubt, never cancellation"
         );
         let terminal = p_snapshot(ticket);
         assert_eq!(terminal.action, 0);
@@ -569,20 +542,12 @@ fn commit_uncertain_under_lock_or_cancel_reports_cleanup_uncertain_and_releases_
             VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
         );
         let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert_eq!(records.len(), 1);
         assert!(
-            !records.is_empty(),
-            "the staged prepare token is released even when commit is uncertain"
-        );
-        assert!(
-            records
-                .iter()
-                .all(|(token, free)| token.iter().any(|byte| *byte != 0) && *free),
-            "command 10 runs off the Viewing lock on every ending"
+            records[0].0.iter().any(|byte| *byte != 0) && records[0].1,
+            "command 10 runs once off the Viewing lock on every ending"
         );
         assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
-        if use_lock {
-            break;
-        }
     }
 }
 
@@ -1403,4 +1368,79 @@ fn user_lock_during_committed_presentation_does_not_issue_a_second_lock() {
         crate::viewing_api::lifecycle::LIFECYCLE_REPLY_LOCKED
     );
     assert!(crate::viewing_api::wallet_locked_for_test());
+}
+
+#[test]
+fn cancelled_commit_without_byte_asks_command10_for_unchanged_and_changed() {
+    for (code, cancel_extra, expected_reply, expected_action) in [
+        (
+            PENDING,
+            None,
+            VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED,
+            0u32,
+        ),
+        (
+            STALE,
+            None,
+            VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED,
+            0u32,
+        ),
+        (
+            PENDING,
+            Some(1u8),
+            VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+            VAULT_PRESENTATION_WRITE_ACTION_STEP,
+        ),
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let session = selected_session();
+        let ticket = new_ticket();
+        let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+        assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+        assert!(crate::wallet_api::gate_entry_present_for_test());
+        crate::wallet_api::steps::reset_cancel_records();
+        crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Commit);
+        let worker = std::thread::spawn(move || {
+            crate::wallet_api::steps::set_next_reply(
+                crate::wallet_api::steps::TestStep::Commit,
+                code,
+                0,
+                &[],
+            );
+            if let Some(byte) = cancel_extra {
+                crate::wallet_api::steps::set_next_reply(
+                    crate::wallet_api::steps::TestStep::Cancel,
+                    OK,
+                    0,
+                    &[byte],
+                );
+            }
+            p_step(ticket, NOW + 1)
+        });
+        crate::wallet_api::flow_test_hooks::wait_reached(
+            crate::wallet_api::flow_test_hooks::Point::Commit,
+        );
+        let cancelled = p_cancel(ticket, VAULT_PRESENTATION_WRITE_REASON_USER, NOW + 2);
+        assert_eq!(cancelled.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+        crate::wallet_api::flow_test_hooks::release(
+            crate::wallet_api::flow_test_hooks::Point::Commit,
+        );
+        let finished = worker.join().unwrap();
+        assert_eq!(
+            finished.reply, expected_reply,
+            "reply code {code} cancel_extra={cancel_extra:?}"
+        );
+        let snap = p_snapshot(ticket);
+        assert_eq!(snap.action, expected_action);
+        if expected_action == 0 {
+            assert_eq!(snap.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED);
+            assert!(!crate::wallet_api::gate_entry_present_for_test());
+            let records = crate::wallet_api::steps::cancel_records_for_test();
+            assert!(
+                records.len() == 1 && records[0].1 && records[0].0.iter().any(|b| *b != 0),
+                "command 10 unchanged settles the cancelled commit off the Viewing lock"
+            );
+        }
+    }
 }

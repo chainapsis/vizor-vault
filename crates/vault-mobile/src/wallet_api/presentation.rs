@@ -1603,30 +1603,108 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
                 }
                 _ => {
-                    let outcome = if !matches!(settlement, Some(0) | Some(1)) {
-                        VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
-                    } else if flow.cancel_reason.is_some() {
-                        if flow.cancel_reason == Some(VAULT_PRESENTATION_WRITE_REASON_EXPIRED) {
-                            VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED
-                        } else {
-                            VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
-                        }
-                    } else {
-                        match reply.code {
-                            steps::STEP_STALE => VAULT_PRESENTATION_WRITE_OUTCOME_STALE,
-                            steps::STEP_INVALID => VAULT_PRESENTATION_WRITE_OUTCOME_INVALID_REQUEST,
-                            _ => VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
-                        }
-                    };
                     let token = flow.token.take();
                     let commit_sent = flow.commit_sent;
-                    let result = {
-                        flow.complete(outcome);
-                        result_for(flow, outcome, now_ms)
-                    };
+                    let expired = flow.expired(now_ms);
+                    let cancelled = flow.cancel_reason.is_some() || expired;
+                    let reason = flow.cancel_reason.unwrap_or(if expired {
+                        VAULT_PRESENTATION_WRITE_REASON_EXPIRED
+                    } else {
+                        VAULT_PRESENTATION_WRITE_REASON_USER
+                    });
+                    let reply_code = reply.code;
+                    flow.step_in_flight = true;
                     drop(owner);
-                    let _ = release_presentation_token(token, commit_sent);
-                    result
+                    let canceled = release_presentation_token(token, commit_sent);
+                    let Ok(mut owner) = healthy_lock() else {
+                        return refused(
+                            VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
+                            VaultNativeStatus::Internal,
+                        );
+                    };
+                    let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+                        return refused(
+                            VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
+                            VaultNativeStatus::Ok,
+                        );
+                    };
+                    if !flow.active() {
+                        let outcome = flow.outcome;
+                        return result_for(flow, outcome, now_ms);
+                    }
+                    flow.step_in_flight = false;
+                    let desired = if reason == VAULT_PRESENTATION_WRITE_REASON_EXPIRED {
+                        VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED
+                    } else {
+                        VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
+                    };
+                    if cancelled {
+                        match canceled {
+                            CancelOutcome::NoToken | CancelOutcome::Unchanged => {
+                                flow.complete(desired);
+                                result_for(flow, desired, now_ms)
+                            }
+                            CancelOutcome::Changed => {
+                                flow.commit_changed = true;
+                                flow.advance(Phase::Readback, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+                                result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
+                            }
+                            CancelOutcome::Uncertain | CancelOutcome::Unknown => {
+                                flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN);
+                                result_for(
+                                    flow,
+                                    VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN,
+                                    now_ms,
+                                )
+                            }
+                        }
+                    } else {
+                        match canceled {
+                            CancelOutcome::NoToken | CancelOutcome::Unchanged => {
+                                let outcome = match (reply_code, settlement) {
+                                    (_, Some(1)) => {
+                                        VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+                                    }
+                                    (steps::STEP_STALE, _) => {
+                                        VAULT_PRESENTATION_WRITE_OUTCOME_STALE
+                                    }
+                                    (steps::STEP_INVALID, _) => {
+                                        VAULT_PRESENTATION_WRITE_OUTCOME_INVALID_REQUEST
+                                    }
+                                    (_, Some(2)) => {
+                                        VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+                                    }
+                                    _ => VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
+                                };
+                                flow.complete(outcome);
+                                result_for(flow, outcome, now_ms)
+                            }
+                            CancelOutcome::Changed => {
+                                flow.commit_changed = true;
+                                flow.advance(Phase::Readback, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+                                result_for(flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms)
+                            }
+                            CancelOutcome::Unknown if !commit_sent => {
+                                let outcome = match reply_code {
+                                    steps::STEP_STALE => VAULT_PRESENTATION_WRITE_OUTCOME_STALE,
+                                    steps::STEP_INVALID => {
+                                        VAULT_PRESENTATION_WRITE_OUTCOME_INVALID_REQUEST
+                                    }
+                                    _ => VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED,
+                                };
+                                flow.complete(outcome);
+                                result_for(flow, outcome, now_ms)
+                            }
+                            CancelOutcome::Unknown | CancelOutcome::Uncertain => {
+                                flow.complete(VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN);
+                                result_for(
+                                    flow,
+                                    VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN,
+                                    now_ms,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
