@@ -76,7 +76,7 @@ struct Gate {
     change: Option<(GateToken, Authorization)>,
     addition: Option<(GateToken, AdditionAuthorization)>,
     read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
-    last_retired: Option<([u8; 32], SettlementResult)>,
+    last_retired: Option<([u8; 32], SettlementResult, Option<Zeroizing<[u8; 16]>>)>,
 }
 enum Entry {
     Reserved(Reserved),
@@ -220,6 +220,9 @@ struct Prepared {
     publication: Publication,
     receipt: Option<Receipt>,
     session_fence: Option<[u8; 8]>,
+    /// Wallet whose security log was retired before a removal document write.
+    /// Released only on exact unchanged-document cancellation proof.
+    retired_log_wallet: Option<Zeroizing<[u8; 16]>>,
 }
 thread_local! {
     static CURRENT_WORKERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -293,10 +296,16 @@ impl WalletTransitionGate {
         gate.epoch = gate.epoch.saturating_add(1);
         gate.busy = false;
         gate.entry_deadline = None;
-        let remembered = gate
-            .entry
-            .as_ref()
-            .map(|(token, entry)| (token.bytes, entry_disposition(entry)));
+        let remembered = gate.entry.as_ref().map(|(token, entry)| {
+            let result = entry_disposition(entry);
+            let retired_log = match entry {
+                Entry::Prepared(prepared) if result == SettlementResult::Unchanged => {
+                    prepared.retired_log_wallet.clone()
+                }
+                _ => None,
+            };
+            (token.bytes, result, retired_log)
+        });
         if let Some(value) = remembered {
             gate.last_retired = Some(value);
         }
@@ -643,19 +652,29 @@ fn remember_retired(handle: &[u8], result: SettlementResult) {
     let mut bytes = [0u8; 32];
     bytes.copy_from_slice(handle);
     if let Ok(mut gate) = gate() {
-        gate.last_retired = Some((bytes, result));
+        gate.last_retired = Some((bytes, result, None));
+    }
+}
+
+fn release_retired_log_if_unchanged(entry: &mut Entry, result: SettlementResult) {
+    if result == SettlementResult::Unchanged
+        && let Entry::Prepared(prepared) = entry
+        && let Some(wallet_id) = prepared.retired_log_wallet.take()
+    {
+        crate::storage::security_log::release_retirement(&wallet_id);
     }
 }
 
 // Retire every detached transition, including wrong-command and failed publication
 // paths. A pending ticket contains no wallet entropy and stays exact-token owned.
-fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, MultiWalletError> {
+fn retire_claim(epoch: u64, handle: GateToken, mut entry: Entry) -> Result<bool, MultiWalletError> {
     let handle_bytes = handle.bytes;
     let result = match &entry {
         Entry::Prepared(prepared) => settlement_state(prepared),
         Entry::Cancelling(_, result) => *result,
         _ => SettlementResult::Unchanged,
     };
+    release_retired_log_if_unchanged(&mut entry, result);
     if let Entry::Prepared(prepared) = &entry
         && matches!(
             &prepared.publication,
@@ -720,13 +739,14 @@ fn retire_claim(epoch: u64, handle: GateToken, entry: Entry) -> Result<bool, Mul
 fn retire_cancel_claim(
     epoch: u64,
     handle: GateToken,
-    entry: Entry,
+    mut entry: Entry,
 ) -> Result<(bool, SettlementResult), MultiWalletError> {
     let result = match &entry {
         Entry::Prepared(prepared) => settlement_state(prepared),
         Entry::Cancelling(_, result) => *result,
         _ => SettlementResult::Unchanged,
     };
+    release_retired_log_if_unchanged(&mut entry, result);
     if let Entry::Prepared(prepared) = &entry
         && matches!(
             &prepared.publication,
@@ -836,7 +856,7 @@ fn expire_pending_for(
             None
         }
     };
-    if let Some((_worker, epoch, handle, entry)) = expired {
+    if let Some((_worker, epoch, handle, mut entry)) = expired {
         let handle_bytes = handle.bytes;
         let result = entry_disposition(&entry);
         let _pending = if matches!(
@@ -848,6 +868,13 @@ fn expire_pending_for(
                 ..
             })
         ) {
+            if let Entry::Prepared(prepared) = &mut entry
+                && prepared.retired_log_wallet.is_some()
+                && settlement_state(prepared) == SettlementResult::Unchanged
+                && let Some(wallet_id) = prepared.retired_log_wallet.take()
+            {
+                crate::storage::security_log::release_retirement(&wallet_id);
+            }
             drop(entry);
             let _ = selection::lock();
             // This branch retires without retire_claim, so remember its exact
@@ -1344,6 +1371,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                         ),
                         receipt: None,
                         session_fence: None,
+                        retired_log_wallet: None,
                     },
                 )
             })();
