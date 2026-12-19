@@ -755,7 +755,7 @@ final class RustCredentialUnlockTests: XCTestCase {
   private func makeIsolatedRelay(
     gate: IOSVaultStorageGate,
     workEffects: IOSPrivateWorkEffects,
-    snapshot: @escaping (UInt64) -> IOSRustCredentialSnapshot
+    snapshot: @escaping (UInt64) -> VaultCredentialSnapshot
   ) -> IOSRustCredentialRelay {
     IOSRustCredentialRelay(
       worker: DispatchQueue(label: "rust-cred-relay-release-pending-test"),
@@ -787,10 +787,10 @@ final class RustCredentialUnlockTests: XCTestCase {
     let workEffects = IOSPrivateWorkEffects { _ in mockWork }
     let work = try XCTUnwrap(workEffects.begin(VAULT_WORK_CREDENTIAL) { _ in })
 
-    var current = IOSRustCredentialSnapshot(
-      ticket: 42,
-      outcome: .cleanupUncertain,
-      flags: VAULT_CREDENTIAL_FLAG_RELEASE_PENDING
+    var current = VaultCredentialSnapshot(
+      ticket: 42, action: 0, revision: 0,
+      outcome: VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+      flags: VAULT_CREDENTIAL_FLAG_RELEASE_PENDING, retry_delay_ms: 0
     )
     let relay = makeIsolatedRelay(gate: gate, workEffects: workEffects, snapshot: { _ in current })
 
@@ -813,7 +813,10 @@ final class RustCredentialUnlockTests: XCTestCase {
       XCTAssertFalse(gate.hasCleanupFault)
       XCTAssertNil(terminal)
 
-      current = IOSRustCredentialSnapshot(ticket: 42, outcome: .cancelled, flags: 0)
+      current = VaultCredentialSnapshot(
+        ticket: 42, action: 0, revision: 0,
+        outcome: VAULT_CREDENTIAL_OUTCOME_CANCELLED, flags: 0, retry_delay_ms: 0
+      )
       relay.sync()
     }
     wait(for: [settled], timeout: 3)
@@ -837,7 +840,12 @@ final class RustCredentialUnlockTests: XCTestCase {
     let relay = makeIsolatedRelay(
       gate: gate,
       workEffects: workEffects,
-      snapshot: { _ in IOSRustCredentialSnapshot(ticket: 43, outcome: .cleanupUncertain, flags: 0) }
+      snapshot: { _ in
+        VaultCredentialSnapshot(
+          ticket: 43, action: 0, revision: 0,
+          outcome: VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN, flags: 0, retry_delay_ms: 0
+        )
+      }
     )
 
     let settled = expectation(description: "cleanup uncertain latched")

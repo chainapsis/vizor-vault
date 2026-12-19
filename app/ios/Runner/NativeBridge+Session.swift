@@ -464,7 +464,6 @@ extension NativeBridge {
     session.recoveryPresenter?.suspendRestoreWakeHold()
     session.privacyCover.require(republish: lifecycleGate.foregroundActive)
     session.lifecycle.send(VAULT_LIFECYCLE_INACTIVE)
-    session.rustCredentialRelay.suspend()
     session.credentialOperations.suspend()
     leaveForeground()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
