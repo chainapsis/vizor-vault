@@ -143,17 +143,17 @@ extension NativeBridge {
     let concreteCommitter = IOSMultiWalletRecoveryCommitter(
       store: flowContext.multiWallet, storageOwner: root, worker: rustQueue,
       preserveLockedAddition: entryAuthorization.additionAttempt != nil,
-      presentPIN: { purpose, feedback, method, completion in
-        guard let recovery = presented, recovery.isCurrent, root.isCurrent,
-              presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
-              !presenter.isBeingDismissed, !presenter.isBeingPresented else {
-          throw IOSVaultFailure.inactive
+      authorizeSetup: { [weak self] method, completion in
+        guard let self, let setupTicket = root.privateWork?.ticket else {
+          completion(.failure(.inactive)); return
         }
-        let controller = IOSCredentialPrompt(
-          purpose: purpose, feedback: feedback,
-          credentialMethod: method, completion: completion)
-        try self.requestCredential(controller, from: presenter, current: { root.isCurrent && recovery.isCurrent })
-        return controller
+        self.flowContext.rustCredentialRelay.beginSetup(
+          parent: setupTicket, method: method,
+          facts: self.flowContext.admissionFacts(foreground: self.lifecycleGate.ticketIfActive() != nil),
+          completion: completion)
+      },
+      presentPIN: { _, _, _, _ in
+        throw IOSVaultFailure.unavailable
       })
     #if DEBUG
     concreteCommitter.testPrepareBiometricEnrollment = testPrepareSetupBiometricEnrollment
@@ -712,7 +712,13 @@ extension NativeBridge {
           result(Self.flutterError(code: "vault_busy", message: "Backup cleanup is pending.")); return
         }
       }
-      do { try flow.proceed(request, admitted: { self.flowContext.credentialOperations.didAdmitSecurityOwner() }) { result($0) } }
+      do {
+        try flow.proceed(request, admitted: {
+          if self.flowContext.credentialOperations.operationID != nil {
+            self.flowContext.credentialOperations.didAdmitSecurityOwner()
+          }
+        }) { result($0) }
+      }
       catch { result(Self.flutterError(code: "invalid_argument", message: "Setup step was not admitted.")) }
     }
   }

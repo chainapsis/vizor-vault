@@ -27,7 +27,7 @@ extension NativeBridge {
   ) {
     precondition(Thread.isMainThread)
     guard session.walletAttempt == nil, !session.credentialOperations.hasPrivateWork,
-          !session.rustCredentialRelay.hasActiveFlow,
+          !session.rustCredentialRelay.isBusy,
           lifecycleGate.ticketIfActive() != nil,
           presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
           !presenter.isBeingDismissed, !presenter.isBeingPresented else {
@@ -185,7 +185,7 @@ extension NativeBridge {
     }
     guard session.walletAttempt == nil, session.walletPasscodeChange == nil,
           !session.credentialOperations.hasPrivateWork,
-          !session.rustCredentialRelay.hasActiveFlow,
+          !session.rustCredentialRelay.isBusy,
           lifecycleGate.ticketIfActive() != nil,
           presenter.viewIfLoaded?.window != nil,
           presenter.presentedViewController == nil, !presenter.isBeingDismissed else {

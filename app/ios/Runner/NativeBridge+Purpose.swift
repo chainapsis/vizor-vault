@@ -30,6 +30,10 @@ extension NativeBridge {
   private static let accountRevealMethods: Set<String> = [
     "revealAccount", "revealReceiveAddress", "revealQuantumSafeAccount",
   ]
+  private static let rustParentCredentialMethods: Set<String> = [
+    "finishSharedSpend", "revealAccount", "revealReceiveAddress", "revealQuantumSafeAccount",
+    "launchPhraseView", "networkSwitch", "continueSetupFlow",
+  ]
 
   func handle(_: PurposeCall, _ incoming: FlutterMethodCall, result: @escaping FlutterResult) {
     guard !routing.sessionDeliveryFailed else {
@@ -100,7 +104,7 @@ extension NativeBridge {
         self.routing.recoveryPresentationSource() === root && root.viewIfLoaded?.window === window
     }
     guard routing.credentialOperations.operationID == nil,
-          !routing.rustCredentialRelay.hasActiveFlow else {
+          !routing.rustCredentialRelay.isBusy else {
       if method == "finishSharedSpend", let parentID {
         result(Self.sharedSpendError(id: parentID, failure: .busy))
       } else { result(Self.flutterError(code: "vault_busy", message: "Credential work is already active.")) }
@@ -129,20 +133,45 @@ extension NativeBridge {
       result(IOSCredentialOperationOwner.failure(operation, "inactive"))
       return
     }
-    guard routing.credentialOperations.begin(id: operation, current: current, cancel: { [weak self] allowRewind, reason in
-      guard let self, self.routing.credentialOperations.operationID == operation else { return false }
+    let usesRustParent = Self.rustParentCredentialMethods.contains(method)
+    let cancelParent: (Bool, String?) -> Bool = { [weak self] allowRewind, reason in
+      guard let self else { return false }
+      if usesRustParent {
+        guard self.routing.rustCredentialRelay.pendingParentID == operation else { return false }
+      } else {
+        guard self.routing.credentialOperations.operationID == operation else { return false }
+      }
       return self.cancelCredentialOperation(method: method, parentID: parentID, allowRewind: allowRewind, reason: reason)
-    }, reply: result) else { return }
+    }
+    let began = usesRustParent
+      ? routing.rustCredentialRelay.beginParent(id: operation, method: method, parentID: parentID,
+                                                current: current, cancel: cancelParent, reply: result)
+      : routing.credentialOperations.begin(id: operation, current: current, cancel: cancelParent, reply: result)
+    guard began else { return }
+    let completeOp: (Any?, Bool) -> Void = { [weak self] value, cancelledChild in
+      guard let self else { return }
+      if usesRustParent {
+        self.routing.rustCredentialRelay.completeParent(id: operation, value: value, cancelledChild: cancelledChild)
+      } else {
+        self.routing.credentialOperations.complete(id: operation, value: value, cancelledChild: cancelledChild)
+      }
+    }
+    let isOpRevoked: () -> Bool = { [weak self] in
+      guard let self else { return true }
+      return usesRustParent
+        ? self.routing.rustCredentialRelay.isParentRevoked(id: operation)
+        : self.routing.credentialOperations.isRevoked
+    }
     let purposeResult: FlutterResult = { [weak self] value in
       guard let self else { return }
       if Self.accountRevealMethods.contains(method),
          let payload = value as? [String: Any], let id = payload["id"] as? String {
-        guard current(), !self.routing.credentialOperations.isRevoked, let session = try? self.routing.multiWallet.selectionSession(),
+        guard current(), !isOpRevoked(), let session = try? self.routing.multiWallet.selectionSession(),
               self.routing.accountDisplayId == id else {
           self.handlePurpose(FlutterMethodCall(methodName: "cancelAccountReveal", arguments: ["version": 1, "id": id])) { closed in
             let failure = closed is FlutterError ? closed : Self.flutterError(
               code: "vault_cancelled", message: "Account reveal was interrupted.")
-            self.routing.credentialOperations.complete(id: operation, value: failure)
+            completeOp(failure, false)
             self.routing.privacyCover.observeOperationSettlement()
           }
           return
@@ -150,12 +179,12 @@ extension NativeBridge {
         self.routing.accountRevealObservation = (id, payload, { [weak self] in
           current() && (try? self?.routing.multiWallet.selectionSession()) == session
         })
-        self.routing.credentialOperations.complete(id: operation, value: nil)
+        completeOp(nil, false)
       } else {
         let payload = value as? [String: Any]
-        let rewound = method == "continueSetupFlow" && self.routing.credentialOperations.isRevoked &&
+        let rewound = method == "continueSetupFlow" && isOpRevoked() &&
           (payload?["status"] as? String == "rewound" || payload?["phase"] as? String == "lockChoice")
-        self.routing.credentialOperations.complete(id: operation, value: value, cancelledChild: rewound)
+        completeOp(value, rewound)
       }
       self.routing.privacyCover.observeOperationSettlement()
     }
@@ -179,6 +208,16 @@ extension NativeBridge {
           return true
         }
         if routing.credentialPrompt?.purpose == .set, recovery.returnCredentialChildToChoice() { return true }
+        if routing.rustCredentialRelay.ownsPendingParent(method: "continueSetupFlow") {
+          let promptPurpose = routing.rustCredentialRelay.currentPromptPurpose
+          if promptPurpose == VAULT_CREDENTIAL_PURPOSE_CONFIRM {
+            flow.completeCredentialRewind()
+            return true
+          }
+          if promptPurpose == VAULT_CREDENTIAL_PURPOSE_SET {
+            return true
+          }
+        }
       }
     }
     switch method {
@@ -193,7 +232,7 @@ extension NativeBridge {
     case "configureVaultBiometrics", "configureVaultSigningSettings":
       routing.walletAttempt?.cancel(); routing.biometricSettings?.revoke()
     case "networkSwitch":
-      routing.selectedAuthorizationPresenter.cancel()
+      routing.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_USER)
     case "continueSetupFlow":
       let failure: IOSVaultFailure
       switch reason {
@@ -562,8 +601,8 @@ extension NativeBridge {
         root.close()
         result(Self.flutterError(failure: failure, message: "Phrase viewing is unavailable now.")); return
       }
-      routing.credentialOperations.didAdmitSecurityOwner()
-      guard routing.credentialMessenger != nil, let credentialID = routing.credentialOperations.operationID else {
+      guard routing.credentialMessenger != nil,
+            let credentialID = routing.rustCredentialRelay.pendingParentID else {
         root.close(); routing.phraseAdmission.finish(.failure(.cancelled))
         result(Self.flutterError(code: "vault_cancelled", message: "Phrase authorization is no longer current.")); return
       }
@@ -605,14 +644,14 @@ extension NativeBridge {
       }
       owner.prepare { [weak self, weak owner] in
         guard let self, let owner, !authenticated, self.routing.phrasePresenter === owner,
-              self.routing.credentialOperations.operationID == credentialID,
-              !self.routing.credentialOperations.isRevoked else { owner?.close(); return }
+              self.routing.rustCredentialRelay.pendingParentID == credentialID,
+              !self.routing.rustCredentialRelay.isParentRevoked(id: credentialID) else { owner?.close(); return }
         // Keep the original bounded grant while the existing global public
         // frame becomes safe. No W borrow or new acknowledgement is introduced.
         self.routing.phraseAuthorizationReady = { [weak self, weak owner] in
           guard let self, let owner, !authenticated, self.routing.phrasePresenter === owner,
-                self.routing.credentialOperations.operationID == credentialID,
-                !self.routing.credentialOperations.isRevoked,
+                self.routing.rustCredentialRelay.pendingParentID == credentialID,
+                !self.routing.rustCredentialRelay.isParentRevoked(id: credentialID),
                 self.vault.phrasePresentationIsCurrent(id: id),
                 self.lifecycleGate.ticketIfActive() != nil,
                 !self.routing.privacyCover.requiresCover else { return }
@@ -680,10 +719,12 @@ extension NativeBridge {
       let mutation: UInt64
       routing.multiWalletMutationLock.lock(); mutation = routing.multiWalletMutationEpoch
       routing.multiWalletMutationLock.unlock()
+      let networkCredentialID = routing.rustCredentialRelay.pendingParentID
       let current = { [weak self] in
         // An admitted Face ID / Touch ID check may make the scene inactive.
         // Actual background, Lock and capture still revoke the credential owner.
-        guard let self, !self.routing.credentialOperations.isRevoked else { return false }
+        guard let self, let networkCredentialID,
+              !self.routing.rustCredentialRelay.isParentRevoked(id: networkCredentialID) else { return false }
         self.routing.multiWalletMutationLock.lock(); defer { self.routing.multiWalletMutationLock.unlock() }
         return self.routing.multiWalletMutationEpoch == mutation && self.routing.credentialBackgroundEpoch == backgroundEpoch
       }
@@ -792,7 +833,6 @@ extension NativeBridge {
     do { root = try storageGate.reserveOwner() }
     catch { result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
       message: "Account reveal is unavailable now.")); return }
-    routing.credentialOperations.didAdmitSecurityOwner()
     routing.accountStorageOwner = root
     routing.accountRevealId = id
     func failed(_ failure: IOSVaultFailure) {

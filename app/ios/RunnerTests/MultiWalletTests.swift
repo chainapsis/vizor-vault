@@ -869,11 +869,8 @@ final class MultiWalletTests: XCTestCase {
     onMain {
       bridge.didBecomeActive()
       ticket = bridge.selectedAuthorizationMutationTicket()
-      XCTAssertTrue(bridge.selectedAuthorizationCanStart())
       XCTAssertTrue(bridge.selectedAuthorizationIsCurrent(ticket, selectedSession: session))
       bridge.willResignActive()
-      XCTAssertFalse(bridge.selectedAuthorizationCanStart(),
-        "Temporary inactivity must not admit a new protected action")
     }
     XCTAssertEqual(try store.selectionSession(), session)
     XCTAssertTrue(bridge.selectedAuthorizationIsCurrent(ticket, selectedSession: session),
@@ -883,191 +880,6 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertThrowsError(try store.selectedDisplayIdentity(session: session, generation: generation))
     XCTAssertFalse(bridge.selectedAuthorizationIsCurrent(ticket, selectedSession: session),
       "Lock must still revoke the exact captured selection")
-  }
-
-  func testSelectedReauthorizationRejectsIncompletePINAndMissingGrantWithoutRead() throws {
-    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
-    let (store, walletFiles, directory) = try selectedReauthorizationStore(
-      pins: [[1, 2, 3, 4, 5, 6]])
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let intent = phraseReauthorizationIntent()
-    let session = try store.selectionSession()
-    let before = try walletFiles.snapshot()
-    let incomplete = IOSWalletPIN()
-    [UInt8(1), 2, 3, 4, 5].forEach { XCTAssertTrue(incomplete.append($0)) }
-
-    XCTAssertThrowsError(try store.reauthorizeSelected(
-      pin: incomplete, intent: intent, selectedSession: session,
-      policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { true }
-    )) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
-    XCTAssertEqual(try walletFiles.snapshot(), before)
-    var reads = 0
-    XCTAssertThrowsError(try store.withSelectedPayload(
-      current: { true }, authorizationIntent: intent, authorizationGrant: Data()
-    ) { _ in reads += 1 }) {
-      XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
-    }
-    XCTAssertEqual(reads, 0)
-  }
-
-  func testSelectedReauthorizationOtherWalletPINMismatchChargesAttempt() throws {
-    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
-    let first = [UInt8(1), 2, 3, 4, 5, 6]
-    let second = [UInt8(6), 5, 4, 3, 2, 1]
-    let (store, walletFiles, directory) = try selectedReauthorizationStore(
-      pins: [first, second])
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let before = try walletFiles.snapshot().counter
-    let result = try store.reauthorizeSelected(
-      pin: pin(first), intent: phraseReauthorizationIntent(),
-      selectedSession: try store.selectionSession(),
-      policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { true })
-
-    XCTAssertEqual(result.outcome, .mismatch)
-    XCTAssertNotEqual(try walletFiles.snapshot().counter, before,
-      "A different wallet's PIN must consume the selected vault attempt budget")
-  }
-
-  func testSelectedReauthorizationPersistsExactReservationBeforePINProbe() throws {
-    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
-    let (store, walletFiles, directory) = try selectedReauthorizationStore(
-      pins: [[1, 2, 3, 4, 5, 6]])
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let before = try walletFiles.snapshot().counter
-    var observedDurableReservation = false
-
-    XCTAssertThrowsError(try store.reauthorizeSelected(
-      pin: pin([9, 9, 9, 9, 9, 9]), intent: phraseReauthorizationIntent(),
-      selectedSession: try store.selectionSession(),
-      policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: {
-        if (try? walletFiles.snapshot().counter) != before {
-          observedDurableReservation = true
-          return false
-        }
-        return true
-      }
-    )) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
-    XCTAssertTrue(observedDurableReservation)
-    XCTAssertNotEqual(try walletFiles.snapshot().counter, before)
-  }
-
-  func testSelectedReauthorizationMatchingGrantIsScopedAndOneUse() throws {
-    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
-    let (store, _, directory) = try selectedReauthorizationStore(
-      pins: [[1, 2, 3, 4, 5, 6]])
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let intent = phraseReauthorizationIntent()
-    let authorized = try store.reauthorizeSelected(
-      pin: pin([1, 2, 3, 4, 5, 6]), intent: intent,
-      selectedSession: try store.selectionSession(),
-      policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { true })
-    assertOK(authorized)
-    XCTAssertEqual(authorized.continuation.count, 32)
-    var reads = 0
-    XCTAssertNoThrow(try store.withSelectedPayload(
-      current: { true }, authorizationIntent: intent,
-      authorizationGrant: authorized.continuation
-    ) { payload in
-      reads += 1
-      XCTAssertEqual(payload.count, IOSVaultQueries.payloadBytes)
-    })
-    XCTAssertThrowsError(try store.withSelectedPayload(
-      current: { true }, authorizationIntent: intent,
-      authorizationGrant: authorized.continuation
-    ) { _ in reads += 1 }) {
-      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
-    }
-    XCTAssertEqual(reads, 1)
-  }
-
-  func testRetiredPurposeFiveRejectsBeforeAuthorizationOrRootRead() throws {
-    let (store, _, directory) = try selectedReauthorizationStore(pins: [[1, 2, 3, 4, 5, 6]])
-    defer { try? FileManager.default.removeItem(at: directory) }
-    XCTAssertNil(IOSSelectedReauthorizationPurpose(rawValue: 5))
-    let intent = Data([5]) + Data(repeating: 0x75, count: 32)
-    XCTAssertThrowsError(try store.reauthorizeSelected(
-      pin: pin([1, 2, 3, 4, 5, 6]), intent: intent,
-      selectedSession: try store.selectionSession(), policy: .credential,
-      deadline: IOSMonotonicClock.now() + 120, current: { true })) {
-      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
-    }
-    XCTAssertThrowsError(try store.withSelectedPayload(current: { true },
-      authorizationIntent: intent, authorizationGrant: Data(repeating: 0x76, count: 32)) { _ in
-        XCTFail("Retired purpose 5 cannot read a selected payload")
-    }) { XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput) }
-    try store.lockUntilSettled()
-  }
-
-  func testQuantumStorageAccountGrantFollowsSigningPolicyAndIsBoundToPurposeSix() throws {
-    try assertSeedReadGrantFollowsSigningPolicy(.pqAccountQr, byte: 0x76)
-  }
-
-  /// A Quantum-Safe read grant opens only its own purpose and operation once, under
-  /// the signing policy rather than the phrase's biometric rule.
-  private func assertSeedReadGrantFollowsSigningPolicy(
-    _ purpose: IOSSelectedReauthorizationPurpose,
-    byte: UInt8,
-    file: StaticString = #filePath, line: UInt = #line
-  ) throws {
-    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
-    var token = VaultNativeToken()
-    withUnsafeMutableBytes(of: &token) { _ = $0.initializeMemory(as: UInt8.self, repeating: byte) }
-    let intent = purpose.intent(token: token)
-    XCTAssertEqual(intent, Data([purpose.rawValue]) + Data(repeating: byte, count: 32),
-      file: file, line: line)
-    var signing = intent
-    signing[0] = IOSSelectedReauthorizationPurpose.ordinarySign.rawValue
-    let otherSeedRead = Data([5]) + Data(repeating: byte, count: 32)
-    for policy in IOSSigningAuthorizationPolicy.allCases {
-      var biometricChecks = 0
-      let (store, _, directory) = try selectedReauthorizationStore(
-        pins: [[1, 2, 3, 4, 5, 6]], authenticate: { _, current in
-          XCTAssertTrue(current())
-          biometricChecks += 1
-          return false
-        }, policyReader: { _ in policy })
-      defer { try? FileManager.default.removeItem(at: directory) }
-      let authorized = try store.reauthorizeSelected(
-        pin: pin([1, 2, 3, 4, 5, 6]), intent: intent,
-        selectedSession: try store.selectionSession(), policy: policy,
-        deadline: IOSMonotonicClock.now() + 120, current: { true })
-      assertOK(authorized)
-      XCTAssertEqual(authorized.continuation.count, 32, file: file, line: line)
-      // The signing policy decides; the phrase-only biometric rule does not apply.
-      XCTAssertEqual(biometricChecks, policy == .credentialThenBiometrics ? 1 : 0, file: file, line: line)
-      var reads = 0
-      XCTAssertThrowsError(try store.withSelectedPayload(
-        current: { true }, authorizationIntent: signing,
-        authorizationGrant: authorized.continuation
-      ) { _ in reads += 1 }, "A purpose \(purpose.rawValue) grant must not open a signing read",
-        file: file, line: line)
-      XCTAssertThrowsError(try store.withSelectedPayload(
-        current: { true }, authorizationIntent: otherSeedRead,
-        authorizationGrant: authorized.continuation
-      ) { _ in reads += 1 },
-        "A purpose \(purpose.rawValue) grant must not open retired purpose 5",
-        file: file, line: line)
-      XCTAssertNoThrow(try store.withSelectedPayload(
-        current: { true }, authorizationIntent: intent,
-        authorizationGrant: authorized.continuation
-      ) { payload in
-        reads += 1
-        XCTAssertEqual(payload.count, IOSVaultQueries.payloadBytes)
-      }, file: file, line: line)
-      XCTAssertThrowsError(try store.withSelectedPayload(
-        current: { true }, authorizationIntent: intent,
-        authorizationGrant: authorized.continuation
-      ) { _ in reads += 1 }, file: file, line: line) {
-        XCTAssertEqual($0 as? IOSVaultFailure, .cancelled, file: file, line: line)
-      }
-      XCTAssertEqual(reads, 1, file: file, line: line)
-      try store.lockUntilSettled()
-    }
   }
 
   func testSelectedPresentationReadUsesBaseOnlyAndPreservesHiddenAndUnavailable() throws {
@@ -1105,100 +917,6 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertEqual(error as? IOSVaultFailure, .unavailable)
     }
     XCTAssertEqual(baseReads, 1, "Unavailable reads must fail before consulting the base wallet slot")
-  }
-
-  func testAccountRevealActualCABIUsesCapturedPolicyWithoutReadGrantAndConsumesExactLease() throws {
-    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
-    for policy in IOSSigningAuthorizationPolicy.allCases {
-      var biometricChecks = 0
-      let (store, _, directory) = try selectedReauthorizationStore(
-        pins: [[1, 2, 3, 4, 5, 6]], authenticate: { _, current in
-          XCTAssertTrue(current())
-          biometricChecks += 1
-          return false
-        }, policyReader: { _ in policy })
-      defer { try? FileManager.default.removeItem(at: directory) }
-      let intent = Data(repeating: 0x71, count: 32)
-      let begun = intent.withUnsafeBytes {
-        vault_custody_export_begin(IOSAccountExportKind.account.rawValue, $0.baseAddress, $0.count)
-      }
-      XCTAssertEqual(begun.status, 0)
-      defer { _ = vault_custody_export_cancel(begun.lease) }
-      let lease = withUnsafeBytes(of: begun.lease) { Data($0) }
-      let premature = vault_custody_export_finish(begun.lease)
-      XCTAssertNotEqual(premature.status, 0)
-      XCTAssertNil(premature.response.data)
-      vault_mobile_free(premature.response)
-      let authorized = try store.verifySelectedOperation(
-        pin: pin([1, 2, 3, 4, 5, 6]), lease: lease,
-        selectedSession: try store.selectionSession(), policy: policy,
-        deadline: IOSMonotonicClock.now() + 120, current: { true })
-      assertOK(authorized)
-      XCTAssertTrue(authorized.continuation.isEmpty)
-      XCTAssertNotNil(authorized.credentialIdentity)
-      XCTAssertEqual(biometricChecks, policy == .credentialThenBiometrics ? 1 : 0)
-      var secretReads = 0
-      XCTAssertThrowsError(try store.withSelectedPayload(current: { true }) { _ in secretReads += 1 })
-      XCTAssertEqual(secretReads, 0, "Account verification must not authorize command 5 secret access")
-      let finished = vault_custody_export_finish(begun.lease)
-      XCTAssertEqual(finished.status, 0)
-      XCTAssertNotNil(finished.response.data)
-      XCTAssertGreaterThan(finished.response.len, 0)
-      vault_mobile_free(finished.response)
-      let replay = vault_custody_export_finish(begun.lease)
-      XCTAssertNotEqual(replay.status, 0)
-      XCTAssertNil(replay.response.data)
-      vault_mobile_free(replay.response)
-      try store.lockUntilSettled()
-    }
-  }
-
-  func testAccountRevealActualCABIRejectsCancelledLeaseAndStaleAdmissionWithoutBudgetRefund() throws {
-    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
-    let (store, walletFiles, directory) = try selectedReauthorizationStore(pins: [[1, 2, 3, 4, 5, 6]])
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let session = try store.selectionSession()
-    let intent = Data(repeating: 0x72, count: 32)
-    let begun = intent.withUnsafeBytes {
-      vault_custody_export_begin(IOSAccountExportKind.account.rawValue, $0.baseAddress, $0.count)
-    }
-    XCTAssertEqual(begun.status, 0)
-    defer { _ = vault_custody_export_cancel(begun.lease) }
-    let lease = withUnsafeBytes(of: begun.lease) { Data($0) }
-    let before = try walletFiles.snapshot()
-    XCTAssertThrowsError(try store.verifySelectedOperation(
-      pin: pin([1, 2, 3, 4, 5, 6]), lease: lease, selectedSession: session,
-      policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { false })) {
-      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
-    }
-    XCTAssertEqual(try walletFiles.snapshot(), before)
-    var observedCheckpoint = false
-    XCTAssertThrowsError(try store.verifySelectedOperation(
-      pin: pin([1, 2, 3, 4, 5, 6]), lease: lease, selectedSession: session,
-      policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: {
-        if (try? walletFiles.snapshot().counter) != before.counter {
-          observedCheckpoint = true
-          return false
-        }
-        return true
-      })) {
-      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
-    }
-    XCTAssertTrue(observedCheckpoint)
-    XCTAssertNotEqual(try walletFiles.snapshot().counter, before.counter)
-    XCTAssertEqual(try walletFiles.snapshot().document, before.document)
-    let denied = vault_custody_export_finish(begun.lease)
-    XCTAssertNotEqual(denied.status, 0)
-    XCTAssertNil(denied.response.data)
-    vault_mobile_free(denied.response)
-    XCTAssertEqual(vault_custody_export_cancel(begun.lease), 0)
-    let cancelled = try store.verifySelectedOperation(
-      pin: pin([1, 2, 3, 4, 5, 6]), lease: lease, selectedSession: session,
-      policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { true })
-    XCTAssertNotEqual(cancelled.outcome, .ok)
-    XCTAssertTrue(cancelled.continuation.isEmpty)
   }
 
   func testPresentationWireRequires149BytesAndPreservesSessionByteOrder() throws {
@@ -1307,58 +1025,6 @@ final class MultiWalletTests: XCTestCase {
       consumer = nil
     }
     XCTAssertTrue(storage.withBytes { $0.allSatisfy { $0 == 0 } })
-  }
-
-  func testSelectedGrantReleaseErasesTheOriginalBufferOnSuccessAndError() throws {
-    for fails in [false, true] {
-      let cleanup = IOSSelectedWalletAuthorizationPresenter.GrantCleanup()
-      let flowResult = cleanup.retainGrant(from: IOSWalletAttemptResult(
-        outcome: .ok, delayMilliseconds: 42,
-        continuation: Data(repeating: 0x42, count: 32),
-        biometricEnrollmentRetired: true))
-      XCTAssertTrue(flowResult.continuation.isEmpty,
-                    "The retained flow result must not alias the grant during cleanup")
-      XCTAssertEqual(flowResult.delayMilliseconds, 42)
-      XCTAssertTrue(flowResult.biometricEnrollmentRetired)
-      var releaseAddress: UInt = 0
-      var releaseCalls = 0
-      var erased = false
-      cleanup.afterEraseForTesting = { bytes in
-        XCTAssertEqual(bytes.count, 32)
-        XCTAssertTrue(bytes.allSatisfy { $0 == 0 })
-        bytes.withUnsafeBytes {
-          XCTAssertEqual(UInt(bitPattern: $0.baseAddress!), releaseAddress,
-                         "Cleanup must overwrite the original allocation, not a COW copy")
-        }
-        erased = true
-      }
-      let release = {
-        try cleanup.release { bytes in
-          releaseCalls += 1
-          XCTAssertEqual(bytes, Data(repeating: 0x42, count: 32))
-          bytes.withUnsafeBytes { releaseAddress = UInt(bitPattern: $0.baseAddress!) }
-          if fails { throw IOSVaultFailure.storage }
-        }
-      }
-      if fails { XCTAssertThrowsError(try release()) }
-      else { try release() }
-      XCTAssertTrue(erased)
-      XCTAssertEqual(releaseCalls, 1)
-      XCTAssertTrue(cleanup.transfer().isEmpty)
-      try cleanup.release { _ in XCTFail("The grant can be released only once") }
-    }
-  }
-
-  func testSelectedGrantSuccessTransfersOwnershipWithoutErasingTheConsumerCopy() throws {
-    let cleanup = IOSSelectedWalletAuthorizationPresenter.GrantCleanup()
-    let flowResult = cleanup.retainGrant(from: IOSWalletAttemptResult(
-      outcome: .ok, delayMilliseconds: 0, continuation: Data(repeating: 0x24, count: 32)))
-    XCTAssertTrue(flowResult.continuation.isEmpty)
-    var grant = cleanup.transfer()
-    defer { grant.resetBytes(in: grant.startIndex..<grant.endIndex) }
-    XCTAssertEqual(grant, Data(repeating: 0x24, count: 32))
-    XCTAssertTrue(cleanup.transfer().isEmpty)
-    try cleanup.release { _ in XCTFail("Transferred ownership must not be released again") }
   }
 
   func testPINAttemptCancellationBeforeEntryNeverStartsWorker() {
@@ -4083,43 +3749,6 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(try store.selectedCredentialIdentity(), selected)
   }
 
-  func testSelectedReauthorizationExpiryDuringBiometricsCannotPublishGrant() throws {
-    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
-    let directory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("multi-wallet-biometric-expiry-reauthorize-\(UUID().uuidString)",
-                              isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let walletFiles = files(directory)
-    var now: TimeInterval = 20
-    var biometricCurrentValues: [Bool] = []
-    let store = IOSMultiWalletStore(
-      files: walletFiles,
-      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()),
-      monotonicNow: { now },
-      authenticateBiometricEnrollment: { _, current in
-        biometricCurrentValues.append(current())
-        now = 141
-        biometricCurrentValues.append(current())
-        return false
-      })
-    try store.prepareEmptyStore()
-    let walletPIN = pin([6, 5, 4, 3, 2, 1])
-    assertOK(try addPublicWallet(to: store, pin: walletPIN, origin: 2))
-    let before = try walletFiles.snapshot()
-
-    XCTAssertThrowsError(try store.reauthorizeSelected(
-      pin: walletPIN, intent: phraseReauthorizationIntent(),
-      selectedSession: try store.selectionSession(),
-      policy: .credential, deadline: 140, current: { true })) {
-        XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
-      }
-
-    XCTAssertEqual(biometricCurrentValues, [true, false])
-    XCTAssertEqual(try walletFiles.snapshot().document, before.document)
-  }
-
-
   func testPendingOrCancelledNetworkReadNeverBecomesCustodyCorruption() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
@@ -4151,10 +3780,11 @@ final class MultiWalletTests: XCTestCase {
       let credential = IOSWalletPIN()
       defer { credential.erase() }
       [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = credential.append($0) }
-      let verified = try store.verifySelectedOperation(pin: credential, lease: authorization, purpose: .networkSwitch,
-        selectedSession: store.selectionSession(), policy: .credential,
-        deadline: IOSMonotonicClock.now() + 120, current: { true })
-      XCTAssertEqual(verified.outcome, .ok)
+      let verified = try VaultTests.rustAuthorizeSelected(
+        store: store, kind: VAULT_CREDENTIAL_KIND_NETWORK_SWITCH,
+        material: authorization, pin: credential, policy: .credential,
+        verificationOnly: true)
+      XCTAssertTrue(verified.isEmpty)
     }
     let pending = binding.withBytes { generation in
       authorization.withUnsafeBytes { proof in

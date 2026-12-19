@@ -1222,6 +1222,109 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(try store.perform(kind: .unlock, pin: pin, current: { true }).outcome, .ok)
   }
 
+  static func rustAuthorizeSelected(
+    store: IOSMultiWalletStore,
+    kind: UInt32,
+    material: Data,
+    pin: IOSWalletPIN,
+    policy: IOSSigningAuthorizationPolicy = .credential,
+    verificationOnly: Bool,
+    parentTicket: UInt64 = 0
+  ) throws -> Data {
+    let session = try store.selectionSession()
+    let clock = try IOSWalletNative.clock()
+    let now = IOSMonotonicClock.milliseconds
+    let createdParent = (kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL && parentTicket == 0)
+      ? vault_work_begin(VAULT_WORK_SIGNING_ROUND) : 0
+    let effectiveParent = parentTicket != 0 ? parentTicket : createdParent
+    defer { if createdParent != 0 { _ = vault_work_end(createdParent) } }
+    let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL)
+    guard ticket != 0 else { throw IOSVaultFailure.busy }
+    defer { _ = vault_work_end(ticket) }
+    let rustPolicy = policy == .credentialThenBiometrics
+      ? VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS
+      : VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL
+    let began = clock.withUnsafeBytes { clockRaw in
+      material.withUnsafeBytes { intentRaw in
+        session.bytes.withUnsafeBytes { sessRaw in
+          vault_credential_begin(
+            ticket, kind, VAULT_CREDENTIAL_PURPOSE_AUTHORIZE, effectiveParent,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            intentRaw.bindMemory(to: UInt8.self).baseAddress, material.count,
+            sessRaw.bindMemory(to: UInt8.self).baseAddress, session.bytes.count,
+            now(), VAULT_FACT_FOREGROUND, rustPolicy,
+            clockRaw.bindMemory(to: UInt8.self).baseAddress, clock.count)
+        }
+      }
+    }
+    guard began.status == 0, began.reply == VAULT_CREDENTIAL_OUTCOME_NONE else {
+      throw IOSVaultFailure.unavailable
+    }
+    var lastRev: UInt32 = 0
+    var probeDone = false
+    for _ in 0..<64 {
+      let snap = vault_credential_snapshot(ticket)
+      if snap.ticket != ticket { throw IOSVaultFailure.cancelled }
+      if snap.outcome != VAULT_CREDENTIAL_OUTCOME_NONE {
+        if snap.revision != 0 { _ = vault_credential_ack_action(ticket, snap.revision, now()) }
+        guard snap.outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED ||
+              snap.outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED ||
+              snap.outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED ||
+              snap.outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED else {
+          throw IOSVaultFailure.cancelled
+        }
+        if verificationOnly { return Data() }
+        let grant = IOSWalletBytes(count: 32)
+        defer { grant.erase() }
+        guard vault_credential_take_grant(ticket, grant.pointer, now()) == 0 else {
+          throw IOSVaultFailure.storage
+        }
+        return grant.transportCopy()
+      }
+      if snap.action == 0 { Thread.sleep(forTimeInterval: 0.005); continue }
+      if snap.retry_delay_ms > 0 {
+        Thread.sleep(forTimeInterval: Double(min(snap.retry_delay_ms, 50)) / 1000.0)
+        _ = vault_lifecycle_event(VAULT_LIFECYCLE_WAKE, now(), 0, 0)
+        continue
+      }
+      if snap.revision == lastRev { Thread.sleep(forTimeInterval: 0.005); continue }
+      lastRev = snap.revision
+      if (snap.action & VAULT_CREDENTIAL_ACTION_PROMPT) != 0 {
+        let token = IOSWalletBytes(count: 32)
+        defer { token.erase() }
+        guard vault_credential_token(ticket, token.pointer) == 0 else { throw IOSVaultFailure.storage }
+        _ = vault_credential_ack_action(ticket, snap.revision, now())
+        if probeDone { throw IOSVaultFailure.cancelled }
+        _ = vault_credential_submit(ticket, token.pointer, 32, now())
+      } else if (snap.action & VAULT_CREDENTIAL_ACTION_ROOT_READ) != 0 {
+        try store.roots.withFreshRoot { root in
+          _ = vault_credential_work_done(
+            ticket, VAULT_CREDENTIAL_WORK_ROOT_READ, VAULT_CREDENTIAL_WORK_RESULT_OK,
+            snap.revision, root.baseAddress, root.count, now())
+        }
+      } else if (snap.action & VAULT_CREDENTIAL_ACTION_PROBE) != 0 {
+        probeDone = true
+        _ = pin.withBytes { bytes in
+          vault_credential_probe(ticket, bytes.baseAddress, bytes.count, nil, 0, now())
+        }
+      } else if (snap.action & VAULT_CREDENTIAL_ACTION_POLICY_READ) != 0 {
+        let payload: [UInt8] = [policy == .credentialThenBiometrics ? 1 : 0, rustPolicy == 2 ? 2 : 1]
+        payload.withUnsafeBufferPointer { buf in
+          _ = vault_credential_work_done(
+            ticket, VAULT_CREDENTIAL_WORK_POLICY_READ, VAULT_CREDENTIAL_WORK_RESULT_OK,
+            snap.revision, buf.baseAddress, buf.count, now())
+        }
+      } else if (snap.action & VAULT_CREDENTIAL_ACTION_BIOMETRIC) != 0 {
+        _ = vault_credential_biometric_done(ticket, snap.revision, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, now())
+      } else if (snap.action & VAULT_CREDENTIAL_ACTION_STEP) != 0 {
+        _ = vault_credential_step(ticket, now())
+      } else if (snap.action & VAULT_CREDENTIAL_ACTION_CANCEL) != 0 {
+        _ = vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, now())
+      }
+    }
+    throw IOSVaultFailure.storage
+  }
+
   private func installFixedSelectedReauthorization(
     on coordinator: IOSVaultCoordinator,
     store: IOSMultiWalletStore
@@ -1235,16 +1338,12 @@ final class VaultTests: XCTestCase {
             let pin = IOSWalletPIN()
             defer { pin.erase() }
             [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-            let session = try store.selectionSession()
-            let policy = try store.signingPolicy(
-              for: store.selectedCredentialIdentity(), selectedSession: session)
-            let result = try store.verifySelectedOperation(
-              pin: pin, lease: request.lease, purpose: request.purpose, selectedSession: session,
-              policy: policy, deadline: request.deadline, current: request.isCurrent)
-            guard result.outcome == .ok else {
-              throw IOSMultiWalletStore.failure(for: result.outcome)
-            }
-            guard result.continuation.isEmpty else { throw IOSVaultFailure.storage }
+            let kind: UInt32 = request.purpose == .networkSwitch
+              ? VAULT_CREDENTIAL_KIND_NETWORK_SWITCH : VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
+            let grant = try Self.rustAuthorizeSelected(
+              store: store, kind: kind, material: request.lease, pin: pin,
+              policy: .credential, verificationOnly: true)
+            guard grant.isEmpty else { throw IOSVaultFailure.storage }
             outcome = .success(())
           } catch {
             outcome = .failure((error as? IOSVaultFailure) ?? .storage)
@@ -1257,19 +1356,19 @@ final class VaultTests: XCTestCase {
           let outcome: Result<Data, IOSVaultFailure>
           do {
             let pin = IOSWalletPIN()
+            defer { pin.erase() }
             [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-            // Rust owns a signing approval's window, so its native request has no deadline.
-            let deadline: TimeInterval
-            if let value = request.deadline { deadline = value }
-            else if request.purpose == .signingRoundFinish { deadline = .infinity }
-            else { throw IOSVaultFailure.expired }
-            let result = try store.reauthorizeSelected(
-              pin: pin, intent: request.intent,
-              selectedSession: try store.selectionSession(), policy: .credential,
-              deadline: deadline, current: { true })
-            outcome = result.outcome == .ok
-              ? .success(result.continuation)
-              : .failure(IOSMultiWalletStore.failure(for: result.outcome))
+            let kind: UInt32
+            switch request.purpose {
+            case .ordinarySign, .sharedSpendFinish, .signingRoundFinish:
+              kind = VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+            case .pqAccountQr: kind = VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
+            case .phrase: kind = VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+            }
+            let grant = try Self.rustAuthorizeSelected(
+              store: store, kind: kind, material: request.intent, pin: pin,
+              policy: .credential, verificationOnly: false)
+            outcome = .success(grant)
           } catch {
             outcome = .failure((error as? IOSVaultFailure) ?? .storage)
           }
@@ -6577,40 +6676,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.pairingRenders, 1)
   }
 
-  func testCapturedSigningBiometricRetirementCannotPublishReadGrantBeforeFreshAdmission() throws {
-    var policy = IOSSigningAuthorizationPolicy.credentialThenBiometrics
-    var factorCalls = 0
-    let (store, _, directory) = try actualMultiWalletStore(
-      authenticateBiometricEnrollment: { _, current in
-        XCTAssertTrue(current())
-        factorCalls += 1
-        policy = .credential
-        return true
-      }, signingPolicyReader: { _ in policy })
-    defer { try? FileManager.default.removeItem(at: directory) }
-    var token = VaultNativeToken()
-    withUnsafeMutableBytes(of: &token) { _ = $0.initializeMemory(as: UInt8.self, repeating: 0x73) }
-    let intent = IOSSelectedReauthorizationPurpose.ordinarySign.intent(token: token)
-    let pin = IOSWalletPIN()
-    defer { pin.erase() }
-    [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-    XCTAssertThrowsError(try store.reauthorizeSelected(
-      pin: pin, intent: intent, selectedSession: store.selectionSession(),
-      policy: .credentialThenBiometrics, deadline: IOSMonotonicClock.now() + 120, current: { true })) {
-      XCTAssertEqual($0 as? IOSVaultFailure, IOSVaultBiometrics.policyChangedFailure())
-    }
-    var secretReads = 0
-    XCTAssertThrowsError(try store.withSelectedPayload(current: { true }) { _ in secretReads += 1 })
-    XCTAssertEqual(secretReads, 0)
-    let fresh = try store.reauthorizeSelected(
-      pin: pin, intent: intent, selectedSession: store.selectionSession(),
-      policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { true })
-    XCTAssertEqual(fresh.outcome, .ok)
-    XCTAssertEqual(fresh.continuation.count, 32)
-    XCTAssertEqual(factorCalls, 1)
-    try store.release(fresh.continuation)
-  }
-
   func testActualAccountRevealRequiresInstalledAuthorizationHandler() throws {
     let sessions = FaultVaultSessions()
     let (store, _, directory) = try actualMultiWalletStore()
@@ -6668,11 +6733,10 @@ final class VaultTests: XCTestCase {
     let pin = IOSWalletPIN()
     defer { pin.erase() }
     [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-    let verified = try store.verifySelectedOperation(
-      pin: pin, lease: captured.lease, selectedSession: store.selectionSession(),
-      policy: .credential, deadline: captured.deadline, current: captured.isCurrent)
-    XCTAssertEqual(verified.outcome, .ok)
-    XCTAssertTrue(verified.continuation.isEmpty)
+    let verified = try Self.rustAuthorizeSelected(
+      store: store, kind: VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
+      material: captured.lease, pin: pin, policy: .credential, verificationOnly: true)
+    XCTAssertTrue(verified.isEmpty)
     onMain { complete?(.success(())) }
     wait(for: [authorized], timeout: 8)
     XCTAssertNotNil(handle?.withBytes { $0.count })
@@ -7253,12 +7317,10 @@ final class VaultTests: XCTestCase {
             let pin = IOSWalletPIN()
             defer { pin.erase() }
             [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-            let result = try store.reauthorizeSelected(
-              pin: pin, intent: request.intent, selectedSession: try store.selectionSession(),
-              policy: .credential, deadline: try XCTUnwrap(request.deadline), current: { true })
-            outcome = result.outcome == .ok
-              ? .success(result.continuation)
-              : .failure(IOSMultiWalletStore.failure(for: result.outcome))
+            let grant = try Self.rustAuthorizeSelected(
+              store: store, kind: VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
+              material: request.intent, pin: pin, policy: .credential, verificationOnly: false)
+            outcome = .success(grant)
           } catch {
             outcome = .failure((error as? IOSVaultFailure) ?? .storage)
           }
@@ -11608,10 +11670,10 @@ final class VaultTests: XCTestCase {
       let credential = IOSWalletPIN()
       defer { credential.erase() }
       [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = credential.append($0) }
-      let verified = try store.verifySelectedOperation(pin: credential, lease: authorization, purpose: .networkSwitch,
-        selectedSession: store.selectionSession(), policy: .credential,
-        deadline: IOSMonotonicClock.now() + 120, current: { true })
-      XCTAssertEqual(verified.outcome, .ok)
+      let verified = try Self.rustAuthorizeSelected(
+        store: store, kind: VAULT_CREDENTIAL_KIND_NETWORK_SWITCH,
+        material: authorization, pin: credential, policy: .credential, verificationOnly: true)
+      XCTAssertTrue(verified.isEmpty)
     }
     let begun = binding.withBytes { generation in
       authorization.withUnsafeBytes { proof in
@@ -12552,11 +12614,10 @@ final class VaultTests: XCTestCase {
     let pin = IOSWalletPIN()
     defer { pin.erase() }
     [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-    let verified = try store.verifySelectedOperation(
-      pin: pin, lease: lease, selectedSession: store.selectionSession(),
-      policy: .credential, deadline: IOSMonotonicClock.now() + 120, current: { true })
-    XCTAssertEqual(verified.outcome, .ok)
-    XCTAssertTrue(verified.continuation.isEmpty)
+    let verified = try Self.rustAuthorizeSelected(
+      store: store, kind: VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
+      material: lease, pin: pin, policy: .credential, verificationOnly: true)
+    XCTAssertTrue(verified.isEmpty)
     let pairing = vault_custody_export_finish(begun.lease)
     defer { vault_mobile_free(pairing.response) }
     XCTAssertEqual(pairing.status, 0)

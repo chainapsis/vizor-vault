@@ -48,6 +48,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     var isCurrent: Bool { lock.lock(); defer { lock.unlock() }; return current }
   }
 
+  private let authorizeSetup: ((IOSWalletCredentialMethod, @escaping (Result<Data, IOSVaultFailure>) -> Void) -> Void)?
   private let authorizePIN: (IOSWalletPIN, @escaping () -> Bool) throws -> IOSWalletAttemptResult
   private let commitAuthorized: (Data, IOSVaultAnswers, VaultNativeToken,
     IOSVaultBiometrics.PendingEnrollment?, @escaping () -> Bool) throws -> IOSWalletAttemptResult
@@ -92,8 +93,10 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     storageOwner: IOSVaultStorageGate.Owner,
     worker: DispatchQueue,
     preserveLockedAddition: Bool = false,
+    authorizeSetup: ((IOSWalletCredentialMethod, @escaping (Result<Data, IOSVaultFailure>) -> Void) -> Void)? = nil,
     presentPIN: @escaping PINPresenter
   ) {
+    self.authorizeSetup = authorizeSetup
     authorizePIN = { pin, current in
       try store.authorizeDraftPIN(pin, interactiveSetup: true, current: current)
     }
@@ -136,6 +139,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       IOSWalletCredentialIdentity
     ) throws -> Void = { try IOSVaultBiometrics.shared.retire($0) }
   ) {
+    self.authorizeSetup = nil
     self.authorizePIN = authorizePIN
     self.commitAuthorized = commitAuthorized
     self.storageOwner = storageOwner
@@ -157,7 +161,41 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     setupReady = completion
     do { use = try storageOwner.acquireUse() }
     catch { finish(.failure((error as? IOSVaultFailure) ?? .storage)); return }
-    presentSetPIN(credentialMethod: setupMethod)
+    if let authorizeSetup {
+      runRustSetupAuthorization(authorizeSetup)
+    } else {
+      presentSetPIN(credentialMethod: setupMethod)
+    }
+  }
+
+  private func runRustSetupAuthorization(
+    _ authorizeSetup: (IOSWalletCredentialMethod, @escaping (Result<Data, IOSVaultFailure>) -> Void) -> Void
+  ) {
+    running = true
+    authorizeSetup(setupMethod) { [weak self] result in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.running = false
+        switch result {
+        case .success(let grant):
+          self.authorization = grant
+          guard self.lifetime.isCurrent, self.use?.isCurrent == true else {
+            self.finish(.failure(self.deferredPINFailure ?? .cancelled)); return
+          }
+          guard grant.count == 32, grant.contains(where: { $0 != 0 }),
+                let ready = self.setupReady else {
+            self.finish(.failure(.storage)); return
+          }
+          if self.setupWantsBiometrics { self.prepareSetupBiometrics(ready: ready) }
+          else { self.finishBiometricChoice(ready: ready) }
+        case .failure(let failure):
+          guard self.lifetime.isCurrent, self.use?.isCurrent == true else {
+            self.finish(.failure(self.deferredPINFailure ?? failure)); return
+          }
+          self.finish(.failure(failure))
+        }
+      }
+    }
   }
 
   func chooseSetupCredential(_ method: IOSWalletCredentialMethod, useBiometrics: Bool,
@@ -174,15 +212,20 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     precondition(Thread.isMainThread)
     guard setupReady != nil, use?.isCurrent == true, pinController == nil,
           !running, !closed, lifetime.isCurrent else { throw IOSVaultFailure.cancelled }
-    presentSetPIN(credentialMethod: setupMethod)
+    if let authorizeSetup {
+      runRustSetupAuthorization(authorizeSetup)
+    } else {
+      presentSetPIN(credentialMethod: setupMethod)
+    }
   }
 
   @discardableResult
   func returnToSetupChoice() -> Bool {
     precondition(Thread.isMainThread)
-    guard !closed, !running, !started, authorization == nil,
+    guard !closed, !started, authorization == nil,
           setupReady != nil, lifetime.isCurrent, use?.isCurrent == true,
           let setupMethodBack else { return false }
+    if running && authorizeSetup == nil { return false }
     firstPIN?.erase(); firstPIN = nil
     let prompt = pinController
     pinController = nil
@@ -193,9 +236,11 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
 
   func rewindCredentialConfirmation() -> Bool {
     precondition(Thread.isMainThread)
-    guard !closed, !running, !started, authorization == nil, firstPIN != nil,
-          pinController?.purpose == .confirm, setupReady != nil,
-          lifetime.isCurrent, use?.isCurrent == true else { return false }
+    guard !closed, !started, authorization == nil,
+          setupReady != nil, lifetime.isCurrent, use?.isCurrent == true else { return false }
+    if authorizeSetup == nil {
+      guard !running, firstPIN != nil, pinController?.purpose == .confirm else { return false }
+    }
     firstPIN?.erase(); firstPIN = nil
     let prompt = pinController; pinController = nil
     prompt?.settle()
@@ -385,7 +430,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private func prepareSetupBiometrics(
     ready: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
-    guard let pinController, lifetime.isCurrent, !closed else {
+    guard (pinController != nil || authorizeSetup != nil), lifetime.isCurrent, !closed else {
       finish(.failure(.cancelled)); return
     }
     // Enrollment is accepted native work. Revocation invalidates its context,
@@ -412,7 +457,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       }
     }
     do {
-      try pinController.beginBiometrics()
+      if let pinController { try pinController.beginBiometrics() }
       guard current(), self.use?.isCurrent == true else { throw IOSVaultFailure.cancelled }
       #if DEBUG
       if let prepare = self.testPrepareBiometricEnrollment {
@@ -430,16 +475,17 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private func finishBiometricChoice(
     ready: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
-    guard let pinController, lifetime.isCurrent, !closed else {
+    guard (pinController != nil || authorizeSetup != nil), lifetime.isCurrent, !closed else {
       running = false
       finish(.failure(.cancelled)); return
     }
     // Native phase settlement is independent of Flutter presentation.
     running = false
+    let settledPrompt = pinController
     self.pinController = nil
     setupReady = nil
     ready(.success(()))
-    pinController.settle()
+    settledPrompt?.settle()
   }
 
   private func presentPINPhase(
