@@ -738,7 +738,41 @@ fn ending_ticket_during_prepare_releases_late_staged_token_for_live_and_replaced
             "replaced={replaced}: the staged entry is retired from the gate"
         );
         if let Some(next) = replacement {
-            let _ = p_cancel(next, VAULT_PRESENTATION_WRITE_REASON_USER, NOW + 2);
+            let snap = p_snapshot(next);
+            assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_ROOT_READ);
+            let (work, revision, _) = p_work(next);
+            assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
+            assert_eq!(revision, snap.revision);
+            assert_eq!(
+                p_work_done(
+                    next,
+                    work,
+                    VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+                    revision,
+                    &root,
+                    NOW + 2,
+                )
+                .reply,
+                VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+            );
+            for index in 0..4 {
+                let result = p_step(next, NOW + 3 + index);
+                assert!(
+                    matches!(
+                        result.reply,
+                        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+                            | VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED
+                    ),
+                    "replacement flow step {index}: {}",
+                    result.reply
+                );
+            }
+            let terminal = p_snapshot(next);
+            assert_eq!(terminal.action, 0);
+            assert_eq!(
+                terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED,
+                "a later flow completes after the ended ticket released its late token"
+            );
             assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
         }
     }
@@ -1299,6 +1333,52 @@ fn user_cancel_after_real_commit_finishes_ack_and_readback_without_locking() {
     assert_eq!(avatar, AVATAR);
     assert_eq!(shown_session, selected_session().to_vec());
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    // A second protected presentation write starts clean after the completed rename.
+    let next = new_ticket();
+    let next_session = selected_session();
+    let started = presentation_begin(
+        next,
+        &next_session,
+        b"Second Name",
+        7,
+        NOW + 10,
+        FOREGROUND,
+    );
+    assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    let root_snap = p_snapshot(next);
+    let (work, revision, _) = p_work(next);
+    assert_eq!(work, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ);
+    assert_eq!(revision, root_snap.revision);
+    assert_eq!(
+        p_work_done(
+            next,
+            work,
+            VAULT_PRESENTATION_WRITE_WORK_RESULT_OK,
+            revision,
+            &root,
+            NOW + 10,
+        )
+        .reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    for index in 0..4 {
+        let result = p_step(next, NOW + 11 + index);
+        assert!(
+            matches!(
+                result.reply,
+                VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+                    | VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED
+            ),
+            "second flow step {index}: {}",
+            result.reply
+        );
+    }
+    let second_terminal = p_snapshot(next);
+    assert_eq!(second_terminal.action, 0);
+    assert_eq!(
+        second_terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED
+    );
+    assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
 }
 
 #[test]
