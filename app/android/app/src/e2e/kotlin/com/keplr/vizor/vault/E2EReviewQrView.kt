@@ -941,7 +941,7 @@ internal class E2EReviewQrView(
     }
 
     private fun runAction(completion: () -> Unit) {
-        if (closed) { completion(); return }
+        if (closed || syntheticPumpEverStarted) { completion(); return }
         syntheticPumpEverStarted = true
         syntheticPumpRunning = true
         if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.started(captureRecord)
