@@ -108,7 +108,7 @@ pub use viewing_api::{
     VaultPrivacyCoverResult, VaultSessionSnapshotResult, VaultSessionTransitionResult,
     VaultViewingInstallResult, VaultWalletContextCheckResult, vault_address_verify,
     vault_camera_reserve, vault_camera_snapshot, vault_credential_ack_action,
-    vault_credential_begin, vault_credential_biometric_done, vault_credential_cancel,
+    vault_credential_authorized_read, vault_credential_begin, vault_credential_biometric_done, vault_credential_cancel,
     vault_credential_probe, vault_credential_prompt, vault_credential_prompt_done,
     vault_credential_snapshot, vault_credential_step, vault_credential_submit,
     vault_credential_take_grant, vault_credential_token, vault_credential_work,

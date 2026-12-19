@@ -152,6 +152,11 @@ pub(crate) fn lock() -> StepReply {
     call(6, [&[]; 8])
 }
 
+/// Command 5: bounded authorized read bound to the exact intent and grant.
+pub(crate) fn authorized_read(root: &[u8], intent: &[u8], grant: &[u8]) -> StepReply {
+    call(5, [root, &[], &[], &[], intent, &[], &[], grant])
+}
+
 #[cfg(test)]
 #[derive(Clone, Copy)]
 pub(crate) enum TestStep {

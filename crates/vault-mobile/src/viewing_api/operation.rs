@@ -32,6 +32,7 @@ use crate::{VaultMobileBuffer, VaultNativeStatus, into_buffer};
 use std::sync::Arc;
 use vault_store::multi_wallet::RootRecord;
 use zeroize::{Zeroize, Zeroizing};
+mod post_grant;
 
 /// Native reads the snapshot and executes the ordered action bits.
 pub const LIFECYCLE_EFFECT_CREDENTIAL_CHANGED: u32 = 1 << 30;
@@ -3275,6 +3276,39 @@ pub(super) fn credential_follow(now_ms: u64, result: &mut VaultLifecycleResult) 
             .map_or_else(Vec::new, |flow| std::mem::take(&mut flow.dropped_grants))
     };
     release_dropped_grants(dropped);
+}
+
+/// Bounded authorized read for a completed selected-wallet re-authorization
+/// (kinds 4..=7). Consumes the flow's terminal one-use grant via wallet command
+/// 5, releases it with command 10 after dropping the Viewing lock, and returns
+/// the bounded 80-byte protected record in `bytes`. Free it with
+/// `vault_mobile_free`.
+/// # Safety
+/// `root` and `intent` must be readable for their stated lengths during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_credential_authorized_read(
+    ticket: u64,
+    root: *const u8,
+    root_len: usize,
+    intent: *const u8,
+    intent_len: usize,
+    now_ms: u64,
+) -> VaultCredentialWork {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        post_grant::authorized_read(ticket, root, root_len, intent, intent_len, now_ms)
+    }))
+    .unwrap_or_else(|_| {
+        lock_after_credential_panic();
+        VaultCredentialWork {
+            status: VaultNativeStatus::Internal,
+            work: VAULT_CREDENTIAL_WORK_NONE,
+            revision: 0,
+            reserved: 0,
+            bytes: VaultMobileBuffer::empty(),
+        }
+    });
+    release_pending_grants();
+    result
 }
 
 #[cfg(test)]
