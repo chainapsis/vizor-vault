@@ -4720,13 +4720,16 @@ final class AppFlowUITests: XCTestCase {
 
   private func leaveSetupLock() {
     wait(identifier: "vault.screen.setup_lock")
-    let back = element(identifier: "vault.screen.setup_lock")
-      .descendants(matching: .any)["vault.action.back"]
+    // The screen marker is an accessibility peer of its controls, not their parent.
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      back.exists && back.isEnabled && back.isHittable
+      let back = self.element(identifier: "vault.action.back")
+      return !self.element(identifier: "vault.screen.credential").exists &&
+        back.exists && back.isEnabled && back.isHittable
     }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
-    back.tap()
+    XCTAssertNotNil(resolvedAction(identifier: "vault.action.back",
+      ownerScreen: "vault.screen.setup_lock", requireButton: true))
+    element(identifier: "vault.action.back").tap()
   }
 
   private func enterVaultPassword(_ password: String) {
