@@ -119,28 +119,31 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
     )
 
     internal fun cameraFlowFailure(lease: RustCameraLease, reason: VaultFailureCode) {
-        val admission = currentCapture?.source?.admission ?: return
-        when (admission.purpose) {
-            CameraPurpose.UNIFIED -> activity.unifiedScans.cameraFailure(admission.handle, reason)
-            CameraPurpose.REQUEST_REVIEW -> activity.sharedSpends.cancelHandle(admission.handle)
-            CameraPurpose.RECEIVE_ADDRESS -> activity.addressScans.cancelHandle(admission.handle)
+        if (currentCapture == null) return
+        when (lease.purpose) {
+            CameraPurpose.UNIFIED -> activity.unifiedScans.cameraFailure(lease.handle, reason)
+            CameraPurpose.REQUEST_REVIEW -> activity.sharedSpends.cancelHandle(lease.handle)
+            CameraPurpose.RECEIVE_ADDRESS -> activity.addressScans.cancelHandle(lease.handle)
         }
     }
 
     internal fun onCameraFenced(lease: RustCameraLease) {
-        val admission = currentCapture?.source?.admission ?: return
-        if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedScans.cameraFenced(admission.handle)
+        if (currentCapture == null) return
+        if (lease.purpose == CameraPurpose.UNIFIED) activity.unifiedScans.cameraFenced(lease.handle)
     }
 
-    internal fun onCameraCaptureClosed(lease: RustCameraLease) {
-        val admission = currentCapture?.source?.admission ?: return
-        when (admission.purpose) {
-            CameraPurpose.RECEIVE_ADDRESS -> activity.addressScans.cameraStopped(admission.handle)
-            CameraPurpose.UNIFIED -> activity.unifiedScans.cameraClosed(admission.handle)
+    internal fun onCameraCaptureClosed(lease: RustCameraLease): Boolean {
+        if (currentCapture == null) return false
+        return when (lease.purpose) {
+            CameraPurpose.RECEIVE_ADDRESS -> activity.addressScans.cameraStopped(lease.handle)
+            CameraPurpose.UNIFIED -> {
+                activity.unifiedScans.cameraClosed(lease.handle)
+                true
+            }
             CameraPurpose.REQUEST_REVIEW -> {
-                if (activity.sharedSpends.ownsCamera(admission.handle)) {
-                    activity.sharedSpends.cameraStoppedAfterEvent64(admission.handle)
-                }
+                if (activity.sharedSpends.ownsCamera(lease.handle)) {
+                    activity.sharedSpends.cameraStoppedAfterEvent64(lease.handle)
+                } else false
             }
         }
     }
@@ -478,8 +481,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                     !round && !capturedRound && host.nativeScope == null && !activity.sharedSpends.hasOwner &&
                     !activity.sharedSpends.hasCleanupFault && currentCapture?.let { record ->
                         record.source.id == id && record.closedAndDrained && record.presentationReleased &&
-                            !record.hasCleanupFault && (record.selectedBinding?.handle ?: record.source.handle) == handle &&
-                            (record.source.admission.purpose == CameraPurpose.REQUEST_REVIEW ||
+                            !record.hasCleanupFault && record.currentHandle == handle &&
+                            (record.purpose == CameraPurpose.REQUEST_REVIEW ||
                                 record.selectedBinding != null)
                     } == true) {
                     result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id))
@@ -487,7 +490,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                 else if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle) ||
                     (!round && !capturedRound && cleanupId == id && !activity.sharedSpends.ownsUnifiedRound(id, handle))) invalid()
                 else if (cleanupScope != null && currentCapture?.let { it.source.rootGeneration == cleanupScope.captureRootGeneration &&
-                    it.source.id == id && (it.selectedBinding?.handle ?: it.source.handle) != handle } == true &&
+                    it.source.id == id && it.currentHandle != handle } == true &&
                     !activity.sharedSpends.ownsUnifiedRound(id, handle)) {
                     result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id))
                 }

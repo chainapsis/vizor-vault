@@ -604,6 +604,10 @@ internal class E2EReviewQrView(
     @Volatile private var fenced = false
     @Volatile private var selectedConsumer: CameraAdmission? = null
     private var physicalClosed = false
+    private var pendingAddressReply: String? = null
+    private var pendingSharedAccepted: ByteArray? = null
+    private var pendingSharedHandle: String? = null
+    private var pendingSharedWasRunning = false
     private val stopCounted = AtomicBoolean()
     private val cleanupStarted = AtomicBoolean()
 
@@ -687,13 +691,10 @@ internal class E2EReviewQrView(
                         val posted = main.post {
                             try {
                                 if (!mainDebt.canRun || closed || !activity.isCameraActive(consumer)) return@post
-                                check(activity.acceptAddressCamera(consumer, checkNotNull(addressInput).second))
-                                captureRecord.close { outcome ->
-                                    if (outcome.isSuccess && activity.confirmAddressCameraStopped(consumer)) {
-                                        val response = JSONObject().put("ok", true).put("handle", consumer.handle)
-                                            .put("status", "addressAccepted").toString().encodeToByteArray()
-                                        emitResult(response)
-                                    }
+                                pendingAddressReply = "addressAccepted"
+                                if (!activity.acceptAddressCamera(consumer, checkNotNull(addressInput).second)) {
+                                    pendingAddressReply = null
+                                    captureRecord.close {}
                                 }
                             } finally { mainDebt.close() }
                         }
@@ -756,21 +757,14 @@ internal class E2EReviewQrView(
             check(index == sourceFrames.lastIndex)
             activity.vaultBusyAtSharedPreflight = activity.nativeVault.isBusy
             check(activity.acceptSharedSpendPreflight(consumer))
-            val syntheticPumpWasRunning = syntheticPumpRunning
-            captureRecord.close { outcome ->
-                check(outcome.isSuccess)
-                val confirmed = activity.confirmSharedSpendCameraStopped(consumer)
-                activity.vaultBusyAfterSharedCameraStop = activity.nativeVault.isBusy
-                activity.sharedSpendStops.stopped(consumer.handle, syntheticPumpWasRunning, confirmed)
-                check(confirmed)
-                if (admission.purpose != CameraPurpose.UNIFIED) {
-                    val accepted = JSONObject(parsed.toString()).put("status", "sharedSpendAccepted")
-                        .toString().encodeToByteArray()
-                    recordResponse(accepted, false)
-                    emitResult(accepted)
-                }
-            }
+            pendingSharedWasRunning = syntheticPumpRunning
+            pendingSharedHandle = consumer.handle
+            pendingSharedAccepted = if (admission.purpose != CameraPurpose.UNIFIED) {
+                JSONObject(parsed.toString()).put("status", "sharedSpendAccepted")
+                    .toString().encodeToByteArray()
+            } else null
             response.fill(0)
+            RustCameraAdapter.closeWithoutSnapshot()
             return
         }
         // No flat review payload is a valid camera completion after retirement.
@@ -972,7 +966,25 @@ internal class E2EReviewQrView(
             captureRecord.observeUnbound(captureRecord.source)
             captureRecord.observeCameraClosed(captureRecord.source)
         } catch (_: Throwable) { captureRecord.failCleanup() }
-        activity.onCameraCaptureClosed(lease)
+        val confirmed = activity.onCameraCaptureClosed(lease)
+        pendingAddressReply?.let { status ->
+            pendingAddressReply = null
+            emitResult(JSONObject().put("ok", true).put("handle", lease.handle)
+                .put("status", status).toString().encodeToByteArray())
+        }
+        pendingSharedHandle?.let { handle ->
+            val accepted = pendingSharedAccepted
+            pendingSharedHandle = null
+            pendingSharedAccepted = null
+            activity.vaultBusyAfterSharedCameraStop = activity.nativeVault.isBusy
+            activity.sharedSpendStops.stopped(handle, pendingSharedWasRunning, confirmed)
+            check(confirmed)
+            accepted?.let {
+                recordResponse(it, false)
+                emitResult(it)
+                it.fill(0)
+            }
+        }
     }
 
     fun rejectStale() {

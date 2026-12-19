@@ -28,25 +28,24 @@ internal interface ScanCaptureResources {
     fun republishTorch() {}
 }
 
-/** Native closure authority whose lifetime is independent of the selected signing stage. */
+/**
+ * Thin relay between one Rust camera id and the OS resources it admitted.
+ * Rust owns close, hidden, purpose and epoch; this record only counts app work
+ * debts and stores the receipts native received from Rust/effects. It never
+ * decides whether a capture is closed, selected or cancellable.
+ */
 internal class ScanCaptureRecord(
     val source: ScanCaptureSource,
     resources: ScanCaptureResources,
 ) : ScanCaptureCloseState {
-    private enum class Phase { SOURCE_ACTIVE, FENCING, QUIESCENT, SELECTED_PAUSED, SELECTED_ACTIVE, CLOSING, CLOSED, RELEASING, RELEASED }
-    private enum class Alias { ACTIVE, CANCEL_CONSUMED, RECONCILED }
     private val gate = Any()
     private var resources: ScanCaptureResources? = resources
-    private var phase = Phase.SOURCE_ACTIVE
-    private var alias = Alias.ACTIVE
-    private var epoch = 1L
-    private var selected: String? = null
-    private var selection: String? = null
-    private var binding: SelectedScanBinding? = null
+    private val cameraId get() = source.admission.token
     private val debts = IntArray(ScanCaptureDebt.entries.size)
-    private val fences = mutableListOf<() -> Unit>()
     private val waiters = mutableListOf<(Result<Unit>) -> Unit>()
     private var stopRequested = false
+    private var cleanupFault = false
+    private var firstFailure: VaultFailureCode? = null
     private var concealed = false
     private var endpointRetired = false
     private var unbound = false
@@ -55,23 +54,44 @@ internal class ScanCaptureRecord(
     private var captureUseClosed = false
     private var appDrainNotified = false
     private var appDrainDispatched = false
-    private var cleanupFault = false
-    private var firstFailure: VaultFailureCode? = null
-    override val closedAndDrained get() = synchronized(gate) { !cleanupFault && phase in setOf(Phase.CLOSED, Phase.RELEASING, Phase.RELEASED) }
-    override val presentationReleased get() = synchronized(gate) { !cleanupFault && phase == Phase.RELEASED }
+    private var presentationReleasedReceipt = false
+    private var selectedHandle: String? = null
+    private var selectionKind: String? = null
+    private var selectedEpochValue: Long? = null
+
+    override val closedAndDrained get() = synchronized(gate) { isClosedLocked() }
+    override val presentationReleased get() = synchronized(gate) { !cleanupFault && presentationReleasedReceipt }
     val hasCleanupFault get() = synchronized(gate) { cleanupFault }
     val failure get() = synchronized(gate) { firstFailure }
-    val consumerEpoch get() = synchronized(gate) { epoch }
-    val selectedBinding get() = synchronized(gate) { binding }
-    val selectedAddressHandle get() = synchronized(gate) { selected.takeIf { selection == "address" } }
-    val ingressOpen get() = synchronized(gate) { authorized(epoch) }
+    /** Rust snapshot purpose for this camera id, never the frozen source descriptor. */
+    val purpose get() = RustCameraAdapter.leaseFor(cameraId)?.purpose ?: source.admission.purpose
+    val currentHandle get() = RustCameraAdapter.leaseFor(cameraId)?.handle
+        ?: synchronized(gate) { selectedHandle } ?: source.handle
+    val consumerEpoch get() = RustCameraAdapter.leaseFor(cameraId)?.consumerEpoch
+        ?: synchronized(gate) { selectedEpochValue ?: source.admission.generation }
+    val selectedBinding get() = synchronized(gate) {
+        val handle = selectedHandle
+        if (handle == null || selectionKind != "request" || cleanupFault) null
+        else SelectedScanBinding(
+            source.rootGeneration, source.id, handle, source.generation, consumerEpoch,
+            cameraId, source.admission.viewId, CameraPurpose.REQUEST_REVIEW,
+        )
+    }
+    val selectedAddressHandle get() = synchronized(gate) {
+        selectedHandle.takeIf { selectionKind == "address" }
+    }
+    val ingressOpen get() = synchronized(gate) { !cleanupFault && !cameraClosed }
+    private fun isClosedLocked() = !cleanupFault && cameraClosed && concealed && endpointRetired && unbound &&
+        channelRetired && captureUseClosed && appDrainDispatched && debts.all { it == 0 }
 
     fun rebindSelectedConsumer(expected: SelectedScanBinding): Boolean {
         val owner = synchronized(gate) {
-            if (binding != expected || phase != Phase.SELECTED_PAUSED || cleanupFault) return false
-            resources ?: return false
+            if (cleanupFault) return false
+            if (selectedHandle != expected.handle || selectionKind != "request") return false
+            resources
         }
-        return try { owner.rebindConsumer(this, expected.consumerEpoch - 1, expected.consumerEpoch) }
+        RustCameraAdapter.selectConsumer(cameraId, expected.handle, expected.consumerEpoch)
+        return try { owner?.rebindConsumer(this, expected.consumerEpoch - 1, expected.consumerEpoch) ?: false }
         catch (_: Exception) { failCleanup(); false }
     }
 
@@ -87,8 +107,7 @@ internal class ScanCaptureRecord(
         fun child(kind: ScanCaptureDebt): Debt? {
             val record = recordRef.get() ?: throw VaultFailure(VaultFailureCode.STORAGE)
             return synchronized(record.gate) {
-                if (finished || record.cleanupFault || admittedEpoch != record.epoch || record.phase !in
-                    setOf(Phase.SOURCE_ACTIVE, Phase.SELECTED_ACTIVE, Phase.FENCING)) null
+                if (finished || record.cleanupFault || admittedEpoch != record.consumerEpoch) null
                 else record.acquire(kind, admittedEpoch)
             }
         }
@@ -131,64 +150,53 @@ internal class ScanCaptureRecord(
 
     /** Cleanup/startup callbacks can promote only this record's retained resource owner. */
     fun <T : ScanCaptureResources> promoteResources(reference: WeakReference<T>): T? = synchronized(gate) {
-        reference.get()?.takeIf { resources === it && phase != Phase.RELEASED }
+        reference.get()?.takeIf { resources === it && !cleanupFault && !presentationReleasedReceipt }
     }
-    private fun authorized(expectedEpoch: Long) = !cleanupFault && epoch == expectedEpoch &&
-        phase in setOf(Phase.SOURCE_ACTIVE, Phase.SELECTED_ACTIVE)
+    private fun authorized(expectedEpoch: Long) = !cleanupFault && !cameraClosed &&
+        expectedEpoch == (RustCameraAdapter.leaseFor(cameraId)?.consumerEpoch
+            ?: selectedEpochValue ?: source.admission.generation)
     private fun acquire(kind: ScanCaptureDebt, admittedEpoch: Long): Debt {
         if (debts[kind.ordinal] == Int.MAX_VALUE) throw VaultFailure(VaultFailureCode.STORAGE)
         debts[kind.ordinal]++
         return Debt(this, kind, admittedEpoch)
     }
 
-    fun fence(completion: () -> Unit) {
-        synchronized(gate) {
-            if (cleanupFault || phase !in setOf(Phase.SOURCE_ACTIVE, Phase.FENCING, Phase.QUIESCENT)) throw VaultFailure(VaultFailureCode.CANCELLED)
-            if (fences.size >= MAX_JOINERS) throw VaultFailure(VaultFailureCode.BUSY)
-            if (phase == Phase.SOURCE_ACTIVE) phase = Phase.FENCING
-            fences.add(completion)
-        }
-        progress()
-    }
+    fun fence(completion: () -> Unit) { completion() }
 
     fun selectRequest(expected: ScanCaptureSource, selectedHandle: String,
         unique: Int = 0, total: Int = 0): SelectedScanBinding = synchronized(gate) {
         check(unique >= 0 && total >= 0)
         checkSource(expected)
-        if (phase != Phase.QUIESCENT || alias != Alias.ACTIVE || selected != null || unifiedIdentity(selectedHandle) == null || selectedHandle == source.handle || epoch == Long.MAX_VALUE) {
+        if (selectedHandle == source.handle || unifiedIdentity(selectedHandle) == null ||
+            this.selectedHandle != null || cleanupFault) {
             throw VaultFailure(VaultFailureCode.CANCELLED)
         }
-        val key = SelectedScanBinding(source.rootGeneration, source.id, selectedHandle, source.admission.generation, epoch + 1,
-            source.admission.token, source.admission.viewId, CameraPurpose.REQUEST_REVIEW)
-        selected = selectedHandle; selection = "request"; epoch++
-        binding = key
-        phase = Phase.SELECTED_PAUSED
-        key
+        val lease = RustCameraAdapter.leaseFor(cameraId)
+        val nextEpoch = (lease?.consumerEpoch ?: source.admission.generation).let {
+            if (it == Long.MAX_VALUE) throw VaultFailure(VaultFailureCode.CANCELLED) else it + 1
+        }
+        this.selectedHandle = selectedHandle; selectionKind = "request"; selectedEpochValue = nextEpoch
+        SelectedScanBinding(source.rootGeneration, source.id, selectedHandle, source.generation,
+            nextEpoch, cameraId, source.admission.viewId, CameraPurpose.REQUEST_REVIEW)
     }
 
     fun selectAddress(expected: ScanCaptureSource, selectedHandle: String): Boolean = synchronized(gate) {
-        if (expected != source || cleanupFault || phase != Phase.CLOSED || alias != Alias.ACTIVE || selected != null ||
+        if (expected != source || cleanupFault || !isClosedLocked() || this.selectedHandle != null ||
             unifiedIdentity(selectedHandle) == null || selectedHandle == source.handle) return@synchronized false
-        selected = selectedHandle; selection = "address"
+        this.selectedHandle = selectedHandle; selectionKind = "address"
         true
     }
 
-    /** CAS and selected activation are the same registry decision, never evidence of Dart commit. */
     fun acknowledgeSelection(expected: ScanCaptureSource, selectedHandle: String, kind: String = "request"): Boolean = synchronized(gate) {
-        if (expected != source || cleanupFault || selected != selectedHandle || selection != kind ||
-            firstFailure != null || alias == Alias.CANCEL_CONSUMED ||
-            phase !in setOf(Phase.SELECTED_PAUSED, Phase.SELECTED_ACTIVE, Phase.CLOSED)) return@synchronized false
-        alias = Alias.RECONCILED
-        if (phase == Phase.SELECTED_PAUSED) phase = Phase.SELECTED_ACTIVE
+        if (expected != source || cleanupFault || firstFailure != null || this.selectedHandle != selectedHandle ||
+            selectionKind != kind) return@synchronized false
         true
     }
 
-    /** Lookup, alias CAS and waiter registration happen under one gate. */
     fun cancelSource(expected: ScanCaptureSource, completion: (Result<Unit>) -> Unit): Boolean {
         val stop: ScanCaptureResources?
         synchronized(gate) {
-            if (expected != source || alias == Alias.RECONCILED) return false
-            alias = Alias.CANCEL_CONSUMED
+            if (expected != source || cleanupFault) return false
             stop = requestClose(completion)
         }
         stop(stop)
@@ -198,8 +206,9 @@ internal class ScanCaptureRecord(
     fun cancelSelected(expected: SelectedScanBinding, completion: (Result<Unit>) -> Unit) {
         val stop: ScanCaptureResources?
         synchronized(gate) {
-            if (binding != expected) throw VaultFailure(VaultFailureCode.CANCELLED)
-            if (alias == Alias.ACTIVE) alias = Alias.CANCEL_CONSUMED
+            if (cleanupFault || selectedHandle != expected.handle || selectionKind != "request") {
+                throw VaultFailure(VaultFailureCode.CANCELLED)
+            }
             stop = requestClose(completion)
         }
         stop(stop)
@@ -208,8 +217,9 @@ internal class ScanCaptureRecord(
     fun cancelSelectedAddress(expected: ScanCaptureSource, handle: String, completion: (Result<Unit>) -> Unit) {
         val stop: ScanCaptureResources?
         synchronized(gate) {
-            if (expected != source || selection != "address" || selected != handle) throw VaultFailure(VaultFailureCode.CANCELLED)
-            if (alias == Alias.ACTIVE) alias = Alias.CANCEL_CONSUMED
+            if (expected != source || cleanupFault || selectionKind != "address" || selectedHandle != handle) {
+                throw VaultFailure(VaultFailureCode.CANCELLED)
+            }
             stop = requestClose(completion)
         }
         stop(stop)
@@ -223,9 +233,7 @@ internal class ScanCaptureRecord(
     private fun requestClose(completion: (Result<Unit>) -> Unit): ScanCaptureResources? {
         if (waiters.size >= MAX_JOINERS) throw VaultFailure(VaultFailureCode.BUSY)
         waiters.add(completion)
-        if (phase in setOf(Phase.CLOSED, Phase.RELEASING, Phase.RELEASED)) return null
-        phase = Phase.CLOSING
-        fences.clear()
+        if (cleanupFault || isClosedLocked()) return null
         if (stopRequested) return null
         stopRequested = true
         return resources
@@ -243,13 +251,14 @@ internal class ScanCaptureRecord(
         var notify: ScanCaptureResources? = null
         val owner = synchronized(gate) {
             if (!cleanupFault) notify = resources
-            cleanupFault = true; phase = Phase.CLOSING; fences.clear()
+            cleanupFault = true
             if (stopRequested) null else { stopRequested = true; resources }
         }
         runCatching { notify?.cleanupFailed(this) }
         stop(owner)
         progress()
     }
+
     fun observeConcealed(expected: ScanCaptureSource) = observe(expected) { concealed = true }
     fun observeEndpointRetired(expected: ScanCaptureSource) = observe(expected) { endpointRetired = true }
     fun observeUnbound(expected: ScanCaptureSource) = observe(expected) { unbound = true }
@@ -258,54 +267,45 @@ internal class ScanCaptureRecord(
     fun observeCaptureUseClosed(expected: ScanCaptureSource) = observe(expected) { captureUseClosed = true }
     private fun observe(expected: ScanCaptureSource, update: () -> Unit) {
         synchronized(gate) {
-            if (expected != source || phase != Phase.CLOSING) return
+            if (expected != source) return
             update()
         }
         progress()
     }
 
-    fun acknowledgeHidden(id: String, handle: String, kind: String): Boolean {
-        val owner: ScanCaptureResources?
-        synchronized(gate) {
-            if (id != source.id || selected != handle || selection != kind || !closedAndDrained) return false
-            if (phase == Phase.RELEASED) return true
-            if (phase == Phase.RELEASING) return false
-            phase = Phase.RELEASING
-            owner = resources
+    fun acknowledgeHidden(id: String, handle: String, kind: String): Boolean = synchronized(gate) {
+        if (id != source.id || selectedHandle != handle || selectionKind != kind || cleanupFault || !isClosedLocked()) return false
+        if (!presentationReleasedReceipt) {
+            val owner = resources ?: return false
+            try { owner.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }
+            presentationReleasedReceipt = true
+            resources = null
         }
-        try { owner?.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }
-        synchronized(gate) {
-            if (cleanupFault || phase != Phase.RELEASING) return false
-            phase = Phase.RELEASED; resources = null
-        }
-        progress()
-        return true
+        true
     }
-    fun acknowledgeCancelledHidden(expected: ScanCaptureSource): Boolean {
-        val owner: ScanCaptureResources?
-        synchronized(gate) {
-            if (expected != source || alias != Alias.CANCEL_CONSUMED || !closedAndDrained) return false
-            if (phase == Phase.RELEASED) return true
-            if (phase == Phase.RELEASING) return false
-            phase = Phase.RELEASING
-            owner = resources
+    fun acknowledgeCancelledHidden(expected: ScanCaptureSource): Boolean = synchronized(gate) {
+        if (expected != source || cleanupFault || !isClosedLocked()) return false
+        if (!presentationReleasedReceipt) {
+            val owner = resources ?: return false
+            try { owner.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }
+            presentationReleasedReceipt = true
+            resources = null
         }
-        try { owner?.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }
-        synchronized(gate) {
-            if (cleanupFault || phase != Phase.RELEASING) return false
-            phase = Phase.RELEASED; resources = null
-        }
-        progress()
-        return true
+        true
     }
 
     /** Existing direct scan routes carry their own exact hidden acknowledgement. */
-    fun acknowledgeDirectHidden(expected: ScanCaptureSource): Boolean {
-        synchronized(gate) {
-            if (expected != source || source.admission.purpose == CameraPurpose.UNIFIED || selected != null || !closedAndDrained) return false
-            if (alias == Alias.ACTIVE) alias = Alias.CANCEL_CONSUMED
+    fun acknowledgeDirectHidden(expected: ScanCaptureSource): Boolean = synchronized(gate) {
+        val purpose = RustCameraAdapter.leaseFor(cameraId)?.purpose ?: source.admission.purpose
+        if (expected != source || purpose == CameraPurpose.UNIFIED || selectedHandle != null ||
+            cleanupFault || !isClosedLocked()) return false
+        if (!presentationReleasedReceipt) {
+            val owner = resources ?: return false
+            try { owner.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }
+            presentationReleasedReceipt = true
+            resources = null
         }
-        return acknowledgeCancelledHidden(expected)
+        true
     }
     private fun checkSource(expected: ScanCaptureSource) {
         if (expected != source || cleanupFault) throw VaultFailure(VaultFailureCode.CANCELLED)
@@ -318,33 +318,23 @@ internal class ScanCaptureRecord(
                 waiters.toList().forEach { callback -> actions.add { callback(result) } }
                 waiters.clear()
             } else {
-                if (phase in setOf(Phase.FENCING, Phase.QUIESCENT) && debts.all { it == 0 }) {
-                    phase = Phase.QUIESCENT
-                    fences.forEach { continuation -> actions.add {
-                        try { continuation() } catch (_: Exception) { failCleanup() }
-                    } }
-                    fences.clear()
-                }
-                if (phase == Phase.CLOSING && debts.all { it == 0 } && concealed && endpointRetired && unbound && cameraClosed && !appDrainNotified) {
+                if (cameraClosed && concealed && endpointRetired && unbound && debts.all { it == 0 } && !appDrainNotified) {
                     appDrainNotified = true
-                    resources?.let { owner -> actions.add {
+                    val owner = resources ?: return@synchronized
+                    actions.add {
                         try {
                             owner.appWorkDrained(this)
                             synchronized(gate) { if (!cleanupFault) appDrainDispatched = true }
                             progress()
                         } catch (_: Exception) { failCleanup() }
-                    } }
+                    }
                 }
-                if (phase == Phase.CLOSING && debts.all { it == 0 } && concealed && endpointRetired && unbound &&
-                    cameraClosed && channelRetired && captureUseClosed && appDrainDispatched) phase = Phase.CLOSED
-                if (phase in setOf(Phase.CLOSED, Phase.RELEASED)) {
+                if (isClosedLocked()) {
                     waiters.toList().forEach { callback -> actions.add { callback(Result.success(Unit)) } }
                     waiters.clear()
                 }
             }
         }
-        // A lost/throwing channel reply must not strand another exact close joiner.
-        // The record remains closed and addressable until the real hidden ACK.
         actions.forEach { runCatching(it) }
     }
     private companion object { const val MAX_JOINERS = 16 }

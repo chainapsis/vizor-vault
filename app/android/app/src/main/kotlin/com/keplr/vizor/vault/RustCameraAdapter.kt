@@ -19,7 +19,7 @@ internal enum class CameraPurpose(val rust: Int) {
 internal data class RustCameraLease(
     val cameraId: Long,
     val viewId: Int,
-    val handle: String,
+    var handle: String,
     val ownerTicket: Long,
     var consumerEpoch: Long,
     var purpose: CameraPurpose,
@@ -105,6 +105,14 @@ internal object RustCameraAdapter {
 
     fun leaseFor(cameraId: Long): RustCameraLease? = lease?.takeIf { it.cameraId == cameraId }
     fun leaseForHandle(handle: String): RustCameraLease? = lease?.takeIf { it.handle == handle }
+
+    /** Relays Rust's selected consumer handle/epoch to the host without owning it. */
+    fun selectConsumer(cameraId: Long, handle: String, epoch: Long) {
+        if (!onMainNow()) { main.post { selectConsumer(cameraId, handle, epoch) }; return }
+        val current = lease?.takeIf { it.cameraId == cameraId } ?: return
+        current.handle = handle
+        current.consumerEpoch = epoch
+    }
 
     fun reserve(ticket: Long, viewId: Int, handle: String, facts: Int): RustCameraLease? {
         if (lease != null) return null

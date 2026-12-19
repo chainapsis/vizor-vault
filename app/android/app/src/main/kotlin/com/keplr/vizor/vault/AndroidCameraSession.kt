@@ -181,15 +181,15 @@ internal sealed class AndroidCameraSession(
 
     protected fun deliverCaptureFault(record: ScanCaptureRecord) {
         if (currentCapture !== record || host.nativeScope?.captureRootGeneration != record.source.rootGeneration) return
-        if (record.source.admission.purpose == CameraPurpose.UNIFIED)
-            activity.unifiedScans.cameraFailure(record.source.handle, VaultFailureCode.STORAGE)
+        if (record.purpose == CameraPurpose.UNIFIED)
+            activity.unifiedScans.cameraFailure(record.currentHandle, VaultFailureCode.STORAGE)
     }
 
     protected fun <T> joinCaptureCancellation(id: String, handle: String?,
         nativeCleanup: (ScanCaptureRecord?, (Result<T>) -> Unit) -> Unit, completion: (Result<T>) -> Unit) {
         val scope = host.nativeScope
         val record = currentCapture?.takeIf { it.source.id == id && it.source.rootGeneration == scope?.captureRootGeneration &&
-            (handle == null || it.selectedBinding?.handle == handle || it.source.admission.purpose == CameraPurpose.REQUEST_REVIEW && it.source.handle == handle) }
+            (handle == null || it.currentHandle == handle || it.selectedBinding?.handle == handle) }
         if (record == null) { nativeCleanup(null, completion); return }
         var captureResult: Result<Unit>? = null
         var nativeResult: Result<T>? = null
@@ -216,8 +216,8 @@ internal sealed class AndroidCameraSession(
         val record = currentCapture?.takeIf { it.source.id == id } ?: return true
         val scope = host.nativeScope ?: return false
         if (scope.captureRootGeneration != record.source.rootGeneration) return false
-        if (handle != null && handle != (record.selectedBinding?.handle ?: record.source.handle)) return false
-        if (record.source.admission.purpose == CameraPurpose.UNIFIED) return record.closedAndDrained
+        if (handle != null && handle != record.currentHandle) return false
+        if (record.purpose == CameraPurpose.UNIFIED) return record.closedAndDrained
         return record.acknowledgeDirectHidden(record.source) && releaseCaptureSlot(record)
     }
 

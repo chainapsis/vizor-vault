@@ -61,15 +61,15 @@ internal class QrCameraView(
     private val lease: RustCameraLease?,
 ) : PlatformView, RustCameraHost, ScanCaptureResources {
     private val record: ScanCaptureRecord? = lease?.let { activity.createCameraCapture(it, this) }
-    private val admission: CameraAdmission? get() = record?.source?.admission
-    private fun frameAdmission(current: RustCameraLease): CameraAdmission? {
-        val source = record?.source?.admission ?: return null
-        if (current.purpose == CameraPurpose.REQUEST_REVIEW && source.purpose == CameraPurpose.UNIFIED) {
-            val binding = record?.selectedBinding ?: return null
-            return source.copy(handle = binding.handle, purpose = CameraPurpose.REQUEST_REVIEW)
-        }
-        return source
+    private val admission: CameraAdmission? get() = lease?.let {
+        CameraAdmission(it.cameraId, it.viewId, it.handle, it.consumerEpoch, it.purpose)
     }
+    private fun frameAdmission(current: RustCameraLease): CameraAdmission? =
+        record?.source?.admission?.copy(
+            handle = current.handle,
+            generation = current.consumerEpoch,
+            purpose = current.purpose,
+        )
     private var physicalCloseDone = false
     private var physicalCloseClosing = false
     private val physicalCloseWaiters = mutableListOf<(Boolean) -> Unit>()
