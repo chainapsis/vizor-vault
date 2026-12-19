@@ -251,8 +251,8 @@ internal class CameraViewDeviceLane(
         return plane
     }
 
-    private fun awaitResult(handle: ViewHandle, index: Int): JSONObject {
-        await("view result ${index + 1}") {
+    private fun awaitResult(handle: ViewHandle, index: Int, scan: String): JSONObject {
+        await("$scan camera result ${index + 1}") {
             synchronized(handle.messenger) { handle.messenger.results.size > index }
         }
         val raw = synchronized(handle.messenger) { handle.messenger.results[index] }
@@ -330,14 +330,14 @@ internal class CameraViewDeviceLane(
         return request.getJSONObject("cases").getJSONObject(name).getString("text")
     }
 
-    private fun directAddressCheck() {
+    private fun directAddressCheck(scan: String = "direct address") {
         val id = randomId()
         val started = callMap("startVaultAddressScan", mapOf("version" to 1, "id" to id))
         val handle = started["handle"] as String
         val view = createView(handle)
         startView(view)
         inject(view, "address-rotated_external")
-        val accepted = awaitResult(view, 0)
+        val accepted = awaitResult(view, 0, scan)
         check(accepted.optBoolean("ok") && accepted.optString("status") == "addressAccepted") { "Address start result: $accepted" }
         val verified = callMap("verifyVaultAddress", mapOf("version" to 1, "id" to id))
         val verification = verified["verification"] as Map<*, *>
@@ -358,7 +358,7 @@ internal class CameraViewDeviceLane(
         startView(view)
         for (index in 0..5) {
             inject(view, "request-$index")
-            val reply = awaitResult(view, index)
+            val reply = awaitResult(view, index, "direct signing frame $index")
             check(reply.optBoolean("ok")) { "Signing frame $index failed: $reply" }
             check(reply.optString("status") == if (index == 5) "preflightComplete" else "incomplete") {
                 "Signing frame $index status: $reply"
@@ -394,7 +394,7 @@ internal class CameraViewDeviceLane(
         ))
         for (index in 1..5) {
             inject(view, "request-$index")
-            val reply = awaitResult(view, index - 1)
+            val reply = awaitResult(view, index - 1, "multipart request frame $index")
             check(reply.optBoolean("ok")) { "Request frame $index failed: $reply" }
             if (index == 5) check(reply.optString("status") == "preflightComplete") { "Last frame: $reply" }
         }
@@ -449,7 +449,7 @@ internal class CameraViewDeviceLane(
         awaitCamera("ACTIVE after selection") { it.phase == CameraPhase.ACTIVE }
         for (index in 1..5) {
             inject(view, "request-$index")
-            val reply = awaitResult(view, index - 1)
+            val reply = awaitResult(view, index - 1, "selected request frame $index")
             check(reply.optBoolean("ok")) { "Selected frame $index failed: $reply" }
             if (index == 5) check(reply.optString("status") == "preflightComplete") { "Last frame: $reply" }
         }
@@ -479,7 +479,7 @@ internal class CameraViewDeviceLane(
         val view = createView(handle)
         startView(view)
         inject(view, "non-ascii")
-        val refused = awaitResult(view, 0)
+        val refused = awaitResult(view, 0, "non-ascii refusal")
         check(!refused.optBoolean("ok") && refused.optString("error") == "camera_invalid_frame") { "Bad frame result: $refused" }
         awaitCamera("ordinary camera close without cleanup fault") {
             it.phase == CameraPhase.NONE && it.fault == CameraFault.NONE
@@ -489,7 +489,7 @@ internal class CameraViewDeviceLane(
         check(cancelled["status"] in setOf("revoked", "absent"))
         waitNoCamera()
         // A good address scan still works in the same process after the bad QR.
-        directAddressCheck()
+        directAddressCheck("good scan after non-ascii")
     }
 
     private fun failedCloseCoveredFault() {
