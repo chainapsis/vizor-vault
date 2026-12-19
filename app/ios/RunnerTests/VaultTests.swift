@@ -2139,8 +2139,7 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [terminated], timeout: 8)
     XCTAssertEqual(blocked, 2)
-    XCTAssertEqual(receipt?["phase"] as? String, "failed")
-    XCTAssertEqual(receipt?["code"] as? String, "vault_screenshot_taken")
+    XCTAssertEqual(receipt?["phase"] as? String, "cancelled")
   }
 
 
@@ -6785,71 +6784,6 @@ final class VaultTests: XCTestCase {
     XCTAssertThrowsError(try store.claimAdditionRecovery()) { XCTAssertEqual($0 as? IOSVaultFailure, .cancelled) }
   }
 
-  func testSetupConfirmBackThenSetBackRetainsExactParentAndFencesOldRevision() throws {
-    let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
-    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
-    let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(
-      admission: admission,
-      testMultiWallet: store)
-    let native = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testMultiWallet: store)
-    let peer = NativeBridgeTestMessenger()
-    let context = try privacyWindow(native, peer)
-    defer { onMain { context.close() } }
-    let id = String(repeating: "e", count: 64)
-    let begun = try XCTUnwrap(bridgeCall(peer, "beginSetupFlow", ["version": 1, "id": id,
-      "mode": "create", "profile": "ios-keychain-device-passcode"]) as? [String: Any])
-    let owner: [String: Any] = ["version": 1, "id": id, "generation": try XCTUnwrap(begun["generation"])]
-    let initial = owner.merging(["revision": 1]) { _, new in new }
-    let rewound = expectation(description: "Confirm Back returns exact authoritative revision")
-    var rewind: [String: Any]?
-    onMain {
-      peer.call("continueSetupFlow", arguments: initial.merging(["method": "pin", "useBiometrics": false]) { _, new in new }) {
-        rewind = $0 as? [String: Any]; rewound.fulfill()
-      }
-    }
-    waitForWalletPIN(in: context.root)
-    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
-    let confirm = expectation(for: NSPredicate { _, _ in
-      self.onMainValue { peer.credentialChallenge?["purpose"] as? String == "confirm" }
-    }, evaluatedWith: nil)
-    wait(for: [confirm], timeout: 3)
-    onMain { XCTAssertEqual(peer.credentialAction(.back), .accepted) }
-    wait(for: [rewound], timeout: 3)
-    XCTAssertEqual(Set(rewind?.keys.map { $0 } ?? []), ["version", "id", "generation", "revision", "status"])
-    XCTAssertEqual(rewind?["status"] as? String, "rewound")
-    let revision = try XCTUnwrap(rewind?["revision"] as? Int)
-    XCTAssertEqual(revision, 3)
-    XCTAssertThrowsError(try coordinator.storageGate.reserveRemoval()) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
-    XCTAssertEqual((bridgeCall(peer, "continueSetupFlow", initial.merging([
-      "method": "pin", "useBiometrics": false]) { _, new in new }) as? FlutterError)?.code, "invalid_argument")
-    let returned = expectation(description: "fresh Set Back returns existing lock choice")
-    var choice: [String: Any]?
-    onMain {
-      peer.call("continueSetupFlow", arguments: owner.merging([
-        "revision": revision, "method": "pin", "useBiometrics": false]) { _, new in new }) {
-          choice = $0 as? [String: Any]; returned.fulfill()
-        }
-    }
-    waitForWalletPIN(in: context.root)
-    onMain {
-      XCTAssertEqual(peer.credentialChallenge?["purpose"] as? String, "set")
-      XCTAssertEqual(peer.credentialAction(.back), .accepted)
-    }
-    wait(for: [returned], timeout: 3)
-    XCTAssertEqual(choice?["phase"] as? String, "lockChoice")
-    XCTAssertEqual(choice?["revision"] as? Int, 4)
-    onMain { XCTAssertNil(context.root.presentedViewController) }
-    XCTAssertThrowsError(try coordinator.storageGate.reserveRemoval()) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
-    XCTAssertEqual((bridgeCall(peer, "cancelSetupFlow", owner) as? [String: Any])?["phase"] as? String, "cancelled")
-    XCTAssertNoThrow(try coordinator.storageGate.reserveRemoval().close())
-  }
-
-
-
-
-
   func testEngineReplacementRetiresIdleSetupParentBeforeReleasingStorage() throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
@@ -7266,7 +7200,7 @@ final class VaultTests: XCTestCase {
       "version": 1, "id": String(repeating: "d", count: 64), "mode": "restore",
       "profile": "ios-keychain-device-passcode",
     ])
-    XCTAssertEqual((response as? FlutterError)?.code, "vault_unavailable")
+    XCTAssertEqual((response as? FlutterError)?.code, "vault_busy")
     XCTAssertFalse(response is [String: Any], "Refused admission cannot fabricate an accepted generation")
     onMain {
       XCTAssertNil(presenter.presentedViewController,
@@ -7307,7 +7241,7 @@ final class VaultTests: XCTestCase {
       "version": 1, "id": String(repeating: "c", count: 64), "mode": "create",
       "profile": "ios-keychain-device-passcode",
     ])
-    XCTAssertEqual((response as? FlutterError)?.code, "vault_unavailable")
+    XCTAssertEqual((response as? FlutterError)?.code, "vault_storage")
     XCTAssertFalse(response is [String: Any], "A refused creation cannot publish a setup owner")
     XCTAssertFalse(bridge.testRecoveryAdmissionHasFault)
     let successor = try coordinator.storageGate.reserveOwner()

@@ -120,8 +120,7 @@ final class IOSSetupFlowOwner {
   var revision: Int64 { Int64(rawSnapshot.revision) }
   var displaySuspended: Bool { (rawSnapshot.flags & VAULT_SETUP_FLAG_SUSPENDED) != 0 }
   var quizScopeActive: Bool {
-    let s = rawSnapshot
-    return s.phase == VAULT_SETUP_PHASE_QUIZ_READY || (s.flags & VAULT_SETUP_FLAG_BORROW_OPEN) != 0
+    rawSnapshot.phase == VAULT_SETUP_PHASE_QUIZ_READY
   }
   var quizDisplayActive: Bool {
     let s = rawSnapshot
