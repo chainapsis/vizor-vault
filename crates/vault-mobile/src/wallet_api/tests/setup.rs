@@ -81,7 +81,7 @@ fn choose_method(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     let params = ((method - 1) & 0x3) | if biometrics { 0x4 } else { 0 };
-    let facts = FOREGROUND | (params << 20);
+    let facts = FOREGROUND | (params << 17);
     let snap = snapshot(ticket);
     action_with(
         ticket,
@@ -502,6 +502,44 @@ fn panic_wrapper_contains_effects_done_panic() {
     let _guard = crate::lock_process_owner_for_test();
     crate::viewing_api::setup_flow::arm_setup_panic_for_test();
     assert_internal_lifecycle(crate::vault_setup_effects_done(0, 0, 0));
+}
+
+#[test]
+fn choose_method_facts_do_not_clash_with_capture_closed() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let child = credential_ticket();
+    let snap = snapshot(ticket);
+    let params = ((VAULT_SETUP_METHOD_PASSWORD - 1) & 0x3) | 0x4;
+    let facts = FOREGROUND | crate::VAULT_FACT_CAPTURE_CLOSED | (params << 17);
+    let chosen = action_with(
+        ticket,
+        VAULT_SETUP_COMMAND_CHOOSE_METHOD,
+        snap.revision,
+        child,
+        NOW,
+        facts,
+    );
+    assert_eq!(chosen.reply, VAULT_SETUP_OUTCOME_NONE);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_CREDENTIAL);
+    assert_eq!(snap.method, VAULT_SETUP_METHOD_PASSWORD);
+    assert_ne!(snap.flags & VAULT_SETUP_FLAG_BIOMETRICS, 0);
+    // An unknown fact bit outside the known mask and the parameter bits is
+    // still refused rather than read as parameters.
+    let ticket = begin_create();
+    let child = credential_ticket();
+    let snap = snapshot(ticket);
+    let refused = action_with(
+        ticket,
+        VAULT_SETUP_COMMAND_CHOOSE_METHOD,
+        snap.revision,
+        child,
+        NOW,
+        FOREGROUND | (1 << 20),
+    );
+    assert_eq!(refused.reply, VAULT_SETUP_OUTCOME_INVALID_REQUEST);
+    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CHOICE);
 }
 
 #[test]
@@ -1568,7 +1606,7 @@ fn cover_refuses_setup_actions_in_every_phase_and_missing_foreground() {
         let ticket = begin_create();
         let child = credential_ticket();
         let snap = snapshot(ticket);
-        let facts = ((VAULT_SETUP_METHOD_PIN - 1) & 0x3) << 20;
+        let facts = ((VAULT_SETUP_METHOD_PIN - 1) & 0x3) << 17;
         let refused = action_with(
             ticket,
             VAULT_SETUP_COMMAND_CHOOSE_METHOD,

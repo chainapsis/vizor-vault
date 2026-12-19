@@ -163,6 +163,10 @@ const RETRY_FIRST_MS: u64 = 10;
 const RETRY_MAX_MS: u64 = 1_000;
 const MAX_WORK_BYTES: usize = 128;
 
+/// CHOOSE_METHOD packs method/biometrics in facts bits 17..19; they must not
+/// overlap any known lifecycle/admission fact bit (16 is CAPTURE_CLOSED).
+const _: () = assert!(((0x7 << 17) & KNOWN_FACTS) == 0);
+
 #[derive(Clone, Copy, Debug)]
 struct CleanupDeadline {
     base_ms: u64,
@@ -2063,7 +2067,7 @@ fn setup_action_inner(
     }
     let encoded = facts & !KNOWN_FACTS;
     if action == VAULT_SETUP_COMMAND_CHOOSE_METHOD {
-        if encoded & !(0x7 << 20) != 0 {
+        if encoded & !(0x7 << 17) != 0 {
             return invalid_input_result();
         }
     } else if encoded != 0 {
@@ -2141,10 +2145,10 @@ fn choose_method(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     let _ = ticket;
-    if encoded & !(0x7 << 20) != 0 {
+    if encoded & !(0x7 << 17) != 0 {
         return invalid_input_result();
     }
-    let params = (encoded >> 20) & 0x7;
+    let params = (encoded >> 17) & 0x7;
     let method = match (params & 0x3) + 1 {
         1 => VAULT_SETUP_METHOD_PIN,
         2 => VAULT_SETUP_METHOD_PASSWORD,
