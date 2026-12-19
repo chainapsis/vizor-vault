@@ -689,9 +689,15 @@ final class IOSTestPrivateWork: IOSPrivateWork {
   var failEnd = false
   var refuseBegin = false
   var failPhase = false
+  var realRustKind: UInt32?
   private(set) var faulted = false
   func begin() -> UInt64? {
     guard !faulted, !refuseBegin else { return nil }
+    if let kind = realRustKind {
+      let ticket = vault_work_begin(kind)
+      guard ticket != 0 else { return nil }
+      pending.insert(ticket); return ticket
+    }
     last += 1; pending.insert(last); return last
   }
   private(set) var phases: [UInt64: UInt32] = [:]
@@ -705,7 +711,10 @@ final class IOSTestPrivateWork: IOSPrivateWork {
     pending.contains(ticket) ? retirements[ticket] ?? .live : .unknown
   }
   func retained(_ ticket: UInt64, facts: UInt32) -> Bool { facts == 0 && !faulted && retirement(ticket) == .live }
-  func end(_ ticket: UInt64) { if pending.remove(ticket) == nil || failEnd { faulted = true } }
+  func end(_ ticket: UInt64) {
+    if realRustKind != nil { _ = vault_work_end(ticket) }
+    if pending.remove(ticket) == nil || failEnd { faulted = true }
+  }
   func fault() { faulted = true }
 }
 
@@ -1221,6 +1230,7 @@ final class VaultTests: XCTestCase {
     policy: IOSSigningAuthorizationPolicy = .credential,
     verificationOnly: Bool,
     parentTicket: UInt64 = 0,
+    slotTicket: UInt64 = 0,
     onAdmit: (() -> Void)? = nil
   ) throws -> Data {
     if let onAdmit { DispatchQueue.main.async(execute: onAdmit) }
@@ -1234,9 +1244,10 @@ final class VaultTests: XCTestCase {
       ? vault_work_begin(VAULT_WORK_SIGNING_ROUND) : 0
     let effectiveParent = parentTicket != 0 ? parentTicket : createdParent
     defer { if createdParent != 0 { _ = vault_work_end(createdParent) } }
-    let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL)
+    let ownsTicket = slotTicket == 0
+    let ticket = slotTicket != 0 ? slotTicket : vault_work_begin(VAULT_WORK_CREDENTIAL)
     guard ticket != 0 else { throw IOSVaultFailure.busy }
-    defer { _ = vault_work_end(ticket) }
+    defer { if ownsTicket { _ = vault_work_end(ticket) } }
     let rustPolicy = policy == .credentialThenBiometrics
       ? VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS
       : VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL
@@ -1340,11 +1351,13 @@ final class VaultTests: XCTestCase {
   private func installFixedSelectedReauthorization(
     on coordinator: IOSVaultCoordinator,
     store: IOSMultiWalletStore,
+    slotTicket: @escaping () -> UInt64 = { 0 },
     onAdmit: (() -> Void)? = nil
   ) {
     let worker = DispatchQueue(label: "vault-tests-selected-reauthorization")
     onMain {
       coordinator.installSelectedVerification { request, completion in
+        let activeSlot = slotTicket()
         worker.async {
           let outcome: Result<Void, IOSVaultFailure>
           do {
@@ -1357,7 +1370,7 @@ final class VaultTests: XCTestCase {
               for: store.selectedCredentialIdentity(), selectedSession: store.selectionSession())
             let grant = try Self.rustAuthorizeSelected(
               store: store, kind: kind, material: request.lease, pin: pin,
-              policy: policy, verificationOnly: true, onAdmit: onAdmit)
+              policy: policy, verificationOnly: true, slotTicket: activeSlot, onAdmit: onAdmit)
             guard grant.isEmpty else { throw IOSVaultFailure.storage }
             outcome = .success(())
           } catch {
@@ -1367,6 +1380,7 @@ final class VaultTests: XCTestCase {
         }
       }
       coordinator.installSelectedReauthorization { request, completion in
+        let activeSlot = slotTicket()
         worker.async {
           let outcome: Result<Data, IOSVaultFailure>
           do {
@@ -1385,7 +1399,7 @@ final class VaultTests: XCTestCase {
                                         selectedSession: store.selectionSession())
             let grant = try Self.rustAuthorizeSelected(
               store: store, kind: kind, material: request.intent, pin: pin,
-              policy: policy, verificationOnly: false, onAdmit: onAdmit)
+              policy: policy, verificationOnly: false, slotTicket: activeSlot, onAdmit: onAdmit)
             outcome = .success(grant)
           } catch {
             outcome = .failure((error as? IOSVaultFailure) ?? .storage)
@@ -2518,13 +2532,15 @@ final class VaultTests: XCTestCase {
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: FaultVaultSessions(), admission: admission)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+    let work = IOSTestPrivateWork()
+    work.realRustKind = VAULT_WORK_CREDENTIAL
+    let effects = IOSPrivateWorkEffects { _ in work }
     let bridge = NativeBridge(testPrivateWorkEffects: effects, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, messenger)
     defer { onMain { context.close() } }
     awaitPrivacyTuple(messenger)
-    installFixedSelectedReauthorization(on: coordinator, store: store)
+    installFixedSelectedReauthorization(on: coordinator, store: store, slotTicket: { bridge.testRustProtectedRelay.activeTicket })
     let arguments: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64)]
     XCTAssertNotNil((bridgeCall(messenger, "revealAccount", arguments) as? [String: Any])?["display"])
     XCTAssertFalse(coordinator.isBusy)
@@ -2682,7 +2698,9 @@ final class VaultTests: XCTestCase {
       admission: admission,
       storageGate: gate,
       testMultiWallet: store)
-      let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+      let work = IOSTestPrivateWork()
+      work.realRustKind = VAULT_WORK_CREDENTIAL
+      let effects = IOSPrivateWorkEffects { _ in work }
       let bridge = NativeBridge(testPrivateWorkEffects: effects, testVault: coordinator,
         admission: admission, testMultiWallet: store)
       let held = expectation(description: "metadata worker held before dispatch")
@@ -2724,7 +2742,7 @@ final class VaultTests: XCTestCase {
     let peer = NativeBridgeTestMessenger(), successor = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, peer)
     defer { onMain { context.close() } }
-    installFixedSelectedReauthorization(on: coordinator, store: store)
+    installFixedSelectedReauthorization(on: coordinator, store: store, slotTicket: { bridge.testRustProtectedRelay.activeTicket })
     let args: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64)]
     XCTAssertNotNil((bridgeCall(peer, "revealAccount", args) as? [String: Any])?["display"])
     XCTAssertNotNil((bridgeCall(peer, "readAccountReveal", args) as? [String: Any])?["display"])
@@ -9777,7 +9795,7 @@ final class VaultTests: XCTestCase {
     let context = try privacyWindow(bridge, messenger)
     defer { onMain { context.close() } }
     awaitPrivacyTuple(messenger)
-    installFixedSelectedReauthorization(on: coordinator, store: store, onAdmit: {
+    installFixedSelectedReauthorization(on: coordinator, store: store, slotTicket: { bridge.testRustProtectedRelay.activeTicket }, onAdmit: {
       bridge.testRustCredentialRelay.didAdmitParent()
     })
     sessions.pqAccountQrOverride = {
@@ -10629,7 +10647,9 @@ final class PrivateWorkRootDrainTests: XCTestCase {
   func testRetirementKeepsEveryTicketUntilItsReceiptAndActualRootChildDrain() throws {
     for failEnd in [false, true] {
       let gate = IOSVaultStorageGate(), root = try gate.reserveOwner(), child = try root.acquireUse()
-      let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+      let work = IOSTestPrivateWork()
+      work.realRustKind = VAULT_WORK_CREDENTIAL
+      let effects = IOSPrivateWorkEffects { _ in work }
       let parent = try XCTUnwrap(effects.bind(VAULT_WORK_CREDENTIAL, root: root, protect: {}, retire: { _ in root.close() }))
       let operation = try XCTUnwrap(effects.begin(VAULT_WORK_CREDENTIAL, retire: { _ in }))
       XCTAssertTrue(effects.ownsRoot(root)); XCTAssertTrue(parent.live && operation.live)
@@ -10796,7 +10816,9 @@ final class PrivateWorkEffectsTests: XCTestCase {
 
   func testUnconfirmedCleanupAndUnknownReceiptsKeepFaultSticky() {
     for unknown in [false, true] {
-      let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
+      let work = IOSTestPrivateWork()
+      work.realRustKind = VAULT_WORK_CREDENTIAL
+      let effects = IOSPrivateWorkEffects { _ in work }
       var reason: IOSPrivateWorkRetirement?
       let owner = effects.begin(VAULT_WORK_SECRET_REVEAL) { reason = $0 }!
       if unknown {
