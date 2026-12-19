@@ -2113,7 +2113,21 @@ fn work_done_with_a_stale_revision_or_wrong_kind_changes_nothing() {
         NOW + 1,
     );
     assert_eq!(done.reply, VAULT_SETUP_OUTCOME_NONE);
-    assert_eq!(snapshot(ticket).action, 0);
+    let completed = snapshot(ticket);
+    assert_eq!(completed.action, 0);
+    // A duplicate result for the already-finished step changes nothing.
+    let duplicate = work_done(
+        ticket,
+        VAULT_SETUP_WORK_DRAFT_WORDS,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        NOW + 2,
+    );
+    assert_eq!(duplicate.reply, VAULT_SETUP_OUTCOME_STALE);
+    let after_duplicate = snapshot(ticket);
+    assert_eq!(after_duplicate.revision, completed.revision);
+    assert_eq!(after_duplicate.action, 0);
+    assert_eq!(after_duplicate.phase, VAULT_SETUP_PHASE_WORDS_READY);
 }
 
 #[test]
@@ -2944,6 +2958,82 @@ fn effects_done_fault_keeps_cleanup_uncertain_outcome() {
 }
 
 #[test]
+fn flow_end_on_screen_replacement_revokes_active_setup_and_releases_secrets() {
+    // Screen replacement while choosing ends the active flow.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let result = crate::vault_lifecycle_event(
+            crate::viewing_api::setup_flow::LIFECYCLE_SETUP_FLOW_END,
+            NOW + 1,
+            FOREGROUND,
+            ticket,
+        );
+        assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+        let _ = crate::vault_work_end(ticket);
+    }
+    // Screen replacement while quiz choices are open erases the borrow first,
+    // then releases the setup grant and retires.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let (_, _packet) = drive_to_quiz(ticket, NOW);
+        let result = crate::vault_lifecycle_event(
+            crate::viewing_api::setup_flow::LIFECYCLE_SETUP_FLOW_END,
+            NOW + 1,
+            FOREGROUND,
+            ticket,
+        );
+        assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_SECRET_ERASE);
+        assert_eq!(
+            erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW + 2).status,
+            VaultNativeStatus::Ok
+        );
+        let seen = drive_terminal_releases(ticket, NOW + 3);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(seen[0].1.as_slice(), &AUTH);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+        crate::vault_api::assert_draft_empty_for_test();
+        let _ = crate::vault_work_end(ticket);
+    }
+    // Screen replacement before the commit call writes nothing and releases the
+    // staged wallet handle.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        drive_save_to_stage(ticket, NOW);
+        let result = crate::vault_lifecycle_event(
+            crate::viewing_api::setup_flow::LIFECYCLE_SETUP_FLOW_END,
+            NOW + 1,
+            FOREGROUND,
+            ticket,
+        );
+        assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let seen = drive_terminal_releases(ticket, NOW + 2);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);
+        assert_eq!(seen[0].1, vec![0x11u8; 32]);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+        crate::vault_api::assert_draft_empty_for_test();
+        let _ = crate::vault_work_end(ticket);
+    }
+}
+
+#[test]
 fn late_cleanup_of_first_setup_never_erases_the_second_setup_draft() {
     let _guard = crate::lock_process_owner_for_test();
     let first = begin_create();
@@ -3635,6 +3725,33 @@ fn real_wallet_save_completes_through_commands_with_pin() {
 }
 
 #[test]
+fn real_wallet_setup_runs_twice_in_one_process() {
+    let _guard = crate::global_c_abi_test_guard();
+    for run in 0..2u64 {
+        let now_ms = NOW + run * 100;
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let initial = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(initial.code, OK, "run {run}");
+        let ticket = begin_create();
+        let (completed, saved) =
+            drive_real_save(ticket, &root, b"123456", now_ms, RealSaveTwist::None);
+        assert_eq!(completed.reply, VAULT_SETUP_OUTCOME_COMPLETED, "run {run}");
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED, "run {run}");
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_COMPLETED);
+        assert_ne!(saved.as_slice(), initial.doc.as_slice(), "run {run}");
+        crate::vault_api::assert_draft_empty_for_test();
+        if snap.action == VAULT_SETUP_ACTION_RETIRE {
+            let retired = crate::vault_setup_effects_done(ticket, FOREGROUND, now_ms + 4);
+            assert_eq!(retired.reply, VAULT_SETUP_OUTCOME_COMPLETED, "run {run}");
+        }
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        assert_eq!(call(6, [&[]; 8]).code, OK, "run {run}");
+    }
+}
+
+#[test]
 fn real_wallet_cancel_releases_the_setup_grant_in_the_wallet() {
     let _guard = crate::global_c_abi_test_guard();
     assert_eq!(call(6, [&[]; 8]).code, OK);
@@ -3793,6 +3910,32 @@ fn occupied_addition_claims_on_entry_and_renews_after_cancel() {
 }
 
 #[test]
+fn occupied_addition_completes_through_real_wallet_commands() {
+    let _guard = crate::global_c_abi_test_guard();
+    let root = prepare_occupied_addition();
+    let before = crate::storage::with_wallet(|files| files.document_required()).unwrap();
+    let ticket = begin_create();
+    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CHOICE);
+    let (completed, saved) =
+        drive_real_save(ticket, &root, b"123456", NOW + 1, RealSaveTwist::None);
+    assert_eq!(completed.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED);
+    assert_eq!(snap.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED, 0);
+    assert_eq!(snap.flags & VAULT_SETUP_FLAG_ADDITION_LOCKED, 0);
+    assert_ne!(saved.as_slice(), before.as_slice(), "wallet was added");
+    assert!(!crate::wallet_api::gate_addition_present_for_test());
+    assert_eq!(call(18, [&[]; 8]).code, STALE);
+    crate::vault_api::assert_draft_empty_for_test();
+    if snap.action == VAULT_SETUP_ACTION_RETIRE {
+        let retired = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 5);
+        assert_eq!(retired.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+    }
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+}
+
+#[test]
 fn stale_addition_claim_is_refused() {
     // Occupied store without a pending transfer: claim of a stale addition fails.
     let _guard = crate::global_c_abi_test_guard();
@@ -3873,6 +4016,10 @@ fn addition_lock_at_each_step_records_locked_and_revokes_the_claim() {
             call(18, [&[]; 8]).code,
             STALE,
             "stage {stage}: the claimed addition permission is revoked"
+        );
+        assert!(
+            !crate::wallet_api::gate_addition_present_for_test(),
+            "stage {stage}: a locked addition leaves no claim for a successor"
         );
         assert_eq!(call(6, [&[]; 8]).code, OK);
     }
