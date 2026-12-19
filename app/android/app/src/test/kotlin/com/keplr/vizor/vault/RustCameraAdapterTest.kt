@@ -326,6 +326,9 @@ class RustCameraAdapterTest {
         RustCameraAdapter.sync()
         assertEquals(listOf(CameraAction.FENCE, CameraAction.REBIND, CameraAction.TORCH), host.actions)
         assertTrue(host.ingress.isEmpty())
+        AdapterBridgeState.phase = CameraPhase.HANDOFF
+        RustCameraAdapter.openIngress(lease.cameraId)
+        assertTrue("openIngress must not open before Rust ACTIVE", host.ingress.isEmpty())
         AdapterBridgeState.phase = CameraPhase.ACTIVE
         RustCameraAdapter.openIngress(lease.cameraId)
         assertEquals(listOf(lease.cameraId), host.ingress)

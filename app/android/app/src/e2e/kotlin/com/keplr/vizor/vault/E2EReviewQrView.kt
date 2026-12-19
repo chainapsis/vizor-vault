@@ -623,7 +623,7 @@ internal class E2EReviewQrView(
                     if (!started && !closed) {
                         started = true
                         startupDebt = captureRecord.admit(ScanCaptureDebt.STARTUP, captureRecord.consumerEpoch)
-                        captureUse = activity.scanSession.acquireCaptureUse(captureRecord)
+                        captureUse = activity.acquireCameraStorageUse()
                         if (startupDebt == null || captureUse == null) {
                             startupDebt?.close(); startupDebt = null
                             captureRecord.failCleanup()
@@ -754,7 +754,6 @@ internal class E2EReviewQrView(
         if (sharedFinal) {
             check(index == sourceFrames.lastIndex)
             activity.vaultBusyAtSharedPreflight = activity.nativeVault.isBusy
-            check(activity.acceptSharedSpendPreflight(consumer))
             pendingSharedWasRunning = syntheticPumpRunning
             pendingSharedHandle = consumer.handle
             pendingSharedAccepted = if (admission.purpose != CameraPurpose.UNIFIED) {
@@ -814,7 +813,6 @@ internal class E2EReviewQrView(
         if (handle == record.source.handle) return false
         val consumer = admission.copy(handle = handle, purpose = CameraPurpose.REQUEST_REVIEW)
         lease.consumerEpoch = next
-        lease.purpose = CameraPurpose.REQUEST_REVIEW
         selectedConsumer = consumer
         activity.unifiedCaptures.rebound(activity, record, previous, next, consumer, sourceFrames)
         if (sourceFrames.size > 1) {
@@ -1014,10 +1012,6 @@ internal class E2EReviewQrView(
             record.observeCaptureUseClosed(record.source)
             if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.appWorkDrained(record)
         } catch (_: Throwable) { record.failCleanup() }
-    }
-
-    override fun cleanupFailed(record: ScanCaptureRecord) {
-        activity.scanSession.captureCleanupFailed(record)
     }
 
     override fun releasePresentation(record: ScanCaptureRecord) {

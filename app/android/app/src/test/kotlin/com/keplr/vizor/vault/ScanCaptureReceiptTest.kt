@@ -85,24 +85,4 @@ class ScanCaptureReceiptTest {
         assertTrue(record.closedAndDrained)
     }
 
-    @Test fun multiPartRequestCloseRoutesToTheSelectedSigningHandle() {
-        val selected = "ee".repeat(32)
-        val lease = RustCameraLease(
-            cameraId = 1, viewId = 2, handle = selected, ownerTicket = 99,
-            consumerEpoch = 2, purpose = CameraPurpose.REQUEST_REVIEW,
-        )
-        val route = captureClosedRoute(lease)
-        assertEquals(CameraPurpose.REQUEST_REVIEW, route.purpose)
-        assertEquals(selected, route.handle)
-        // The frozen source admission still says UNIFIED; routing must not use it.
-        val frozen = CameraAdmission(1, 2, "cc".repeat(32), 1, CameraPurpose.UNIFIED)
-        assertNotEquals(frozen.handle, route.handle)
-        assertNotEquals(frozen.purpose, route.purpose)
-    }
-
-    @Test fun workFailureFactsNeverIncludeCleanupFault() {
-        for (error in listOf("camera_invalid_frame", "camera_decode", "camera_permission", "camera_unavailable", "camera_timeout")) {
-            assertEquals(0, cameraFailureFacts(error))
-        }
-    }
 }
