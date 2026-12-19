@@ -1373,5 +1373,3 @@ extension NativeBridge {
     }
   }
 }
-  }
-}
