@@ -150,7 +150,7 @@ def run_case(manifest: Path, destination: str, case: str, method: str, output: P
         "-resultBundlePath", str(result_bundle),
     ]
     env = dict(os.environ)
-    env["VIZOR_CAMERA_UI_CASE"] = case
+    env["TEST_RUNNER_VIZOR_CAMERA_UI_CASE"] = case
     log = case_dir / "test.log"
     timed_out = False
     returncode = -1

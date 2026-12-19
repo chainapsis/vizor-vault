@@ -8,6 +8,7 @@ import io
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -144,6 +145,31 @@ class CameraUIRunnerLockTests(unittest.TestCase):
             self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
             self.assertEqual(stdout.splitlines(), [f"NOT_RUN {case}" for case, _ in module.CASES])
             self.assertIn("lock wait timed out", stderr)
+
+    def test_ios_case_command_carries_test_runner_case_name(self):
+        module = self.ios
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = root / "Runner_iphonesimulator27.0-arm64.xctestrun"
+            manifest.write_bytes(b"stub manifest")
+            captured = {}
+
+            def fake_run(command, **kwargs):
+                captured["command"] = command
+                captured["env"] = kwargs.get("env")
+                return subprocess.CompletedProcess(command, 0)
+
+            with mock.patch.object(module, "parse_summary", return_value=(True, "")), \
+                 mock.patch.object(module.subprocess, "run", side_effect=fake_run):
+                ok, reason = module.run_case(
+                    manifest, "platform=iOS Simulator,id=00000000-0000-0000-0000-000000000000",
+                    "failed_close_without_recursion", "testCameraFailedCloseWithoutRecursion", root)
+            self.assertTrue(ok, reason)
+            self.assertEqual(captured["env"].get("TEST_RUNNER_VIZOR_CAMERA_UI_CASE"),
+                             "failed_close_without_recursion")
+            self.assertNotIn("VIZOR_CAMERA_UI_CASE", captured["env"])
+            self.assertIn("RunnerTests/CameraHostDeviceTests/testCameraFailedCloseWithoutRecursion",
+                          " ".join(captured["command"]))
 
     def test_ios_own_lock_removed_after_success_failure_and_exception(self):
         module = self.ios
