@@ -26,7 +26,7 @@ internal class PublicPresentationCapture(
     private data class Current(val selected: String, val request: Long, val privacy: AppPrivacyTuple, val storage: Long, val rust: Long)
 
     init {
-        check(activity.packageName == "com.keplr.vizor.vault.e2e" && activity.multiWalletStoreMode)
+        check(activity.packageName == "com.keplr.vizor.vault.e2e")
         check(activity.intent.getStringExtra("vaultE2ERootNamespace")?.matches(Regex("public-presentation-[a-f0-9-]{36}")) == true)
         check(profile in setOf("light", "dark"))
     }

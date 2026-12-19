@@ -61,15 +61,6 @@ final class IOSVaultCoordinator {
     }
 
     #if DEBUG
-    var viewingBootstrap: ViewingBootstrapState {
-      get { owner.viewingBootstrap }
-      nonmutating set { owner.viewingBootstrap = newValue }
-    }
-    var creationReconciled: Bool {
-      get { owner.creationReconciled }
-      nonmutating set { owner.creationReconciled = newValue }
-    }
-    var beforeCreateCommit: (() -> Void)? { owner.beforeCreateCommit }
     var capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? {
       owner.capturePassphraseAttemptDelivery
     }
@@ -95,49 +86,24 @@ final class IOSVaultCoordinator {
   }
 
   #if DEBUG
-  private var creationReconciled = true
-  private var beforeCreateCommit: (() -> Void)?
-  private var beforeReviewScanAdoption: (() -> Void)?
   private var capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)?
 
-  init(testKeychain: IOSVaultKeychain, testExpectations: IOSVaultExpectations,
-       admission: IOSRustAdmission = IOSRustAdmission(),
+  init(admission: IOSRustAdmission = IOSRustAdmission(),
        storageGate: IOSVaultStorageGate = IOSVaultStorageGate(),
        now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
-       sessions: IOSVaultNativeSessions? = nil, beforeCreateCommit: (() -> Void)? = nil,
-       beforeReviewScanAdoption: (() -> Void)? = nil,
+       sessions: IOSVaultNativeSessions? = nil,
        capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil,
-       testMultiWallet: IOSMultiWalletStore? = nil) {
+       testMultiWallet: IOSMultiWalletStore) {
     self.admission = admission
     self.storageGate = storageGate
     self.now = now
     lifetime = IOSVaultLifetime(now: now)
     let nativeSessions = sessions ?? IOSVaultStore.directSessions(StoreAccess())
     self.sessions = nativeSessions
-    self.beforeCreateCommit = beforeCreateCommit
-    self.beforeReviewScanAdoption = beforeReviewScanAdoption
     self.capturePassphraseAttemptDelivery = capturePassphraseAttemptDelivery
     store = IOSVaultStore(
       StoreAccess(),
-      testKeychain: testKeychain, sessions: nativeSessions,
-      expectations: testExpectations, testMultiWallet: testMultiWallet)
-    creationReconciled = reconcileFixtureCreationAtStartup()
-  }
-
-  @discardableResult
-  private func reconcileFixtureCreationAtStartup() -> Bool {
-    let owner: IOSVaultStorageGate.Owner
-    do { owner = try storageGate.reserveOwner() }
-    catch { return false }
-    do {
-      let use = try owner.acquireUse()
-      defer { use.close(); owner.close() }
-      do { try store.reconcilePendingCreation(); return true }
-      catch { use.block(); return false }
-    } catch {
-      owner.block(); owner.close()
-      return false
-    }
+      sessions: nativeSessions, testMultiWallet: testMultiWallet)
   }
 
   #endif
@@ -146,9 +112,13 @@ final class IOSVaultCoordinator {
     IOSSessionTransitions(report: { self.sessions.sessionTransition($0, ticket: $1) })
   }
   /// One per coordinator; the bridge supplies its facts and effects.
-  private(set) lazy var lifecycleDriver = IOSLifecycleDriver(
-    worker: worker, now: { [now] in UInt64(now() * 1_000) },
-    report: { [sessions] in sessions.lifecycleEvent($0, nowMs: $1, facts: $2, arg: $3) })
+  private(set) lazy var lifecycleDriver: IOSLifecycleDriver = {
+    let driver = IOSLifecycleDriver(
+      worker: worker, now: { [now] in UInt64(now() * 1_000) },
+      report: { [sessions] in sessions.lifecycleEvent($0, nowMs: $1, facts: $2, arg: $3) })
+    driver.drainApplied = { [weak self] in self?.lifecycleDrainApplied() }
+    return driver
+  }()
   var isBusy: Bool {
     lifetime.isBusy || lifecycle.closeReplies != 0 ||
       sessionTransitions.state().flags & VAULT_SESSION_CLOSE_PENDING != 0 ||
@@ -191,16 +161,6 @@ final class IOSVaultCoordinator {
       do { custody = Custody(owner: owner, use: try owner.acquireUse(), ownsRoot: true) }
       catch { owner.close(); throw error }
     }
-    #if DEBUG
-    guard !creationReconciled else { return custody }
-    do {
-      try store.reconcilePendingCreation()
-      creationReconciled = true
-    } catch {
-      custody.close(released: false)
-      throw IOSVaultFailure.storage
-    }
-    #endif
     return custody
   }
 

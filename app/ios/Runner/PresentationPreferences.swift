@@ -2,6 +2,13 @@ import Darwin
 import Foundation
 import UIKit
 
+/// Canonical current namespaces. Mainnet retains its existing paths.
+enum IOSVaultNamespace {
+  static func directory(_ root: URL, name: String) -> URL {
+    root.appendingPathComponent(name, isDirectory: true)
+  }
+}
+
 enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage, busy }
 
 /// Reports lifecycle, Lock and hidden close to their one Rust owner and runs
@@ -17,6 +24,8 @@ final class IOSLifecycleDriver {
   var deviceSafe: () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
   var facts: () -> UInt32 = { 0 }
   var effect: (UInt32) -> Void = { _ in }
+  /// Runs on main after each worker `DRAIN` result has been applied.
+  var drainApplied: () -> Void = {}
   private var cancelTimer: (() -> Void)?
   /// The callers each waiting ticket still owes an answer.
   private var replies: [UInt64: [(UInt32) -> Void]] = [:]
@@ -73,7 +82,10 @@ final class IOSLifecycleDriver {
       draining = true
       worker.async { [self] in
         let step = report(VAULT_LIFECYCLE_DRAIN, now(), 0, 0)
-        DispatchQueue.main.async { self.apply(step, 0) }
+        DispatchQueue.main.async {
+          self.apply(step, 0)
+          self.drainApplied()
+        }
       }
     }
     if result.reply != 0 { replies.removeValue(forKey: ticket)?.forEach { $0(result.reply) } }

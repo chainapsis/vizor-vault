@@ -126,7 +126,7 @@ class SigningUiGateTest(unittest.TestCase):
         ):
             with self.subTest(reason=reason), mock.patch("subprocess.run") as run:
                 run.side_effect = [
-                    argparse.Namespace(returncode=0, stdout="package:" + remote),
+                    argparse.Namespace(returncode=0, stdout="package:" + remote, stderr=""),
                     argparse.Namespace(returncode=17, stderr=stderr, stdout=b"private output"),
                 ]
                 with self.assertRaises(android["AdapterError"]) as failure:
@@ -143,14 +143,200 @@ class SigningUiGateTest(unittest.TestCase):
             dest = Path(temporary) / "installed.apk"
             dest.write_bytes(b"synthetic")
             run.side_effect = [
-                argparse.Namespace(returncode=0, stdout="package:/data/app/sample/base.apk"),
-                argparse.Namespace(returncode=0),
+                argparse.Namespace(returncode=0, stdout="package:/data/app/sample/base.apk", stderr=""),
+                argparse.Namespace(returncode=0, stdout="", stderr=""),
             ] * 2
             capture = android["installed_apk"]
             expected = hashlib.sha256(dest.read_bytes()).hexdigest()
             self.assertEqual(capture(["adb"], android["PACKAGE"], dest, expected)["sha256"], expected)
             with self.assertRaisesRegex(android["AdapterError"], "differs from selected artifact"):
                 capture(["adb"], android["PACKAGE"], dest, "0" * 64)
+
+    def test_android_install_names_real_package_manager_error(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        package = android["PACKAGE"]
+        target = ["adb", "-s", "emulator-5584"]
+        cases = (
+            ("Performing Streamed Install\nadb: failed to install /tmp/app.apk: "
+             "Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: "
+             "Update version code 1 is older than current 2026102114]\n",
+             "", "Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: "
+                 "Update version code 1 is older than current 2026102114]"),
+            ("", "adb: error: failed to install: INSTALL_FAILED_UPDATE_INCOMPATIBLE\n",
+             "INSTALL_FAILED_UPDATE_INCOMPATIBLE"),
+        )
+        for stdout, stderr, expected in cases:
+            with self.subTest(expected=expected), mock.patch("subprocess.run") as run:
+                run.return_value = argparse.Namespace(returncode=1, stdout=stdout, stderr=stderr)
+                with self.assertRaises(android["AdapterError"]) as failure:
+                    android["install_e2e_package"](target, package, Path("app-e2e.apk"))
+                self.assertEqual(
+                    str(failure.exception),
+                    f"failed to install {package} (adb install exit 1, {expected})",
+                )
+                self.assertNotIn("adb failed with exit", str(failure.exception))
+                self.assertEqual(run.call_args.args[0],
+                                 target + ["install", "-r", "app-e2e.apk"])
+                self.assertTrue(run.call_args.kwargs["capture_output"])
+                self.assertTrue(run.call_args.kwargs["text"])
+                self.assertEqual(run.call_args.kwargs["timeout"], 180)
+
+    def test_android_existing_e2e_install_is_removed_before_fresh_install(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        target = ["adb", "-s", "emulator-5584"]
+        for initially_installed in (True, False):
+            with self.subTest(initially_installed=initially_installed), \
+                    tempfile.TemporaryDirectory() as temporary, \
+                    mock.patch("subprocess.run") as run:
+                events = []
+                installed = {android["PACKAGE"]: initially_installed,
+                             android["TEST_PACKAGE"]: initially_installed}
+
+                def process(arguments, **kwargs):
+                    arguments = [str(item) for item in arguments]
+                    if arguments[3:6] == ["shell", "pm", "path"]:
+                        package = arguments[6]
+                        events.append(("pm-path", package))
+                        if installed[package]:
+                            return argparse.Namespace(
+                                returncode=0, stdout="package:/data/app/old/base.apk\n", stderr="")
+                        return argparse.Namespace(returncode=1, stdout="", stderr="")
+                    events.append(("run", arguments))
+                    if arguments[3] == "uninstall":
+                        package = arguments[4]
+                        self.assertTrue(installed[package])
+                        installed[package] = False
+                        return argparse.Namespace(returncode=0, stdout="Success\n", stderr="")
+                    self.assertEqual(arguments[3:5], ["install", "-r"])
+                    return argparse.Namespace(returncode=0, stdout="Success\n", stderr="")
+
+                run.side_effect = process
+                globals_ = android["install_build"].__globals__
+                with mock.patch.dict(globals_, {
+                    "verify_apk_package": lambda *_: None,
+                    "digest": lambda path: "a" * 64 if str(path) == "/app.apk" else "b" * 64,
+                    "installed_apk": lambda target, package, destination, sha: {
+                        "package": package, "sha256": sha},
+                }):
+                    build, _ = android["install_build"](
+                        target, Path("/aapt"), Path("/app.apk"), Path("/test.apk"),
+                        Path(temporary),
+                    )
+                self.assertEqual(build,
+                                 {"appSha256": "a" * 64, "testArtifactSha256": "b" * 64})
+                expected = []
+                if initially_installed:
+                    for package in (android["TEST_PACKAGE"], android["PACKAGE"]):
+                        expected.extend([
+                            ("pm-path", package),
+                            ("run", target + ["uninstall", package]),
+                            ("pm-path", package),
+                        ])
+                else:
+                    expected.extend([
+                        ("pm-path", android["TEST_PACKAGE"]),
+                        ("pm-path", android["PACKAGE"]),
+                    ])
+                expected.extend([
+                    ("run", target + ["install", "-r", "/app.apk"]),
+                    ("run", target + ["install", "-r", "/test.apk"]),
+                ])
+                self.assertEqual(events, expected)
+
+    def test_android_package_paths_distinguishes_missing_from_device_errors(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        target = ["adb", "-s", "emulator-5584"]
+        package = android["PACKAGE"]
+        with mock.patch("subprocess.run") as run:
+            run.return_value = argparse.Namespace(
+                returncode=0, stdout="package:/data/app/sample/base.apk\n", stderr="")
+            self.assertEqual(android["package_paths"](target, package),
+                             ["package:/data/app/sample/base.apk"])
+            self.assertEqual(run.call_args.args[0],
+                             target + ["shell", "pm", "path", package])
+        with mock.patch("subprocess.run") as run:
+            run.return_value = argparse.Namespace(returncode=1, stdout="", stderr="")
+            self.assertEqual(android["package_paths"](target, package), [])
+        for code, stdout, stderr, expected in (
+            (1, "", "adb: device offline\n", "adb: device offline"),
+            (2, "", "", "adb pm path exit 2"),
+            (0, "", "unexpected warning\n", "unexpected warning"),
+            (1, "package:/unexpected/base.apk\n", "", "package:/unexpected/base.apk"),
+        ):
+            with self.subTest(code=code, stderr=stderr), mock.patch("subprocess.run") as run:
+                run.return_value = argparse.Namespace(
+                    returncode=code, stdout=stdout, stderr=stderr)
+                with self.assertRaises(android["AdapterError"]) as failure:
+                    android["package_paths"](target, package)
+                self.assertIn(expected, str(failure.exception))
+
+    def test_android_package_manager_waits_for_pm_path_before_first_case(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        target = ["adb", "-s", "emulator-5584"]
+        sleeps = []
+        calls = []
+        responses = [
+            android["AdapterError"]("device offline"), [],
+            ["package:/system/framework/framework-res.apk"],
+        ]
+
+        def package_paths(source, package):
+            calls.append((source, package))
+            item = responses.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        with mock.patch.dict(android["wait_for_package_manager"].__globals__, {
+            "package_paths": package_paths,
+            "time": argparse.Namespace(sleep=sleeps.append),
+        }):
+            android["wait_for_package_manager"](target, attempts=5)
+        self.assertEqual(calls, [(target, "android")] * 3)
+        self.assertEqual(sleeps, [1, 1])
+
+        sleeps = []
+        with mock.patch.dict(android["wait_for_package_manager"].__globals__, {
+            "package_paths": lambda *a: [],
+            "time": argparse.Namespace(sleep=sleeps.append),
+        }):
+            with self.assertRaisesRegex(
+                    android["AdapterError"], "did not answer pm path before the first case"):
+                android["wait_for_package_manager"](target, attempts=3)
+        self.assertEqual(sleeps, [1, 1])
+
+    def test_android_run_case_waits_for_pm_path_before_preflight_or_install(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        events = []
+
+        class PreflightReached(Exception):
+            pass
+
+        def preflight(*args, **kwargs):
+            events.append("preflight")
+            raise PreflightReached()
+
+        def wait(source):
+            events.append(("wait", source))
+
+        with tempfile.TemporaryDirectory() as temporary:
+            args = argparse.Namespace(
+                case_id="android-ordinary-completion", output=Path(temporary) / "output",
+                resource_manifest=Path("/resources.json"), resource_owner="owner",
+                serial="emulator-5584", avd="owned-avd", prebuilt=Path("/preflight"),
+                build_only=False,
+            )
+            with mock.patch.dict(android["run_case"].__globals__, {
+                "load_resources": lambda *_: ({}, "0" * 64),
+                "source_identity": lambda: {"dirty": False},
+                "find_android_tools": lambda: (Path("/adb"), Path("/aapt")),
+                "validate_owned_emulator": lambda *_: (["adb"], {"serial": "emulator-5584"}),
+                "wait_for_package_manager": wait,
+                "CAPTURE_PREFLIGHT": {"preflight": preflight},
+            }):
+                with self.assertRaises(PreflightReached):
+                    android["run_case"](args)
+        self.assertEqual(events, [("wait", ["adb"]), "preflight"])
 
     def test_pq16_requires_dedicated_profiles_and_complete_screenshots(self):
         android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))

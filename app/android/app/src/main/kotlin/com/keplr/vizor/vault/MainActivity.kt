@@ -207,7 +207,6 @@ open class MainActivity : FlutterActivity() {
         override val biometricFlow: BiometricConfigurationFlow<NativeScope> get() = activity.biometricFlow
         override val custodyFault: Boolean get() = activity.custodyFault
         override val isForeground: Boolean get() = activity.isForeground
-        override val cameraPermission: AndroidCameraPermissionGate get() = activity.cameraPermission
         override var retiredPasscodeChangeId: String? by activity::retiredPasscodeChangeId
         override val setupFlow: SetupFlowOwner? get() = activity.setupFlow
         override val setupBeginPending: Boolean get() = activity.setupBeginPending
@@ -250,7 +249,6 @@ open class MainActivity : FlutterActivity() {
     /** Ends protected work that Rust no longer lets this screen keep. */
     internal fun stopProtectedWork() {
         isForeground = false
-        cameraPermission.background()
         vaultInspectEpoch += 1
         cancelBiometricConfigurationForLifecycle()
         nativeVault.stop()
@@ -286,7 +284,6 @@ open class MainActivity : FlutterActivity() {
         override val requestKeepAwake: AndroidRequestKeepAwakeController get() = this@MainActivity.requestKeepAwake
         override val qrPresentation: QrPresentationController get() = this@MainActivity.qrPresentation
         override val appPrivacyCover: AppPrivacyCover get() = this@MainActivity.appPrivacyCover
-        override val cameraPermission: AndroidCameraPermissionGate get() = this@MainActivity.cameraPermission
         override fun screenIsInteractive() =
             this@MainActivity.screenIsInteractive()
         override fun reserveScope(kind: ScopeKind, id: String) =
@@ -424,7 +421,6 @@ open class MainActivity : FlutterActivity() {
         (if (scanSession.sharedDisplayId != null) AdmissionFact.OPERATION else 0)
     internal open fun recoveryCustodyFault(): Boolean = custodyFault
     @Volatile private var isForeground = false
-    private val cameraPermission = AndroidCameraPermissionGate(AndroidVaultStorageGate.process)
 
     internal fun startAddressScan(id: String, result: MethodChannel.Result) = scanSession.startAddressScan(id, result)
     internal fun startSharedSpend(id: String, result: MethodChannel.Result) = scanSession.startSharedSpend(id, result)
@@ -855,7 +851,6 @@ open class MainActivity : FlutterActivity() {
         // retained scan that is still live; its original deadline is unchanged.
         unifiedScans.restoreKeepAwake()
         sharedSpends.restoreKeepAwake()
-        cameraPermission.resumeFromSystemPrompt()
         restoreInputKeepAwakeIfSafe()
     }
 
@@ -872,7 +867,6 @@ open class MainActivity : FlutterActivity() {
         homePresentationEffects?.pause()
         protectTransientOsCover()
         isForeground = false
-        cameraPermission.pauseForSystemPrompt()
         lifecycleDriver.pause(walletSession)
         super.onPause()
     }
@@ -906,13 +900,13 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onUserLeaveHint() {
-        if (cameraPermission.consumeExpectedUserLeaveHint()) {
+        val leave = lifecycleDriver.permissionEvent(LifecycleEvent.USER_LEAVE)
+        if (leave.flags and LifecycleFlag.USER_LEAVE_CONSUMED != 0) {
             super.onUserLeaveHint()
             return
         }
         protectTransientOsCover()
         isForeground = false
-        cameraPermission.background()
         // onPause/onStop report the actual OS event to Rust.
         super.onUserLeaveHint()
     }
@@ -937,7 +931,6 @@ open class MainActivity : FlutterActivity() {
         }
         lifecycleDriver.detach(walletSession)
         if (!isChangingConfigurations) pendingSetupInterruption = null
-        cameraPermission.destroy()
         nativeScope?.takeUnless { it.kind == ScopeKind.RECOVERY && setupFlow != null ||
             it === biometricConfiguration?.scope }?.let { scope ->
             if (scope.committed) scope.owner.abandon() else scope.owner.close()
