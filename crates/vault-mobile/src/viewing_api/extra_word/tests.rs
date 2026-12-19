@@ -934,6 +934,100 @@ fn native_work_end_while_active_drains_context_and_finishes_terminal() {
 }
 
 #[test]
+fn ending_a_ticket_keeps_a_claimed_context_draining_before_lock_answers() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    assert_eq!(
+        submit(ticket, &token, b"claimed end", b"claimed end", 1_001).reply,
+        0
+    );
+    let claim = Arc::clone(
+        healthy_lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .authorization
+            .as_ref()
+            .unwrap(),
+    );
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    let owner = healthy_lock().unwrap();
+    assert!(owner.extra_word.flow.is_none());
+    assert!(owner.pending_hidden.is_none());
+    let closing = owner
+        .closing_hidden
+        .as_ref()
+        .expect("a claimed context stays until its claim drains");
+    assert!(matches!(closing.kind, ClosingKind::ContextCancel));
+    drop(owner);
+    assert_eq!(vault_extra_word_snapshot(ticket).ticket, 0);
+    // Lock waits for the real worker claim instead of answering LOCKED.
+    let lock = vault_lifecycle_event(LIFECYCLE_USER_LOCK, 1_010, FRONT, 0);
+    assert_ne!(lock.ticket, 0);
+    let mut now = 1_010;
+    for _ in 0..8 {
+        let _ = vault_lifecycle_event(LIFECYCLE_DRAIN, now, FRONT, 0);
+        let woke = vault_lifecycle_event(LIFECYCLE_WAKE, now + 5, FRONT, lock.ticket);
+        assert_ne!(
+            woke.reply, LIFECYCLE_REPLY_LOCKED,
+            "Lock must not answer before the claim drops"
+        );
+        assert!(healthy_lock().unwrap().closing_hidden.is_some());
+        now += 20;
+    }
+    drop(claim);
+    let mut reply = 0;
+    for _ in 0..16 {
+        let _ = vault_lifecycle_event(LIFECYCLE_DRAIN, now, FRONT, 0);
+        reply = vault_lifecycle_event(LIFECYCLE_WAKE, now + 5, FRONT, lock.ticket).reply;
+        if reply == LIFECYCLE_REPLY_LOCKED {
+            break;
+        }
+        now += 20;
+    }
+    assert_eq!(reply, LIFECYCLE_REPLY_LOCKED);
+    assert!(healthy_lock().unwrap().closing_hidden.is_none());
+    assert_eq!(vault_work_faults(), 0);
+
+    // Without a Lock, the ownerless closing slot still drains once the claim
+    // drops so the same process can start a fresh flow.
+    let (ticket2, _) = setup_base(2_000);
+    assert_eq!(vault_extra_word_begin(ticket2, 2_000, FRONT).reply, 0);
+    let token2 = read_token(ticket2);
+    assert_eq!(
+        submit(ticket2, &token2, b"orphan end", b"orphan end", 2_001).reply,
+        0
+    );
+    let claim2 = Arc::clone(
+        healthy_lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .authorization
+            .as_ref()
+            .unwrap(),
+    );
+    assert_eq!(vault_work_end(ticket2), VaultNativeStatus::Ok);
+    assert!(healthy_lock().unwrap().closing_hidden.is_some());
+    drop(claim2);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 2_020, FRONT, 0);
+    let owner = healthy_lock().unwrap();
+    assert!(owner.closing_hidden.is_none());
+    drop(owner);
+    let next = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_ne!(next, 0);
+    assert_eq!(vault_extra_word_begin(next, 2_030, FRONT).reply, 0);
+    assert_eq!(vault_extra_word_cancel(next, 2_031).reply, 0);
+    effects_done(next, 0, 2_032);
+    finish_clean(next);
+    assert_eq!(vault_work_faults(), 0);
+}
+
+#[test]
 fn ending_a_ticket_in_input_wipes_its_capability_immediately() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, _payload) = setup_base(1_000);
@@ -1246,6 +1340,7 @@ fn wake_lock_decision_is_treated_as_a_lock() {
     let capability = mint_capability().unwrap();
     let mut flows = ExtraWordFlows {
         flow: Some(ExtraWordFlow::new(7, capability, 100)),
+        orphan: None,
     };
     flows.observe(AutoLockEvent::Wake, 150, true);
     let flow = flows.flow.as_ref().unwrap();

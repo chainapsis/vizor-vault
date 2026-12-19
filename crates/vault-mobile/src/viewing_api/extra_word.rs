@@ -395,9 +395,26 @@ impl Drop for ExtraWordFlow {
     }
 }
 
+/// An ended ticket's cancelling context that a worker still claims. The flow
+/// is gone, so this small owner keeps draining the slot until the claim drops.
+struct OrphanedClosingContext {
+    token: Zeroizing<[u8; HANDLE_BYTES]>,
+    retry_at_ms: u64,
+    retry_delay_ms: u64,
+    deadline_ms: u64,
+    uncertain: bool,
+}
+
+impl OrphanedClosingContext {
+    fn wake(&self, now_ms: u64) -> Option<u64> {
+        Some(self.retry_at_ms.saturating_sub(now_ms).max(1))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ExtraWordFlows {
     flow: Option<ExtraWordFlow>,
+    orphan: Option<OrphanedClosingContext>,
 }
 
 impl ExtraWordFlows {
@@ -412,7 +429,12 @@ impl ExtraWordFlows {
     }
 
     pub(super) fn wake(&self, now_ms: u64) -> Option<u64> {
-        self.flow.as_ref().and_then(|flow| flow.wake(now_ms))
+        let flow = self.flow.as_ref().and_then(|flow| flow.wake(now_ms));
+        let orphan = self.orphan.as_ref().and_then(|orphan| orphan.wake(now_ms));
+        match (flow, orphan) {
+            (Some(flow), Some(orphan)) => Some(flow.min(orphan)),
+            (flow, orphan) => flow.or(orphan),
+        }
     }
 
     pub(super) fn observe(&mut self, event: AutoLockEvent, now_ms: u64, lock: bool) {
@@ -977,48 +999,97 @@ pub(super) fn detached(now_ms: u64) -> bool {
     flow.pending_effect()
 }
 
+fn drain_orphaned_closing(owner: &mut ViewingOwner, now_ms: u64) {
+    let Some(orphan) = owner.extra_word.orphan.as_ref() else {
+        return;
+    };
+    let token = *orphan.token;
+    let Some(closing) = owner
+        .closing_hidden
+        .as_ref()
+        .filter(|closing| *closing.token == token)
+    else {
+        owner.extra_word.orphan = None;
+        return;
+    };
+    if closing.kind != ClosingKind::ContextCancel {
+        owner.extra_word.orphan = None;
+        return;
+    }
+    if !closing.has_claims() {
+        owner.closing_hidden = None;
+        owner.extra_word.orphan = None;
+        return;
+    }
+    if now_ms < orphan.retry_at_ms {
+        return;
+    }
+    let deadline_due = now_ms >= orphan.deadline_ms;
+    let mut fault = false;
+    if let Some(orphan) = owner.extra_word.orphan.as_mut() {
+        if deadline_due && !orphan.uncertain {
+            orphan.uncertain = true;
+            fault = true;
+        }
+        let delay = orphan.retry_delay_ms.clamp(RETRY_FIRST_MS, RETRY_MAX_MS);
+        orphan.retry_delay_ms = delay.saturating_mul(2).min(RETRY_MAX_MS);
+        orphan.retry_at_ms = now_ms.saturating_add(delay);
+    }
+    if fault {
+        owner.session_control.report_cleanup_fault();
+    }
+}
+
 pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     let mut work: Option<(u64, bool, bool)> = None;
+    let mut active = false;
     {
         let Ok(mut owner) = healthy_lock() else {
             return;
         };
+        if owner.extra_word.orphan.is_some() {
+            active = true;
+            drain_orphaned_closing(&mut owner, now_ms);
+        }
         let ViewingOwner { extra_word, .. } = &mut *owner;
-        let Some(flow) = extra_word.flow.as_mut() else {
-            return;
-        };
-        if !flow.phase.terminal() {
-            flow.now_ms = now_ms;
-            if matches!(flow.phase, Phase::Preparing | Phase::Committing)
-                && flow
-                    .attempt_deadline_ms
-                    .is_some_and(|deadline| now_ms >= deadline)
-            {
-                flow.enter_cancelling(CancelReason::Expired, now_ms);
-            } else if flow.phase == Phase::Committing
-                && flow.retry_at_ms > 0
-                && now_ms >= flow.retry_at_ms
-            {
-                flow.retry_at_ms = 0;
-                flow.action = VAULT_EXTRA_WORD_ACTION_COMMIT;
-                flow.bump();
-            }
-            if matches!(flow.phase, Phase::Cancelling | Phase::RetryCleanup) {
-                let pending_context = !flow.context_drained && !flow.context_active;
-                let deadline_due = pending_context
-                    && !flow.cleanup_uncertain
+        if let Some(flow) = extra_word.flow.as_mut() {
+            active = true;
+            if !flow.phase.terminal() {
+                flow.now_ms = now_ms;
+                if matches!(flow.phase, Phase::Preparing | Phase::Committing)
                     && flow
-                        .cancel_deadline_ms
-                        .is_some_and(|deadline| now_ms >= deadline);
-                let drain_due = pending_context
-                    && (deadline_due || flow.retry_at_ms == 0 || now_ms >= flow.retry_at_ms);
-                work = Some((flow.ticket, drain_due, false));
-            } else if flow.phase == Phase::ClosingContext {
-                // The first check consumes the one own-wake request.
-                flow.close_asked = true;
-                work = Some((flow.ticket, false, true));
+                        .attempt_deadline_ms
+                        .is_some_and(|deadline| now_ms >= deadline)
+                {
+                    flow.enter_cancelling(CancelReason::Expired, now_ms);
+                } else if flow.phase == Phase::Committing
+                    && flow.retry_at_ms > 0
+                    && now_ms >= flow.retry_at_ms
+                {
+                    flow.retry_at_ms = 0;
+                    flow.action = VAULT_EXTRA_WORD_ACTION_COMMIT;
+                    flow.bump();
+                }
+                if matches!(flow.phase, Phase::Cancelling | Phase::RetryCleanup) {
+                    let pending_context = !flow.context_drained && !flow.context_active;
+                    let deadline_due = pending_context
+                        && !flow.cleanup_uncertain
+                        && flow
+                            .cancel_deadline_ms
+                            .is_some_and(|deadline| now_ms >= deadline);
+                    let drain_due = pending_context
+                        && (deadline_due || flow.retry_at_ms == 0 || now_ms >= flow.retry_at_ms);
+                    work = Some((flow.ticket, drain_due, false));
+                } else if flow.phase == Phase::ClosingContext {
+                    // The first check consumes the one own-wake request.
+                    flow.close_asked = true;
+                    work = Some((flow.ticket, false, true));
+                }
             }
         }
+    }
+    if !active {
+        return;
     }
     if let Some((ticket, drain_due, check_close)) = work {
         if drain_due {
@@ -1035,6 +1106,17 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     merge_owner_result(&mut owner, now_ms, result);
 }
 
+fn pending_has_claims(pending: &PendingHiddenContext) -> bool {
+    pending
+        .authorization
+        .as_ref()
+        .is_some_and(|value| Arc::strong_count(value) != 1)
+        || pending
+            .staged
+            .as_ref()
+            .is_some_and(|value| Arc::strong_count(value) != 1)
+}
+
 pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
     let Some(flow) = owner.extra_word.flow.as_mut() else {
         return;
@@ -1044,26 +1126,85 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
     }
     flow.wipe_capability();
     flow.retired = true;
+    let now_ms = flow.now_ms;
+    let deadline_ms = flow
+        .cancel_deadline_ms
+        .unwrap_or_else(|| now_ms.saturating_add(CANCEL_TIMEOUT_MS));
     let token = flow.context_token.take().map(|value| *value);
-    if let Some(token) = token {
-        if owner
-            .pending_hidden
-            .as_ref()
-            .is_some_and(|pending| *pending.token == token)
-        {
+    // The registered work is gone, so the visible flow ends at once. A context
+    // a worker still claims stays in the closing slot until that claim drains.
+    owner.extra_word.flow = None;
+    let Some(token) = token else {
+        return;
+    };
+    let pending_ours = owner
+        .pending_hidden
+        .as_ref()
+        .is_some_and(|pending| *pending.token == token);
+    if pending_ours {
+        if !pending_has_claims(owner.pending_hidden.as_ref().expect("checked above")) {
             owner.pending_hidden = None;
+            return;
         }
+        let pending = owner.pending_hidden.take().expect("checked above");
+        owner.closing_hidden = Some(ClosingHiddenContext {
+            token: pending.token,
+            authorization: pending.authorization,
+            identity: pending.staged,
+            kind: ClosingKind::ContextCancel,
+            round_closing: None,
+        });
+        owner.extra_word.orphan = Some(OrphanedClosingContext {
+            token: Zeroizing::new(token),
+            retry_at_ms: now_ms.saturating_add(RETRY_FIRST_MS),
+            retry_delay_ms: RETRY_FIRST_MS.saturating_mul(2).min(RETRY_MAX_MS),
+            deadline_ms,
+            uncertain: false,
+        });
+        return;
+    }
+    let closing_kind = owner
+        .closing_hidden
+        .as_ref()
+        .filter(|closing| *closing.token == token)
+        .map(|closing| closing.kind);
+    let Some(kind) = closing_kind else {
+        return;
+    };
+    if kind != ClosingKind::ContextCancel {
         if owner
-            .closing_hidden
+            .extra_word
+            .orphan
             .as_ref()
-            .is_some_and(|closing| *closing.token == token)
+            .is_some_and(|orphan| *orphan.token == token)
         {
-            owner.closing_hidden = None;
+            owner.extra_word.orphan = None;
+        }
+        return;
+    }
+    if owner
+        .closing_hidden
+        .as_ref()
+        .is_some_and(ClosingHiddenContext::has_claims)
+    {
+        owner.extra_word.orphan = Some(OrphanedClosingContext {
+            token: Zeroizing::new(token),
+            retry_at_ms: now_ms.saturating_add(RETRY_FIRST_MS),
+            retry_delay_ms: RETRY_FIRST_MS.saturating_mul(2).min(RETRY_MAX_MS),
+            deadline_ms,
+            uncertain: false,
+        });
+    } else {
+        owner.closing_hidden = None;
+        if owner
+            .extra_word
+            .orphan
+            .as_ref()
+            .is_some_and(|orphan| *orphan.token == token)
+        {
+            owner.extra_word.orphan = None;
         }
     }
-    // The registered work is gone, so this owner can no longer be driven by
-    // events. Drop its words and end the flow now rather than wait for a Lock.
-    owner.extra_word.flow = None;
 }
 
 // ---------------------------------------------------------------------------
