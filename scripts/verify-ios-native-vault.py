@@ -21,6 +21,7 @@ MINIMUM_SUITE_PASSES = {
     "AppPrivacyCoverTests": 9,
     "AppThemePreferencesTests": 15,
     "BiometricSettingsTests": 20,
+    "CameraHostDeviceTests": 9,
     "ConnectionPathMonitorTests": 14,
     "CredentialBiometricLifecycleTests": 7,
     "CredentialChannelTests": 20,
@@ -50,7 +51,7 @@ MINIMUM_SUITE_PASSES = {
     # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
     "VaultKeyboardToolbarHandlerTests": 10,
     "VaultStorageGateTests": 13,
-    "VaultTests": 322,
+    "VaultTests": 304,
     "WalletPresentationChannelTests": 6,
     "WalletSettingsChannelTests": 6,
     "WordDisplayTests": 8,

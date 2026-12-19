@@ -84,6 +84,13 @@ final class IOSQrPreviewView: UIView {
 
   func concealForCaptureClose(_ session: AVCaptureSession) -> Bool {
     precondition(Thread.isMainThread)
+    // A failed close already detached this preview. A retry proves the cover
+    // again instead of treating the detached state as an endless failure.
+    if previewLayer.session == nil && previewLayer.superlayer == nil {
+      stopObservingFirstVideoFrame()
+      previewLayer.isHidden = true
+      return !isHidden && isOpaque && alpha == 1
+    }
     guard previewLayer.session === session,
           previewLayer.superlayer === layer,
           !isHidden, isOpaque, alpha == 1,

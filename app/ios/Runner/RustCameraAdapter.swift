@@ -94,6 +94,10 @@ final class IOSRustCameraAdapter {
 
   var hasCamera: Bool { lease != nil }
   var hasHost: Bool { host != nil }
+  #if DEBUG
+  /// The production endpoint created by `reserve`, for camera-host device tests.
+  var testHost: IOSRustCameraHost? { host }
+  #endif
 
   func attachBridge(_ bridge: NativeBridge) { self.bridge = bridge }
 

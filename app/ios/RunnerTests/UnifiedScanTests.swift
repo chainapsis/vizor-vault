@@ -958,3 +958,713 @@ final class ScanPreviewPresentationTests: XCTestCase {
   }
 
 }
+
+// MARK: - Production IOSQrCameraHost device cases
+
+private func cameraOnMain<T>(_ body: () throws -> T) rethrows -> T {
+  if Thread.isMainThread { return try body() }
+  return try DispatchQueue.main.sync(execute: body)
+}
+
+private final class CameraHostPreviewLayer: AVCaptureVideoPreviewLayer {
+  private var rendering = false
+  override var isPreviewing: Bool { rendering }
+  override func value(forKey key: String) -> Any? {
+    if key == #keyPath(AVCaptureVideoPreviewLayer.isPreviewing) { return NSNumber(value: rendering) }
+    return super.value(forKey: key)
+  }
+  func setRendering(_ value: Bool) {
+    willChangeValue(forKey: #keyPath(AVCaptureVideoPreviewLayer.isPreviewing))
+    rendering = value
+    didChangeValue(forKey: #keyPath(AVCaptureVideoPreviewLayer.isPreviewing))
+  }
+}
+
+private final class CameraHostMessenger: NSObject, FlutterBinaryMessenger {
+  private let lock = NSLock()
+  private var handlers: [String: FlutterBinaryMessageHandler] = [:]
+  private var connections: [Int64: String] = [:]
+  private var nextConnection: Int64 = 1
+  private var recorded: [FlutterMethodCall] = []
+
+  func send(onChannel channel: String, message: Data?) {
+    send(onChannel: channel, message: message, binaryReply: nil)
+  }
+
+  func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    guard let message else {
+      callback?(codec.encodeSuccessEnvelope(nil)); return
+    }
+    let call = codec.decodeMethodCall(message)
+    lock.lock(); recorded.append(call); lock.unlock()
+    callback?(codec.encodeSuccessEnvelope(nil))
+  }
+
+  func setMessageHandlerOnChannel(_ channel: String,
+                                  binaryMessageHandler handler: FlutterBinaryMessageHandler?) -> Int64 {
+    lock.lock(); defer { lock.unlock() }
+    handlers[channel] = handler
+    let connection = nextConnection; nextConnection += 1
+    connections[connection] = channel
+    return connection
+  }
+
+  func cleanUpConnection(_ connection: Int64) {
+    lock.lock(); defer { lock.unlock() }
+    if let channel = connections.removeValue(forKey: connection) { handlers[channel] = nil }
+  }
+
+  func invoke(_ channel: String, _ method: String, _ arguments: Any?, completion: @escaping (Any?) -> Void) {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    lock.lock(); let handler = handlers[channel]; lock.unlock()
+    guard let handler else {
+      completion(FlutterError(code: "missing_handler", message: channel, details: nil)); return
+    }
+    handler(codec.encode(FlutterMethodCall(methodName: method, arguments: arguments))) { reply in
+      completion(reply.flatMap { codec.decodeEnvelope($0) })
+    }
+  }
+
+  func snapshotCalls() -> [FlutterMethodCall] {
+    lock.lock(); defer { lock.unlock() }
+    return recorded
+  }
+}
+
+private final class CameraHostFixture {
+  let admission: IOSRustAdmission
+  let storageGate: IOSVaultStorageGate
+  let bridge: NativeBridge
+  let vault: IOSVaultCoordinator
+  let store: IOSMultiWalletStore
+  let directory: URL
+  let messenger: NativeBridgeTestMessenger
+  private let outboundLock = NSLock()
+  private var outboundCalls: [FlutterMethodCall] = []
+  private var nextViewId: Int64 = 940
+
+  init() throws {
+    admission = IOSRustAdmission()
+    storageGate = IOSVaultStorageGate()
+    let fixture = try VaultTests.realUnifiedBridgeFixture(
+      admission: admission, storageGate: storageGate)
+    bridge = fixture.bridge
+    vault = fixture.vault
+    store = fixture.store
+    directory = fixture.directory
+    messenger = NativeBridgeTestMessenger()
+    IOSQrCameraHost.testSimulateHardware = true
+    cameraOnMain {
+      messenger.configure(bridge, presenter: nil)
+      messenger.outbound = { [weak self] call in self?.record(call) }
+      bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+    }
+  }
+
+  private func record(_ call: FlutterMethodCall) {
+    outboundLock.lock(); outboundCalls.append(call); outboundLock.unlock()
+  }
+
+  func outbound() -> [FlutterMethodCall] {
+    outboundLock.lock(); defer { outboundLock.unlock() }
+    return outboundCalls
+  }
+
+  func allocateViewId() -> Int64 {
+    let value = nextViewId; nextViewId += 1; return value
+  }
+
+  func cleanup(assertSuccess: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
+    cameraOnMain {
+      bridge.cameraAdapter.testMakeHost = nil
+      messenger.outbound = nil
+    }
+    cameraOnMain { vault.stop() }
+    let cleaned = XCTestExpectation(description: "native camera cleanup")
+    cameraOnMain { vault.cancel { _ in cleaned.fulfill() } }
+    let result = XCTWaiter.wait(for: [cleaned], timeout: 8)
+    if assertSuccess { XCTAssertEqual(result, .completed, "cleanup timed out", file: file, line: line) }
+    withExtendedLifetime(bridge) {}
+    cameraOnMain { try? store.lockUntilSettled() }
+    try? FileManager.default.removeItem(at: directory)
+    IOSQrCameraHost.testSimulateHardware = false
+  }
+}
+
+private final class CameraHostHandle {
+  let lease: IOSRustCameraLease
+  let host: IOSQrCameraHost
+  let preview: IOSQrPreviewView
+  let layer: CameraHostPreviewLayer
+  let messenger: CameraHostMessenger
+  let viewId: Int64
+  var channel: String { "com.keplr.vizor.vault/qr-camera/\(viewId)" }
+
+  init(lease: IOSRustCameraLease, host: IOSQrCameraHost, preview: IOSQrPreviewView,
+       layer: CameraHostPreviewLayer, messenger: CameraHostMessenger, viewId: Int64) {
+    self.lease = lease; self.host = host; self.preview = preview; self.layer = layer
+    self.messenger = messenger; self.viewId = viewId
+  }
+}
+
+final class CameraHostDeviceTests: XCTestCase {
+  private func onMain<T>(_ body: () throws -> T) rethrows -> T { try cameraOnMain(body) }
+
+  private func randomId() -> String {
+    var bytes = [UInt8](repeating: 0, count: 32)
+    for index in bytes.indices { bytes[index] = UInt8.random(in: 0...255) }
+    return bytes.map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func scanFlow() throws -> [String: Any] {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../../fixtures/app/scan_flow_v1.json")
+    return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+  }
+
+  private func singlePartRequest() throws -> String {
+    try XCTUnwrap(try scanFlow()["singlePartRequest"] as? String)
+  }
+
+  private func ordinaryFrames() throws -> [String] {
+    let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: "prepared-round-frames", withExtension: "json"))
+    let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
+    let frames = try XCTUnwrap((root["frames"] as? [String: [String]])?["ordinary"])
+    XCTAssertEqual(frames.count, 8)
+    return frames
+  }
+
+  private func addressFixture() throws -> String {
+    let name = IOSVaultNetwork.selected == .mainnet
+      ? "mainnet-receive-addresses" : "receive-addresses"
+    let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: name, withExtension: "json"))
+    let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
+    let cases = try XCTUnwrap(root["cases"] as? [[String: Any]])
+    return try XCTUnwrap(cases[1]["address"] as? String)
+  }
+
+  private func waitFor(_ description: String, timeout: TimeInterval = 12,
+                       file: StaticString = #filePath, line: UInt = #line,
+                       _ condition: @escaping () -> Bool) {
+    let exp = expectation(description: description)
+    let deadline = Date().addingTimeInterval(timeout)
+    func poll() {
+      cameraOnMain {
+        if condition() { exp.fulfill() }
+        else if Date() >= deadline { exp.fulfill() }
+        else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { poll() } }
+      }
+    }
+    poll()
+    wait(for: [exp], timeout: timeout + 2)
+    XCTAssertTrue(cameraOnMain(condition), "Timed out waiting for \(description)", file: file, line: line)
+  }
+
+  private func accountCall(_ f: CameraHostFixture, _ method: String, _ arguments: Any?,
+                           file: StaticString = #filePath, line: UInt = #line) -> Any? {
+    let done = expectation(description: "native reply \(method)")
+    var value: Any?
+    cameraOnMain {
+      f.messenger.call(method, arguments: arguments) { reply in
+        value = reply; done.fulfill()
+      }
+    }
+    wait(for: [done], timeout: 15)
+    if let error = value as? FlutterError {
+      XCTFail("\(method) failed: \(error.code) \(error.message ?? "")", file: file, line: line)
+    }
+    return value
+  }
+
+  private func accountMap(_ f: CameraHostFixture, _ method: String, _ arguments: Any?,
+                          file: StaticString = #filePath, line: UInt = #line) -> [String: Any] {
+    let value = accountCall(f, method, arguments, file: file, line: line)
+    return value as? [String: Any] ?? {
+      XCTFail("\(method) returned non-map \(String(describing: value))", file: file, line: line)
+      return [:]
+    }()
+  }
+
+  private func reserveHost(_ f: CameraHostFixture, handle: String) throws -> CameraHostHandle {
+    let viewId = f.allocateViewId()
+    let layer = CameraHostPreviewLayer()
+    let preview = IOSQrPreviewView(testPreviewLayer: layer)
+    let messenger = CameraHostMessenger()
+    var lease: IOSRustCameraLease?
+    var host: IOSQrCameraHost?
+    cameraOnMain {
+      lease = f.bridge.cameraAdapter.reserve(
+        bridge: f.bridge, viewId: viewId, handle: handle, preview: preview, messenger: messenger)
+      host = f.bridge.cameraAdapter.testHost as? IOSQrCameraHost
+    }
+    let resolvedLease = try XCTUnwrap(lease, "production camera reserve for \(handle)")
+    let resolvedHost = try XCTUnwrap(host as? IOSQrCameraHost, "production IOSQrCameraHost")
+    return CameraHostHandle(lease: resolvedLease, host: resolvedHost, preview: preview,
+                            layer: layer, messenger: messenger, viewId: viewId)
+  }
+
+  private func viewCall(_ h: CameraHostHandle, _ method: String, _ arguments: Any? = nil,
+                        file: StaticString = #filePath, line: UInt = #line) -> Any? {
+    var value: Any?
+    var replied = false
+    cameraOnMain {
+      h.messenger.invoke(h.channel, method, arguments) { reply in
+        value = reply; replied = true
+      }
+    }
+    XCTAssertTrue(replied, "camera view channel did not reply to \(method)", file: file, line: line)
+    if let error = value as? FlutterError {
+      XCTFail("camera view \(method) failed: \(error.code) \(error.message ?? "")", file: file, line: line)
+    }
+    return value
+  }
+
+  private func startHost(_ f: CameraHostFixture, _ h: CameraHostHandle,
+                         file: StaticString = #filePath, line: UInt = #line) {
+    _ = viewCall(h, "start", nil, file: file, line: line)
+    cameraOnMain { h.layer.setRendering(true) }
+    waitFor("first video frame", file: file, line: line) { [self] in
+      cameraCalls(f, h).contains { $0.method == "firstVideoFrame" }
+    }
+  }
+
+  private func cameraCalls(_ f: CameraHostFixture, _ h: CameraHostHandle) -> [FlutterMethodCall] {
+    h.messenger.snapshotCalls()
+  }
+
+  private func cameraResult(_ call: FlutterMethodCall) -> [String: Any]? {
+    let data: Data
+    if let typed = call.arguments as? FlutterStandardTypedData { data = typed.data }
+    else if let bytes = call.arguments as? Data { data = bytes }
+    else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+  }
+
+  private func waitForCameraResult(_ f: CameraHostFixture, _ h: CameraHostHandle,
+                                   index: Int = 0, timeout: TimeInterval = 15,
+                                   file: StaticString = #filePath, line: UInt = #line) -> [String: Any] {
+    waitFor("camera result \(index + 1)", timeout: timeout, file: file, line: line) { [self] in
+      cameraCalls(f, h).filter { $0.method == "result" }.count > index
+    }
+    let calls = cameraCalls(f, h).filter { $0.method == "result" }
+    return cameraResult(calls[index]) ?? [:]
+  }
+
+  private func waitForOutbound(_ f: CameraHostFixture, _ description: String, timeout: TimeInterval = 15,
+                               file: StaticString = #filePath, line: UInt = #line,
+                               _ predicate: @escaping (FlutterMethodCall) -> Bool) {
+    waitFor(description, timeout: timeout, file: file, line: line) {
+      f.outbound().contains { predicate($0) }
+    }
+  }
+
+  private func inject(_ h: CameraHostHandle, _ fragment: String) {
+    cameraOnMain { h.host.testInjectMetadataFragment(fragment) }
+  }
+
+  private func assertClean(_ f: CameraHostFixture, file: StaticString = #filePath, line: UInt = #line) {
+    cameraOnMain {
+      XCTAssertFalse(f.bridge.cameraAdapter.hasCamera, "camera lease remains", file: file, line: line)
+      XCTAssertFalse(f.bridge.cameraAdapter.hasCleanupFault(), "camera cleanup fault", file: file, line: line)
+      XCTAssertFalse(f.storageGate.hasCleanupFault, "storage cleanup fault", file: file, line: line)
+      XCTAssertFalse(f.bridge.unifiedScans.hasOwner, "unified owner remains", file: file, line: line)
+      XCTAssertFalse(f.bridge.addressScans.hasOwner, "address owner remains", file: file, line: line)
+      XCTAssertFalse(f.bridge.signingRounds.hasOwner, "signing owner remains", file: file, line: line)
+    }
+  }
+
+  private func waitCameraReleased(_ f: CameraHostFixture, timeout: TimeInterval = 15,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+    waitFor("camera release", timeout: timeout, file: file, line: line) {
+      !f.bridge.cameraAdapter.hasCamera && f.bridge.cameraAdapter.snapshot(0).ticket == 0
+    }
+  }
+
+  private func finishUnifiedAddress(_ f: CameraHostFixture, id: String, sourceHandle: String,
+                                    generation: Int64, selectedHandle: String, address: String,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+    let selected = accountMap(f, "acknowledgeUnifiedScanSelection", [
+      "version": 1, "id": id, "handle": sourceHandle, "generation": generation,
+      "selection": "address", "selectedHandle": selectedHandle,
+    ], file: file, line: line)
+    XCTAssertEqual(selected["status"] as? String, "adopted", file: file, line: line)
+    let verified = accountMap(f, "verifyVaultAddress", ["version": 1, "id": id],
+                              file: file, line: line)
+    let verification = verified["verification"] as? [String: Any]
+    XCTAssertEqual(verification?["address"] as? String, address, file: file, line: line)
+    let cancelled = accountMap(f, "cancelVaultAddressScan", ["version": 1, "id": id],
+                               file: file, line: line)
+    XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""),
+                  "\(cancelled)", file: file, line: line)
+    let hidden = accountMap(f, "acknowledgeScanPresentation", [
+      "version": 1, "id": id, "handle": selectedHandle, "selection": "address",
+    ], file: file, line: line)
+    XCTAssertEqual(hidden["status"] as? String, "hidden", file: file, line: line)
+    let addressHidden = accountMap(f, "acknowledgeVaultAddressScanHidden", ["version": 1, "id": id],
+                                   file: file, line: line)
+    XCTAssertTrue(["closed", "absent"].contains(addressHidden["status"] as? String ?? ""),
+                  "\(addressHidden)", file: file, line: line)
+    waitCameraReleased(f, file: file, line: line)
+  }
+
+  private func unifiedAddressFlow(_ f: CameraHostFixture, id: String) throws {
+    let started = accountMap(f, "startUnifiedScan", ["version": 2, "id": id, "purpose": "any"])
+    let sourceHandle = try XCTUnwrap(started["handle"] as? String)
+    let generation = try XCTUnwrap(started["generation"] as? Int64)
+    let h = try reserveHost(f, handle: sourceHandle)
+    startHost(f, h)
+    let address = try addressFixture()
+    inject(h, address)
+    waitForOutbound(f, "unified address candidate") { call in
+      call.method == "unifiedScanEvent" &&
+        (call.arguments as? [String: Any])?["id"] as? String == id &&
+        (call.arguments as? [String: Any])?["phase"] as? String == "candidate"
+    }
+    let adopted = accountMap(f, "adoptUnifiedScan", [
+      "version": 1, "id": id, "handle": sourceHandle, "generation": generation,
+    ])
+    XCTAssertEqual(adopted["selection"] as? String, "address", "\(adopted)")
+    let session = try XCTUnwrap(adopted["session"] as? [String: Any])
+    let selectedHandle = try XCTUnwrap(session["handle"] as? String)
+    XCTAssertNotEqual(selectedHandle, sourceHandle)
+    finishUnifiedAddress(f, id: id, sourceHandle: sourceHandle, generation: generation,
+                         selectedHandle: selectedHandle, address: address)
+  }
+
+  private func directAddressFlow(_ f: CameraHostFixture, id: String) throws {
+    let started = accountMap(f, "startVaultAddressScan", ["version": 1, "id": id])
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    let h = try reserveHost(f, handle: handle)
+    startHost(f, h)
+    let address = try addressFixture()
+    inject(h, address)
+    let accepted = waitForCameraResult(f, h)
+    XCTAssertEqual(accepted["ok"] as? Bool, true, "\(accepted)")
+    XCTAssertEqual(accepted["status"] as? String, "addressAccepted", "\(accepted)")
+    let verified = accountMap(f, "verifyVaultAddress", ["version": 1, "id": id])
+    let verification = verified["verification"] as? [String: Any]
+    XCTAssertEqual(verification?["address"] as? String, address)
+    let cancelled = accountMap(f, "cancelVaultAddressScan", ["version": 1, "id": id])
+    XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""), "\(cancelled)")
+    let hidden = accountMap(f, "acknowledgeVaultAddressScanHidden", ["version": 1, "id": id])
+    XCTAssertTrue(["closed", "absent"].contains(hidden["status"] as? String ?? ""), "\(hidden)")
+    waitCameraReleased(f)
+  }
+
+  private func directSigningFlow(_ f: CameraHostFixture, id: String) throws {
+    let started = accountMap(f, "startSigningScan", ["version": 1, "id": id])
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    let h = try reserveHost(f, handle: handle)
+    startHost(f, h)
+    inject(h, try singlePartRequest())
+    let accepted = waitForCameraResult(f, h)
+    XCTAssertEqual(accepted["ok"] as? Bool, true, "\(accepted)")
+    XCTAssertEqual(accepted["status"] as? String, "sharedSpendAccepted", "\(accepted)")
+    waitForOutbound(f, "direct signing scanReady") { call in
+      call.method == "sharedSpendEvent" &&
+        (call.arguments as? [String: Any])?["id"] as? String == id &&
+        (call.arguments as? [String: Any])?["phase"] as? String == "scanReady"
+    }
+    let acknowledged = accountMap(f, "acknowledgeSigningScanHidden", [
+      "version": 1, "id": id, "handle": handle,
+    ])
+    XCTAssertEqual(acknowledged["outcome"] as? String, "reviewed", "\(acknowledged)")
+    let ownerId = try XCTUnwrap(acknowledged["ownerId"] as? String)
+    let terminated = accountMap(f, "terminateSigningOperation", ["version": 1, "id": ownerId])
+    XCTAssertTrue(["closed", "absent"].contains(terminated["status"] as? String ?? ""), "\(terminated)")
+    waitCameraReleased(f)
+  }
+
+  func testCameraUnifiedAddressStartToResult() throws {
+    let f = try CameraHostFixture()
+    defer { f.cleanup() }
+    try unifiedAddressFlow(f, id: randomId())
+    assertClean(f)
+  }
+
+  func testCameraDirectAddressCheck() throws {
+    let f = try CameraHostFixture()
+    defer { f.cleanup() }
+    try directAddressFlow(f, id: randomId())
+    assertClean(f)
+  }
+
+  func testCameraDirectSigningScanHiddenAck() throws {
+    let f = try CameraHostFixture()
+    defer { f.cleanup() }
+    try directSigningFlow(f, id: randomId())
+    assertClean(f)
+  }
+
+  func testCameraFirstFrameDuringPausePublishedAfterResume() throws {
+    let f = try CameraHostFixture()
+    defer { f.cleanup() }
+    let id = randomId()
+    let started = accountMap(f, "startUnifiedScan", ["version": 2, "id": id, "purpose": "any"])
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    let generation = try XCTUnwrap(started["generation"] as? Int64)
+    let h = try reserveHost(f, handle: handle)
+    _ = viewCall(h, "start", nil)
+    waitFor("camera opened") {
+      let snap = f.bridge.cameraAdapter.snapshot(0)
+      return snap.phase == VAULT_CAMERA_PHASE_OPENED || snap.phase == VAULT_CAMERA_PHASE_STARTING
+    }
+    cameraOnMain { f.bridge.willResignActive() }
+    waitFor("camera paused") {
+      let snap = f.bridge.cameraAdapter.snapshot(0)
+      return snap.phase == VAULT_CAMERA_PHASE_PAUSED && snap.actions == 0
+    }
+    waitFor("paused session stopped") { !h.host.testSessionRunning }
+    // The preview renders while the camera is paused. The frame is observed
+    // but must not publish until the resume turn.
+    cameraOnMain { h.layer.setRendering(true) }
+    Thread.sleep(forTimeInterval: 0.25)
+    XCTAssertFalse(cameraCalls(f, h).contains { $0.method == "firstVideoFrame" },
+                   "first frame published during pause")
+    cameraOnMain {
+      f.bridge.didBecomeActive()
+      NativeBridgeTestMessenger.resumeReadiness(for: f.bridge)
+    }
+    waitFor("first frame published after resume") { [self] in
+      cameraCalls(f, h).filter { $0.method == "firstVideoFrame" }.count == 1
+    }
+    let command = ["version": 1, "id": id, "handle": handle, "generation": generation] as [String: Any]
+    let cancelled = accountMap(f, "cancelUnifiedScan", command)
+    XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""), "\(cancelled)")
+    let hidden = accountMap(f, "acknowledgeUnifiedScanCancelledHidden", command)
+    XCTAssertTrue(["closed", "absent"].contains(hidden["status"] as? String ?? ""), "\(hidden)")
+    waitCameraReleased(f)
+    assertClean(f)
+  }
+
+  func testCameraRebindThenIngressOpensAtActive() throws {
+    let f = try CameraHostFixture()
+    defer { f.cleanup() }
+    let id = randomId()
+    let frames = try ordinaryFrames()
+    let started = accountMap(f, "startUnifiedScan", ["version": 2, "id": id, "purpose": "any"])
+    let sourceHandle = try XCTUnwrap(started["handle"] as? String)
+    let generation = try XCTUnwrap(started["generation"] as? Int64)
+    let h = try reserveHost(f, handle: sourceHandle)
+    startHost(f, h)
+    inject(h, frames[0])
+    waitForOutbound(f, "unified request candidate") { call in
+      call.method == "unifiedScanEvent" &&
+        (call.arguments as? [String: Any])?["id"] as? String == id &&
+        (call.arguments as? [String: Any])?["phase"] as? String == "candidate"
+    }
+    let adopted = accountMap(f, "adoptUnifiedScan", [
+      "version": 1, "id": id, "handle": sourceHandle, "generation": generation,
+    ])
+    XCTAssertEqual(adopted["selection"] as? String, "request", "\(adopted)")
+    let session = try XCTUnwrap(adopted["session"] as? [String: Any])
+    let selectedHandle = try XCTUnwrap(session["handle"] as? String)
+    XCTAssertEqual(adopted["requestState"] as? String, "scanning", "\(adopted)")
+    waitFor("camera handoff after REBIND") {
+      let snap = f.bridge.cameraAdapter.snapshot(0)
+      return snap.phase == VAULT_CAMERA_PHASE_HANDOFF && snap.actions == 0
+    }
+    let hintsBefore = f.outbound().filter { $0.method == "selectedScanStateChanged" }.count
+    // REBIND has run but selection is not acknowledged; ingress stays closed.
+    inject(h, frames[1])
+    Thread.sleep(forTimeInterval: 0.3)
+    XCTAssertEqual(f.outbound().filter { $0.method == "selectedScanStateChanged" }.count, hintsBefore,
+                   "ingress accepted a frame before Rust ACTIVE")
+    XCTAssertNotEqual(cameraOnMain { f.bridge.cameraAdapter.snapshot(0).phase },
+                      VAULT_CAMERA_PHASE_ACTIVE)
+    let selected = accountMap(f, "acknowledgeUnifiedScanSelection", [
+      "version": 1, "id": id, "handle": sourceHandle, "generation": generation,
+      "selection": "request", "selectedHandle": selectedHandle,
+    ])
+    XCTAssertEqual(selected["status"] as? String, "adopted", "\(selected)")
+    waitFor("camera ACTIVE after selection") {
+      let snap = f.bridge.cameraAdapter.snapshot(0)
+      return snap.phase == VAULT_CAMERA_PHASE_ACTIVE
+    }
+    inject(h, frames[1])
+    waitForOutbound(f, "first selected frame after ACTIVE") { call in
+      call.method == "selectedScanStateChanged"
+    }
+    // Finish the request to scanReady and acknowledge its presentation.
+    for index in 2..<frames.count {
+      let hints = f.outbound().filter { $0.method == "selectedScanStateChanged" }.count
+      inject(h, frames[index])
+      waitFor("selected frame \(index) hint") {
+        f.outbound().filter { $0.method == "selectedScanStateChanged" }.count > hints
+      }
+    }
+    let state = accountMap(f, "readSelectedScanState", [
+      "version": 1, "id": id, "handle": selectedHandle,
+    ])
+    XCTAssertEqual(state["phase"] as? String, "scanReady", "\(state)")
+    let revision = try XCTUnwrap(state["revision"] as? Int)
+    let consumed = accountMap(f, "consumeSelectedScanState", [
+      "version": 1, "id": id, "handle": selectedHandle, "revision": revision,
+    ])
+    XCTAssertEqual(consumed["status"] as? String, "consumed", "\(consumed)")
+    let acknowledged = accountMap(f, "acknowledgeSigningScanHidden", [
+      "version": 1, "id": id, "handle": selectedHandle,
+    ])
+    XCTAssertEqual(acknowledged["outcome"] as? String, "reviewed", "\(acknowledged)")
+    let ownerId = try XCTUnwrap(acknowledged["ownerId"] as? String)
+    let hidden = accountMap(f, "acknowledgeScanPresentation", [
+      "version": 1, "id": id, "handle": selectedHandle, "selection": "request",
+    ])
+    XCTAssertEqual(hidden["status"] as? String, "hidden", "\(hidden)")
+    let terminated = accountMap(f, "terminateSigningOperation", ["version": 1, "id": ownerId])
+    XCTAssertTrue(["closed", "absent"].contains(terminated["status"] as? String ?? ""), "\(terminated)")
+    waitCameraReleased(f)
+    assertClean(f)
+  }
+
+  func testCameraFullRequestFlow() throws {
+    let f = try CameraHostFixture()
+    defer { f.cleanup() }
+    let id = randomId()
+    let frames = try ordinaryFrames()
+    let started = accountMap(f, "startUnifiedScan", ["version": 2, "id": id, "purpose": "any"])
+    let sourceHandle = try XCTUnwrap(started["handle"] as? String)
+    let generation = try XCTUnwrap(started["generation"] as? Int64)
+    let h = try reserveHost(f, handle: sourceHandle)
+    startHost(f, h)
+    inject(h, frames[0])
+    waitForOutbound(f, "unified request candidate") { call in
+      call.method == "unifiedScanEvent" &&
+        (call.arguments as? [String: Any])?["id"] as? String == id &&
+        (call.arguments as? [String: Any])?["phase"] as? String == "candidate"
+    }
+    let adopted = accountMap(f, "adoptUnifiedScan", [
+      "version": 1, "id": id, "handle": sourceHandle, "generation": generation,
+    ])
+    XCTAssertEqual(adopted["selection"] as? String, "request", "\(adopted)")
+    let selectedHandle = try XCTUnwrap((adopted["session"] as? [String: Any])?["handle"] as? String)
+    XCTAssertEqual(adopted["requestState"] as? String, "scanning", "\(adopted)")
+    let selected = accountMap(f, "acknowledgeUnifiedScanSelection", [
+      "version": 1, "id": id, "handle": sourceHandle, "generation": generation,
+      "selection": "request", "selectedHandle": selectedHandle,
+    ])
+    XCTAssertEqual(selected["status"] as? String, "adopted", "\(selected)")
+    waitFor("camera ACTIVE for selected request") {
+      f.bridge.cameraAdapter.snapshot(0).phase == VAULT_CAMERA_PHASE_ACTIVE
+    }
+    for index in 1..<frames.count {
+      let hints = f.outbound().filter { $0.method == "selectedScanStateChanged" }.count
+      inject(h, frames[index])
+      waitFor("request frame \(index + 1) hint") {
+        f.outbound().filter { $0.method == "selectedScanStateChanged" }.count > hints
+      }
+    }
+    let state = accountMap(f, "readSelectedScanState", [
+      "version": 1, "id": id, "handle": selectedHandle,
+    ])
+    XCTAssertEqual(state["phase"] as? String, "scanReady", "\(state)")
+    let progress = state["progress"] as? [String: Any]
+    XCTAssertEqual((progress?["uniqueFragments"] as? NSNumber)?.intValue, frames.count)
+    XCTAssertEqual((progress?["expectedFragments"] as? NSNumber)?.intValue, frames.count)
+    let revision = try XCTUnwrap(state["revision"] as? NSNumber)
+    let consumed = accountMap(f, "consumeSelectedScanState", [
+      "version": 1, "id": id, "handle": selectedHandle, "revision": revision.intValue,
+    ])
+    XCTAssertEqual(consumed["status"] as? String, "consumed", "\(consumed)")
+    let acknowledged = accountMap(f, "acknowledgeSigningScanHidden", [
+      "version": 1, "id": id, "handle": selectedHandle,
+    ])
+    XCTAssertEqual(acknowledged["outcome"] as? String, "reviewed", "\(acknowledged)")
+    let ownerId = try XCTUnwrap(acknowledged["ownerId"] as? String)
+    let hidden = accountMap(f, "acknowledgeScanPresentation", [
+      "version": 1, "id": id, "handle": selectedHandle, "selection": "request",
+    ])
+    XCTAssertEqual(hidden["status"] as? String, "hidden", "\(hidden)")
+    let terminated = accountMap(f, "terminateSigningOperation", ["version": 1, "id": ownerId])
+    XCTAssertTrue(["closed", "absent"].contains(terminated["status"] as? String ?? ""), "\(terminated)")
+    waitCameraReleased(f)
+    assertClean(f)
+  }
+
+  func testCameraNonAsciiThenGoodScan() throws {
+    let f = try CameraHostFixture()
+    defer { f.cleanup() }
+    let id = randomId()
+    let started = accountMap(f, "startSigningScan", ["version": 1, "id": id])
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    let h = try reserveHost(f, handle: handle)
+    startHost(f, h)
+    inject(h, "vizor-non-ascii-é")
+    let refused = waitForCameraResult(f, h)
+    XCTAssertEqual(refused["ok"] as? Bool, false, "\(refused)")
+    XCTAssertEqual(refused["error"] as? String, "camera_invalid_frame", "\(refused)")
+    waitCameraReleased(f)
+    let cancelled = accountMap(f, "cancelSigningScan", [
+      "version": 1, "id": id, "handle": handle,
+    ])
+    XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""), "\(cancelled)")
+    assertClean(f)
+    // A good address scan still works in the same process after the bad QR.
+    try directAddressFlow(f, id: randomId())
+    assertClean(f)
+  }
+
+  func testCameraSecondScanSameProcess() throws {
+    let f = try CameraHostFixture()
+    defer { f.cleanup() }
+    try unifiedAddressFlow(f, id: randomId())
+    assertClean(f)
+    try directAddressFlow(f, id: randomId())
+    assertClean(f)
+    try unifiedAddressFlow(f, id: randomId())
+    assertClean(f)
+  }
+
+  func testCameraFailedCloseWithoutRecursion() throws {
+    guard ProcessInfo.processInfo.environment["VIZOR_CAMERA_UI_CASE"] == "failed_close_without_recursion" else {
+      throw XCTSkip("Run in its own fresh process through scripts/camera-ui-ios.py")
+    }
+    let f = try CameraHostFixture()
+    defer { f.cleanup(assertSuccess: false) }
+    let id = randomId()
+    let started = accountMap(f, "startVaultAddressScan", ["version": 1, "id": id])
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    let h = try reserveHost(f, handle: handle)
+    startHost(f, h)
+    // Break the real physical close by blocking the storage root the camera use
+    // must consume. Rust reports WORK_FAILED(cleanup fault) once and the host
+    // must stop the session without recursing into the same close call.
+    cameraOnMain {
+      XCTAssertNotNil(f.bridge.cameraStorageOwner(handle))
+      f.bridge.cameraStorageOwner(handle)?.block()
+    }
+    let cancelled = accountMap(f, "cancelVaultAddressScan", ["version": 1, "id": id])
+    XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""), "\(cancelled)")
+    waitFor("covered cleanup fault") {
+      let snap = f.bridge.cameraAdapter.snapshot(0)
+      return snap.fault == VAULT_CAMERA_FAULT_CLEANUP &&
+        snap.phase == VAULT_CAMERA_PHASE_CLEANUP_FAULT
+    }
+    XCTAssertGreaterThanOrEqual(cameraOnMain { h.host.testCloseAttemptCount }, 1)
+    waitFor("failed physical close stopped the session") {
+      !h.host.testSessionRunning && h.host.testPreviewHidden
+    }
+    // The scheduled retry is the only later attempt and finishes through one
+    // main turn; the camera slot keeps the old cleanup fault.
+    Thread.sleep(forTimeInterval: 0.5)
+    let attempts = cameraOnMain { h.host.testCloseAttemptCount }
+    XCTAssertLessThanOrEqual(attempts, 2, "failed close recursed or retried without bound")
+    let snap = cameraOnMain { f.bridge.cameraAdapter.snapshot(0) }
+    XCTAssertEqual(snap.fault, VAULT_CAMERA_FAULT_CLEANUP)
+    XCTAssertEqual(snap.phase, VAULT_CAMERA_PHASE_CLEANUP_FAULT)
+    XCTAssertFalse(h.host.testSessionRunning)
+    XCTAssertTrue(h.host.testPreviewHidden)
+  }
+}
+
+
+private extension Result where Failure == IOSVaultFailure {
+  var failure: IOSVaultFailure? {
+    if case .failure(let value) = self { return value }
+    return nil
+  }
+}

@@ -111,6 +111,10 @@ private final class IOSCameraActionOnce {
 /// preview, metadata, decoder, torch and channel effects; Rust owns every slot,
 /// phase, pause/resume/fence/rebind/first-frame/close/release decision.
 final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutputObjectsDelegate {
+  #if DEBUG
+  /// Simulator-only hardware stand-in; production state, actions, frames and Rust stay real.
+  static var testSimulateHardware = false
+  #endif
   private weak var bridge: NativeBridge?
   private weak var adapter: IOSRustCameraAdapter?
   let hostCameraId: UInt64
@@ -149,6 +153,31 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
   private var closingPhysical = false
   private var closeResult: Bool?
   private var closeWaiters: [(Bool) -> Void] = []
+  #if DEBUG
+  private var _testSessionRunning = false
+  private var _testCloseAttempts = 0
+  #endif
+
+  private func sessionRunning() -> Bool {
+    #if DEBUG
+    if Self.testSimulateHardware { return lockedState { _testSessionRunning } }
+    #endif
+    return captureSession.isRunning
+  }
+
+  private func startCaptureSession() {
+    #if DEBUG
+    if Self.testSimulateHardware { lockedState { _testSessionRunning = true }; return }
+    #endif
+    captureSession.startRunning()
+  }
+
+  private func stopCaptureSession() {
+    #if DEBUG
+    if Self.testSimulateHardware { lockedState { _testSessionRunning = false }; return }
+    #endif
+    captureSession.stopRunning()
+  }
 
   private lazy var coordinator: IOSQrFrameCoordinator = makeCoordinator()
 
@@ -336,12 +365,37 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       if !captureLifecycle.resume() { finish(); return }
     }
     if configured {
-      if captureSession.isRunning { finish(); return }
+      if sessionRunning() { finish(); return }
       startConfiguredSession(completion: completion)
       return
     }
     if starting { finish(); return }
     starting = true
+    #if DEBUG
+    if Self.testSimulateHardware {
+      configured = true
+      captureLifecycle.start(
+        startRunning: { [weak self] in self?.startCaptureSession() },
+        isRunning: { [weak self] in self?.sessionRunning() ?? false },
+        stopRunning: { [weak self] in self?.stopCaptureSession() }
+      )
+      startCaptureSession()
+      let running = sessionRunning()
+      starting = false
+      if !closed, !captureLifecycle.isClosed() {
+        if running {
+          if !openedReported {
+            openedReported = true
+            adapter?.hostDidOpen(cameraId: hostCameraId)
+          }
+        } else {
+          reportStartupFailure("camera_unavailable", cleanupFault: false)
+        }
+      }
+      finish()
+      return
+    }
+    #endif
     guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
       starting = false
       reportStartupFailure("camera_permission", cleanupFault: false)
@@ -410,15 +464,15 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       configurationCommitted = true
       DispatchQueue.main.async { self.configured = true }
       self.captureLifecycle.start(
-        startRunning: self.captureSession.startRunning,
-        isRunning: { self.captureSession.isRunning },
-        stopRunning: self.captureSession.stopRunning
+        startRunning: { [weak self] in self?.startCaptureSession() },
+        isRunning: { [weak self] in self?.sessionRunning() ?? false },
+        stopRunning: { [weak self] in self?.stopCaptureSession() }
       )
       if self.captureLifecycle.isClosed() {
         DispatchQueue.main.async { self.starting = false; finish() }
         return
       }
-      let running = self.captureSession.isRunning
+      let running = self.sessionRunning()
       DispatchQueue.main.async {
         self.starting = false
         if !self.closed, !self.captureLifecycle.isClosed() {
@@ -453,9 +507,9 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       if !self.paused && !self.fenced {
         output.setMetadataObjectsDelegate(self, queue: queue)
       }
-      if !session.isRunning { session.startRunning() }
-      if self.captureLifecycle.isClosed(), session.isRunning { session.stopRunning() }
-      let running = session.isRunning && !self.captureLifecycle.isClosed()
+      if !self.sessionRunning() { self.startCaptureSession() }
+      if self.captureLifecycle.isClosed(), self.sessionRunning() { self.stopCaptureSession() }
+      let running = self.sessionRunning() && !self.captureLifecycle.isClosed()
       DispatchQueue.main.async {
         self.starting = false
         if !self.closed, !self.captureLifecycle.isClosed() {
@@ -485,7 +539,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     sessionQueue.async { [weak self] in
       guard let self else { DispatchQueue.main.async(execute: finish); return }
       self.torchSwitch.turnOff()
-      if session.isRunning { session.stopRunning() }
+      if self.sessionRunning() { self.stopCaptureSession() }
       DispatchQueue.main.async(execute: finish)
     }
   }
@@ -515,8 +569,8 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
           DispatchQueue.main.async(execute: finish); return
         }
         output.setMetadataObjectsDelegate(self, queue: queue)
-        if !session.isRunning { session.startRunning() }
-        if self.captureLifecycle.isClosed(), session.isRunning { session.stopRunning() }
+        if !self.sessionRunning() { self.startCaptureSession() }
+        if self.captureLifecycle.isClosed(), self.sessionRunning() { self.stopCaptureSession() }
         DispatchQueue.main.async {
           if !self.closed {
             self.reportFirstFrameIfReady()
@@ -587,7 +641,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       guard let self, !self.closed, !self.captureLifecycle.isClosed(),
             !self.paused, !self.ingressSuspended else { return }
       output.setMetadataObjectsDelegate(self, queue: queue)
-      if !session.isRunning && self.configured { session.startRunning() }
+      if !self.sessionRunning() && self.configured { self.startCaptureSession() }
     }
   }
 
@@ -611,6 +665,9 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       // later RESUME/FIRST_FRAME retry publishes it instead of dropping it.
       self.observedFirstVideoFrame = true
       self.reportFirstFrameIfReady()
+      // A preview that begins rendering after the resume turn still publishes
+      // its first frame instead of leaving Dart's cover in place.
+      self.publishFirstVideoFrameIfCurrent()
     }
   }
 
@@ -719,13 +776,16 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     didOutput metadataObjects: [AVMetadataObject],
     from connection: AVCaptureConnection
   ) {
+    guard let code = metadataObjects.first(where: {
+      ($0 as? AVMetadataMachineReadableCodeObject)?.type == .qr
+    }) as? AVMetadataMachineReadableCodeObject,
+      let fragment = code.stringValue else { return }
+    admitMetadataFragment(fragment)
+  }
+
+  private func admitMetadataFragment(_ fragment: String) {
     guard !closed, !fenced, !paused, captureLifecycle.canReceive(),
-          let code = metadataObjects.first(where: {
-            ($0 as? AVMetadataMachineReadableCodeObject)?.type == .qr
-          }) as? AVMetadataMachineReadableCodeObject,
-          let fragment = code.stringValue,
-          frameAdmission.acquire()
-    else { return }
+          frameAdmission.acquire() else { return }
     let admission = frameAdmission
     DispatchQueue.main.async { [weak self] in
       guard let self else { admission.release(); return }
@@ -735,6 +795,14 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       self.coordinator.receive(fragment, release: { admission.release() })
     }
   }
+
+  #if DEBUG
+  /// Test entry at the metadata output: same flag checks and same coordinator path.
+  func testInjectMetadataFragment(_ fragment: String) {
+    precondition(Thread.isMainThread)
+    admitMetadataFragment(fragment)
+  }
+  #endif
 
   // MARK: - Channel
 
@@ -817,6 +885,9 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     closeWaiters.append(completion)
     if closingPhysical { return }
     closingPhysical = true
+    #if DEBUG
+    lockedState { _testCloseAttempts += 1 }
+    #endif
     retireFirstVideoFrame()
     frameAdmission.close()
     coordinator.invalidate()
@@ -837,8 +908,8 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       guard let self else { return }
       self.torchSwitch.close()
       output.setMetadataObjectsDelegate(nil, queue: nil)
-      if session.isRunning { session.stopRunning() }
-      let stopped = !session.isRunning
+      if self.sessionRunning() { self.stopCaptureSession() }
+      let stopped = !self.sessionRunning()
       queue.async {
         DispatchQueue.main.async {
           var ok = stopped && concealed
@@ -856,6 +927,12 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       }
     }
   }
+
+  #if DEBUG
+  var testCloseAttemptCount: Int { lockedState { _testCloseAttempts } }
+  var testSessionRunning: Bool { sessionRunning() }
+  var testPreviewHidden: Bool { previewView.testPreviewHidden }
+  #endif
 
   private func finishPhysicalClose(_ success: Bool) {
     precondition(Thread.isMainThread)
