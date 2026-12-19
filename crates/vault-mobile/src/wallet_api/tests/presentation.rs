@@ -1524,3 +1524,44 @@ fn cancelled_commit_without_byte_asks_command10_for_unchanged_and_changed() {
         }
     }
 }
+
+
+#[test]
+fn ending_ticket_during_real_commit_reports_changed_without_command10_or_lock() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = new_ticket();
+    let before = document_bytes();
+    let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+    assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    crate::wallet_api::steps::reset_cancel_records();
+    crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Commit);
+    let worker = std::thread::spawn(move || p_step(ticket, NOW + 1));
+    crate::wallet_api::flow_test_hooks::wait_reached(
+        crate::wallet_api::flow_test_hooks::Point::Commit,
+    );
+    assert_ne!(before, document_bytes(), "the real commit is already durable");
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    let ended = p_snapshot(ticket);
+    assert_eq!(ended.action, 0);
+    crate::wallet_api::flow_test_hooks::release(
+        crate::wallet_api::flow_test_hooks::Point::Commit,
+    );
+    let finished = worker.join().unwrap();
+    assert_eq!(finished.reply, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
+    let terminal = p_snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(
+        terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED,
+        "a proved commit whose ticket ended is changed, not cleanup doubt"
+    );
+    assert!(
+        crate::wallet_api::steps::cancel_records_for_test().is_empty(),
+        "the proved commit is left to ACK/Lock instead of command 10"
+    );
+    assert!(
+        !crate::viewing_api::wallet_locked_for_test(),
+        "ending the ticket does not add a second Lock"
+    );
+}

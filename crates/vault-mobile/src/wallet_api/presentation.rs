@@ -1458,13 +1458,16 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         Phase::Commit | Phase::Ack => token,
         _ => None,
     };
+    let commit_settled_changed =
+        phase == Phase::Commit && reply.extra.len() == 1 && reply.extra[0] == 1;
     let Ok(mut owner) = healthy_lock() else {
-        let cancel = release_presentation_token_opt(late_token.take());
-        if let Some(cancel) = cancel
+        if !commit_settled_changed
+            && let Some(cancel) = release_presentation_token_opt(late_token.take())
             && let Some(updated) = settle_ended_cancel_result(ticket, cancel, now_ms)
         {
             return updated;
         }
+        drop(late_token.take());
         return refused(
             VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
             VaultNativeStatus::Internal,
@@ -1476,17 +1479,28 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             VaultNativeStatus::Ok,
         );
         drop(owner);
-        if let Some(cancel) = release_presentation_token_opt(late_token.take())
+        if !commit_settled_changed
+            && let Some(cancel) = release_presentation_token_opt(late_token.take())
             && let Some(updated) = settle_ended_cancel_result(ticket, cancel, now_ms)
         {
             return updated;
         }
+        drop(late_token.take());
         return result;
     };
     if !flow.active() {
         let outcome = flow.outcome;
         let result = result_for(flow, outcome, now_ms);
         drop(owner);
+        if commit_settled_changed {
+            drop(late_token.take());
+            if let Some(updated) =
+                settle_ended_cancel_result(ticket, CancelOutcome::Changed, now_ms)
+            {
+                return updated;
+            }
+            return result;
+        }
         if let Some(cancel) = release_presentation_token_opt(late_token.take())
             && let Some(updated) = settle_ended_cancel_result(ticket, cancel, now_ms)
         {
@@ -1505,8 +1519,6 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         }
         return result;
     }
-    let commit_settled_changed =
-        phase == Phase::Commit && reply.extra.len() == 1 && reply.extra[0] == 1;
     if flow.cancel_reason.is_some()
         && !flow.commit_changed
         && !commit_settled_changed
