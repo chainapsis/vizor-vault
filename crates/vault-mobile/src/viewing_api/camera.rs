@@ -131,6 +131,7 @@ struct Slot {
     opened: bool,
     streamed: bool,
     first_frame_issued: bool,
+    run_acked: bool,
     paused_from: Option<u32>,
     rebound: bool,
     resend: bool,
@@ -158,6 +159,7 @@ impl Slot {
             opened: false,
             streamed: false,
             first_frame_issued: false,
+            run_acked: false,
             paused_from: None,
             rebound: false,
             resend: false,
@@ -232,6 +234,7 @@ impl Slot {
 
     fn begin_close(&mut self, refusal: VaultNativeStatus) {
         self.start_deadline = 0;
+        self.run_acked = false;
         self.paused_from = None;
         self.resend = false;
         self.clear_actions();
@@ -366,6 +369,7 @@ impl Slot {
         self.paused_from = Some(current);
         self.phase = VAULT_CAMERA_PHASE_PAUSED;
         self.start_deadline = 0;
+        self.remove_actions(VAULT_CAMERA_ACTION_RUN);
         self.remove_actions(VAULT_CAMERA_ACTION_RESUME);
         self.remove_actions(VAULT_CAMERA_ACTION_FIRST_FRAME);
         self.add_actions(VAULT_CAMERA_ACTION_PAUSE | VAULT_CAMERA_ACTION_TORCH);
@@ -392,7 +396,11 @@ impl Slot {
         self.phase = next;
         if next == VAULT_CAMERA_PHASE_STARTING {
             self.start_deadline = now_ms.saturating_add(CAMERA_START_MS);
-            self.add_actions(VAULT_CAMERA_ACTION_RUN | VAULT_CAMERA_ACTION_TORCH);
+            if self.run_acked {
+                self.add_actions(VAULT_CAMERA_ACTION_RESUME | VAULT_CAMERA_ACTION_TORCH);
+            } else {
+                self.add_actions(VAULT_CAMERA_ACTION_RUN | VAULT_CAMERA_ACTION_TORCH);
+            }
         } else {
             if next == VAULT_CAMERA_PHASE_STREAMING || next == VAULT_CAMERA_PHASE_ACTIVE {
                 self.issue_first_frame();
@@ -434,6 +442,7 @@ impl Slot {
             VAULT_CAMERA_PHASE_RESERVED => {
                 self.phase = VAULT_CAMERA_PHASE_STARTING;
                 self.start_deadline = now_ms.saturating_add(CAMERA_START_MS);
+                self.run_acked = false;
                 self.resend = false;
                 self.add_actions(VAULT_CAMERA_ACTION_RUN);
                 VaultNativeStatus::Ok
@@ -559,6 +568,7 @@ impl Slot {
         self.close_step = 0;
         self.closed = true;
         self.start_deadline = 0;
+        self.run_acked = false;
         self.paused_from = None;
         self.resend = false;
         if self.fault == VAULT_CAMERA_FAULT_CLEANUP {
@@ -883,6 +893,9 @@ impl CameraOwner {
         if !slot.live() || u64::from(slot.camera_id) != camera || slot.revision != revision {
             return;
         }
+        if slot.actions & VAULT_CAMERA_ACTION_RUN != 0 {
+            slot.run_acked = true;
+        }
         if slot.actions & VAULT_CAMERA_ACTION_FIRST_FRAME != 0 {
             slot.first_frame_issued = true;
         }
@@ -969,6 +982,7 @@ impl CameraOwner {
             slot.opened = false;
             slot.streamed = false;
             slot.first_frame_issued = false;
+            slot.run_acked = false;
             slot.paused_from = None;
             slot.rebound = false;
             slot.resend = false;

@@ -461,8 +461,9 @@ fn start_timeout_is_expired_ordinary_close_and_rearms_after_resume() {
     let snap = crate::vault_camera_snapshot(camera);
     assert_eq!(snap.phase, VAULT_CAMERA_PHASE_STARTING);
     assert_eq!(
-        snap.actions & VAULT_CAMERA_ACTION_RUN,
-        VAULT_CAMERA_ACTION_RUN
+        snap.actions,
+        VAULT_CAMERA_ACTION_RESUME | VAULT_CAMERA_ACTION_TORCH,
+        "a run acknowledged before the pause resumes instead of running again"
     );
     let late = at(LIFECYCLE_WAKE, 20_001 + CAMERA_START_MS, FRONT, 0);
     assert_ne!(late.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
@@ -470,6 +471,66 @@ fn start_timeout_is_expired_ordinary_close_and_rearms_after_resume() {
         crate::vault_camera_snapshot(camera).refusal,
         VaultNativeStatus::Expired as u32
     );
+}
+
+#[test]
+fn pause_drops_unacknowledged_run_and_never_resumes_before_run_ack() {
+    let _guard = crate::global_c_abi_test_guard();
+    foreground_at(0);
+    let camera = reserve_ok(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let start = at(LIFECYCLE_CAMERA_START, 5, FRONT, camera);
+    assert_eq!(start.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        crate::vault_camera_snapshot(camera).actions,
+        VAULT_CAMERA_ACTION_RUN
+    );
+
+    // The pause drops the unacknowledged run so capture cannot start under cover.
+    let paused = at(LIFECYCLE_INACTIVE, 6, FRONT | VAULT_FACT_CAMERA_RETAINED, 0);
+    assert_eq!(paused.status, VaultNativeStatus::Ok);
+    assert_eq!(paused.wake_ms, 0);
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_PAUSED);
+    assert_eq!(
+        snap.actions,
+        VAULT_CAMERA_ACTION_PAUSE | VAULT_CAMERA_ACTION_TORCH
+    );
+    assert_eq!(snap.actions & VAULT_CAMERA_ACTION_RUN, 0);
+    assert_eq!(ack_at(camera, 7).status, VaultNativeStatus::Ok);
+    let resumed = at(LIFECYCLE_ACTIVE, 8, FRONT, 0);
+    assert_eq!(resumed.status, VaultNativeStatus::Ok);
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_STARTING);
+    assert_eq!(
+        snap.actions,
+        VAULT_CAMERA_ACTION_RUN | VAULT_CAMERA_ACTION_TORCH
+    );
+    assert_eq!(snap.actions & VAULT_CAMERA_ACTION_RESUME, 0);
+    assert_eq!(resumed.wake_ms, CAMERA_START_MS);
+
+    // After an acknowledged run, resume sends resume and never run again.
+    reset_slot();
+    let camera = reserve_ok(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    assert_eq!(
+        at(LIFECYCLE_CAMERA_START, 5, FRONT, camera).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(ack_at(camera, 6).status, VaultNativeStatus::Ok);
+    assert_eq!(
+        at(LIFECYCLE_INACTIVE, 7, FRONT | VAULT_FACT_CAMERA_RETAINED, 0).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(ack_at(camera, 8).status, VaultNativeStatus::Ok);
+    let resumed = at(LIFECYCLE_ACTIVE, 9, FRONT, 0);
+    assert_eq!(resumed.status, VaultNativeStatus::Ok);
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_STARTING);
+    assert_eq!(
+        snap.actions,
+        VAULT_CAMERA_ACTION_RESUME | VAULT_CAMERA_ACTION_TORCH
+    );
+    assert_eq!(snap.actions & VAULT_CAMERA_ACTION_RUN, 0);
+    assert_eq!(resumed.wake_ms, CAMERA_START_MS);
 }
 
 #[test]
