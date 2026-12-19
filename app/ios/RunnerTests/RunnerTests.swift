@@ -456,6 +456,48 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(deliveries, 0)
   }
 
+  func testAcceptedAddressResultDroppedWhenPhysicalCloseFails() throws {
+    let accepted = try JSONSerialization.data(withJSONObject: [
+      "ok": true, "handle": String(repeating: "a", count: 64), "status": "addressAccepted",
+    ])
+    var finishStop: (() -> Void)?
+    var deliveries = 0, releases = 0
+    let coordinator = IOSQrFrameCoordinator(
+      submit: { _, done in done(accepted) },
+      emit: { _, _ in deliveries += 1 },
+      stop: { XCTFail("Address needs acknowledged physical stop") },
+      stopAddress: { finishStop = $0 })
+    coordinator.receive("plain-public-address") { releases += 1 }
+    XCTAssertEqual(releases, 1)
+    XCTAssertEqual(deliveries, 0)
+    // A failed physical close invalidates the coordinator instead of completing
+    // the address stop, so the pending acceptance is dropped.
+    coordinator.invalidate()
+    finishStop?()
+    XCTAssertEqual(deliveries, 0)
+  }
+
+  func testAcceptedAddressResultSurvivesCancelDuringClose() throws {
+    let accepted = try JSONSerialization.data(withJSONObject: [
+      "ok": true, "handle": String(repeating: "a", count: 64), "status": "addressAccepted",
+    ])
+    var finishStop: (() -> Void)?
+    var deliveries = 0, releases = 0
+    let coordinator = IOSQrFrameCoordinator(
+      submit: { _, done in done(accepted) },
+      emit: { _, done in deliveries += 1; done() },
+      stop: { XCTFail("Address needs acknowledged physical stop") },
+      stopAddress: { finishStop = $0 })
+    coordinator.receive("plain-public-address") { releases += 1 }
+    XCTAssertEqual(releases, 1)
+    // The native cancel path does not invalidate the frame coordinator while
+    // the terminal physical close is still pending.
+    XCTAssertEqual(deliveries, 0)
+    finishStop?()
+    finishStop?()
+    XCTAssertEqual(deliveries, 1)
+  }
+
   func testSharedSpendAcceptanceWaitsForPhysicalStopBeforeDelivery() {
     let handle = String(repeating: "b", count: 64)
     let accepted = try! JSONSerialization.data(withJSONObject: [

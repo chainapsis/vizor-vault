@@ -311,8 +311,7 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
             scope.committed = true
             val inventory = inventoryResult.getOrThrow()
             activity.rustAdmission.transition {
-                activity.cameraAdmissions.invalidate()?.invoke()
-                when (inventory.state) {
+                    when (inventory.state) {
                     VaultInventoryState.EMPTY -> {
                         if (!activity.resetNativeOwner()) throw VaultFailure(VaultFailureCode.STORAGE)
                         if (!WalletNative.lock()) throw VaultFailure(VaultFailureCode.BUSY)

@@ -8,7 +8,6 @@ internal interface SigningRoundNative {
     fun phase(): Int
     fun begin(): ByteArray
     fun frame(scan: ByteArray, fragment: ByteArray): ByteArray
-    fun stopped(scan: ByteArray): ByteArray
     fun review(review: ByteArray): ByteArray
     fun prepareHidden(scan: ByteArray): ByteArray?
     fun preparedReview(candidate: ByteArray): ByteArray?
@@ -22,7 +21,6 @@ internal object DirectSigningRoundNative : SigningRoundNative {
     override fun phase() = NativeBridge.roundPhase()
     override fun begin() = NativeBridge.roundScanBegin()
     override fun frame(scan: ByteArray, fragment: ByteArray) = NativeBridge.roundScanFrame(scan, fragment)
-    override fun stopped(scan: ByteArray) = NativeBridge.roundCameraStopped(scan)
     override fun review(review: ByteArray) = NativeBridge.vaultRoundReview(review)
     override fun prepareHidden(scan: ByteArray) = NativeBridge.roundPrepareHidden(scan)
     override fun preparedReview(candidate: ByteArray) = NativeBridge.roundPreparedReview(candidate)

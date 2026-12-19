@@ -16,7 +16,7 @@ fn intake(
             return Err(status);
         }
     }
-    let hidden = crate::vault_round_camera_stopped(begun.scan);
+    let hidden = crate::round_camera_stopped_test(begun.scan);
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let result = crate::vault_round_acknowledge_hidden(hidden.hidden);
     assert_eq!(result.status, VaultNativeStatus::Ok);

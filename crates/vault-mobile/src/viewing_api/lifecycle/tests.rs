@@ -300,6 +300,108 @@ fn public_header_matches_the_result_layout() {
     assert_eq!(std::mem::size_of::<VaultLifecycleResult>(), 32);
 }
 
+fn fixed_no_slot(event: u32, now: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
+    crate::reset_process_owner_for_test();
+    vault_lifecycle_event(event, now, facts, arg)
+}
+
+#[test]
+fn fixed_expected_no_slot_results() {
+    let _global = crate::global_c_abi_test_guard();
+    assert_eq!(
+        fixed_no_slot(LIFECYCLE_ACTIVE, 1_000, FRONT, 0),
+        VaultLifecycleResult {
+            status: VaultNativeStatus::Ok,
+            effects: LIFECYCLE_EFFECT_IDLE_RESET,
+            reply: 0,
+            flags: LIFECYCLE_FLAG_ADMITTED,
+            ticket: 0,
+            wake_ms: 0,
+        }
+    );
+    assert_eq!(
+        fixed_no_slot(LIFECYCLE_INACTIVE, 1_001, FRONT, 0),
+        VaultLifecycleResult {
+            status: VaultNativeStatus::Ok,
+            effects: LIFECYCLE_EFFECT_IDLE_RESET | LIFECYCLE_EFFECT_STOP | LIFECYCLE_EFFECT_RETIRE,
+            reply: 0,
+            flags: LIFECYCLE_FLAG_ADMITTED,
+            ticket: 0,
+            wake_ms: 0,
+        }
+    );
+    assert_eq!(
+        fixed_no_slot(LIFECYCLE_BACKGROUND, 1_002, FRONT, 0),
+        VaultLifecycleResult {
+            status: VaultNativeStatus::Ok,
+            effects: LIFECYCLE_EFFECT_HOLD
+                | LIFECYCLE_EFFECT_PUBLISH
+                | LIFECYCLE_EFFECT_STOP
+                | LIFECYCLE_EFFECT_RETIRE
+                | LIFECYCLE_EFFECT_COVER,
+            reply: 0,
+            flags: LIFECYCLE_FLAG_DRAIN,
+            ticket: 0,
+            wake_ms: 50,
+        }
+    );
+    assert_eq!(
+        fixed_no_slot(LIFECYCLE_WAKE, 1_003, FRONT, 0),
+        VaultLifecycleResult {
+            status: VaultNativeStatus::Ok,
+            effects: 0,
+            reply: 0,
+            flags: LIFECYCLE_FLAG_ADMITTED,
+            ticket: 0,
+            wake_ms: 0,
+        }
+    );
+    assert_eq!(
+        fixed_no_slot(LIFECYCLE_LOCK_NOW, 1_004, FRONT, 0),
+        VaultLifecycleResult {
+            status: VaultNativeStatus::Ok,
+            effects: LIFECYCLE_EFFECT_PUBLISH | LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_COVER,
+            reply: 0,
+            flags: LIFECYCLE_FLAG_DRAIN,
+            ticket: 0,
+            wake_ms: 120_000,
+        }
+    );
+    assert_eq!(
+        fixed_no_slot(LIFECYCLE_USER_LOCK, 1_005, FRONT, 0),
+        VaultLifecycleResult {
+            status: VaultNativeStatus::Ok,
+            effects: LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_COVER,
+            reply: 0,
+            flags: LIFECYCLE_FLAG_DRAIN,
+            ticket: 1,
+            wake_ms: 120_000,
+        }
+    );
+    assert_eq!(
+        fixed_no_slot(LIFECYCLE_DETACHED, 1_006, FRONT, 0),
+        VaultLifecycleResult {
+            status: VaultNativeStatus::Ok,
+            effects: LIFECYCLE_EFFECT_END_OWNERS,
+            reply: 0,
+            flags: 0,
+            ticket: 0,
+            wake_ms: 0,
+        }
+    );
+    assert_eq!(
+        fixed_no_slot(LIFECYCLE_DETACHED, 1_007, FRONT, 1),
+        VaultLifecycleResult {
+            status: VaultNativeStatus::Ok,
+            effects: LIFECYCLE_EFFECT_END_OWNERS | LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_STOP,
+            reply: 0,
+            flags: 0,
+            ticket: 0,
+            wake_ms: 0,
+        }
+    );
+}
+
 fn without_camera_follow(event: u32, now: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
     let mut result = lifecycle_event(event, now, facts, arg);
     address_flow::follow(now, &mut result);
@@ -346,7 +448,9 @@ fn no_slot_entries_keep_todays_results_healthy_and_poisoned() {
     );
     // SAFETY: A null pointer with zero length is never read.
     let fragment = unsafe { crate::vault_flow_fragment(0, std::ptr::null(), 0) };
-    assert_eq!(fragment, VaultLifecycleResult::new(0, 0));
+    let mut no_frame = VaultLifecycleResult::new(0, 0);
+    no_frame.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_IGNORED;
+    assert_eq!(fragment, no_frame);
     let mut report = VaultLifecycleResult::new(0, 0);
     report.status = VaultNativeStatus::InvalidHandle;
     assert_eq!(crate::vault_unified_report(999, 1, 0, 0), report);
@@ -380,9 +484,11 @@ fn no_slot_entries_keep_todays_results_healthy_and_poisoned() {
         camera_permission::event(permission_event, 50, FRONT, 999)
     );
     // SAFETY: A null pointer with zero length is never read.
+    let mut no_frame = VaultLifecycleResult::new(0, 0);
+    no_frame.reply = crate::viewing_api::camera::VAULT_CAMERA_FRAME_IGNORED;
     assert_eq!(
         unsafe { crate::vault_flow_fragment(0, std::ptr::null(), 0) },
-        VaultLifecycleResult::new(0, 0)
+        no_frame
     );
     let mut report = VaultLifecycleResult::new(0, 0);
     report.status = VaultNativeStatus::Internal;
@@ -670,7 +776,6 @@ fn each_unjoinable_owner_refuses_a_user_lock() {
         VAULT_FACT_UNREGISTERED,
         VAULT_FACT_ROOT,
         VAULT_FACT_OPERATION,
-        VAULT_FACT_CAMERA_OWNER,
         VAULT_FACT_PRESENTATION,
     ] {
         for (extra, reply, effects) in [
@@ -693,10 +798,7 @@ fn each_unjoinable_owner_refuses_a_user_lock() {
     assert_eq!(user_lock_at(0, FRONT).reply, LIFECYCLE_REPLY_BUSY);
     assert_eq!(vault_work_retirement(scan), 0);
     // The registered root owns the scan, so its cleanup can be joined.
-    let lock = user_lock_at(
-        0,
-        FRONT | VAULT_FACT_ROOT | VAULT_FACT_CAMERA_OWNER | VAULT_FACT_ROOT_REGISTERED,
-    );
+    let lock = user_lock_at(0, FRONT | VAULT_FACT_ROOT | VAULT_FACT_ROOT_REGISTERED);
     assert_ne!(lock.ticket, 0);
     assert_eq!(vault_work_end(scan), VaultNativeStatus::Ok);
     assert_eq!(settle_at(0, lock.ticket).reply, LIFECYCLE_REPLY_LOCKED);
@@ -898,8 +1000,7 @@ fn a_later_lock_request_retries_a_failed_lifecycle_lock_without_a_host() {
     assert!(!lock_fence());
 }
 
-const IDLE_LEAVE: u32 =
-    LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_STOP | LIFECYCLE_EFFECT_RELEASE_CAMERA;
+const IDLE_LEAVE: u32 = LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_STOP;
 
 fn effects_at(event: u32, now: u64, facts: u32, arg: u64) -> u32 {
     if event == LIFECYCLE_BACKGROUND {
@@ -949,7 +1050,6 @@ fn temporary_inactivity_resets_only_a_session_nothing_owns() {
         VAULT_FACT_CLEANUP_FAULT,
         VAULT_FACT_ROOT,
         VAULT_FACT_OPERATION,
-        VAULT_FACT_CAMERA_OWNER,
         VAULT_FACT_PRESENTATION,
     ] {
         effects_at(LIFECYCLE_ACTIVE, 0, safe, 0);
@@ -977,7 +1077,7 @@ fn temporary_inactivity_resets_only_a_session_nothing_owns() {
     let prompt = safe | VAULT_FACT_ROOT;
     assert_eq!(
         effects_at(LIFECYCLE_INACTIVE, 0, prompt, 0),
-        LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_RELEASE_CAMERA
+        LIFECYCLE_EFFECT_RETIRE
     );
     // A real background ends it and asks native to read the revoked snapshot.
     let left = background_event(1, prompt, 30);
@@ -1008,10 +1108,7 @@ fn temporary_inactivity_resets_only_a_session_nothing_owns() {
 fn live_work_keeps_its_operation_and_camera_until_background() {
     let _global = crate::global_c_abi_test_guard();
     let round = vault_work_begin(VAULT_WORK_SIGNING_ROUND);
-    let facts = VAULT_FACT_DEVICE_SAFE
-        | VAULT_FACT_ROOT
-        | VAULT_FACT_CAMERA_OWNER
-        | VAULT_FACT_CAMERA_RETAINED;
+    let facts = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_ROOT;
     assert_eq!(
         effects_at(LIFECYCLE_INACTIVE, 0, facts, 0),
         LIFECYCLE_EFFECT_RETIRE
@@ -1046,7 +1143,7 @@ fn inactivity_with_the_screen_off_locks_and_stops_everything() {
 #[test]
 fn a_lock_stops_native_owners_only_when_the_screen_is_gone() {
     let _global = crate::global_c_abi_test_guard();
-    let stays = LOCK_EFFECTS | LIFECYCLE_EFFECT_RELEASE_CAMERA;
+    let stays = LOCK_EFFECTS;
     for (facts, arg, effects) in [
         (FRONT, 0, stays),
         (FRONT, 1, stays | LIFECYCLE_EFFECT_STOP),
@@ -1370,10 +1467,7 @@ fn a_lifecycle_lock_after_an_uncollected_user_answer_drains_by_itself() {
     drain_fence(0);
     // Native has not heard the user's answer when the app locks again.
     let next = vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 1, FRONT, 0);
-    assert_eq!(
-        (next.effects, drains(&next)),
-        (LOCK_EFFECTS | LIFECYCLE_EFFECT_RELEASE_CAMERA, true)
-    );
+    assert_eq!((next.effects, drains(&next)), (LOCK_EFFECTS, true));
     assert!(lock_fence());
     assert_eq!(
         wake_at(1, user.ticket).reply,

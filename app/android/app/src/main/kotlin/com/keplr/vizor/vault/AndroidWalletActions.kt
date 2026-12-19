@@ -225,7 +225,6 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             }
         }
         val admitted = runCatching { activity.rustAdmission.transition {
-            activity.cameraAdmissions.invalidate()?.invoke()
             nativeScope === scope && scope.owner.isCurrent
         } }.getOrElse {
             recoveryFault = true

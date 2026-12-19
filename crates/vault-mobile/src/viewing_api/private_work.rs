@@ -270,6 +270,7 @@ pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
             super::addition_flow::work_ended(&mut viewing, ticket);
             let address_session = super::address_flow::ended(&mut viewing, ticket);
             let unified_session = super::unified_flow::ended(&mut viewing, ticket);
+            super::camera::drop_registered(&mut viewing, ticket);
             let settings_ended = viewing.biometric_settings.ticket_ended(ticket);
             let presentation_identity = viewing.presentation_write.identity_for(ticket);
             let presentation_session_current = presentation_identity.is_some_and(|identity| {

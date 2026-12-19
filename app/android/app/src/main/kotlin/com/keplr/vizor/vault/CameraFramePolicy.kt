@@ -28,7 +28,7 @@ internal object CameraFramePolicy {
     }
 
     fun nativePayload(purpose: CameraPurpose, handle: String, fragment: String): ByteArray? {
-        if (purpose != CameraPurpose.SHARED_SPEND || !isValidHandle(handle) ||
+        if (purpose != CameraPurpose.REQUEST_REVIEW || !isValidHandle(handle) ||
             fragmentError(fragment) != null) return null
         return fragment.toByteArray(Charsets.UTF_8)
     }

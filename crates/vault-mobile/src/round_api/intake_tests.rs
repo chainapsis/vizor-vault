@@ -3341,3 +3341,111 @@ fn network_activation_waits_for_response_workers_then_retires_the_old_round() {
             .is_none()
     );
 }
+
+#[test]
+fn paused_camera_refuses_round_frames_without_consuming() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = app_fixture_request("base-ordinary-ironwood", 0);
+    let frames = fragments(&request);
+    let begun = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let first = scan_frame(&begun.scan, &frames[0]).unwrap();
+    assert_eq!(
+        first.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS
+    );
+    let active = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_ACTIVE,
+        10,
+        crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE
+            | crate::viewing_api::admission::VAULT_FACT_FOREGROUND,
+        0,
+    );
+    assert_eq!(active.status, VaultNativeStatus::Ok);
+    let paused = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_INACTIVE,
+        11,
+        crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE
+            | crate::viewing_api::admission::VAULT_FACT_FOREGROUND,
+        0,
+    );
+    assert_eq!(paused.status, VaultNativeStatus::Ok);
+    let before = scan_status(&begun.scan).unwrap();
+    let refused = scan_frame(&begun.scan, &frames[1]).unwrap();
+    assert_eq!(
+        refused.status,
+        RoundScanFrameStatus::Refused {
+            reply: crate::viewing_api::camera::VAULT_CAMERA_FRAME_PAUSED
+        }
+    );
+    assert_eq!(
+        refused.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_PAUSED
+    );
+    let after = scan_status(&begun.scan).unwrap();
+    assert_eq!(
+        (after.unique_fragments, after.expected_fragments),
+        (before.unique_fragments, before.expected_fragments)
+    );
+    let resumed = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_ACTIVE,
+        12,
+        crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE
+            | crate::viewing_api::admission::VAULT_FACT_FOREGROUND,
+        0,
+    );
+    assert_eq!(resumed.status, VaultNativeStatus::Ok);
+    let accepted = scan_frame(&begun.scan, &frames[1]).unwrap();
+    assert_eq!(
+        accepted.reply,
+        crate::viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS
+    );
+    assert_eq!(
+        crate::vault_round_cancel_intake(begun.scan.into_token()),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn event_64_moves_round_to_camera_stopped_and_is_awaiting_hidden() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _selection = install_base_selection();
+    let request = app_fixture_request("base-ordinary-ironwood", 0);
+    let frames = fragments(&request);
+    let begun = scan_begin(
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    for frame in &frames {
+        scan_frame(&begun.scan, frame).unwrap();
+    }
+    assert_eq!(
+        round_api::flow::phase(),
+        round_api::flow::ROUND_PHASE_STOPPING
+    );
+    let camera = crate::vault_camera_snapshot(0).ticket;
+    assert_ne!(camera, 0);
+    let closed = crate::vault_lifecycle_event(
+        crate::viewing_api::camera::LIFECYCLE_CAMERA_CAPTURE_CLOSED,
+        20,
+        crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE
+            | crate::viewing_api::admission::VAULT_FACT_FOREGROUND,
+        camera,
+    );
+    assert_eq!(closed.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        round_api::flow::phase(),
+        round_api::flow::ROUND_PHASE_STOPPED
+    );
+    assert_eq!(
+        scan_status(&begun.scan).unwrap().phase,
+        RoundScanPhase::AwaitingHiddenAcknowledgement
+    );
+    // The deferred retirement, if any was returned, was dropped after the lock.
+    assert!(viewing_api::owner().lock().is_ok());
+}

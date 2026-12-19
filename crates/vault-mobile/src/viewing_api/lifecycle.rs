@@ -62,8 +62,6 @@ pub const LIFECYCLE_EFFECT_RETIRE: u32 = 2;
 pub const LIFECYCLE_EFFECT_END_OWNERS: u32 = 4;
 /// Cancel the protected operation and a camera permission request.
 pub const LIFECYCLE_EFFECT_STOP: u32 = 8;
-/// Withdraw the camera admission.
-pub const LIFECYCLE_EFFECT_RELEASE_CAMERA: u32 = 16;
 /// Reset the native session that no work owns.
 pub const LIFECYCLE_EFFECT_IDLE_RESET: u32 = 32;
 /// Publish the retired session.
@@ -124,10 +122,7 @@ pub const LIFECYCLE_FLAG_SELECTED_MAILBOX: u32 = 8;
 const LOCK_EFFECTS: u32 =
     LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_PUBLISH;
 /// Leaves nothing private on screen or running, whatever the owner can report.
-const LEAVE_EFFECTS: u32 = LIFECYCLE_EFFECT_COVER
-    | LIFECYCLE_EFFECT_RETIRE
-    | LIFECYCLE_EFFECT_STOP
-    | LIFECYCLE_EFFECT_RELEASE_CAMERA;
+const LEAVE_EFFECTS: u32 = LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_STOP;
 
 /// A failed report cannot reach the owner's request state. Native still locks
 /// only once until a report succeeds again.
@@ -436,9 +431,6 @@ fn effects(
     let mut effects = lock | LIFECYCLE_EFFECT_RETIRE;
     if decision.lock {
         effects |= LIFECYCLE_EFFECT_COVER;
-    }
-    if facts & VAULT_FACT_CAMERA_RETAINED == 0 {
-        effects |= LIFECYCLE_EFFECT_RELEASE_CAMERA;
     }
     // Retained work keeps its exact operation, and Rust's pending camera
     // permission prompt is the reason for this inactivity. A Lock in a

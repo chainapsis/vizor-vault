@@ -10,10 +10,10 @@ internal fun scriptedAdmission(purpose: Int, facts: Int, state: SessionTransitio
     fun facts(vararg values: Int) = values.fold(0, Int::or)
     val scans = 1 shl PrivateWorkCode.SIGNING_ROUND or (1 shl PrivateWorkCode.UNIFIED_SCAN)
     val (blocking, allowed) = when (Admit.entries.firstOrNull { it.raw == purpose }) {
-        Admit.START -> facts(AdmissionFact.ROOT, AdmissionFact.OPERATION, AdmissionFact.CAMERA_OWNER, AdmissionFact.PRESENTATION) to 0
+        Admit.START -> facts(AdmissionFact.ROOT, AdmissionFact.OPERATION, AdmissionFact.PRESENTATION) to 0
         Admit.READ -> facts(AdmissionFact.OPERATION, AdmissionFact.PRESENTATION) to 0
         Admit.CLOSE -> AdmissionFact.ROOT to 0
-        Admit.RESUME -> facts(AdmissionFact.OPERATION, AdmissionFact.CAMERA_OWNER) to scans
+        Admit.RESUME -> AdmissionFact.OPERATION to scans
         Admit.CAMERA -> AdmissionFact.OPERATION to (scans or (1 shl PrivateWorkCode.ADDRESS_SCAN))
         Admit.OWNED -> 0 to -1
         null -> return 1
@@ -96,7 +96,7 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
         fun seen(flags: Int = 0) = flags or if (!requested && !background) LifecycleFlag.ADMITTED else 0
         return when (event) {
             LifecycleEvent.USER_LOCK -> {
-                val unrooted = AdmissionFact.ROOT or AdmissionFact.OPERATION or AdmissionFact.CAMERA_OWNER or AdmissionFact.PRESENTATION
+                val unrooted = AdmissionFact.ROOT or AdmissionFact.OPERATION or AdmissionFact.PRESENTATION
                 val faulted = fault || facts and AdmissionFact.CLEANUP_FAULT != 0
                 when {
                     facts and AdmissionFact.FOREGROUND == 0 -> LifecycleResult(reply = LifecycleReply.BUSY)
@@ -134,7 +134,7 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
                 LifecycleResult(effects, reply, seen(if (again) LifecycleFlag.DRAIN else 0), wakeMs = if (again) 10 else 0)
             }
             LifecycleEvent.DETACHED -> LifecycleResult(LifecycleEffect.END_OWNERS or if (arg == 0L) 0 else
-                LifecycleEffect.RETIRE or LifecycleEffect.STOP or LifecycleEffect.RELEASE_CAMERA)
+                LifecycleEffect.RETIRE or LifecycleEffect.STOP)
             else -> {
                 val safe = facts and AdmissionFact.DEVICE_SAFE != 0
                 val entered = event == LifecycleEvent.BACKGROUND && !background
@@ -152,7 +152,6 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
                 if (inactive || entered || lock && event in setOf(LifecycleEvent.ACTIVE, LifecycleEvent.LOCK_NOW)) {
                     effects = effects or LifecycleEffect.RETIRE
                     if (lock) effects = effects or LifecycleEffect.COVER
-                    if (facts and AdmissionFact.CAMERA_RETAINED == 0) effects = effects or LifecycleEffect.RELEASE_CAMERA
                     val stays = event == LifecycleEvent.LOCK_NOW && arg == 0L && safe && foreground
                     if ((lock || !script.live()) && !stays) effects = effects or LifecycleEffect.STOP or
                         if (inactive && !lock && idle) LifecycleEffect.IDLE_RESET else 0

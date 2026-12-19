@@ -106,6 +106,50 @@ fn camera_fragment(mut ur: String) -> Result<String> {
     Ok(ur)
 }
 
+const CAMERA_START: u32 = 57;
+const CAMERA_OPENED: u32 = 58;
+const CAMERA_STREAMING: u32 = 59;
+const CAMERA_FENCED: u32 = 60;
+const CAMERA_REBOUND: u32 = 61;
+const CAMERA_RELEASED: u32 = 62;
+const CAMERA_CAPTURE_CLOSED: u32 = 64;
+const CAMERA_HIDDEN: u32 = 65;
+const CAMERA_EFFECTS_DONE: u32 = 67;
+const UNIFIED_SELECTED: u32 = 50;
+const UNIFIED_SELECTION_SEEN: u32 = 52;
+
+fn camera_ack(camera: u64, facts: u32) -> Result<()> {
+    let snap = vault_camera_snapshot(camera);
+    let arg = (u64::from(snap.revision) << 32) | camera;
+    check(vault_lifecycle_event(CAMERA_EFFECTS_DONE, now_ms(), facts, arg).status)
+}
+
+fn start_camera(ticket: u64, facts: u32) -> Result<u64> {
+    let reserved = vault_camera_reserve(ticket, 7, now_ms(), facts);
+    check(reserved.status)?;
+    if reserved.reply != 0 || reserved.ticket == 0 {
+        return Err(VaultNativeStatus::Unavailable);
+    }
+    let camera = reserved.ticket;
+    check(vault_lifecycle_event(CAMERA_START, now_ms(), facts, camera).status)?;
+    camera_ack(camera, facts)?;
+    check(vault_lifecycle_event(CAMERA_OPENED, now_ms(), facts, camera).status)?;
+    check(vault_lifecycle_event(CAMERA_STREAMING, now_ms(), facts, camera).status)?;
+    camera_ack(camera, facts)?;
+    Ok(camera)
+}
+
+fn stop_camera(facts: u32) -> Result<()> {
+    let camera = vault_camera_snapshot(0).ticket;
+    if camera == 0 {
+        return Ok(());
+    }
+    check(vault_lifecycle_event(CAMERA_CAPTURE_CLOSED, now_ms(), facts, camera).status)?;
+    check(vault_lifecycle_event(CAMERA_HIDDEN, now_ms(), facts, camera).status)?;
+    check(vault_lifecycle_event(CAMERA_RELEASED, now_ms(), facts, camera).status)?;
+    Ok(())
+}
+
 fn supported(supported: bool, stage: &mut &'static str) -> Result<()> {
     if !supported {
         *stage = "sim";
@@ -223,13 +267,26 @@ impl Device {
                 let started =
                     vault_lifecycle_event(LIFECYCLE_UNIFIED_SCAN_START, now_ms(), facts, ticket);
                 check(started.status)?;
+                let camera = start_camera(ticket, facts)?;
                 // SAFETY: The bounded ASCII fragment is borrowed for this call.
                 let scanned = unsafe { vault_flow_fragment(ticket, ur.as_ptr(), ur.len()) };
                 check(scanned.status)?;
+                check(vault_lifecycle_event(CAMERA_FENCED, now_ms(), facts, camera).status)?;
                 let quiet =
                     vault_lifecycle_event(LIFECYCLE_UNIFIED_CAMERA_QUIET, now_ms(), facts, ticket);
                 check(quiet.status)?;
                 let adopted = vault_unified_scan_adopt_round(ticket);
+                if adopted.status != VaultNativeStatus::Pending {
+                    check(adopted.status)?;
+                }
+                let selected = vault_lifecycle_event(UNIFIED_SELECTED, now_ms(), facts, ticket);
+                check(selected.status)?;
+                let snap = vault_camera_snapshot(camera);
+                if snap.actions != 0 {
+                    check(vault_lifecycle_event(CAMERA_REBOUND, now_ms(), facts, camera).status)?;
+                }
+                let seen = vault_lifecycle_event(UNIFIED_SELECTION_SEEN, now_ms(), facts, ticket);
+                check(seen.status)?;
                 (work, adopted)
             }
             State::Scan(work, scan) => {
@@ -251,10 +308,10 @@ impl Device {
                 json!({"event":"progress","unique":status.unique_fragments,"expected":status.expected_fragments}),
             );
         }
-        let hidden = vault_round_camera_stopped(r.scan);
-        check(hidden.status)?;
         *stage = "review";
-        let ack = vault_round_acknowledge_hidden(hidden.hidden);
+        let facts = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
+        stop_camera(facts)?;
+        let ack = vault_round_acknowledge_hidden(r.scan);
         check(ack.status)?;
         // Replay and reviewed replacement are valid mobile outcomes outside this shell.
         supported(ack.outcome == 1, stage)?;
@@ -329,6 +386,7 @@ impl Device {
             State::Review(round) | State::Response(round, _) => round.retire(),
             State::Scan(work, scan) => {
                 check(vault_round_cancel_intake(scan))?;
+                stop_camera(VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND)?;
                 work.end()
             }
             State::Account(_) | State::Idle => Ok(()),

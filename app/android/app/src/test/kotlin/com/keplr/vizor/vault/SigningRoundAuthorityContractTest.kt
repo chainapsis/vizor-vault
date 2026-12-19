@@ -45,7 +45,7 @@ class SigningRoundAuthorityContractTest {
             val id = "ab".repeat(32)
             val alias = adapter.startRound(id).getOrThrow().handle
             assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
-            assertTrue(adapter.cameraStopped(alias))
+            native.event64(); assertTrue(adapter.cameraStopped(alias))
             var result: Result<Map<String, Any?>>? = null
             adapter.acknowledgeRoundHidden(id, alias) { result = it }
             scheduler.drain()
@@ -74,7 +74,7 @@ class SigningRoundAuthorityContractTest {
             val id = "ab".repeat(32)
             val alias = adapter.startRound(id).getOrThrow().handle
             assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
-            assertTrue(adapter.cameraStopped(alias))
+            native.event64(); assertTrue(adapter.cameraStopped(alias))
             var ready: Result<Map<String, Any?>>? = null
             adapter.acknowledgeRoundHidden(id, alias) { ready = it }
             scheduler.drain()

@@ -147,7 +147,7 @@ class AutoLockTest {
         val f = Fixture(); f.answer = { error("Rust owner unavailable") }
         assertFalse(f.owner.checkBeforeAdmission())
         assertEquals(listOf(LifecycleEffect.COVER, LifecycleEffect.RETIRE, LifecycleEffect.STOP,
-            LifecycleEffect.RELEASE_CAMERA, LifecycleEffect.PUBLISH), f.effects)
+            LifecycleEffect.PUBLISH), f.effects)
         assertEquals(1_000L, f.clock.timers.single().due)
         var reply = 0; f.owner.request(LifecycleEvent.USER_LOCK) { reply = it }
         assertEquals(LifecycleReply.STORAGE, reply)

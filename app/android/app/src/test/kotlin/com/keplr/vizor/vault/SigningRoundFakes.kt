@@ -134,6 +134,7 @@ internal class RoundNativeFake : SigningRoundNative {
     var physicalStops = 0
     val intakeArguments = mutableListOf<Pair<ByteArray, ByteArray>>()
     val stoppedArguments = mutableListOf<ByteArray>()
+    val closedScanArguments = mutableListOf<ByteArray>()
     val hiddenArguments = mutableListOf<ByteArray>()
     val reviewArguments = mutableListOf<ByteArray>()
     val approvalArguments = mutableListOf<Pair<ByteArray, ByteArray>>()
@@ -151,9 +152,18 @@ internal class RoundNativeFake : SigningRoundNative {
     private fun number(value: Int) = ByteBuffer.allocate(4).putInt(value).array()
     override fun begin() = packet(
         scan, number(0), number(0), number(beginState ?: if (current == RoundPhase.RESPONSE) 4 else 0),
+        number(0),
     ).also {
         begins++; beginDelay()
         retained = current == RoundPhase.RESPONSE; prepared = false; current = RoundPhase.SCANNING
+    }
+    /** Models Rust event 64 moving the round from awaiting-camera-stop to stopped. */
+    fun event64() {
+        if (current == RoundPhase.STOPPING) {
+            closedScanArguments.add(scan.copyOf())
+            physicalStops++
+            current = RoundPhase.STOPPED
+        }
     }
     /** A unified scan hands over a request that already started. */
     fun adopted(ready: Boolean) { current = if (ready) RoundPhase.STOPPING else RoundPhase.SCANNING }
@@ -161,17 +171,13 @@ internal class RoundNativeFake : SigningRoundNative {
     override fun frame(scan: ByteArray, fragment: ByteArray): ByteArray {
         intakeArguments.add(scan.copyOf() to fragment.copyOf())
         return (framePacketOverride?.copyOf() ?: packet(this.scan, number(uniqueOverride ?: 1),
-        number(expectedOverride ?: if (frameState == 3) 1 else 2), number(frameState)).also {
+        number(expectedOverride ?: if (frameState == 3) 1 else 2), number(frameState),
+        number(if (frameState == 3) CameraFrame.TERMINAL else CameraFrame.PROGRESS)).also {
         ByteBuffer.wrap(it).putInt(frameStatusOverride ?: if (frameState == 3) 0 else 4)
     }).also {
             if (ByteBuffer.wrap(it).int == 0 && frameState == 3) current = RoundPhase.STOPPING
             intakeFrames++; returnedScanPacket = it; frameDelay()
         }
-    }
-    override fun stopped(scan: ByteArray): ByteArray {
-        stoppedArguments.add(scan.copyOf())
-        if (stoppedStatus != 0) return ByteBuffer.allocate(36).putInt(stoppedStatus).array()
-        return packet(this.scan).also { physicalStops++; current = RoundPhase.STOPPED }
     }
     private fun hidden(hidden: ByteArray): ByteArray {
         hiddenArguments.add(hidden.copyOf())
@@ -326,6 +332,6 @@ internal fun roundCoordinator(
     sign: (String, ByteArray, (Result<ByteArray>) -> Unit) -> Unit = protected::sign,
 ): AndroidSharedSpendCoordinator {
     native.scheduler = scheduler
-    return AndroidSharedSpendCoordinator(scheduler, sign, native::request, foreground, registerCamera, clearCamera, event,
+    return AndroidSharedSpendCoordinator(scheduler, sign, native::request, foreground, event,
         beginKeepAwake, endKeepAwake, seam, ownerRetained, {}, jsonDecoder)
 }

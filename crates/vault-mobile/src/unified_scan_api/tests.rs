@@ -46,6 +46,7 @@ fn adopt_address(address: &str) -> Result<VaultNativeToken, VaultNativeStatus> {
         return Err(status);
     }
     let lease = address_flow::detach_for_test().ok_or(VaultNativeStatus::InvalidHandle)?;
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
     Ok(lease)
 }
@@ -153,8 +154,8 @@ fn neutral_address_transfer_is_fresh_exact_and_keeps_invalid_input_scanning() {
     // SAFETY: The owned address remains readable for this call.
     let accepted = unsafe { crate::vault_flow_fragment(ticket, address.as_ptr(), address.len()) };
     assert_eq!(
-        accepted.effects,
-        viewing_api::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE
+        accepted.effects & crate::viewing_api::address_flow::LIFECYCLE_EFFECT_CAMERA_CLOSE,
+        crate::viewing_api::address_flow::LIFECYCLE_EFFECT_CAMERA_CLOSE
     );
     let closed = crate::vault_lifecycle_event(
         viewing_api::unified_flow::LIFECYCLE_UNIFIED_CAMERA_CLOSED,
@@ -167,6 +168,8 @@ fn neutral_address_transfer_is_fresh_exact_and_keeps_invalid_input_scanning() {
     assert_eq!(adopted, VaultNativeStatus::Ok);
     let handle = address_flow::detach_for_test().expect("address handle");
     assert_ne!(handle.bytes, neutral.bytes);
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
     assert_eq!(
         crate::vault_native_cancel_handle(neutral),
@@ -198,8 +201,8 @@ fn transfer_preserves_selection_and_retires_cancelled_or_stale_neutral() {
     // SAFETY: The owned address remains readable for this call.
     let scanned = unsafe { crate::vault_flow_fragment(ticket, address.as_ptr(), address.len()) };
     assert_eq!(
-        scanned.effects,
-        viewing_api::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE
+        scanned.effects & crate::viewing_api::address_flow::LIFECYCLE_EFFECT_CAMERA_CLOSE,
+        crate::viewing_api::address_flow::LIFECYCLE_EFFECT_CAMERA_CLOSE
     );
     let closed = crate::vault_lifecycle_event(
         viewing_api::unified_flow::LIFECYCLE_UNIFIED_CAMERA_CLOSED,
@@ -217,6 +220,7 @@ fn transfer_preserves_selection_and_retires_cancelled_or_stale_neutral() {
         let selected = viewing_api::selected_identity(&viewing).unwrap();
         assert!(Arc::ptr_eq(&selected, &captured));
     }
+    crate::viewing_api::camera::test_finish_flow_camera(ticket);
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
     assert_eq!(
         crate::vault_native_cancel_handle(neutral),
