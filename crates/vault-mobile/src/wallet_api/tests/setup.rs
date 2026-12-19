@@ -505,6 +505,71 @@ fn panic_wrapper_contains_effects_done_panic() {
 }
 
 #[test]
+fn many_wakes_after_a_passed_deadline_do_not_spin_or_set_a_one_ms_wake() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    let _commit_revision = drive_save_to_stage(ticket, NOW);
+    let (kind, _, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+    let deadline = NOW + 300_000;
+    let first = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
+    assert_ne!(first.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(first.wake_ms, 1, "no 1 ms wake for a passed deadline");
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+    let revision = snap.revision;
+    for step in 1..20u64 {
+        let wake = crate::vault_lifecycle_event(
+            LIFECYCLE_WAKE,
+            deadline + step,
+            FOREGROUND,
+            0,
+        );
+        assert_ne!(wake.wake_ms, 1, "no 1 ms wake at step {step}");
+        assert_eq!(
+            snapshot(ticket).revision,
+            revision,
+            "repeated wakes do not bump an awaiting terminal action"
+        );
+    }
+}
+
+#[test]
+fn ended_ticket_with_a_live_real_credential_child_drains_the_claim_first() {
+    let _guard = crate::lock_process_owner_for_test();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let _root = call(0, [&[]; 8]).extra;
+    let ticket = begin_create();
+    let child = credential_ticket();
+    assert_eq!(
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW + 1).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let begun = real_credential_begin(
+        child,
+        crate::viewing_api::VAULT_CREDENTIAL_KIND_SETUP,
+        crate::viewing_api::VAULT_CREDENTIAL_PURPOSE_SET,
+        ticket,
+        NOW + 1,
+    );
+    assert_eq!(begun.reply, crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(
+        real_credential_snapshot(child).outcome,
+        crate::viewing_api::VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+        "ending the parent drains its live child claim"
+    );
+    let _ = crate::vault_work_end(child);
+    let next = begin_create();
+    assert_eq!(snapshot(next).phase, VAULT_SETUP_PHASE_CHOICE);
+    let _ = crate::vault_work_end(next);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+}
+
+#[test]
 fn choose_method_facts_do_not_clash_with_capture_closed() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
