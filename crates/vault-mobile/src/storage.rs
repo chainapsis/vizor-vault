@@ -243,6 +243,8 @@ pub extern "C" fn vault_test_reset_vault_storage() -> VaultNativeStatus {
 
 #[cfg(test)]
 static TEST_VAULT_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+#[cfg(test)]
+static TEST_SECURITY_LOG_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
 /// Installs a fresh vault-area directory for the legacy wallet API tests that
 /// still drive the replacement field contract through their shared call helper.
@@ -281,6 +283,34 @@ pub(crate) fn ensure_test_wallet_storage() {
     {
         *tracked = Some(directory);
     }
+    let log_installed = AREAS.lock().is_ok_and(|areas| areas.security_log_installed);
+    if !log_installed {
+        let mut nonce = [0_u8; 8];
+        if getrandom::fill(&mut nonce).is_err() {
+            return;
+        }
+        let directory = std::env::temp_dir().join(format!(
+            "vault-wallet-helper-log-{}-{}",
+            std::process::id(),
+            hex::encode(nonce)
+        ));
+        use std::os::unix::ffi::OsStrExt;
+        let path = directory.as_os_str().as_bytes().to_vec();
+        // SAFETY: path is live for this call and host tests use null protection.
+        let status = unsafe {
+            vault_storage_install(
+                VAULT_STORAGE_AREA_SECURITY_LOG,
+                path.as_ptr(),
+                path.len(),
+                std::ptr::null(),
+            )
+        };
+        if status == VaultNativeStatus::Ok
+            && let Ok(mut tracked) = TEST_SECURITY_LOG_PATH.lock()
+        {
+            *tracked = Some(directory);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -299,6 +329,11 @@ pub(crate) fn reset_for_test() {
         AREAS.clear_poison();
     }
     if let Ok(mut tracked) = TEST_VAULT_PATH.lock()
+        && let Some(directory) = tracked.take()
+    {
+        let _ = std::fs::remove_dir_all(directory);
+    }
+    if let Ok(mut tracked) = TEST_SECURITY_LOG_PATH.lock()
         && let Some(directory) = tracked.take()
     {
         let _ = std::fs::remove_dir_all(directory);
