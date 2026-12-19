@@ -112,26 +112,24 @@ internal class E2EUnifiedCaptures(
         synchronized(sourcePartGate) {
             val item = activeSourceParts ?: return
             check(record === activeRecord)
-            val binding = checkNotNull(record.selectedBinding)
-            check(binding.handle == consumer.handle && binding.id == record.source.id &&
-                binding.captureToken == record.source.admission.token &&
-                binding.viewId == record.source.admission.viewId &&
-                binding.captureGeneration == record.source.admission.generation &&
-                binding.rootGeneration == record.source.rootGeneration &&
-                binding.consumerEpoch == record.consumerEpoch && consumer.token == binding.captureToken &&
-                consumer.viewId == binding.viewId && consumer.generation == binding.captureGeneration &&
-                consumer.purpose == binding.purpose)
-            val ticket = checkNotNull(activity.unifiedTicketForObservation(binding.id, binding.handle))
-            val snapshot = readSelected(ticket, binding.id, binding.handle)
+            val source = record.source
+            check(consumer.handle == record.currentHandle && consumer.handle != source.handle &&
+                consumer.token == source.admission.token &&
+                consumer.viewId == source.admission.viewId &&
+                consumer.generation == source.admission.generation &&
+                consumer.purpose == CameraPurpose.REQUEST_REVIEW &&
+                record.consumerEpoch == consumer.generation)
+            val ticket = checkNotNull(activity.unifiedTicketForObservation(source.id, consumer.handle))
+            val snapshot = readSelected(ticket, source.id, consumer.handle)
             check(snapshot["status"] == "snapshot" && snapshot["phase"] == "scanning" &&
                 snapshot["revision"] == 1 && snapshot["consumed"] == false)
             val progress = snapshot["progress"] as Map<*, *>
             check(progress["uniqueFragments"] == 1)
             check(!item.has("neutral"))
-            item.put("selectedHandle", binding.handle)
-                .put("selectedToken", binding.captureToken).put("selectedGeneration", binding.captureGeneration)
-                .put("selectedViewId", binding.viewId).put("selectedRootGeneration", binding.rootGeneration)
-                .put("consumerEpoch", binding.consumerEpoch)
+            item.put("selectedHandle", consumer.handle)
+                .put("selectedToken", consumer.token).put("selectedGeneration", consumer.generation)
+                .put("selectedViewId", consumer.viewId).put("selectedRootGeneration", source.rootGeneration)
+                .put("consumerEpoch", consumer.generation)
                 .put("neutral", JSONObject(snapshot).put("ordinal", 1))
         }
     }
@@ -336,8 +334,8 @@ internal class E2EUnifiedCaptures(
         }
         if (field("selection") == "address") {
             val source = record.source
-            val selectedHandle = checkNotNull(record.selectedAddressHandle)
             val operation = checkNotNull(nativeOperation)
+            val selectedHandle = checkNotNull(field("selectedHandle") as? String)
             val key = checkNotNull(field("key"))
             fun keyField(name: String) = key.javaClass.getDeclaredField(name)
                 .apply { isAccessible = true }.get(key)
@@ -812,9 +810,9 @@ internal class E2EReviewQrView(
     override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (record !== captureRecord || closed || admission.purpose != CameraPurpose.UNIFIED) return false
-        val binding = record.selectedBinding ?: return false
-        if (record.consumerEpoch != next) return false
-        val consumer = admission.copy(handle = binding.handle, purpose = CameraPurpose.REQUEST_REVIEW)
+        val handle = RustCameraAdapter.presentation(admission.token)?.handle ?: return false
+        if (handle == record.source.handle) return false
+        val consumer = admission.copy(handle = handle, purpose = CameraPurpose.REQUEST_REVIEW)
         lease.consumerEpoch = next
         lease.purpose = CameraPurpose.REQUEST_REVIEW
         selectedConsumer = consumer
@@ -931,6 +929,17 @@ internal class E2EReviewQrView(
         if (cameraId != lease.cameraId || closed) return
         fenced = false
         if (selectedTailPending) main.post(selectedTailPump)
+    }
+
+    override fun cameraRefused(cameraId: Long, refusal: Int) {
+        if (cameraId != lease.cameraId) return
+        val reason = if (refusal == 5) VaultFailureCode.EXPIRED else VaultFailureCode.UNAVAILABLE
+        activity.cameraFlowFailure(lease, reason)
+        if (lease.purpose != CameraPurpose.UNIFIED && !closed) {
+            emitResult(JSONObject().put("ok", false)
+                .put("error", if (refusal == 5) "camera_timeout" else "camera_unavailable")
+                .toString().toByteArray())
+        }
     }
 
     private fun runAction(completion: () -> Unit) {

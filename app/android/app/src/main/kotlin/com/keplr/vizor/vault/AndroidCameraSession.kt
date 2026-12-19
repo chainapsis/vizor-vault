@@ -189,7 +189,7 @@ internal sealed class AndroidCameraSession(
         nativeCleanup: (ScanCaptureRecord?, (Result<T>) -> Unit) -> Unit, completion: (Result<T>) -> Unit) {
         val scope = host.nativeScope
         val record = currentCapture?.takeIf { it.source.id == id && it.source.rootGeneration == scope?.captureRootGeneration &&
-            (handle == null || it.currentHandle == handle || it.selectedBinding?.handle == handle) }
+            (handle == null || it.currentHandle == handle) }
         if (record == null) { nativeCleanup(null, completion); return }
         var captureResult: Result<Unit>? = null
         var nativeResult: Result<T>? = null
@@ -201,13 +201,7 @@ internal sealed class AndroidCameraSession(
             completion(if (capture.isFailure) Result.failure(capture.exceptionOrNull()!!) else nativeResult!!)
         }
         val closed: (Result<Unit>) -> Unit = { outcome -> activity.runOnUiThread { captureResult = outcome; deliverIfJoined() } }
-        val binding = record.selectedBinding
-        val address = record.selectedAddressHandle
-        try {
-            if (binding != null) record.cancelSelected(binding, closed)
-            else if (address != null) record.cancelSelectedAddress(record.source, address, closed)
-            else record.close(closed)
-        }
+        try { record.close(closed) }
         catch (failure: Exception) { captureResult = Result.failure(failure) }
         nativeCleanup(record) { outcome -> activity.runOnUiThread { nativeResult = outcome; deliverIfJoined() } }
     }

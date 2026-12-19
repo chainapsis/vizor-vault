@@ -51,8 +51,6 @@ class ScanCaptureReceiptTest {
         receipts(record)
         assertTrue(record.closedAndDrained)
         val selected = "dd".repeat(32)
-        assertTrue(record.selectAddress(record.source, selected))
-        assertTrue(record.acknowledgeSelection(record.source, selected, "address"))
         assertTrue(record.acknowledgeHidden(record.source.id, selected, "address"))
         assertTrue(record.presentationReleased)
     }

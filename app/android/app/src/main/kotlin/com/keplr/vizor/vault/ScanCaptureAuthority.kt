@@ -55,42 +55,40 @@ internal class ScanCaptureRecord(
     private var appDrainNotified = false
     private var appDrainDispatched = false
     private var presentationReleasedReceipt = false
-    private var selectedHandle: String? = null
-    private var selectionKind: String? = null
-    private var selectedEpochValue: Long? = null
 
     override val closedAndDrained get() = synchronized(gate) { isClosedLocked() }
     override val presentationReleased get() = synchronized(gate) { !cleanupFault && presentationReleasedReceipt }
     val hasCleanupFault get() = synchronized(gate) { cleanupFault }
     val failure get() = synchronized(gate) { firstFailure }
-    /** Rust snapshot purpose for this camera id, never the frozen source descriptor. */
-    val purpose get() = RustCameraAdapter.leaseFor(cameraId)?.purpose ?: source.admission.purpose
-    val currentHandle get() = RustCameraAdapter.leaseFor(cameraId)?.handle
-        ?: synchronized(gate) { selectedHandle } ?: source.handle
-    val consumerEpoch get() = RustCameraAdapter.leaseFor(cameraId)?.consumerEpoch
-        ?: synchronized(gate) { selectedEpochValue ?: source.admission.generation }
+    /** Purpose/epoch/handle come from the Rust snapshot receipt, never the frozen descriptor. */
+    val purpose get() = RustCameraAdapter.presentation(cameraId)?.purpose ?: source.admission.purpose
+    val currentHandle get() = RustCameraAdapter.presentation(cameraId)?.handle ?: source.handle
+    val consumerEpoch get() = RustCameraAdapter.presentation(cameraId)?.consumerEpoch
+        ?: source.admission.generation
     val selectedBinding get() = synchronized(gate) {
-        val handle = selectedHandle
-        if (handle == null || selectionKind != "request" || cleanupFault) null
+        if (cleanupFault) return@synchronized null
+        val current = RustCameraAdapter.presentation(cameraId) ?: return@synchronized null
+        if (current.purpose != CameraPurpose.REQUEST_REVIEW || current.handle == source.handle) null
         else SelectedScanBinding(
-            source.rootGeneration, source.id, handle, source.generation, consumerEpoch,
-            cameraId, source.admission.viewId, CameraPurpose.REQUEST_REVIEW,
+            source.rootGeneration, source.id, current.handle, source.generation, current.consumerEpoch,
+            cameraId, current.viewId, CameraPurpose.REQUEST_REVIEW,
         )
     }
-    val selectedAddressHandle get() = synchronized(gate) {
-        selectedHandle.takeIf { selectionKind == "address" }
-    }
+    val selectedRequest get() = selectedBinding != null
     val ingressOpen get() = synchronized(gate) { !cleanupFault && !cameraClosed }
     private fun isClosedLocked() = !cleanupFault && cameraClosed && concealed && endpointRetired && unbound &&
         channelRetired && captureUseClosed && appDrainDispatched && debts.all { it == 0 }
 
     fun rebindSelectedConsumer(expected: SelectedScanBinding): Boolean {
         val owner = synchronized(gate) {
-            if (cleanupFault) return false
-            if (selectedHandle != expected.handle || selectionKind != "request") return false
+            if (cleanupFault || expected.id != source.id || expected.captureToken != cameraId ||
+                expected.rootGeneration != source.rootGeneration ||
+                expected.captureGeneration != source.generation) return false
             resources
         }
-        RustCameraAdapter.selectConsumer(cameraId, expected.handle, expected.consumerEpoch)
+        if (RustCameraAdapter.leaseFor(cameraId) != null) {
+            RustCameraAdapter.selectConsumer(cameraId, expected.handle, expected.consumerEpoch)
+        }
         return try { owner?.rebindConsumer(this, expected.consumerEpoch - 1, expected.consumerEpoch) ?: false }
         catch (_: Exception) { failCleanup(); false }
     }
@@ -153,8 +151,7 @@ internal class ScanCaptureRecord(
         reference.get()?.takeIf { resources === it && !cleanupFault && !presentationReleasedReceipt }
     }
     private fun authorized(expectedEpoch: Long) = !cleanupFault && !cameraClosed &&
-        expectedEpoch == (RustCameraAdapter.leaseFor(cameraId)?.consumerEpoch
-            ?: selectedEpochValue ?: source.admission.generation)
+        expectedEpoch == consumerEpoch
     private fun acquire(kind: ScanCaptureDebt, admittedEpoch: Long): Debt {
         if (debts[kind.ordinal] == Int.MAX_VALUE) throw VaultFailure(VaultFailureCode.STORAGE)
         debts[kind.ordinal]++
@@ -162,36 +159,6 @@ internal class ScanCaptureRecord(
     }
 
     fun fence(completion: () -> Unit) { completion() }
-
-    fun selectRequest(expected: ScanCaptureSource, selectedHandle: String,
-        unique: Int = 0, total: Int = 0): SelectedScanBinding = synchronized(gate) {
-        check(unique >= 0 && total >= 0)
-        checkSource(expected)
-        if (selectedHandle == source.handle || unifiedIdentity(selectedHandle) == null ||
-            this.selectedHandle != null || cleanupFault) {
-            throw VaultFailure(VaultFailureCode.CANCELLED)
-        }
-        val lease = RustCameraAdapter.leaseFor(cameraId)
-        val nextEpoch = (lease?.consumerEpoch ?: source.admission.generation).let {
-            if (it == Long.MAX_VALUE) throw VaultFailure(VaultFailureCode.CANCELLED) else it + 1
-        }
-        this.selectedHandle = selectedHandle; selectionKind = "request"; selectedEpochValue = nextEpoch
-        SelectedScanBinding(source.rootGeneration, source.id, selectedHandle, source.generation,
-            nextEpoch, cameraId, source.admission.viewId, CameraPurpose.REQUEST_REVIEW)
-    }
-
-    fun selectAddress(expected: ScanCaptureSource, selectedHandle: String): Boolean = synchronized(gate) {
-        if (expected != source || cleanupFault || !isClosedLocked() || this.selectedHandle != null ||
-            unifiedIdentity(selectedHandle) == null || selectedHandle == source.handle) return@synchronized false
-        this.selectedHandle = selectedHandle; selectionKind = "address"
-        true
-    }
-
-    fun acknowledgeSelection(expected: ScanCaptureSource, selectedHandle: String, kind: String = "request"): Boolean = synchronized(gate) {
-        if (expected != source || cleanupFault || firstFailure != null || this.selectedHandle != selectedHandle ||
-            selectionKind != kind) return@synchronized false
-        true
-    }
 
     fun cancelSource(expected: ScanCaptureSource, completion: (Result<Unit>) -> Unit): Boolean {
         val stop: ScanCaptureResources?
@@ -206,7 +173,7 @@ internal class ScanCaptureRecord(
     fun cancelSelected(expected: SelectedScanBinding, completion: (Result<Unit>) -> Unit) {
         val stop: ScanCaptureResources?
         synchronized(gate) {
-            if (cleanupFault || selectedHandle != expected.handle || selectionKind != "request") {
+            if (cleanupFault || expected.id != source.id || expected.captureToken != cameraId) {
                 throw VaultFailure(VaultFailureCode.CANCELLED)
             }
             stop = requestClose(completion)
@@ -214,12 +181,10 @@ internal class ScanCaptureRecord(
         stop(stop)
         progress()
     }
-    fun cancelSelectedAddress(expected: ScanCaptureSource, handle: String, completion: (Result<Unit>) -> Unit) {
+    fun cancelSelectedAddress(expected: ScanCaptureSource, completion: (Result<Unit>) -> Unit) {
         val stop: ScanCaptureResources?
         synchronized(gate) {
-            if (expected != source || cleanupFault || selectionKind != "address" || selectedHandle != handle) {
-                throw VaultFailure(VaultFailureCode.CANCELLED)
-            }
+            if (expected != source || cleanupFault) throw VaultFailure(VaultFailureCode.CANCELLED)
             stop = requestClose(completion)
         }
         stop(stop)
@@ -274,7 +239,7 @@ internal class ScanCaptureRecord(
     }
 
     fun acknowledgeHidden(id: String, handle: String, kind: String): Boolean = synchronized(gate) {
-        if (id != source.id || selectedHandle != handle || selectionKind != kind || cleanupFault || !isClosedLocked()) return false
+        if (id != source.id || cleanupFault || !isClosedLocked()) return false
         if (!presentationReleasedReceipt) {
             val owner = resources ?: return false
             try { owner.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }
@@ -296,9 +261,7 @@ internal class ScanCaptureRecord(
 
     /** Existing direct scan routes carry their own exact hidden acknowledgement. */
     fun acknowledgeDirectHidden(expected: ScanCaptureSource): Boolean = synchronized(gate) {
-        val purpose = RustCameraAdapter.leaseFor(cameraId)?.purpose ?: source.admission.purpose
-        if (expected != source || purpose == CameraPurpose.UNIFIED || selectedHandle != null ||
-            cleanupFault || !isClosedLocked()) return false
+        if (expected != source || purpose == CameraPurpose.UNIFIED || cleanupFault || !isClosedLocked()) return false
         if (!presentationReleasedReceipt) {
             val owner = resources ?: return false
             try { owner.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }

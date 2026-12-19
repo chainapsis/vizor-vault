@@ -112,6 +112,7 @@ private class AdapterFakeHost : RustCameraHost {
     var pendingClose: ((Boolean) -> Unit)? = null
     val reportedClose = mutableListOf<Boolean>()
     val ingress = mutableListOf<Long>()
+    val refused = mutableListOf<Pair<Long, Int>>()
     var releaseResult = true
     var releaseCalls = 0
 
@@ -139,6 +140,7 @@ private class AdapterFakeHost : RustCameraHost {
     }
 
     override fun openIngress(cameraId: Long) { ingress += cameraId }
+    override fun cameraRefused(cameraId: Long, refusal: Int) { refused += cameraId to refusal }
     override fun captureClosedReported(ok: Boolean) { reportedClose += ok }
 }
 
@@ -171,6 +173,8 @@ class RustCameraAdapterTest {
         set("closeFailureReportedFor", 0L)
         set("closeReceiptFor", 0L)
         set("ingressOpenFor", 0L)
+        set("refusalNotified", null)
+        set("presentation", null)
     }
 
     private fun reserve(actions: Int = 0, revision: Int = 0): Triple<RustCameraLease, AdapterFakeHost, AdapterFakeHost> {
@@ -316,6 +320,42 @@ class RustCameraAdapterTest {
         assertEquals(reads, AdapterBridgeState.snapshotReads)
         late()
         assertEquals(listOf(CameraAction.RUN), host.actions)
+    }
+
+    @Test fun startExpiryRefusalIsRelayedOncePerRefusalRevision() {
+        val (lease, host, _) = reserve()
+        AdapterBridgeState.refusal = 5
+        RustCameraAdapter.sync()
+        RustCameraAdapter.sync()
+        assertEquals(listOf(lease.cameraId to 5), host.refused)
+        AdapterBridgeState.refusal = 0
+        RustCameraAdapter.sync()
+        AdapterBridgeState.refusal = 5
+        RustCameraAdapter.sync()
+        assertEquals(listOf(lease.cameraId to 5, lease.cameraId to 5), host.refused)
+    }
+
+    @Test fun selectedBindingComesFromAdapterPresentationReceipt() {
+        val (lease, _, _) = reserve()
+        val admission = CameraAdmission(
+            lease.cameraId, lease.viewId, lease.handle, lease.consumerEpoch, CameraPurpose.UNIFIED,
+        )
+        val record = ScanCaptureRecord(
+            ScanCaptureSource(1, "a".repeat(64), lease.handle, 1, admission),
+            object : ScanCaptureResources {
+                override fun stop(record: ScanCaptureRecord) {}
+                override fun releasePresentation(record: ScanCaptureRecord) {}
+            },
+        )
+        val selected = "b".repeat(64)
+        AdapterBridgeState.purpose = CameraPurpose.REQUEST_REVIEW.rust
+        AdapterBridgeState.phase = CameraPhase.ACTIVE
+        AdapterBridgeState.consumerEpoch = 2
+        RustCameraAdapter.selectConsumer(lease.cameraId, selected, 2)
+        RustCameraAdapter.sync()
+        assertEquals(selected, record.selectedBinding?.handle)
+        assertEquals(2L, record.selectedBinding?.consumerEpoch)
+        assertTrue(record.selectedRequest)
     }
 
     @Test fun secondCameraInSameProcessIsRefusedUntilTheFirstSlotIsReleased() {

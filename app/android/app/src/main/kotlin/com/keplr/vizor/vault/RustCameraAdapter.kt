@@ -25,6 +25,15 @@ internal data class RustCameraLease(
     var purpose: CameraPurpose,
 )
 
+/** Native relay of the Rust/flow presentation identity for one camera id. */
+internal data class CameraPresentation(
+    val cameraId: Long,
+    val viewId: Int,
+    val handle: String,
+    val consumerEpoch: Long,
+    val purpose: CameraPurpose,
+)
+
 internal data class CameraSnapshot(
     val ticket: Long,
     val consumerEpoch: Long,
@@ -59,6 +68,8 @@ internal interface RustCameraHost {
     fun openIngress(cameraId: Long) {}
     /** Re-asks for START after Rust refused an inactive start and ACTIVE returned. */
     fun restartStart(cameraId: Long) {}
+    /** Relays a non-zero Rust camera refusal (for example the 10 s start expiry). */
+    fun cameraRefused(cameraId: Long, refusal: Int) {}
     /** Runs after CAMERA_CAPTURE_CLOSED or its cleanup failure was reported. */
     fun captureClosedReported(ok: Boolean) {}
 }
@@ -73,7 +84,7 @@ internal interface RustCameraHost {
  */
 internal object RustCameraAdapter {
     private class ActionBatch(val cameraId: Long, val revision: Int, var remaining: Int)
-    private val main = Handler(Looper.getMainLooper())
+    private val main by lazy { Handler(Looper.getMainLooper()) }
     private val order = intArrayOf(
         CameraAction.RUN, CameraAction.PAUSE, CameraAction.RESUME, CameraAction.FENCE,
         CameraAction.REBIND, CameraAction.FIRST_FRAME, CameraAction.TORCH, CameraAction.RELEASE_HOST,
@@ -95,6 +106,8 @@ internal object RustCameraAdapter {
     private var closeFailureReportedFor = 0L
     private var closeReceiptFor = 0L
     private var ingressOpenFor = 0L
+    private var refusalNotified: Pair<Long, Int>? = null
+    private var presentation: CameraPresentation? = null
 
     fun initialize(context: Context, deliver: (LifecycleResult) -> Unit) {
         deliverResult = deliver
@@ -108,6 +121,8 @@ internal object RustCameraAdapter {
 
     fun leaseFor(cameraId: Long): RustCameraLease? = lease?.takeIf { it.cameraId == cameraId }
     fun leaseForHandle(handle: String): RustCameraLease? = lease?.takeIf { it.handle == handle }
+    fun presentation(cameraId: Long): CameraPresentation? =
+        presentation?.takeIf { it.cameraId == cameraId }
 
     /** Relays Rust's selected consumer handle/epoch to the host without owning it. */
     fun selectConsumer(cameraId: Long, handle: String, epoch: Long) {
@@ -115,6 +130,8 @@ internal object RustCameraAdapter {
         val current = lease?.takeIf { it.cameraId == cameraId } ?: return
         current.handle = handle
         current.consumerEpoch = epoch
+        presentation = CameraPresentation(current.cameraId, current.viewId, current.handle,
+            current.consumerEpoch, current.purpose)
     }
 
     fun reserve(ticket: Long, viewId: Int, handle: String, facts: Int): RustCameraLease? {
@@ -132,6 +149,8 @@ internal object RustCameraAdapter {
         val next = RustCameraLease(result.ticket, viewId, handle, ticket, current.consumerEpoch, purpose)
         lease = next
         snapshot = current
+        presentation = CameraPresentation(next.cameraId, next.viewId, next.handle,
+            next.consumerEpoch, next.purpose)
         closing = false
         hiddenReportedFor = 0
         closeFailureReportedFor = 0
@@ -141,6 +160,7 @@ internal object RustCameraAdapter {
         closeRetryToken++
         applyingCloseFailure = false
         ingressOpenFor = 0L
+        refusalNotified = null
         return next
     }
 
@@ -190,6 +210,9 @@ internal object RustCameraAdapter {
                 if (ok) {
                     closeReceiptFor = current.cameraId
                     val recovered = closeFailureReportedFor == current.cameraId
+                    CameraSnapshot.decode(NativeBridge.cameraSnapshot(current.cameraId))?.let {
+                        notifyRefusal(current.cameraId, it)
+                    }
                     reportEvent(LifecycleEvent.CAMERA_CAPTURE_CLOSED, current.cameraId, 0)
                     if (recovered) {
                         // Already reported once as the covered cleanup fault.
@@ -203,6 +226,9 @@ internal object RustCameraAdapter {
                         target.captureClosedReported(true)
                     }
                 } else {
+                    CameraSnapshot.decode(NativeBridge.cameraSnapshot(current.cameraId))?.let {
+                        notifyRefusal(current.cameraId, it)
+                    }
                     if (closeFailureReportedFor != current.cameraId) {
                         closeFailureReportedFor = current.cameraId
                         applyingCloseFailure = true
@@ -245,6 +271,9 @@ internal object RustCameraAdapter {
                 if (next.ticket != current.cameraId) break
                 current.consumerEpoch = next.consumerEpoch
                 CameraPurpose.fromRust(next.purpose)?.let { current.purpose = it }
+                presentation = CameraPresentation(current.cameraId, current.viewId, current.handle,
+                    current.consumerEpoch, current.purpose)
+                notifyRefusal(current.cameraId, next)
                 if (next.phase == CameraPhase.ACTIVE) {
                     if (ingressOpenFor != current.cameraId) {
                         ingressOpenFor = current.cameraId
@@ -342,6 +371,22 @@ internal object RustCameraAdapter {
             if (applyingCloseFailure) scheduleCloseRetry() else closeWithoutSnapshot()
         }
         if (result.effects and LifecycleEffect.CAMERA_CHANGED != 0) sync()
+    }
+
+    private fun notifyRefusal(cameraId: Long, snapshot: CameraSnapshot) {
+        if (snapshot.ticket != cameraId) return
+        if (snapshot.refusal == 0) {
+            if (refusalNotified?.first == cameraId) refusalNotified = null
+            return
+        }
+        val key = cameraId to snapshot.refusal
+        if (refusalNotified == key) return
+        refusalNotified = key
+        host?.cameraRefused(cameraId, snapshot.refusal)
+    }
+
+    private fun scheduleCloseRetry() {
+        lease?.cameraId?.let(::scheduleCloseRetry)
     }
 
     private fun scheduleCloseRetry(cameraId: Long) {

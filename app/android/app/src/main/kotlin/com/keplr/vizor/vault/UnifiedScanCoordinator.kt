@@ -148,7 +148,7 @@ internal class AndroidUnifiedScanCoordinator(
                     fail(failure.code)
                 }
                 val session = target.address(active.key.id).getOrThrow()
-                active.selectedHandle = capture.selectedBinding?.handle ?: session["handle"] as? String
+                active.selectedHandle = session["handle"] as? String
                 val handle = prepareAdopt(active, selection, capture, session)
                 finishAdopt(active, selection, capture, session, handle, false, Result.success(Unit))
             } else {
@@ -158,7 +158,7 @@ internal class AndroidUnifiedScanCoordinator(
                 UnifiedRoundAdoption.consume(packet).use { round ->
                     need(!round.scan.contentEquals(active.key.handle.encodeToByteArray()), VaultFailureCode.STORAGE)
                     val session = try { target.round(active.key.id, round, capture, foreground()).getOrThrow() }
-                    finally { active.selectedHandle = capture.selectedBinding?.handle }
+                    finally { }
                     active.selectedHandle = active.selectedHandle ?: session["handle"] as? String
                     val handle = prepareAdopt(active, selection, capture, session)
                     if (!round.ready) finishAdopt(active, selection, capture, session, handle, false, Result.success(Unit))
@@ -183,11 +183,18 @@ internal class AndroidUnifiedScanCoordinator(
             ?: current.selectedHandle ?: fail(VaultFailureCode.STORAGE)
         need(current.selectedHandle == handle, VaultFailureCode.STORAGE)
         current.selectedHandle = handle; validateSession(current, session, selection)
-        if (selection == "request") {
-            val binding = capture.selectedBinding ?: fail(VaultFailureCode.STORAGE)
-            need(binding.handle == handle && installConsumer(capture, binding), VaultFailureCode.STORAGE)
-        } else need(capture.selectAddress(capture.source, handle), VaultFailureCode.STORAGE)
         need(target.current(current.key.id, selection, handle), VaultFailureCode.CANCELLED)
+        if (selection == "request") {
+            val receipt = RustCameraAdapter.presentation(capture.source.admission.token)
+            val epoch = receipt?.takeIf { it.purpose == CameraPurpose.REQUEST_REVIEW }?.consumerEpoch
+                ?: (capture.source.admission.generation + 1)
+            val binding = SelectedScanBinding(
+                capture.source.rootGeneration, capture.source.id, handle, capture.source.generation,
+                epoch, capture.source.admission.token, capture.source.admission.viewId,
+                CameraPurpose.REQUEST_REVIEW,
+            )
+            need(installConsumer(capture, binding), VaultFailureCode.STORAGE)
+        }
         return handle
     }
 
@@ -225,8 +232,8 @@ internal class AndroidUnifiedScanCoordinator(
         val kind = current.selection ?: fail(VaultFailureCode.CANCELLED)
         val state = native.state(current.ticket)
         need(phaseOf(state) == UnifiedPhase.HANDOFF && command.selection == kind &&
-            command.selectedHandle == handle && target.current(current.key.id, kind, handle) &&
-            capture.acknowledgeSelection(capture.source, handle, kind), VaultFailureCode.CANCELLED)
+            command.selectedHandle == handle && target.current(current.key.id, kind, handle),
+            VaultFailureCode.CANCELLED)
         need(send(current, LifecycleEvent.UNIFIED_SELECTION_SEEN).status == 0, VaultFailureCode.CANCELLED)
         openIngress()
         // A partial request transfers the same grant to its selected scanner.

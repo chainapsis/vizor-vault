@@ -190,7 +190,6 @@ class SigningRoundAdapterTest {
         val alias = UnifiedRoundAdoption.consume(packet).use {
             f.coordinator.adoptUnifiedRound(f.id, it, record, true).getOrThrow().handle
         }
-        assertTrue(record.acknowledgeSelection(record.source, alias))
         f.native.frameStatusOverride = 26
         val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
         Thread {
@@ -656,10 +655,8 @@ class SigningRoundAdapterTest {
             val alias = UnifiedRoundAdoption.consume(packet).use {
                 f.coordinator.adoptUnifiedRound(f.id, it, record, true).getOrThrow().handle
             }
-            val key = record.selectedBinding!!
-            assertTrue(record.acknowledgeSelection(record.source, alias))
             var physicalClosed: Result<Unit>? = null
-            record.cancelSelected(key) { physicalClosed = it }
+            record.close { physicalClosed = it }
             f.native.cancellationStatus = 4
             var nativeClosed: Result<SigningScanCancelOutcome>? = null
             if (stageClosing) f.coordinator.cancelRoundScan(f.id, alias) { nativeClosed = it }

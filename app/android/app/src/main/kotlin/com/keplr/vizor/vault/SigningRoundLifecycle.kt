@@ -33,7 +33,7 @@ internal sealed class SigningRoundLifecycle(
     /** One scan. Its alias may still cancel a review that never reached Flutter, so it stays until the first approval. */
     protected class Scan(val id: String, val alias: String, val token: ByteArray, val replacementCandidate: Boolean) {
         var capture: ScanCaptureRecord? = null
-        var captureBinding: SelectedScanBinding? = null
+        var unifiedCapture = false
         var unique = 0
         var expected = 0
         var finalProgress: Pair<Int, Int>? = null
@@ -170,12 +170,9 @@ internal sealed class SigningRoundLifecycle(
         scheduler.requireMain()
         if (operation != null || fault) { abandonScan(); fail(VaultFailureCode.STORAGE) }
         val alias = randomId()
-        // Install cleanup identity and mailbox before exposing or scheduling selected work.
-        val key = try { capture.selectRequest(capture.source, alias, first.unique, first.expected) }
-        catch (failure: Exception) { abandonScan(); throw failure }
         val current = Operation(id).also { operation = it }
         val scan = Scan(id, alias, first.scan.copyOf(), false).also { current.scan = it }
-        scan.captureBinding = key; scan.unique = first.unique; scan.expected = first.expected
+        scan.unifiedCapture = true; scan.unique = first.unique; scan.expected = first.expected
         adopt(scan, capture)
         // Partial stays on the same paused physical capture; no new reservation or view.
         val refusal = if (!activate || !foreground()) VaultFailureCode.CANCELLED
@@ -232,7 +229,7 @@ internal sealed class SigningRoundLifecycle(
         val failed = scan(alias)
         if ((error as? VaultFailure)?.code != VaultFailureCode.INACTIVE && failed?.closing == false) {
             publishScanError(failed, error)
-            if (failed.captureBinding != null) {
+            if (failed.unifiedCapture) {
                 failed.capture?.close {}
                 operation?.let { close(it, LifecycleEvent.ROUND_CANCEL) }
             }

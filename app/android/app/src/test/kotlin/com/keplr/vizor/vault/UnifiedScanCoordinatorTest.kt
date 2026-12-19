@@ -434,6 +434,7 @@ class UnifiedScanCoordinatorTest {
         var stoppedSelected = 0; var targetCancelOrigins = mutableListOf<Boolean>()
         var targetOwned = false; var targetCancelled = 0; var targetHidden = 0
         var roundFailure: VaultFailure? = null
+        var installedBinding: SelectedScanBinding? = null
         var failReleaseCapture = false
         var foreground = true
         private var tickets = 0L
@@ -443,7 +444,6 @@ class UnifiedScanCoordinatorTest {
                 activate: Boolean): Result<Map<String, Any?>> = runCatching {
                 roundFailure?.also { roundFailure = null }?.let { throw it }
                 if (!activate || !foreground) throw VaultFailure(VaultFailureCode.CANCELLED)
-                capture.selectRequest(capture.source, selectedAlias, round.unique, round.expected)
                 targetOwned = true
                 mapOf("version" to 1, "id" to id, "handle" to selectedAlias, "phase" to "scanning",
                     "replacementCandidate" to false, "signingRound" to true)
@@ -455,7 +455,7 @@ class UnifiedScanCoordinatorTest {
             override fun cameraStopped(id: String, handle: String): Boolean {
                 stoppedSelected++
                 val record = capture ?: return false
-                return targetOwned && handle == selectedAlias && record.selectedBinding?.handle == selectedAlias &&
+                return targetOwned && handle == selectedAlias && installedBinding?.handle == selectedAlias &&
                     record.closedAndDrained
             }
             override fun current(id: String, selection: String, handle: String) =
@@ -506,7 +506,7 @@ class UnifiedScanCoordinatorTest {
             { requestId, handle, generation -> capture?.takeIf {
                 it.source.id == requestId && it.source.handle == handle && it.source.generation == generation
             } },
-            { record, binding -> record.rebindSelectedConsumer(binding) },
+            { record, binding -> installedBinding = binding; record.rebindSelectedConsumer(binding) },
             { record -> if (failReleaseCapture) false else { if (capture === record) capture = null; true } },
             { if (capture == null) alias else "4".repeat(64) },
             beginKeepAwake = keepAwake::begin,
@@ -649,7 +649,7 @@ class UnifiedScanCoordinatorTest {
         val reply = f.adoptNow()
         assertEquals("scanning", reply["requestState"])
         val capture = checkNotNull(f.capture)
-        assertEquals(f.selectedAlias, capture.selectedBinding?.handle)
+        assertEquals(f.selectedAlias, f.installedBinding?.handle)
         assertEquals(1, f.rebinds)
         assertFalse("A partial request keeps its physical capture", capture.closedAndDrained)
         assertEquals(0, f.stoppedSelected)
@@ -675,7 +675,7 @@ class UnifiedScanCoordinatorTest {
         assertTrue(f.events.any { it["phase"] == "unsupported" })
         assertEquals(FlowCode.UNSUPPORTED_QR, f.native.guidance)
         assertTrue(f.coordinator.allowsCamera(f.alias))
-        assertNull("Guidance never selects", f.capture?.selectedBinding)
+        assertNull("Guidance never selects", f.installedBinding)
         assertEquals(0, f.stops)
     }
 

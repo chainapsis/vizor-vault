@@ -336,9 +336,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         val round = id != null && activity.sharedSpends.ownsRound(id)
         val handle = source?.get("handle") as? String
         val capturedRound = id != null && currentCapture?.let { record ->
-            val binding = record.selectedBinding
             val scope = host.nativeScope
-            record.source.id == id && binding != null &&
+            record.source.id == id && record.selectedRequest &&
                 scope?.kind == ScopeKind.SHARED_SPEND && scope.id == id &&
                 record.source.rootGeneration == scope.captureRootGeneration
         } == true
@@ -483,7 +482,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                         record.source.id == id && record.closedAndDrained && record.presentationReleased &&
                             !record.hasCleanupFault && record.currentHandle == handle &&
                             (record.purpose == CameraPurpose.REQUEST_REVIEW ||
-                                record.selectedBinding != null)
+                                record.selectedRequest)
                     } == true) {
                     result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id))
                 }
