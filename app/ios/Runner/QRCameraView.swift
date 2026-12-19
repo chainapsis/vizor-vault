@@ -782,6 +782,21 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     // clears the slot; disposal only reports the view-gone fact.
   }
 
+  func cameraRefused(cameraId: UInt64, refusal: UInt32) {
+    precondition(Thread.isMainThread)
+    guard hostCameraId == cameraId else { return }
+    coordinator.invalidate()
+    if !startupReported {
+      startupReported = true
+      channel?.invokeMethod(
+        "result",
+        arguments: FlutterStandardTypedData(bytes: IOSQrCameraResponse.error(
+          refusal == 5 ? "camera_timeout" : "camera_unavailable"))
+      )
+    }
+    bridge?.cameraRefused(ownerTicket: ownerTicket, refusal: refusal)
+  }
+
   func reportStartupFailure(_ code: String, cleanupFault: Bool) {
     precondition(Thread.isMainThread)
     guard !startupReported, !closed else { return }

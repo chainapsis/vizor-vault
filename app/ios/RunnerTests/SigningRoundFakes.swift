@@ -292,6 +292,8 @@ final class IOSTestRustCameraHost: IOSRustCameraHost {
 
   func cameraIngressOpened() {}
 
+  func cameraRefused(cameraId: UInt64, refusal: UInt32) {}
+
   func cameraHostDisposed() {}
 }
 

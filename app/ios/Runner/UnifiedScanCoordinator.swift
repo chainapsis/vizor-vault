@@ -387,6 +387,13 @@ final class IOSUnifiedScanCoordinator {
     _ = sendEvent(VAULT_LIFECYCLE_UNIFIED_CAMERA_QUIET, current)
   }
 
+  /// Relay a Rust camera refusal (for example the 10 s start expiry) to the flow.
+  func cameraFailed(ownerTicket: UInt64, failure: IOSVaultFailure) {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.ticket == ownerTicket else { return }
+    _ = applyFlowFailure(current, failure)
+  }
+
   /// Relay the flow fact after physical close reported CAMERA_CAPTURE_CLOSED.
   func cameraClosed(ownerTicket: UInt64) {
     precondition(Thread.isMainThread)

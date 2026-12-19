@@ -170,6 +170,16 @@ internal class QrCameraView(
         start()
     }
 
+    override fun cameraRefused(cameraId: Long, refusal: Int) {
+        val current = lease ?: return
+        if (current.cameraId != cameraId || disposed) return
+        val reason = if (refusal == 5) VaultFailureCode.EXPIRED else VaultFailureCode.UNAVAILABLE
+        activity.cameraFlowFailure(current, reason)
+        if (current.purpose != CameraPurpose.UNIFIED) {
+            emitStandaloneError(if (refusal == 5) "camera_timeout" else "camera_unavailable")
+        }
+    }
+
     override fun executeCameraAction(action: Int, snapshot: CameraSnapshot, completion: () -> Unit) {
         when (action) {
             CameraAction.RUN -> bindCamera(completion)

@@ -36,6 +36,7 @@ protocol IOSRustCameraHost: AnyObject {
   func closeCameraPhysically(completion: @escaping (Bool) -> Void)
   func releaseCameraHost() -> Bool
   func cameraIngressOpened()
+  func cameraRefused(cameraId: UInt64, refusal: UInt32)
   func cameraHostDisposed()
 }
 
@@ -85,6 +86,7 @@ final class IOSRustCameraAdapter {
   private var closeFailureReportedFor: UInt64 = 0
   private var closeReceiptFor: UInt64 = 0
   private var ingressOpenFor: UInt64 = 0
+  private var refusalNotified: (UInt64, UInt32)?
   #if DEBUG
   /// Test-only host factory. It still runs the real Rust slot, events and actions.
   var testMakeHost: ((IOSRustCameraLease, IOSVaultStorageGate.Use, FlutterBinaryMessenger) -> IOSRustCameraHost)?
@@ -164,6 +166,7 @@ final class IOSRustCameraAdapter {
     closeRetryToken &+= 1
     applyingCloseFailure = false
     ingressOpenFor = 0
+    refusalNotified = nil
     releasedOwnerTickets.remove(ticket)
 
     guard let root = bridge.cameraStorageOwner(handle),
@@ -272,6 +275,7 @@ final class IOSRustCameraAdapter {
   private func finishPhysicalClose(cameraId: UInt64, ownerTicket: UInt64, ok: Bool) {
     if ok {
       closeReceiptFor = cameraId
+      notifyRefusal(cameraId: cameraId, refusal: vault_camera_snapshot(cameraId).refusal)
       let recovered = closeFailureReportedFor == cameraId
       if recovered {
         // The failed close already retired the flow into the covered fault
@@ -290,6 +294,7 @@ final class IOSRustCameraAdapter {
       }
     } else {
       cleanupFailedFor = cameraId
+      notifyRefusal(cameraId: cameraId, refusal: vault_camera_snapshot(cameraId).refusal)
       host?.cameraHostDisposed()
       if closeFailureReportedFor != cameraId {
         closeFailureReportedFor = cameraId
@@ -305,6 +310,16 @@ final class IOSRustCameraAdapter {
     let waiters = closeWaiters.filter { $0.0 == cameraId }
     closeWaiters.removeAll { $0.0 == cameraId }
     waiters.forEach { $0.1(ok) }
+  }
+
+  private func notifyRefusal(cameraId: UInt64, refusal: UInt32) {
+    if refusal == 0 {
+      if refusalNotified?.0 == cameraId { refusalNotified = nil }
+      return
+    }
+    if let notified = refusalNotified, notified.0 == cameraId, notified.1 == refusal { return }
+    refusalNotified = (cameraId, refusal)
+    host?.cameraRefused(cameraId: cameraId, refusal: refusal)
   }
 
   private func scheduleCloseRetry() {
@@ -358,6 +373,7 @@ final class IOSRustCameraAdapter {
       guard next.ticket == current.cameraId else { break }
       current.consumerEpoch = next.consumer_epoch
       current.purpose = next.purpose
+      notifyRefusal(cameraId: current.cameraId, refusal: next.refusal)
       if next.phase == VAULT_CAMERA_PHASE_ACTIVE {
         if ingressOpenFor != current.cameraId {
           ingressOpenFor = current.cameraId

@@ -5938,6 +5938,8 @@ final class IOSAppE2ECameraHost: IOSRustCameraHost {
 
   func cameraIngressOpened() { view?.hostIngressOpened() }
 
+  func cameraRefused(cameraId: UInt64, refusal: UInt32) {}
+
   func cameraHostDisposed() {}
 }
 

@@ -123,6 +123,22 @@ extension NativeBridge {
       cameraAdapter.isCurrent(cameraId) && cameraStorageOwner(handle)?.isCurrent == true
   }
 
+  func cameraRefused(ownerTicket: UInt64, refusal: UInt32) {
+    precondition(Thread.isMainThread)
+    guard let lease = cameraAdapter.lease(ownerTicket: ownerTicket) else { return }
+    let failure: IOSVaultFailure = refusal == 5 ? .expired : .unavailable
+    switch lease.purpose {
+    case VAULT_CAMERA_PURPOSE_UNIFIED:
+      unifiedScans.cameraFailed(ownerTicket: ownerTicket, failure: failure)
+    case VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS:
+      addressScans.cancelHandle(lease.handle)
+    default:
+      if let id = signingRounds.id(for: lease.handle) {
+        signingRounds.cancelHandle(id: id, handle: lease.handle)
+      }
+    }
+  }
+
   func rejectSharedSpendCameraResource(cameraId: UInt64, handle: String) -> Bool {
     precondition(Thread.isMainThread)
     guard let lease = cameraAdapter.lease, lease.cameraId == cameraId,

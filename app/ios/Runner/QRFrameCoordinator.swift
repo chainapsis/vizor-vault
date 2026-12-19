@@ -158,6 +158,7 @@ enum IOSQrCameraResponse {
       "camera_native",
       "camera_permission",
       "camera_resource_limit",
+      "camera_timeout",
       "camera_unavailable",
     ]
     let error = allowed.contains(code) ? code : "camera_native"
