@@ -1,0 +1,92 @@
+package com.keplr.vizor.vault
+
+import android.os.Handler
+import android.os.Looper
+
+/** Unlock/remove credential flow relayed entirely by the Rust credential owner. */
+internal class NativeWalletAction(
+    private val activity: MainActivity,
+    private val kind: Int,
+    private val owner: NativeCredentialOperation,
+    private val ownerCurrent: () -> Boolean,
+    private var completion: (Result<Unit>) -> Unit,
+) : AutoCloseable {
+    private val main = Handler(Looper.getMainLooper())
+    private var terminal = false
+    private var closing = false
+    private var finalizing = false
+    private var cleanupReceipt: Result<Unit>? = null
+    private val waiters = mutableListOf<(Result<Unit>) -> Unit>()
+
+    fun present() {
+        if (terminal || closing) return
+        val method = try {
+            if (kind == 1) WalletCredentialMethod.PIN else
+                readSelectedCredentialBinding().use { it.method }
+        } catch (failure: Exception) {
+            finish(Result.failure(failure), lockUnlock = false); return
+        }
+        val request = NativeCredentialRequest(
+            operation = owner.operation,
+            kind = if (kind == 1) CredentialKind.UNLOCK else CredentialKind.DELETE,
+            purpose = if (kind == 1) CredentialPurpose.UNLOCK else CredentialPurpose.DELETE,
+            parent = 0, method = method,
+            grantUse = NativeCredentialGrantUse.RELEASE,
+            onTerminal = { code, grant ->
+                grant?.fill(0)
+                if (terminal || finalizing) return@NativeCredentialRequest
+                val completed = credentialCompleted(code)
+                val failure = if (code == CredentialOutcome.CANCELLED && owner.systemRevoked)
+                    VaultFailure(VaultFailureCode.INACTIVE)
+                else credentialFailure(code)
+                val result = if (completed) Result.success(Unit) else Result.failure(failure)
+                finish(result, lockUnlock = kind == 1 && !completed && owner.retireReason != "lock")
+            },
+        )
+        try { owner.start(request) } catch (failure: Exception) {
+            finish(Result.failure(failure), lockUnlock = false)
+        }
+    }
+
+    fun close(done: (Result<Unit>) -> Unit) {
+        if (terminal) {
+            done(cleanupReceipt ?: Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            return
+        }
+        waiters += done
+        if (closing) return
+        closing = true
+        if (!owner.hasPrivateWork) {
+            finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)), lockUnlock = kind == 1)
+        } else owner.revoke { }
+    }
+
+    override fun close() = close {}
+
+    private fun finish(result: Result<Unit>, lockUnlock: Boolean) {
+        if (terminal || finalizing) return
+        finalizing = true
+        fun deliver(clean: Boolean) {
+            if (terminal) return
+            terminal = true
+            finalizing = false
+            val outcome = if (clean) result else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+            cleanupReceipt = if (clean &&
+                (outcome.exceptionOrNull() as? VaultFailure)?.code != VaultFailureCode.STORAGE)
+                Result.success(Unit) else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+            completion(outcome)
+            val callbacks = waiters.toList()
+            waiters.clear()
+            callbacks.forEach { it(checkNotNull(cleanupReceipt)) }
+        }
+        if (!lockUnlock) { deliver(true); return }
+        try {
+            activity.credentialWorker {
+                val locked = runCatching { WalletNative.lockUntilSettled() }.isSuccess
+                main.post { deliver(locked) }
+            }
+        } catch (_: Exception) {
+            deliver(false)
+        }
+    }
+}

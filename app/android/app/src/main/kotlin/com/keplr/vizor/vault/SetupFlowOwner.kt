@@ -84,6 +84,7 @@ internal class SetupFlowOwner(
     private var backupAction: ((String) -> Unit)? = null,
     private var resumeCredential: (() -> Unit)? = null,
 ) {
+    val ticket: Long get() = work.ticket
     val generation: Long = generations.updateAndGet { previous ->
         check(previous < Long.MAX_VALUE)
         previous + 1

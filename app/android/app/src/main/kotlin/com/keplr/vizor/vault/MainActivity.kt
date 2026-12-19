@@ -129,7 +129,7 @@ open class MainActivity : FlutterActivity() {
         val captureRootGeneration: Long) {
         var committed = false
         var pendingFinish: Boolean? = null
-        var credential: CredentialOperationOwner? = null
+        var credential: CredentialOperationHandle? = null
     }
     internal var sessionPresentationDriver: SessionPresentationDriver = RustSessionPresentationDriver
     @Volatile private var nativeScope: NativeScope? = null
@@ -193,6 +193,8 @@ open class MainActivity : FlutterActivity() {
         override var walletFlow: AndroidWalletFlow? by activity::walletFlow
         override var walletFlowId: String? by activity::walletFlowId
         override var walletFlowKind: Int? by activity::walletFlowKind
+        override var nativeWalletFlow: NativeWalletAction? by activity::nativeWalletFlow
+        override var nativeWalletFlowId: String? by activity::nativeWalletFlowId
         override var biometricConfiguration: BiometricConfigurationOwner<NativeScope>? by activity::biometricConfiguration
         override var vaultInspectEpoch: Long by activity::vaultInspectEpoch
         override val wordDisplay: WordDisplayOwner? get() = activity.wordDisplay
@@ -307,8 +309,37 @@ open class MainActivity : FlutterActivity() {
     )
 
     /** Coordinator captures this exact binding while admitting its native reservation. */
-    internal fun credentialForNativeOwner(owner: AndroidVaultStorageGate.Owner): CredentialOperationOwner? =
+    internal fun credentialForNativeOwner(owner: AndroidVaultStorageGate.Owner): CredentialOperationHandle? =
         nativeScope?.takeIf { it.owner === owner }?.credential
+
+    internal fun credentialFacts(): Int {
+        fun bit(fact: Int, set: Boolean) = if (set) fact else 0
+        return bit(AdmissionFact.FOREGROUND, isForeground) or
+            bit(AdmissionFact.CLEANUP_FAULT, custodyFault) or
+            bit(AdmissionFact.DEVICE_SAFE, screenIsInteractive())
+    }
+    internal fun credentialClock(): ByteArray = WalletNative.clock(applicationContext)
+    internal fun credentialWorker(block: () -> Unit) = probeExecutor.execute(block)
+    internal fun credentialApply(result: LifecycleResult) { lifecycleDriver.applyCredentialResult(result) }
+    internal fun credentialReadRoot(profile: AndroidVaultProfile?): ByteArray {
+        val owner = nativeScope?.owner ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+        return AndroidMultiWalletStore(applicationContext, owner).credentialRoot(profile)
+    }
+    internal fun credentialReadPolicy(identity: ByteArray): ByteArray {
+        if (identity.size != 17) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        val method = WalletCredentialMethod.entries.firstOrNull { it.wire == identity[0] }
+            ?: throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        if (method != WalletCredentialMethod.PIN && method != WalletCredentialMethod.PASSWORD)
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        val walletId = identity.copyOfRange(1, 17)
+        try {
+            if (walletId.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+            val (policy, enrolled) = AndroidVaultBiometrics.signingSettings(this, walletId)
+            return byteArrayOf(if (enrolled) 1 else 0, policy.wire)
+        } finally {
+            walletId.fill(0)
+        }
+    }
 
     internal open fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative =
         DirectRecoveryNative(resetIfOwned)
@@ -338,6 +369,8 @@ open class MainActivity : FlutterActivity() {
     private var walletFlow:AndroidWalletFlow?=null
     private var walletFlowId:String?=null
     private var walletFlowKind:Int?=null
+    private var nativeWalletFlow: NativeWalletAction? = null
+    private var nativeWalletFlowId: String? = null
     private var biometricConfiguration: BiometricConfigurationOwner<NativeScope>? = null
     private var vaultInspectEpoch=0L
     private var wordDisplay: WordDisplayOwner? = null
@@ -591,6 +624,7 @@ open class MainActivity : FlutterActivity() {
             },
             attachPrivacy = { reply -> appPrivacyCover.attach(flutterEngine, reply) },
             readyPrivacy = { readyAppPrivacy(flutterEngine, it) },
+            nativeEffects = AndroidNativeCredentialEffects(this),
         )
         credentialOperations = registry
         operationTransport = CredentialOperationChannel(flutterEngine.dartExecutor.binaryMessenger, registry,

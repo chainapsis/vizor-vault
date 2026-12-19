@@ -21,6 +21,13 @@ internal interface VaultSelectedAuthorization : AutoCloseable {
         lifetime: AndroidVaultLifetime,
         ticket: AndroidVaultLifetime.Ticket,
     ): VaultCredentialAttempt
+
+    /** Consume a Rust-issued selected-wallet grant without a second Kotlin credential attempt. */
+    fun acceptGrant(
+        grant: ByteArray,
+        lifetime: AndroidVaultLifetime,
+        ticket: AndroidVaultLifetime.Ticket,
+    ): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
 }
 
 /** Selected-wallet secret read that reserves and verifies the shared PIN budget on submit. */

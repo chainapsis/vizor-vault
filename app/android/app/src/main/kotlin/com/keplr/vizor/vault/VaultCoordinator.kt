@@ -52,7 +52,7 @@ internal class AndroidVaultCoordinator(
     walletAuthorizationCancel: (ByteArray) -> Boolean = WalletNative::release,
     passcodePresenter: WalletPasscodePresenter = MissingWalletPasscodePresenter,
     biometricPresenter: WalletBiometricPresenter = MissingWalletBiometricPresenter,
-    credentialOwner: (AndroidVaultStorageGate.Owner) -> CredentialOperationOwner? = { null },
+    credentialOwner: (AndroidVaultStorageGate.Owner) -> CredentialOperationHandle? = { null },
 ) : VaultDisclosureOperations(
     store, admission, scheduler, sessions, owner, onCustodyAdmission,
     nativeAccess, walletAuthorizationCancel, passcodePresenter, biometricPresenter, credentialOwner,

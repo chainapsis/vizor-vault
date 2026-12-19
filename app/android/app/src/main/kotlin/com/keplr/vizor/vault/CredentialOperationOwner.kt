@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Main-thread admitted native purpose. Its terminal receipt survives a late revoke observer. */
 internal class CredentialOperationOwner(
     workEffects: PrivateWorkEffects?,
-    val operation: String,
+    override val operation: String,
     initialReply: (CredentialOperationStep) -> Unit,
     private val current: () -> Boolean,
     private val safe: () -> Boolean,
@@ -13,7 +13,7 @@ internal class CredentialOperationOwner(
     private val revoked: (String, String) -> Unit,
     private val cancelParent: () -> Unit,
     private val settled: (CredentialOperationOwner) -> Unit = {},
-) : AutoCloseable {
+) : CredentialOperationHandle {
     private var pending: ((CredentialOperationStep) -> Unit)? = initialReply
     private var cancellationReply: ((CredentialOperationStep) -> Unit)? = null
     private var credential: CredentialSecurityOwner? = null
@@ -39,9 +39,9 @@ internal class CredentialOperationOwner(
         })
     } ?: throw VaultFailure(VaultFailureCode.BUSY) }
 
-    val hasPrivateWork: Boolean get() = terminal == null && !disposed
+    override val hasPrivateWork: Boolean get() = terminal == null && !disposed
     /** Nonsecret native settlement fact; disposing transport bytes cannot rewrite the parent history. */
-    val completedSuccessfully: Boolean get() = completedFact
+    override val completedSuccessfully: Boolean get() = completedFact
     private val cleanupConfirmed: Boolean get() = terminal != null &&
         (terminal as? CredentialOperationStep.Failed)?.code != CredentialOperationFailure.CLEANUP_UNCERTAIN &&
         ownedValue?.get("code") != "vault_storage" &&
@@ -119,7 +119,7 @@ internal class CredentialOperationOwner(
     }
 
     /** Native protection precedes notification and actual cancellation/drain. */
-    fun retire(reason: String, interruptCredential: Boolean = true) {
+    override fun retire(reason: String, interruptCredential: Boolean) {
         require(reason in CredentialOperationProtocol.revocationReasons)
         if (disposed || terminal != null || retiring) return
         nativeRevocationReason = reason
@@ -136,7 +136,7 @@ internal class CredentialOperationOwner(
         }
     }
 
-    fun resume() { if (!disposed && !retiring && terminal == null) credential?.resume() }
+    override fun resume() { if (!disposed && !retiring && terminal == null) credential?.resume() }
 
     fun recordBiometricEnrollmentRetired() {
         if (!disposed && terminal == null) enrollmentRetired = true

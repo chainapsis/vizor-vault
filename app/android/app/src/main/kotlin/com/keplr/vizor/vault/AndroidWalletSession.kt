@@ -68,12 +68,21 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
         }
     }
+    private fun credentialRevocation(reason: PrivateWorkRetirement): String = when (reason) {
+        PrivateWorkRetirement.LOCK -> "lock"
+        PrivateWorkRetirement.BACKGROUND, PrivateWorkRetirement.INACTIVE -> "background"
+        else -> "selectionReplaced"
+    }
+
     fun bindScopeWork(scope: NativeScope, workKind: Int): PrivateWorkRegistration? =
         privateWorkEffects.bind(workKind, scope.owner,
                 dispatch = { task -> activity.runOnUiThread { task() } },
                 protect = { appPrivacyCover.protectForOsTransition() },
-                retire = { reason -> if (nativeScope === scope) when (scope.kind) {
+                retire = { reason -> if (nativeScope === scope) {
+                    val revocation = credentialRevocation(reason)
+                    when (scope.kind) {
                     ScopeKind.RECOVERY -> {
+                        scope.credential?.retire(revocation)
                         val parent = setupFlow?.takeIf { _ -> setupScope === scope }
                         if (parent == null) finishScope(scope, reason != PrivateWorkRetirement.UNKNOWN)
                         else parent.cancel(if (reason == PrivateWorkRetirement.UNKNOWN) VaultFailureCode.STORAGE
@@ -85,19 +94,22 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                         accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to scope.id))
                         if (accountRevealId == scope.id) {
                             accountRevealId = null
-                            activity.nativeVault.cancel { cleanup -> finishScope(scope, cleanup.isSuccess) }
+                            activity.nativeVault.cancelForLifecycle(revocation) { cleanup -> finishScope(scope, cleanup.isSuccess) }
                         }
                     }
-                    ScopeKind.PHRASE -> wordDisplay?.interrupt()
+                    ScopeKind.PHRASE -> {
+                        scope.credential?.retire(revocation)
+                        wordDisplay?.interrupt()
+                    }
                     ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> {
-                        scope.credential?.retire(if (reason == PrivateWorkRetirement.LOCK) "lock" else "background")
+                        scope.credential?.retire(revocation)
                         if (scope.kind == ScopeKind.WALLET) {
                             walletFlow?.close()
                             if (biometricConfiguration?.scope === scope) cancelBiometricConfigurationForLifecycle()
                         } else if (scope.kind == ScopeKind.PASSPHRASE) extraWordInput?.close()
                     }
                     else -> activity.scanSession.interruptScanOwners()
-                } })
+                } } } })
 
     fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) {
         if (nativeScope !== scope) { runCatching(delivery); return }
@@ -228,6 +240,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             LifecycleEffect.UNIFIED_CHANGED, LifecycleEffect.UNIFIED_CAMERA_REGISTER ->
                 activity.unifiedScans.effect(effect)
             LifecycleEffect.PERMISSION_CHANGED -> activity.scanSession.permissionChanged()
+            LifecycleEffect.CREDENTIAL_CHANGED -> credentialOperations?.nativeChanged()
             else -> activity.addressScans.effect(effect)
         }
     }
@@ -326,7 +339,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 }
             }
         }
-        scope.credential = try { credentialAdmission.admit(::current, {
+        scope.credential = try { credentialAdmission.admitNative(::current, {
             cancelled = true
             // The coordinator reports completion only after its exact credential
             // worker and pending ACK drain. Pre-admission work observes current().

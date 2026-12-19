@@ -17,7 +17,7 @@ internal sealed class VaultDisclosureOperations(
     walletAuthorizationCancel: (ByteArray) -> Boolean,
     passcodePresenter: WalletPasscodePresenter,
     biometricPresenter: WalletBiometricPresenter,
-    credentialOwner: (AndroidVaultStorageGate.Owner) -> CredentialOperationOwner?,
+    credentialOwner: (AndroidVaultStorageGate.Owner) -> CredentialOperationHandle?,
 ) : VaultOperationExecution(
     store, admission, scheduler, sessions, owner, onCustodyAdmission,
     nativeAccess, walletAuthorizationCancel, passcodePresenter, biometricPresenter, credentialOwner,

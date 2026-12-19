@@ -339,7 +339,9 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
                         if (host.credentialFlutterEngine !== engine) throw VaultFailure(VaultFailureCode.INACTIVE)
                         if (!scope.owner.isCurrent || activity.recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
                         presented?.let {
-                            it.restartCredential(checkNotNull(scope.credential), method, biometrics)
+                            it.restartCredential(
+                                scope.credential as? NativeCredentialFlow
+                                    ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE), method, biometrics)
                             return@start
                         }
                         lateinit var overlay: AndroidRecoveryOwner
@@ -367,14 +369,15 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
                                     if (!current.quizProtected) host.idlePreferences.endSecret(current)
                                     if (phase == SetupBackupPhase.RESTORE_INPUT) host.idlePreferences.beginSecret(current)
                                 }
-                            }) { outcome ->
+                            }, parentTicket = setupWork.ticket) { outcome ->
                             if (host.recoveryOwner === overlay) host.recoveryOwner = null
                             if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE) host.recoveryFault = true
                             report(outcome)
                         }
                         presented = overlay
                         host.recoveryOwner = overlay
-                        overlay.start(checkNotNull(scope.credential))
+                        overlay.start(scope.credential as? NativeCredentialFlow
+                            ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE))
                     } catch (error: Exception) {
                         val cleanup = runCatching { session?.close() }
                         val code = if (cleanup.isFailure) VaultFailureCode.STORAGE else AndroidVaultStore.failureCode(error)
@@ -407,7 +410,9 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
                     try {
                         if (host.credentialFlutterEngine !== engine) throw VaultFailure(VaultFailureCode.INACTIVE)
                         if (!scope.owner.isCurrent || activity.recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
-                        checkNotNull(presented).resumeCredential(checkNotNull(scope.credential))
+                        checkNotNull(presented).resumeCredential(
+                            scope.credential as? NativeCredentialFlow
+                                ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE))
                     } catch (failure: Exception) {
                         presentationFailure = Result.failure(VaultFailure(AndroidVaultStore.failureCode(failure)))
                         presented?.close() ?: report(checkNotNull(presentationFailure))
@@ -483,7 +488,7 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
                         }
                         val admission = result as? CredentialOperationAdmission ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
                         parent.continueFlow(request, result::success, admitted = {
-                            scope.credential = admission.admit(
+                            scope.credential = admission.admitNative(
                                 { host.setupFlow === parent && host.nativeScope === scope && scope.owner.isCurrent },
                                 { if (host.setupFlow === parent) parent.cancel(VaultFailureCode.CANCELLED) })
                         })

@@ -10,6 +10,25 @@ internal object NativeBridge {
     external fun call(payload: ByteArray): ByteArray
     // Native-only PIN/root custody; never forwarded through MethodChannel.
     external fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray?
+    external fun credentialToken(ticket: Long): ByteArray?
+    external fun credentialBegin(ticket: Long, kind: Int, purpose: Int, parent: Long, method: Int,
+        intent: ByteArray, session: ByteArray, nowMs: Long, facts: Int, expectedSigningPolicy: Int,
+        clock: ByteArray): ByteArray?
+    external fun credentialSubmit(ticket: Long, token: ByteArray, nowMs: Long): ByteArray?
+    external fun credentialProbe(ticket: Long, credential: ByteBuffer, credentialLength: Int,
+        candidate: ByteBuffer, candidateLength: Int, nowMs: Long): ByteArray?
+    external fun credentialWork(ticket: Long): ByteArray?
+    external fun credentialWorkDone(ticket: Long, work: Int, status: Int, revision: Int,
+        bytes: ByteArray, nowMs: Long): ByteArray?
+    external fun credentialPromptDone(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun credentialBiometricDone(ticket: Long, revision: Int, outcome: Int,
+        nowMs: Long): ByteArray?
+    external fun credentialStep(ticket: Long, nowMs: Long): ByteArray?
+    external fun credentialAckAction(ticket: Long, revision: Int, nowMs: Long): ByteArray?
+    external fun credentialCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
+    external fun credentialTakeGrant(ticket: Long, nowMs: Long): ByteArray?
+    external fun credentialSnapshot(ticket: Long): ByteArray?
+    external fun credentialPrompt(ticket: Long): ByteArray?
     external fun urMessageType(fragment: ByteArray): Int
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String

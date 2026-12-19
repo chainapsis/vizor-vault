@@ -10,6 +10,8 @@ import io.flutter.plugin.common.MethodChannel
 internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWalletSession(activity) {
     protected abstract var walletFlowId: String?
     protected abstract var walletFlowKind: Int?
+    protected abstract var nativeWalletFlow: NativeWalletAction?
+    protected abstract var nativeWalletFlowId: String?
     protected abstract var vaultInspectEpoch: Long
     protected abstract var recoveryFault: Boolean
     protected abstract val biometricFlow: BiometricConfigurationFlow<NativeScope>
@@ -40,7 +42,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             "cancelVaultRetirement" -> {
                 val id = VaultReviewScanRequest.parse(call.arguments)
                 if (id == null) result.error("invalid_argument", "Invalid wallet removal cancellation.", null)
-                else if (walletFlowId == id && walletFlowKind == 5 && walletFlow != null) walletFlow!!.close { cleanup ->
+                else if (nativeWalletFlowId == id && nativeWalletFlow != null) nativeWalletFlow!!.close { cleanup ->
                     if (cleanup.isSuccess) result.success(mapOf("version" to 1, "id" to id, "status" to "cancelled"))
                     else result.error("vault_storage","Wallet removal closure was not confirmed.", null)
                 }
@@ -157,6 +159,28 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         }
         val scope = try { reserveScope(ScopeKind.WALLET, id) }
             catch (error: Exception) { completion(Result.failure(error)); return }
+        if (kind != 3) {
+            val owner = try {
+                admission.admitNative(
+                    { nativeScope === scope && scope.owner.isCurrent && !activity.isDestroyed && credentialFlutterEngine === engine },
+                    { if (nativeWalletFlowId == id) nativeWalletFlow?.close() })
+            } catch (error: Exception) { finishScope(scope, true) { completion(Result.failure(error)) }; return }
+            scope.credential = owner
+            lateinit var flow: NativeWalletAction
+            flow = NativeWalletAction(activity,
+                kind,
+                owner,
+                ownerCurrent = { nativeScope === scope && scope.owner.isCurrent && !activity.isDestroyed && credentialFlutterEngine === engine }) {
+                if (nativeWalletFlow === flow) {
+                    nativeWalletFlow = null; nativeWalletFlowId = null
+                }
+                finishScope(scope, verifiedCustodyCleanup(it, activity.nativeVault.hasCleanupFault)) { completion(it) }
+            }
+            nativeWalletFlow = flow; nativeWalletFlowId = id
+            scope.committed = true
+            flow.present()
+            return
+        }
         lateinit var flow: AndroidWalletFlow
         val child = try { admission.admit(
             { nativeScope === scope && scope.owner.isCurrent && !activity.isDestroyed && credentialFlutterEngine === engine },
@@ -187,7 +211,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             finishScope(scope, true) { result.error("vault_unavailable", null, null) }
             return
         }
-        scope.credential = try { admission.admit(
+        scope.credential = try { admission.admitNative(
             { nativeScope === scope && scope.owner.isCurrent && credentialFlutterEngine === engine },
             {
                 if (nativeScope === scope) {

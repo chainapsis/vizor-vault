@@ -289,7 +289,7 @@ internal class AndroidWordChannels(
         }
         val scope = try { host.reserveScope(ScopeKind.PHRASE, id) }
             catch (error: Exception) { completion(Result.failure(error)); return }
-        val child = try { admission.admit(
+        val child = try { admission.admitNative(
             { host.nativeScope === scope && scope.owner.isCurrent && host.credentialFlutterEngine === engine },
             { if (host.nativeScope === scope) host.wordDisplay?.interrupt() })
         } catch (failure: Exception) { host.finishScope(scope, true) { completion(Result.failure(failure)) }; return }

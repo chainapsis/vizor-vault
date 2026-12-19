@@ -20,17 +20,14 @@ internal class AndroidRecoveryOwner(
     private val credentialAccepted: () -> Unit = {},
     private val credentialRewound: () -> Unit = {},
     private val credentialCancelled: () -> Unit = {},
+    private val parentTicket: Long = 0,
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : AutoCloseable {
     private var recoverySession: AndroidRecoverySession? = null
     private val session get() = checkNotNull(recoverySession)
     private var setupAuthorization: ByteArray? = null
-    private var cancelSetupCheck: (() -> Unit)? = null
-    private var setupCheckPending = false
-    private var retirementAfterCheck: (() -> Unit)? = null
-    private val checkWaiters = mutableListOf<() -> Unit>()
-    private var credentialOwner: CredentialOperationOwner? = null
-    private var passcode: CredentialSecurityOwner? = null
+    private var credentialOwner: NativeCredentialFlow? = null
+    private var passcode: NativeCredentialFlow? = null
     private var returningToChoice = false
     private var closed = false
     private var pendingAfterCredential = false
@@ -40,6 +37,10 @@ internal class AndroidRecoveryOwner(
     private var wantsBiometrics = setupUseBiometrics
     private var biometricEnrollment: AndroidVaultBiometrics.PendingEnrollment? = null
     private var biometricPrompt: AutoCloseable? = null
+    private var waitingCredentialFinish = false
+    private var deferredFinish: Result<Unit>? = null
+    private var pendingFinishWork: PrivateWorkRegistration? = null
+    private var pendingBiometricClean = true
     private var inputOperation: String? = null
     private var inputToken: ByteArray? = null
     private var inputWork: PrivateWorkRegistration? = null
@@ -49,7 +50,7 @@ internal class AndroidRecoveryOwner(
     }
 
     val isPubliclyDetached get() = !closed && publicDetached && passcode == null &&
-        biometricPrompt == null && !setupCheckPending
+        biometricPrompt == null
     val acceptedCreateSave get() = mode == AndroidRecoverySession.Mode.CREATE &&
         recoverySession != null && submission.wasAccepted
     val restoreInputActive get() = isPubliclyDetached && mode == AndroidRecoverySession.Mode.RESTORE &&
@@ -59,7 +60,7 @@ internal class AndroidRecoveryOwner(
     val quizGeneration get() = session.quizGeneration
     val quizWrong get() = session.quizWrong || session.phase == AndroidRecoverySession.Phase.EXHAUSTED
 
-    fun start(credential: CredentialOperationOwner) {
+    fun start(credential: NativeCredentialFlow) {
         check(Looper.myLooper() == Looper.getMainLooper() && !closed && recoverySession == null && safe())
         credentialOwner = credential
         publicDetached = false
@@ -216,63 +217,69 @@ internal class AndroidRecoveryOwner(
     private fun startCredential(method: WalletCredentialMethod) {
         val operation = credentialOwner ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
         returningToChoice = false
-        val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, reply ->
-            setupCheckPending = true
-            cancelSetupCheck = coordinator.checkRecoveryPIN(profile, credential) { result ->
-                setupCheckPending = false
-                cancelSetupCheck = null
-                setupAuthorization = result.getOrNull()
-                if (closed) retirementAfterCheck?.invoke() else reply(result.map { ByteArray(0) })
-                val waiters = checkWaiters.toList()
-                checkWaiters.clear()
-                waiters.forEach { it() }
-            }.takeIf { setupCheckPending }
-        }
-        passcode = operation.credential(CredentialSecurityRequest(
-            operation.operation, WalletPasscodePurpose.SET, method,
-            deadline = { null },
-            current = { !closed && !publicDetached && recoverySession == null },
-            attempt = attempt,
-            cancel = { done ->
-                returningToChoice = !closed && recoverySession == null && operation.isExplicitRevoke
-                cancelCredentialCheck(done)
-            },
-            rewound = {
-                check(!closed && recoverySession == null && !setupCheckPending && setupAuthorization == null)
+        passcode = operation
+        val request = NativeCredentialRequest(
+            operation = operation.operation, kind = CredentialKind.SETUP,
+            purpose = CredentialPurpose.SET, parent = parentTicket, method = method,
+            rootProfile = profile, grantUse = NativeCredentialGrantUse.USE,
+            onRewind = {
+                check(!closed && recoverySession == null && setupAuthorization == null)
                 passcode = null
                 credentialRewound()
             },
-            completed = { result ->
+            onTerminal = { code, grant ->
                 passcode = null
-                if (!closed) {
-                    if (returningToChoice) {
-                        returningToChoice = false
-                        publicDetached = true
-                        credentialCancelled()
-                    } else if (result.isSuccess && setupAuthorization != null) {
-                        credentialAccepted()
-                        if (wantsBiometrics) startBiometric() else continueAfterCredential()
-                    } else finish(Result.failure(result.exceptionOrNull() ?: VaultFailure(VaultFailureCode.STORAGE)))
+                if (closed) {
+                    if (grant != null) {
+                        setupAuthorization?.fill(0)
+                        setupAuthorization = grant
+                    }
+                    if (waitingCredentialFinish) {
+                        waitingCredentialFinish = false
+                        val deferred = deferredFinish ?: Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
+                        deferredFinish = null
+                        val pendingWork = pendingFinishWork
+                        pendingFinishWork = null
+                        val clean = pendingBiometricClean
+                        pendingBiometricClean = true
+                        continueFinish(deferred, pendingWork, clean)
+                    } else if (grant != null) {
+                        val token = setupAuthorization
+                        setupAuthorization = null
+                        if (token != null) coordinator.releaseRecoveryPIN(token) {}
+                    }
+                    return@NativeCredentialRequest
+                }
+                if (credentialCompleted(code) && grant != null) {
+                    setupAuthorization?.fill(0)
+                    setupAuthorization = grant
+                    credentialAccepted()
+                    if (wantsBiometrics) startBiometric() else continueAfterCredential()
+                } else if (!credentialCompleted(code) && operation.explicitUserRevoke &&
+                    recoverySession == null) {
+                    grant?.fill(0)
+                    returningToChoice = false
+                    publicDetached = true
+                    credentialCancelled()
+                } else {
+                    grant?.fill(0)
+                    finish(Result.failure(credentialFailure(code)))
                 }
             },
-        ))
+        )
+        try { operation.start(request) } catch (error: Exception) {
+            passcode = null
+            finish(Result.failure(error))
+        }
     }
 
-    private fun cancelCredentialCheck(done: (Result<Unit>) -> Unit) {
-        val release = {
-            val token = setupAuthorization
-            setupAuthorization = null
-            if (token == null) done(Result.success(Unit)) else coordinator.releaseRecoveryPIN(token, done)
-        }
-        if (setupCheckPending) { checkWaiters += release; cancelSetupCheck?.invoke() } else release()
-    }
-    fun resumeCredential(operation: CredentialOperationOwner) {
-        check(!closed && recoverySession == null && passcode == null && !setupCheckPending && setupAuthorization == null && safe())
+    fun resumeCredential(operation: NativeCredentialFlow) {
+        check(!closed && recoverySession == null && passcode == null && setupAuthorization == null && safe())
         credentialOwner = operation
         publicDetached = false
         startCredential(setupMethod)
     }
-    fun restartCredential(operation: CredentialOperationOwner, method: WalletCredentialMethod, biometrics: Boolean) {
+    fun restartCredential(operation: NativeCredentialFlow, method: WalletCredentialMethod, biometrics: Boolean) {
         check(isPubliclyDetached && recoverySession == null && setupAuthorization == null)
         setupMethod = method
         wantsBiometrics = biometrics
@@ -347,7 +354,30 @@ internal class AndroidRecoveryOwner(
         val enrollment = biometricEnrollment.also { biometricEnrollment = null }
         val promptClean = runCatching { prompt?.close() }.isSuccess
         val biometricClean = closeEnrollment(enrollment) && promptClean
-        passcode?.close(); passcode = null
+        val active = passcode
+        passcode = null
+        if (active != null && active.hasPrivateWork) {
+            waitingCredentialFinish = true
+            deferredFinish = result
+            pendingFinishWork = work
+            pendingBiometricClean = biometricClean
+            val clean = runCatching { active.retire(
+                if ((result.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.EXPIRED)
+                    "expired" else "selectionReplaced",
+            ) }.isSuccess
+            if (!clean && waitingCredentialFinish) {
+                waitingCredentialFinish = false
+                deferredFinish = null
+                pendingFinishWork = null
+                pendingBiometricClean = true
+                continueFinish(result, work, biometricClean)
+            }
+            return
+        }
+        continueFinish(result, work, biometricClean)
+    }
+
+    private fun continueFinish(result: Result<Unit>, work: PrivateWorkRegistration?, biometricClean: Boolean) {
         val callback = completion
         completion = null
         val retired: (Result<Unit>) -> Unit = { cleanup ->
@@ -361,7 +391,6 @@ internal class AndroidRecoveryOwner(
             })
         }
         val retire: () -> Unit = {
-            retirementAfterCheck = null
             val finishCleanup: (Result<Unit>) -> Unit = { draft ->
                 val token = setupAuthorization
                 setupAuthorization = null
@@ -370,7 +399,7 @@ internal class AndroidRecoveryOwner(
             }
             if (recoverySession != null) submission.cancel(finishCleanup) else finishCleanup(Result.success(Unit))
         }
-        if (setupCheckPending) { retirementAfterCheck = retire; cancelSetupCheck?.invoke() } else retire()
+        retire()
     }
     private fun closeEnrollment(enrollment: AndroidVaultBiometrics.PendingEnrollment?): Boolean = try {
         enrollment?.close(); true
