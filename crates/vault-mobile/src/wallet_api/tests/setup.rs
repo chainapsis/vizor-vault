@@ -970,6 +970,128 @@ fn capture_and_screenshot_have_their_own_outcomes_and_accept_a_native_wipe_once(
 }
 
 #[test]
+fn capture_during_commit_or_ack_lets_the_durable_result_decide() {
+    // Capture while COMMIT is in flight waits for the settlement byte and
+    // completes as saved; capture during ACK also completes as saved.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        let commit_revision = drive_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+        let captured =
+            crate::vault_setup_erased(ticket, commit_revision, SETUP_CAUSE_CAPTURE, 1, NOW + 1);
+        assert_eq!(captured.reply, VAULT_SETUP_OUTCOME_NONE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_SAVING);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_NONE);
+        let next = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_COMMIT,
+            VAULT_SETUP_WORK_RESULT_OK,
+            commit_revision,
+            &[1],
+            NOW + 2,
+        );
+        assert_eq!(next.reply, VAULT_SETUP_OUTCOME_NONE);
+        let (kind, ack_revision, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_ACK);
+        let exposed =
+            crate::vault_setup_erased(ticket, ack_revision, SETUP_CAUSE_EXPOSURE, 1, NOW + 3);
+        assert_eq!(exposed.reply, VAULT_SETUP_OUTCOME_NONE);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_SAVING);
+        let completed = work_done_with_revision(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_ACK,
+            VAULT_SETUP_WORK_RESULT_STORAGE,
+            ack_revision,
+            &[1],
+            NOW + 4,
+        );
+        assert_eq!(completed.reply, VAULT_SETUP_OUTCOME_COMPLETED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_COMPLETED);
+        assert_ne!(snap.flags & VAULT_SETUP_FLAG_SAVE_COMMITTED, 0);
+    }
+    // Capture before COMMIT is handed out ends as the capture outcome and
+    // releases the staged handle without removing a factor.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        let commit_revision = drive_save_to_stage(ticket, NOW);
+        let captured =
+            crate::vault_setup_erased(ticket, commit_revision, SETUP_CAUSE_CAPTURE, 1, NOW + 1);
+        assert_eq!(captured.reply, VAULT_SETUP_OUTCOME_SCREEN_CAPTURE);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_SCREEN_CAPTURE);
+        let seen = drive_terminal_releases(ticket, NOW + 2);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);
+        assert_eq!(seen[0].1, vec![0x11u8; 32]);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
+}
+
+#[test]
+fn doubtful_capture_release_never_retires_a_bound_biometric_factor() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_biometric_save_to_stage(ticket, NOW);
+    let (kind, _, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+    assert_eq!(
+        finish_biometric_stage(ticket, &[0x33u8; 17], NOW).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let (kind, revision, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_BIOMETRIC_BIND);
+    assert_eq!(
+        work_done_with_revision(
+            ticket,
+            kind,
+            VAULT_SETUP_WORK_RESULT_OK,
+            revision,
+            &[],
+            NOW + 1,
+        )
+        .reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    // Capture before COMMIT is handed out settles as the capture outcome.
+    let captured = crate::vault_setup_erased(
+        ticket,
+        snapshot(ticket).revision,
+        SETUP_CAUSE_CAPTURE,
+        1,
+        NOW + 2,
+    );
+    assert_eq!(captured.reply, VAULT_SETUP_OUTCOME_SCREEN_CAPTURE);
+    let (kind, release_revision, handle) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_RELEASE);
+    assert_eq!(handle, vec![0x11u8; 32]);
+    let doubtful = work_done_with_revision(
+        ticket,
+        kind,
+        VAULT_SETUP_WORK_RESULT_OK,
+        release_revision,
+        &[2],
+        NOW + 3,
+    );
+    assert_eq!(doubtful.reply, VAULT_SETUP_OUTCOME_SCREEN_CAPTURE);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_SCREEN_CAPTURE);
+    assert_eq!(snap.cleanup, 2);
+    assert_eq!(
+        snap.action, VAULT_SETUP_ACTION_RETIRE,
+        "a doubtful release must not remove the bound biometric factor"
+    );
+}
+
+#[test]
 fn cancel_after_quiz_exhaustion_reports_the_exhausted_outcome() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();

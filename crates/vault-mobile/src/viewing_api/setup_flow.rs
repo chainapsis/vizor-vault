@@ -247,6 +247,8 @@ enum RevokeReason {
     Background,
     Destroy,
     Expired,
+    Capture,
+    Exposure,
 }
 
 impl RevokeReason {
@@ -254,6 +256,8 @@ impl RevokeReason {
         match self {
             Self::User | Self::Destroy => SETUP_CAUSE_CANCELLED,
             Self::Lock | Self::Background | Self::Expired => SETUP_CAUSE_INTERRUPTED,
+            Self::Capture => SETUP_CAUSE_CAPTURE,
+            Self::Exposure => SETUP_CAUSE_EXPOSURE,
         }
     }
 
@@ -262,6 +266,8 @@ impl RevokeReason {
             Self::User => VAULT_SETUP_REFUSAL_NONE,
             Self::Expired => VAULT_SETUP_REFUSAL_EXPIRED,
             Self::Lock | Self::Background | Self::Destroy => VAULT_SETUP_REFUSAL_INACTIVE,
+            Self::Capture => VAULT_SETUP_REFUSAL_SCREEN_CAPTURE,
+            Self::Exposure => VAULT_SETUP_REFUSAL_SCREENSHOT_EXPOSURE,
         }
     }
 
@@ -270,6 +276,8 @@ impl RevokeReason {
             Self::User => VAULT_SETUP_OUTCOME_CANCELLED,
             Self::Expired => VAULT_SETUP_OUTCOME_EXPIRED,
             Self::Lock | Self::Background | Self::Destroy => VAULT_SETUP_OUTCOME_INTERRUPTED,
+            Self::Capture => VAULT_SETUP_OUTCOME_SCREEN_CAPTURE,
+            Self::Exposure => VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE,
         }
     }
 }
@@ -2852,6 +2860,27 @@ fn setup_erased_inner(
             outcome,
             VAULT_SETUP_OUTCOME_SCREEN_CAPTURE | VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE
         );
+        if active && !awaiting {
+            let flow = owner.setup.flow.as_ref().expect("flow exists");
+            let saving = flow.phase == Phase::Saving;
+            let in_write = flow.save.as_ref().is_some_and(|save| match save.step {
+                VAULT_SETUP_WORK_SAVE_COMMIT => save.commit_started,
+                VAULT_SETUP_WORK_SAVE_ACK => true,
+                _ => false,
+            });
+            if saving && in_write {
+                let reason = if cause == SETUP_CAUSE_CAPTURE {
+                    RevokeReason::Capture
+                } else {
+                    RevokeReason::Exposure
+                };
+                let flow = owner.setup.flow.as_mut().expect("flow exists");
+                if let Some(save) = flow.save.as_mut() {
+                    save.cancel_reason.get_or_insert(reason);
+                }
+                return result_for(flow, VAULT_SETUP_OUTCOME_NONE, now_ms);
+            }
+        }
         if !active && !awaiting && already {
             let flow = owner.setup.flow.as_ref().expect("flow exists");
             return with_reply(result_for(flow, outcome, now_ms), VAULT_SETUP_OUTCOME_STALE);
@@ -3641,6 +3670,11 @@ fn terminal_work_done(
         owner
             .session_control
             .report_work_fault(1 << VAULT_WORK_SETUP);
+        flow.terminal_plan
+            .retain(|step| *step != TerminalStep::RetireBiometric);
+        if let Some(mut identity) = flow.terminal_identity.take() {
+            identity.zeroize();
+        }
     }
     flow.issue_next_terminal();
     let reply = flow.outcome;
