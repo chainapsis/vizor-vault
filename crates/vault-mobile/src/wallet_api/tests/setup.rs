@@ -1720,6 +1720,52 @@ fn lock_erases_an_open_word_borrow_first_and_cleans_after_report() {
 }
 
 #[test]
+fn lock_decided_on_active_or_admission_also_ends_the_setup_flow() {
+    // Active on an unsafe device decides a Lock; the open words are erased first.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let (_, _words) = drive_to_words(ticket, NOW);
+        let active = crate::vault_lifecycle_event(
+            crate::viewing_api::lifecycle::LIFECYCLE_ACTIVE,
+            NOW + 1,
+            FOREGROUND,
+            0,
+        );
+        assert_ne!(active.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_SECRET_ERASE);
+        assert_eq!(
+            erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW + 2).status,
+            VaultNativeStatus::Ok
+        );
+        let seen = drive_terminal_releases(ticket, NOW + 3);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+    }
+    // Admission on an unsafe device decides a Lock during credential input.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        let admission = crate::vault_lifecycle_event(
+            crate::viewing_api::lifecycle::LIFECYCLE_ADMISSION,
+            NOW + 1,
+            0,
+            0,
+        );
+        assert_ne!(admission.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+    }
+}
+
+#[test]
 fn lock_in_credential_ends_the_flow_at_once() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();

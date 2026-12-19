@@ -701,10 +701,15 @@ impl SetupFlows {
         }
         flow.now_ms = now_ms;
         let reason = match event {
-            AutoLockEvent::Inactive if lock => Some(RevokeReason::Lock),
-            AutoLockEvent::Background => Some(RevokeReason::Background),
-            AutoLockEvent::LockNow => Some(RevokeReason::Lock),
-            _ => None,
+            AutoLockEvent::Background => Some(if lock {
+                RevokeReason::Lock
+            } else {
+                RevokeReason::Background
+            }),
+            AutoLockEvent::Inactive | AutoLockEvent::LockNow => lock.then_some(RevokeReason::Lock),
+            AutoLockEvent::Active | AutoLockEvent::Admission | AutoLockEvent::Wake => {
+                lock.then_some(RevokeReason::Lock)
+            }
         };
         if let Some(reason) = reason {
             revoke(flow, words, reason, now_ms);
