@@ -1054,3 +1054,6 @@ pub(crate) fn reset_for_test() {
         LOG_STATE.clear_poison();
     }
 }
+
+#[cfg(test)]
+mod tests;
