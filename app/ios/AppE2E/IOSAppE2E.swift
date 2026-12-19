@@ -978,7 +978,7 @@ private enum IOSUnifiedScanE2E {
   }
 
   static func transferred(
-    handle: String, cameraId: UInt64, viewId: Int64, epoch: UInt64,
+    handle: String, cameraId: UInt64, viewId: Int64, epoch: UInt64, captureGeneration: UInt64,
     session: ObjectIdentifier, root: ObjectIdentifier, preview: ObjectIdentifier
   ) {
     precondition(Thread.isMainThread)
@@ -988,7 +988,7 @@ private enum IOSUnifiedScanE2E {
     records[records.count - 1]["selectedEpoch"] = epoch
     records[records.count - 1]["selectedCaptureToken"] = cameraId
     records[records.count - 1]["selectedCaptureViewId"] = viewId
-    records[records.count - 1]["selectedCaptureGeneration"] = epoch
+    records[records.count - 1]["selectedCaptureGeneration"] = captureGeneration
     records[records.count - 1]["selectedHandle"] = handle
     if IOSAppE2E.isSourcePartBoundaryEnabled {
       records[records.count - 1]["selectedRoot"] = String(describing: root)
@@ -1006,9 +1006,10 @@ private enum IOSUnifiedScanE2E {
     appendLifecycle("captureClosedAppDrained")
   }
 
-  static func captureRootReleased(wasRunning: Bool) {
-    precondition(Thread.isMainThread)
+  static func captureRootReleased(cameraId: UInt64, wasRunning: Bool) {
+    precondition(Thread.isMainThread && cameraId > 0)
     guard !records.isEmpty else { return }
+    precondition(records[records.count - 1]["captureToken"] as? UInt64 == cameraId)
     let selection = records[records.count - 1]["selection"] as? String
     let selectedAck = records[records.count - 1]["selectedAckObserved"] as? Bool == true
     if selection == "request" && selectedAck {
@@ -1021,6 +1022,7 @@ private enum IOSUnifiedScanE2E {
       records[records.count - 1]["captureConsumerAtRelease"] = "source_unselected"
       appendLifecycle("unselectedSourceRenderedHiddenAcknowledged")
     }
+    records[records.count - 1]["releasedCaptureToken"] = cameraId
     if IOSAppE2E.isSourcePartBoundaryEnabled {
       precondition(records.last?["rootReleaseCallbackObserved"] == nil)
       records[records.count - 1]["rootReleaseCallbackObserved"] = true
@@ -6012,19 +6014,26 @@ final class IOSAppE2ECameraHost: IOSRustCameraHost {
     precondition(Thread.isMainThread)
     if closed { completion(true); return }
     closed = true
-    let wasRunning = true
-    if unifiedOrigin {
-      IOSUnifiedScanE2E.captureFactsClosed(wasRunning: wasRunning)
-    }
-    if let use {
-      self.use = nil
-      if !use.closeAfterDrain() {
-        use.block(); use.close()
-        DispatchQueue.main.async { completion(false) }
-        return
+    let finish: (Bool) -> Void = { [weak self] wasRunning in
+      guard let self else { completion(false); return }
+      var drained = true
+      if let use = self.use {
+        self.use = nil
+        if !use.closeAfterDrain() {
+          use.block(); use.close()
+          drained = false
+        }
       }
+      if self.unifiedOrigin {
+        IOSUnifiedScanE2E.captureFactsClosed(wasRunning: wasRunning)
+        if drained && wasRunning {
+          IOSUnifiedScanE2E.stopped(confirmed: true)
+        }
+      }
+      completion(drained)
     }
-    DispatchQueue.main.async { completion(true) }
+    if let view { view.stopFixture(finish) }
+    else { DispatchQueue.main.async { finish(false) } }
   }
 
   func releaseCameraHost() -> Bool {
@@ -6045,6 +6054,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private let channel: FlutterMethodChannel
   private let bridge: NativeBridge
   private let unifiedCaptureOrigin: Bool
+  private let captureGeneration: UInt64
   private var admission: IOSAppE2ECameraAdmission
   private let cameraId: UInt64
   private var handle: String
@@ -6090,6 +6100,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       handle: handle, purpose: purpose, cameraId: lease.cameraId, viewId: lease.viewId,
       generation: lease.consumerEpoch, token: lease.cameraId)
     self.admission = admission
+    self.captureGeneration = lease.consumerEpoch
     self.unifiedCaptureOrigin = purpose == .unified
     let signingInput = purpose == .requestReview
       ? IOSSigningFaultE2E.cameraInput(owner: handle)
@@ -6264,8 +6275,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       guard let self else { return }
       self.bridge.cameraAdapter.closeAfterTerminalFrame { [weak self] ok in
         guard let self else { stopped(); return }
-        IOSAppE2E.recordSharedSpendCameraStop(
-          handle: self.handle, wasRunning: self.cameraFixture.lastStopWasRunning, confirmed: ok)
+        if !self.unifiedCaptureOrigin || IOSAppE2E.isSourcePartBoundaryEnabled {
+          IOSAppE2E.recordSharedSpendCameraStop(
+            handle: self.handle, wasRunning: self.cameraFixture.lastStopWasRunning, confirmed: ok)
+        }
         if ok { stopped() } else { self.coordinator.invalidate() }
       }
     }, stopUnified: { [weak self] stopped in
@@ -6336,15 +6349,25 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     pendingSelectedContinuation = continuation.isEmpty ? nil : continuation
   }
 
+  func stopFixture(_ completion: @escaping (Bool) -> Void) {
+    cameraFixture.stop(completion)
+  }
+
   func hostIngressOpened() {
     guard !closed, let continuation = pendingSelectedContinuation else { return }
     guard coordinator.resumeTransferred() else { return }
+    let snapshot = bridge.cameraAdapter.snapshot(cameraId)
     IOSUnifiedScanE2E.transferred(
       handle: handle, cameraId: cameraId, viewId: admission.viewId,
-      epoch: admission.generation, session: ObjectIdentifier(cameraFixture),
+      epoch: snapshot.consumer_epoch, captureGeneration: captureGeneration,
+      session: ObjectIdentifier(cameraFixture),
       root: ObjectIdentifier(self), preview: ObjectIdentifier(surface))
     pendingSelectedContinuation = nil
-    waitForActiveAndSubmit(selectedTail: continuation, remaining: 400)
+    // Rust opens the ingress inside the selection acknowledgement. Frames come
+    // on a later main turn, after the reply, as from a real capture session.
+    DispatchQueue.main.async { [weak self] in
+      self?.waitForActiveAndSubmit(selectedTail: continuation, remaining: 400)
+    }
   }
 
   private func waitForActiveAndSubmit(selectedTail continuation: [String], remaining: Int) {
@@ -6365,7 +6388,8 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   }
 
   func hostReleaseRoot() {
-    IOSUnifiedScanE2E.captureRootReleased(wasRunning: true)
+    guard unifiedCaptureOrigin else { return }
+    IOSUnifiedScanE2E.captureRootReleased(cameraId: cameraId, wasRunning: true)
   }
 
   private func previewUnavailable() {
