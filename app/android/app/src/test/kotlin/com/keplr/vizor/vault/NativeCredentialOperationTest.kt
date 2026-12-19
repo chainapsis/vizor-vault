@@ -359,6 +359,8 @@ class NativeCredentialOperationTest {
         assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
         assertEquals(1, f.effects.releasedGrants.size)
         assertTrue(f.work.pending.isEmpty())
+        assertTrue(directBufferIsZero(owner, "credential"))
+        assertTrue(directBufferIsZero(owner, "candidate"))
         assertEquals(0, f.cancels)
         // A second flow in the same process starts on a fresh work ticket.
         val second = f.owner("b".repeat(64))
@@ -613,6 +615,8 @@ class NativeCredentialOperationTest {
         f.start(owner, kind = CredentialKind.SETUP, purpose = CredentialPurpose.SET, parent = 777L,
             rootProfile = AndroidVaultProfile.STRONGBOX, onRewind = {
                 rewound++
+                assertTrue(directBufferIsZero(owner, "credential"))
+                assertTrue(directBufferIsZero(owner, "candidate"))
                 owner.completed("cancelled", value = mapOf(
                     "version" to 1, "id" to "f".repeat(64), "status" to "rewound",
                 ))
@@ -633,9 +637,12 @@ class NativeCredentialOperationTest {
         assertNull(f.submit(owner, commit = true) { confirmReplies += it })
         val confirm = confirmReplies.single() as CredentialOperationStep.Need
         assertEquals("confirm", confirm.purpose)
+        assertFalse(directBufferIsZero(owner, "candidate"))
         val revokeReplies = mutableListOf<CredentialOperationStep>()
         owner.revoke { revokeReplies += it }
         assertEquals(1, rewound)
+        assertTrue(directBufferIsZero(owner, "credential"))
+        assertTrue(directBufferIsZero(owner, "candidate"))
         assertEquals(listOf(CredentialPromptDone.BACK), f.backend.promptDoneReasons)
         assertEquals(listOf(CredentialReason.USER), f.backend.cancelReasons)
         val done = revokeReplies.single() as CredentialOperationStep.Done
@@ -739,6 +746,24 @@ class NativeCredentialOperationTest {
         })
         f.effects.rejectWorker = true
         owner.retire("background")
+        assertEquals(CredentialOutcome.CLEANUP_UNCERTAIN, terminal)
+        assertFalse(owner.hasPrivateWork)
+        assertTrue(f.work.pending.isEmpty())
+        assertTrue(f.work.faulted)
+        owner.close()
+    }
+
+    @Test fun refusedTerminalWorkerDispatchEndsWithCleanup() {
+        val f = Fixture()
+        val owner = f.owner()
+        var terminal = -1
+        f.start(owner, onTerminal = { code, grant ->
+            terminal = code
+            grant?.fill(0)
+            owner.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+        })
+        f.effects.rejectWorker = true
+        f.submit(owner) {}
         assertEquals(CredentialOutcome.CLEANUP_UNCERTAIN, terminal)
         assertFalse(owner.hasPrivateWork)
         assertTrue(f.work.pending.isEmpty())
@@ -1025,6 +1050,8 @@ class NativeCredentialOperationTest {
         val owner = f.owner(safe = { safe })
         f.start(owner)
         assertTrue(f.replies.isEmpty())
+        assertEquals(0, f.backend.promptCalls)
+        assertTrue(f.backend.ackRevisions.isEmpty())
         safe = true
         owner.resume()
         assertEquals(1, f.replies.size)
@@ -1033,6 +1060,99 @@ class NativeCredentialOperationTest {
         f.drain()
         assertTrue(f.work.pending.isEmpty())
         owner.close()
+    }
+
+    @Test fun mismatchPromptWipesPinBuffersAndDeliversFreshChallenge() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.start(owner)
+        f.backend.submitBehavior = { ticket, _, _ ->
+            assertFalse(directBufferIsZero(owner, "credential"))
+            f.backend.prompt = NativeCredentialPrompt(
+                CredentialPurpose.UNLOCK, CredentialMethod.PIN, CredentialFeedback.MISMATCH, 0,
+            )
+            f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.PROMPT, 2, CredentialOutcome.NONE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        val replies = mutableListOf<CredentialOperationStep>()
+        assertNull(f.submit(owner) { replies += it })
+        f.drain()
+        val next = replies.single() as CredentialOperationStep.Need
+        assertEquals("mismatch", next.feedback)
+        assertTrue(directBufferIsZero(owner, "credential"))
+        assertTrue(directBufferIsZero(owner, "candidate"))
+        assertTrue(f.terminals.isEmpty())
+        owner.retire("background")
+        f.drain()
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
+    @Test fun unlockBiometricRetryReportsThreeDistinctFeedbacksAndNeedsFreshPin() {
+        val cases = listOf(
+            CredentialBiometric.CANCELLED to
+                (CredentialFeedback.BIOMETRIC_CANCELLED to "biometricCancelled"),
+            CredentialBiometric.UNAVAILABLE to
+                (CredentialFeedback.BIOMETRICS_UNAVAILABLE to "biometricsUnavailable"),
+            CredentialBiometric.LOCKED_OUT to
+                (CredentialFeedback.BIOMETRICS_LOCKED_OUT to "biometricsLockedOut"),
+        )
+        for ((outcome, expected) in cases) {
+            val f = Fixture()
+            val owner = f.owner()
+            f.start(owner)
+            f.backend.submitBehavior = { ticket, _, _ ->
+                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.BIOMETRIC, 2, CredentialOutcome.NONE)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            }
+            val retries = mutableListOf<CredentialOperationStep>()
+            assertNull(f.submit(owner) { retries += it })
+            assertEquals(1, f.effects.biometricPrompts)
+            f.backend.biometricDoneBehavior = { ticket, _, done ->
+                assertEquals(outcome, done)
+                f.backend.prompt = NativeCredentialPrompt(
+                    CredentialPurpose.UNLOCK, CredentialMethod.PIN, expected.first, 0,
+                )
+                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.PROMPT, 3, CredentialOutcome.NONE)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            }
+            f.effects.biometricCallback!!(outcome)
+            f.drain()
+            val retry = retries.single() as CredentialOperationStep.Need
+            assertEquals("unlock", retry.purpose)
+            assertEquals(WalletCredentialMethod.PIN, retry.method)
+            assertEquals(expected.second, retry.feedback)
+            assertTrue(f.terminals.isEmpty())
+            owner.retire("background")
+            f.drain()
+            assertTrue(f.work.pending.isEmpty())
+            owner.close()
+        }
+    }
+
+    @Test fun lockAndBackgroundWipeBuffersBeforeCancelCompletes() {
+        for ((reason, expected) in listOf(
+            "lock" to CredentialReason.LOCK,
+            "background" to CredentialReason.BACKGROUND,
+        )) {
+            val f = Fixture()
+            val owner = f.owner()
+            f.start(owner)
+            f.backend.submitBehavior = { ticket, _, _ ->
+                f.backend.snap = NativeCredentialSnapshot(ticket, 0, 2, CredentialOutcome.NONE)
+                LifecycleResult()
+            }
+            assertNull(f.submit(owner) {})
+            assertFalse(directBufferIsZero(owner, "credential"))
+            owner.retire(reason)
+            assertTrue(directBufferIsZero(owner, "credential"))
+            assertTrue(directBufferIsZero(owner, "candidate"))
+            f.drain()
+            assertEquals(listOf(expected), f.backend.cancelReasons)
+            assertEquals(listOf(CredentialOutcome.CANCELLED), f.terminals)
+            assertTrue(f.work.pending.isEmpty())
+            owner.close()
+        }
     }
 
     private fun directBufferIsZero(owner: NativeCredentialOperation, name: String): Boolean {

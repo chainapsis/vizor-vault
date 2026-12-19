@@ -9,6 +9,7 @@ internal class NativeWalletAction(
     private val kind: Int,
     private val owner: NativeCredentialOperation,
     private val ownerCurrent: () -> Boolean,
+    private val lockWallet: () -> Unit = { WalletNative.lockUntilSettled() },
     private var completion: (Result<Unit>) -> Unit,
 ) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
@@ -83,7 +84,7 @@ internal class NativeWalletAction(
         if (!lockUnlock) { deliver(true); return }
         try {
             AndroidCredentialWork.execute {
-                val locked = runCatching { WalletNative.lockUntilSettled() }.isSuccess
+                val locked = runCatching(lockWallet).isSuccess
                 main.post { deliver(locked) }
             }
         } catch (_: Exception) {

@@ -35,6 +35,9 @@ private class LifecycleCredentialBackend : NativeCredentialBackend {
         CredentialPurpose.UNLOCK, CredentialMethod.PIN, CredentialFeedback.NONE, 0,
     )
     @Volatile var onCancel: (Long) -> Unit = {}
+    var startAction: Int = CredentialAction.PROMPT
+    var probeEntered: CountDownLatch? = null
+    var probeRelease: CountDownLatch? = null
     var cancels = 0
         private set
 
@@ -44,7 +47,7 @@ private class LifecycleCredentialBackend : NativeCredentialBackend {
         expectedPolicy: Int, clock: ByteArray,
     ): LifecycleResult {
         synchronized(lock) {
-            snap = NativeCredentialSnapshot(ticket, CredentialAction.PROMPT, 1, CredentialOutcome.NONE)
+            snap = NativeCredentialSnapshot(ticket, startAction, 1, CredentialOutcome.NONE)
             prompt = NativeCredentialPrompt(purpose,
                 if (method == CredentialMethod.PASSWORD) CredentialMethod.PASSWORD else CredentialMethod.PIN,
                 CredentialFeedback.NONE, 0)
@@ -54,8 +57,11 @@ private class LifecycleCredentialBackend : NativeCredentialBackend {
     override fun submit(ticket: Long, token: ByteArray, nowMs: Long) =
         LifecycleResult(reply = CredentialOutcome.STALE_OPERATION)
     override fun probe(ticket: Long, credential: ByteBuffer, credentialLength: Int,
-        candidate: ByteBuffer, candidateLength: Int, nowMs: Long) =
-        LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
+        candidate: ByteBuffer, candidateLength: Int, nowMs: Long): LifecycleResult {
+        probeEntered?.countDown()
+        probeRelease?.await(5, TimeUnit.SECONDS)
+        return LifecycleResult()
+    }
     override fun work(ticket: Long) =
         NativeCredentialWork(VaultStatusCode.OK, CredentialWork.NONE, 0, 1, ByteArray(7))
     override fun workDone(ticket: Long, work: Int, status: Int, revision: Int,
@@ -1329,6 +1335,36 @@ class MainActivitySecretLockTest {
         assertTrue("Cleanup fault must remain native custody failure", clean || f.activity.recoveryCustodyFault())
     }
 
+    @Test fun cancelledUnlockLocksWalletBeforeReporting() {
+        val f = Fixture()
+        val driver = NativeCredentialTestDriver("c".repeat(64))
+        val order = mutableListOf<String>()
+        val locked = CountDownLatch(1)
+        val completed = CountDownLatch(1)
+        var result: Result<Unit>? = null
+        val flow = NativeWalletAction(f.activity, 1, driver.owner, { true },
+            lockWallet = { order += "lock"; locked.countDown() }) {
+            order += "result"
+            result = it
+            completed.countDown()
+        }
+        flow.present()
+        assertEquals(1, driver.steps.count { it is CredentialOperationStep.Need })
+        driver.owner.retire("background")
+        assertTrue(locked.await(5, TimeUnit.SECONDS))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (completed.count != 0L && System.nanoTime() < deadline) {
+            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertEquals(0L, completed.count)
+        assertEquals(listOf("lock", "result"), order)
+        assertEquals(VaultFailureCode.INACTIVE, (result!!.exceptionOrNull() as VaultFailure).code)
+        driver.owner.completed("cancelled")
+        assertFalse(driver.owner.hasPrivateWork)
+        flow.close()
+    }
+
     @Test fun destroyedActivityCannotDropCredentialCancelAndNextFlowStartsInSameProcess() {
         val f = Fixture()
         val effects = object : NativeCredentialEffects by AndroidNativeCredentialEffects(f.activity) {
@@ -1386,6 +1422,83 @@ class MainActivitySecretLockTest {
             release.countDown()
         }
 
+        val secondId = "b".repeat(64)
+        var secondNeed = false
+        val secondCancel = CountDownLatch(1)
+        val secondTerminal = CountDownLatch(1)
+        val second = NativeCredentialOperation(f.work.effects, secondId,
+            { step -> if (step is CredentialOperationStep.Need) secondNeed = true },
+            { true }, { true }, {}, { _, _ -> }, {}, {}, effects, backend)
+        backend.onCancel = { if (it == second.ticket) secondCancel.countDown() }
+        second.start(NativeCredentialRequest(secondId, CredentialKind.UNLOCK, CredentialPurpose.UNLOCK, 0,
+            WalletCredentialMethod.PIN, grantUse = NativeCredentialGrantUse.RELEASE,
+            onTerminal = { code, grant ->
+                grant?.fill(0)
+                if (code == CredentialOutcome.CANCELLED) second.completed("cancelled")
+                else second.settledFailure(CredentialOperationFailure.UNAVAILABLE)
+                secondTerminal.countDown()
+            }))
+        assertTrue(secondNeed)
+        second.retire("background")
+        assertTrue(secondCancel.await(5, TimeUnit.SECONDS))
+        assertTrue("The second flow must work after Activity destroy", awaitOnMain(secondTerminal))
+        assertEquals(2, backend.cancels)
+    }
+
+    @Test fun destroyedActivityCannotDropCredentialProbeCancelAndNextFlowStartsInSameProcess() {
+        val f = Fixture()
+        val effects = object : NativeCredentialEffects by AndroidNativeCredentialEffects(f.activity) {
+            override fun now() = 1_000L
+            override fun facts() = AdmissionFact.FOREGROUND or AdmissionFact.DEVICE_SAFE
+            override fun clock() = ByteArray(24) { 1 }
+            override fun apply(result: LifecycleResult) = Unit
+            override fun ensureStorage() = true
+            override fun releaseGrant(token: ByteArray): Boolean { token.fill(0); return true }
+        }
+        val backend = LifecycleCredentialBackend()
+        val probeEntered = CountDownLatch(1)
+        val probeRelease = CountDownLatch(1)
+        backend.startAction = CredentialAction.PROBE
+        backend.probeEntered = probeEntered
+        backend.probeRelease = probeRelease
+        val firstId = "a".repeat(64)
+        val firstCancel = CountDownLatch(1)
+        val firstTerminal = CountDownLatch(1)
+        backend.onCancel = { firstCancel.countDown() }
+        val first = NativeCredentialOperation(f.work.effects, firstId, {},
+            { true }, { true }, {}, { _, _ -> }, {}, {}, effects, backend)
+        first.start(NativeCredentialRequest(firstId, CredentialKind.UNLOCK, CredentialPurpose.UNLOCK, 0,
+            WalletCredentialMethod.PIN, grantUse = NativeCredentialGrantUse.RELEASE,
+            onTerminal = { code, grant ->
+                grant?.fill(0)
+                if (code == CredentialOutcome.CANCELLED) first.completed("cancelled")
+                else first.settledFailure(CredentialOperationFailure.UNAVAILABLE)
+                firstTerminal.countDown()
+            }))
+        assertTrue(probeEntered.await(5, TimeUnit.SECONDS))
+        fun awaitOnMain(latch: CountDownLatch): Boolean {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (latch.count != 0L && System.nanoTime() < deadline) {
+                org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            return latch.count == 0L
+        }
+        try {
+            f.lifecycle("onStop")
+            ReflectionHelpers.callInstanceMethod<Void>(f.activity, "onDestroy")
+            assertFalse("The probe must survive until its worker finishes",
+                firstCancel.await(50, TimeUnit.MILLISECONDS))
+        } finally {
+            probeRelease.countDown()
+        }
+        assertTrue("The credential cancel must survive Activity destroy", firstCancel.await(5, TimeUnit.SECONDS))
+        assertTrue("The probe flow must end after destroy", awaitOnMain(firstTerminal))
+        assertEquals(1, backend.cancels)
+
+        backend.startAction = CredentialAction.PROMPT
+        backend.probeEntered = null
+        backend.probeRelease = null
         val secondId = "b".repeat(64)
         var secondNeed = false
         val secondCancel = CountDownLatch(1)
