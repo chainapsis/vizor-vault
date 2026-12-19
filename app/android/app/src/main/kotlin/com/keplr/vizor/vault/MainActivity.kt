@@ -841,6 +841,9 @@ open class MainActivity : FlutterActivity() {
         isForeground = admitted
         protectTransientOsCover()
         if (!admitted) return
+        // A start refused during inactivity is re-sent only now that the
+        // foreground fact is visible to the camera adapter.
+        RustCameraAdapter.sync()
         securityLogObserver.flushPending()
         homePresentationEffects?.resume()
         credentialOperations?.resume()

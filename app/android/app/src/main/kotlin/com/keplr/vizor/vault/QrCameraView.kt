@@ -166,6 +166,7 @@ internal class QrCameraView(
 
     override fun restartStart(cameraId: Long) {
         val current = lease ?: return
+        if (!activity.foregroundNow()) return
         if (current.cameraId != cameraId || !startPending || disposed || closed) return
         start()
     }

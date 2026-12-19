@@ -1,5 +1,12 @@
 package com.keplr.vizor.vault
 
+import android.Manifest
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.StandardMethodCodec
+import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import org.junit.After
 import org.junit.Assert.*
@@ -7,6 +14,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -25,6 +33,9 @@ private object AdapterBridgeState {
     var workFailedEffects = 0
     var reserveCalls = 0
     var snapshotReads = 0
+    var startRefused = false
+    var resend = false
+    var startRefusals = 0
     val events = mutableListOf<Triple<Int, Long, Int>>()
 
     fun reset() {
@@ -32,15 +43,18 @@ private object AdapterBridgeState {
         phase = CameraPhase.NONE; purpose = CameraPurpose.REQUEST_REVIEW.rust
         actions = 0; refusal = 0; revision = 0; fault = CameraFault.NONE
         workFailedEffects = 0
-        reserveCalls = 0; snapshotReads = 0; events.clear()
+        reserveCalls = 0; snapshotReads = 0
+        startRefused = false; resend = false; startRefusals = 0
+        events.clear()
     }
 
     fun install(actions: Int, revision: Int) {
         this.actions = actions; this.revision = revision
     }
 
-    fun lifecyclePacket(ticket: Long = 0L, effects: Int = 0): ByteArray = ByteBuffer.allocate(32)
-        .putInt(VaultStatusCode.OK).putInt(effects).putInt(0).putInt(0).putLong(ticket).putLong(0).array()
+    fun lifecyclePacket(ticket: Long = 0L, effects: Int = 0,
+        status: Int = VaultStatusCode.OK): ByteArray = ByteBuffer.allocate(32)
+        .putInt(status).putInt(effects).putInt(0).putInt(0).putLong(ticket).putLong(0).array()
 
     fun snapshotPacket(): ByteArray {
         if (cameraId == 0L) return ByteArray(40)
@@ -78,6 +92,32 @@ class RustCameraAdapterTestBridge {
         if (event == LifecycleEvent.CAMERA_WORK_FAILED && facts and AdmissionFact.CLEANUP_FAULT != 0 &&
             AdapterBridgeState.workFailedEffects != 0) {
             return AdapterBridgeState.lifecyclePacket(effects = AdapterBridgeState.workFailedEffects)
+        }
+        if (event == LifecycleEvent.CAMERA_START) {
+            if (facts and AdmissionFact.FOREGROUND == 0) {
+                if (AdapterBridgeState.phase == CameraPhase.RESERVED) {
+                    AdapterBridgeState.startRefused = true
+                    AdapterBridgeState.startRefusals++
+                }
+                return AdapterBridgeState.lifecyclePacket(
+                    effects = if (AdapterBridgeState.resend && AdapterBridgeState.startRefusals <= 8)
+                        LifecycleEffect.CAMERA_CHANGED else 0,
+                    status = VaultStatusCode.VIEWING_STALE,
+                )
+            }
+            if (AdapterBridgeState.phase == CameraPhase.RESERVED) {
+                AdapterBridgeState.phase = CameraPhase.STARTING
+                AdapterBridgeState.resend = false
+                AdapterBridgeState.startRefused = false
+            }
+            return AdapterBridgeState.lifecyclePacket()
+        }
+        if (event == LifecycleEvent.ACTIVE) {
+            if (AdapterBridgeState.phase == CameraPhase.RESERVED && AdapterBridgeState.startRefused) {
+                AdapterBridgeState.resend = true
+                return AdapterBridgeState.lifecyclePacket(effects = LifecycleEffect.CAMERA_CHANGED)
+            }
+            return AdapterBridgeState.lifecyclePacket()
         }
         when (event) {
             LifecycleEvent.CAMERA_EFFECTS_DONE -> {
@@ -369,5 +409,98 @@ class RustCameraAdapterTest {
         val next = checkNotNull(RustCameraAdapter.reserve(200, 8, "b".repeat(64), AdmissionFact.FOREGROUND))
         assertNotEquals(lease.cameraId, next.cameraId)
         assertEquals(next.cameraId, AdapterBridgeState.cameraId)
+    }
+
+    private class CameraViewMessenger : BinaryMessenger {
+        var handler: BinaryMessenger.BinaryMessageHandler? = null
+        override fun send(channel: String, message: ByteBuffer?) = send(channel, message, null)
+        override fun send(channel: String, message: ByteBuffer?, callback: BinaryMessenger.BinaryReply?) {
+            callback?.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(null).apply { flip() })
+        }
+        override fun setMessageHandler(channel: String, handler: BinaryMessenger.BinaryMessageHandler?) {
+            this.handler = handler
+        }
+        fun start() {
+            val encoded = StandardMethodCodec.INSTANCE.encodeMethodCall(MethodCall("start", null))
+            encoded.flip()
+            checkNotNull(handler).onMessage(encoded) { }
+        }
+    }
+
+    private object IdlePrivateWork : PrivateWork {
+        override val faulted = false
+        override fun begin(): Long? = null
+        override fun phase(ticket: Long, phase: PrivateWorkPhase) = true
+        override fun retirement(ticket: Long) = PrivateWorkRetirement.LIVE
+        override fun retained(ticket: Long, facts: Int) = true
+        override fun end(ticket: Long) {}
+        override fun fault() {}
+    }
+
+    @Test fun refusedStartDuringPauseResendsOnceAfterForegroundReturns() {
+        val controller = testMainActivityController()
+        val activity = controller.get()
+        activity.setContentView(FrameLayout(activity))
+        shadowOf(activity.application).grantPermissions(Manifest.permission.CAMERA)
+        val owner = AndroidVaultStorageGate.process.reserveOwner()
+        val scope = MainActivity.NativeScope(
+            MainActivity.ScopeKind.UNIFIED, "a".repeat(64), owner, 1,
+        ).apply { committed = true }
+        val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+            arrayOf(VaultNativeSessions::class.java)) { _, method, arguments ->
+            check(method.name in sessionMethods)
+            testSessionReply(arguments)
+        } as VaultNativeSessions
+        val vault = AndroidVaultCoordinator({ error("No protected read") }, AndroidRustAdmission(),
+            RoundScheduler(), sessions, { error("No custody") }, {})
+        ReflectionHelpers.setField(activity, "nativeVault\$delegate", lazyOf(vault))
+        val addressFlow = object : AddressFlowNative {
+            override fun event(event: Int, ticket: Long, facts: Int) = LifecycleResult()
+            override fun fragment(ticket: Long, text: ByteArray) = LifecycleResult()
+            override fun snapshot(ticket: Long) = 0L
+            override fun verify(ticket: Long): ByteArray? = null
+        }
+        val addressScan = AndroidVaultAddressScan(SystemVaultScheduler(), addressFlow, { false }, {},
+            {}, IdlePrivateWork, { null })
+        ReflectionHelpers.setField(activity, "addressScans\$delegate", lazyOf(addressScan))
+        val driver = AndroidLifecycleDriver({ true }, RoundScheduler()) { event, _, _, _ ->
+            if (event == LifecycleEvent.ACTIVE) {
+                val effects = if (AdapterBridgeState.phase == CameraPhase.RESERVED &&
+                    AdapterBridgeState.startRefused) {
+                    AdapterBridgeState.resend = true
+                    LifecycleEffect.CAMERA_CHANGED
+                } else 0
+                LifecycleResult(effects = effects, flags = LifecycleFlag.ADMITTED)
+            } else LifecycleResult(flags = LifecycleFlag.ADMITTED)
+        }
+        driver.attach(activity.lifecycleHost)
+        activity.lifecycleDriver = driver
+        ReflectionHelpers.setField(activity, "isForeground", true)
+        val handle = "a".repeat(64)
+        val lease = checkNotNull(RustCameraAdapter.reserve(100, 7, handle, AdmissionFact.FOREGROUND))
+        val messenger = CameraViewMessenger()
+        val view = QrCameraView(activity, messenger, 7, handle, lease)
+        assertTrue(RustCameraAdapter.attach(view, lease.cameraId))
+        ReflectionHelpers.setField(activity, "nativeScope", scope)
+        ReflectionHelpers.setField(activity, "isForeground", false)
+        try {
+            // A start while the Activity is paused is refused without an action.
+            messenger.start()
+            var starts = AdapterBridgeState.events.filter { it.first == LifecycleEvent.CAMERA_START }
+            assertEquals(1, starts.size)
+            assertEquals(0, starts.single().third and AdmissionFact.FOREGROUND)
+            assertEquals(CameraPhase.RESERVED, AdapterBridgeState.phase)
+
+            ReflectionHelpers.callInstanceMethod<Void>(activity, "resumeIfAdmitted")
+            starts = AdapterBridgeState.events.filter { it.first == LifecycleEvent.CAMERA_START }
+            assertEquals(2, starts.size)
+            assertNotEquals(0, starts.last().third and AdmissionFact.FOREGROUND)
+            assertEquals(CameraPhase.STARTING, AdapterBridgeState.phase)
+            RustCameraAdapter.sync()
+            assertEquals(CameraPhase.STARTING, RustCameraAdapter.currentSnapshot().phase)
+        } finally {
+            view.releaseCameraHost()
+            owner.close()
+        }
     }
 }
