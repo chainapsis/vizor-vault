@@ -823,6 +823,9 @@ extension SharedSpendTests {
     onMain {
       bridge.didBecomeActive()
       do { root = try gate.reserveOwner() } catch { XCTFail("reserve root: \(error)"); return }
+      guard bridge.signingRounds.bindRoundWorkIfNeeded(storageOwner: root!) else {
+        XCTFail("bind round work ticket"); return
+      }
       var begin = vault_custody_round_scan_begin()
       XCTAssertEqual(begin.status, 0)
       let accepted = try? bridge.signingRounds.adopt(id: id, begin: begin, storageOwner: root!).get()
