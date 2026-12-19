@@ -966,7 +966,7 @@ impl SetupFlows {
             return resend || flow.pending_effect();
         }
         flow.now_ms = now_ms;
-        let mut terminal_now = false;
+        let mut terminal_reason = None;
         let mut retired_late = None;
         let mut complete_now = false;
         if let Some(save) = flow.save.as_mut() {
@@ -974,27 +974,31 @@ impl SetupFlows {
             if deadline_passed && save.committed {
                 complete_now = true;
             } else if deadline_passed {
-                save.cancel_reason.get_or_insert(RevokeReason::Expired);
+                let reason = *save.cancel_reason.get_or_insert(RevokeReason::Expired);
                 save.retry_at_ms = 0;
                 if save.step < VAULT_SETUP_WORK_SAVE_COMMIT
                     || (save.step == VAULT_SETUP_WORK_SAVE_COMMIT && !save.commit_started)
                 {
-                    terminal_now = true;
+                    terminal_reason = Some(reason);
                 } else {
                     retired_late = Some((save.step, flow.revision));
                 }
             } else if save.retry_at_ms > 0 && now_ms >= save.retry_at_ms && flow.action == 0 {
                 save.retry_at_ms = 0;
-                flow.action = VAULT_SETUP_ACTION_WORK;
-                flow.pending_work = save.step;
-                flow.work_issued = false;
-                flow.bump();
+                if let Some(reason) = save.cancel_reason {
+                    terminal_reason = Some(reason);
+                } else {
+                    flow.action = VAULT_SETUP_ACTION_WORK;
+                    flow.pending_work = save.step;
+                    flow.work_issued = false;
+                    flow.bump();
+                }
             }
         }
         if complete_now {
             flow.complete_saved();
-        } else if terminal_now {
-            terminal_after_deadline(flow, RevokeReason::Expired);
+        } else if let Some(reason) = terminal_reason {
+            terminal_after_deadline(flow, reason);
         } else if let Some(late) = retired_late {
             flow.settle(
                 Phase::Failed,
@@ -3401,12 +3405,21 @@ fn setup_work_inner(ticket: u64) -> VaultSetupWork {
     if is_word_work && covered {
         return empty();
     }
-    if work == VAULT_SETUP_WORK_SAVE_COMMIT
-        && action == VAULT_SETUP_ACTION_WORK
-        && let Some(flow) = owner.setup.flow.as_mut()
-        && let Some(save) = flow.save.as_mut()
-    {
-        save.commit_started = true;
+    if work == VAULT_SETUP_WORK_SAVE_COMMIT {
+        if let Some(save) = owner
+            .setup
+            .flow
+            .as_ref()
+            .and_then(|flow| flow.save.as_ref())
+            && save.cancel_reason.is_some()
+        {
+            return empty();
+        }
+        if let Some(flow) = owner.setup.flow.as_mut()
+            && let Some(save) = flow.save.as_mut()
+        {
+            save.commit_started = true;
+        }
     }
     let bytes = match work {
         VAULT_SETUP_WORK_DRAFT_WORDS => {
@@ -4032,7 +4045,11 @@ fn save_work_done(
                     if settlement_byte(bytes) == Some(1) {
                         SaveDecision::Next(VAULT_SETUP_WORK_SAVE_ACK)
                     } else if status == VAULT_SETUP_WORK_RESULT_PENDING && !deadline_passed {
-                        SaveDecision::Pending
+                        if save.cancel_reason.is_some() {
+                            stopped()
+                        } else {
+                            SaveDecision::Pending
+                        }
                     } else if matches!(
                         status,
                         VAULT_SETUP_WORK_RESULT_UNCERTAIN | VAULT_SETUP_WORK_RESULT_LOST
@@ -4088,6 +4105,11 @@ fn save_work_done(
             flow.work_issued = false;
             let (step, delay) = {
                 let save = flow.save.as_mut().expect("save exists");
+                if save.step == VAULT_SETUP_WORK_SAVE_COMMIT {
+                    // PENDING means the commit could not claim the entry and
+                    // nothing was written; a later cancel or Lock ends it.
+                    save.commit_started = false;
+                }
                 let delay = save.retry_delay_ms.clamp(RETRY_FIRST_MS, RETRY_MAX_MS);
                 save.retry_delay_ms = (delay.saturating_mul(2)).min(RETRY_MAX_MS);
                 save.retry_at_ms = now_ms.saturating_add(delay);
@@ -4175,11 +4197,14 @@ fn save_work_done(
             flow.settle(Phase::Failed, outcome, refusal, VAULT_SETUP_ACTION_RETIRE);
             flow.cleanup = if cleanup_uncertain { 2 } else { 0 };
             // An in-flight commit or acknowledgment may still be proved
-            // durable by its late result, including a lost reply.
-            if matches!(
-                work,
-                VAULT_SETUP_WORK_SAVE_COMMIT | VAULT_SETUP_WORK_SAVE_ACK
-            ) {
+            // durable by its late result, including a lost reply. A PENDING
+            // answer never wrote anything.
+            if status != VAULT_SETUP_WORK_RESULT_PENDING
+                && matches!(
+                    work,
+                    VAULT_SETUP_WORK_SAVE_COMMIT | VAULT_SETUP_WORK_SAVE_ACK
+                )
+            {
                 flow.late_save = Some((work, revision));
             }
             result_for(flow, outcome, now_ms)
