@@ -1020,6 +1020,63 @@ class NativeCredentialOperationTest {
         assertFalse(secondRegistry.hasPrivateWork)
     }
 
+    @Test fun releasePendingOutcomeIsNotFinalUntilFlagClears() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.backend.beginBehavior = { ticket, _, _, _ ->
+            f.backend.snap = NativeCredentialSnapshot(
+                ticket, 0, 1, CredentialOutcome.CLEANUP_UNCERTAIN,
+                flags = NativeCredentialSnapshot.FLAG_RELEASE_PENDING,
+            )
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 120_000)
+        }
+        var terminal = -1
+        f.start(owner, onTerminal = { code, grant ->
+            terminal = code
+            grant?.fill(0)
+            if (code == CredentialOutcome.CANCELLED) owner.completed("cancelled")
+            else owner.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+        })
+        f.drain()
+        assertEquals(-1, terminal)
+        assertTrue(owner.hasPrivateWork)
+        assertTrue(f.work.pending.isNotEmpty())
+        assertFalse(f.work.faulted)
+        assertTrue(f.backend.ackRevisions.isEmpty())
+
+        f.backend.snap = NativeCredentialSnapshot(
+            owner.ticket, 0, 2, CredentialOutcome.CANCELLED,
+            flags = 0,
+        )
+        owner.nativeChanged()
+        f.drain()
+        assertEquals(CredentialOutcome.CANCELLED, terminal)
+        assertTrue(f.work.pending.isEmpty())
+        assertFalse(f.work.faulted)
+        assertEquals(listOf(2), f.backend.ackRevisions)
+        owner.close()
+
+        val latched = Fixture()
+        val latchedOwner = latched.owner()
+        latched.backend.beginBehavior = { ticket, _, _, _ ->
+            latched.backend.snap = NativeCredentialSnapshot(
+                ticket, 0, 1, CredentialOutcome.CLEANUP_UNCERTAIN,
+            )
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 120_000)
+        }
+        var latchedTerminal = -1
+        latched.start(latchedOwner, onTerminal = { code, grant ->
+            latchedTerminal = code
+            grant?.fill(0)
+            latchedOwner.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+        })
+        latched.drain()
+        assertEquals(CredentialOutcome.CLEANUP_UNCERTAIN, latchedTerminal)
+        assertTrue(latched.work.pending.isEmpty())
+        assertTrue(latched.work.faulted)
+        latchedOwner.close()
+    }
+
     @Test fun completedWithoutGrantMapsBackOrDeadlineDuringStep() {
         for (expired in listOf(false, true)) {
             val f = Fixture()

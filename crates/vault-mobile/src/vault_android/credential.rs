@@ -451,6 +451,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_credentialSnapsho
         packet[8..12].copy_from_slice(&value.action.to_be_bytes());
         packet[12..16].copy_from_slice(&value.revision.to_be_bytes());
         packet[16..20].copy_from_slice(&value.outcome.to_be_bytes());
+        packet[20..24].copy_from_slice(&value.flags.to_be_bytes());
         packet[24..32].copy_from_slice(&value.retry_delay_ms.to_be_bytes());
         raw_packet(&env, packet.as_slice())
     }))

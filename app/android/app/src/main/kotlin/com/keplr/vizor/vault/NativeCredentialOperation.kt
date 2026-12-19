@@ -9,8 +9,12 @@ internal data class NativeCredentialSnapshot(
     val revision: Int,
     val outcome: Int,
     val retryDelayMs: Long = 0L,
+    val flags: Int = 0,
 ) {
+    val releasePending: Boolean get() = flags and FLAG_RELEASE_PENDING != 0
+
     companion object {
+        const val FLAG_RELEASE_PENDING = 1
         fun decode(packet: ByteArray?): NativeCredentialSnapshot {
             if (packet == null || packet.size != 32) throw IllegalStateException("credential snapshot")
             val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
@@ -18,9 +22,9 @@ internal data class NativeCredentialSnapshot(
             val action = source.int
             val revision = source.int
             val outcome = source.int
-            source.int
+            val flags = source.int
             val retryDelayMs = source.long
-            return NativeCredentialSnapshot(ticket, action, revision, outcome, retryDelayMs)
+            return NativeCredentialSnapshot(ticket, action, revision, outcome, retryDelayMs, flags)
         }
     }
 }
@@ -707,6 +711,7 @@ internal class NativeCredentialOperation(
             clearRetry()
             if (snap.action == 0) {
                 if (snap.outcome != CredentialOutcome.NONE) {
+                    if (snap.releasePending) return
                     if (!terminalAcked) {
                         terminalAcked = true
                         val ack = try { backend.ackAction(ticket, snap.revision, effects.now()) }
