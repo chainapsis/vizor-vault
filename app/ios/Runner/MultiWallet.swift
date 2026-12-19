@@ -1262,11 +1262,12 @@ final class IOSMultiWalletStore {
         return try roots.withFreshRoot { root in
           guard current() else { return (VAULT_SETUP_WORK_RESULT_FAILED, Data()) }
           try authenticateStoredDocument(root: root)
+          let metadata = answers.additionMetadata
           let staged = try answers.withDraftAnswers { answerBytes in
             try draftBytes.withUnsafeBufferPointer { draftPtr in
               try IOSWalletNative.stageDraft(
                 root: root, answers: answerBytes, draft: draftPtr,
-                checked: auth, metadata: answers.additionMetadata)
+                checked: auth, metadata: metadata)
             }
           }
           defer { staged.close() }
