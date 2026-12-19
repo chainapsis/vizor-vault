@@ -1353,11 +1353,12 @@ VaultLifecycleResult vault_extra_word_close(uint64_t ticket, uint64_t now_ms);
  * result carries every other owner's pending effect bit and earliest wake. */
 VaultLifecycleResult vault_extra_word_ack(uint64_t ticket, uint32_t revision,
     uint64_t now_ms);
-/* Confirms native wiped/closes its input editors or retired the owner.
+/* Confirms native wiped/closes its input editors or retired the owner. Only
+ * the exact snapshot revision is accepted; stale reports change nothing.
  * VAULT_FACT_CLEANUP_FAULT latches CLEANUP_UNCERTAIN and a cleanup fault. When
  * clean it unlocks the retry capability or advances cancel/close/terminal. */
 VaultLifecycleResult vault_extra_word_effects_done(uint64_t ticket,
-    uint32_t facts, uint64_t now_ms);
+    uint32_t revision, uint32_t facts, uint64_t now_ms);
 
 /* Wallet-addition hand-over owner. Runs on a live VAULT_WORK_CREDENTIAL ticket
  * so a Lock joins and waits until native retires the ticket after the terminal
@@ -1386,7 +1387,7 @@ VaultLifecycleResult vault_addition_cancel(uint64_t ticket, uint64_t now_ms);
 VaultLifecycleResult vault_addition_ack(uint64_t ticket, uint32_t revision,
     uint64_t now_ms);
 VaultLifecycleResult vault_addition_effects_done(uint64_t ticket,
-    uint32_t facts, uint64_t now_ms);
+    uint32_t revision, uint32_t facts, uint64_t now_ms);
 
 /* The receive-address check uses the same entry, from SCAN_START to
  * EFFECTS_DONE. arg is the live work ticket native registered for the check,

@@ -1941,6 +1941,7 @@ pub extern "C" fn vault_extra_word_ack(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_extra_word_effects_done(
     ticket: u64,
+    revision: u32,
     facts: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
@@ -1976,6 +1977,9 @@ pub extern "C" fn vault_extra_word_effects_done(
                     return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
                 };
                 flow.now_ms = now_ms;
+                if flow.revision != revision {
+                    return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
+                }
                 let was_uncertain = flow.cleanup_uncertain;
                 flow.cleanup_uncertain = true;
                 flow.wipe_capability();
@@ -2048,6 +2052,9 @@ pub extern "C" fn vault_extra_word_effects_done(
                 return refused_result(VAULT_EXTRA_WORD_OUTCOME_ABSENT);
             };
             flow.now_ms = now_ms;
+            if flow.revision != revision {
+                return result_for(flow, VAULT_EXTRA_WORD_OUTCOME_STALE, now_ms);
+            }
             if matches!(flow.phase, Phase::Cancelling | Phase::RetryCleanup) {
                 flow.input_cleanup_done = true;
                 flow.unacked = false;

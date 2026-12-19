@@ -61,6 +61,44 @@ fn setup_active_ticket(now_ms: u64) -> u64 {
 }
 
 #[test]
+fn effects_done_requires_the_exact_revision_for_clean_and_fault_reports() {
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 1, 1_000, FRONT).reply, 0);
+    let active = vault_addition_snapshot(ticket);
+    assert_eq!(
+        vault_addition_effects_done(ticket, active.revision + 1, 0, 1_001).reply,
+        VAULT_ADDITION_OUTCOME_STALE
+    );
+    assert_eq!(vault_addition_snapshot(ticket), active);
+    assert_eq!(
+        vault_addition_effects_done(
+            ticket,
+            active.revision + 1,
+            VAULT_FACT_CLEANUP_FAULT,
+            1_001
+        )
+        .reply,
+        VAULT_ADDITION_OUTCOME_STALE
+    );
+    assert_eq!(vault_work_faults(), 0);
+    assert_eq!(vault_addition_cancel(ticket, 1_002).reply, VAULT_ADDITION_OUTCOME_CANCELLED);
+    let terminal = vault_addition_snapshot(ticket);
+    assert_eq!(terminal.phase, VAULT_ADDITION_PHASE_CANCELLED);
+    assert_eq!(
+        vault_addition_effects_done(ticket, active.revision, 0, 1_003).reply,
+        VAULT_ADDITION_OUTCOME_STALE
+    );
+    assert_ne!(
+        vault_addition_effects_done(ticket, terminal.revision, 0, 1_004).reply,
+        VAULT_ADDITION_OUTCOME_STALE
+    );
+    assert_eq!(vault_work_faults(), 0);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn snapshot_geometry_and_ack_exact_revision() {
     assert_eq!(std::mem::size_of::<VaultAdditionSnapshot>(), 32);
     let _global = crate::global_c_abi_test_guard();
@@ -350,6 +388,16 @@ fn wallet_command(command: u32) -> (u32, Vec<u8>) {
 
 const SHARED_FACTS: u32 = FRONT | VAULT_FACT_UNCOVERED;
 
+fn addition_effects_done(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecycleResult {
+    let revision = vault_addition_snapshot(ticket).revision;
+    vault_addition_effects_done(ticket, revision, facts, now_ms)
+}
+
+fn extra_effects_done(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecycleResult {
+    let revision = crate::vault_extra_word_snapshot(ticket).revision;
+    crate::vault_extra_word_effects_done(ticket, revision, facts, now_ms)
+}
+
 #[test]
 fn shared_bit31_two_owners_pending_are_acknowledged_independently() {
     let _global = crate::global_c_abi_test_guard();
@@ -393,13 +441,13 @@ fn shared_bit31_two_owners_pending_are_acknowledged_independently() {
         VAULT_ADDITION_OUTCOME_CANCELLED
     );
     assert_eq!(
-        vault_addition_effects_done(addition_ticket, 0, 1_002).reply,
+        addition_effects_done(addition_ticket, 0, 1_002).reply,
         VAULT_ADDITION_OUTCOME_CANCELLED
     );
     assert_eq!(vault_work_end(addition_ticket), VaultNativeStatus::Ok);
     assert_eq!(crate::vault_extra_word_cancel(extra_ticket, 1_003).reply, 0);
     assert_eq!(
-        crate::vault_extra_word_effects_done(extra_ticket, 0, 1_004).reply,
+        extra_effects_done(extra_ticket, 0, 1_004).reply,
         crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_CANCELLED
     );
     assert_eq!(vault_work_end(extra_ticket), VaultNativeStatus::Ok);
@@ -463,12 +511,12 @@ fn direct_results_carry_other_owners_effects_and_earliest_wake() {
         VAULT_ADDITION_OUTCOME_CANCELLED
     );
     assert_eq!(
-        vault_addition_effects_done(addition_ticket, 0, 1_022).reply,
+        addition_effects_done(addition_ticket, 0, 1_022).reply,
         VAULT_ADDITION_OUTCOME_CANCELLED
     );
     assert_eq!(vault_work_end(addition_ticket), VaultNativeStatus::Ok);
     assert_eq!(crate::vault_extra_word_cancel(extra_ticket, 1_023).reply, 0);
-    crate::vault_extra_word_effects_done(extra_ticket, 0, 1_024);
+    extra_effects_done(extra_ticket, 0, 1_024);
     assert_eq!(vault_work_end(extra_ticket), VaultNativeStatus::Ok);
 }
 
@@ -502,7 +550,7 @@ fn real_wallet_addition_reaches_locked_and_claimable_setup_permission() {
     assert_eq!(code, 0);
     assert_eq!(extra.len(), 8);
     assert_eq!(
-        vault_addition_effects_done(ticket, 0, 1_003).reply,
+        addition_effects_done(ticket, 0, 1_003).reply,
         VAULT_ADDITION_OUTCOME_LOCKED
     );
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
@@ -542,7 +590,7 @@ fn lock_in_the_middle_of_a_real_transfer_waits_for_registered_work_and_locks() {
     );
     // Native runs the terminal retire confirmation and ends its work ticket.
     assert_eq!(
-        vault_addition_effects_done(ticket, 0, 1_013).reply,
+        addition_effects_done(ticket, 0, 1_013).reply,
         VAULT_ADDITION_OUTCOME_INACTIVE
     );
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
@@ -589,11 +637,11 @@ fn detached_revokes_every_pending_owner_without_short_circuit() {
     assert_eq!(addition.outcome, VAULT_ADDITION_OUTCOME_INACTIVE);
     // Both owners clean up through their own confirmations and tickets.
     assert_eq!(
-        crate::vault_extra_word_effects_done(extra_ticket, 0, 1_011).reply,
+        extra_effects_done(extra_ticket, 0, 1_011).reply,
         crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_INACTIVE
     );
     assert_eq!(
-        vault_addition_effects_done(addition_ticket, 0, 1_012).reply,
+        addition_effects_done(addition_ticket, 0, 1_012).reply,
         VAULT_ADDITION_OUTCOME_INACTIVE
     );
     assert_eq!(vault_work_end(addition_ticket), VaultNativeStatus::Ok);

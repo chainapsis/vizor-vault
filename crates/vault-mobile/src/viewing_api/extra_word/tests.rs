@@ -78,6 +78,73 @@ fn finish_clean(ticket: u64) {
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 }
 
+fn effects_done(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecycleResult {
+    let revision = vault_extra_word_snapshot(ticket).revision;
+    vault_extra_word_effects_done(ticket, revision, facts, now_ms)
+}
+
+#[test]
+fn effects_done_requires_the_exact_revision_for_clean_and_fault_reports() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"first", b"second", 1_001);
+    let retry = vault_extra_word_snapshot(ticket);
+    assert_eq!(retry.phase, VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP);
+    let stale = vault_extra_word_effects_done(ticket, retry.revision + 1, 0, 1_002);
+    assert_eq!(stale.reply, VAULT_EXTRA_WORD_OUTCOME_STALE);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP
+    );
+    assert_eq!(vault_work_faults(), 0);
+    let cleaned = vault_extra_word_effects_done(ticket, retry.revision, 0, 1_003);
+    assert_eq!(cleaned.reply, 0);
+    let ready = vault_extra_word_snapshot(ticket);
+    assert_eq!(ready.phase, VAULT_EXTRA_WORD_PHASE_INPUT);
+    assert_eq!(ready.feedback, VAULT_EXTRA_WORD_FEEDBACK_MISMATCH);
+    assert!(vault_extra_word_effects_done(ticket, retry.revision, 0, 1_004).reply != 0);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_INPUT
+    );
+    finish_clean(ticket);
+}
+
+#[test]
+fn stale_fault_report_changes_nothing() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"exact", b"exact", 1_001);
+    let snap = vault_extra_word_snapshot(ticket);
+    let claim = Arc::clone(
+        healthy_lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .authorization
+            .as_ref()
+            .unwrap(),
+    );
+    // Move the revision by cancelling, then replay the earlier report.
+    assert_eq!(vault_extra_word_cancel(ticket, 1_002).reply, 0);
+    let stale =
+        vault_extra_word_effects_done(ticket, snap.revision, VAULT_FACT_CLEANUP_FAULT, 1_003);
+    assert_eq!(stale.reply, VAULT_EXTRA_WORD_OUTCOME_STALE);
+    assert_eq!(vault_work_faults(), 0);
+    assert!(healthy_lock().unwrap().closing_hidden.is_some());
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_CANCELLING
+    );
+    drop(claim);
+    finish_clean(ticket);
+}
+
 #[test]
 fn snapshot_geometry_and_debug_carry_no_secret_fields() {
     let snapshot = VaultExtraWordSnapshot {
@@ -136,7 +203,7 @@ fn capability_is_one_use_and_wrong_token_preserves_it() {
     );
     assert_eq!(vault_extra_word_cancel(ticket, 1_004).reply, 0);
     assert_eq!(
-        vault_extra_word_effects_done(ticket, 0, 1_005).reply,
+        effects_done(ticket, 0, 1_005).reply,
         VAULT_EXTRA_WORD_OUTCOME_CANCELLED
     );
     finish_clean(ticket);
@@ -184,7 +251,7 @@ fn retry_after_mismatch_invalid_and_limit_mints_new_capability_only_after_cleanu
             VaultNativeStatus::Pending
         );
         // Complete native input cleanup -> fresh capability minted with feedback.
-        let cleaned = vault_extra_word_effects_done(ticket, 0, now + 1);
+        let cleaned = effects_done(ticket, 0, now + 1);
         assert_eq!(cleaned.status, VaultNativeStatus::Ok);
         let retry_snap = vault_extra_word_snapshot(ticket);
         assert_eq!(retry_snap.phase, VAULT_EXTRA_WORD_PHASE_INPUT);
@@ -196,7 +263,7 @@ fn retry_after_mismatch_invalid_and_limit_mints_new_capability_only_after_cleanu
         now += 10;
     }
     assert_eq!(vault_extra_word_cancel(ticket, now).reply, 0);
-    vault_extra_word_effects_done(ticket, 0, now + 1);
+    effects_done(ticket, 0, now + 1);
     finish_clean(ticket);
 }
 
@@ -224,7 +291,7 @@ fn input_is_untimed_and_120s_attempt_expires_on_sleep_inclusive_clock() {
     let expired = vault_lifecycle_event(LIFECYCLE_WAKE, 36_120_000, FRONT, 0);
     assert_ne!(expired.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     assert!(healthy_lock().unwrap().pending_hidden.is_none());
-    let done = vault_extra_word_effects_done(ticket, 0, 36_120_001);
+    let done = effects_done(ticket, 0, 36_120_001);
     assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_EXPIRED);
     assert_eq!(
         vault_extra_word_snapshot(ticket).phase,
@@ -255,7 +322,7 @@ fn input_is_untimed_and_120s_attempt_expires_on_sleep_inclusive_clock() {
     assert!(healthy_lock().unwrap().pending_hidden.is_none());
     assert!(healthy_lock().unwrap().active_hidden.is_none());
     assert_eq!(
-        vault_extra_word_effects_done(ticket2, 0, 50_120_001).reply,
+        effects_done(ticket2, 0, 50_120_001).reply,
         VAULT_EXTRA_WORD_OUTCOME_EXPIRED
     );
     finish_clean(ticket2);
@@ -357,7 +424,7 @@ fn failed_commit_with_proved_cleanup_does_not_block_a_new_flow() {
     );
     assert!(healthy_lock().unwrap().pending_hidden.is_none());
     assert!(healthy_lock().unwrap().active_hidden.is_none());
-    let done = vault_extra_word_effects_done(ticket, 0, 1_004);
+    let done = effects_done(ticket, 0, 1_004);
     assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_STORAGE);
     assert_eq!(
         vault_extra_word_snapshot(ticket).phase,
@@ -372,7 +439,7 @@ fn failed_commit_with_proved_cleanup_does_not_block_a_new_flow() {
     assert_eq!(vault_extra_word_begin(next, 1_010, FRONT).reply, 0);
     assert_eq!(vault_extra_word_cancel(next, 1_011).reply, 0);
     assert_eq!(
-        vault_extra_word_effects_done(next, 0, 1_012).reply,
+        effects_done(next, 0, 1_012).reply,
         VAULT_EXTRA_WORD_OUTCOME_CANCELLED
     );
     finish_clean(next);
@@ -396,7 +463,7 @@ fn long_sleep_before_cancel_drain_tries_cleanup_once_without_a_fault() {
             .unwrap(),
     );
     assert_eq!(vault_extra_word_cancel(ticket, 1_002).reply, 0);
-    assert_eq!(vault_extra_word_effects_done(ticket, 0, 1_003).reply, 0);
+    assert_eq!(effects_done(ticket, 0, 1_003).reply, 0);
     // The worker claim drops while the app is suspended past the 120 s drain
     // deadline. The first wake still tries cancel once and settles cleanly.
     drop(claim);
@@ -436,7 +503,7 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
         vault_extra_word_snapshot(ticket).phase,
         VAULT_EXTRA_WORD_PHASE_CANCELLING
     );
-    assert_eq!(vault_extra_word_effects_done(ticket, 0, 1_011).reply, 0);
+    assert_eq!(effects_done(ticket, 0, 1_011).reply, 0);
     // Backoff doubles via wake without polling.
     let w1 = vault_lifecycle_event(LIFECYCLE_WAKE, 1_020, FRONT, 0);
     assert_eq!(w1.wake_ms, 20);
@@ -471,7 +538,7 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
             .unwrap(),
     );
     vault_extra_word_cancel(ticket2, 2_010);
-    vault_extra_word_effects_done(ticket2, 0, 2_011);
+    effects_done(ticket2, 0, 2_011);
     let timed_out = vault_lifecycle_event(LIFECYCLE_WAKE, 122_010, FRONT, 0);
     assert_ne!(timed_out.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     let snap2 = vault_extra_word_snapshot(ticket2);
@@ -511,7 +578,7 @@ fn cleanup_fault_in_prepare_and_commit_cancels_pending_context_first() {
             assert_eq!(prepare(ticket, rev, &payload, 1_002).reply, 0);
         }
         assert!(healthy_lock().unwrap().pending_hidden.is_some());
-        let failed = vault_extra_word_effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_003);
+        let failed = effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_003);
         assert_eq!(failed.reply, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
         let owner = healthy_lock().unwrap();
         assert!(
@@ -549,7 +616,7 @@ fn cleanup_fault_with_a_claimed_context_keeps_draining_until_gone() {
             .as_ref()
             .unwrap(),
     );
-    let failed = vault_extra_word_effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_002);
+    let failed = effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_002);
     assert_eq!(failed.reply, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
     let owner = healthy_lock().unwrap();
     assert!(owner.pending_hidden.is_none());
@@ -583,7 +650,7 @@ fn cleanup_fault_after_opened_keeps_the_open_hidden_wallet() {
         vault_extra_word_commit(ticket, commit_rev, 1_003).reply,
         VAULT_EXTRA_WORD_OUTCOME_OPENED
     );
-    let faulted = vault_extra_word_effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_004);
+    let faulted = effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_004);
     assert_eq!(faulted.reply, VAULT_EXTRA_WORD_OUTCOME_OPENED);
     let snap = vault_extra_word_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_OPENED);
@@ -607,7 +674,7 @@ fn user_close_closes_input_first_then_context_and_blocks_on_cleanup_fault() {
     assert_eq!(snap.close_ticket, 0);
     assert_ne!(snap.flags & VAULT_EXTRA_WORD_FLAG_CLOSING_AFTER_INPUT, 0);
     // Confirm input closed -> now context close begins.
-    let after_input = vault_extra_word_effects_done(ticket, 0, 1_006);
+    let after_input = effects_done(ticket, 0, 1_006);
     assert_eq!(after_input.status, VaultNativeStatus::Ok);
     let snap2 = vault_extra_word_snapshot(ticket);
     assert_eq!(snap2.phase, VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT);
@@ -622,7 +689,7 @@ fn user_close_closes_input_first_then_context_and_blocks_on_cleanup_fault() {
     let (ticket2, _) = setup_base(2_000);
     assert_eq!(vault_extra_word_begin(ticket2, 2_000, FRONT).reply, 0);
     vault_extra_word_close(ticket2, 2_005);
-    let faulted = vault_extra_word_effects_done(ticket2, VAULT_FACT_CLEANUP_FAULT, 2_006);
+    let faulted = effects_done(ticket2, VAULT_FACT_CLEANUP_FAULT, 2_006);
     assert_eq!(faulted.reply, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
     let snap_f = vault_extra_word_snapshot(ticket2);
     assert_eq!(snap_f.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
@@ -660,7 +727,7 @@ fn auth_failures_drain_pending_context_before_terminal() {
             vault_extra_word_snapshot(ticket).phase,
             VAULT_EXTRA_WORD_PHASE_CANCELLING
         );
-        vault_extra_word_effects_done(ticket, 0, 1_003);
+        effects_done(ticket, 0, 1_003);
         assert_eq!(
             vault_extra_word_snapshot(ticket).phase,
             VAULT_EXTRA_WORD_PHASE_CANCELLING
@@ -689,7 +756,7 @@ fn lock_background_and_destroy_wipe_capability_and_context() {
             unsafe { vault_extra_word_token(ticket, out.as_mut_ptr()) },
             VaultNativeStatus::Pending
         );
-        let done = vault_extra_word_effects_done(ticket, 0, 1_011);
+        let done = effects_done(ticket, 0, 1_011);
         assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_INACTIVE);
         finish_clean(ticket);
     }
@@ -734,7 +801,7 @@ fn hidden_wallet_existence_does_not_leak_in_public_outputs() {
         let mismatch = submit(ticket, &token, phrase, b"other phrase", 1_001);
         seen.extend(public_result(mismatch));
         seen.extend(public_fields(vault_extra_word_snapshot(ticket)));
-        let cleaned = vault_extra_word_effects_done(ticket, 0, 1_002);
+        let cleaned = effects_done(ticket, 0, 1_002);
         seen.extend(public_result(cleaned));
         seen.extend(public_fields(vault_extra_word_snapshot(ticket)));
         let token = read_token(ticket);
@@ -905,7 +972,7 @@ fn commit_with_a_late_retired_ticket_closes_the_new_context() {
     assert_eq!(after.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
     assert!(healthy_lock().unwrap().active_hidden.is_some());
     assert_eq!(
-        vault_extra_word_effects_done(ticket, 0, 1_004).reply,
+        effects_done(ticket, 0, 1_004).reply,
         0
     );
     let closing = vault_extra_word_snapshot(ticket);
@@ -984,7 +1051,7 @@ fn ack_requires_exact_revision_and_wrong_work_kind_is_refused() {
         0
     );
     vault_extra_word_cancel(ticket, 1_001);
-    vault_extra_word_effects_done(ticket, 0, 1_002);
+    effects_done(ticket, 0, 1_002);
     finish_clean(ticket);
 }
 
@@ -1031,7 +1098,7 @@ fn retry_cleanup_fault_latches_uncertain_and_never_mints_a_capability() {
         vault_extra_word_snapshot(ticket).phase,
         VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP
     );
-    let faulted = vault_extra_word_effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_002);
+    let faulted = effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_002);
     assert_eq!(faulted.reply, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
     let snap = vault_extra_word_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
@@ -1068,7 +1135,7 @@ fn lock_during_prepare_wipes_pending_authorization_and_ends_inactive() {
     );
     assert!(healthy_lock().unwrap().pending_hidden.is_none());
     assert!(healthy_lock().unwrap().active_hidden.is_none());
-    let done = vault_extra_word_effects_done(ticket, 0, 1_011);
+    let done = effects_done(ticket, 0, 1_011);
     assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_INACTIVE);
     assert_eq!(
         vault_extra_word_snapshot(ticket).phase,
@@ -1101,7 +1168,7 @@ fn lock_between_prepare_and_commit_ends_without_publishing_a_context() {
     assert!(healthy_lock().unwrap().pending_hidden.is_none());
     assert!(healthy_lock().unwrap().active_hidden.is_none());
     assert_eq!(
-        vault_extra_word_effects_done(ticket, 0, 2_011).reply,
+        effects_done(ticket, 0, 2_011).reply,
         VAULT_EXTRA_WORD_OUTCOME_INACTIVE
     );
     assert_eq!(vault_work_faults(), 0);
@@ -1121,7 +1188,7 @@ fn lock_decided_on_active_or_admission_ends_the_flow() {
         assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
         assert_eq!(snap.flags & VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY, 0);
         assert_eq!(
-            vault_extra_word_effects_done(ticket, 0, 1_011).reply,
+            effects_done(ticket, 0, 1_011).reply,
             VAULT_EXTRA_WORD_OUTCOME_INACTIVE
         );
         finish_clean(ticket);
@@ -1163,7 +1230,7 @@ fn begin_refuses_covered_foreground_and_input_is_not_a_timing_class() {
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
     assert_eq!(snap.flags & VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY, 0);
     assert_eq!(
-        vault_extra_word_effects_done(ticket, 0, 1_002).reply,
+        effects_done(ticket, 0, 1_002).reply,
         VAULT_EXTRA_WORD_OUTCOME_INACTIVE
     );
     finish_clean(ticket);
@@ -1222,8 +1289,8 @@ fn fail_refuses_stale_revision_and_unknown_outcome() {
     );
     let failed = vault_extra_word_fail(ticket, rev, VAULT_EXTRA_WORD_OUTCOME_STORAGE, 1_004);
     assert_eq!(failed.reply, 0);
-    vault_extra_word_effects_done(ticket, 0, 1_005);
-    let done = vault_extra_word_effects_done(ticket, 0, 1_006);
+    effects_done(ticket, 0, 1_005);
+    let done = effects_done(ticket, 0, 1_006);
     assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_STORAGE);
     assert_eq!(
         vault_extra_word_snapshot(ticket).phase,
@@ -1262,7 +1329,7 @@ fn real_hidden_open_retries_wrong_word_then_commits_and_user_close_releases() {
     let retry_snap = vault_extra_word_snapshot(ticket);
     assert_eq!(retry_snap.phase, VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP);
     assert_eq!(retry_snap.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
-    assert_eq!(vault_extra_word_effects_done(ticket, 0, 1_002).reply, 0);
+    assert_eq!(effects_done(ticket, 0, 1_002).reply, 0);
     let ready = vault_extra_word_snapshot(ticket);
     assert_eq!(ready.phase, VAULT_EXTRA_WORD_PHASE_INPUT);
     assert_eq!(ready.feedback, VAULT_EXTRA_WORD_FEEDBACK_MISMATCH);
@@ -1293,7 +1360,7 @@ fn real_hidden_open_retries_wrong_word_then_commits_and_user_close_releases() {
     assert_eq!(vault_passphrase_context_status().kind, 2);
     assert_eq!(vault_work_faults(), 0);
     // Native acknowledges the terminal retire and ends its input work.
-    vault_extra_word_effects_done(ticket, 0, 1_006);
+    effects_done(ticket, 0, 1_006);
     finish_clean(ticket);
     // User close runs the real hidden-context close through lifecycle drain.
     let close = vault_extra_word_close(ticket, 1_010);

@@ -569,7 +569,8 @@ def check_extra_word_abi(library):
         "vault_extra_word_ack": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
                                  LifecycleResult),
         "vault_extra_word_effects_done": ([ctypes.c_uint64, ctypes.c_uint32,
-                                           ctypes.c_uint64], LifecycleResult),
+                                           ctypes.c_uint32, ctypes.c_uint64],
+                                          LifecycleResult),
     }
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
@@ -586,7 +587,7 @@ def check_extra_word_abi(library):
     assert library.vault_extra_word_begin(0, 1_000_000, 1).status == 1
     assert library.vault_extra_word_ack(0xDEAD, 1, 1_000_000).reply == 4  # ABSENT
     assert library.vault_extra_word_cancel(0xDEAD, 1_000_000).reply == 4
-    assert library.vault_extra_word_effects_done(0xDEAD, 0, 1_000_000).reply == 4
+    assert library.vault_extra_word_effects_done(0xDEAD, 1, 0, 1_000_000).reply == 4
 
 
 def check_addition_abi(library):
@@ -601,7 +602,8 @@ def check_addition_abi(library):
         "vault_addition_ack": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
                                LifecycleResult),
         "vault_addition_effects_done": ([ctypes.c_uint64, ctypes.c_uint32,
-                                         ctypes.c_uint64], LifecycleResult),
+                                         ctypes.c_uint32, ctypes.c_uint64],
+                                        LifecycleResult),
     }
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
@@ -618,7 +620,7 @@ def check_addition_abi(library):
     assert library.vault_addition_step(0xDEAD, 1, 1_000_000).reply == 9  # ABSENT
     assert library.vault_addition_cancel(0xDEAD, 1_000_000).reply == 9
     assert library.vault_addition_ack(0xDEAD, 1, 1_000_000).reply == 9  # ABSENT
-    assert library.vault_addition_effects_done(0xDEAD, 0, 1_000_000).reply == 9
+    assert library.vault_addition_effects_done(0xDEAD, 1, 0, 1_000_000).reply == 9
 
 
 def check_simulator(public_symbols):

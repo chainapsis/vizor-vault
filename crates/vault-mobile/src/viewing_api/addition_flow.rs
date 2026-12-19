@@ -905,6 +905,7 @@ pub extern "C" fn vault_addition_ack(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_addition_effects_done(
     ticket: u64,
+    revision: u32,
     facts: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
@@ -932,6 +933,9 @@ pub extern "C" fn vault_addition_effects_done(
             return refused_result(VAULT_ADDITION_OUTCOME_ABSENT);
         };
         flow.now_ms = now_ms;
+        if flow.revision != revision {
+            return result_for(flow, VAULT_ADDITION_OUTCOME_STALE, now_ms);
+        }
         if fault {
             flow.cleanup_uncertain = true;
             session_control.report_cleanup_fault();
