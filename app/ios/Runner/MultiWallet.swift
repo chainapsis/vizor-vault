@@ -1244,8 +1244,12 @@ final class IOSMultiWalletStore {
     }
     switch work {
     case VAULT_SETUP_WORK_SAVE_PREPARE:
-      do { try requireDocument(); return (VAULT_SETUP_WORK_RESULT_OK, Data()) }
-      catch { return (VAULT_SETUP_WORK_RESULT_STORAGE, Data()) }
+      do {
+        if (try? state()) == .absent { try prepareEmptyStoreForRecoveryEntry() }
+        try requireDocument()
+        try roots.withFreshRoot { root in try authenticateStoredDocument(root: root) }
+        return (VAULT_SETUP_WORK_RESULT_OK, Data())
+      } catch { return (VAULT_SETUP_WORK_RESULT_STORAGE, Data()) }
     case VAULT_SETUP_WORK_SAVE_STAGE:
       guard input.count == 64 else { return (VAULT_SETUP_WORK_RESULT_FAILED, Data()) }
       let draftBytes = Array(input.prefix(32))
@@ -1300,6 +1304,7 @@ final class IOSMultiWalletStore {
           return (VAULT_SETUP_WORK_RESULT_PENDING, out)
         }
         if reply.outcome == IOSWalletOutcome.ok.rawValue {
+          onClearedFailures?()
           return (VAULT_SETUP_WORK_RESULT_OK, out)
         }
         if sb == 2 || sb == 3 { return (VAULT_SETUP_WORK_RESULT_UNCERTAIN, out) }
@@ -1318,6 +1323,7 @@ final class IOSMultiWalletStore {
           return (VAULT_SETUP_WORK_RESULT_PENDING, out)
         }
         if reply.outcome == IOSWalletOutcome.ok.rawValue {
+          onClearedFailures?()
           return (VAULT_SETUP_WORK_RESULT_OK, out)
         }
         if sb == 2 || sb == 3 { return (VAULT_SETUP_WORK_RESULT_UNCERTAIN, out) }
