@@ -164,7 +164,7 @@ const RETRY_MAX_MS: u64 = 1_000;
 const MAX_WORK_BYTES: usize = 128;
 
 /// CHOOSE_METHOD packs method/biometrics in facts bits 17..19; they must not
-/// overlap any known lifecycle/admission fact bit (16 is CAPTURE_CLOSED).
+/// overlap any known lifecycle/admission fact bit.
 const _: () = assert!(((0x7 << 17) & KNOWN_FACTS) == 0);
 
 #[derive(Clone, Copy, Debug)]
