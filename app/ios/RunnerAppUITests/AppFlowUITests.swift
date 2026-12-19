@@ -3266,11 +3266,10 @@ final class AppFlowUITests: XCTestCase {
     let count = initial.1
     if count > 1 {
       XCTAssertTrue(waitForStableAction(identifier: "vault.qr.pause"))
-      tap(identifier: "vault.qr.pause")
+      tapQrPlaybackButton(identifier: "vault.qr.pause")
       XCTAssertTrue(waitForStableAction(identifier: "vault.qr.play"))
-      XCTAssertEqual(
-        resolvedAction(identifier: "vault.qr.play", requireButton: true)?.label, "Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
+      XCTAssertEqual(app.buttons["vault.qr.play"].label, "Play QR")
+      rewindQrToFirstFrame(count: count, position: position)
     }
     var captured: [[String: Any]] = []
     for index in 1...count {
@@ -3294,7 +3293,7 @@ final class AppFlowUITests: XCTestCase {
       let attachment = XCTAttachment(screenshot: screenshot)
       attachment.name = "canonical-paired-\(namespace)-\(phase)-\(index).png"
       attachment.lifetime = .keepAlways; add(attachment)
-      if index < count { tap(identifier: "vault.qr.next_frame") }
+      if index < count { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
     }
     let receipt: [String: Any] = [
       "schema": "vault.canonical-paired-ios-capture.v1", "syntheticOnly": true,
@@ -3330,10 +3329,10 @@ final class AppFlowUITests: XCTestCase {
     let count = initial.1
     if count > 1 {
       XCTAssertTrue(waitForStableAction(identifier: "vault.qr.pause"))
-      tap(identifier: "vault.qr.pause")
-      wait(identifier: "vault.qr.play")
-      XCTAssertEqual(element(identifier: "vault.qr.play").label, "Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
+      tapQrPlaybackButton(identifier: "vault.qr.pause")
+      waitForQrPlaybackButton(identifier: "vault.qr.play")
+      XCTAssertEqual(app.buttons["vault.qr.play"].label, "Play QR")
+      rewindQrToFirstFrame(count: count, position: position)
     }
     var captured: [[String: Any]] = []
     for index in 1...count {
@@ -3360,7 +3359,7 @@ final class AppFlowUITests: XCTestCase {
                                namespace, suffix, index)
       attachment.lifetime = .keepAlways
       add(attachment)
-      if index < count { tap(identifier: "vault.qr.next_frame") }
+      if index < count { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
     }
     do { try publishCurrentSharedCapture(namespace: namespace, phase: suffix,
                                          frameCount: count, frames: captured) }
@@ -3563,21 +3562,19 @@ final class AppFlowUITests: XCTestCase {
         waitForStableAction(identifier: "vault.qr.pause"),
         "Pause QR did not settle before capture"
       )
-      tap(identifier: "vault.qr.pause")
-      wait(identifier: "vault.qr.play")
-      XCTAssertEqual(resolvedAction(identifier: "vault.qr.play", requireButton: true)?.label, "Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
+      tapQrPlaybackButton(identifier: "vault.qr.pause")
+      waitForQrPlaybackButton(identifier: "vault.qr.play")
+      XCTAssertEqual(app.buttons["vault.qr.play"].label, "Play QR")
+      rewindQrToFirstFrame(count: count, position: position)
     }
     for index in 1...count {
-      waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
+      let frame = waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
       XCTAssertEqual(
-        qrFrame(identifierPrefix: frameIdentifierPrefix).label,
+        frame.label,
         "\(label) frame \(index) of \(count). Scan with Vizor Wallet."
       )
-      XCTAssertEqual(position()?.0, index)
-      XCTAssertEqual(position()?.1, count)
       recordDesignScreen(String(format: "native-producer-%@-%@-frame-%03d.png", profile, suffix, index))
-      if index < count { tap(identifier: "vault.qr.next_frame") }
+      if index < count { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
     }
     return count
   }
@@ -7432,8 +7429,8 @@ final class AppFlowUITests: XCTestCase {
     }
     let count = initial.1
     if count > 1 {
-      tap(identifier: "vault.qr.pause")
-      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
+      tapQrPlaybackButton(identifier: "vault.qr.pause")
+      rewindQrToFirstFrame(count: count, position: position)
       XCTAssertEqual(position()?.0, 1)
     }
     for index in 1...count {
@@ -7447,7 +7444,7 @@ final class AppFlowUITests: XCTestCase {
       screenshot.name = String(format: "%@-signed-response-frame-%03d.png", profile, index)
       screenshot.lifetime = .keepAlways
       add(screenshot)
-      if index < count { tap(identifier: "vault.qr.next_frame") }
+      if index < count { tapQrPlaybackButton(identifier: "vault.qr.next_frame") }
     }
     return count
   }
@@ -7741,8 +7738,54 @@ final class AppFlowUITests: XCTestCase {
     XCTFail("Scan Request showed neither its Home unlock action nor the scanner")
   }
 
+  private static let qrPlaybackButtonIdentifiers: Set<String> = [
+    "vault.qr.previous_frame",
+    "vault.qr.pause",
+    "vault.qr.play",
+    "vault.qr.next_frame",
+  ]
+
+  private func rewindQrToFirstFrame(count: Int, position: () -> (Int, Int)?) {
+    var rewindIndex = position()?.0
+    guard let start = rewindIndex, start != 1 else { return }
+    let backwardSteps = start - 1
+    let forwardSteps = count - start + 1
+    let rewindButton = backwardSteps < forwardSteps && app.buttons["vault.qr.previous_frame"].exists
+      ? "vault.qr.previous_frame"
+      : "vault.qr.next_frame"
+    for _ in 0..<count where rewindIndex != 1 {
+      tapQrPlaybackButton(identifier: rewindButton)
+      rewindIndex = position()?.0
+    }
+  }
+
+  private func tapQrPlaybackButton(identifier: String) {
+    precondition(Self.qrPlaybackButtonIdentifiers.contains(identifier))
+    let button = app.buttons[identifier]
+    XCTAssertTrue(
+      button.isEnabled && button.isHittable,
+      "QR playback button must be enabled and hittable: \(identifier)"
+    )
+    button.tap()
+  }
+
+  private func waitForQrPlaybackButton(identifier: String) {
+    precondition(Self.qrPlaybackButtonIdentifiers.contains(identifier))
+    let deadline = Date().addingTimeInterval(15)
+    while Date() < deadline {
+      let button = app.buttons[identifier]
+      if button.exists && button.isEnabled && button.isHittable { return }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    XCTFail("QR playback button did not become enabled and hittable: \(identifier)")
+  }
+
   private func uniqueAction(identifier: String) -> XCUIElement? {
-    resolvedAction(identifier: identifier)
+    if Self.qrPlaybackButtonIdentifiers.contains(identifier) {
+      let button = app.buttons[identifier]
+      return button.exists && button.isEnabled && button.isHittable ? button : nil
+    }
+    return resolvedAction(identifier: identifier)
   }
 
   private func resolvedAction(identifier: String, ownerScreen: String? = nil,

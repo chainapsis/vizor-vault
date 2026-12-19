@@ -55,32 +55,39 @@ class QrPlaybackControls extends StatelessWidget {
       required String label,
       required String semanticsLabel,
       required VoidCallback? onPressed,
-    }) => VaultIdentifiedSemantics(
-      identifier: id,
-      child: compact
-          ? TextButton(
-              key: key,
-              style: style.copyWith(
-                padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+    }) => MergeSemantics(
+      child: VaultIdentifiedSemantics(
+        identifier: id,
+        child: compact
+            ? TextButton(
+                key: key,
+                style: style.copyWith(
+                  padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+                ),
+                onPressed: onPressed,
+                child: VaultCircularButton(
+                  child: Semantics(
+                    label: semanticsLabel,
+                    child: VaultIcon(icon),
+                  ),
+                ),
+              )
+            : VaultTextLink(
+                key: key,
+                style: style,
+                onPressed: onPressed,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    VaultIcon(icon),
+                    SizedBox(width: iconLabelGap),
+                    Flexible(
+                      child: Text(label, semanticsLabel: semanticsLabel),
+                    ),
+                  ],
+                ),
               ),
-              onPressed: onPressed,
-              child: VaultCircularButton(
-                child: Semantics(label: semanticsLabel, child: VaultIcon(icon)),
-              ),
-            )
-          : VaultTextLink(
-              key: key,
-              style: style,
-              onPressed: onPressed,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  VaultIcon(icon),
-                  SizedBox(width: iconLabelGap),
-                  Flexible(child: Text(label, semanticsLabel: semanticsLabel)),
-                ],
-              ),
-            ),
+      ),
     );
     final playback = [
       playbackButton(

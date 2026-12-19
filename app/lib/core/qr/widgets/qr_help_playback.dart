@@ -158,23 +158,25 @@ class _HelpPlaybackControls extends StatelessWidget {
         VaultGlyph icon,
         VoidCallback? action, {
         bool previous = false,
-      }) => VaultIdentifiedSemantics(
-        identifier: id,
-        child: TextButton(
-          key: key,
-          style: TextButton.styleFrom(
-            fixedSize: const Size.square(48),
-            minimumSize: const Size.square(48),
-            padding: EdgeInsets.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          onPressed: action,
-          child: VaultCircularButton(
-            child: Semantics(
-              label: label,
-              child: Transform.flip(
-                flipX: previous,
-                child: VaultIcon(icon, size: 22),
+      }) => MergeSemantics(
+        child: VaultIdentifiedSemantics(
+          identifier: id,
+          child: TextButton(
+            key: key,
+            style: TextButton.styleFrom(
+              fixedSize: const Size.square(48),
+              minimumSize: const Size.square(48),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: action,
+            child: VaultCircularButton(
+              child: Semantics(
+                label: label,
+                child: Transform.flip(
+                  flipX: previous,
+                  child: VaultIcon(icon, size: 22),
+                ),
               ),
             ),
           ),
