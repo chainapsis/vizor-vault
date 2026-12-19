@@ -1368,6 +1368,12 @@ class E2EMainActivity : MainActivity() {
     private val multiWalletKeys: MultiWalletRootKeys
         get() = if (actualSystemStoreMode) actualSystemKeys else testKeys
 
+    internal override fun credentialStore(owner: AndroidVaultStorageGate.Owner): AndroidMultiWalletStore =
+        AndroidMultiWalletStore(
+            applicationContext, owner, keys = multiWalletKeys,
+            ensureStorage = ::ensureE2EWalletStorage,
+        )
+
     internal fun actualSystemKeyObservation(): VaultKeyObservation {
         check(actualSystemStoreMode)
         return actualSystemKeys.observationForInventory(
@@ -1533,6 +1539,7 @@ class E2EMainActivity : MainActivity() {
             override fun viewingStatus() = NativeBridge.viewingStatus()
             override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer) =
                 NativeBridge.passphrasePrepare(token, payload)
+            override fun pqAccountQr(payload: ByteBuffer) = NativeBridge.vaultPqAccountQr(payload)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
         }
         val sessions = object : VaultNativeSessions {
