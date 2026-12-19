@@ -619,7 +619,13 @@ class MultiWalletInstrumentation : Instrumentation() {
             if (background) {
                 check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
                 step = "$case-background-leave"
-                awaitCondition(step) { !activity.hasWindowFocus() && !activity.nativeVault.isBusy }
+                // A lost window focus is only onPause. Wait for actual onStop
+                // before returning so the test reaches background retirement
+                // instead of a transient Home/foreground race.
+                awaitCondition(step) {
+                    activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED &&
+                        !activity.hasWindowFocus() && !activity.nativeVault.isBusy
+                }
                 step = "$case-foreground-return"
                 targetContext.startActivity(
                     Intent(targetContext, E2EMainActivity::class.java)
@@ -629,7 +635,10 @@ class MultiWalletInstrumentation : Instrumentation() {
                         .putExtra("vaultActualSystemSetupAdmission", true)
                         .putExtra("vaultE2ERootNamespace", namespace),
                 )
-                awaitCondition(step) { activity.hasWindowFocus() }
+                awaitCondition(step) {
+                    activity.lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
+                        activity.hasWindowFocus()
+                }
             } else {
                 val backup = SetupBackupUi(this)
                 if (stage == "masked" &&
