@@ -2347,7 +2347,6 @@ fn lock_between_ack_and_grant_release_treats_unknown_grant_as_released() {
     );
 }
 
-
 #[test]
 fn ack_requires_current_wallet_binding_before_policy_write() {
     let _guard = crate::lock_process_owner_for_test();
@@ -2369,8 +2368,7 @@ fn ack_requires_current_wallet_binding_before_policy_write() {
     assert_eq!(refused.reply, VAULT_SETTINGS_OUTCOME_NONE);
     let revoked = snapshot(ticket);
     assert_eq!(
-        revoked.action,
-        VAULT_SETTINGS_ACTION_CANCEL,
+        revoked.action, VAULT_SETTINGS_ACTION_CANCEL,
         "a replaced binding cancels before the ACK can grant a policy write or removal"
     );
     assert_eq!(revoked.outcome, VAULT_SETTINGS_OUTCOME_NONE);
@@ -2414,8 +2412,7 @@ fn late_uncertain_enable_bind_then_lock_still_retires_before_storage() {
     assert_eq!(late.reply, VAULT_SETTINGS_OUTCOME_NONE);
     let retiring = snapshot(ticket);
     assert_eq!(
-        retiring.action,
-        VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT,
+        retiring.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT,
         "an uncertain late bind still owns the new enrollment"
     );
     assert_eq!(retiring.outcome, VAULT_SETTINGS_OUTCOME_NONE);
@@ -2424,8 +2421,7 @@ fn late_uncertain_enable_bind_then_lock_still_retires_before_storage() {
     assert_eq!(locked_again.status, VaultNativeStatus::Ok);
     let still_retiring = snapshot(ticket);
     assert_eq!(
-        still_retiring.action,
-        VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT,
+        still_retiring.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT,
         "Lock waits for the issued cleanup retirement"
     );
     assert_eq!(still_retiring.revision, retiring_revision);

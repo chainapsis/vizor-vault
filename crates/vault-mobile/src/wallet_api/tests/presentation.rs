@@ -1336,14 +1336,7 @@ fn user_cancel_after_real_commit_finishes_ack_and_readback_without_locking() {
     // A second protected presentation write starts clean after the completed rename.
     let next = new_ticket();
     let next_session = selected_session();
-    let started = presentation_begin(
-        next,
-        &next_session,
-        b"Second Name",
-        7,
-        NOW + 10,
-        FOREGROUND,
-    );
+    let started = presentation_begin(next, &next_session, b"Second Name", 7, NOW + 10, FOREGROUND);
     assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
     let root_snap = p_snapshot(next);
     let (work, revision, _) = p_work(next);
@@ -1366,8 +1359,7 @@ fn user_cancel_after_real_commit_finishes_ack_and_readback_without_locking() {
         assert!(
             matches!(
                 result.reply,
-                VAULT_PRESENTATION_WRITE_OUTCOME_NONE
-                    | VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED
+                VAULT_PRESENTATION_WRITE_OUTCOME_NONE | VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED
             ),
             "second flow step {index}: {}",
             result.reply
@@ -1376,7 +1368,8 @@ fn user_cancel_after_real_commit_finishes_ack_and_readback_without_locking() {
     let second_terminal = p_snapshot(next);
     assert_eq!(second_terminal.action, 0);
     assert_eq!(
-        second_terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED
+        second_terminal.outcome,
+        VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED
     );
     assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
 }
@@ -1525,7 +1518,6 @@ fn cancelled_commit_without_byte_asks_command10_for_unchanged_and_changed() {
     }
 }
 
-
 #[test]
 fn ending_ticket_during_real_commit_reports_changed_without_command10_or_lock() {
     let _guard = crate::lock_process_owner_for_test();
@@ -1541,13 +1533,15 @@ fn ending_ticket_during_real_commit_reports_changed_without_command10_or_lock() 
     crate::wallet_api::flow_test_hooks::wait_reached(
         crate::wallet_api::flow_test_hooks::Point::Commit,
     );
-    assert_ne!(before, document_bytes(), "the real commit is already durable");
+    assert_ne!(
+        before,
+        document_bytes(),
+        "the real commit is already durable"
+    );
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
     let ended = p_snapshot(ticket);
     assert_eq!(ended.action, 0);
-    crate::wallet_api::flow_test_hooks::release(
-        crate::wallet_api::flow_test_hooks::Point::Commit,
-    );
+    crate::wallet_api::flow_test_hooks::release(crate::wallet_api::flow_test_hooks::Point::Commit);
     let finished = worker.join().unwrap();
     assert_eq!(finished.reply, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
     let terminal = p_snapshot(ticket);
