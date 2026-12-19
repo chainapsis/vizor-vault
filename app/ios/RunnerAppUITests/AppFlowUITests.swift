@@ -320,7 +320,8 @@ final class AppFlowUITests: XCTestCase {
       || name.contains("testS7bStorageAfterReinstallSetupAndUnlock")
       || name.contains("testS7bStorageCreateWalletForLostDocument")
       || name.contains("testS7bStorageLostDocumentShowsMissingNoSetup")
-      || name.contains("testS7bStorageStopDuringSetupThenContinue")
+      || name.contains("testS7bStorageStopDuringSetupPhase1")
+      || name.contains("testS7bStorageStopDuringSetupPhase2")
       || restoreProgressCaptureTheme != nil || mainnetSurfaceTheme != nil
   }
   private var restoreProgressCaptureTheme: String? {
@@ -918,6 +919,10 @@ final class AppFlowUITests: XCTestCase {
       app.launchArguments += ["--vault-system-keychain-e2e"]
       if name.contains("testS7bStorageLostDocumentShowsMissingNoSetup") {
         app.launchArguments += ["--vault-system-keychain-resume-stored-e2e"]
+      }
+      if name.contains("testS7bStorageAfterReinstallSetupAndUnlock")
+          || name.contains("testS7bStorageStopDuringSetupPhase2") {
+        app.launchArguments += ["--vault-system-keychain-resume-empty-e2e"]
       }
       app.launchEnvironment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] = runId
     }
@@ -1608,15 +1613,19 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element(identifier: "vault.screen.welcome").exists)
   }
 
-  // S7b storage gate case (c): terminate the app mid-setup, relaunch, and finish setup.
-  func testS7bStorageStopDuringSetupThenContinue() throws {
+  // S7b storage gate case (c), phase 1: advance setup past PIN to backup intro so the host
+  // can inspect root.prepare and the Keychain inventory JSON before terminating the app.
+  func testS7bStorageStopDuringSetupPhase1() throws {
     XCTAssertTrue(isSystemKeychainRestoreSignTest)
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     launchRecoveryFromWelcome(entryIdentifier: "vault.setup.create", expectedAction: "Create Wallet")
     waitForPublicBackupIntroduction()
-    app.terminate()
-    app.launchArguments += ["--vault-system-keychain-resume-empty-e2e"]
-    app.launch()
+  }
+
+  // S7b storage gate case (c), phase 2: relaunch with existing container/Keychain root and
+  // complete setup.
+  func testS7bStorageStopDuringSetupPhase2() throws {
+    XCTAssertTrue(isSystemKeychainRestoreSignTest)
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     restoreFixture()
     waitForLockedHome()
