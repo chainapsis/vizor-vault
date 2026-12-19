@@ -330,6 +330,8 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     owner.camera.observe(event, now_ms, decision.lock);
     owner.operation.observe(event, now_ms, decision.lock);
     setup_flow::observe(owner, event, now_ms, decision.lock);
+    extra_word::observe(owner, event, now_ms, decision.lock);
+    addition_flow::observe(owner, event, now_ms, decision.lock);
     let control = &mut owner.session_control;
     let mut flags = 0;
     if decision.admitted {

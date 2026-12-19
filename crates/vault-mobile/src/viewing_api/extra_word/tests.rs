@@ -1945,8 +1945,13 @@ fn wake_exactly_at_deadline_acts_while_retry_is_still_ahead() {
     assert_eq!(normal.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
     assert_ne!(vault_work_faults(), 0);
     drop(claim);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 122_002, FRONT, 0);
     finish_clean(ticket);
+}
 
+#[test]
+fn wake_at_sleep_budget_deadline_acts_while_retry_is_still_ahead() {
+    let _global = crate::global_c_abi_test_guard();
     // Ten-second sleep-gap budget: a retry placed after the grace deadline must
     // not hide the ending when WAKE lands exactly on that grace deadline.
     let (ticket2, _) = setup_base(2_000);
@@ -1975,5 +1980,6 @@ fn wake_exactly_at_deadline_acts_while_retry_is_still_ahead() {
     let budget = vault_extra_word_snapshot(ticket2);
     assert_eq!(budget.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
     drop(claim2);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 133_002, FRONT, 0);
     finish_clean(ticket2);
 }
