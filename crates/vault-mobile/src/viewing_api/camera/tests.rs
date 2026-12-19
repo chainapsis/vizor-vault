@@ -1190,6 +1190,54 @@ fn close_wake_steps_up_and_acknowledgement_ends_the_timer() {
 }
 
 #[test]
+fn user_lock_and_detached_close_a_held_camera() {
+    let _guard = crate::global_c_abi_test_guard();
+    foreground_at(0);
+    let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let locked = at(LIFECYCLE_USER_LOCK, 10, FRONT, 0);
+    assert_eq!(locked.status, VaultNativeStatus::Ok);
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_CLOSING);
+    assert_eq!(snap.actions, 0);
+    with_owner(|owner| {
+        assert!(!frame_admitted(
+            owner,
+            1,
+            VAULT_CAMERA_PURPOSE_UNIFIED,
+            Some(1)
+        ));
+    });
+    assert_eq!(
+        at(LIFECYCLE_CAMERA_CAPTURE_CLOSED, 11, FRONT, camera).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        crate::vault_camera_snapshot(camera).phase,
+        VAULT_CAMERA_PHASE_CLOSED
+    );
+
+    for destroyed in [0, 1] {
+        reset_slot();
+        let camera = streaming(1, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+        let detached = at(LIFECYCLE_DETACHED, 5, FRONT, destroyed);
+        assert_eq!(detached.status, VaultNativeStatus::Ok);
+        assert_ne!(detached.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+        let snap = crate::vault_camera_snapshot(camera);
+        assert_eq!(snap.phase, VAULT_CAMERA_PHASE_CLOSING);
+        assert_eq!(snap.actions, 0);
+        with_owner(|owner| {
+            assert!(!frame_admitted(
+                owner,
+                1,
+                VAULT_CAMERA_PURPOSE_UNIFIED,
+                Some(1)
+            ));
+        });
+    }
+}
+
+#[test]
 fn lock_prevents_resume_and_frames_after_unsafe_device_state() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);

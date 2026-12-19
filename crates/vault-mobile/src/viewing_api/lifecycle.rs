@@ -257,16 +257,22 @@ fn lifecycle_event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecy
         LIFECYCLE_USER_LOCK => user_lock(now_ms, facts, arg != 0),
         LIFECYCLE_CLOSE_HIDDEN => close_hidden(now_ms),
         LIFECYCLE_SETTLE => settled(now_ms),
-        // Native already covered the screen it is replacing.
-        LIFECYCLE_DETACHED => VaultLifecycleResult::new(
-            LIFECYCLE_EFFECT_END_OWNERS
-                | if arg != 0 {
-                    LEAVE_EFFECTS & !LIFECYCLE_EFFECT_COVER
-                } else {
-                    0
-                },
-            0,
-        ),
+        // Native already covered the screen it is replacing. A held camera
+        // still closes, whatever the argument.
+        LIFECYCLE_DETACHED => {
+            if let Ok(mut owner) = healthy_lock() {
+                owner.camera.close_for_lifecycle();
+            }
+            VaultLifecycleResult::new(
+                LIFECYCLE_EFFECT_END_OWNERS
+                    | if arg != 0 {
+                        LEAVE_EFFECTS & !LIFECYCLE_EFFECT_COVER
+                    } else {
+                        0
+                    },
+                0,
+            )
+        }
         _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
     }
 }
@@ -520,6 +526,9 @@ fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
     if cleanup_if_poisoned() {
         crate::wallet_api::invalidate_pending();
         return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+    }
+    if let Ok(mut owner) = healthy_lock() {
+        owner.camera.close_for_lifecycle();
     }
     let ticket = match session::user_lock(now_ms, facts, painted) {
         Ok(ticket) => ticket,

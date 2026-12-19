@@ -774,6 +774,24 @@ impl CameraOwner {
         slot.snapshot()
     }
 
+    /// A detach or user Lock closes any held capture and releases a
+    /// registered slot without native work. A cleanup fault stays sticky.
+    pub(super) fn close_for_lifecycle(&mut self) {
+        if self.slot.as_ref().is_some_and(|slot| {
+            slot.fault != VAULT_CAMERA_FAULT_CLEANUP && slot.phase == VAULT_CAMERA_PHASE_REGISTERED
+        }) {
+            self.slot = None;
+            return;
+        }
+        let Some(slot) = self.slot.as_mut() else {
+            return;
+        };
+        if slot.fault == VAULT_CAMERA_FAULT_CLEANUP || !slot.live() || slot.closed {
+            return;
+        }
+        slot.ensure_close(VaultNativeStatus::Ok);
+    }
+
     fn pending_effects(&self) -> u32 {
         let Some(slot) = self.slot.as_ref() else {
             return 0;
