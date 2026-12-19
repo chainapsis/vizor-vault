@@ -333,6 +333,8 @@ enum {
 #define VAULT_SETUP_FLAG_BORROW_OPEN 128u
 #define VAULT_SETUP_FLAG_SAVE_COMMITTED 256u
 #define VAULT_SETUP_FLAG_RETIRED 512u
+#define VAULT_SETUP_FLAG_ADDITION_RENEWED 1024u
+#define VAULT_SETUP_FLAG_ADDITION_LOCKED 2048u
 #define VAULT_SETUP_FEEDBACK_NONE 0u
 #define VAULT_SETUP_FEEDBACK_INVALID_WORDS 1u
 #define VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED 2u
@@ -1278,7 +1280,7 @@ VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
  * VAULT_SETUP_ACTION_* bit, calls vault_setup_work for the bounded step bytes,
  * reports the result and acknowledges the exact ticket and action revision
  * with vault_setup_ack; an old or foreign acknowledgement is ignored. Rust
- * repeats the effect until that acknowledgement. Events 80..=84 report setup
+ * repeats the effect until that acknowledgement. Events 81..=83 report setup
  * lifecycle results and carry only scalars; results that need an action
  * revision use the matching vault_setup_* call. Word, quiz and restore-input
  * bytes are borrowed only inside one call and wiped; no token, index, word,

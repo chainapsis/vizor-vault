@@ -471,13 +471,55 @@
           }
         },
         {
+          "effects": [],
+          "op": "work.RELEASE_GRANT",
+          "reply": "NONE",
+          "snapshot": {
+            "action": "WORK",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "CANCELLED",
+            "phase": "CANCELLED",
+            "quiz_end": "CANCELLED",
+            "refusal": "NONE",
+            "revision": 13,
+            "round": 0,
+            "tries_left": 0
+          },
+          "work": {
+            "bytes": 32,
+            "kind": "RELEASE_GRANT"
+          }
+        },
+        {
           "effects": [
             "SETUP_CHANGED"
           ],
+          "op": "work_done.RELEASE_GRANT",
+          "reply": "CANCELLED",
+          "snapshot": {
+            "action": "RETIRE",
+            "cleanup": "NONE",
+            "flags": [
+              "CREDENTIAL_ACCEPTED"
+            ],
+            "outcome": "CANCELLED",
+            "phase": "CANCELLED",
+            "quiz_end": "CANCELLED",
+            "refusal": "NONE",
+            "revision": 14,
+            "round": 0,
+            "tries_left": 0
+          }
+        },
+        {
+          "effects": [],
           "op": "vault_setup_effects_done.clean",
           "reply": "CANCELLED",
           "snapshot": {
-            "action": "WORK",
+            "action": "NONE",
             "cleanup": "SETTLED",
             "flags": [
               "CREDENTIAL_ACCEPTED",
@@ -487,7 +529,7 @@
             "phase": "CANCELLED",
             "quiz_end": "CANCELLED",
             "refusal": "NONE",
-            "revision": 13,
+            "revision": 14,
             "round": 0,
             "tries_left": 0
           }
@@ -988,6 +1030,21 @@
       "bytes": 32,
       "name": "SAVE_ACK",
       "value": 7
+    },
+    {
+      "bytes": 17,
+      "name": "BIOMETRIC_RETIRE",
+      "value": 8
+    },
+    {
+      "bytes": 32,
+      "name": "SAVE_RELEASE",
+      "value": 9
+    },
+    {
+      "bytes": 32,
+      "name": "RELEASE_GRANT",
+      "value": 10
     }
   ]
 }

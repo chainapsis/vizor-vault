@@ -221,6 +221,7 @@ pub extern "C" fn vault_lifecycle_event(
             camera_permission::follow(event, &mut value);
             super::unified_flow::follow(now_ms, &mut value);
             operation::credential_follow(now_ms, &mut value);
+            setup_flow::finalize_deferred(now_ms);
             setup_flow::follow(now_ms, &mut value);
             value
         };
@@ -450,6 +451,7 @@ pub(super) fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLife
 /// and the single earliest wake, because native keeps one timer across all
 /// owners.
 pub(super) fn merge_credential_result(now_ms: u64, result: &mut VaultLifecycleResult) {
+    setup_flow::finalize_deferred(now_ms);
     address_flow::follow(now_ms, result);
     camera_permission::follow(u32::MAX, result);
     super::unified_flow::follow(now_ms, result);

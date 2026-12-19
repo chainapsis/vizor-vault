@@ -348,6 +348,8 @@ internal object SetupFlag {
     const val BORROW_OPEN = 128
     const val SAVE_COMMITTED = 256
     const val RETIRED = 512
+    const val ADDITION_RENEWED = 1024
+    const val ADDITION_LOCKED = 2048
 }
 
 internal object SetupFeedback {

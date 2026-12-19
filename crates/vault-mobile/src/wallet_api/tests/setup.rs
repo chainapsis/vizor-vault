@@ -26,6 +26,7 @@ fn snapshot(ticket: u64) -> VaultSetupSnapshot {
 }
 
 fn begin(ticket: u64, mode: u32, now_ms: u64) -> VaultLifecycleResult {
+    crate::storage::ensure_test_wallet_storage();
     crate::vault_setup_begin(ticket, mode, now_ms, FOREGROUND)
 }
 
@@ -359,6 +360,95 @@ fn drive_save_to_stage(ticket: u64, now_ms: u64) -> u32 {
     snap.revision
 }
 
+fn assert_internal_lifecycle(result: VaultLifecycleResult) {
+    assert_eq!(result.status, VaultNativeStatus::Internal);
+    assert_eq!(result.reply, VAULT_SETUP_OUTCOME_STORAGE);
+}
+
+#[test]
+fn panic_wrapper_contains_begin_panic() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::viewing_api::setup_flow::arm_setup_panic_for_test();
+    assert_internal_lifecycle(crate::vault_setup_begin(0, 0, 0, 0));
+}
+
+#[test]
+fn panic_wrapper_contains_snapshot_panic() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::viewing_api::setup_flow::arm_setup_panic_for_test();
+    let snap = snapshot(1);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_STORAGE);
+    assert_eq!(snap.refusal, VAULT_SETUP_REFUSAL_STORAGE);
+    assert_eq!(snap.action, 0);
+}
+
+#[test]
+fn panic_wrapper_contains_ack_panic() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::viewing_api::setup_flow::arm_setup_panic_for_test();
+    assert_internal_lifecycle(crate::vault_setup_ack(0, 0));
+}
+
+#[test]
+fn panic_wrapper_contains_action_panic() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::viewing_api::setup_flow::arm_setup_panic_for_test();
+    assert_internal_lifecycle(crate::vault_setup_action(0, 0, 0, 0, 0, 0));
+}
+
+#[test]
+fn panic_wrapper_contains_token_panic() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::viewing_api::setup_flow::arm_setup_panic_for_test();
+    assert_eq!(
+        unsafe { crate::vault_setup_token(0, std::ptr::null_mut()) },
+        VaultNativeStatus::Internal
+    );
+}
+
+#[test]
+fn panic_wrapper_contains_submit_panic() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::viewing_api::setup_flow::arm_setup_panic_for_test();
+    assert_internal_lifecycle(unsafe {
+        crate::vault_setup_submit(0, std::ptr::null(), 0, std::ptr::null(), 0, 0)
+    });
+}
+
+#[test]
+fn panic_wrapper_contains_erased_panic() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::viewing_api::setup_flow::arm_setup_panic_for_test();
+    assert_internal_lifecycle(crate::vault_setup_erased(0, 0, 0, 0, 0));
+}
+
+#[test]
+fn panic_wrapper_contains_work_panic() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::viewing_api::setup_flow::arm_setup_panic_for_test();
+    let value = crate::vault_setup_work(0);
+    assert_eq!(value.status, VaultNativeStatus::Internal);
+    assert_eq!(value.work, VAULT_SETUP_WORK_NONE);
+    assert!(value.bytes.data.is_null());
+}
+
+#[test]
+fn panic_wrapper_contains_work_done_panic() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::viewing_api::setup_flow::arm_setup_panic_for_test();
+    assert_internal_lifecycle(unsafe {
+        crate::vault_setup_work_done(0, 0, 0, 0, std::ptr::null(), 0, 0)
+    });
+}
+
+#[test]
+fn panic_wrapper_contains_effects_done_panic() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::viewing_api::setup_flow::arm_setup_panic_for_test();
+    assert_internal_lifecycle(crate::vault_setup_effects_done(0, 0, 0));
+}
+
 #[test]
 fn begin_states_are_explicit_and_invalid_tickets_are_refused() {
     let _guard = crate::lock_process_owner_for_test();
@@ -484,6 +574,7 @@ fn credential_child_failures_end_with_their_explicit_outcome() {
         assert_eq!(snap.outcome, expected_outcome);
         assert_eq!(snap.refusal, refusal);
         assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+        let _ = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 1);
         let _ = crate::vault_work_end(child);
         let _ = crate::vault_work_end(ticket);
     }
@@ -504,6 +595,10 @@ fn completed_child_without_a_valid_grant_returns_to_the_choice() {
         assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CHOICE);
         assert_eq!(
             action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW).reply,
+            VAULT_SETUP_OUTCOME_CANCELLED
+        );
+        assert_eq!(
+            crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 1).reply,
             VAULT_SETUP_OUTCOME_CANCELLED
         );
         let _ = crate::vault_work_end(child);
@@ -2392,6 +2487,183 @@ fn setup_grant_and_staged_handle_are_released_on_every_terminal_ending() {
 }
 
 #[test]
+fn ack_before_worker_result_accepts_the_exact_pending_work_and_revision() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    let commit_revision = drive_save_to_stage(ticket, NOW);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+    assert_eq!(snap.revision, commit_revision);
+    let acknowledged = crate::vault_setup_ack(ticket, commit_revision);
+    assert_eq!(acknowledged.reply, VAULT_SETUP_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, 0);
+    let committed = work_done_with_revision(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_COMMIT,
+        VAULT_SETUP_WORK_RESULT_OK,
+        commit_revision,
+        &[1],
+        NOW + 1,
+    );
+    assert_eq!(committed.reply, VAULT_SETUP_OUTCOME_NONE);
+    let (kind, _, _) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_ACK);
+}
+
+#[test]
+fn choose_quiz_error_erases_the_stuck_borrow_and_ends_the_flow() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let (_words, _packet) = drive_to_quiz(ticket, NOW);
+    crate::vault_api::setup_draft_reset();
+    let failed = action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, 0, NOW + 1);
+    assert_eq!(failed.reply, VAULT_SETUP_OUTCOME_STORAGE);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_SECRET_ERASE);
+    assert_eq!(
+        erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW + 2).status,
+        VaultNativeStatus::Ok
+    );
+    let seen = drive_terminal_releases(ticket, NOW + 3);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+    assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    assert_eq!(snapshot(ticket).flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
+}
+
+#[test]
+fn ended_work_ticket_revokes_the_flow_and_unblocks_the_next_setup() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let (_, _words) = drive_to_words(ticket, NOW);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_SECRET_ERASE);
+    assert_eq!(
+        erased(ticket, SETUP_CAUSE_INTERRUPTED, true, NOW + 1).status,
+        VaultNativeStatus::Ok
+    );
+    let seen = drive_terminal_releases(ticket, NOW + 2);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+    assert_eq!(
+        crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 3).reply,
+        VAULT_SETUP_OUTCOME_INTERRUPTED
+    );
+    let next = begin_create();
+    assert_eq!(snapshot(next).phase, VAULT_SETUP_PHASE_CHOICE);
+    let _ = crate::vault_work_end(next);
+}
+
+#[test]
+fn effects_done_requires_a_terminal_flow_and_changes_nothing_while_active() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let before = snapshot(ticket);
+    let refused = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 1);
+    assert_eq!(refused.reply, VAULT_SETUP_OUTCOME_INVALID_REQUEST);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_CHOICE);
+    assert_eq!(snap.action, before.action);
+    assert_eq!(snap.revision, before.revision);
+    assert_eq!(snap.flags & VAULT_SETUP_FLAG_RETIRED, 0);
+    assert_eq!(snap.cleanup, 0);
+    // The live flow still works normally after the refused retirement.
+    let child = credential_ticket();
+    assert_eq!(
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW + 1).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CREDENTIAL);
+}
+
+#[test]
+fn effects_done_fault_keeps_cleanup_uncertain_outcome() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let (_words, packet) = drive_to_quiz(ticket, NOW);
+    let answer = correct_position(&packet, &_words);
+    action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, answer, NOW);
+    let failed = erased(ticket, SETUP_CAUSE_EXPOSURE, false, NOW + 1);
+    assert_eq!(failed.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+    let fault = crate::vault_setup_effects_done(
+        ticket,
+        FOREGROUND | crate::VAULT_FACT_CLEANUP_FAULT,
+        NOW + 2,
+    );
+    assert_eq!(fault.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(snap.cleanup, 2);
+}
+
+#[test]
+fn late_cleanup_of_first_setup_never_erases_the_second_setup_draft() {
+    let _guard = crate::lock_process_owner_for_test();
+    let first = begin_create();
+    let child = credential_ticket();
+    choose_method(first, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    child_done(first, child, 1, Some(AUTH), NOW);
+    assert_eq!(
+        action(first, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1).reply,
+        VAULT_SETUP_OUTCOME_CANCELLED
+    );
+    let seen = drive_terminal_releases(first, NOW + 2);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        crate::vault_setup_effects_done(first, FOREGROUND, NOW + 3).reply,
+        VAULT_SETUP_OUTCOME_CANCELLED
+    );
+    assert_eq!(crate::vault_work_end(first), VaultNativeStatus::Ok);
+    assert_eq!(crate::vault_work_end(child), VaultNativeStatus::Ok);
+
+    let second = begin_create();
+    let child2 = credential_ticket();
+    choose_method(second, child2, VAULT_SETUP_METHOD_PIN, false, NOW + 4);
+    child_done(second, child2, 1, Some(AUTH), NOW + 4);
+    assert_eq!(snapshot(second).phase, VAULT_SETUP_PHASE_INTRODUCTION);
+
+    // Late teardown facts and results addressed to the first setup arrive
+    // after the second setup owns a new phrase draft.
+    let _ = crate::vault_setup_effects_done(
+        first,
+        FOREGROUND | crate::VAULT_FACT_CLEANUP_FAULT,
+        NOW + 5,
+    );
+    let _ = unsafe {
+        crate::vault_setup_work_done(
+            first,
+            VAULT_SETUP_WORK_RELEASE_GRANT,
+            VAULT_SETUP_WORK_RESULT_OK,
+            1,
+            [0u8].as_ptr(),
+            1,
+            NOW + 5,
+        )
+    };
+    let _ = crate::vault_setup_erased(first, 1, 0, 1, NOW + 5);
+    let _ = crate::vault_lifecycle_event(
+        crate::viewing_api::setup_flow::LIFECYCLE_SETUP_FLOW_END,
+        NOW + 5,
+        FOREGROUND,
+        first,
+    );
+
+    assert_eq!(snapshot(second).phase, VAULT_SETUP_PHASE_INTRODUCTION);
+    assert_eq!(
+        action(second, VAULT_SETUP_COMMAND_REVEAL_WORDS, 0, NOW + 6).reply,
+        VAULT_SETUP_OUTCOME_NONE
+    );
+    let (kind, _, words) = work(second);
+    assert_eq!(kind, VAULT_SETUP_WORK_DRAFT_WORDS);
+    assert_eq!(words.len(), 48, "second setup still reads its own draft");
+}
+
+#[test]
 fn secret_holders_account_for_the_setup_grant_and_wipe_on_release() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
@@ -2915,6 +3187,9 @@ fn rec_work_name(work: u32) -> &'static str {
         VAULT_SETUP_WORK_BIOMETRIC_BIND => "BIOMETRIC_BIND",
         VAULT_SETUP_WORK_SAVE_COMMIT => "SAVE_COMMIT",
         VAULT_SETUP_WORK_SAVE_ACK => "SAVE_ACK",
+        VAULT_SETUP_WORK_BIOMETRIC_RETIRE => "BIOMETRIC_RETIRE",
+        VAULT_SETUP_WORK_SAVE_RELEASE => "SAVE_RELEASE",
+        VAULT_SETUP_WORK_RELEASE_GRANT => "RELEASE_GRANT",
         _ => "UNKNOWN",
     }
 }
@@ -2932,6 +3207,8 @@ fn rec_flags(flags: u32) -> Vec<&'static str> {
         (VAULT_SETUP_FLAG_BORROW_OPEN, "BORROW_OPEN"),
         (VAULT_SETUP_FLAG_SAVE_COMMITTED, "SAVE_COMMITTED"),
         (VAULT_SETUP_FLAG_RETIRED, "RETIRED"),
+        (VAULT_SETUP_FLAG_ADDITION_RENEWED, "ADDITION_RENEWED"),
+        (VAULT_SETUP_FLAG_ADDITION_LOCKED, "ADDITION_LOCKED"),
     ] {
         if flags & bit != 0 {
             names.push(name);
@@ -3154,7 +3431,31 @@ fn setup_steps_fixture_is_recorded_from_the_state_machine() {
         &erased_clean,
         None,
     );
-    let retired = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 1);
+    let (kind, _, grant) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
+    rec_step(
+        &mut create_steps,
+        "work.RELEASE_GRANT",
+        ticket,
+        "NONE",
+        0,
+        Some((kind, grant.len())),
+    );
+    let released = work_done(
+        ticket,
+        VAULT_SETUP_WORK_RELEASE_GRANT,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[0],
+        NOW + 1,
+    );
+    rec_result(
+        &mut create_steps,
+        "work_done.RELEASE_GRANT",
+        ticket,
+        &released,
+        None,
+    );
+    let retired = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 2);
     rec_result(
         &mut create_steps,
         "vault_setup_effects_done.clean",
@@ -3441,6 +3742,9 @@ fn setup_steps_fixture_is_recorded_from_the_state_machine() {
             {"name": rec_work_name(VAULT_SETUP_WORK_BIOMETRIC_BIND), "value": VAULT_SETUP_WORK_BIOMETRIC_BIND, "bytes": 17},
             {"name": rec_work_name(VAULT_SETUP_WORK_SAVE_COMMIT), "value": VAULT_SETUP_WORK_SAVE_COMMIT, "bytes": 32},
             {"name": rec_work_name(VAULT_SETUP_WORK_SAVE_ACK), "value": VAULT_SETUP_WORK_SAVE_ACK, "bytes": 32},
+            {"name": rec_work_name(VAULT_SETUP_WORK_BIOMETRIC_RETIRE), "value": VAULT_SETUP_WORK_BIOMETRIC_RETIRE, "bytes": 17},
+            {"name": rec_work_name(VAULT_SETUP_WORK_SAVE_RELEASE), "value": VAULT_SETUP_WORK_SAVE_RELEASE, "bytes": 32},
+            {"name": rec_work_name(VAULT_SETUP_WORK_RELEASE_GRANT), "value": VAULT_SETUP_WORK_RELEASE_GRANT, "bytes": 32},
         ],
         "flows": [
             {"name": "setup.create", "steps": create_steps},
