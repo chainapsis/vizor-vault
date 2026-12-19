@@ -6354,12 +6354,6 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   }
 
   func hostIngressOpened() {
-    // Rust opens the ingress inside the selection acknowledgement. Frames come
-    // on a later main turn, after the reply, as from a real capture session.
-    DispatchQueue.main.async { [weak self] in self?.submitSelectedContinuation() }
-  }
-
-  private func submitSelectedContinuation() {
     guard !closed, let continuation = pendingSelectedContinuation else { return }
     guard coordinator.resumeTransferred() else { return }
     let snapshot = bridge.cameraAdapter.snapshot(cameraId)
@@ -6369,7 +6363,11 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       session: ObjectIdentifier(cameraFixture),
       root: ObjectIdentifier(self), preview: ObjectIdentifier(surface))
     pendingSelectedContinuation = nil
-    waitForActiveAndSubmit(selectedTail: continuation, remaining: 400)
+    // Rust opens the ingress inside the selection acknowledgement. Frames come
+    // on a later main turn, after the reply, as from a real capture session.
+    DispatchQueue.main.async { [weak self] in
+      self?.waitForActiveAndSubmit(selectedTail: continuation, remaining: 400)
+    }
   }
 
   private func waitForActiveAndSubmit(selectedTail continuation: [String], remaining: Int) {
