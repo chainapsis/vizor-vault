@@ -437,6 +437,205 @@
           "work": 0
         }
       ]
+    },
+    {
+      "kind": 1,
+      "name": "credential.wrong_pin",
+      "purpose": 1,
+      "steps": [
+        {
+          "call": "begin",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 1,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "submit",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 2,
+            "outcome": 0,
+            "revision": 2,
+            "ticket": 1
+          },
+          "work": 1
+        },
+        {
+          "call": "work_done",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 16,
+            "outcome": 0,
+            "revision": 3,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "probe",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 256,
+            "outcome": 0,
+            "revision": 4,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "step",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 256,
+            "outcome": 0,
+            "revision": 5,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "step",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 6,
+            "ticket": 1
+          },
+          "work": 0
+        }
+      ]
+    },
+    {
+      "kind": 1,
+      "name": "credential.lock",
+      "purpose": 1,
+      "steps": [
+        {
+          "call": "begin",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 1,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "lock",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1024,
+            "outcome": 0,
+            "revision": 2,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "cancel",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 5,
+            "revision": 3,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "ack_action",
+          "effects": [],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 5,
+            "revision": 3,
+            "ticket": 1
+          },
+          "work": 0
+        }
+      ]
+    },
+    {
+      "kind": 6,
+      "name": "credential.cancel",
+      "purpose": 6,
+      "steps": [
+        {
+          "call": "begin",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 1,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "cancel",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 5,
+            "revision": 2,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "ack_action",
+          "effects": [],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 5,
+            "revision": 2,
+            "ticket": 1
+          },
+          "work": 0
+        }
+      ]
     }
   ],
   "schema": "vault.flow-steps.v1",

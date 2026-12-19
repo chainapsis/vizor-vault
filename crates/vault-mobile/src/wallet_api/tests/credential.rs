@@ -4,8 +4,8 @@ use crate::viewing_api::address_flow::{
     LIFECYCLE_WORK_DONE, LIFECYCLE_WORK_FAILED,
 };
 use crate::viewing_api::lifecycle::{
-    LIFECYCLE_BACKGROUND, LIFECYCLE_EFFECT_CANCEL_APPROVAL, LIFECYCLE_EFFECT_EXPIRE_APPROVAL,
-    LIFECYCLE_ROUND_SETTLED, LIFECYCLE_WAKE,
+    LIFECYCLE_ACTIVE, LIFECYCLE_BACKGROUND, LIFECYCLE_EFFECT_CANCEL_APPROVAL,
+    LIFECYCLE_EFFECT_EXPIRE_APPROVAL, LIFECYCLE_ROUND_SETTLED, LIFECYCLE_USER_LOCK, LIFECYCLE_WAKE,
 };
 use crate::viewing_api::*;
 
@@ -412,7 +412,7 @@ fn selected_phrase_flow() -> (Vec<u8>, Vec<u8>, u64) {
 
 fn assert_wrong_pin_then_matching_retry(ticket: u64, root: &[u8]) {
     const WRONG_PIN: &[u8] = b"999999";
-    for attempt in 0..6 {
+    for attempt in 0..5 {
         let issued = token(ticket);
         let submitted = submit(ticket, &issued, NOW);
         assert_eq!(submitted.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
@@ -448,7 +448,7 @@ fn assert_wrong_pin_then_matching_retry(ticket: u64, root: &[u8]) {
         assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
         assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_PROMPT);
         assert_eq!(prompt(ticket).feedback, VAULT_CREDENTIAL_FEEDBACK_MISMATCH);
-        if attempt < 5 {
+        if attempt < 4 {
             assert_eq!(prompt(ticket).delay_ms, 0);
         } else {
             assert!(prompt(ticket).delay_ms > 0);
@@ -495,6 +495,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
     {
         let _guard = crate::lock_process_owner_for_test();
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        assert_eq!(call(6, [&[]; 8]).code, OK);
         let (ticket, result) = begin(
             VAULT_CREDENTIAL_KIND_UNLOCK,
             VAULT_CREDENTIAL_PURPOSE_UNLOCK,
@@ -599,7 +600,7 @@ fn undelivered_result_without_a_credential_flow_never_sets_credential_effect() {
     let _guard = crate::lock_process_owner_for_test();
     let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
     let facts = FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
-    crate::viewing_api::lifecycle_delivery_failed();
+    crate::viewing_api::lifecycle::lifecycle_delivery_failed();
     let active = crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW, facts, 0);
     assert_eq!(active.status, VaultNativeStatus::Ok);
     assert_eq!(
@@ -1926,6 +1927,7 @@ fn record_wrong_pin_flow() -> serde_json::Value {
     use serde_json::json;
     let _guard = crate::lock_process_owner_for_test();
     let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
     let ticket = credential_ticket();
     let mut steps = Vec::new();
     let result = begin_with(
@@ -1969,6 +1971,7 @@ fn record_lock_flow() -> serde_json::Value {
     use serde_json::json;
     let _guard = crate::lock_process_owner_for_test();
     let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
     let ticket = credential_ticket();
     let mut steps = Vec::new();
     let result = begin_with(
