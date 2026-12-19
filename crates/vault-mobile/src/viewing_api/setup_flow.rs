@@ -565,15 +565,10 @@ impl SetupFlow {
 
     fn issue_next_terminal(&mut self) {
         self.pending_work = VAULT_SETUP_WORK_NONE;
-        let step = loop {
-            match self.terminal_plan.pop_front() {
-                Some(step) => break step,
-                None => {
-                    self.action = 0;
-                    self.unacked = false;
-                    return;
-                }
-            }
+        let Some(step) = self.terminal_plan.pop_front() else {
+            self.action = 0;
+            self.unacked = false;
+            return;
         };
         match step {
             TerminalStep::ReleaseGrant => {
@@ -1344,6 +1339,7 @@ fn test_panic_point() {
 
 fn panic_lock() {
     crate::wallet_api::invalidate_pending();
+    crate::vault_api::reset_draft();
     let _ = crate::viewing_api::wallet_selection::lock();
 }
 
@@ -2225,7 +2221,7 @@ fn choose_quiz(
             flow.quiz_chosen = true;
             flow.pending_quiz = Some(pending);
             flow.quiz_generation = issue.generation;
-            flow.quiz_tries_left = u32::from(issue.remaining);
+            flow.quiz_tries_left = issue.remaining;
             flow.feedback = if correct {
                 VAULT_SETUP_FEEDBACK_QUIZ_CORRECT
             } else {
@@ -3198,12 +3194,12 @@ fn setup_work_inner(ticket: u64) -> VaultSetupWork {
     if is_word_work && covered {
         return empty();
     }
-    if work == VAULT_SETUP_WORK_SAVE_COMMIT && action == VAULT_SETUP_ACTION_WORK {
-        if let Some(flow) = owner.setup.flow.as_mut()
-            && let Some(save) = flow.save.as_mut()
-        {
-            save.commit_started = true;
-        }
+    if work == VAULT_SETUP_WORK_SAVE_COMMIT
+        && action == VAULT_SETUP_ACTION_WORK
+        && let Some(flow) = owner.setup.flow.as_mut()
+        && let Some(save) = flow.save.as_mut()
+    {
+        save.commit_started = true;
     }
     let bytes = match work {
         VAULT_SETUP_WORK_DRAFT_WORDS => {
@@ -3879,11 +3875,10 @@ fn save_work_done(
                 && status == VAULT_SETUP_WORK_RESULT_OK
                 && bytes.len() >= 32
                 && bytes[..32].iter().any(|byte| *byte != 0)
+                && let Some(save) = flow.save.as_mut()
             {
-                if let Some(save) = flow.save.as_mut() {
-                    save.staged_handle = Zeroizing::new(bytes[..32].to_vec());
-                    save.authorization.zeroize();
-                }
+                save.staged_handle = Zeroizing::new(bytes[..32].to_vec());
+                save.authorization.zeroize();
             }
             flow.settle(Phase::Failed, outcome, refusal, VAULT_SETUP_ACTION_RETIRE);
             flow.cleanup = if cleanup_uncertain { 2 } else { 0 };

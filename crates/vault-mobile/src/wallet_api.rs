@@ -949,12 +949,13 @@ pub(crate) fn setup_entry_prepare() -> Result<WalletSetupEntry, MultiWalletError
         .map_err(|_| MultiWalletError::InvalidDocument)?;
     let occupied = match document.as_ref() {
         None => false,
-        Some(bytes) => match VaultDocument::startup_hint(&bytes[..])? {
-            hint => matches!(
+        Some(bytes) => {
+            let hint = VaultDocument::startup_hint(&bytes[..])?;
+            matches!(
                 hint.screen(),
                 vault_store::multi_wallet::StartupScreen::Passcode
-            ),
-        },
+            )
+        }
     };
     if !occupied {
         if selection::lock() != VaultNativeStatus::Ok {

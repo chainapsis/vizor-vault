@@ -3833,13 +3833,12 @@ fn addition_lock_at_each_step_records_locked_and_revokes_the_claim() {
         if matches!(stage, "introduction" | "words" | "quiz" | "confirmed") {
             child_done(ticket, child, 1, Some(AUTH), NOW);
         }
-        let words;
-        let mut packet = Vec::new();
-        if matches!(stage, "words" | "quiz" | "confirmed") {
-            words = words_for_create(ticket, NOW);
+        let words = if matches!(stage, "words" | "quiz" | "confirmed") {
+            words_for_create(ticket, NOW)
         } else {
-            words = Vec::new();
-        }
+            Vec::new()
+        };
+        let mut packet = Vec::new();
         if matches!(stage, "quiz" | "confirmed") {
             packet = release_words(ticket, NOW);
         }
