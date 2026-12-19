@@ -1065,7 +1065,10 @@ fn wake_exactly_at_lock_deadline_acts_while_retry_is_still_ahead() {
     healthy_lock().unwrap().export_worker_claims = 1;
     let run = |deadline: u64, wake: u64, grace: bool| {
         let ticket = setup_active_ticket(deadline - 120_000);
-        assert_eq!(vault_addition_begin(ticket, 0, deadline - 120_000, FRONT).reply, 0);
+        assert_eq!(
+            vault_addition_begin(ticket, 0, deadline - 120_000, FRONT).reply,
+            0
+        );
         let cap = vault_addition_snapshot(ticket).revision;
         vault_addition_step(ticket, cap, deadline - 119_999);
         healthy_lock().unwrap().wallet = None;

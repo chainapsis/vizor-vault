@@ -521,6 +521,8 @@ fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
         .chain(owner.camera.wake(now_ms))
         .chain(owner.operation.wake(now_ms))
         .chain(owner.setup.wake(now_ms))
+        .chain(owner.extra_word.wake(now_ms))
+        .chain(owner.addition.wake(now_ms))
         .chain(crate::round_api::approval_wake(owner))
         .chain(crate::round_api::flow::next_wake(owner, now_ms))
         .min()
