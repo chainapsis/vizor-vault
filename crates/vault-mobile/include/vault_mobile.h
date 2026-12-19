@@ -251,6 +251,121 @@ enum {
 #define VAULT_CREDENTIAL_REASON_CAPTURE 7u
 #define VAULT_CREDENTIAL_PROMPT_DONE_BACK 1u
 #define VAULT_CREDENTIAL_PROMPT_DONE_CANCEL 2u
+#define VAULT_SETTINGS_OPERATION_ENABLE 1u
+#define VAULT_SETTINGS_OPERATION_DISABLE 2u
+#define VAULT_SETTINGS_OPERATION_POLICY 3u
+#define VAULT_SETTINGS_POLICY_CREDENTIAL 1u
+#define VAULT_SETTINGS_POLICY_THEN_BIOMETRICS 2u
+#define VAULT_SETTINGS_ACTION_POLICY_READ 1u
+#define VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT 2u
+#define VAULT_SETTINGS_ACTION_BIOMETRIC_BIND 4u
+#define VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT 8u
+#define VAULT_SETTINGS_ACTION_ROOT_READ 16u
+#define VAULT_SETTINGS_ACTION_PROBE 32u
+#define VAULT_SETTINGS_ACTION_STEP 64u
+#define VAULT_SETTINGS_ACTION_POLICY_WRITE 128u
+#define VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT 256u
+#define VAULT_SETTINGS_ACTION_CANCEL 512u
+#define VAULT_SETTINGS_WORK_NONE 0u
+#define VAULT_SETTINGS_WORK_POLICY_READ 1u
+#define VAULT_SETTINGS_WORK_POLICY_WRITE 2u
+#define VAULT_SETTINGS_WORK_BIOMETRIC_BIND 3u
+#define VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE 4u
+#define VAULT_SETTINGS_WORK_ROOT_READ 5u
+#define VAULT_SETTINGS_WORK_RESULT_OK 0u
+#define VAULT_SETTINGS_WORK_RESULT_FAILED 1u
+#define VAULT_SETTINGS_WORK_RESULT_UNREADABLE 2u
+#define VAULT_SETTINGS_WORK_RESULT_UNCERTAIN 3u
+#define VAULT_SETTINGS_WORK_RESULT_MISSING 4u
+#define VAULT_SETTINGS_WORK_RESULT_MISMATCH 5u
+#define VAULT_SETTINGS_WORK_RESULT_LOST 6u
+#define VAULT_SETTINGS_BIOMETRIC_SUCCESS 1u
+#define VAULT_SETTINGS_BIOMETRIC_CANCELLED 2u
+#define VAULT_SETTINGS_BIOMETRIC_MISMATCH 3u
+#define VAULT_SETTINGS_BIOMETRIC_NONINTERACTIVE 4u
+#define VAULT_SETTINGS_BIOMETRIC_ERROR 5u
+#define VAULT_SETTINGS_BIOMETRIC_UNAVAILABLE 6u
+#define VAULT_SETTINGS_BIOMETRIC_INVALIDATED 7u
+#define VAULT_SETTINGS_BIOMETRIC_LOCKOUT 8u
+#define VAULT_SETTINGS_BIOMETRIC_STORAGE 9u
+#define VAULT_SETTINGS_BIOMETRIC_NOT_CONFIGURED 10u
+#define VAULT_SETTINGS_OUTCOME_NONE 0u
+#define VAULT_SETTINGS_OUTCOME_COMPLETED 1u
+#define VAULT_SETTINGS_OUTCOME_CANCELLED 2u
+#define VAULT_SETTINGS_OUTCOME_ABSENT 3u
+#define VAULT_SETTINGS_OUTCOME_STORAGE 4u
+#define VAULT_SETTINGS_OUTCOME_STALE 5u
+#define VAULT_SETTINGS_OUTCOME_STALE_OPERATION 6u
+#define VAULT_SETTINGS_OUTCOME_BUSY 7u
+#define VAULT_SETTINGS_OUTCOME_INACTIVE 8u
+#define VAULT_SETTINGS_OUTCOME_EXPIRED 9u
+#define VAULT_SETTINGS_OUTCOME_UNAVAILABLE 10u
+#define VAULT_SETTINGS_OUTCOME_INVALID_REQUEST 11u
+#define VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN 12u
+#define VAULT_SETTINGS_OUTCOME_DENIED 13u
+#define VAULT_SETTINGS_REASON_USER 1u
+#define VAULT_SETTINGS_REASON_BACKGROUND 2u
+#define VAULT_SETTINGS_REASON_LOCK 3u
+#define VAULT_SETTINGS_REASON_EXPIRED 4u
+#define VAULT_SETTINGS_REASON_SELECTION_REPLACED 5u
+#define VAULT_SETTINGS_REASON_DETACHED 6u
+#define VAULT_SETTINGS_REASON_CAPTURE 7u
+#define VAULT_SETTINGS_FEEDBACK_NONE 0u
+#define VAULT_SETTINGS_FEEDBACK_MISMATCH 1u
+#define VAULT_SETTINGS_FEEDBACK_DUPLICATE 2u
+#define VAULT_SETTINGS_FEEDBACK_DELAYED 3u
+#define VAULT_PRESENTATION_WRITE_ACTION_ROOT_READ 1u
+#define VAULT_PRESENTATION_WRITE_ACTION_STEP 2u
+#define VAULT_PRESENTATION_WRITE_ACTION_CANCEL 4u
+#define VAULT_PRESENTATION_WRITE_WORK_NONE 0u
+#define VAULT_PRESENTATION_WRITE_WORK_ROOT_READ 1u
+#define VAULT_PRESENTATION_WRITE_WORK_RESULT_OK 0u
+#define VAULT_PRESENTATION_WRITE_WORK_RESULT_FAILED 1u
+#define VAULT_PRESENTATION_WRITE_WORK_RESULT_UNREADABLE 2u
+#define VAULT_PRESENTATION_WRITE_WORK_RESULT_UNCERTAIN 3u
+#define VAULT_PRESENTATION_WRITE_WORK_RESULT_MISSING 4u
+#define VAULT_PRESENTATION_WRITE_WORK_RESULT_LOST 5u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_NONE 0u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED 1u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED 2u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT 3u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE 4u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_STALE 5u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_INVALID_REQUEST 6u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_BUSY 7u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_INACTIVE 8u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED 9u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN 10u
+#define VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED 11u
+#define VAULT_PRESENTATION_WRITE_REASON_USER 1u
+#define VAULT_PRESENTATION_WRITE_REASON_BACKGROUND 2u
+#define VAULT_PRESENTATION_WRITE_REASON_LOCK 3u
+#define VAULT_PRESENTATION_WRITE_REASON_EXPIRED 4u
+#define VAULT_PRESENTATION_WRITE_REASON_SELECTION_REPLACED 5u
+#define VAULT_PRESENTATION_WRITE_REASON_DETACHED 6u
+#define VAULT_PRESENTATION_WRITE_REASON_CAPTURE 7u
+#define VAULT_APPEARANCE_WORK_OK 0u
+#define VAULT_APPEARANCE_WORK_FAILED 1u
+#define VAULT_APPEARANCE_WORK_UNAVAILABLE 2u
+#define VAULT_APPEARANCE_OUTCOME_COMPLETED 1u
+#define VAULT_APPEARANCE_OUTCOME_UNAVAILABLE 2u
+#define VAULT_APPEARANCE_OUTCOME_STALE 3u
+#define VAULT_APPEARANCE_THEME_SYSTEM 0u
+#define VAULT_APPEARANCE_THEME_LIGHT 1u
+#define VAULT_APPEARANCE_THEME_DARK 2u
+#define VAULT_RETIREMENT_OUTCOME_REMOVED 1u
+#define VAULT_RETIREMENT_OUTCOME_CANCELLED 2u
+#define VAULT_RETIREMENT_OUTCOME_ABSENT 3u
+#define VAULT_RETIREMENT_OUTCOME_BUSY 4u
+#define VAULT_RETIREMENT_OUTCOME_INACTIVE 5u
+#define VAULT_RETIREMENT_OUTCOME_STORAGE 6u
+#define VAULT_RETIREMENT_OUTCOME_STALE 7u
+#define VAULT_RETIREMENT_OUTCOME_INVALID_REQUEST 8u
+#define VAULT_RETIREMENT_OUTCOME_EXPIRED 9u
+#define VAULT_RETIREMENT_OUTCOME_DENIED 10u
+#define VAULT_RETIREMENT_OUTCOME_CLEANUP_UNCERTAIN 11u
+#define VAULT_RETIREMENT_OUTCOME_CONSUMED 12u
+#define VAULT_RETIREMENT_OUTCOME_UNAVAILABLE 13u
 #define VAULT_SETUP_MODE_CREATE 1u
 #define VAULT_SETUP_MODE_RESTORE 2u
 #define VAULT_SETUP_PHASE_CHOICE 1u
@@ -343,6 +458,72 @@ enum {
 #define VAULT_SETUP_FLAG_RETIRED 512u
 #define VAULT_SETUP_FLAG_ADDITION_RENEWED 1024u
 #define VAULT_SETUP_FLAG_ADDITION_LOCKED 2048u
+#define VAULT_EXTRA_WORD_PHASE_INPUT 1u
+#define VAULT_EXTRA_WORD_PHASE_PREPARING 2u
+#define VAULT_EXTRA_WORD_PHASE_COMMITTING 3u
+#define VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP 4u
+#define VAULT_EXTRA_WORD_PHASE_CANCELLING 5u
+#define VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT 6u
+#define VAULT_EXTRA_WORD_PHASE_OPENED 7u
+#define VAULT_EXTRA_WORD_PHASE_CANCELLED 8u
+#define VAULT_EXTRA_WORD_PHASE_CLOSED 9u
+#define VAULT_EXTRA_WORD_PHASE_FAILED 10u
+#define VAULT_EXTRA_WORD_ACTION_INPUT 1u
+#define VAULT_EXTRA_WORD_ACTION_PREPARE 2u
+#define VAULT_EXTRA_WORD_ACTION_COMMIT 4u
+#define VAULT_EXTRA_WORD_ACTION_CANCEL 8u
+#define VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT 16u
+#define VAULT_EXTRA_WORD_ACTION_RETIRE 32u
+#define VAULT_EXTRA_WORD_FEEDBACK_NONE 0u
+#define VAULT_EXTRA_WORD_FEEDBACK_MISMATCH 1u
+#define VAULT_EXTRA_WORD_FEEDBACK_INVALID 2u
+#define VAULT_EXTRA_WORD_FEEDBACK_LIMIT 3u
+#define VAULT_EXTRA_WORD_OUTCOME_NONE 0u
+#define VAULT_EXTRA_WORD_OUTCOME_OPENED 1u
+#define VAULT_EXTRA_WORD_OUTCOME_CANCELLED 2u
+#define VAULT_EXTRA_WORD_OUTCOME_CLOSED 3u
+#define VAULT_EXTRA_WORD_OUTCOME_ABSENT 4u
+#define VAULT_EXTRA_WORD_OUTCOME_BUSY 5u
+#define VAULT_EXTRA_WORD_OUTCOME_INACTIVE 6u
+#define VAULT_EXTRA_WORD_OUTCOME_EXPIRED 7u
+#define VAULT_EXTRA_WORD_OUTCOME_DENIED 8u
+#define VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE 9u
+#define VAULT_EXTRA_WORD_OUTCOME_STORAGE 10u
+#define VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN 11u
+#define VAULT_EXTRA_WORD_OUTCOME_STALE 12u
+#define VAULT_EXTRA_WORD_OUTCOME_INVALID_REQUEST 13u
+#define VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY 1u
+#define VAULT_EXTRA_WORD_FLAG_CONTEXT_ACTIVE 2u
+#define VAULT_EXTRA_WORD_FLAG_RETRYING 4u
+#define VAULT_EXTRA_WORD_FLAG_CLOSING_AFTER_INPUT 8u
+#define VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN 16u
+#define VAULT_EXTRA_WORD_FLAG_RETIRED 32u
+#define VAULT_ADDITION_PHASE_CAPACITY 1u
+#define VAULT_ADDITION_PHASE_TRANSFERRING 2u
+#define VAULT_ADDITION_PHASE_LOCKING 3u
+#define VAULT_ADDITION_PHASE_LOCKED 4u
+#define VAULT_ADDITION_PHASE_FULL 5u
+#define VAULT_ADDITION_PHASE_CANCELLED 6u
+#define VAULT_ADDITION_PHASE_FAILED 7u
+#define VAULT_ADDITION_ACTION_CHECK_CAPACITY 1u
+#define VAULT_ADDITION_ACTION_TRANSFER 2u
+#define VAULT_ADDITION_ACTION_LOCK 4u
+#define VAULT_ADDITION_ACTION_RETIRE 8u
+#define VAULT_ADDITION_OUTCOME_NONE 0u
+#define VAULT_ADDITION_OUTCOME_LOCKED 1u
+#define VAULT_ADDITION_OUTCOME_FULL 2u
+#define VAULT_ADDITION_OUTCOME_CANCELLED 3u
+#define VAULT_ADDITION_OUTCOME_BUSY 4u
+#define VAULT_ADDITION_OUTCOME_INACTIVE 5u
+#define VAULT_ADDITION_OUTCOME_STALE 6u
+#define VAULT_ADDITION_OUTCOME_STORAGE 7u
+#define VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN 8u
+#define VAULT_ADDITION_OUTCOME_ABSENT 9u
+#define VAULT_ADDITION_OUTCOME_INVALID_REQUEST 10u
+#define VAULT_ADDITION_FLAG_PAINTED 1u
+#define VAULT_ADDITION_FLAG_CLEANUP_UNCERTAIN 2u
+#define VAULT_ADDITION_FLAG_LOCK_OWED 4u
+#define VAULT_ADDITION_FLAG_RETIRED 8u
 #define VAULT_SETUP_FEEDBACK_NONE 0u
 #define VAULT_SETUP_FEEDBACK_INVALID_WORDS 1u
 #define VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED 2u
@@ -1339,6 +1520,116 @@ VaultCameraSnapshot vault_camera_snapshot(uint64_t camera);
 VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
     uint64_t now_ms, uint32_t facts);
 
+/* Biometric settings, policy writes and wallet settings. These calls are
+ * additive: they are inert with no live settings flow on the registered
+ * credential-kind ticket. Every result carries the action revision and one
+ * explicit outcome; native never derives an answer from effect bits. */
+typedef struct VaultSettingsSnapshot {
+  uint64_t ticket;
+  uint32_t operation; /* VAULT_SETTINGS_OPERATION_* */
+  uint32_t action; /* VAULT_SETTINGS_ACTION_* */
+  uint32_t target; /* VAULT_SETTINGS_POLICY_* for a policy write */
+  uint32_t revision; /* action revision for every result and acknowledgement */
+  uint32_t outcome; /* VAULT_SETTINGS_OUTCOME_*; zero while active */
+} VaultSettingsSnapshot;
+typedef struct VaultSettingsPrompt {
+  uint32_t method; /* credential method */
+  uint32_t feedback; /* VAULT_SETTINGS_FEEDBACK_* */
+  uint32_t reserved;
+  uint32_t reserved2;
+  uint64_t delay_ms;
+} VaultSettingsPrompt;
+typedef struct VaultSettingsWork {
+  uint32_t status; /* VaultNativeStatus value */
+  uint32_t work; /* VAULT_SETTINGS_WORK_* */
+  uint32_t revision; /* snapshot revision this work belongs to */
+  uint32_t reserved;
+  VaultMobileBuffer bytes; /* identity or identity+target; free with vault_mobile_free */
+} VaultSettingsWork;
+VaultSettingsSnapshot vault_settings_snapshot(uint64_t ticket);
+VaultSettingsPrompt vault_settings_prompt(uint64_t ticket);
+VaultSettingsWork vault_settings_work(uint64_t ticket);
+uint32_t vault_settings_token(uint64_t ticket, uint8_t *out);
+VaultLifecycleResult vault_settings_begin(uint64_t ticket, uint32_t operation,
+    uint32_t target, const uint8_t *session, size_t session_len,
+    uint64_t now_ms, uint32_t facts, const uint8_t *clock, size_t clock_len);
+VaultLifecycleResult vault_settings_submit(uint64_t ticket,
+    const uint8_t *token, size_t token_len, uint64_t now_ms);
+VaultLifecycleResult vault_settings_probe(uint64_t ticket,
+    const uint8_t *credential, size_t credential_len, uint64_t now_ms);
+VaultLifecycleResult vault_settings_work_done(uint64_t ticket, uint32_t work,
+    uint32_t status, uint32_t revision, const uint8_t *bytes, size_t len,
+    uint64_t now_ms);
+VaultLifecycleResult vault_settings_biometric_done(uint64_t ticket,
+    uint32_t revision, uint32_t outcome, uint64_t now_ms);
+VaultLifecycleResult vault_settings_step(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_settings_cancel(uint64_t ticket, uint32_t reason,
+    uint64_t now_ms);
+VaultLifecycleResult vault_settings_ack_action(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+
+/* Presentation write, appearance ticket and retirement mapping. These calls are
+ * additive and inert with no live presentation flow on the registered
+ * credential-kind ticket. Every result carries the action revision and one
+ * explicit outcome; native never derives an answer from effect bits.
+ *
+ * VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED (11) means command 33 proved the
+ * wallet document changed, but command 11 readback could not verify the new
+ * presentation (for example the session was locked away). It is durable, not
+ * a failure: native must not show a failure, must not repeat the write, and
+ * should read the name and picture again after unlock. Outcome numbers are
+ * decoded per surface: 11 is INVALID_REQUEST in settings and
+ * CLEANUP_UNCERTAIN in retirement; never share the number between surfaces. */
+typedef struct VaultPresentationWriteSnapshot {
+  uint64_t ticket;
+  uint32_t action; /* VAULT_PRESENTATION_WRITE_ACTION_* */
+  uint32_t revision;
+  uint32_t outcome; /* VAULT_PRESENTATION_WRITE_OUTCOME_* */
+} VaultPresentationWriteSnapshot;
+typedef struct VaultPresentationWriteWork {
+  uint32_t status;
+  uint32_t work; /* VAULT_PRESENTATION_WRITE_WORK_* */
+  uint32_t revision;
+  uint32_t reserved;
+  VaultMobileBuffer bytes;
+} VaultPresentationWriteWork;
+VaultLifecycleResult vault_presentation_write_begin(uint64_t ticket,
+    const uint8_t *session, size_t session_len,
+    const uint8_t *name, size_t name_len, uint32_t avatar,
+    uint64_t now_ms, uint32_t facts, const uint8_t *clock, size_t clock_len);
+VaultPresentationWriteSnapshot vault_presentation_write_snapshot(uint64_t ticket);
+VaultPresentationWriteWork vault_presentation_write_work(uint64_t ticket);
+VaultLifecycleResult vault_presentation_write_work_done(uint64_t ticket,
+    uint32_t work, uint32_t status, uint32_t revision,
+    const uint8_t *bytes, size_t len, uint64_t now_ms);
+VaultLifecycleResult vault_presentation_write_step(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_presentation_write_cancel(uint64_t ticket,
+    uint32_t reason, uint64_t now_ms);
+VaultLifecycleResult vault_presentation_write_ack_action(uint64_t ticket,
+    uint32_t revision, uint64_t now_ms);
+
+typedef struct VaultAppearanceTicket {
+  uint32_t status;
+  uint64_t ticket;
+  uint64_t deadline_ms;
+} VaultAppearanceTicket;
+typedef struct VaultAppearanceResult {
+  uint32_t status;
+  uint32_t outcome; /* VAULT_APPEARANCE_OUTCOME_* */
+  uint32_t theme; /* VAULT_APPEARANCE_THEME_* */
+  uint32_t apply; /* one only for a current, in-budget observed palette */
+} VaultAppearanceResult;
+VaultAppearanceTicket vault_appearance_begin(uint64_t now_ms);
+VaultAppearanceResult vault_appearance_finish(uint64_t ticket, uint32_t work_status,
+    uint32_t theme, uint64_t now_ms);
+
+typedef struct VaultRetirementResult {
+  uint32_t status;
+  uint32_t outcome; /* VAULT_RETIREMENT_OUTCOME_* */
+  uint32_t reserved;
+} VaultRetirementResult;
+VaultRetirementResult vault_retirement_result(uint32_t outcome,
+    uint32_t target_current);
 /* Setup and recovery parent owner. The additive surface keeps
  * VaultFlowSnapshot unchanged and owns one effect bit, SETUP_CHANGED (bit 31).
  * Native reads VaultSetupSnapshot and executes its ordered
@@ -1507,6 +1798,62 @@ typedef struct VaultAddressVerificationResult {
  * Only the FLOW_PRESENTING phase permits showing the result. Erase owned result
  * copies after use. No UFVK/diversifier index is returned. */
 VaultAddressVerificationResult vault_address_verify(uint64_t ticket);
+
+/* Extra-word input capability and hidden-context owner. A one-use 32-byte
+ * capability is copied to out[32] only in INPUT on a live ticket; snapshots,
+ * effects and replies carry numbers only. All bytes are borrowed for one call
+ * and zeroized by native on return. */
+typedef struct VaultExtraWordSnapshot {
+  uint64_t ticket;
+  uint32_t phase; /* VAULT_EXTRA_WORD_PHASE_* */
+  uint32_t action; /* VAULT_EXTRA_WORD_ACTION_* */
+  uint32_t revision;
+  uint32_t outcome; /* VAULT_EXTRA_WORD_OUTCOME_* */
+  uint32_t feedback; /* VAULT_EXTRA_WORD_FEEDBACK_* */
+  uint32_t flags; /* VAULT_EXTRA_WORD_FLAG_* */
+  uint64_t close_ticket;
+  uint64_t reserved;
+} VaultExtraWordSnapshot;
+typedef struct VaultAdditionSnapshot {
+  uint64_t ticket;
+  uint32_t phase; /* VAULT_ADDITION_PHASE_* */
+  uint32_t action; /* VAULT_ADDITION_ACTION_* */
+  uint32_t revision;
+  uint32_t outcome; /* VAULT_ADDITION_OUTCOME_* */
+  uint32_t flags; /* VAULT_ADDITION_FLAG_* */
+  uint32_t reserved;
+} VaultAdditionSnapshot;
+VaultExtraWordSnapshot vault_extra_word_snapshot(uint64_t ticket);
+VaultLifecycleResult vault_extra_word_begin(uint64_t ticket, uint64_t now_ms,
+    uint32_t facts);
+uint32_t vault_extra_word_token(uint64_t ticket, uint8_t *out);
+VaultLifecycleResult vault_extra_word_submit(uint64_t ticket,
+    const uint8_t *token, size_t token_len,
+    const uint8_t *first, size_t first_len,
+    const uint8_t *confirmation, size_t confirmation_len,
+    uint64_t now_ms, uint32_t facts);
+VaultLifecycleResult vault_extra_word_prepare(uint64_t ticket, uint32_t revision,
+    const uint8_t *payload, size_t len, uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_commit(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_fail(uint64_t ticket, uint32_t revision,
+    uint32_t outcome, uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_cancel(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_close(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_ack(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+VaultLifecycleResult vault_extra_word_effects_done(uint64_t ticket, uint32_t revision,
+    uint32_t facts, uint64_t now_ms);
+VaultAdditionSnapshot vault_addition_snapshot(uint64_t ticket);
+VaultLifecycleResult vault_addition_begin(uint64_t ticket, uint32_t painted,
+    uint64_t now_ms, uint32_t facts);
+VaultLifecycleResult vault_addition_step(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+VaultLifecycleResult vault_addition_cancel(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_addition_ack(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+VaultLifecycleResult vault_addition_effects_done(uint64_t ticket, uint32_t revision,
+    uint32_t facts, uint64_t now_ms);
 
 #ifdef __cplusplus
 }

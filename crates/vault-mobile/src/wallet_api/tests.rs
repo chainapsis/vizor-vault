@@ -5,9 +5,12 @@ mod account_network;
 mod addition;
 mod authorization;
 mod credential;
+mod extra_word;
 mod identity_activity;
 mod mutation;
+mod presentation;
 mod retirement;
+mod settings;
 mod setup;
 
 #[derive(Default)]
