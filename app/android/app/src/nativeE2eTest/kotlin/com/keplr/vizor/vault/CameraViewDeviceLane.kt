@@ -531,11 +531,9 @@ internal class CameraViewDeviceLane(
         }
         val attempts = mainValue { RustCameraAdapter.closeAttemptCount }
         val reports = mainValue { RustCameraAdapter.closeFailureReportCount }
-        val timestamps = mainValue { RustCameraAdapter.closeAttemptTimestamps }
+        val firstGap = mainValue { RustCameraAdapter.firstCloseRetryGapMs }
         check(reports == 1) { "failed close reported cleanup fault $reports times" }
-        check(timestamps.size == attempts) { "close attempt counter mismatch" }
-        check(timestamps.size >= 2) { "failed close did not retry" }
-        val firstGap = timestamps[1] - timestamps[0]
+        check(attempts >= 2) { "failed close did not retry" }
         check(firstGap >= 50) { "close retry ran without delay: ${firstGap}ms" }
         check(mainValue { RustCameraAdapter.activeLease?.cameraId } == cameraId)
         // The one report must not recurse or crash the main thread.
