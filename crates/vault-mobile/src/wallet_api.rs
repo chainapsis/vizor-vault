@@ -13,6 +13,8 @@ use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletActio
 
 mod addition;
 mod authorization;
+pub(crate) mod biometric_settings;
+pub(crate) mod presentation;
 mod settlement;
 pub(crate) mod steps;
 

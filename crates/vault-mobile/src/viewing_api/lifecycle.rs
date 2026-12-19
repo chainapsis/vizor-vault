@@ -143,7 +143,7 @@ pub struct VaultLifecycleResult {
 }
 
 impl VaultLifecycleResult {
-    pub(super) fn new(effects: u32, flags: u32) -> Self {
+    pub(crate) fn new(effects: u32, flags: u32) -> Self {
         Self {
             status: VaultNativeStatus::Ok,
             effects,
@@ -200,6 +200,8 @@ pub extern "C" fn vault_lifecycle_event(
         address_flow::follow(now_ms, &mut result);
         camera_permission::follow(event, &mut result);
         operation::credential_follow(now_ms, &mut result);
+        crate::wallet_api::biometric_settings::settings_follow(now_ms, &mut result);
+        crate::wallet_api::presentation::presentation_follow(now_ms, &mut result);
         result
     })
     .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
@@ -277,6 +279,12 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
         .camera_permission
         .observe(event, now_ms, decision.lock);
     owner.operation.observe(event, now_ms, decision.lock);
+    owner
+        .biometric_settings
+        .observe(event, now_ms, decision.lock);
+    owner
+        .presentation_write
+        .observe(event, now_ms, decision.lock);
     let control = &mut owner.session_control;
     let mut flags = 0;
     if decision.admitted {
@@ -311,7 +319,10 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     {
         result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
     }
-    if owner.operation.pending_effect() {
+    if owner.operation.pending_effect()
+        || owner.biometric_settings.pending_effect()
+        || owner.presentation_write.pending_effect()
+    {
         result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }
     if event == AutoLockEvent::Wake {
@@ -407,13 +418,16 @@ pub(super) fn wait(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLife
 
 /// Direct credential results carry every other owner's pending effect and the
 /// single earliest wake, because native keeps one timer across all owners.
-pub(super) fn merge_credential_result(now_ms: u64, result: &mut VaultLifecycleResult) {
+pub(crate) fn merge_credential_result(now_ms: u64, result: &mut VaultLifecycleResult) {
     address_flow::follow(now_ms, result);
     camera_permission::follow(u32::MAX, result);
     let Ok(owner) = healthy_lock() else {
         return;
     };
-    if owner.operation.pending_effect() {
+    if owner.operation.pending_effect()
+        || owner.biometric_settings.pending_effect()
+        || owner.presentation_write.pending_effect()
+    {
         result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }
     if let Some(wake) = next_wake(&owner, now_ms) {
@@ -436,6 +450,8 @@ fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
         .chain(owner.session_control.hold_wake())
         .chain(owner.camera_permission.wake(now_ms))
         .chain(owner.operation.wake(now_ms))
+        .chain(owner.biometric_settings.wake(now_ms))
+        .chain(owner.presentation_write.wake(now_ms))
         .chain(crate::round_api::approval_wake(owner))
         .chain(crate::round_api::flow::next_wake(owner, now_ms))
         .min()
@@ -504,6 +520,8 @@ fn drain(now_ms: u64) -> VaultLifecycleResult {
             owner.session_control.next_wake(now_ms).is_some()
                 || crate::round_api::flow::next_wake(owner, now_ms).is_some()
                 || owner.operation.wake(now_ms).is_some()
+                || owner.biometric_settings.wake(now_ms).is_some()
+                || owner.presentation_write.wake(now_ms).is_some()
         })
         .and_then(|owner| next_wake(&owner, now_ms))
         .unwrap_or(1);
@@ -556,6 +574,12 @@ fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
         owner
             .operation
             .revoke(operation::VAULT_CREDENTIAL_REASON_LOCK);
+        owner
+            .biometric_settings
+            .revoke(crate::wallet_api::biometric_settings::VAULT_SETTINGS_REASON_LOCK);
+        owner
+            .presentation_write
+            .revoke(crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_REASON_LOCK);
         if owner.session_control.keeps_frame() {
             result.effects = LIFECYCLE_EFFECT_RETIRE;
         }
@@ -618,6 +642,8 @@ pub(crate) fn lifecycle_delivery_failed() {
         crate::round_api::flow::step_undelivered(&mut owner);
         address_flow::undelivered(&mut owner);
         owner.operation.undelivered();
+        owner.biometric_settings.undelivered();
+        owner.presentation_write.undelivered();
     }
 }
 
