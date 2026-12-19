@@ -115,6 +115,10 @@ pub const LIFECYCLE_FLAG_ADMITTED: u32 = 1;
 pub const LIFECYCLE_FLAG_DRAIN: u32 = 2;
 /// The pending permission prompt consumed this Android leave hint.
 pub const LIFECYCLE_FLAG_USER_LEAVE_CONSUMED: u32 = 4;
+/// `vault_flow_selected_event` only: this exact selected request mailbox is
+/// live and owns the scanProgress/scanReady event, so native omits the direct
+/// sharedSpendEvent and relies on the mailbox hint and read.
+pub const LIFECYCLE_FLAG_SELECTED_MAILBOX: u32 = 8;
 
 const LOCK_EFFECTS: u32 =
     LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_PUBLISH;
@@ -190,6 +194,12 @@ pub extern "C" fn vault_lifecycle_event(
         if (LIFECYCLE_SCAN_START..LIFECYCLE_EFFECTS_DONE).contains(&event) {
             return address_flow::event(event, now_ms, facts, arg);
         }
+        if (super::unified_flow::LIFECYCLE_UNIFIED_SCAN_START
+            ..=super::unified_flow::LIFECYCLE_UNIFIED_EFFECTS_DONE)
+            .contains(&event)
+        {
+            return super::unified_flow::event(event, now_ms, facts, arg);
+        }
         if (camera_permission::LIFECYCLE_PERMISSION_REQUEST
             ..=camera_permission::LIFECYCLE_USER_LEAVE)
             .contains(&event)
@@ -199,6 +209,7 @@ pub extern "C" fn vault_lifecycle_event(
         let mut result = lifecycle_event(event, now_ms, facts, arg);
         address_flow::follow(now_ms, &mut result);
         camera_permission::follow(event, &mut result);
+        super::unified_flow::follow(now_ms, &mut result);
         result
     })
     .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
@@ -587,6 +598,7 @@ pub(crate) fn lifecycle_delivery_failed() {
         owner.session_control.drain_undelivered();
         crate::round_api::flow::step_undelivered(&mut owner);
         address_flow::undelivered(&mut owner);
+        super::unified_flow::undelivered(&mut owner);
     }
 }
 

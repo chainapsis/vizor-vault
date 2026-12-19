@@ -76,18 +76,13 @@ fn with_round_zero_intake_context<T>(
     apply(context)
 }
 
-fn adopt_unified_first(neutral: VaultNativeToken, fragment: &str) -> VaultRoundScanResult {
-    // SAFETY: The owned fragment remains readable for this call.
-    unsafe { crate::vault_unified_scan_adopt_round(neutral, fragment.as_ptr(), fragment.len()) }
+fn adopt_unified_first(fragment: &str) -> VaultRoundScanResult {
+    let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(fragment));
+    crate::viewing_api::unified_flow::test_adopt_round(ticket)
 }
 
 fn assert_fresh_neutral_admission() {
-    let fresh = crate::vault_unified_scan_begin();
-    assert_eq!(fresh.status, VaultNativeStatus::Ok);
-    assert_eq!(
-        crate::vault_native_cancel_handle(fresh.lease),
-        VaultNativeStatus::Ok
-    );
+    crate::viewing_api::unified_flow::test_fresh_flow_available();
 }
 
 #[test]
@@ -114,11 +109,9 @@ fn ordinary_and_unified_collecting_survive_elapsed_presentation_time() {
         VaultNativeStatus::Ok
     );
 
-    let neutral = crate::vault_unified_scan_begin();
-    assert_eq!(neutral.status, VaultNativeStatus::Ok);
-
+    let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(&fragments[0]));
     age_neutral_round_metadata_past_timeout();
-    let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
+    let adopted = crate::viewing_api::unified_flow::test_adopt_round(ticket);
     assert_eq!(adopted.status, VaultNativeStatus::Pending);
 
     for fragment in &fragments[1..] {
@@ -143,9 +136,9 @@ fn ordinary_and_unified_collecting_survive_elapsed_presentation_time() {
 fn unified_camera_and_hidden_barriers_do_not_add_a_deadline() {
     let _guard = crate::lock_process_owner_for_test();
     let fragments = intake_tests::abi_unified_fragments(80);
-    let neutral = crate::vault_unified_scan_begin();
+    let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(&fragments[0]));
     age_neutral_round_metadata_past_timeout();
-    let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
+    let adopted = crate::viewing_api::unified_flow::test_adopt_round(ticket);
     assert_eq!(adopted.status, VaultNativeStatus::Pending);
     for fragment in &fragments[1..] {
         // SAFETY: Each owned fragment remains readable for this call.
@@ -173,9 +166,7 @@ fn cancelled_unified_collecting_cannot_accept_another_fragment() {
     let _guard = crate::lock_process_owner_for_test();
     let fragments = intake_tests::abi_unified_fragments(80);
     assert!(fragments.len() > 1);
-    let neutral = crate::vault_unified_scan_begin();
-
-    let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
+    let adopted = adopt_unified_first(&fragments[0]);
     assert_eq!(adopted.status, VaultNativeStatus::Pending);
 
     assert_eq!(
@@ -195,8 +186,7 @@ fn cancelled_unified_camera_and_hidden_barriers_reject_the_selected_owner() {
     for expire_hidden in [false, true] {
         let _guard = crate::lock_process_owner_for_test();
         let fragment = intake_tests::abi_unified_single_fragment();
-        let neutral = crate::vault_unified_scan_begin();
-        let adopted = adopt_unified_first(neutral.lease, &fragment);
+        let adopted = adopt_unified_first(&fragment);
         assert_eq!(adopted.status, VaultNativeStatus::Ok);
 
         if expire_hidden {
@@ -2537,9 +2527,7 @@ fn one_time_typed_round_hidden_ack_preserves_disabled_status_without_review_or_q
             let fragments = (0..encoder.fragment_count())
                 .map(|_| encoder.next_fragment().unwrap())
                 .collect::<Vec<_>>();
-            let neutral = crate::vault_unified_scan_begin();
-            assert_eq!(neutral.status, VaultNativeStatus::Ok);
-            let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
+            let adopted = adopt_unified_first(&fragments[0]);
             assert_eq!(adopted.status, VaultNativeStatus::Pending);
             for fragment in &fragments[1..] {
                 // SAFETY: Each public fragment remains readable for this synchronous call.

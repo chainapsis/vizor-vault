@@ -38,9 +38,19 @@ internal object NativeBridge {
 
     // Closed signing-round custody. All capabilities remain in Kotlin/native
     // memory and must never be serialized over a Flutter channel.
-    external fun unifiedScanBegin(): ByteArray?
-    external fun unifiedScanAdoptAddress(neutral: ByteArray, ticket: Long, address: ByteArray): Int
-    external fun unifiedScanAdoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray?
+    external fun unifiedScanAdoptAddress(ticket: Long): Int
+    external fun unifiedScanAdoptRound(ticket: Long): ByteArray?
+    external fun flowState(ticket: Long): Int
+    external fun flowProgress(ticket: Long): Long
+    external fun flowConsume(ticket: Long, revision: Int): Int
+    external fun unifiedReport(ticket: Long, report: Int, value: Int, extra: Int): ByteArray?
+    external fun flowCodeNamed(name: String): Int
+    external fun flowSelectedRead(ticket: Long, id: String, handle: String): String?
+    /** JNI result flags carry LIFECYCLE_FLAG_SELECTED_MAILBOX only for scanProgress/
+     *  scanReady while this exact selected request mailbox is live and not retired;
+     *  error, revoked, cleanupDelayed and ignored events leave it clear. */
+    external fun flowSelectedEvent(ticket: Long, event: ByteArray, handle: String, progress: Long): ByteArray?
+    external fun flowNotice(ticket: Long): String?
     external fun roundScanBegin(): ByteArray
     external fun roundScanFrame(scan: ByteArray, fragment: ByteArray): ByteArray
     external fun roundCameraStopped(scan: ByteArray): ByteArray

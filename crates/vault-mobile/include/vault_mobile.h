@@ -104,6 +104,16 @@ enum {
 #define VAULT_LIFECYCLE_PERMISSION_DENIED 44u
 #define VAULT_LIFECYCLE_PERMISSION_FAILED 45u
 #define VAULT_LIFECYCLE_USER_LEAVE 46u
+#define VAULT_LIFECYCLE_UNIFIED_SCAN_START 47u
+#define VAULT_LIFECYCLE_UNIFIED_CAMERA_QUIET 48u
+#define VAULT_LIFECYCLE_UNIFIED_CAMERA_CLOSED 49u
+#define VAULT_LIFECYCLE_UNIFIED_SELECTED 50u
+#define VAULT_LIFECYCLE_UNIFIED_WORK_FAILED 51u
+#define VAULT_LIFECYCLE_UNIFIED_SELECTION_SEEN 52u
+#define VAULT_LIFECYCLE_UNIFIED_CANCEL 53u
+#define VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN 54u
+#define VAULT_LIFECYCLE_UNIFIED_SELECTED_RETIRED 55u
+#define VAULT_LIFECYCLE_UNIFIED_EFFECTS_DONE 56u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_END_OWNERS 4u
@@ -127,6 +137,12 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE 1048576u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED 2097152u
 #define VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED 4194304u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE 8388608u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE 16777216u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER 33554432u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE 67108864u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED 134217728u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER 268435456u
 #define VAULT_FLOW_SCANNING 1u
 #define VAULT_FLOW_STOPPING 2u
 #define VAULT_FLOW_CANDIDATE 3u
@@ -134,6 +150,43 @@ enum {
 #define VAULT_FLOW_CLOSING 6u
 #define VAULT_FLOW_DRAINED 7u
 #define VAULT_FLOW_CLOSED 8u
+#define VAULT_UNIFIED_PHASE_NONE 0u
+#define VAULT_UNIFIED_PHASE_SCANNING 1u
+#define VAULT_UNIFIED_PHASE_STOPPING 2u
+#define VAULT_UNIFIED_PHASE_CANDIDATE 3u
+#define VAULT_UNIFIED_PHASE_TRANSFERRING 4u
+#define VAULT_UNIFIED_PHASE_HANDOFF 5u
+#define VAULT_UNIFIED_PHASE_PASSIVE 6u
+#define VAULT_UNIFIED_PHASE_CLOSING 7u
+#define VAULT_UNIFIED_PHASE_DRAINED 8u
+#define VAULT_UNIFIED_PHASE_CLOSED 9u
+#define VAULT_UNIFIED_KIND_NONE 0u
+#define VAULT_UNIFIED_KIND_ADDRESS 1u
+#define VAULT_UNIFIED_KIND_REQUEST 2u
+#define VAULT_FLOW_CODE_NONE 0u
+#define VAULT_FLOW_CODE_UNSUPPORTED_QR 1u
+#define VAULT_FLOW_CODE_PAYMENT_LINK 2u
+#define VAULT_FLOW_CODE_ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK 6u
+#define VAULT_FLOW_CODE_CANCELLED 9u
+#define VAULT_FLOW_CODE_UNAVAILABLE 12u
+#define VAULT_FLOW_CODE_STORAGE 14u
+#define VAULT_FLOW_CODE_NATIVE 15u
+#define VAULT_FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED 16u
+#define VAULT_FLOW_FLAG_CONSUMED 1u
+#define VAULT_FLOW_FLAG_MAILBOX_SCANNING 16u
+#define VAULT_FLOW_FLAG_MAILBOX_READY 32u
+#define VAULT_FLOW_FLAG_MAILBOX_ERROR 64u
+#define VAULT_FLOW_FLAG_MAILBOX_REVOKED 128u
+#define VAULT_FLOW_FLAG_MAILBOX_RETIRED 256u
+#define VAULT_FLOW_CONSUME_CONSUMED 1u
+#define VAULT_FLOW_CONSUME_CHANGED 2u
+#define VAULT_FLOW_CONSUME_BUSY 3u
+#define VAULT_FLOW_CONSUME_ABSENT 4u
+#define VAULT_FLOW_REPORT_PROGRESS 1u
+#define VAULT_FLOW_REPORT_READY 2u
+#define VAULT_FLOW_REPORT_FAILURE 3u
+#define VAULT_FLOW_REPORT_REVOKED 4u
+#define VAULT_FLOW_REPORT_FLOW_FAILURE 6u
 #define VAULT_LIFECYCLE_REPLY_LOCKED 1u
 #define VAULT_LIFECYCLE_REPLY_BUSY 2u
 #define VAULT_LIFECYCLE_REPLY_STORAGE 3u
@@ -162,6 +215,7 @@ enum {
 #define VAULT_LIFECYCLE_FLAG_ADMITTED 1u
 #define VAULT_LIFECYCLE_FLAG_DRAIN 2u
 #define VAULT_LIFECYCLE_FLAG_USER_LEAVE_CONSUMED 4u
+#define VAULT_LIFECYCLE_FLAG_SELECTED_MAILBOX 8u
 #define VAULT_CAMERA_OS_NOT_DETERMINED 1u
 #define VAULT_CAMERA_OS_DENIED 2u
 #define VAULT_CAMERA_OS_RESTRICTED 3u
@@ -224,6 +278,9 @@ enum {
 #define VAULT_FACT_DEVICE_SAFE 1024u
 #define VAULT_FACT_STALE 2048u
 #define VAULT_FACT_CAMERA_RETAINED 8192u
+#define VAULT_FACT_ADDRESS_ONLY 16384u
+#define VAULT_FACT_DELIBERATE 32768u
+#define VAULT_FACT_CAPTURE_CLOSED 65536u
 #define VAULT_ADMISSION_OK 0u
 #define VAULT_ADMISSION_STORAGE 1u
 #define VAULT_ADMISSION_INACTIVE 2u
@@ -670,18 +727,14 @@ VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle
 uint32_t vault_round_conceal_request(VaultNativeToken request_retire);
 uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);
 
-/* One neutral camera owner transferred exactly once into address verification
- * or round-zero request intake. Adoption invalidates the neutral token. Round
- * adoption returns a fresh selected token. Address adoption returns a status
- * and starts an address check on the unified scan's own live work ticket.
- * Invalid coarse input leaves neutral ownership live. Round adoption replays
- * the supplied first fragment once and returns post-replay frame_state 1, 2 or
- * 3; it does not acknowledge camera stop or hidden presentation. */
-VaultNativeLeaseResult vault_unified_scan_begin(void);
-uint32_t vault_unified_scan_adopt_address(VaultNativeToken neutral,
-    uint64_t ticket, const uint8_t *address, size_t len);
-VaultRoundScanResult vault_unified_scan_adopt_round(
-    VaultNativeToken neutral, const uint8_t *fragment, size_t len);
+/* Exact transfer of the candidate Rust classified for one unified-scan work
+ * ticket into address verification or round-zero request intake. Round
+ * adoption returns a fresh selected token and returns post-replay frame_state
+ * 1, 2 or 3; it does not acknowledge camera stop or hidden presentation.
+ * Address adoption returns a status and starts an address check on the same
+ * live ticket. Native passes no candidate bytes. */
+uint32_t vault_unified_scan_adopt_address(uint64_t ticket);
+VaultRoundScanResult vault_unified_scan_adopt_round(uint64_t ticket);
 
 /* Native recovery UI only. Creation, restoration and backup editing are
  * untimed while pending; reset/background clears the exact draft.
@@ -830,14 +883,47 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
  * and the facts read are FOREGROUND and CLEANUP_FAULT. A nonzero status refuses
  * the event and locks nothing. FLOW_CHANGED asks native to read the snapshot;
  * refusal is the status the check closes with, 0 for a plain cancel. Native
- * ends the ticket after the phase reads CLOSED. */
+ * ends the ticket after the phase reads CLOSED.
+ *
+ * The unified scan uses the same entry with UNIFIED_SCAN_START ..=
+ * UNIFIED_EFFECTS_DONE on its own live work ticket. Native relays camera,
+ * capture, selected-handoff and cancellation facts. Rust owns classification,
+ * candidate bytes, selection mailbox and retirement. */
 typedef struct VaultFlowSnapshot {
-  uint32_t phase; /* VAULT_FLOW_* */
-  uint32_t refusal;
+  uint32_t status;
+  uint32_t kind; /* VAULT_UNIFIED_KIND_* */
+  uint32_t phase; /* VAULT_FLOW_* or VAULT_UNIFIED_PHASE_* */
+  uint32_t revision; /* selected mailbox revision, 0 without one */
+  uint32_t unique_fragments;
+  uint32_t expected_fragments;
+  uint32_t guidance; /* VAULT_FLOW_CODE_* */
+  uint32_t detected_network;
+  uint32_t refusal; /* native status, or 0 */
+  uint32_t flags; /* VAULT_FLOW_FLAG_* */
 } VaultFlowSnapshot;
 VaultFlowSnapshot vault_flow_snapshot(uint64_t ticket);
+VaultFlowSnapshot vault_unified_flow_snapshot(uint64_t ticket);
+uint32_t vault_unified_flow_state(uint64_t ticket);
+uint64_t vault_unified_flow_progress(uint64_t ticket);
+/* Static UTF-8 flow code names; never freed by the caller. */
+uint32_t vault_flow_code_named(const uint8_t *name, size_t len);
+uint32_t vault_flow_consume(uint64_t ticket, uint32_t revision);
+VaultMobileBuffer vault_flow_selected_read(uint64_t ticket,
+    const uint8_t *id, size_t id_len, const uint8_t *handle, size_t handle_len);
+/* Applies one selected-request event. The reply's flags set
+ * VAULT_LIFECYCLE_FLAG_SELECTED_MAILBOX only for scanProgress or scanReady
+ * while this exact request's selected mailbox is live and not retired;
+ * native may omit the direct sharedSpendEvent only then. error, revoked,
+ * cleanupDelayed and ignored events leave the bit clear. */
+VaultLifecycleResult vault_flow_selected_event(uint64_t ticket,
+    const uint8_t *event, size_t len, const uint8_t *handle, size_t handle_len,
+    uint64_t progress);
+VaultMobileBuffer vault_flow_notice(uint64_t ticket);
+VaultMobileBuffer vault_flow_notice_ios(uint64_t ticket);
+VaultLifecycleResult vault_unified_report(uint64_t ticket, uint32_t report,
+    uint32_t value, uint32_t extra);
 /* One decoded QR text. Anything but an exact address keeps scanning. Rust
- * copies the first address; native keeps none. */
+ * copies the first candidate; native keeps none. */
 VaultLifecycleResult vault_flow_fragment(uint64_t ticket, const uint8_t *bytes,
     size_t len);
 

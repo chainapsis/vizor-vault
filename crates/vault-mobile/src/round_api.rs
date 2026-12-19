@@ -46,11 +46,12 @@ use carrier::{
     RoundOperation, RoundPrepared, RoundReassembler, RoundReceived, RoundRequest, RoundResponse,
 };
 pub(crate) use clock::validate_now_ms;
+pub(crate) use intake::adopt_unified_ticket_supported_locked;
+pub(super) use intake::replay_unified_first_fragment;
 pub(crate) use intake::scan_begin_supported;
 pub use intake::{
     acknowledge_hidden, camera_stopped, cancel_intake, scan_begin, scan_frame, scan_status,
 };
-pub(super) use intake::{adopt_unified_supported_locked, replay_unified_first_fragment};
 pub use prepared::{
     abort_prepared, commit_prepared, prepare_hidden, prepared_review, prepared_state,
 };

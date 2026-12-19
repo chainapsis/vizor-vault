@@ -21,6 +21,7 @@ pub(super) mod presentation;
 pub(super) mod privacy;
 pub(super) mod private_work;
 pub(super) mod session;
+pub mod unified_flow;
 pub use address_flow::{
     VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
 };
@@ -209,6 +210,7 @@ pub(super) struct ViewingOwner {
     private_work: private_work::Registry,
     address_flows: address_flow::AddressFlows,
     camera_permission: camera_permission::CameraPermission,
+    pub(super) unified_flows: unified_flow::UnifiedFlows,
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,
     presentation: presentation::Presentation,

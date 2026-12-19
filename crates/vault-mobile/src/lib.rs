@@ -75,7 +75,7 @@ pub use round_abi::{
     vault_round_scan_status, vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
 pub use storage::{vault_policy_setting, vault_storage_install};
-pub use unified_scan_api::{vault_unified_scan_adopt_address, vault_unified_scan_begin};
+pub use unified_scan_api::vault_unified_scan_adopt_address;
 pub use vault_api::{
     vault_custody_abort, vault_custody_complete_creation, vault_custody_complete_restore,
     vault_custody_create, vault_custody_dictionary, vault_custody_network_status,
@@ -86,7 +86,8 @@ pub use vault_api::{
 pub use viewing_api::admission::{
     VAULT_ADMISSION_BUSY, VAULT_ADMISSION_INACTIVE, VAULT_ADMISSION_OK, VAULT_ADMISSION_STORAGE,
     VAULT_ADMIT_CAMERA, VAULT_ADMIT_CLOSE, VAULT_ADMIT_OWNED, VAULT_ADMIT_READ, VAULT_ADMIT_RESUME,
-    VAULT_ADMIT_START, VAULT_FACT_CAMERA_OWNER, VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_FOREGROUND,
+    VAULT_ADMIT_START, VAULT_FACT_ADDRESS_ONLY, VAULT_FACT_CAMERA_OWNER, VAULT_FACT_CAPTURE_CLOSED,
+    VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_DELIBERATE, VAULT_FACT_DEVICE_SAFE, VAULT_FACT_FOREGROUND,
     VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION, VAULT_FACT_ROOT, VAULT_RETAIN_CLOSING,
     VAULT_RETAIN_ROOT_LOST, vault_admission, vault_qr_display, vault_work_retained,
 };
@@ -98,6 +99,7 @@ pub use viewing_api::private_work::{
     vault_work_fault, vault_work_faults, vault_work_pending, vault_work_phase,
     vault_work_retirement,
 };
+pub use viewing_api::unified_flow::*;
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
     VaultFlowSnapshot, VaultLifecycleResult, VaultPassphraseContextBeginResult,
