@@ -1,6 +1,9 @@
 use super::{
     super::{
-        camera_permission::*,
+        camera_permission::{
+            LIFECYCLE_EFFECT_PERMISSION_CHANGED, LIFECYCLE_PERMISSION_REQUEST,
+            VAULT_CAMERA_OS_NOT_DETERMINED, vault_permission_snapshot,
+        },
         private_work::*,
         session::{
             test_commands::*,

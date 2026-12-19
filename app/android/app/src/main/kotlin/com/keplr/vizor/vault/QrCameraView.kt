@@ -467,7 +467,9 @@ internal class QrCameraView(
             else -> VaultFailureCode.NATIVE
         }
         record.noteFailure(reason)
-        record.selectedBinding?.let { record.selectedMailbox?.failure(it, "error", reason) }
+        record.selectedBinding?.let { binding ->
+            activity.unifiedScans.selectedCaptureFailed(record.source.id, binding.handle, reason)
+        }
         if (Looper.myLooper() == Looper.getMainLooper()) receiveFatal(error, source)
         else postFrame(CameraDeliveryKind.FATAL, source, error = error)
     }
@@ -508,7 +510,7 @@ internal class QrCameraView(
     }
 
     fun closeForLifecycle() {
-        captureRecord?.let { if (!it.closedAndDrained) it.revokePending(); it.close {} } ?: run { closed = true }
+        captureRecord?.let { it.close {} } ?: run { closed = true }
     }
 
     fun stopForUnifiedTransfer(completion: (Result<CameraStopEvidence>) -> Unit) {

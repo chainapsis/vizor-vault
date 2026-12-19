@@ -571,7 +571,12 @@ def packaged_fixture_contract(app: Path) -> dict:
         if case == "pq16" and len(frames["frames"]) != 18:
             raise AdapterError("expected 18 PQ16 request frames")
         counts[case, round_index] = len(frames["frames"])
-    return {"requestCounts": counts, "urTypes": ur_types}
+    account_export_sha256 = {
+        case: committed[f"{case}/account-export.cbor"]["sha256"]
+        for case in EXPECTED_FIXTURE_CASES
+    }
+    return {"requestCounts": counts, "urTypes": ur_types,
+            "accountExportSha256": account_export_sha256}
 
 
 def test_command(manifest: Path, destination: str, selector: str, result: Path) -> list[str]:
@@ -798,7 +803,8 @@ def validate_ios_unknown_handoff(record: object) -> None:
         raise AdapterError("iOS rejected neutral capture did not drain and release exactly")
 
 
-def validate_app_evidence(value: object, profile: str, request_frame_count: int | list[int]) -> None:
+def validate_app_evidence(value: object, profile: str, request_frame_count: int | list[int],
+                          expected_pairing_sha256: str) -> None:
     if (not isinstance(value, dict) or value.get("schema") != "vault.ios-signing-round-app-e2e.v2"
             or value.get("network") != "testnet"
             or value.get("syntheticOnly") != SIGNING_SYNTHETIC_ONLY):
@@ -814,6 +820,8 @@ def validate_app_evidence(value: object, profile: str, request_frame_count: int 
             or signing.get("finishCalls") != expected_count
             or (sapling_cycle and signing.get("includesSaplingCycle") is not True)):
         raise AdapterError("application evidence does not match the executed signing profile")
+    if signing.get("pairingSha256") != expected_pairing_sha256:
+        raise AdapterError("signing-round evidence pairing digest differs from installed fixture")
     validate_final_home(signing.get("finalHome"))
     authorizations = signing.get("selectedAuthorizations")
     expected_authorization = {
@@ -1180,9 +1188,12 @@ def run_case(args: argparse.Namespace) -> dict:
                               suffix, simulator), exported, cycle, fixture_case, round_index, verifier,
                 fixture_contract["urTypes"]["roundResponse"]))
         actual_evidence, actual_evidence_sha = app_evidence(simulator, invocation, started)
+        pairing_case = ("nfkd-hidden-owned-transparent-two-round"
+                        if profile == "hidden-context" else "base-ordinary-ironwood")
         validate_app_evidence(
             actual_evidence, profile,
             [fixture_contract["requestCounts"][case_name, index] for case_name, index, _ in cycles],
+            fixture_contract["accountExportSha256"][pairing_case],
         )
         completion_receipt = {"selector": selector, "xcresultSha256": tree_digest(result_bundle),
                               "appEvidenceSha256": actual_evidence_sha,

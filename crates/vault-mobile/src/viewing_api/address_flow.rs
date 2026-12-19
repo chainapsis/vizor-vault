@@ -57,12 +57,22 @@ pub const FLOW_CLOSED: u32 = 8;
 
 pub(super) const CLOSE_EFFECTS: u32 = LIFECYCLE_EFFECT_FLOW_COVER | LIFECYCLE_EFFECT_FLOW_RETIRE;
 
-/// `refusal` is why the flow closes, or zero for a plain cancel.
+/// One read-only flow view. The address check uses `phase` and `refusal`;
+/// the unified flow also publishes its candidate kind, guidance, selected
+/// mailbox and flags. It holds no address, request bytes or token.
 #[repr(C)]
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VaultFlowSnapshot {
+    pub status: u32,
+    pub kind: u32,
     pub phase: u32,
+    pub revision: u32,
+    pub unique_fragments: u32,
+    pub expected_fragments: u32,
+    pub guidance: u32,
+    pub detected_network: u32,
     pub refusal: u32,
+    pub flags: u32,
 }
 
 struct AddressFlow {
@@ -99,6 +109,12 @@ pub(super) struct AddressFlows {
 impl AddressFlows {
     fn exact(&mut self, ticket: u64) -> Option<&mut AddressFlow> {
         self.current.as_mut().filter(|flow| flow.ticket == ticket)
+    }
+
+    pub(super) fn has_ticket(&self, ticket: u64) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|flow| flow.ticket == ticket)
     }
 
     /// Milliseconds until a running verification expires.
@@ -441,24 +457,37 @@ pub(crate) fn result_undelivered(ticket: u64) -> VaultNativeStatus {
 
 /// Reads one flow. A poisoned owner reads as drained, so every waiter hears
 /// the storage failure.
+fn empty_snapshot(phase: u32, refusal: u32) -> VaultFlowSnapshot {
+    VaultFlowSnapshot {
+        status: 0,
+        kind: 0,
+        phase,
+        revision: 0,
+        unique_fragments: 0,
+        expected_fragments: 0,
+        guidance: 0,
+        detected_network: 0,
+        refusal,
+        flags: 0,
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_flow_snapshot(ticket: u64) -> VaultFlowSnapshot {
     let Ok(mut owner) = healthy_lock() else {
-        return VaultFlowSnapshot {
-            phase: FLOW_DRAINED,
-            refusal: VaultNativeStatus::Internal as u32,
-        };
+        return empty_snapshot(FLOW_DRAINED, VaultNativeStatus::Internal as u32);
     };
-    owner.address_flows.exact(ticket).map_or(
-        VaultFlowSnapshot {
-            phase: FLOW_NONE,
-            refusal: 0,
-        },
-        |flow| VaultFlowSnapshot {
+    if let Some(flow) = owner.address_flows.exact(ticket) {
+        return VaultFlowSnapshot {
             phase: flow.phase,
             refusal: flow.refusal as u32,
-        },
-    )
+            ..empty_snapshot(0, 0)
+        };
+    }
+    if let Some(snapshot) = owner.unified_flows.snapshot(ticket) {
+        return snapshot;
+    }
+    empty_snapshot(FLOW_NONE, 0)
 }
 
 #[cfg(test)]
@@ -479,7 +508,21 @@ pub unsafe extern "C" fn vault_flow_fragment(
     len: usize,
 ) -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
-    if bytes.is_null() || len == 0 || len > address_api::MAX_CANDIDATE_BYTES {
+    if bytes.is_null() {
+        return result;
+    }
+    let unified = healthy_lock().ok().is_some_and(|owner| {
+        !owner.address_flows.has_ticket(ticket) && super::unified_flow::owns_ticket(&owner, ticket)
+    });
+    if unified {
+        if len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+            return super::unified_flow::fragment_too_large(ticket);
+        }
+        // SAFETY: The caller contract keeps the bounded region readable for `len` bytes.
+        let input = unsafe { std::slice::from_raw_parts(bytes, len) };
+        return super::unified_flow::fragment(ticket, input);
+    }
+    if len == 0 || len > address_api::MAX_CANDIDATE_BYTES {
         return result;
     }
     // SAFETY: The bounded caller-owned bytes satisfy this function's contract.

@@ -1369,6 +1369,7 @@ private enum IOSSigningRoundE2E {
   private static var scanBaselines: [[String: Int]] = []
   private static var nativeResults: [[String: Any]] = []
   private static var finalHome: [String: Any]?
+  private static var finalHomeObservationCount = 0
   private static var finalHomeSnapshot: (() -> IOSAppE2ERuntimeSnapshot)?
 
   static func configureFinalHomeSnapshot(_ snapshot: @escaping () -> IOSAppE2ERuntimeSnapshot) {
@@ -1386,9 +1387,11 @@ private enum IOSSigningRoundE2E {
         preconditionFailure("Missing canonical final-Home snapshot")
       }
       lock.lock()
+      finalHomeObservationCount += 1
       finalHome = [
         "source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
-        "canonicalOwnerPresent": snapshot.canonicalSigningOwner, "observations": 1,
+        "canonicalOwnerPresent": snapshot.canonicalSigningOwner,
+        "observations": finalHomeObservationCount,
         "unifiedOwnerPresent": snapshot.unifiedOwner, "unifiedPassivePresent": snapshot.unifiedPassive,
       ]
       lock.unlock()
@@ -1814,12 +1817,10 @@ private enum IOSSigningRoundE2E {
         ? systemSetupProtectedReads.map { $0 as Any } ?? NSNull()
         : setupProtectedReads,
       "selectedAuthorizations": selectedAuthorizations,
-      "syntheticOSAuthenticationPrompts": 0,
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
       "backgroundCompletionVerified": backgroundCompletionVerified,
-      "pairingSha256": usesHiddenContext
-        ? "467764c6187019581b591f2fe2f998fd268b6de857c9edefc92b808cc2f4cb69"
-        : "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf",
+      "pairingSha256": digest(pairing(caseName: usesHiddenContext
+        ? "nfkd-hidden-owned-transparent-two-round" : "base-ordinary-ironwood")),
     ]
   }
 
@@ -4318,13 +4319,17 @@ enum IOSAppE2E {
     sourcePartBoundary.recordNativeResponse(present: display || acknowledgement)
   }
 
-  static func recordUnifiedNativeAdoptionForE2E(token: VaultNativeToken, result: VaultRoundScanResult?) {
+  static func recordUnifiedNativeAdoptionForE2E(ticket: UInt64, result: VaultRoundScanResult?) {
     IOSFirstScanProbe.record("roundAdoptReturned", [
       "status": result.map { Int($0.status) } ?? -1,
       "frameState": result.map { Int($0.frame_state) } ?? -1,
     ])
     IOSCanonicalPairedE2E.recordAdoptionStatus(result?.status)
     guard let sourcePartBoundary else { return }
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { bytes in
+      bytes.copyBytes(from: withUnsafeBytes(of: ticket) { Array($0) }.suffix(32))
+    }
     sourcePartBoundary.recordNativeAdoption(token: token, result: result)
     writeEvidence()
   }
