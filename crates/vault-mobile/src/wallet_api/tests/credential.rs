@@ -1304,6 +1304,48 @@ fn reach_phrase_commit(ticket: u64, root: &[u8]) {
 }
 
 #[test]
+fn failed_enrollment_removal_after_committed_delete_ends_cleanup_uncertain() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_DELETE,
+        VAULT_CREDENTIAL_PURPOSE_DELETE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    complete_delete_proof(ticket, &root, NOW);
+    assert_eq!(
+        crate::vault_credential_step(ticket, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        snapshot(ticket).action,
+        VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT
+    );
+    let (work, identity) = work_bytes(ticket);
+    assert_eq!(work, VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE);
+    assert_eq!(identity.len(), 17);
+    let failed_remove = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE,
+        VAULT_CREDENTIAL_WORK_RESULT_FAILED,
+        &identity,
+        NOW + 1,
+    );
+    assert_eq!(
+        failed_remove.reply,
+        VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+    );
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(snap.action, 0);
+    end_ticket(ticket);
+}
+
+#[test]
 fn delete_flow_refused_before_step_ends_cancelled_without_retrying_commit() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _current) = open_account_wallet(NetworkId::Mainnet);
