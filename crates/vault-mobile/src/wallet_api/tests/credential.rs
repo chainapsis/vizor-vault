@@ -96,6 +96,7 @@ fn begin_with(
         VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
             | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+            | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
     ) {
         VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL
     } else {
@@ -1061,6 +1062,185 @@ fn delete_retires_log_before_commit_and_enrollment_only_after_changed() {
         VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
     );
     end_ticket(ticket);
+}
+
+#[test]
+fn account_reveal_verification_uses_kind_8_and_issues_no_grant() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let export_intent = [0x61u8; 32];
+    // SAFETY: The fixed test intent stays readable during this synchronous call.
+    let begun = unsafe {
+        crate::vault_custody_export_begin(1, export_intent.as_ptr(), export_intent.len())
+    };
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    let session = selected_session();
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &begun.lease.bytes,
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    complete_counter_write(ticket, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        complete_checkpoint(ticket, NOW).action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    assert_eq!(
+        complete_policy(ticket, &policy(false, 1), NOW).action,
+        VAULT_CREDENTIAL_ACTION_COMMIT
+    );
+    let (_, acknowledged) = finish_commit_ack(ticket, NOW);
+    assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+    let mut grant = [0u8; 32];
+    // SAFETY: `grant` is writable for 32 bytes during this synchronous call.
+    assert_eq!(
+        unsafe { crate::vault_credential_take_grant(ticket, grant.as_mut_ptr(), NOW) },
+        VaultNativeStatus::InvalidHandle,
+        "verification-only reveal must not issue a grant"
+    );
+    let finished = crate::vault_custody_export_finish(begun.lease.clone());
+    assert_eq!(
+        finished.status,
+        VaultNativeStatus::Ok,
+        "ordinary account reveal verified the export lease"
+    );
+    if !finished.response.data.is_null() {
+        // SAFETY: The successful ABI result owns this allocation and it is freed once.
+        unsafe { crate::vault_mobile_free(finished.response) };
+    }
+    end_ticket(ticket);
+}
+
+#[test]
+fn network_switch_verification_uses_kind_9_and_issues_no_grant() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let generation = [1u8; 32];
+    // SAFETY: The fixture generation remains readable for this synchronous call.
+    let challenge =
+        unsafe { crate::vault_network_authorization_begin(generation.as_ptr(), generation.len()) };
+    assert_eq!(challenge.status, VaultNativeStatus::Ok);
+    let session = selected_session();
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_NETWORK_SWITCH,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &challenge.token.bytes,
+        &session,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    complete_counter_write(ticket, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        complete_checkpoint(ticket, NOW).action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    assert_eq!(
+        complete_policy(ticket, &policy(false, 1), NOW).action,
+        VAULT_CREDENTIAL_ACTION_COMMIT
+    );
+    let (_, acknowledged) = finish_commit_ack(ticket, NOW);
+    assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+    let mut grant = [0u8; 32];
+    // SAFETY: `grant` is writable for 32 bytes during this synchronous call.
+    assert_eq!(
+        unsafe { crate::vault_credential_take_grant(ticket, grant.as_mut_ptr(), NOW) },
+        VaultNativeStatus::InvalidHandle,
+        "network switch verification must not issue a grant"
+    );
+    // SAFETY: The fixture binding and challenge token are readable for these calls.
+    let pending = unsafe {
+        crate::vault_network_switch_begin(
+            2,
+            generation.as_ptr(),
+            generation.len(),
+            challenge.token.bytes.as_ptr(),
+            32,
+        )
+    };
+    assert_eq!(
+        pending.status,
+        VaultNativeStatus::Ok,
+        "network switch verification authorized the exact challenge"
+    );
+    assert_eq!(
+        crate::vault_network_switch_cancel(pending.token),
+        VaultNativeStatus::Ok
+    );
+    end_ticket(ticket);
+}
+
+#[test]
+fn setup_begins_with_interactive_kind_and_recovers_the_charged_check() {
+    let _guard = crate::lock_process_owner_for_test();
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let root = call(0, [&[]; 8]).extra.to_vec();
+    let _doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+    let parent = setup_parent();
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_SETUP,
+        VAULT_CREDENTIAL_PURPOSE_SET,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(ticket, &root, &[]);
+    let first = token(ticket);
+    assert_eq!(
+        submit(ticket, &first, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
+    assert_eq!(prompt(ticket).purpose, VAULT_CREDENTIAL_PURPOSE_CONFIRM);
+    ack(ticket);
+    let second = token(ticket);
+    assert_eq!(
+        submit(ticket, &second, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ROOT_READ);
+    assert_eq!(
+        work_done(
+            ticket,
+            VAULT_CREDENTIAL_WORK_ROOT_READ,
+            VAULT_CREDENTIAL_WORK_RESULT_OK,
+            &root,
+            NOW,
+        )
+        .reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROBE);
+    assert_eq!(
+        probe(ticket, PIN, PIN, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    let committed = crate::vault_credential_commit(ticket, NOW);
+    assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    let acknowledged = crate::vault_credential_acknowledge(ticket, NOW);
+    assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+    assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+    end_ticket(ticket);
+    end_ticket(parent);
 }
 
 #[test]

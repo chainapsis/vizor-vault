@@ -51,6 +51,7 @@ pub const VAULT_CREDENTIAL_KIND_SETUP: u32 = 3;
 pub const VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL: u32 = 4;
 pub const VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL: u32 = 5;
 pub const VAULT_CREDENTIAL_KIND_PHRASE_VIEW: u32 = 6;
+pub const VAULT_CREDENTIAL_KIND_NETWORK_SWITCH: u32 = 7;
 
 /// Operation wire purpose values.
 pub const VAULT_CREDENTIAL_PURPOSE_UNLOCK: u32 = 1;
@@ -364,20 +365,36 @@ fn reauthorize_kind(kind: u32) -> bool {
         VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
             | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+            | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
     )
 }
 
+fn verification_intent_nonempty(intent: &[u8]) -> bool {
+    intent.len() == 32 && intent.iter().any(|byte| *byte != 0)
+}
+
 /// The factor rule belongs to the protected intent, not to a caller-chosen
-/// kind. A phrase intent can never be reduced to the signing policy.
+/// kind. A phrase intent can never be reduced to the signing policy. The
+/// 32-byte verification intents have no tag, so their kind selects the same
+/// account/signing policy rule.
 fn intent_biometric_purpose(kind: u32, intent: &[u8]) -> Option<u32> {
-    match (kind, *intent.first()?) {
-        (VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL, 1 | 2 | 3) => {
+    match kind {
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+            if intent.len() == 33 && matches!(intent[0], 1 | 2 | 3) =>
+        {
             Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_SIGNING)
         }
-        (VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL, 6) => {
+        VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
+            if (intent.len() == 33 && intent[0] == 6) || verification_intent_nonempty(intent) =>
+        {
             Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT)
         }
-        (VAULT_CREDENTIAL_KIND_PHRASE_VIEW, 4) => Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE),
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW if intent.len() == 33 && intent[0] == 4 => {
+            Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE)
+        }
+        VAULT_CREDENTIAL_KIND_NETWORK_SWITCH if verification_intent_nonempty(intent) => {
+            Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT)
+        }
         _ => None,
     }
 }
@@ -426,7 +443,8 @@ fn initial_prompt_purpose(kind: u32, purpose: u32) -> Option<u32> {
         (
             VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
-            | VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+            | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+            | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH,
             VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
         ) => Some(VAULT_CREDENTIAL_PURPOSE_AUTHORIZE),
         _ => None,
@@ -461,6 +479,7 @@ fn valid_kind(kind: u32) -> bool {
             | VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
             | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+            | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
     )
 }
 
@@ -472,6 +491,7 @@ fn kind_needs_policy(kind: u32) -> bool {
             | VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
             | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+            | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
     )
 }
 
@@ -479,7 +499,9 @@ fn wallet_kind_field(flow: &CredentialFlow) -> Vec<u8> {
     match flow.kind {
         VAULT_CREDENTIAL_KIND_UNLOCK => vec![1],
         VAULT_CREDENTIAL_KIND_DELETE => vec![5],
-        VAULT_CREDENTIAL_KIND_SETUP => vec![6],
+        VAULT_CREDENTIAL_KIND_SETUP => vec![6, 1],
+        VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL if flow.verification_only => vec![8],
+        VAULT_CREDENTIAL_KIND_NETWORK_SWITCH => vec![9],
         VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
         | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
         | VAULT_CREDENTIAL_KIND_PHRASE_VIEW => vec![7],
@@ -509,6 +531,7 @@ struct CredentialFlow {
     admission_identity: Option<[u8; 17]>,
     identity: Option<[u8; 17]>,
     clock_boot: [u8; 16],
+    verification_only: bool,
     biometric_purpose: u32,
     biometric_required: bool,
     biometric_retired: bool,
@@ -544,6 +567,7 @@ impl CredentialFlow {
         admission_identity: Option<[u8; 17]>,
         biometric_purpose: u32,
         clock_boot: [u8; 16],
+        verification_only: bool,
     ) -> Self {
         let mut flow = Self {
             ticket,
@@ -568,6 +592,7 @@ impl CredentialFlow {
             admission_identity,
             identity: None,
             clock_boot,
+            verification_only,
             biometric_purpose,
             biometric_required: false,
             biometric_retired: false,
@@ -895,12 +920,6 @@ fn copy_bounded(
     Ok(Zeroizing::new(source.to_vec()))
 }
 
-fn valid_reauthorize_intent(intent: &[u8]) -> bool {
-    intent.len() == 33
-        && matches!(intent[0], 1 | 2 | 3 | 4 | 6)
-        && intent[1..].iter().any(|b| *b != 0)
-}
-
 fn valid_session(session: &[u8]) -> bool {
     session.len() == 8 && session.iter().any(|b| *b != 0)
 }
@@ -941,12 +960,17 @@ fn begin_inner(
         return invalid_result();
     }
     let reauthorize = reauthorize_kind(kind);
-    let (biometric_purpose, expected_policy) = if reauthorize {
-        if !valid_reauthorize_intent(intent) || !valid_session(session) {
+    let (biometric_purpose, expected_policy, verification_only) = if reauthorize {
+        if !valid_session(session) {
             return invalid_result();
         }
         let Some(biometric_purpose) = intent_biometric_purpose(kind, intent) else {
             return invalid_result();
+        };
+        let verification_only = match kind {
+            VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL => intent.len() == 32,
+            VAULT_CREDENTIAL_KIND_NETWORK_SWITCH => true,
+            _ => false,
         };
         if !matches!(
             expected_signing_policy,
@@ -955,7 +979,11 @@ fn begin_inner(
         ) {
             return invalid_input();
         }
-        (biometric_purpose, Some(expected_signing_policy))
+        (
+            biometric_purpose,
+            Some(expected_signing_policy),
+            verification_only,
+        )
     } else {
         if expected_signing_policy != 0 {
             return invalid_input();
@@ -963,7 +991,7 @@ fn begin_inner(
         if !intent.is_empty() || !session.is_empty() {
             return invalid_input();
         }
-        (simple_biometric_purpose(kind), None)
+        (simple_biometric_purpose(kind), None, false)
     };
     if parent == ticket {
         return invalid_input();
@@ -1061,6 +1089,7 @@ fn begin_inner(
         admission_identity,
         biometric_purpose,
         clock_boot,
+        verification_only,
     );
     let result = result_for(&flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     owner.operation.flow = Some(flow);
@@ -2515,7 +2544,11 @@ fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult
                 (false, true) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED,
                 (false, false) => VAULT_CREDENTIAL_OUTCOME_COMPLETED,
             };
-            if reply.token.len() == 32 && !reply.token_is_empty() && flow.cancel_reason.is_none() {
+            if !flow.verification_only
+                && reply.token.len() == 32
+                && !reply.token_is_empty()
+                && flow.cancel_reason.is_none()
+            {
                 flow.grant = Some(Zeroizing::new(reply.token.to_vec()));
             } else {
                 flow.grant = None;
@@ -2592,6 +2625,10 @@ pub unsafe extern "C" fn vault_credential_take_grant(
     };
     if flow.active() {
         return VaultNativeStatus::Pending;
+    }
+    if flow.verification_only {
+        flow.grant = None;
+        return VaultNativeStatus::InvalidHandle;
     }
     if flow.cancel_reason.is_some() || now_ms >= flow.deadline_ms || !live {
         flow.grant = None;
