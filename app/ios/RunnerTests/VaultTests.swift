@@ -10671,9 +10671,7 @@ final class PrivateWorkRootDrainTests: XCTestCase {
   func testRetirementKeepsEveryTicketUntilItsReceiptAndActualRootChildDrain() throws {
     for failEnd in [false, true] {
       let gate = IOSVaultStorageGate(), root = try gate.reserveOwner(), child = try root.acquireUse()
-      let work = IOSTestPrivateWork()
-      work.realRustKind = VAULT_WORK_CREDENTIAL
-      let effects = IOSPrivateWorkEffects { _ in work }
+      let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
       let parent = try XCTUnwrap(effects.bind(VAULT_WORK_CREDENTIAL, root: root, protect: {}, retire: { _ in root.close() }))
       let operation = try XCTUnwrap(effects.begin(VAULT_WORK_CREDENTIAL, retire: { _ in }))
       XCTAssertTrue(effects.ownsRoot(root)); XCTAssertTrue(parent.live && operation.live)
@@ -10840,9 +10838,7 @@ final class PrivateWorkEffectsTests: XCTestCase {
 
   func testUnconfirmedCleanupAndUnknownReceiptsKeepFaultSticky() {
     for unknown in [false, true] {
-      let work = IOSTestPrivateWork()
-      work.realRustKind = VAULT_WORK_CREDENTIAL
-      let effects = IOSPrivateWorkEffects { _ in work }
+      let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
       var reason: IOSPrivateWorkRetirement?
       let owner = effects.begin(VAULT_WORK_SECRET_REVEAL) { reason = $0 }!
       if unknown {
