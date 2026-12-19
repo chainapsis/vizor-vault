@@ -5633,6 +5633,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clearSyntheticVault(root)
         val activity = startActivitySync(
             fixtureIntent()
+                .putExtra("vaultPublicRecoveryFixture", true)
                 .putExtra("vaultE2ERootNamespace", "camera-view-${java.util.UUID.randomUUID()}")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as E2EMainActivity
@@ -5641,7 +5642,6 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "camera-view public fixture restoration"
         verifyAppNavigation(activity)
         enterAndRestore(activity)
-        allow(activity)
         awaitLockedHome()
         report.putString("cameraViewCase", checkNotNull(cameraViewCase))
         stage = "camera-view ${cameraViewCase}"
