@@ -321,6 +321,9 @@ fn lock_once_except(preserve_setup_ticket: u64) -> VaultNativeStatus {
     // retirement contract (new publication still waits for its real claims).
     let managed = match healthy_lock() {
         Ok(mut owner) => {
+            if preserve_setup_ticket == 0 {
+                super::setup_flow::lock_owner(&mut owner);
+            }
             owner
                 .private_work
                 .retire_all_except(private_work::VAULT_WORK_RETIRE_LOCK, preserve_setup_ticket);

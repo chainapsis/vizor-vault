@@ -3407,6 +3407,79 @@ fn ended_ticket_with_open_words_allows_next_word_view_and_late_erase_settles() {
 }
 
 #[test]
+fn command6_panic_and_user_lock_end_the_setup_flow_and_release_the_grant() {
+    // Wallet command 6 (internal lock_once) ends the active flow.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        let locked = raw_call(6, [&[]; 8]);
+        assert_eq!(locked.code, OK);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let seen = drive_terminal_releases(ticket, NOW + 1);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(seen[0].1.as_slice(), &AUTH);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+        let _ = crate::vault_work_end(child);
+        let _ = crate::vault_work_end(ticket);
+    }
+    // A panic in a setup export locks and ends the flow the same way.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        crate::viewing_api::setup_flow::arm_setup_panic_for_test();
+        let panicked = snapshot(ticket);
+        assert_eq!(panicked.phase, VAULT_SETUP_PHASE_FAILED);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let seen = drive_terminal_releases(ticket, NOW + 1);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(seen[0].1.as_slice(), &AUTH);
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+        let _ = crate::vault_work_end(child);
+        let _ = crate::vault_work_end(ticket);
+    }
+    // A real user Lock ends the normal setup flow, not only an addition.
+    {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        let child = credential_ticket();
+        choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+        child_done(ticket, child, 1, Some(AUTH), NOW);
+        let lock = crate::vault_lifecycle_event(
+            crate::viewing_api::lifecycle::LIFECYCLE_USER_LOCK,
+            NOW + 1,
+            FOREGROUND,
+            0,
+        );
+        assert_eq!(lock.status, VaultNativeStatus::Ok);
+        assert_ne!(lock.ticket, 0);
+        let snap = snapshot(ticket);
+        assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+        assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+        assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+        let seen = drive_terminal_releases(ticket, NOW + 2);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
+        assert_eq!(seen[0].1.as_slice(), &AUTH);
+        let _ = crate::vault_work_end(child);
+        let _ = crate::vault_work_end(ticket);
+    }
+}
+
+#[test]
 fn effects_done_requires_a_terminal_flow_and_changes_nothing_while_active() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();

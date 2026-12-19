@@ -1463,6 +1463,18 @@ fn take_abandoned_tokens(flow: &mut SetupFlow) -> Vec<Zeroizing<Vec<u8>>> {
     tokens
 }
 
+/// Every Lock that runs through `lock_once` (wallet command 6, internal
+/// selection invalidation and the panic path) ends the active setup flow.
+pub(super) fn lock_owner(owner: &mut ViewingOwner) {
+    let now = owner.setup.flow.as_ref().map_or(0, |flow| flow.now_ms);
+    let ViewingOwner { setup, words, .. } = owner;
+    if let Some(flow) = setup.flow.as_mut()
+        && flow.active()
+    {
+        revoke(flow, words, RevokeReason::Lock, now);
+    }
+}
+
 /// Hook from `vault_work_end`: ending the setup work ticket ends its flow at
 /// once, returns any wallet grants/staged handles for release after the lock
 /// drops, and never touches a newer flow.
