@@ -890,7 +890,6 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     #endif
     retireFirstVideoFrame()
     frameAdmission.close()
-    coordinator.invalidate(preservePendingTerminal: true)
     var concealed = true
     if previewAttached {
       if unifiedCaptureOrigin {
@@ -920,9 +919,11 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
             // Deliver the terminal response before retiring the view channel:
             // address/shared-spend acceptance waits for this exact physical close.
             self.finishPhysicalClose(true)
+            self.coordinator.invalidate()
             self.channelRetirement.retire()
           } else {
             self.finishPhysicalClose(false)
+            self.coordinator.invalidate()
           }
         }
       }
