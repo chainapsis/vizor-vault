@@ -2069,8 +2069,173 @@ fn wake_only_driver_past_deadline_ends_the_presentation_write_flow() {
         "the presentation write flow must end inside the WAKE-only driver"
     );
     assert_eq!(
+        p_snapshot(ticket).outcome,
+        VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED,
+        "the incomplete commit ended expired at the deadline"
+    );
+    assert_eq!(
         p_snapshot(ticket).flags & VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING,
         0
     );
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+fn wait_presentation_controlled_attempt() {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !crate::wallet_api::release::control::attempt_waiting() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "controlled release attempt not reached"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn presentation_ended_clean_release_reports_delay_wake_and_clears_with_new_revision() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _control = crate::wallet_api::release::control::arm();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = new_ticket();
+    let prepared = reach_prepared_presentation(ticket, &root, &session, NOW);
+    assert_eq!(prepared.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    let pending = p_snapshot(ticket);
+    assert_eq!(pending.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED);
+    assert_ne!(
+        pending.flags & VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING,
+        0
+    );
+    assert!(pending.retry_delay_ms > 0);
+    let wake = crate::vault_lifecycle_event(
+        LIFECYCLE_WAKE,
+        NOW + pending.retry_delay_ms,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_eq!(wake.status, VaultNativeStatus::Ok);
+    let acked = crate::vault_presentation_write_ack_action(ticket, pending.revision, NOW);
+    assert_eq!(acked.status, VaultNativeStatus::Ok);
+    assert!(
+        crate::wallet_api::release::control::run_job_with(
+            crate::wallet_api::release::control::Attempt::Unchanged
+        ),
+        "the cleanup job was pending"
+    );
+    let settled = p_snapshot(ticket);
+    assert_eq!(settled.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED);
+    assert_eq!(
+        settled.flags & VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING,
+        0
+    );
+    assert_eq!(settled.retry_delay_ms, 0);
+    assert!(settled.revision > pending.revision);
+    let effect = crate::vault_lifecycle_event(
+        LIFECYCLE_WAKE,
+        NOW + pending.retry_delay_ms,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_ne!(effect.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+}
+
+#[test]
+fn rename_ended_before_worker_returns_settles_cancel_failed_commit_and_failed_ack() {
+    for branch in ["cancel", "failed_commit", "failed_ack"] {
+        let _guard = crate::lock_process_owner_for_test();
+        let _control = crate::wallet_api::release::control::arm();
+        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let session = selected_session();
+        let ticket = new_ticket();
+        let prepared = reach_prepared_presentation(ticket, &root, &session, NOW);
+        assert_eq!(prepared.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+        if branch == "failed_ack" {
+            crate::wallet_api::steps::set_next_reply(
+                crate::wallet_api::steps::TestStep::Commit,
+                OK,
+                0,
+                &[1],
+            );
+            assert_eq!(
+                p_step(ticket, NOW + 1).reply,
+                VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+            );
+            assert_eq!(
+                p_snapshot(ticket).action,
+                VAULT_PRESENTATION_WRITE_ACTION_STEP
+            );
+        }
+        let mut worker = crate::wallet_api::release::control::spawn_call(move || {
+            if branch == "cancel" {
+                p_cancel(ticket, VAULT_PRESENTATION_WRITE_REASON_USER, NOW + 2)
+            } else {
+                if branch == "failed_commit" {
+                    crate::wallet_api::steps::set_next_reply(
+                        crate::wallet_api::steps::TestStep::Commit,
+                        STORAGE,
+                        0,
+                        &[],
+                    );
+                } else {
+                    crate::wallet_api::steps::set_next_reply(
+                        crate::wallet_api::steps::TestStep::Acknowledge,
+                        STORAGE,
+                        0,
+                        &[],
+                    );
+                }
+                p_step(ticket, NOW + 2)
+            }
+        });
+        wait_presentation_controlled_attempt();
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let during = p_snapshot(ticket);
+        assert_ne!(
+            during.flags & VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING,
+            0,
+            "{branch}: ticket end keeps the release pending flag"
+        );
+        let (attempt, expected) = if branch == "failed_commit" {
+            (
+                crate::wallet_api::release::control::Attempt::Uncertain,
+                VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN,
+            )
+        } else {
+            (
+                crate::wallet_api::release::control::Attempt::Unchanged,
+                if branch == "failed_ack" {
+                    VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED
+                } else {
+                    VAULT_PRESENTATION_WRITE_OUTCOME_CANCELLED
+                },
+            )
+        };
+        crate::wallet_api::release::control::supply_and_step(attempt);
+        let finished = worker
+            .try_finish()
+            .expect("controlled event finished")
+            .expect("step result");
+        assert_eq!(finished.reply, expected, "{branch}");
+        let end = p_snapshot(ticket);
+        assert_eq!(end.action, 0, "{branch}");
+        assert_eq!(
+            end.outcome, expected,
+            "{branch}: outcome must match the worker answer"
+        );
+        assert_eq!(
+            end.flags & VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING,
+            0,
+            "{branch}: release flag must clear"
+        );
+        assert!(
+            end.revision > during.revision,
+            "{branch}: in-process worker result raises a fresh revision"
+        );
+        assert!(
+            !crate::wallet_api::gate_entry_present_for_test(),
+            "{branch}"
+        );
+    }
 }

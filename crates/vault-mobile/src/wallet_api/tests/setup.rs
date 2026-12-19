@@ -6406,3 +6406,59 @@ fn wake_only_driver_past_save_deadline_ends_the_setup_flow() {
     assert_ne!(snapshot(ticket).outcome, VAULT_SETUP_OUTCOME_NONE);
     let _ = crate::vault_work_end(child);
 }
+
+#[test]
+fn addition_decision_running_refuses_begin_busy_without_changing_permission_until_wake() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _root = prepare_occupied_addition();
+    let ticket = begin_create();
+    let gate = crate::wallet_api::transition_gate().unwrap();
+    let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    // The deferred renew/lock decision is running and blocked on the gate.
+    let decision_snapshot = snapshot(ticket);
+    assert!(
+        decision_snapshot.retry_delay_ms > 0,
+        "running addition decision reports a short wake"
+    );
+    let retired = crate::vault_setup_effects_done(ticket, FOREGROUND, NOW + 2);
+    assert_eq!(retired.status, VaultNativeStatus::Ok);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+
+    let second = setup_ticket();
+    let refused = begin(second, VAULT_SETUP_MODE_CREATE, NOW + 3);
+    assert_eq!(
+        refused.reply, VAULT_SETUP_OUTCOME_BUSY,
+        "begin must answer BUSY before touching the wallet while the decision runs"
+    );
+    assert_eq!(
+        snapshot(ticket).flags
+            & (VAULT_SETUP_FLAG_ADDITION_LOCKED | VAULT_SETUP_FLAG_ADDITION_RENEWED),
+        0,
+        "the running decision has not changed the permission result yet"
+    );
+    let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 4, FOREGROUND, 0);
+    assert_eq!(wake.status, VaultNativeStatus::Ok);
+    assert!(wake.wake_ms > 0 && wake.wake_ms <= 10);
+
+    drop(gate);
+    let renewed = wait_for_addition_flag(ticket, VAULT_SETUP_FLAG_ADDITION_RENEWED);
+    assert_ne!(
+        renewed.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED,
+        0,
+        "releasing the gate lets the deferred decision renew and signal"
+    );
+    assert!(renewed.revision > decision_snapshot.revision);
+    let successor = begin_create();
+    assert_eq!(snapshot(successor).phase, VAULT_SETUP_PHASE_CHOICE);
+    let cancelled = action(successor, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 5);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    assert_ne!(
+        wait_for_addition_flag(successor, VAULT_SETUP_FLAG_ADDITION_RENEWED).flags
+            & VAULT_SETUP_FLAG_ADDITION_RENEWED,
+        0
+    );
+    retire_setup_for_next(successor, NOW + 6);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let _ = second;
+}

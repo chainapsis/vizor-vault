@@ -5327,7 +5327,15 @@ fn second_cancel_while_a_release_runs_keeps_the_workers_real_outcome() {
         "a second cancel while the first release runs must not end the flow"
     );
     let during = snapshot(ticket);
-    assert_eq!(during.retry_delay_ms, 0);
+    assert!(
+        during.retry_delay_ms > 0,
+        "a running release reports a retry delay while pending"
+    );
+    assert_eq!(
+        crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + during.retry_delay_ms, 0, 0).wake_ms,
+        during.retry_delay_ms,
+        "the pending release wake matches the snapshot retry delay"
+    );
     assert_eq!(during.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
     assert_ne!(
         during.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING,
@@ -5481,6 +5489,158 @@ fn wake_only_driver_past_deadline_ends_the_credential_flow() {
     let end = snapshot(ticket);
     assert_eq!(end.action, 0);
     assert_eq!(end.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING, 0);
-    assert_ne!(end.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(
+        end.outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED,
+        "the repeated commit ended expired at the deadline"
+    );
+    end_ticket(ticket);
+}
+
+fn wait_credential_controlled_attempt() {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !crate::wallet_api::release::control::attempt_waiting() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "controlled release attempt not reached"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn credential_ended_clean_release_reports_delay_wake_and_clears_with_new_revision() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _control = crate::wallet_api::release::control::arm();
+    let ticket = start_phrase_flow_holding_wallet_token();
+    assert!(crate::wallet_api::gate_entry_present_for_test());
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    let pending = snapshot(ticket);
+    assert_eq!(pending.action, 0);
+    assert_eq!(pending.outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert_ne!(pending.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING, 0);
+    assert!(pending.retry_delay_ms > 0);
+    let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + pending.retry_delay_ms, 0, 0);
+    assert_eq!(wake.status, VaultNativeStatus::Ok);
+    assert_eq!(wake.wake_ms, pending.retry_delay_ms);
+    assert_eq!(
+        crate::vault_credential_ack_action(ticket, pending.revision, NOW).status,
+        VaultNativeStatus::Ok
+    );
+    assert!(
+        crate::wallet_api::release::control::run_job_with(
+            crate::wallet_api::release::control::Attempt::Unchanged
+        ),
+        "the ended cleanup job was pending"
+    );
+    let settled = snapshot(ticket);
+    assert_eq!(
+        settled.outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+        "clean answer keeps the same outcome"
+    );
+    assert_eq!(settled.action, 0);
+    assert_eq!(settled.retry_delay_ms, 0);
+    assert_eq!(settled.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING, 0);
+    assert!(
+        settled.revision > pending.revision,
+        "clearing the flag raises a new revision even with the same outcome"
+    );
+    let effect = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + pending.retry_delay_ms, 0, 0);
+    assert_ne!(effect.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+}
+
+#[test]
+fn credential_panic_inside_cancel_release_ends_uncertain_and_clears_flag() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _silence = crate::wallet_api::release::control::PanicSilencer::new();
+    let _control = crate::wallet_api::release::control::arm();
+    let ticket = start_phrase_flow_holding_wallet_token();
+    assert!(crate::wallet_api::gate_entry_present_for_test());
+    let mut event = crate::wallet_api::release::control::spawn_call(move || {
+        crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW)
+    });
+    wait_credential_controlled_attempt();
+    crate::wallet_api::release::control::supply_and_step(
+        crate::wallet_api::release::control::Attempt::Panic,
+    );
+    let result = event
+        .try_finish()
+        .expect("controlled event finished")
+        .expect("guarded result");
+    assert_eq!(result.status, VaultNativeStatus::Internal);
+    let terminal = snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(terminal.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING, 0);
+    assert_eq!(terminal.retry_delay_ms, 0);
+    assert!(
+        !crate::viewing_api::operation::active_for_test(),
+        "the panicked flow must end and release the owner for a new flow"
+    );
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    end_ticket(ticket);
+}
+
+#[test]
+fn cancel_during_paused_unlock_retry_release_ends_cancelled_not_prompt() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::wallet_api::reset_cleanup_test_hooks();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
+    let ticket = credential_ticket();
+    let began = begin_with_policy(
+        ticket,
+        VAULT_CREDENTIAL_KIND_UNLOCK,
+        VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+        NOW,
+        0,
+    );
+    assert_eq!(began.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    complete_counter_write(ticket, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        complete_checkpoint(ticket, NOW).action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    assert_eq!(
+        complete_policy(ticket, &policy(true, 1), NOW).action,
+        VAULT_CREDENTIAL_ACTION_BIOMETRIC
+    );
+    crate::viewing_api::operation::test_hooks::arm_before_cancel_wallet();
+    let worker = std::thread::spawn(move || {
+        biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_CANCELLED, NOW)
+    });
+    crate::viewing_api::operation::test_hooks::wait_before_cancel_wallet_reached();
+    let canceled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW + 1);
+    assert_eq!(
+        canceled.reply, VAULT_CREDENTIAL_OUTCOME_NONE,
+        "the cancel is remembered while the unlock retry release runs"
+    );
+    assert_ne!(
+        snapshot(ticket).flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING,
+        0
+    );
+    crate::wallet_api::steps::set_next_cleanup_cancel_reply(
+        crate::wallet_api::steps::STEP_OK,
+        0,
+        &[0],
+    );
+    crate::viewing_api::operation::test_hooks::release_before_cancel_wallet();
+    let finished = worker.join().unwrap();
+    assert_eq!(finished.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    let end = snapshot(ticket);
+    assert_eq!(end.action, 0);
+    assert_eq!(end.outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert_eq!(end.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING, 0);
+    crate::wallet_api::reset_cleanup_test_hooks();
     end_ticket(ticket);
 }

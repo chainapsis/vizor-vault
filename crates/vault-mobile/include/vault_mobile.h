@@ -1444,13 +1444,17 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
  * vault_work_end never waits on the wallet gate: ending a ticket or its
  * setup/signing parent ends an active credential flow inside Rust except while
  * an ACK, enrollment removal or in-flight commit must keep its own result
- * (native must keep driving that remaining flow after the ticket ends). Each
- * release starts a cleanup worker through the shared spawn helper; the worker
- * retries command 10 with 10 ms..1 s back-off for up to 120 s (one 10 s grace
- * budget after a sleep gap). A failed start or worker panic ends as cleanup
- * uncertainty. Every call replies with an explicit VAULT_CREDENTIAL_OUTCOME_*
- * code; native never derives an answer from effect bits or a later phase
- * read.
+ * (native must keep driving that remaining flow after the ticket ends).
+ * vault_work_end returns status only and no wake: native sends the lifecycle
+ * WAKE event after ending a ticket to read any pending release delay/result.
+ * Each release starts a cleanup worker through the shared spawn helper; one
+ * shared loop retries command 10 with 10 ms..1 s back-off inside one hard
+ * 120-second total limit. A failed start, worker panic or the time limit ends
+ * as cleanup uncertainty. A second cancel, Lock, background or ticket end
+ * never changes the release truth or ends a running release early; the first
+ * reason is remembered and applied after the release settles. Every call
+ * replies with an explicit VAULT_CREDENTIAL_OUTCOME_* code; native never
+ * derives an answer from effect bits or a later phase read.
  *
  * Retry-delay rule for every snapshot below that carries retry_delay_ms
  * (credential, setup, extra-word, addition, settings, presentation write):
@@ -1461,11 +1465,15 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
  * retry or cleanup wake), separate from this explicit retry delay.
  *
  * Release-pending rule for credential, settings and presentation snapshots:
- * *_FLAG_RELEASE_PENDING (bit 0) is set while an off-main cleanup worker
- * still owns a release and the snapshot outcome is not final. Native latches
- * a cleanup fault or a durable terminal result from the outcome only when
- * that flag is clear; otherwise keep the flow live and read the snapshot
- * again after the worker settles. */
+ * *_FLAG_RELEASE_PENDING (bit 0) is set while a release runs, also when the
+ * flow/ticket has already ended, and the snapshot outcome is not final. While
+ * it is set, retry_delay_ms is above zero (also for an ended flow) and the
+ * owner's wake is the same time: wait that delay, send lifecycle WAKE, and
+ * read the snapshot again; a second cancel returns NONE. When the release
+ * ends in every way (answer, panic, failed start or time limit), the flag
+ * clears, the revision rises and the effect repeats even when the outcome is
+ * unchanged. Native latches a cleanup fault or a durable terminal result from
+ * the outcome only when that flag is clear. */
 typedef struct VaultCredentialSnapshot {
   uint64_t ticket; /* credential flow ticket; zero for an unknown ticket */
   uint32_t action; /* ordered VAULT_CREDENTIAL_ACTION_* bits */
@@ -1672,7 +1680,11 @@ VaultRetirementResult vault_retirement_result(uint32_t outcome,
  * bytes are borrowed only inside one call and wiped; no token, index, word,
  * quiz choice or credential appears in a snapshot, effect, reply or debug
  * value. The save deadline is 300 seconds on now_ms; a committed settlement
- * byte wins over a late failure code, cancellation or deadline. */
+ * byte wins over a late failure code, cancellation or deadline. A claimed
+ * addition's deferred renew/lock decision runs in the setup owner after the
+ * terminal cleanup: while it runs, vault_setup_begin answers BUSY before
+ * touching the wallet, retry_delay_ms gives the short wake, and the result
+ * always raises a new revision/effect even after native retired the action. */
 typedef struct VaultSetupSnapshot {
   uint64_t ticket; /* setup flow ticket; zero for an unknown ticket */
   uint32_t phase; /* VAULT_SETUP_PHASE_* */

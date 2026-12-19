@@ -19,6 +19,7 @@ use super::{
 use crate::vault_api::recovery::{
     RECOVERY_INPUT_INDEX_BYTES, RECOVERY_INPUT_TOKEN_BYTES, RecoveryInput, RecoverySubmit,
 };
+use crate::wallet_api::release::{ReleaseState, ReleaseTruth};
 use crate::{VaultMobileBuffer, VaultNativeStatus, into_buffer};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -901,6 +902,11 @@ pub(crate) struct SetupFlows {
     flow: Option<SetupFlow>,
     generation: u64,
     fault_owed: bool,
+    /// Owner-level state for the deferred addition decision. It survives the
+    /// flow retiring and ending its ticket, so a successor begin is refused
+    /// BUSY until the worker result arrives.
+    addition: ReleaseState,
+    addition_ticket: Option<u64>,
 }
 
 impl SetupFlows {
@@ -909,7 +915,17 @@ impl SetupFlows {
     }
 
     pub(super) fn wake(&self, now_ms: u64) -> Option<u64> {
-        self.flow.as_ref().and_then(|flow| flow.wake(now_ms))
+        let flow_wake = self.flow.as_ref().and_then(|flow| flow.wake(now_ms));
+        let addition_wake = self
+            .addition
+            .running()
+            .then(|| self.addition.pending_wait_ms());
+        match (flow_wake, addition_wake) {
+            (Some(left), Some(right)) => Some(left.min(right)),
+            (Some(left), None) => Some(left),
+            (None, Some(right)) => Some(right),
+            (None, None) => None,
+        }
     }
 
     pub(super) fn observe(
@@ -1427,7 +1443,10 @@ pub(super) fn finalize_deferred(now_ms: u64) {
                 && (flow.action == VAULT_SETUP_ACTION_RETIRE || flow.action == 0)
                 && let Some(next) = flow.addition_pending.take()
             {
-                Some((flow.ticket, next))
+                let ticket = flow.ticket;
+                owner.setup.addition.start(None);
+                owner.setup.addition_ticket = Some(ticket);
+                Some((ticket, next))
             } else {
                 None
             }
@@ -1465,13 +1484,21 @@ fn apply_addition_result(
     now_ms: u64,
     decision: crate::wallet_api::WalletSetupAddition,
 ) {
-    let flag = match decision {
-        crate::wallet_api::WalletSetupAddition::Renewed => VAULT_SETUP_FLAG_ADDITION_RENEWED,
-        crate::wallet_api::WalletSetupAddition::Locked => VAULT_SETUP_FLAG_ADDITION_LOCKED,
+    let (flag, truth) = match decision {
+        crate::wallet_api::WalletSetupAddition::Renewed => {
+            (VAULT_SETUP_FLAG_ADDITION_RENEWED, ReleaseTruth::Clean)
+        }
+        crate::wallet_api::WalletSetupAddition::Locked => {
+            (VAULT_SETUP_FLAG_ADDITION_LOCKED, ReleaseTruth::Uncertain)
+        }
     };
     let Ok(mut owner) = healthy_lock() else {
         return;
     };
+    owner.setup.addition.finish_truth(truth);
+    if owner.setup.addition_ticket == Some(ticket) {
+        owner.setup.addition_ticket = None;
+    }
     if let Some(flow) = owner
         .setup
         .flow
@@ -1480,9 +1507,9 @@ fn apply_addition_result(
     {
         flow.addition_result = flag;
         flow.now_ms = now_ms;
-        if flow.action == VAULT_SETUP_ACTION_RETIRE {
-            flow.bump();
-        }
+        // Always raise a fresh revision and effect, also after native has
+        // already retired the action; otherwise the flag change is silent.
+        flow.bump();
     }
 }
 
@@ -1941,6 +1968,7 @@ fn setup_begin_refusal(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<
         || owner.pending_hidden.is_some()
         || owner.closing_hidden.is_some()
         || crate::viewing_api::network::mutation_pending(owner)
+        || owner.setup.addition.running()
         || owner.private_work.kinds() != 1 << VAULT_WORK_SETUP
         || owner.private_work.kinds_of(&[ticket]) != 1 << VAULT_WORK_SETUP
         || owner.setup.flow.as_ref().is_some_and(|flow| {
@@ -2081,7 +2109,11 @@ fn setup_snapshot_inner(ticket: u64) -> VaultSetupSnapshot {
         return VaultSetupSnapshot::default();
     };
     let borrow_open = owner.words.view_for(ticket).is_some();
-    flow.snapshot(borrow_open)
+    let mut snapshot = flow.snapshot(borrow_open);
+    if owner.setup.addition.running() {
+        snapshot.retry_delay_ms = owner.setup.addition.pending_wait_ms();
+    }
+    snapshot
 }
 
 /// Acknowledges the exact ticket and action revision. An old or foreign
@@ -4527,3 +4559,6 @@ mod tests {
         assert_ne!(LIFECYCLE_EFFECT_SETUP_CHANGED, 1 << 30);
     }
 }
+
+#[cfg(test)]
+mod exhaustive_tests;

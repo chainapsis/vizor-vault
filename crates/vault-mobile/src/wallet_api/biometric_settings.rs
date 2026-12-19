@@ -15,6 +15,7 @@
 //! runs the real wallet commands 2, 3, 33, 4 and releases its continuation with
 //! command 10 off the Viewing lock.
 
+use super::release::{ReleaseState, ReleaseTruth};
 use super::{CancelOutcome, steps};
 use crate::viewing_api::healthy_lock;
 use crate::viewing_api::lifecycle::VaultLifecycleResult;
@@ -244,14 +245,12 @@ struct SettingsFlow {
     credential_identity_matched: bool,
     biometric_verified: bool,
     root: Option<Arc<Zeroizing<Vec<u8>>>>,
-    wallet_token: Option<Arc<Zeroizing<Vec<u8>>>>,
     challenge_token: Option<Zeroizing<Vec<u8>>>,
     commit_sent: bool,
     commit_in_flight: bool,
     ack_in_flight: bool,
     taken_revision: Option<u32>,
-    end_pending_decision: bool,
-    cancel_reason: Option<u32>,
+    release: ReleaseState,
     generation: u64,
 }
 
@@ -296,14 +295,12 @@ impl SettingsFlow {
             credential_identity_matched: false,
             biometric_verified: false,
             root: None,
-            wallet_token: None,
             challenge_token: None,
             commit_sent: false,
             commit_in_flight: false,
             ack_in_flight: false,
             taken_revision: None,
-            end_pending_decision: false,
-            cancel_reason: None,
+            release: ReleaseState::new(),
             generation: 0,
         };
         flow.bump();
@@ -348,7 +345,11 @@ impl SettingsFlow {
     }
 
     fn resume_policy_write(&mut self, foreground: bool) -> bool {
-        if self.active() && self.awaiting_foreground && self.cancel_reason.is_none() && foreground {
+        if self.active()
+            && self.awaiting_foreground
+            && self.release.reason().is_none()
+            && foreground
+        {
             self.awaiting_foreground = false;
             self.advance(Phase::PolicyWrite, VAULT_SETTINGS_ACTION_POLICY_WRITE);
             true
@@ -393,6 +394,9 @@ impl SettingsFlow {
     }
 
     fn next_wake(&self, now_ms: u64) -> Option<u64> {
+        if self.release.running() {
+            return Some(self.release.pending_wait_ms());
+        }
         if !self.active() || now_ms >= self.deadline_ms {
             return None;
         }
@@ -416,7 +420,7 @@ impl SettingsFlow {
             target: self.target,
             revision: self.revision,
             outcome: self.outcome,
-            flags: if self.end_pending_decision {
+            flags: if self.release.running() {
                 VAULT_SETTINGS_FLAG_RELEASE_PENDING
             } else {
                 0
@@ -426,7 +430,9 @@ impl SettingsFlow {
     }
 
     fn retry_remaining(&self) -> u64 {
-        if self.active() && self.action != 0 && self.retry_at_ms > self.now_ms {
+        if self.release.pending() {
+            self.release.pending_wait_ms()
+        } else if self.active() && self.action != 0 && self.retry_at_ms > self.now_ms {
             self.retry_at_ms - self.now_ms
         } else {
             0
@@ -464,7 +470,7 @@ impl SettingsFlow {
 
     fn clear_secrets(&mut self) {
         self.root = None;
-        self.wallet_token = None;
+        self.release.clear_if_idle();
         if let Some(previous) = self.challenge_token.as_mut() {
             previous.zeroize();
         }
@@ -472,13 +478,13 @@ impl SettingsFlow {
     }
 
     fn revoke(&mut self, reason: u32) {
-        self.cancel_reason.get_or_insert(reason);
+        self.release.remember_reason(reason);
         self.root = None;
         if let Some(previous) = self.challenge_token.as_mut() {
             previous.zeroize();
         }
         self.challenge_token = None;
-        if !self.active() {
+        if self.release.running() || !self.active() {
             return;
         }
         // A durable write, removal or its readback already published to native
@@ -511,7 +517,6 @@ impl SettingsFlow {
         self.awaiting_foreground = false;
         self.commit_in_flight = false;
         self.ack_in_flight = false;
-        self.end_pending_decision = false;
         self.bump();
         self.clear_secrets();
         outcome
@@ -661,24 +666,8 @@ fn fallback_allowed(outcome: u32) -> bool {
     )
 }
 
-fn clean_before_commit(cancel: CancelOutcome, commit_sent: bool) -> bool {
-    matches!(cancel, CancelOutcome::NoToken | CancelOutcome::Unchanged)
-        || (cancel == CancelOutcome::Unknown && !commit_sent)
-}
-
 fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     super::cancel_wallet_with_retry(token)
-}
-
-fn release_continuation(token: &[u8]) -> bool {
-    if token.len() != 32 || token.iter().all(|byte| *byte == 0) {
-        return false;
-    }
-    let completed = std::sync::Arc::new(Zeroizing::new(token.to_vec()));
-    matches!(
-        cancel_wallet(Some(completed)),
-        CancelOutcome::NoToken | CancelOutcome::Unchanged | CancelOutcome::Unknown
-    )
 }
 
 // `cancel_wallet` reports a clean release only for an explicit unchanged
@@ -692,33 +681,49 @@ fn ended_reason_outcome(reason: Option<u32>) -> u32 {
     }
 }
 
-fn resolve_ended_flow(flow: &mut SettingsFlow, cancel: CancelOutcome, grant: bool) {
-    if flow.active() || !flow.end_pending_decision {
-        return;
-    }
-    flow.end_pending_decision = false;
-    let base = ended_reason_outcome(flow.cancel_reason);
-    let outcome = if flow.owns_new_enrollment {
-        VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
-    } else if grant {
+fn settings_truth(cancel: CancelOutcome, grant: bool, commit_sent: bool) -> ReleaseTruth {
+    if grant {
         match cancel {
-            CancelOutcome::NoToken | CancelOutcome::Unchanged | CancelOutcome::Unknown => base,
-            CancelOutcome::Changed | CancelOutcome::Uncertain => {
-                VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+            CancelOutcome::NoToken | CancelOutcome::Unchanged | CancelOutcome::Unknown => {
+                ReleaseTruth::Clean
             }
+            CancelOutcome::Changed => ReleaseTruth::Changed,
+            CancelOutcome::Uncertain => ReleaseTruth::Uncertain,
         }
     } else {
-        match cancel {
-            CancelOutcome::NoToken | CancelOutcome::Unchanged => base,
-            CancelOutcome::Unknown if !flow.commit_sent => base,
-            CancelOutcome::Changed | CancelOutcome::Uncertain | CancelOutcome::Unknown => {
-                VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
-            }
-        }
-    };
-    if outcome != flow.outcome {
-        flow.complete(outcome);
+        ReleaseTruth::from_cancel(cancel, commit_sent)
     }
+}
+
+fn settings_forced_uncertain(flow: &SettingsFlow) -> bool {
+    flow.owns_new_enrollment || flow.durable_wait() || flow.bind_action_revision.is_some()
+}
+
+fn settings_final_outcome(flow: &SettingsFlow, truth: ReleaseTruth, base: u32) -> u32 {
+    let candidate = if settings_forced_uncertain(flow) || truth != ReleaseTruth::Clean {
+        VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+    } else {
+        base
+    };
+    if candidate == VAULT_SETTINGS_OUTCOME_NONE && flow.outcome != VAULT_SETTINGS_OUTCOME_NONE {
+        flow.outcome
+    } else {
+        candidate
+    }
+}
+
+/// Finishes an ended flow's running release with the collected answer. Always
+/// completes (bumping revision and pending effect) even when the outcome stays
+/// the same, so clearing RELEASE_PENDING is observable.
+fn resolve_ended_flow(flow: &mut SettingsFlow, cancel: CancelOutcome, grant: bool) {
+    if flow.active() || !flow.release.running() {
+        return;
+    }
+    let truth = settings_truth(cancel, grant, flow.commit_sent);
+    flow.release.finish_truth(truth);
+    let base = ended_reason_outcome(flow.release.reason());
+    let outcome = settings_final_outcome(flow, truth, base);
+    flow.complete(outcome);
 }
 
 fn settle_ended_cancel_result(
@@ -844,20 +849,25 @@ impl BiometricSettings {
             flow.owns_new_enrollment || flow.durable_wait() || flow.bind_action_revision.is_some();
         let worker_owns_release = flow.commit_in_flight || flow.ack_in_flight;
         let phase = flow.phase;
+        let base_outcome = ended_reason_outcome(flow.release.reason());
         let token = if worker_owns_release {
+            // The worker owns the local token; drop the flow's duplicate and
+            // mark the release running so its answer settles this ended flow.
+            drop(flow.release.take_token());
+            flow.release.start(None);
             None
+        } else if flow.release.token().is_some() {
+            flow.release.start(None);
+            flow.release.take_token()
         } else {
-            flow.wallet_token.take()
+            None
         };
-        let base_outcome = ended_reason_outcome(flow.cancel_reason);
-        let pending = !fixed_uncertain && (worker_owns_release || token.is_some());
         let outcome = if fixed_uncertain || (worker_owns_release && phase != Phase::Ack) {
             VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
         } else {
             base_outcome
         };
         flow.complete(outcome);
-        flow.end_pending_decision = pending;
         token.map(|token| EndedSettingsRelease { ticket, token })
     }
 }
@@ -907,16 +917,22 @@ fn abort_active_on_panic() {
         let Some(flow) = owner.biometric_settings.flow.as_mut() else {
             return;
         };
-        if !flow.active() {
+        let running = flow.release.running();
+        let held = flow.release.token().is_some();
+        let active = flow.active();
+        if !active && !running && !held {
             return;
         }
-        let token = flow.wallet_token.take();
-        let outcome = if flow.commit_sent {
-            VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
-        } else {
-            VAULT_SETTINGS_OUTCOME_STORAGE
-        };
-        flow.complete(outcome);
+        flow.release.remember_reason(VAULT_SETTINGS_REASON_LOCK);
+        let truth = flow.release.fail();
+        let token = flow.release.take_token();
+        if active {
+            flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+        } else if running {
+            let base = ended_reason_outcome(flow.release.reason());
+            let outcome = settings_final_outcome(flow, truth, base);
+            flow.complete(outcome);
+        }
         token
     };
     let _ = cancel_wallet(token);
@@ -1141,7 +1157,7 @@ pub unsafe extern "C" fn vault_settings_token(ticket: u64, out: *mut u8) -> Vaul
             return VaultNativeStatus::InvalidHandle;
         }
         if flow.phase != Phase::CredentialPrompt
-            || flow.cancel_reason.is_some()
+            || flow.release.reason().is_some()
             || flow.expired(flow.now_ms)
         {
             return VaultNativeStatus::InvalidHandle;
@@ -1193,7 +1209,7 @@ fn submit_inner(ticket: u64, supplied: &[u8], now_ms: u64) -> VaultLifecycleResu
         let outcome = flow.outcome;
         return result_for(flow, outcome, now_ms);
     }
-    if flow.cancel_reason.is_some() {
+    if flow.release.reason().is_some() {
         return result_for(flow, VAULT_SETTINGS_OUTCOME_CANCELLED, now_ms);
     }
     if flow.phase != Phase::CredentialPrompt {
@@ -1282,7 +1298,7 @@ fn work_done_root(
     if flow.phase != Phase::RootRead {
         return result_for(flow, VAULT_SETTINGS_OUTCOME_INVALID_REQUEST, now_ms);
     }
-    if flow.cancel_reason.is_some() {
+    if flow.release.reason().is_some() {
         return result_for(flow, VAULT_SETTINGS_OUTCOME_CANCELLED, now_ms);
     }
     if !live {
@@ -1320,11 +1336,11 @@ fn work_done_late_bind(
     if status == VAULT_SETTINGS_WORK_RESULT_OK {
         flow.bind_action_revision = None;
         flow.owns_new_enrollment = true;
-        if flow.revision == revision && flow.active() && flow.cancel_reason.is_none() {
+        if flow.revision == revision && flow.active() && flow.release.reason().is_none() {
             return None;
         }
         let outcome = flow.prepared_outcome.unwrap_or_else(|| {
-            let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_USER);
+            let reason = flow.release.reason().unwrap_or(VAULT_SETTINGS_REASON_USER);
             if reason == VAULT_SETTINGS_REASON_EXPIRED {
                 VAULT_SETTINGS_OUTCOME_EXPIRED
             } else if flow.outcome != VAULT_SETTINGS_OUTCOME_NONE {
@@ -1348,9 +1364,9 @@ fn work_done_late_bind(
             flow.prepare_retirement(outcome, false);
             return Some(result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms));
         }
-        if flow.active() && flow.cancel_reason.is_some() {
+        if flow.active() && flow.release.reason().is_some() {
             let outcome = flow.prepared_outcome.unwrap_or_else(|| {
-                let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_USER);
+                let reason = flow.release.reason().unwrap_or(VAULT_SETTINGS_REASON_USER);
                 if reason == VAULT_SETTINGS_REASON_EXPIRED {
                     VAULT_SETTINGS_OUTCOME_EXPIRED
                 } else {
@@ -1411,7 +1427,7 @@ fn work_done_inner(
         let normal_bind = flow.phase == Phase::BiometricBind
             && flow.revision == revision
             && flow.active()
-            && flow.cancel_reason.is_none();
+            && flow.release.reason().is_none();
         if !normal_bind
             && work == VAULT_SETTINGS_WORK_BIOMETRIC_BIND
             && let Some(result) = work_done_late_bind(flow, revision, status, now_ms)
@@ -1426,7 +1442,7 @@ fn work_done_inner(
             return result_for(flow, outcome, now_ms);
         }
         let durable = flow.durable_wait();
-        if flow.cancel_reason.is_some() && !durable {
+        if flow.release.reason().is_some() && !durable {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_CANCELLED, now_ms);
         }
         if !live && !durable {
@@ -1673,7 +1689,7 @@ pub extern "C" fn vault_settings_biometric_done(
         if !matches!(flow.phase, Phase::BiometricPrompt | Phase::BiometricCheck) {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_STALE_OPERATION, now_ms);
         }
-        if flow.cancel_reason.is_some() {
+        if flow.release.reason().is_some() {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_CANCELLED, now_ms);
         }
         if !live {
@@ -1800,7 +1816,7 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
         if !flow.active() || flow.phase != Phase::Probe {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_STALE_OPERATION, now_ms);
         }
-        if flow.cancel_reason.is_some() {
+        if flow.release.reason().is_some() {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_CANCELLED, now_ms);
         }
         if !live {
@@ -1854,7 +1870,7 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
         if !flow.active()
             || flow.phase != Phase::Probe
             || flow.generation != generation
-            || flow.cancel_reason.is_some()
+            || flow.release.reason().is_some()
             || !live
             || flow.expired(now_ms)
         {
@@ -1866,7 +1882,7 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
             let result = result_for(
                 flow,
                 if flow.active() {
-                    if flow.cancel_reason.is_some() {
+                    if flow.release.reason().is_some() {
                         VAULT_SETTINGS_OUTCOME_CANCELLED
                     } else {
                         VAULT_SETTINGS_OUTCOME_NONE
@@ -1889,7 +1905,7 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
                     && reserved.counter.len() == WALLET_COUNTER_BYTES =>
             {
                 let token = Arc::new(Zeroizing::new(reserved.token.to_vec()));
-                flow.wallet_token = Some(Arc::clone(&token));
+                flow.release.set_token(Some(Arc::clone(&token)));
                 flow.root = None;
                 (token, flow.generation, flow.clock_boot)
             }
@@ -1971,7 +1987,7 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
         }
         return result;
     }
-    if flow.cancel_reason.is_some() {
+    if flow.release.reason().is_some() {
         return result_for(flow, VAULT_SETTINGS_OUTCOME_CANCELLED, now_ms);
     }
     if flow.expired(now_ms) {
@@ -1987,7 +2003,7 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
         {
             let cleanup = (reply.token.len() == 32 && !reply.token_is_empty())
                 .then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
-            flow.wallet_token = cleanup.clone();
+            flow.release.set_token(cleanup.clone());
             flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
             let result = result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
             drop(owner);
@@ -2005,7 +2021,7 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
         };
         if identity.is_some_and(|value| value != flow.identity) {
             let cleanup = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
-            flow.wallet_token = cleanup.clone();
+            flow.release.set_token(cleanup.clone());
             flow.complete(VAULT_SETTINGS_OUTCOME_DENIED);
             let result = result_for(flow, VAULT_SETTINGS_OUTCOME_DENIED, now_ms);
             drop(owner);
@@ -2015,7 +2031,8 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
             return result;
         }
         flow.credential_identity_matched = identity.is_some();
-        flow.wallet_token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
+        flow.release
+            .set_token(Some(Arc::new(Zeroizing::new(reply.token.to_vec()))));
         flow.advance(Phase::Commit, VAULT_SETTINGS_ACTION_STEP);
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
     }
@@ -2093,11 +2110,15 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         if flow.phase != Phase::Commit {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_INVALID_REQUEST, now_ms);
         }
-        if flow.expired(now_ms) || flow.cancel_reason.is_some() {
-            flow.revoke(flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED));
+        if flow.expired(now_ms) || flow.release.reason().is_some() {
+            flow.revoke(
+                flow.release
+                    .reason()
+                    .unwrap_or(VAULT_SETTINGS_REASON_EXPIRED),
+            );
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
-        let Some(token) = flow.wallet_token.clone() else {
+        let Some(token) = flow.release.token_cloned() else {
             flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
         };
@@ -2151,81 +2172,94 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         .first()
         .copied()
         .filter(|_| reply.extra.len() == 1);
-    let cancelled = flow.cancel_reason.is_some() || flow.expired(now_ms);
-    match settlement {
-        Some(1) => {
-            let pending = flow.wallet_token.take().or(Some(token));
-            let result = {
-                flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
-                result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms)
-            };
-            drop(owner);
-            let _ = cancel_wallet(pending);
-            result
-        }
+    let cancelled = flow.release.reason().is_some() || flow.expired(now_ms);
+    let (release_base, release_cancelled, release_uncertain_change) = match settlement {
+        Some(1) => (VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, cancelled, true),
         Some(0) if matches!(reply.code, steps::STEP_OK | steps::STEP_PENDING) && !cancelled => {
             flow.advance(Phase::Ack, VAULT_SETTINGS_ACTION_STEP);
-            result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
         _ if !cancelled
             && matches!(reply.code, steps::STEP_STORAGE | steps::STEP_PENDING)
             && settlement.is_none() =>
         {
             flow.repeat(Phase::Commit, VAULT_SETTINGS_ACTION_STEP, now_ms);
-            result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
         _ => {
-            let pending = flow.wallet_token.take().or(Some(token));
-            let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
-            let commit_sent = flow.commit_sent;
-            let reply_code = reply.code;
-            drop(owner);
-            let canceled = cancel_wallet(pending);
-            let Ok(mut owner) = healthy_lock() else {
-                return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
-            };
-            let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
-                return refused(
-                    VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
-                    VaultNativeStatus::Ok,
-                );
-            };
-            if !flow.active() {
-                return result_for(flow, flow.outcome, now_ms);
-            }
-            let reason_outcome = if reason == VAULT_SETTINGS_REASON_EXPIRED {
-                VAULT_SETTINGS_OUTCOME_EXPIRED
-            } else {
-                VAULT_SETTINGS_OUTCOME_CANCELLED
-            };
-            let outcome = if cancelled {
-                if (settlement == Some(0)
-                    && !matches!(canceled, CancelOutcome::Changed | CancelOutcome::Uncertain))
-                    || matches!(canceled, CancelOutcome::NoToken | CancelOutcome::Unchanged)
-                    || (canceled == CancelOutcome::Unknown && !commit_sent)
-                {
-                    reason_outcome
+            let reason = flow
+                .release
+                .reason()
+                .unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
+            let base = if cancelled {
+                if reason == VAULT_SETTINGS_REASON_EXPIRED {
+                    VAULT_SETTINGS_OUTCOME_EXPIRED
                 } else {
-                    VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+                    VAULT_SETTINGS_OUTCOME_CANCELLED
                 }
-            } else if settlement == Some(1) {
-                VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
-            } else if matches!(canceled, CancelOutcome::NoToken | CancelOutcome::Unchanged)
-                || (canceled == CancelOutcome::Unknown && !commit_sent)
-            {
-                match reply_code {
+            } else {
+                match reply.code {
                     steps::STEP_STALE => VAULT_SETTINGS_OUTCOME_STALE,
                     steps::STEP_INVALID => VAULT_SETTINGS_OUTCOME_INVALID_REQUEST,
                     _ if settlement == Some(2) => VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
                     _ => VAULT_SETTINGS_OUTCOME_STORAGE,
                 }
-            } else {
-                VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
             };
-            flow.complete(outcome);
-            result_for(flow, outcome, now_ms)
+            (base, cancelled, false)
         }
+    };
+    flow.release.start(None);
+    let pending = flow.release.take_token().or(Some(token));
+    let commit_sent = flow.commit_sent;
+    drop(owner);
+    let canceled = cancel_wallet(pending);
+    let Ok(mut owner) = healthy_lock() else {
+        return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
+    };
+    let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
+        return refused(
+            VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
+            VaultNativeStatus::Ok,
+        );
+    };
+    let truth = if release_uncertain_change {
+        ReleaseTruth::Uncertain
+    } else if release_cancelled {
+        if settlement == Some(0)
+            && matches!(
+                canceled,
+                CancelOutcome::NoToken | CancelOutcome::Unchanged | CancelOutcome::Unknown
+            )
+        {
+            ReleaseTruth::Clean
+        } else {
+            settings_truth(canceled, false, commit_sent)
+        }
+    } else if settlement == Some(1) {
+        ReleaseTruth::Uncertain
+    } else {
+        settings_truth(canceled, false, commit_sent)
+    };
+    flow.release.finish_truth(truth);
+    let base = if !flow.active() {
+        ended_reason_outcome(flow.release.reason())
+    } else if release_uncertain_change {
+        VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+    } else {
+        release_base
+    };
+    if !flow.active() {
+        let outcome = settings_final_outcome(flow, truth, base);
+        flow.complete(outcome);
+        return result_for(flow, outcome, now_ms);
     }
+    let outcome = if truth != ReleaseTruth::Clean {
+        VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+    } else {
+        release_base
+    };
+    flow.complete(outcome);
+    result_for(flow, outcome, now_ms)
 }
 
 fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
@@ -2266,13 +2300,17 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         if flow.phase != Phase::Ack {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_INVALID_REQUEST, now_ms);
         }
-        if flow.expired(now_ms) || flow.cancel_reason.is_some() {
+        if flow.expired(now_ms) || flow.release.reason().is_some() {
             // The reservation token can still be released; do not advance to a
             // policy write or removal after cancellation.
-            flow.revoke(flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED));
+            flow.revoke(
+                flow.release
+                    .reason()
+                    .unwrap_or(VAULT_SETTINGS_REASON_EXPIRED),
+            );
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
-        let Some(token) = flow.wallet_token.clone() else {
+        let Some(token) = flow.release.token_cloned() else {
             flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
         };
@@ -2289,13 +2327,16 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         let continuation_valid = reply.token.len() == 32 && !reply.token_is_empty();
         let late_grant = continuation_valid.then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
         let early = match healthy_lock() {
-            Ok(owner) => {
-                let value = if let Some(flow) = owner.biometric_settings.current(ticket) {
+            Ok(mut owner) => {
+                let value = if let Some(flow) = owner.biometric_settings.current_mut(ticket) {
                     if !flow.active() {
                         Some(result_for(flow, flow.outcome, now_ms))
                     } else if flow.phase != Phase::Ack || flow.generation != generation {
                         Some(result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms))
                     } else {
+                        if continuation_valid {
+                            flow.release.start(None);
+                        }
                         None
                     }
                 } else {
@@ -2319,7 +2360,16 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             }
             return result;
         }
-        let released = continuation_valid && release_continuation(reply.token.as_slice());
+        let cancel = if continuation_valid {
+            cancel_wallet(late_grant)
+        } else {
+            CancelOutcome::NoToken
+        };
+        let released = continuation_valid
+            && matches!(
+                cancel,
+                CancelOutcome::NoToken | CancelOutcome::Unchanged | CancelOutcome::Unknown
+            );
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
@@ -2332,19 +2382,36 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             );
         };
         if !flow.active() {
+            if flow.release.running() {
+                let truth = settings_truth(cancel, true, flow.commit_sent);
+                flow.release.finish_truth(truth);
+                let base = ended_reason_outcome(flow.release.reason());
+                let outcome = settings_final_outcome(flow, truth, base);
+                flow.complete(outcome);
+                return result_for(flow, outcome, now_ms);
+            }
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
         }
         if flow.phase != Phase::Ack || flow.generation != generation {
             flow.ack_in_flight = false;
+            if flow.release.running() {
+                let truth = settings_truth(cancel, true, flow.commit_sent);
+                flow.release.finish_truth(truth);
+                flow.bump();
+            }
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
         flow.ack_in_flight = false;
+        if flow.release.running() {
+            let truth = settings_truth(cancel, true, flow.commit_sent);
+            flow.release.finish_truth(truth);
+        }
         if !released {
             let outcome = if continuation_valid {
                 VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
-            } else if flow.cancel_reason.is_some() {
-                if flow.cancel_reason == Some(VAULT_SETTINGS_REASON_EXPIRED) {
+            } else if flow.release.reason().is_some() {
+                if flow.release.reason() == Some(VAULT_SETTINGS_REASON_EXPIRED) {
                     VAULT_SETTINGS_OUTCOME_EXPIRED
                 } else {
                     VAULT_SETTINGS_OUTCOME_CANCELLED
@@ -2355,16 +2422,19 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             flow.complete(outcome);
             return result_for(flow, outcome, now_ms);
         }
-        flow.wallet_token = None;
-        if !live && flow.cancel_reason.is_none() {
+        flow.release.clear_token();
+        if !live && flow.release.reason().is_none() {
             flow.revoke(VAULT_SETTINGS_REASON_LOCK);
         }
         if !flow.credential_identity_matched {
             flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
         }
-        if flow.cancel_reason.is_some() || flow.expired(now_ms) {
-            let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
+        if flow.release.reason().is_some() || flow.expired(now_ms) {
+            let reason = flow
+                .release
+                .reason()
+                .unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
             let outcome = if reason == VAULT_SETTINGS_REASON_EXPIRED {
                 VAULT_SETTINGS_OUTCOME_EXPIRED
             } else {
@@ -2411,75 +2481,111 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     };
     if !flow.active() {
         let outcome = flow.outcome;
-        return result_for(flow, outcome, now_ms);
+        let pending = flow.release.running();
+        let result = result_for(flow, outcome, now_ms);
+        drop(owner);
+        if pending {
+            let cancel = cancel_wallet(Some(token));
+            if let Some(updated) = settle_ended_cancel_result(ticket, cancel, false, now_ms) {
+                return updated;
+            }
+        }
+        return result;
     }
     if flow.phase != Phase::Ack || flow.generation != generation {
         flow.ack_in_flight = false;
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
     }
     flow.ack_in_flight = false;
-    if ack_timeout {
-        let token = flow.wallet_token.take();
-        let result = {
-            flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
-            result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms)
-        };
-        drop(owner);
-        let _ = cancel_wallet(token);
-        return result;
+    enum AckPlan {
+        ContinueOnClean,
+        Complete(u32),
     }
-    match reply.code {
-        steps::STEP_MISMATCH | steps::STEP_DUPLICATE | steps::STEP_DELAYED => {
-            let token = flow.wallet_token.take();
-            flow.credential_identity_matched = false;
-            let feedback = if reply.code == steps::STEP_DUPLICATE {
-                VAULT_SETTINGS_FEEDBACK_DUPLICATE
-            } else if reply.code == steps::STEP_DELAYED {
-                VAULT_SETTINGS_FEEDBACK_DELAYED
-            } else {
-                VAULT_SETTINGS_FEEDBACK_MISMATCH
-            };
-            let delay = reply.wait.min(3_600_000);
-            flow.delay_ms = delay;
-            flow.delay_until = now_ms.saturating_add(delay);
-            flow.feedback = feedback;
-            flow.advance(
-                Phase::CredentialPrompt,
-                VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT,
-            );
-            let result = result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
-            drop(owner);
-            let _ = cancel_wallet(token);
-            result
+    let plan = if ack_timeout {
+        AckPlan::Complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN)
+    } else {
+        match reply.code {
+            steps::STEP_MISMATCH | steps::STEP_DUPLICATE | steps::STEP_DELAYED => {
+                flow.credential_identity_matched = false;
+                let feedback = if reply.code == steps::STEP_DUPLICATE {
+                    VAULT_SETTINGS_FEEDBACK_DUPLICATE
+                } else if reply.code == steps::STEP_DELAYED {
+                    VAULT_SETTINGS_FEEDBACK_DELAYED
+                } else {
+                    VAULT_SETTINGS_FEEDBACK_MISMATCH
+                };
+                let delay = reply.wait.min(3_600_000);
+                flow.delay_ms = delay;
+                flow.delay_until = now_ms.saturating_add(delay);
+                flow.feedback = feedback;
+                flow.advance(
+                    Phase::CredentialPrompt,
+                    VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT,
+                );
+                AckPlan::ContinueOnClean
+            }
+            steps::STEP_PENDING => {
+                flow.repeat(Phase::Ack, VAULT_SETTINGS_ACTION_STEP, now_ms);
+                return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+            }
+            steps::STEP_STALE => {
+                let outcome = if flow.release.reason().is_some() {
+                    VAULT_SETTINGS_OUTCOME_CANCELLED
+                } else {
+                    VAULT_SETTINGS_OUTCOME_STALE
+                };
+                AckPlan::Complete(outcome)
+            }
+            _ => AckPlan::Complete(VAULT_SETTINGS_OUTCOME_STORAGE),
         }
-        steps::STEP_PENDING => {
-            flow.repeat(Phase::Ack, VAULT_SETTINGS_ACTION_STEP, now_ms);
-            result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
-        }
-        steps::STEP_STALE => {
-            let outcome = if flow.cancel_reason.is_some() {
-                VAULT_SETTINGS_OUTCOME_CANCELLED
-            } else {
-                VAULT_SETTINGS_OUTCOME_STALE
-            };
-            let token = flow.wallet_token.take();
-            let result = {
+    };
+    flow.release.start(None);
+    let pending = flow.release.take_token().or(Some(token));
+    let commit_sent = flow.commit_sent;
+    drop(owner);
+    let canceled = cancel_wallet(pending);
+    let Ok(mut owner) = healthy_lock() else {
+        return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
+    };
+    let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
+        return refused(
+            VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
+            VaultNativeStatus::Ok,
+        );
+    };
+    let truth = settings_truth(canceled, false, commit_sent);
+    flow.release.finish_truth(truth);
+    if !flow.active() {
+        let base = ended_reason_outcome(flow.release.reason());
+        let outcome = settings_final_outcome(flow, truth, base);
+        flow.complete(outcome);
+        return result_for(flow, outcome, now_ms);
+    }
+    match plan {
+        AckPlan::ContinueOnClean => {
+            if truth != ReleaseTruth::Clean {
+                flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+                result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms)
+            } else if flow.release.reason().is_some() {
+                let base = ended_reason_outcome(flow.release.reason());
+                let outcome = settings_final_outcome(flow, truth, base);
                 flow.complete(outcome);
                 result_for(flow, outcome, now_ms)
-            };
-            drop(owner);
-            let _ = cancel_wallet(token);
-            result
+            } else {
+                // The release ended while the prompt continues; raise a fresh
+                // revision/effect so clearing RELEASE_PENDING is observable.
+                flow.bump();
+                result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
+            }
         }
-        _ => {
-            let token = flow.wallet_token.take();
-            let result = {
-                flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
-                result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms)
+        AckPlan::Complete(base) => {
+            let outcome = if truth != ReleaseTruth::Clean {
+                VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+            } else {
+                base
             };
-            drop(owner);
-            let _ = cancel_wallet(token);
-            result
+            flow.complete(outcome);
+            result_for(flow, outcome, now_ms)
         }
     }
 }
@@ -2519,7 +2625,7 @@ pub extern "C" fn vault_settings_step(ticket: u64, now_ms: u64) -> VaultLifecycl
 }
 
 fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
-    let (token, commit_sent, stored_reason) = {
+    let start = {
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
@@ -2531,12 +2637,17 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
         }
-        let stored_reason = *flow.cancel_reason.get_or_insert(reason);
+        let stored_reason = flow.release.remember_reason(reason);
         flow.root = None;
         if let Some(previous) = flow.challenge_token.as_mut() {
             previous.zeroize();
         }
         flow.challenge_token = None;
+        if flow.release.running() {
+            // The running release decides; a second cancel only remembers the
+            // first reason and never completes the flow early.
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+        }
         if flow.durable_wait() {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
@@ -2548,58 +2659,53 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
             flow.action = VAULT_SETTINGS_ACTION_CANCEL;
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
-        let commit_sent = flow.commit_sent;
-        flow.generation = flow.generation.wrapping_add(1);
-        (flow.wallet_token.take(), commit_sent, stored_reason)
-    };
-    let canceled = cancel_wallet(token);
-    if canceled == CancelOutcome::Changed {
-        let Ok(mut owner) = healthy_lock() else {
-            return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
-        };
-        let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
-            return refused(VAULT_SETTINGS_OUTCOME_ABSENT, VaultNativeStatus::Ok);
-        };
-        if flow.active() {
-            flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+        if flow.release.token().is_none() {
+            let base = ended_reason_outcome(Some(stored_reason));
+            if flow.phase == Phase::RetireEnrollment && flow.prepared_outcome.is_some() {
+                return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+            }
+            if flow.owns_new_enrollment {
+                flow.prepare_retirement(base, false);
+                return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+            }
+            flow.complete(base);
+            return result_for(flow, base, now_ms);
         }
-        let outcome = flow.outcome;
-        return result_for(flow, outcome, now_ms);
-    }
+        flow.generation = flow.generation.wrapping_add(1);
+        flow.release.start(Some(stored_reason));
+        let commit_sent = flow.commit_sent;
+        (flow.release.take_token(), commit_sent, stored_reason)
+    };
+    let (token, commit_sent, stored_reason) = start;
+    let canceled = cancel_wallet(token);
     let Ok(mut owner) = healthy_lock() else {
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
     let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
         return refused(VAULT_SETTINGS_OUTCOME_ABSENT, VaultNativeStatus::Ok);
     };
+    let truth = settings_truth(canceled, false, commit_sent);
+    flow.release.finish_truth(truth);
+    let reason = flow.release.reason().unwrap_or(stored_reason);
+    let base = ended_reason_outcome(Some(reason));
     if !flow.active() {
-        let outcome = flow.outcome;
+        let outcome = settings_final_outcome(flow, truth, base);
+        flow.complete(outcome);
         return result_for(flow, outcome, now_ms);
+    }
+    if truth != ReleaseTruth::Clean {
+        flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+        return result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms);
     }
     if flow.phase == Phase::RetireEnrollment && flow.prepared_outcome.is_some() {
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
     }
-    if !clean_before_commit(canceled, commit_sent) {
-        flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
-        return result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms);
-    }
-    let stored_reason = flow.cancel_reason.unwrap_or(stored_reason);
     if flow.owns_new_enrollment {
-        let outcome = if stored_reason == VAULT_SETTINGS_REASON_EXPIRED {
-            VAULT_SETTINGS_OUTCOME_EXPIRED
-        } else {
-            VAULT_SETTINGS_OUTCOME_CANCELLED
-        };
-        flow.prepare_retirement(outcome, false);
+        flow.prepare_retirement(base, false);
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
     }
-    let outcome = if stored_reason == VAULT_SETTINGS_REASON_EXPIRED {
-        VAULT_SETTINGS_OUTCOME_EXPIRED
-    } else {
-        VAULT_SETTINGS_OUTCOME_CANCELLED
-    };
-    flow.complete(outcome);
-    result_for(flow, outcome, now_ms)
+    flow.complete(base);
+    result_for(flow, base, now_ms)
 }
 
 /// Cancels and cleans the exact flow. A newly owned enrollment is retired
@@ -2689,3 +2795,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod exhaustive_tests;

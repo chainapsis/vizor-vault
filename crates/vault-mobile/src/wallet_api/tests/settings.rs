@@ -3022,9 +3022,157 @@ fn wake_only_driver_past_deadline_ends_the_settings_flow() {
         ended,
         "the settings flow must end inside the WAKE-only driver"
     );
+    assert!(
+        pending_seen,
+        "the settings commit retry ran before the deadline"
+    );
+    assert_eq!(
+        snapshot(ticket).outcome,
+        VAULT_SETTINGS_OUTCOME_EXPIRED,
+        "the bytes-less commit ended expired, never a clean success"
+    );
     assert_eq!(
         snapshot(ticket).flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING,
         0
     );
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+fn wait_controlled_attempt() {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !crate::wallet_api::release::control::attempt_waiting() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "controlled release attempt not reached"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn settings_ended_clean_release_reports_delay_wake_and_clears_with_new_revision() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _control = crate::wallet_api::release::control::arm();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_CREDENTIAL));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    assert_eq!(ready.action, VAULT_SETTINGS_ACTION_STEP);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    let pending = snapshot(ticket);
+    assert_eq!(pending.outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
+    assert_ne!(
+        pending.flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING,
+        0,
+        "the ended flow keeps the pending release flag"
+    );
+    assert!(pending.retry_delay_ms > 0);
+    let wake = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_WAKE,
+        NOW + pending.retry_delay_ms,
+        FOREGROUND,
+        0,
+    );
+    assert_eq!(wake.status, VaultNativeStatus::Ok);
+    let acked = crate::vault_settings_ack_action(ticket, pending.revision, NOW);
+    assert_eq!(acked.status, VaultNativeStatus::Ok);
+    assert!(
+        crate::wallet_api::release::control::run_job_with(
+            crate::wallet_api::release::control::Attempt::Unchanged
+        ),
+        "the cleanup job was pending"
+    );
+    let settled = snapshot(ticket);
+    assert_eq!(
+        settled.outcome, VAULT_SETTINGS_OUTCOME_CANCELLED,
+        "clean answer keeps the same outcome"
+    );
+    assert_eq!(settled.flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING, 0);
+    assert!(settled.retry_delay_ms == 0);
+    assert!(
+        settled.revision > pending.revision,
+        "clearing the flag must raise a fresh revision even for the same outcome"
+    );
+    let effect = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_WAKE,
+        NOW + pending.retry_delay_ms,
+        FOREGROUND,
+        0,
+    );
+    assert_ne!(effect.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+}
+
+#[test]
+fn settings_sent_commit_release_is_not_final_until_uncertain_answer_arrives() {
+    for end_ticket in [true, false] {
+        let _guard = crate::lock_process_owner_for_test();
+        let _control = crate::wallet_api::release::control::arm();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_CREDENTIAL));
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+        assert_eq!(ready.action, VAULT_SETTINGS_ACTION_STEP);
+        let mut worker = crate::wallet_api::release::control::spawn_call(move || {
+            crate::wallet_api::steps::set_next_reply(
+                crate::wallet_api::steps::TestStep::Commit,
+                STALE,
+                0,
+                &[],
+            );
+            step(ticket, NOW + 1)
+        });
+        wait_controlled_attempt();
+        if end_ticket {
+            assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+            let during = snapshot(ticket);
+            assert_ne!(
+                during.flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING,
+                0,
+                "ended flow must keep the release pending flag"
+            );
+        } else {
+            let second = cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 2);
+            assert_eq!(
+                second.reply, VAULT_SETTINGS_OUTCOME_NONE,
+                "a second cancel while the sent-commit release runs keeps waiting"
+            );
+            let during = snapshot(ticket);
+            assert_ne!(during.flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING, 0);
+            assert_ne!(during.outcome, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+        }
+        crate::wallet_api::release::control::supply_and_step(
+            crate::wallet_api::release::control::Attempt::Uncertain,
+        );
+        let finished = worker
+            .try_finish()
+            .expect("controlled event finished")
+            .expect("step result");
+        assert_eq!(
+            finished.reply, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
+            "end_ticket={end_ticket}"
+        );
+        let end = snapshot(ticket);
+        assert_eq!(end.action, 0);
+        assert_eq!(end.outcome, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+        assert_eq!(end.flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING, 0);
+        assert!(!crate::wallet_api::gate_entry_present_for_test());
+        if !end_ticket {
+            let _ = crate::vault_work_end(ticket);
+        }
+    }
 }
