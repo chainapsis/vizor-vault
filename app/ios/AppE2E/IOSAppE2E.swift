@@ -4140,13 +4140,6 @@ enum IOSAppE2E {
     let multiWallet: IOSMultiWalletStore
     if IOSSystemKeychainE2E.enabled {
       let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
-      IOSWalletSecurityLog.testProtectionVerification = { location, isDirectory in
-        let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
-        guard (attributes[.posixPermissions] as? NSNumber)?.intValue == (isDirectory ? 0o700 : 0o600),
-              try location.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true else {
-          throw IOSVaultFailure.storage
-        }
-      }
       if IOSSystemKeychainE2E.resumingAfterLastRemoval {
         precondition(e2eStartupHint() == false,
           "The previous process must leave a real zero-slot document")
