@@ -868,12 +868,14 @@ final class UnifiedScanTests: XCTestCase {
       bridge.cameraAdapter.openIngress(ownerTicket: opened.lease.ownerTicket)
       XCTAssertEqual(opened.host.ingressOpened, 1)
     }
-    _ = channelCall(messenger, "acknowledgeScanPresentation", [
+    let terminated = channelCall(messenger, "terminateSigningOperation", ["version": 1, "id": id])
+    XCTAssertNil(terminated as? FlutterError)
+    let hidden = channelCall(messenger, "acknowledgeScanPresentation", [
       "version": 1, "id": id, "handle": selectedHandle, "selection": "request",
     ])
-    onMain { bridge.signingRounds.interrupt() }
-    finishAdapterCamera(fixture, opened.host, handle: opened.handle,
-                         generation: opened.generation)
+    XCTAssertEqual((hidden as? [String: Any])?["status"] as? String, "hidden")
+    XCTAssertFalse(bridge.cameraAdapter.hasCamera)
+    XCTAssertFalse(bridge.unifiedScans.hasOwner)
     let closed = expectation(for: NSPredicate { _, _ in
       self.onMain { !bridge.signingRounds.hasOwner && vault_work_pending() == 0 }
     }, evaluatedWith: nil)
