@@ -701,7 +701,7 @@ def validate_synthetic_request_handoff(record: object, frame_count: int) -> None
             or value["immutableOrigin"] is not True
             or not _capture_handle(value["selectedHandle"])
             or value["selectedHandle"] == value["sourceHandle"]
-            or value["selectedPurpose"] != "SHARED_SPEND"
+            or value["selectedPurpose"] != "REQUEST_REVIEW"
             or value["selectedToken"] != value["physicalToken"]
             or type(value["selectedToken"]) is not int
             or value["selectedViewId"] != value["physicalViewId"]

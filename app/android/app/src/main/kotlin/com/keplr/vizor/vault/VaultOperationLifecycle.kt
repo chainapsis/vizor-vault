@@ -447,6 +447,10 @@ internal sealed class VaultOperationLifecycle(
         current.completion = null
         try { scheduler.worker {
             var cleaned = true
+            // The running commit is ahead of this worker task, so its durable flag is now final.
+            val settledMutation = uncertainCreation ||
+                (prepared as? VaultProtectedCreation)?.durableMutation == true ||
+                (prepared as? VaultProtectedRead)?.durableMutation == true
             current.signingAuthorization?.close()
             if (runCatching { credentialAttempt?.close() }.isFailure) cleaned = false
             if (runCatching { prepared?.close() }.isFailure) cleaned = false
@@ -466,7 +470,7 @@ internal sealed class VaultOperationLifecycle(
             scheduler.main {
                 cleanupsPending--
                 // Cancellation cannot report a harmless close once a document may have changed.
-                if(uncertainCreation)cleanupFault=true
+                if(settledMutation)cleanupFault=true
                 val cleanup = cleanupResult()
                 cleanupCompletion?.invoke(cleanup)
                 notifyCleanupWaiters()

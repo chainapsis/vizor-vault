@@ -71,6 +71,9 @@ internal object LifecycleEvent {
     const val CAMERA_HIDDEN = 65
     const val CAMERA_WORK_FAILED = 66
     const val CAMERA_EFFECTS_DONE = 67
+    const val SETUP_FLOW_END = 81
+    const val SETUP_SUSPEND = 82
+    const val SETUP_RESUME = 83
 }
 
 internal object LifecycleEffect {
@@ -78,7 +81,6 @@ internal object LifecycleEffect {
     const val RETIRE = 2
     const val END_OWNERS = 4
     const val STOP = 8
-    const val RELEASE_CAMERA = 16
     const val IDLE_RESET = 32
     const val PUBLISH = 64
     const val HOLD = 128
@@ -90,21 +92,18 @@ internal object LifecycleEffect {
     const val EXPIRE_APPROVAL = 8192
     const val CANCEL_APPROVAL = 16384
     const val CLEANUP_DELAYED = 32768
-    const val CAMERA_REGISTER = 65536
     const val CAMERA_CLOSE = 131072
     const val ADDRESS_VERIFY = 262144
     const val FLOW_COVER = 524288
     const val FLOW_RETIRE = 1048576
     const val FLOW_CHANGED = 2097152
     const val PERMISSION_CHANGED = 4194304
-    const val UNIFIED_CAMERA_FENCE = 8388608
-    const val UNIFIED_CAMERA_CLOSE = 16777216
     const val UNIFIED_COVER = 33554432
     const val UNIFIED_RETIRE = 67108864
     const val UNIFIED_CHANGED = 134217728
-    const val UNIFIED_CAMERA_REGISTER = 268435456
     const val CAMERA_CHANGED = 536870912
     const val CREDENTIAL_CHANGED = 1073741824
+    const val SETUP_CHANGED = -2147483648
 }
 
 internal object CredentialKind {
@@ -153,7 +152,6 @@ internal object CredentialAction {
     const val RETIRE_BIOMETRIC = 128
     const val STEP = 256
     const val CANCEL = 1024
-    const val RETIRE_LOG = 2048
     const val REMOVE_ENROLLMENT = 4096
 }
 
@@ -162,7 +160,6 @@ internal object CredentialWork {
     const val ROOT_READ = 1
     const val POLICY_READ = 2
     const val BIOMETRIC_RETIRE = 5
-    const val LOG_RETIRE = 6
     const val ENROLLMENT_REMOVE = 7
 }
 
@@ -197,6 +194,10 @@ internal object CredentialBiometricPurpose {
 internal object CredentialSigningPolicy {
     const val CREDENTIAL = 1
     const val THEN_BIOMETRICS = 2
+}
+
+internal object CredentialFlag {
+    const val RELEASE_PENDING = 1
 }
 
 internal object CredentialOutcome {
@@ -237,6 +238,424 @@ internal object CredentialReason {
 internal object CredentialPromptDone {
     const val BACK = 1
     const val CANCEL = 2
+}
+
+internal object SettingsOperation {
+    const val ENABLE = 1
+    const val DISABLE = 2
+    const val POLICY = 3
+}
+
+internal object SettingsPolicy {
+    const val CREDENTIAL = 1
+    const val THEN_BIOMETRICS = 2
+}
+
+internal object SettingsAction {
+    const val POLICY_READ = 1
+    const val BIOMETRIC_PROMPT = 2
+    const val BIOMETRIC_BIND = 4
+    const val CREDENTIAL_PROMPT = 8
+    const val ROOT_READ = 16
+    const val PROBE = 32
+    const val STEP = 64
+    const val POLICY_WRITE = 128
+    const val RETIRE_ENROLLMENT = 256
+    const val CANCEL = 512
+}
+
+internal object SettingsWork {
+    const val NONE = 0
+    const val POLICY_READ = 1
+    const val POLICY_WRITE = 2
+    const val BIOMETRIC_BIND = 3
+    const val BIOMETRIC_RETIRE = 4
+    const val ROOT_READ = 5
+}
+
+internal object SettingsWorkResult {
+    const val OK = 0
+    const val FAILED = 1
+    const val UNREADABLE = 2
+    const val UNCERTAIN = 3
+    const val MISSING = 4
+    const val MISMATCH = 5
+    const val LOST = 6
+}
+
+internal object SettingsBiometric {
+    const val SUCCESS = 1
+    const val CANCELLED = 2
+    const val MISMATCH = 3
+    const val NONINTERACTIVE = 4
+    const val ERROR = 5
+    const val UNAVAILABLE = 6
+    const val INVALIDATED = 7
+    const val LOCKOUT = 8
+    const val STORAGE = 9
+    const val NOT_CONFIGURED = 10
+}
+
+internal object SettingsFlag {
+    const val RELEASE_PENDING = 1
+}
+
+internal object SettingsOutcome {
+    const val NONE = 0
+    const val COMPLETED = 1
+    const val CANCELLED = 2
+    const val ABSENT = 3
+    const val STORAGE = 4
+    const val STALE = 5
+    const val STALE_OPERATION = 6
+    const val BUSY = 7
+    const val INACTIVE = 8
+    const val EXPIRED = 9
+    const val UNAVAILABLE = 10
+    const val INVALID_REQUEST = 11
+    const val CLEANUP_UNCERTAIN = 12
+    const val DENIED = 13
+}
+
+internal object SettingsReason {
+    const val USER = 1
+    const val BACKGROUND = 2
+    const val LOCK = 3
+    const val EXPIRED = 4
+    const val SELECTION_REPLACED = 5
+    const val DETACHED = 6
+    const val CAPTURE = 7
+}
+
+internal object SettingsFeedback {
+    const val NONE = 0
+    const val MISMATCH = 1
+    const val DUPLICATE = 2
+    const val DELAYED = 3
+}
+
+internal object PresentationWriteAction {
+    const val ROOT_READ = 1
+    const val STEP = 2
+    const val CANCEL = 4
+}
+
+internal object PresentationWriteWork {
+    const val NONE = 0
+    const val ROOT_READ = 1
+}
+
+internal object PresentationWriteWorkResult {
+    const val OK = 0
+    const val FAILED = 1
+    const val UNREADABLE = 2
+    const val UNCERTAIN = 3
+    const val MISSING = 4
+    const val LOST = 5
+}
+
+internal object PresentationWriteFlag {
+    const val RELEASE_PENDING = 1
+}
+
+internal object PresentationWriteOutcome {
+    const val NONE = 0
+    const val COMPLETED = 1
+    const val CANCELLED = 2
+    const val ABSENT = 3
+    const val STORAGE = 4
+    const val STALE = 5
+    const val INVALID_REQUEST = 6
+    const val BUSY = 7
+    const val INACTIVE = 8
+    const val EXPIRED = 9
+    const val CLEANUP_UNCERTAIN = 10
+    const val CHANGED = 11
+}
+
+internal object PresentationWriteReason {
+    const val USER = 1
+    const val BACKGROUND = 2
+    const val LOCK = 3
+    const val EXPIRED = 4
+    const val SELECTION_REPLACED = 5
+    const val DETACHED = 6
+    const val CAPTURE = 7
+}
+
+internal object AppearanceWork {
+    const val OK = 0
+    const val FAILED = 1
+    const val UNAVAILABLE = 2
+}
+
+internal object AppearanceOutcome {
+    const val COMPLETED = 1
+    const val UNAVAILABLE = 2
+    const val STALE = 3
+}
+
+internal object AppearanceTheme {
+    const val SYSTEM = 0
+    const val LIGHT = 1
+    const val DARK = 2
+}
+
+internal object RetirementOutcome {
+    const val REMOVED = 1
+    const val CANCELLED = 2
+    const val ABSENT = 3
+    const val BUSY = 4
+    const val INACTIVE = 5
+    const val STORAGE = 6
+    const val STALE = 7
+    const val INVALID_REQUEST = 8
+    const val EXPIRED = 9
+    const val DENIED = 10
+    const val CLEANUP_UNCERTAIN = 11
+    const val CONSUMED = 12
+    const val UNAVAILABLE = 13
+}
+
+internal object SetupMode {
+    const val CREATE = 1
+    const val RESTORE = 2
+}
+
+internal object SetupPhase {
+    const val CHOICE = 1
+    const val CREDENTIAL = 2
+    const val INTRODUCTION = 3
+    const val WORDS_READY = 4
+    const val QUIZ_READY = 5
+    const val EXHAUSTED = 6
+    const val CONFIRMED = 7
+    const val SAVING = 8
+    const val RESTORE_INPUT = 9
+    const val COMPLETED = 10
+    const val CANCELLED = 11
+    const val CANCELLED_AFTER_BACKUP_EXHAUSTION = 12
+    const val FAILED = 13
+}
+
+internal object SetupOutcome {
+    const val NONE = 0
+    const val COMPLETED = 1
+    const val CANCELLED = 2
+    const val BACKUP_EXHAUSTED = 3
+    const val STORAGE = 4
+    const val EXPIRED = 5
+    const val INACTIVE = 6
+    const val UNAVAILABLE = 7
+    const val BUSY = 8
+    const val STALE = 9
+    const val INVALID_REQUEST = 10
+    const val REWOUND = 11
+    const val DENIED = 12
+    const val INTERRUPTED = 13
+    const val CLEANUP_UNCERTAIN = 14
+    const val INVALID_WORDS = 15
+    const val ABSENT = 16
+    const val CLOSED = 17
+    const val SCREEN_CAPTURE = 18
+    const val SCREENSHOT_EXPOSURE = 19
+    const val CHOICE_CORRECT = 20
+    const val CHOICE_WRONG = 21
+}
+
+internal object SetupRefusal {
+    const val NONE = 0
+    const val STORAGE = 1
+    const val EXPIRED = 2
+    const val INACTIVE = 3
+    const val UNAVAILABLE = 4
+    const val DENIED = 5
+    const val SCREEN_CAPTURE = 6
+    const val SCREENSHOT_EXPOSURE = 7
+}
+
+internal object SetupAction {
+    const val PROMPT = 1
+    const val WORK = 2
+    const val SECRET_ERASE = 4
+    const val RETIRE = 32
+}
+
+internal object SetupCommand {
+    const val CHOOSE_METHOD = 1
+    const val REVEAL_WORDS = 2
+    const val SHOW_WORDS_AGAIN = 3
+    const val BEGIN_QUIZ = 4
+    const val SAVE = 5
+    const val RESUME_DISPLAY = 6
+    const val ADVANCE_WORDS = 7
+    const val CHOOSE_QUIZ = 8
+    const val BACK = 9
+    const val CANCEL = 10
+    const val INPUT_CANCEL = 11
+    const val ADVANCE_QUIZ = 12
+}
+
+internal object SetupWork {
+    const val NONE = 0
+    const val DRAFT_WORDS = 1
+    const val QUIZ_CHOICES = 2
+    const val SAVE_PREPARE = 3
+    const val SAVE_STAGE = 4
+    const val BIOMETRIC_BIND = 5
+    const val SAVE_COMMIT = 6
+    const val SAVE_ACK = 7
+    const val BIOMETRIC_RETIRE = 8
+    const val SAVE_RELEASE = 9
+    const val RELEASE_GRANT = 10
+}
+
+internal object SetupWorkResult {
+    const val OK = 0
+    const val FAILED = 1
+    const val STORAGE = 2
+    const val UNCERTAIN = 3
+    const val LOST = 4
+    const val MISMATCH = 5
+    const val SKIPPED = 6
+    const val PENDING = 7
+}
+
+internal object SetupFlag {
+    const val SUSPENDED = 1
+    const val QUIZ_PROTECTED = 2
+    const val WORDS_RELEASED = 4
+    const val INPUT_ACTIVE = 8
+    const val BIOMETRICS = 16
+    const val CREDENTIAL_ACCEPTED = 32
+    const val CREDENTIAL_REWOUND = 64
+    const val BORROW_OPEN = 128
+    const val SAVE_COMMITTED = 256
+    const val RETIRED = 512
+    const val ADDITION_RENEWED = 1024
+    const val ADDITION_LOCKED = 2048
+}
+
+internal object ExtraWordPhase {
+    const val INPUT = 1
+    const val PREPARING = 2
+    const val COMMITTING = 3
+    const val RETRY_CLEANUP = 4
+    const val CANCELLING = 5
+    const val CLOSING_CONTEXT = 6
+    const val OPENED = 7
+    const val CANCELLED = 8
+    const val CLOSED = 9
+    const val FAILED = 10
+}
+
+internal object ExtraWordAction {
+    const val INPUT = 1
+    const val PREPARE = 2
+    const val COMMIT = 4
+    const val CANCEL = 8
+    const val CLOSE_CONTEXT = 16
+    const val RETIRE = 32
+}
+
+internal object ExtraWordFeedback {
+    const val NONE = 0
+    const val MISMATCH = 1
+    const val INVALID = 2
+    const val LIMIT = 3
+}
+
+internal object ExtraWordOutcome {
+    const val NONE = 0
+    const val OPENED = 1
+    const val CANCELLED = 2
+    const val CLOSED = 3
+    const val ABSENT = 4
+    const val BUSY = 5
+    const val INACTIVE = 6
+    const val EXPIRED = 7
+    const val DENIED = 8
+    const val UNAVAILABLE = 9
+    const val STORAGE = 10
+    const val CLEANUP_UNCERTAIN = 11
+    const val STALE = 12
+    const val INVALID_REQUEST = 13
+}
+
+internal object ExtraWordFlag {
+    const val CAPABILITY_READY = 1
+    const val CONTEXT_ACTIVE = 2
+    const val RETRYING = 4
+    const val CLOSING_AFTER_INPUT = 8
+    const val CLEANUP_UNCERTAIN = 16
+    const val RETIRED = 32
+}
+
+internal object AdditionPhase {
+    const val CAPACITY = 1
+    const val TRANSFERRING = 2
+    const val LOCKING = 3
+    const val LOCKED = 4
+    const val FULL = 5
+    const val CANCELLED = 6
+    const val FAILED = 7
+}
+
+internal object AdditionAction {
+    const val CHECK_CAPACITY = 1
+    const val TRANSFER = 2
+    const val LOCK = 4
+    const val RETIRE = 8
+}
+
+internal object AdditionOutcome {
+    const val NONE = 0
+    const val LOCKED = 1
+    const val FULL = 2
+    const val CANCELLED = 3
+    const val BUSY = 4
+    const val INACTIVE = 5
+    const val STALE = 6
+    const val STORAGE = 7
+    const val CLEANUP_UNCERTAIN = 8
+    const val ABSENT = 9
+    const val INVALID_REQUEST = 10
+}
+
+internal object AdditionFlag {
+    const val PAINTED = 1
+    const val CLEANUP_UNCERTAIN = 2
+    const val LOCK_OWED = 4
+    const val RETIRED = 8
+}
+
+internal object SetupFeedback {
+    const val NONE = 0
+    const val INVALID_WORDS = 1
+    const val BIOMETRIC_SKIPPED = 2
+    const val QUIZ_CORRECT = 3
+    const val QUIZ_WRONG = 4
+}
+
+internal object SetupMethod {
+    const val PIN = 1
+    const val PASSWORD = 2
+}
+
+internal object SetupCause {
+    const val NONE = 0
+    const val CANCELLED = 1
+    const val INTERRUPTED = 2
+    const val UNAVAILABLE = 3
+    const val EXPIRED = 4
+    const val CAPTURE = 5
+    const val EXPOSURE = 6
+}
+
+internal object SetupBorrowKind {
+    const val WORDS = 1
+    const val QUIZ = 2
+    const val PHRASE = 3
 }
 
 internal object FlowPhase {
@@ -399,6 +818,13 @@ internal object CameraFault {
     const val CLEANUP = 2
 }
 
+internal object CameraFrame {
+    const val IGNORED = 1
+    const val PAUSED = 2
+    const val PROGRESS = 3
+    const val TERMINAL = 4
+}
+
 internal object PrivacyCommand {
     const val BIND = 1
     const val PROTECT = 2
@@ -450,7 +876,6 @@ internal object AdmissionFact {
     const val CLEANUP_FAULT = 2
     const val ROOT = 4
     const val OPERATION = 8
-    const val CAMERA_OWNER = 16
     const val PRESENTATION = 32
     const val ROOT_REGISTERED = 64
     const val EXCLUSIVE = 128
@@ -458,10 +883,8 @@ internal object AdmissionFact {
     const val UNCOVERED = 512
     const val DEVICE_SAFE = 1024
     const val STALE = 2048
-    const val CAMERA_RETAINED = 8192
     const val ADDRESS_ONLY = 16384
     const val DELIBERATE = 32768
-    const val CAPTURE_CLOSED = 65536
 }
 
 internal object AdmissionCode {
@@ -487,6 +910,30 @@ internal object PolicyOp {
     const val READ = 2
     const val SET = 3
     const val READ_CACHED = 4
+}
+
+internal object SecurityEvent {
+    const val BEGIN = 1
+    const val END = 2
+    const val CANCEL = 3
+    const val RECORD = 4
+    const val FLUSH_PENDING = 5
+}
+
+internal object SecuritySource {
+    const val SETUP_CREATED = 1
+    const val SETUP_RESTORED = 2
+    const val ROUND_RESPONSE = 3
+    const val PASSCODE_CHANGED = 4
+    const val BIOMETRICS_CONFIGURED = 5
+    const val SIGNING_SETTINGS_CONFIGURED = 6
+    const val PHRASE_PUBLISHED = 7
+    const val NETWORK = 8
+    const val IGNORED = 9
+}
+
+internal object SecurityFlag {
+    const val LOG_FLUSH = 16
 }
 
 internal object QrDisplay {

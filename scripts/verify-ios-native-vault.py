@@ -21,13 +21,13 @@ MINIMUM_SUITE_PASSES = {
     "AppPrivacyCoverTests": 9,
     "AppThemePreferencesTests": 15,
     "BiometricSettingsTests": 20,
-    "CaptureAuthorityTests": 13,
+    "CameraHostDeviceTests": 8,
     "ConnectionPathMonitorTests": 14,
     "CredentialBiometricLifecycleTests": 7,
     "CredentialChannelTests": 20,
     "HomePresentationEffectsTests": 3,
     "LifecycleDriverTests": 4,
-    "MultiWalletTests": 111,
+    "MultiWalletTests": 112,
     "NativeWorkTests": 4,
     "PassphraseTests": 5,
     "PresentationPreferencesTests": 11,
@@ -35,14 +35,15 @@ MINIMUM_SUITE_PASSES = {
     "PrivateCredentialWorkTests": 5,
     "PrivateWorkEffectsTests": 5,
     "PrivateWorkRootDrainTests": 7,
+    "ProtectionCallbackTests": 2,
     "QrBoundaryVectorTests": 3,
     "QrCameraTeardownTests": 6,
     "QuizDisplayTests": 3,
     "RecoveryTests": 38,
     "RunnerTests": 29,
-    "ScanPreviewPresentationTests": 9,
+    "ScanPreviewPresentationTests": 6,
     "ScreenshotShieldTests": 13,
-    "SecurityLogTests": 12,
+    "SecurityLogTests": 13,
     "SelectedScanStateTests": 1,
     "SetupFlowTests": 13,
     "SharedSpendTests": 53,
@@ -50,7 +51,7 @@ MINIMUM_SUITE_PASSES = {
     # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
     "VaultKeyboardToolbarHandlerTests": 10,
     "VaultStorageGateTests": 13,
-    "VaultTests": 275,
+    "VaultTests": 304,
     "WalletPresentationChannelTests": 6,
     "WalletSettingsChannelTests": 6,
     "WordDisplayTests": 8,
@@ -134,8 +135,6 @@ SIGNING_TESTS = [
     "VaultTests/testIndependentNativePaymentsOnSelectedTestnet()",
     "SharedSpendTests/testIndependentCancellationJoinsAutonomousInflightDrain()",
     "SharedSpendTests/testPreparationFailureKeepsThePreviousOwnerAndResponse()",
-    "SharedSpendTests/testIndependentBridgeRevalidatesRevokedAndAbsentAfterCameraDrain()",
-    "SharedSpendTests/testIndependentBridgePreservesLiveRetentionAndNativeDrainFailure()",
     "VaultTests/testInactiveRevokesQrAndHeldRoundReplayReopensOnlyAfterResume()",
     "SharedSpendTests/testPaymentRoundFeeWarningExtractsBooleansWithoutRecomputingRustPolicy()",
     "SharedSpendTests/testPaymentRoundOpaqueZeroCountsBelongToThePreparedProducer()",
@@ -170,19 +169,6 @@ SIGNING_TESTS = [
 ]
 
 SCAN_TESTS = [
-    "CaptureAuthorityTests/testCancelDuringActivationWinsAndDuplicateCallsJoinSameRecord()",
-    "CaptureAuthorityTests/testCleanupFailureIsImmutableAndDrainsJoiners()",
-    "CaptureAuthorityTests/testCloseIsOneShotAndRequiresAllPhysicalAndAppDrainFacts()",
-    "CaptureAuthorityTests/testFailedTransactionalActivationLeavesSourceCancellationJoinable()",
-    "CaptureAuthorityTests/testFenceWaitsForExactSourceTicketsAndConsumesFirstFragmentOnce()",
-    "CaptureAuthorityTests/testOnlyUnifiedRequestCandidateSourceCanMintLiveTransfer()",
-    "CaptureAuthorityTests/testReadyRequestTerminalBindingHasNoTransferOrActivationCapability()",
-    "CaptureAuthorityTests/testReceiveAddressCannotBecomeALiveSelectedCameraConsumer()",
-    "CaptureAuthorityTests/testRegistryHasOneCASWinnerAndRetiresOnlyAfterHidden()",
-    "CaptureAuthorityTests/testSelectionAckWinsAgainstLateSourceCancellation()",
-    "CaptureAuthorityTests/testTerminalAddressBindingPromotesSourceWithoutLiveIngressAndNeedsRootRelease()",
-    "CaptureAuthorityTests/testTerminalBindingRejectsWrongRouteIdentity()",
-    "CaptureAuthorityTests/testTransferPreservesCaptureAndActivatesSelectedMetadataOnlyAfterAck()",
     "QrCameraTeardownTests/testDeferredOldChannelRetirementPreservesSuccessor()",
     "QrCameraTeardownTests/testMainFinalReleaseRetiresInline()",
     "QrCameraTeardownTests/testMetadataAutoreleaseFinalReleaseRetiresRealChannelOnMain()",
@@ -195,16 +181,12 @@ SCAN_TESTS = [
     "ScanPreviewPresentationTests/testPreviewUsesOneSessionAndConcealsBeforeDetach()",
     "ScanPreviewPresentationTests/testPrivacyCoverReinstallRestoresOpacityAndTopmostWithoutAnimation()",
     "ScanPreviewPresentationTests/testPrivacyCoverUsesDynamicGroundAndIsImmediatelyOpaque()",
-    "ScanPreviewPresentationTests/testTerminalAbsenceJoinsTheExactCameraVideoDrain()",
-    "ScanPreviewPresentationTests/testUnifiedMetadataPreviewRetainsDrainedSourceForExactSelectionAssociation()",
-    "ScanPreviewPresentationTests/testUnifiedMetadataPreviewTransfersOneLiveCameraWorkIdentity()",
     "SelectedScanStateTests/testCommandsAreExactLocalObservationMaps()",
     "UnifiedScanTests/testOnlyStartUsesVersionTwoWithRequiredClosedPurpose()",
     "UnifiedScanTests/testScanFlowFixtureMatchesNativeRelayContract()",
     "UnifiedScanTests/testUnifiedCommandsUseExactClosedMapsAndStrictPositiveGeneration()",
     "UnifiedScanTests/testUnifiedMultiPartRequestThroughBridgeReachesCameraStop()",
     "UnifiedScanTests/testUnifiedSinglePartRequestThroughBridgeReachesCameraStop()",
-    "VaultTests/testCameraRegistryRejectsOccupiedScanAndStaleViewAfterReplacement()",
     "VaultTests/testCustodyAdmissionTicketIncludesTransitionAndRejectsStaleScanAdoption()",
     "VaultTests/testNativeAccountPrivacyEventCarriesExactPurposeAndIdentity()",
     "VaultTests/testViewingScanUsesInstalledIdentityWithoutProtectedKeychainReadOrReset()",
@@ -215,7 +197,6 @@ ADDRESS_TESTS = [
     "RunnerTests/testAddressStopCompletionAfterLifecycleInvalidationCannotDeliverAcceptance()",
     "VaultTests/testAddressInterruptedDuringVerificationDrainsBeforeHiddenAckAndNeverPublishes()",
     "VaultTests/testAddressCheckUsesProcessViewAndVerifiesAllSixOriginalVaultCases()",
-    "VaultTests/testAddressCompletionIsReservedBeforeReentryAndStopAcknowledgementCannotReviveCancellation()",
     "VaultTests/testAddressDeadlineRejectsAResultThatArrivesAfterIt()",
     "VaultTests/testAddressRegistrationEndFailureReachesExactHiddenCleanupReceipt()",
     "VaultTests/testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments()",
@@ -509,6 +490,14 @@ def parse_arguments(arguments=None):
 
 CAPTURE_ONLY_TEST = "RecoveryTests/testBackupConfirmationFailureCatalog()"
 CAPTURE_ONLY_SKIP_REASON = "Test skipped - Excluded public native capture harness is not enabled"
+DEVICE_FAILED_CLOSE_TEST = "CameraHostDeviceTests/testCameraFailedCloseWithoutRecursion()"
+DEVICE_FAILED_CLOSE_SKIP_REASON = (
+    "Test skipped - Run in its own fresh process through scripts/camera-ui-ios.py"
+)
+ALLOWED_SKIPS = (
+    (CAPTURE_ONLY_TEST, CAPTURE_ONLY_SKIP_REASON),
+    (DEVICE_FAILED_CLOSE_TEST, DEVICE_FAILED_CLOSE_SKIP_REASON),
+)
 RECOVERY_DESIGN_TEST = "RecoveryTests/testFlutterRestoreOwnerPublishesOnlyInputAndRetiresStaleCapabilities()"
 
 
@@ -529,30 +518,39 @@ def verify_no_recovery_design_attachments(bundle: Path) -> int:
 
 
 def verify_skip_policy(summary: dict, bundle: Path) -> list[str]:
-    """Admit exactly the intentionally disabled public capture catalog, never other skips."""
+    """Admit exactly the capture-only and fresh-process device skips, never another."""
     skipped = summary["skippedTests"]
     assert type(skipped) is int and skipped >= 0, "invalid skipped-test count"
     if skipped == 0:
         return []
-    assert skipped == 1, "only the one intentional capture-only skip is allowed"
-    details = json.loads(subprocess.check_output([
-        "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
-        "--test-id", CAPTURE_ONLY_TEST, "--compact",
-    ], text=True))
-    assert details["testIdentifier"] == CAPTURE_ONLY_TEST
-    assert details["testResult"] == "Skipped"
-    runs = details["testRuns"]
-    assert runs and all(run["result"] == "Skipped" for run in runs)
-    pending = list(runs)
-    reasons = []
-    while pending:
-        run = pending.pop()
-        if run.get("nodeType") == "Test Case Run":
-            assert run["result"] == "Skipped"
-            reasons.append(run["name"])
-        pending.extend(run.get("children", []))
-    assert reasons == [CAPTURE_ONLY_SKIP_REASON], "unexpected capture-catalog skip reason or run count"
-    return [CAPTURE_ONLY_TEST]
+    assert skipped <= len(ALLOWED_SKIPS), "only the two intentional skips are allowed"
+    allowed: list[str] = []
+    for test_id, reason in ALLOWED_SKIPS:
+        details = json.loads(subprocess.check_output([
+            "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
+            "--test-id", test_id, "--compact",
+        ], text=True))
+        assert details["testIdentifier"] == test_id
+        if details["testResult"] == "Passed":
+            assert details.get("testRuns") and all(
+                run["result"] == "Passed" for run in details["testRuns"]
+            )
+            continue
+        assert details["testResult"] == "Skipped"
+        runs = details.get("testRuns")
+        assert runs and all(run["result"] == "Skipped" for run in runs)
+        pending = list(runs)
+        reasons = []
+        while pending:
+            run = pending.pop()
+            if run.get("nodeType") == "Test Case Run":
+                assert run["result"] == "Skipped"
+                reasons.append(run["name"])
+            pending.extend(run.get("children", []))
+        assert reasons == [reason], "unexpected intentional skip reason or run count"
+        allowed.append(test_id)
+    assert len(allowed) == skipped, "skipped-test count names another skip"
+    return allowed
 
 
 def source_identity():
@@ -580,7 +578,7 @@ def verify_test_inventory(summary, tree):
     skipped = {name for name, status in cases.items() if status == "Skipped"}
     assert type(summary["passedTests"]) is int and summary["passedTests"] == len(passed)
     assert type(summary["skippedTests"]) is int and summary["skippedTests"] == len(skipped)
-    assert skipped == ({CAPTURE_ONLY_TEST} if summary["skippedTests"] else set())
+    assert skipped <= {test_id for test_id, _ in ALLOWED_SKIPS}
     for test in REQUIRED_TESTS:
         assert cases.get(test) == "Passed", "missing or unpassed required native test: " + test
     counts = {}

@@ -34,7 +34,12 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                         }
                         result.success(mapOf("version" to 1, "id" to id, "status" to status.name.lowercase(java.util.Locale.ROOT)))
                     },
-                    { failure -> result.error("vault_${((failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE).name.lowercase(java.util.Locale.ROOT)}", "Wallet removal did not complete.", null) },
+                    { failure ->
+                        val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
+                        if (code == VaultFailureCode.RETIREMENT_REFUSED)
+                            result.success(mapOf("version" to 1, "id" to id, "status" to "refused"))
+                        else result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Wallet removal did not complete.", null)
+                    },
                 ) }
             }
             "cancelVaultRetirement" -> {
@@ -220,7 +225,6 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             }
         }
         val admitted = runCatching { activity.rustAdmission.transition {
-            activity.cameraAdmissions.invalidate()?.invoke()
             nativeScope === scope && scope.owner.isCurrent
         } }.getOrElse {
             recoveryFault = true

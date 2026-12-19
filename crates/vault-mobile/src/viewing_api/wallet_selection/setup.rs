@@ -186,6 +186,33 @@ pub(crate) fn begin_setup() -> Result<SetupTicket, VaultNativeStatus> {
         activation: network::activation_epoch(),
     })
 }
+/// Whether this exact claimed addition attempt is still the current
+/// addition authority. Cleanup of an older attempt must not lock a newer one.
+pub(crate) fn addition_attempt_is_current(attempt_epoch: u64) -> bool {
+    let _entry = crate::network_api::entry();
+    let Ok(owner) = healthy_lock() else {
+        return false;
+    };
+    match owner.wallet_addition.as_ref() {
+        Some(AdditionSetup::Active(ticket)) if ticket.epoch == attempt_epoch => {
+            addition_setup_is_current(&owner, ticket)
+        }
+        Some(AdditionSetup::Taken {
+            epoch,
+            network,
+            activation,
+        }) if *epoch == attempt_epoch => addition_setup_is_current(
+            &owner,
+            &SetupTicket {
+                epoch: *epoch,
+                network: *network,
+                activation: *activation,
+            },
+        ),
+        _ => false,
+    }
+}
+
 pub(crate) fn setup_is_current(ticket: &SetupTicket) -> bool {
     healthy_lock().is_ok_and(|owner| {
         owner.wallet.is_none()

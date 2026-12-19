@@ -6,6 +6,7 @@ import Foundation
 /// here belongs to the main thread except the verify worker.
 final class IOSVaultAddressScan {
   struct Adoption { let handle: String }
+  enum CandidateReply: Equatable { case accepted, invalid, inactive }
   typealias Verified = (Result<[String: Any], IOSVaultFailure>) -> Void
   private final class Flow {
     let id: String
@@ -25,26 +26,24 @@ final class IOSVaultAddressScan {
   private let storageGate: IOSVaultStorageGate
   private let lifecycle: IOSLifecycleDriver
   private let foreground: () -> Bool
-  private let registerCamera: (String) -> Bool
-  private let clearCamera: (String) -> Void
+  private let reportCameraHidden: (UInt64) -> Void
   private let revoke: (String) -> Void
   private let protect: () -> Void
   private let workEffects: IOSPrivateWorkEffects
   private let worker: DispatchQueue
   private let makeAlias: () -> String?
   private var flow: Flow?
-  private var closeCamera: (() -> Bool)?
   var hasOwner: Bool { flow != nil }
   var hasCleanupFault: Bool { vault_work_faults() != 0 }
   var requiresPrivacyCover: Bool { hasCleanupFault || flow.map { $0.state.phase >= VAULT_FLOW_CLOSING } == true }
 
   init(storageGate: IOSVaultStorageGate, lifecycle: IOSLifecycleDriver, foreground: @escaping () -> Bool,
-       registerCamera: @escaping (String) -> Bool, clearCamera: @escaping (String) -> Void,
+       reportCameraHidden: @escaping (UInt64) -> Void = { _ in },
        revoke: @escaping (String) -> Void, protect: @escaping () -> Void, workEffects: IOSPrivateWorkEffects,
        worker: DispatchQueue = DispatchQueue(label: "com.keplr.vizor.vault.address", qos: .userInitiated),
        makeAlias: @escaping () -> String? = IOSSharedSpendBytes.randomAlias) {
     self.storageGate = storageGate; self.lifecycle = lifecycle; self.foreground = foreground
-    self.registerCamera = registerCamera; self.clearCamera = clearCamera
+    self.reportCameraHidden = reportCameraHidden
     self.revoke = revoke; self.protect = protect; self.workEffects = workEffects
     self.worker = worker; self.makeAlias = makeAlias
   }
@@ -75,7 +74,7 @@ final class IOSVaultAddressScan {
 
   /// Rust already moved the unified candidate into a check on the root's work.
   func adoptUnified(id: String, status: UInt32, storageOwner: IOSVaultStorageGate.Owner,
-                    stopped: IOSUnifiedCaptureStop, bindCapture: (String) -> Bool) -> Result<[String: Any], IOSVaultFailure> {
+                    bindCapture: (String) -> Bool) -> Result<[String: Any], IOSVaultFailure> {
     precondition(Thread.isMainThread)
     guard status == 0 else {
       let failure = VaultNativeStatusTable.vaultBeginRejectionFailure(status)
@@ -84,8 +83,8 @@ final class IOSVaultAddressScan {
     }
     guard let work = storageOwner.privateWork else { return .failure(.storage) }
     guard flow == nil, storageOwner.isCurrent, foreground(),
-          let alias = IOSUnifiedScanCommand.identity(makeAlias()), alias != stopped.handle,
-          stopped.claim(selectedHandle: alias), bindCapture(alias) else {
+          let alias = IOSUnifiedScanCommand.identity(makeAlias()),
+          bindCapture(alias) else {
       lifecycle.send(VAULT_LIFECYCLE_FLOW_END, work.ticket)
       return .failure(hasCleanupFault ? .storage : .cancelled)
     }
@@ -98,6 +97,14 @@ final class IOSVaultAddressScan {
     return flow.state.phase == VAULT_FLOW_PRESENTING
   }
   func ownsHandle(_ handle: String) -> Bool { flow?.alias == handle }
+  func workTicket(forHandle handle: String) -> UInt64? {
+    guard let flow, flow.alias == handle else { return nil }
+    return flow.work.ticket
+  }
+  func ownerRoot(forTicket ticket: UInt64) -> IOSVaultStorageGate.Owner? {
+    guard let flow, flow.work.ticket == ticket else { return nil }
+    return flow.root
+  }
   func storageOwner(for handle: String) -> IOSVaultStorageGate.Owner? {
     guard let flow, flow.alias == handle, flow.root.isCurrent, flow.state.phase < VAULT_FLOW_CLOSING else { return nil }
     return flow.root
@@ -107,22 +114,35 @@ final class IOSVaultAddressScan {
     guard let flow, flow.alias == handle, foreground() else { return false }
     return flow.state.phase == VAULT_FLOW_SCANNING
   }
-  func acceptCandidate(_ handle: String, text: String, completeCamera: @escaping () -> Bool) -> Bool {
+  /// Explicit Rust frame reply decides this call; native never infers
+  /// acceptance from effect bits or from a later live phase read.
+  func acceptCandidate(_ handle: String, text: String) -> CandidateReply {
     precondition(Thread.isMainThread)
-    guard let flow, flow.alias == handle else { return false }
+    guard let flow, flow.alias == handle else { return .inactive }
     var bytes = Array(text.utf8)
     defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    closeCamera = completeCamera
-    defer { closeCamera = nil }
     let result = bytes.withUnsafeBufferPointer { vault_flow_fragment(flow.work.ticket, $0.baseAddress, $0.count) }
     lifecycle.apply(result)
-    return result.effects & VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE != 0 && flow.state.phase == VAULT_FLOW_STOPPING
+    guard result.status == 0 else { return .inactive }
+    switch result.reply {
+    case VAULT_CAMERA_FRAME_TERMINAL:
+      return .accepted
+    case VAULT_CAMERA_FRAME_PROGRESS, VAULT_CAMERA_FRAME_PAUSED:
+      return .invalid
+    default:
+      return .inactive
+    }
   }
-  func cameraStopped(_ handle: String) -> Bool {
+
+  /// Relays the address flow fact after physical close reported camera event 64.
+  @discardableResult
+  func cameraCaptureClosed(ownerTicket: UInt64) -> Bool {
     precondition(Thread.isMainThread)
-    guard let flow, flow.alias == handle, report(VAULT_LIFECYCLE_CAMERA_CLOSED, flow) == 0 else { return false }
+    guard let flow, flow.work.ticket == ownerTicket, flow.state.phase == VAULT_FLOW_STOPPING,
+          report(VAULT_LIFECYCLE_CAMERA_CLOSED, flow) == 0 else { return false }
     return flow.state.phase == VAULT_FLOW_CANDIDATE
   }
+
   func verify(id: String, completion: @escaping Verified) {
     precondition(Thread.isMainThread)
     guard let flow, flow.id == id else { completion(.failure(.cancelled)); return }
@@ -143,25 +163,24 @@ final class IOSVaultAddressScan {
     precondition(Thread.isMainThread)
     guard let flow, flow.id == id else { completion(hasCleanupFault ? .failure(.storage) : .success(false)); return }
     flow.hidden.append(completion)
+    reportCameraHidden(flow.work.ticket)
     let status = report(VAULT_LIFECYCLE_HIDDEN, flow)
     if status != 0 { flow.hidden.popLast()?(.failure(VaultNativeStatusTable.addressVerificationFailure(status))) }
   }
 
-  /// Runs one address effect of a lifecycle result.
+  /// Runs one address effect of a lifecycle result. Explicit cases; unknown or
+  /// retired bits never fall through to a flow change.
   func effect(_ effect: UInt32) {
     guard let flow else { return }
     switch effect {
-    case VAULT_LIFECYCLE_EFFECT_CAMERA_REGISTER:
-      if !registerCamera(flow.alias) { report(VAULT_LIFECYCLE_WORK_FAILED, flow) }
-    case VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE:
-      if closeCamera?() != true { report(VAULT_LIFECYCLE_WORK_FAILED, flow) }
     case VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY: runVerify(flow)
     case VAULT_LIFECYCLE_EFFECT_FLOW_COVER: protect()
     case VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE:
       flow.result?.close(); flow.result = nil
-      revoke(flow.id); clearCamera(flow.alias)
+      revoke(flow.id)
       report(VAULT_LIFECYCLE_EFFECTS_DONE, flow)
-    default: changed(flow)
+    case VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED: changed(flow)
+    default: break
     }
   }
 

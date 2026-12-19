@@ -24,6 +24,16 @@ pub(super) fn begin_invalidation(
         } else {
             operation::VAULT_CREDENTIAL_REASON_SELECTION_REPLACED
         });
+        owner.biometric_settings.revoke(if wallet_lock {
+            crate::wallet_api::biometric_settings::VAULT_SETTINGS_REASON_LOCK
+        } else {
+            crate::wallet_api::biometric_settings::VAULT_SETTINGS_REASON_SELECTION_REPLACED
+        });
+        owner.presentation_write.revoke(if wallet_lock {
+            crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_REASON_LOCK
+        } else {
+            crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_REASON_SELECTION_REPLACED
+        });
     }
     if let Some(epoch) = switch_epoch {
         if owner.session_control.lock_pending()
@@ -69,6 +79,9 @@ pub(super) fn begin_invalidation(
         });
     }
     if let Some(active) = owner.active_hidden.take() {
+        if !wallet_lock {
+            crate::storage::security_log::retire_hidden(owner.generation);
+        }
         owner.closing_hidden = Some(ClosingHiddenContext {
             token: if wallet_lock {
                 active.token
@@ -84,6 +97,9 @@ pub(super) fn begin_invalidation(
             },
             round_closing: None,
         });
+    }
+    if wallet_lock {
+        crate::storage::security_log::retire_all_hidden();
     }
     if let Some(closing) = owner.closing_hidden.as_mut() {
         if wallet_lock

@@ -62,7 +62,7 @@ class AndroidAutoLockFenceTest {
             owner.stop(host)
             assertEquals(1, queue.workers.size)
             assertEquals(listOf(LifecycleEffect.COVER, LifecycleEffect.RETIRE, LifecycleEffect.STOP,
-                LifecycleEffect.RELEASE_CAMERA, LifecycleEffect.PUBLISH), host.effects)
+                LifecycleEffect.PUBLISH), host.effects)
             assertTrue(selection.isDraining())
             owner.start(host)
             assertFalse("Returning foreground must not admit work before the queued Lock runs",

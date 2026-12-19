@@ -152,9 +152,15 @@ pub(crate) fn lock() -> StepReply {
     call(6, [&[]; 8])
 }
 
-/// Command 5: bounded authorized read bound to the exact intent and grant.
-pub(crate) fn authorized_read(root: &[u8], intent: &[u8], grant: &[u8]) -> StepReply {
-    call(5, [root, &[], &[], &[], intent, &[], &[], grant])
+/// Command 16: the durable document's capacity hint (one byte 0 or 1).
+pub(crate) fn capacity() -> StepReply {
+    call(16, [&[]; 8])
+}
+
+/// Command 17: transfer the exact open selection into one-use setup permission.
+/// `PENDING` means the switch's old claims are still draining.
+pub(crate) fn begin_addition() -> StepReply {
+    call(17, [&[]; 8])
 }
 
 #[cfg(test)]
@@ -193,6 +199,30 @@ fn take_override(step: TestStep) -> Option<StepReply> {
         TestStep::Acknowledge => NEXT_ACKNOWLEDGE.with(|slot| slot.borrow_mut().take()),
         TestStep::Cancel => NEXT_CANCEL.with(|slot| slot.borrow_mut().take()),
     }
+}
+
+#[cfg(test)]
+fn cleanup_cancel_override() -> &'static std::sync::Mutex<Option<StepReply>> {
+    static OVERRIDE: std::sync::OnceLock<std::sync::Mutex<Option<StepReply>>> =
+        std::sync::OnceLock::new();
+    OVERRIDE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[cfg(test)]
+pub(crate) fn set_next_cleanup_cancel_reply(code: u32, wait: u64, extra: &[u8]) {
+    *cleanup_cancel_override().lock().unwrap() = Some(StepReply {
+        code,
+        wait,
+        token: zeroize::Zeroizing::new(Vec::new()),
+        counter: zeroize::Zeroizing::new(Vec::new()),
+        document: zeroize::Zeroizing::new(Vec::new()),
+        extra: zeroize::Zeroizing::new(extra.to_vec()),
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn reset_cleanup_test_hooks() {
+    cleanup_cancel_override().lock().unwrap().take();
 }
 
 #[cfg(test)]
@@ -249,6 +279,10 @@ pub(crate) fn cancel(token: &[u8]) -> StepReply {
     });
     #[cfg(test)]
     if let Some(reply) = take_override(TestStep::Cancel) {
+        return reply;
+    }
+    #[cfg(test)]
+    if let Some(reply) = cleanup_cancel_override().lock().unwrap().take() {
         return reply;
     }
     call(10, [&[], &[], &[], &[], &[], &[], token, &[]])

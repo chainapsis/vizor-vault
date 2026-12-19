@@ -5,6 +5,21 @@ import Foundation
 extension IOSSigningRoundCoordinator {
   // MARK: - Scan
 
+  /// The Rust round scan registers its camera slot by live signing-round work
+  /// ticket at begin, so native binds that root work before requesting begin.
+  @discardableResult
+  func bindRoundWorkIfNeeded(storageOwner: IOSVaultStorageGate.Owner) -> Bool {
+    guard storageOwner.privateWork == nil else { return true }
+    return workEffects.bind(VAULT_WORK_SIGNING_ROUND, root: storageOwner,
+      protect: { [weak self, weak storageOwner] in
+        self?.hasCleanupFault = true
+        if let storageOwner { storageOwner.block(); self?.retireRoot(storageOwner) }
+      },
+      retire: { [weak self, weak storageOwner] _ in
+        if let storageOwner { self?.retireRoot(storageOwner) }
+      }) != nil
+  }
+
   func adopt(id: String, begin: VaultRoundScanResult,
              storageOwner: IOSVaultStorageGate.Owner) -> Result<Adoption, IOSVaultFailure> {
     precondition(Thread.isMainThread)
@@ -35,12 +50,7 @@ extension IOSSigningRoundCoordinator {
     hide(current.response)
     current.aborted = nil
     current.scan = Scan(id: id, alias: alias, token: begin.scan, replacementCandidate: replacementCandidate)
-    if storageOwner.privateWork == nil && workEffects.bind(VAULT_WORK_SIGNING_ROUND, root: storageOwner,
-      protect: { [weak self, weak storageOwner] in
-        self?.hasCleanupFault = true
-        if let storageOwner { storageOwner.block(); self?.retireRoot(storageOwner) }
-      },
-      retire: { [weak self, weak storageOwner] _ in if let storageOwner { self?.retireRoot(storageOwner) } }) == nil {
+    if !bindRoundWorkIfNeeded(storageOwner: storageOwner) {
       cancelHandle(id: id, handle: alias)
       return .failure(hasCleanupFault ? .storage : .busy)
     }
@@ -49,15 +59,12 @@ extension IOSSigningRoundCoordinator {
 
   func adoptUnified(
     id: String, result: VaultRoundScanResult, storageOwner: IOSVaultStorageGate.Owner,
-    selectedHandle alias: String, stopped: IOSUnifiedCaptureStop?,
-    registerCamera: (String) -> Bool,
-    cameraStoppedNative: (VaultNativeToken) -> VaultRoundHiddenResult
+    selectedHandle alias: String
   ) -> Result<UnifiedAdoption, IOSVaultFailure> {
     precondition(Thread.isMainThread)
     guard Self.nonzero(result.scan), Self.progress(result) != nil, operation == nil, !hasCleanupFault,
           storageOwner.isCurrent, storageOwner.privateWork?.kind == VAULT_WORK_UNIFIED_SCAN,
-          storageOwner.privateWork?.live == true, IOSSharedSpendBytes.isDigest(alias),
-          alias != stopped?.handle else {
+          storageOwner.privateWork?.live == true, IOSSharedSpendBytes.isDigest(alias) else {
       // A failed adoption cannot leave a scan that no alias names.
       hasCleanupFault = true; storageOwner.block()
       native.request(VAULT_LIFECYCLE_ROUND_CANCEL, 0) { _ in }
@@ -67,18 +74,6 @@ extension IOSSigningRoundCoordinator {
     current.scan = Scan(id: id, alias: alias, token: result.scan, replacementCandidate: false)
     operation = current
     let ready = result.status == 0
-    if ready {
-      guard let stopped else { fail(current, .native); return .failure(hasCleanupFault ? .storage : .native) }
-      var hidden = cameraStoppedNative(result.scan)
-      defer { withUnsafeMutableBytes(of: &hidden) { IOSSharedSpendBytes.erase($0) } }
-      guard cameraStopped(handle: alias, result: hidden,
-                          completeCamera: { stopped.claim(selectedHandle: alias) }, emitEvent: false) else {
-        return .failure(hasCleanupFault ? .storage : .native)
-      }
-    } else if let stopped, !stopped.claim(selectedHandle: alias) || !registerCamera(alias) {
-      fail(current, .native)
-      return .failure(hasCleanupFault ? .storage : .native)
-    }
     return .success(UnifiedAdoption(
       session: ["version": 1, "id": id, "handle": alias, "phase": "scanning",
                 "signingRound": true, "replacementCandidate": false],
@@ -102,6 +97,10 @@ extension IOSSigningRoundCoordinator {
   func storageOwner(for alias: String) -> IOSVaultStorageGate.Owner? {
     guard scan(alias) != nil, let root = operation?.storageOwner, root.isCurrent else { return nil }
     return root
+  }
+  func workTicket(forHandle alias: String) -> UInt64? {
+    guard scan(alias) != nil else { return nil }
+    return operation?.storageOwner.privateWork?.ticket
   }
   func previewFailed(id: String, handle: String) {
     precondition(Thread.isMainThread)
@@ -164,17 +163,26 @@ extension IOSSigningRoundCoordinator {
     return operation?.id == id ? scan(handle)?.progress : nil
   }
 
-  func cameraStopped(handle alias: String, result: VaultRoundHiddenResult,
-                     completeCamera: () -> Bool, emitEvent: Bool = true) -> Bool {
+  /// Checks the exact Rust round scanner is awaiting the hidden receipt after
+  /// camera event 64 already moved it out of AwaitingCameraStop.
+  func cameraStopped(handle alias: String, emitEvent: Bool = true) -> Bool {
     precondition(Thread.isMainThread)
-    guard let current = operation, scan(alias) != nil else { return false }
-    guard result.status == 0 else {
-      fail(current, result.status == VaultStatusCode.internalError ? .storage : .native)
-      return false
-    }
-    guard completeCamera(), retained(current) else { fail(current, .cancelled, whole: true); return false }
+    guard let current = operation, let scan = scan(alias), !hasCleanupFault else { return false }
+    var token = scan.token.value
+    defer { withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    guard native.hasRoundScanAwaitingHidden(token) else { return false }
     if emitEvent { native.event(envelope(current, phase: "scanReady", result: ["handle": alias])) }
     return true
+  }
+
+  /// Native reports CAMERA_CAPTURE_CLOSED for the exact camera id. Rust already
+  /// moved the bound round scanner AwaitingCameraStop -> AwaitingHidden in the
+  /// same call, so the native scanReady publication follows once here.
+  func cameraCaptureClosed(ownerTicket: UInt64) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let current = operation, let scan = current.scan,
+          current.storageOwner.privateWork?.ticket == ownerTicket else { return false }
+    return cameraStopped(handle: scan.alias)
   }
 
   // MARK: - Review
@@ -187,6 +195,7 @@ extension IOSSigningRoundCoordinator {
     }
     scan.completion = completion
     guard retained(current) else { fail(current, .cancelled, whole: true); return }
+    if let ticket = current.storageOwner.privateWork?.ticket { native.reportCameraHidden(ticket) }
     native.endKeepAwake(current.id)
     native.prepare(scan.token.value) { [self] result in
       let prepared = IOSNativeHandle(result)

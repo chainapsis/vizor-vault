@@ -44,7 +44,7 @@ class BatchReviewAdapterContractTest {
         val operation = "ab".repeat(32)
         val alias = adapter.startRound(operation).getOrThrow().handle
         assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
-        assertTrue(adapter.cameraStopped(alias))
+        native.event64(); assertTrue(adapter.cameraStopped(alias))
         var result: Result<Map<String, Any?>>? = null
         adapter.acknowledgeRoundHidden(operation, alias) { result = it }
         scheduler.drain()
@@ -87,7 +87,7 @@ class BatchReviewAdapterContractTest {
         val operation = "ab".repeat(32)
         val alias = adapter.startRound(operation).getOrThrow().handle
         assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
-        assertTrue(adapter.cameraStopped(alias))
+        native.event64(); assertTrue(adapter.cameraStopped(alias))
         var result: Result<Map<String, Any?>>? = null
         adapter.acknowledgeRoundHidden(operation, alias) { result = it }
         scheduler.drain()

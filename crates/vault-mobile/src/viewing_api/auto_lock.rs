@@ -21,7 +21,7 @@ enum Presence {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AutoLockEvent {
+pub(crate) enum AutoLockEvent {
     Active,
     Inactive,
     Background,

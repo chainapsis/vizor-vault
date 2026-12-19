@@ -156,7 +156,6 @@ fn start_admission_refuses_before_publishing_off() {
         0,
         FOREGROUND | crate::viewing_api::admission::VAULT_FACT_ROOT,
         FOREGROUND | crate::viewing_api::admission::VAULT_FACT_OPERATION,
-        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_CAMERA_OWNER,
         FOREGROUND | crate::viewing_api::admission::VAULT_FACT_PRESENTATION,
     ] {
         assert_eq!(
@@ -656,19 +655,11 @@ fn unreadable_auto_lock_and_write_failures_lock_immediately() {
 fn storage_install_contract_rejects_bad_inputs_duplicates_and_protection_failures() {
     let _guard = crate::global_c_abi_test_guard();
     crate::storage::reset_for_test();
-    let mut out = 99;
-    // SAFETY: out is writable and the null-free path is not dereferenced for
-    // invalid setting/op input.
-    assert_eq!(
-        unsafe { crate::vault_policy_setting(0, 0, 0, 0, &mut out) },
-        VaultNativeStatus::InvalidInput
-    );
-    assert_eq!(out, 0);
-    // SAFETY: null out is accepted.
-    assert_eq!(
-        unsafe { crate::vault_policy_setting(1, 0, 0, 0, std::ptr::null_mut()) },
-        VaultNativeStatus::InvalidInput
-    );
+    let invalid = crate::vault_policy_setting_logged(0, 0, 0, 0, 0);
+    assert_eq!(invalid.status, VaultNativeStatus::InvalidInput);
+    assert_eq!(invalid.value, 0);
+    let invalid = crate::vault_policy_setting_logged(1, 0, 0, 0, 0);
+    assert_eq!(invalid.status, VaultNativeStatus::InvalidInput);
 
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).unwrap();

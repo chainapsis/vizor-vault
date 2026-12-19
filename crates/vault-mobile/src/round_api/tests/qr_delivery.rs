@@ -190,7 +190,7 @@ fn tolerant_intake(setup: &Setup, reverse: bool) -> crate::VaultRoundHiddenAckno
         fragments.iter().collect()
     };
     for (index, fragment) in order.iter().enumerate() {
-        let pending = crate::vault_round_camera_stopped(scan.clone());
+        let pending = crate::round_camera_stopped_test(scan.clone());
         assert_eq!(pending.status, VaultNativeStatus::Pending);
         assert_eq!(pending.hidden.bytes, [0; 32]);
         assert_no_hidden_payload(
@@ -224,7 +224,7 @@ fn tolerant_intake(setup: &Setup, reverse: bool) -> crate::VaultRoundHiddenAckno
             );
         }
     }
-    let hidden = crate::vault_round_camera_stopped(scan);
+    let hidden = crate::round_camera_stopped_test(scan);
     assert_eq!(hidden.status, VaultNativeStatus::Ok);
     let reviewed = crate::vault_round_acknowledge_hidden(hidden.hidden.clone());
     assert_eq!(reviewed.status, VaultNativeStatus::Ok);

@@ -47,6 +47,7 @@ use carrier::{
 };
 pub(crate) use clock::validate_now_ms;
 pub(crate) use intake::adopt_unified_ticket_supported_locked;
+pub(crate) use intake::camera_stopped_locked;
 pub(super) use intake::replay_unified_first_fragment;
 pub(crate) use intake::scan_begin_supported;
 pub use intake::{
@@ -338,6 +339,9 @@ pub struct RoundScanBegin {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoundScanFrameStatus {
+    Refused {
+        reply: u32,
+    },
     Incomplete {
         unique_fragments: u32,
         expected_fragments: u32,
@@ -352,8 +356,10 @@ pub enum RoundScanFrameStatus {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoundScanFrameResult {
     pub status: RoundScanFrameStatus,
+    pub reply: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -424,7 +430,15 @@ impl_round_token!(RoundReviewHandle);
 impl_round_token!(RoundTerminalCancelToken);
 impl_round_token!(RoundRequestRetireToken);
 impl_round_token!(RoundScanHandle);
-impl_round_token!(RoundHiddenHandle);
+impl RoundHiddenHandle {
+    pub(crate) fn from_token(token: VaultNativeToken) -> Self {
+        Self(token)
+    }
+    #[cfg(test)]
+    pub(crate) fn into_token(self) -> VaultNativeToken {
+        self.0
+    }
+}
 
 impl_round_token!(RoundLease);
 

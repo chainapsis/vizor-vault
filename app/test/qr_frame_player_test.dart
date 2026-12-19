@@ -266,6 +266,80 @@ void main() {
     },
   );
 
+  testWidgets(
+    'QrFramePlayer wraps Previous from frame 1 to last and Next from last to frame 1',
+    (tester) async {
+      final frames = _frames(3);
+      addTearDown(() {
+        for (final frame in frames) {
+          frame.close();
+        }
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 327,
+                child: QrFramePlayer(
+                  frames: frames,
+                  isClosed: () => false,
+                  label: 'Public account fixture',
+                  accountPlayback: true,
+                  scanHelpOpen: true,
+                  semanticsIdentifierForPosition:
+                      VaultSemanticIds.qrAccountFrame,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Part 1 of 3'), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.qrAccountFrame(1)),
+        findsOneWidget,
+      );
+
+      final previous = find.bySemanticsIdentifier(
+        VaultSemanticIds.qrPreviousFrame,
+      );
+      final next = find.bySemanticsIdentifier(VaultSemanticIds.qrNextFrame);
+
+      await tester.tap(previous);
+      await tester.pump();
+      expect(find.text('Part 3 of 3'), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.qrAccountFrame(3)),
+        findsOneWidget,
+      );
+
+      await tester.tap(next);
+      await tester.pump();
+      expect(find.text('Part 1 of 3'), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.qrAccountFrame(1)),
+        findsOneWidget,
+      );
+
+      await tester.tap(next);
+      await tester.pump();
+      await tester.tap(next);
+      await tester.pump();
+      expect(find.text('Part 3 of 3'), findsOneWidget);
+      await tester.tap(next);
+      await tester.pump();
+      expect(find.text('Part 1 of 3'), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.qrAccountFrame(1)),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('account frame accessibility bounds match the visible QR plate', (
     tester,
   ) async {
@@ -382,21 +456,12 @@ void main() {
         }
 
         expectPosition(1);
-        expect(
-          find.bySemanticsIdentifier(VaultSemanticIds.qrPause),
-          findsOneWidget,
-        );
-        final pauseAction = find.descendant(
-          of: find.bySemanticsIdentifier(VaultSemanticIds.qrPause),
-          matching: find.bySemanticsLabel('Pause QR'),
-        );
-        expect(
-          tester
-              .getSemantics(pauseAction)
-              .getSemanticsData()
-              .hasAction(SemanticsAction.tap),
-          isTrue,
-        );
+        final pause = find.bySemanticsIdentifier(VaultSemanticIds.qrPause);
+        expect(pause, findsOneWidget);
+        final pauseData = tester.getSemantics(pause).getSemanticsData();
+        expect(pauseData.label, 'Pause QR');
+        expect(pauseData.flagsCollection.isButton, isTrue);
+        expect(pauseData.hasAction(SemanticsAction.tap), isTrue);
         expect(find.bySemanticsLabel('Pause QR'), findsOneWidget);
         expect(find.bySemanticsLabel('Next frame'), findsOneWidget);
         await tester.pump(const Duration(milliseconds: 500));
@@ -405,7 +470,7 @@ void main() {
           find.bySemanticsIdentifier(VaultSemanticIds.qrResponseFrame(1)),
           findsNothing,
         );
-        await tester.tap(pauseAction);
+        await tester.tap(pause);
         await tester.pump();
         expect(find.text('Play'), findsOneWidget);
         expect(

@@ -32,7 +32,8 @@ internal sealed class MultiWalletOperations(
     private val ensureStorage: () -> Boolean,
     private val selectionAdmission: SessionSelection,
     private val retireBiometricEnrollment: (WalletCredentialBinding) -> Unit,
-    private val clearedFailures: (Int) -> Unit,
+    private val onClearedFailures: () -> Unit = {},
+    private val ensureSecurityLog: () -> Boolean = { WalletSecurityLog.forApp(context).ensureInstalled() },
 ) : VaultProtectedStore {
     protected fun acquireUse(): AndroidVaultStorageGate.Use {
         if (!ensureStorage()) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
@@ -169,13 +170,12 @@ internal sealed class MultiWalletOperations(
             lifetime.requireActive(ticket)
             val empty = ByteArray(0)
             val reply = wallet.call(4, *WalletPackets.acknowledge(handle))
-            if (reply.outcome == 0 && reply.extra.size == 1) {
+            if (reply.outcome == 0) {
                 var transferred = false
                 try {
-                    clearedFailures(reply.extra[0].toInt() and 255)
-                    reply.extra.fill(0)
-                    return WalletReply(reply.outcome, reply.waitMs, reply.token, reply.counter, reply.document, ByteArray(0))
-                        .also { transferred = true }
+                    onClearedFailures()
+                    transferred = true
+                    return reply
                 } finally {
                     if (!transferred) reply.close()
                 }
@@ -763,12 +763,10 @@ internal sealed class MultiWalletOperations(
                         if (!terminal.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         var documentChanged = false
                         var missingIdentity = false
-                        var logRetirementStarted = false
                         try {
                             if (kind == 5 && parsedBinding != null) {
                                 lifetime.requireActive(ticket)
-                                logRetirementStarted = true
-                                WalletSecurityLog.forApp(context).retire(parsedBinding.walletId)
+                                if (!ensureSecurityLog()) throw VaultFailure(VaultFailureCode.STORAGE)
                             }
                             val settled = commitStaged(prepared.token, lifetime, ticket)
                             documentChanged = settled.riskedWrite
@@ -796,10 +794,11 @@ internal sealed class MultiWalletOperations(
                             }
                             val uncertain = hasCustodyUncertainty()
                             val unchanged = cancelPreparedMutation(prepared.token)
-                            if (unchanged && logRetirementStarted && !uncertain) {
-                                WalletSecurityLog.forApp(context).releaseRetirement(checkNotNull(parsedBinding).walletId)
+                            if (unchanged && !uncertain) {
+                                if (kind == 5 && (error as? VaultFailure)?.code == VaultFailureCode.STORAGE)
+                                    throw VaultFailure(VaultFailureCode.RETIREMENT_REFUSED)
+                                throw error
                             }
-                            if (unchanged && !uncertain) throw error
                             if (uncertain || hasCustodyUncertainty()) wallet.lock()
                             throw VaultFailure(VaultFailureCode.STORAGE)
                         } finally {

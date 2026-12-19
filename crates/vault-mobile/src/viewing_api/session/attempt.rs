@@ -3,9 +3,9 @@
 
 use super::super::{
     admission::{
-        VAULT_FACT_CAMERA_OWNER, VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_EXCLUSIVE,
-        VAULT_FACT_FOREGROUND, VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION, VAULT_FACT_ROOT,
-        VAULT_FACT_ROOT_REGISTERED, VAULT_FACT_UNCOVERED, VAULT_FACT_UNREGISTERED,
+        VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_EXCLUSIVE, VAULT_FACT_FOREGROUND,
+        VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION, VAULT_FACT_ROOT, VAULT_FACT_ROOT_REGISTERED,
+        VAULT_FACT_UNCOVERED, VAULT_FACT_UNREGISTERED,
     },
     lifecycle::*,
 };
@@ -215,7 +215,7 @@ impl SessionControl {
 /// Whether the exact resources native reports may be joined by a user Lock.
 fn user_lock_refused(facts: u32, kinds: u32) -> bool {
     let unrooted = facts & (VAULT_FACT_ROOT | VAULT_FACT_OPERATION) != 0
-        || facts & (VAULT_FACT_CAMERA_OWNER | VAULT_FACT_PRESENTATION) != 0
+        || facts & VAULT_FACT_PRESENTATION != 0
         || kinds & SCANS != 0;
     facts & VAULT_FACT_FOREGROUND == 0
         || facts & (VAULT_FACT_EXCLUSIVE | VAULT_FACT_UNREGISTERED) != 0

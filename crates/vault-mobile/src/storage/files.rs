@@ -440,7 +440,7 @@ impl Directory {
         getrandom::fill(&mut nonce)
             .map_err(|_| (io::Error::other("random source unavailable"), false))?;
         let name_text = name.to_str().map_err(|_| (invalid(), false))?;
-        if name_text.is_empty() || name_text.contains('/') || name_text.len() > 48 {
+        if name_text.is_empty() || name_text.contains('/') || name_text.len() > 64 {
             return Err((invalid(), false));
         }
         let temporary = CString::new(format!(".{name_text}.{}.tmp", hex::encode(nonce)))
@@ -563,6 +563,59 @@ impl Directory {
                     return Err(error);
                 }
             } else {
+                removed = true;
+            }
+        }
+        if removed {
+            self.sync_directory()?;
+        }
+        Ok(())
+    }
+
+    /// Unlinks one exact basename without following links and without syncing
+    /// the directory. Returns `Ok(true)` if an entry was removed, `Ok(false)` if
+    /// it was already absent.
+    pub(crate) fn unlink_if_present(&self, name: &CStr) -> io::Result<bool> {
+        self.require_directory()?;
+        fault(FaultStage::BeforeUnlink)?;
+        // SAFETY: name is a live basename in the held directory; unlinkat
+        // removes the named entry without following a symbolic link.
+        if unsafe { libc::unlinkat(self.fd.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+            let failure = io::Error::last_os_error();
+            if failure.raw_os_error() == Some(libc::ENOENT) {
+                return Ok(false);
+            }
+            return Err(failure);
+        }
+        Ok(true)
+    }
+
+    /// Removes abandoned atomic-write temporaries for 64-hex security-log files
+    /// (`.<64 hex>.<16 hex>.tmp` or legacy `.<64 hex>.tmp`) without following
+    /// links, then syncs the directory when any entry was removed.
+    pub(crate) fn remove_abandoned_hex_temporaries(&self) -> io::Result<()> {
+        self.require_directory()?;
+        let path = Path::new(std::ffi::OsStr::from_bytes(self.path.to_bytes()));
+        let mut removed = false;
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let bytes = name.as_bytes();
+            let is_legacy = bytes.len() == 1 + 64 + 4
+                && bytes[0] == b'.'
+                && bytes[1..65].iter().all(u8::is_ascii_hexdigit)
+                && &bytes[65..] == b".tmp";
+            let is_staged = bytes.len() == 1 + 64 + 1 + 16 + 4
+                && bytes[0] == b'.'
+                && bytes[1..65].iter().all(u8::is_ascii_hexdigit)
+                && bytes[65] == b'.'
+                && bytes[66..82].iter().all(u8::is_ascii_hexdigit)
+                && &bytes[82..] == b".tmp";
+            if !is_legacy && !is_staged {
+                continue;
+            }
+            let name = CString::new(bytes).map_err(|_| invalid())?;
+            if self.unlink_if_present(&name)? {
                 removed = true;
             }
         }

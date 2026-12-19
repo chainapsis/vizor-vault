@@ -14,8 +14,14 @@ internal object NativeBridge {
     external fun signerNetwork(): Int
     external fun supportedNetworkUpgradeName(): String
     external fun storageInstall(area: Int, path: ByteArray): Int
-    external fun policySetting(setting: Int, op: Int, value: Int, facts: Int): Long
+    external fun policySettingLogged(setting: Int, op: Int, value: Int, facts: Int, localDay: Int): ByteArray?
+    external fun securityEvent(event: Int, facts: Int, arg: Long, localDay: Int): ByteArray?
+    external fun securitySignal(source: Int, session: ByteArray, localDay: Int, facts: Int): ByteArray?
+    external fun securityLogFlush(): Int
+    external fun securityLogRead(session: ByteArray, localDay: Int, facts: Int): ByteArray?
     external fun lifecycleEvent(event: Int, nowMs: Long, facts: Int, arg: Long): ByteArray?
+    external fun cameraReserve(ticket: Long, viewId: Long, nowMs: Long, facts: Int): ByteArray?
+    external fun cameraSnapshot(camera: Long): ByteArray?
     external fun sessionTransition(event: Int, ticket: Long): ByteArray?
     external fun sessionSnapshot(nativeFault: Int): ByteArray?
     external fun walletContextCheck(stage: Int, input: ByteBuffer, length: Int): ByteArray?
@@ -53,7 +59,6 @@ internal object NativeBridge {
     external fun flowNotice(ticket: Long): String?
     external fun roundScanBegin(): ByteArray
     external fun roundScanFrame(scan: ByteArray, fragment: ByteArray): ByteArray
-    external fun roundCameraStopped(scan: ByteArray): ByteArray
     external fun vaultRoundReview(review: ByteArray): ByteArray
     external fun roundPrepareHidden(hidden: ByteArray): ByteArray?
     external fun roundPreparedReview(candidate: ByteArray): ByteArray?

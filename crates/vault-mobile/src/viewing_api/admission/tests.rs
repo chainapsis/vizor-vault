@@ -15,12 +15,11 @@ const PURPOSES: [(&str, u32); 6] = [
     ("camera", VAULT_ADMIT_CAMERA),
     ("owned", VAULT_ADMIT_OWNED),
 ];
-const FACTS: [(&str, u32); 7] = [
+const FACTS: [(&str, u32); 6] = [
     ("foreground", VAULT_FACT_FOREGROUND),
     ("cleanupFault", VAULT_FACT_CLEANUP_FAULT),
     ("root", VAULT_FACT_ROOT),
     ("operation", VAULT_FACT_OPERATION),
-    ("cameraOwner", VAULT_FACT_CAMERA_OWNER),
     ("presentation", VAULT_FACT_PRESENTATION),
     ("stale", VAULT_FACT_STALE),
 ];

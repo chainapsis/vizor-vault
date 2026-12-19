@@ -511,7 +511,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertIn("intakeFault != nil || sourcePartBoundary != nil", source)
         self.assertIn("recordSourcePartSigningRoundReview(value)", bridge)
         self.assertIn("recordSourcePartSigningRoundTermination(value)", bridge)
-        handler = bridge.split("private func handleSigningRoundEvent", 1)[1].split(
+        handler = bridge.split("func handleSigningRoundEvent", 1)[1].split(
             "private func completeUnifiedSelectedCleanup", 1,
         )[0]
         self.assertIn("IOSAppE2E.recordSharedSpendEvent(event)", handler)
@@ -594,7 +594,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertIn('"status": Int(result.status)', source)
         self.assertIn("guard let sourcePartBoundary else { return }", source)
         self.assertIn("frames = IOSAppE2E.beginUnifiedSourcePartBoundary(admission: admission)", source)
-        self.assertIn("self.capture = IOSAppE2E.bindSourcePartSelected(admission: selected)", source)
+        self.assertIn("self.capture = IOSAppE2E.bindSourcePartSelected(admission: self.admission)", source)
         self.assertNotIn("let sourcePartInput = admission.purpose", source)
         self.assertIn("recordSourcePartNeutralCompletion(response)", source)
 

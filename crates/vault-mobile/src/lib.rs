@@ -67,14 +67,24 @@ pub use round_abi::{
     VaultRoundResponseHandle, VaultRoundResponseResult, VaultRoundReviewResult,
     VaultRoundScanResult, VaultRoundScanStatusResult, vault_custody_round_finish,
     vault_custody_round_review, vault_custody_round_scan_begin, vault_round_abort_prepared,
-    vault_round_acknowledge_hidden, vault_round_approve, vault_round_camera_stopped,
-    vault_round_cancel_intake, vault_round_commit_prepared, vault_round_conceal_request,
-    vault_round_mark_delivery_lost, vault_round_phase, vault_round_prepare_hidden,
-    vault_round_prepared_review, vault_round_prepared_state, vault_round_redisplay,
-    vault_round_response_frame, vault_round_rollback, vault_round_scan_frame,
-    vault_round_scan_status, vault_round_terminal_cancel, vault_unified_scan_adopt_round,
+    vault_round_acknowledge_hidden, vault_round_approve, vault_round_cancel_intake,
+    vault_round_commit_prepared, vault_round_conceal_request, vault_round_mark_delivery_lost,
+    vault_round_phase, vault_round_prepare_hidden, vault_round_prepared_review,
+    vault_round_prepared_state, vault_round_redisplay, vault_round_response_frame,
+    vault_round_rollback, vault_round_scan_frame, vault_round_scan_status,
+    vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
-pub use storage::{vault_policy_setting, vault_storage_install};
+pub use storage::{
+    VAULT_SECURITY_EVENT_BEGIN, VAULT_SECURITY_EVENT_CANCEL, VAULT_SECURITY_EVENT_END,
+    VAULT_SECURITY_EVENT_FLUSH_PENDING, VAULT_SECURITY_EVENT_RECORD, VAULT_SECURITY_FLAG_LOG_FLUSH,
+    VAULT_SECURITY_SOURCE_BIOMETRICS_CONFIGURED, VAULT_SECURITY_SOURCE_IGNORED,
+    VAULT_SECURITY_SOURCE_NETWORK, VAULT_SECURITY_SOURCE_PASSCODE_CHANGED,
+    VAULT_SECURITY_SOURCE_PHRASE_PUBLISHED, VAULT_SECURITY_SOURCE_ROUND_RESPONSE,
+    VAULT_SECURITY_SOURCE_SETUP_CREATED, VAULT_SECURITY_SOURCE_SETUP_RESTORED,
+    VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED, VaultPolicyResult,
+    vault_policy_setting_logged, vault_security_event, vault_security_log_flush,
+    vault_security_log_read, vault_security_signal, vault_storage_install,
+};
 pub use unified_scan_api::vault_unified_scan_adopt_address;
 pub use vault_api::{
     vault_custody_abort, vault_custody_complete_creation, vault_custody_complete_restore,
@@ -86,10 +96,10 @@ pub use vault_api::{
 pub use viewing_api::admission::{
     VAULT_ADMISSION_BUSY, VAULT_ADMISSION_INACTIVE, VAULT_ADMISSION_OK, VAULT_ADMISSION_STORAGE,
     VAULT_ADMIT_CAMERA, VAULT_ADMIT_CLOSE, VAULT_ADMIT_OWNED, VAULT_ADMIT_READ, VAULT_ADMIT_RESUME,
-    VAULT_ADMIT_START, VAULT_FACT_ADDRESS_ONLY, VAULT_FACT_CAMERA_OWNER, VAULT_FACT_CAPTURE_CLOSED,
-    VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_DELIBERATE, VAULT_FACT_DEVICE_SAFE, VAULT_FACT_FOREGROUND,
-    VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION, VAULT_FACT_ROOT, VAULT_RETAIN_CLOSING,
-    VAULT_RETAIN_ROOT_LOST, vault_admission, vault_qr_display, vault_work_retained,
+    VAULT_ADMIT_START, VAULT_FACT_ADDRESS_ONLY, VAULT_FACT_CLEANUP_FAULT, VAULT_FACT_DELIBERATE,
+    VAULT_FACT_DEVICE_SAFE, VAULT_FACT_FOREGROUND, VAULT_FACT_OPERATION, VAULT_FACT_PRESENTATION,
+    VAULT_FACT_ROOT, VAULT_RETAIN_CLOSING, VAULT_RETAIN_ROOT_LOST, vault_admission,
+    vault_qr_display, vault_work_retained,
 };
 pub use viewing_api::private_work::{
     VAULT_WORK_ADDRESS_SCAN, VAULT_WORK_CREDENTIAL, VAULT_WORK_PHASE_PRIVATE,
@@ -102,26 +112,36 @@ pub use viewing_api::private_work::{
 pub use viewing_api::unified_flow::*;
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
-    VaultCameraSnapshot, VaultCredentialPrompt, VaultCredentialSnapshot, VaultCredentialWork,
-    VaultFlowSnapshot, VaultLifecycleResult, VaultPassphraseContextBeginResult,
-    VaultPassphraseContextCloseResult, VaultPassphraseContextStateResult, VaultPermissionSnapshot,
-    VaultPrivacyCoverResult, VaultSessionSnapshotResult, VaultSessionTransitionResult,
-    VaultViewingInstallResult, VaultWalletContextCheckResult, vault_address_verify,
-    vault_camera_reserve, vault_camera_snapshot, vault_credential_ack_action,
-    vault_credential_authorized_read, vault_credential_begin, vault_credential_biometric_done, vault_credential_cancel,
-    vault_credential_probe, vault_credential_prompt, vault_credential_prompt_done,
-    vault_credential_snapshot, vault_credential_step, vault_credential_submit,
-    vault_credential_take_grant, vault_credential_token, vault_credential_work,
-    vault_credential_work_done, vault_custody_passphrase_context_prepare,
-    vault_custody_viewing_install_prepare, vault_flow_fragment, vault_flow_snapshot,
-    vault_lifecycle_event, vault_passphrase_context_begin, vault_passphrase_context_cancel,
+    VaultAdditionSnapshot, VaultCameraSnapshot, VaultCredentialPrompt, VaultCredentialSnapshot,
+    VaultCredentialWork, VaultExtraWordSnapshot, VaultFlowSnapshot, VaultLifecycleResult,
+    VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
+    VaultPassphraseContextStateResult, VaultPermissionSnapshot, VaultPrivacyCoverResult,
+    VaultSessionSnapshotResult, VaultSessionTransitionResult, VaultSetupSnapshot, VaultSetupWork,
+    VaultViewingInstallResult, VaultWalletContextCheckResult, vault_addition_ack,
+    vault_addition_begin, vault_addition_cancel, vault_addition_effects_done,
+    vault_addition_snapshot, vault_addition_step, vault_address_verify, vault_camera_reserve,
+    vault_camera_snapshot, vault_credential_ack_action, vault_credential_begin,
+    vault_credential_biometric_done, vault_credential_cancel, vault_credential_probe,
+    vault_credential_prompt, vault_credential_prompt_done, vault_credential_snapshot,
+    vault_credential_step, vault_credential_submit, vault_credential_take_grant,
+    vault_credential_token, vault_credential_work, vault_credential_work_done,
+    vault_custody_passphrase_context_prepare, vault_custody_viewing_install_prepare,
+    vault_extra_word_ack, vault_extra_word_begin, vault_extra_word_cancel, vault_extra_word_close,
+    vault_extra_word_commit, vault_extra_word_effects_done, vault_extra_word_fail,
+    vault_extra_word_prepare, vault_extra_word_snapshot, vault_extra_word_submit,
+    vault_extra_word_token, vault_flow_fragment, vault_flow_snapshot, vault_lifecycle_event,
+    vault_passphrase_context_begin, vault_passphrase_context_cancel,
     vault_passphrase_context_close_begin, vault_passphrase_context_close_commit,
     vault_passphrase_context_commit, vault_passphrase_context_status,
     vault_passphrase_context_submit, vault_permission_snapshot, vault_privacy_transition,
-    vault_session_snapshot, vault_session_transition, vault_viewing_install_begin,
-    vault_viewing_install_cancel, vault_viewing_install_commit, vault_viewing_invalidate,
-    vault_viewing_status, vault_wallet_context_check,
+    vault_session_snapshot, vault_session_transition, vault_setup_ack, vault_setup_action,
+    vault_setup_begin, vault_setup_effects_done, vault_setup_erased, vault_setup_snapshot,
+    vault_setup_submit, vault_setup_token, vault_setup_work, vault_setup_work_done,
+    vault_viewing_install_begin, vault_viewing_install_cancel, vault_viewing_install_commit,
+    vault_viewing_invalidate, vault_viewing_status, vault_wallet_context_check,
 };
+pub use wallet_api::biometric_settings::*;
+pub use wallet_api::presentation::*;
 pub use wallet_api::vault_wallet_call;
 
 use std::{
@@ -294,6 +314,7 @@ fn reset_process_owner_for_test() {
     owner.clear_poison();
     viewing_api::reset_for_test();
     vault_api::reset_poison_for_test();
+    wallet_api::reset_cleanup_test_hooks();
 }
 
 #[cfg(test)]
@@ -332,6 +353,19 @@ fn lock_process_owner_for_test() -> ProcessOwnerTestGuard {
     });
     reset_process_owner_for_test();
     ProcessOwnerTestGuard { _serial: serial }
+}
+
+#[cfg(test)]
+pub(crate) fn round_camera_stopped_test(
+    token: VaultNativeToken,
+) -> crate::round_abi::VaultRoundHiddenResult {
+    match crate::round_api::camera_stopped(&crate::round_api::RoundScanHandle::from_token(token)) {
+        Ok(value) => crate::round_abi::VaultRoundHiddenResult {
+            status: crate::VaultNativeStatus::Ok,
+            hidden: value.hidden.into_token(),
+        },
+        Err(status) => crate::round_abi::VaultRoundHiddenResult::error(status),
+    }
 }
 
 #[cfg(test)]

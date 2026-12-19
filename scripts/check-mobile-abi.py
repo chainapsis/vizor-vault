@@ -149,7 +149,8 @@ class FlowSnapshot(ctypes.Structure):
 
 class CredentialSnapshot(ctypes.Structure):
     _fields_ = [("ticket", ctypes.c_uint64), ("action", ctypes.c_uint32),
-                ("revision", ctypes.c_uint32), ("outcome", ctypes.c_uint32)]
+                ("revision", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32), ("retry_delay_ms", ctypes.c_uint64)]
 
 
 class CredentialPrompt(ctypes.Structure):
@@ -162,6 +163,81 @@ class CredentialWork(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("work", ctypes.c_uint32),
                 ("revision", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
                 ("bytes", Buffer)]
+
+
+class SetupSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64)] + [
+        (name, ctypes.c_uint32) for name in (
+            "phase", "action", "revision", "outcome", "mode", "method", "feedback",
+            "round", "tries_left", "quiz_end", "cleanup", "refusal", "flags",
+            "saving_revision", "reserved")] + [("retry_delay_ms", ctypes.c_uint64)]
+
+
+class SetupWork(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("work", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+                ("bytes", Buffer)]
+
+
+class ExtraWordSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64)] + [
+        (name, ctypes.c_uint32) for name in (
+            "phase", "action", "revision", "outcome", "feedback", "flags")] + [
+        ("close_ticket", ctypes.c_uint64), ("reserved", ctypes.c_uint64),
+        ("retry_delay_ms", ctypes.c_uint64)]
+
+
+class AdditionSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64)] + [
+        (name, ctypes.c_uint32) for name in (
+            "phase", "action", "revision", "outcome", "flags", "reserved")] + [
+        ("retry_delay_ms", ctypes.c_uint64)]
+
+
+class SettingsSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64)] + [
+        (name, ctypes.c_uint32) for name in (
+            "operation", "action", "target", "revision", "outcome", "flags")] + [
+        ("retry_delay_ms", ctypes.c_uint64)]
+
+
+class SettingsPrompt(ctypes.Structure):
+    _fields_ = [("method", ctypes.c_uint32), ("feedback", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32), ("reserved2", ctypes.c_uint32),
+                ("delay_ms", ctypes.c_uint64)]
+
+
+class SettingsWork(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("work", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+                ("bytes", Buffer)]
+
+
+class PresentationWriteSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64), ("action", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32), ("retry_delay_ms", ctypes.c_uint64)]
+
+
+class PresentationWriteWork(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("work", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("reserved", ctypes.c_uint32),
+                ("bytes", Buffer)]
+
+
+class AppearanceTicket(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("ticket", ctypes.c_uint64),
+                ("deadline_ms", ctypes.c_uint64)]
+
+
+class AppearanceResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
+                ("theme", ctypes.c_uint32), ("apply", ctypes.c_uint32)]
+
+
+class RetirementResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
+                ("reserved", ctypes.c_uint32)]
 
 
 class AddressFlow:
@@ -181,12 +257,51 @@ class AddressFlow:
             ("vault_lifecycle_event", [ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64], LifecycleResult),
             ("vault_flow_fragment", [ctypes.c_uint64, pointer, ctypes.c_size_t], LifecycleResult),
             ("vault_flow_snapshot", [ctypes.c_uint64], FlowSnapshot),
+            ("vault_camera_reserve", [ctypes.c_uint64, ctypes.c_int64, ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
+            ("vault_camera_snapshot", [ctypes.c_uint64], VaultCameraSnapshot),
         ):
             function = getattr(library, name)
             function.argtypes, function.restype = arguments, result
         self.library = library
+        self.kind = kind
         self.ticket = library.vault_work_begin(kind)
         assert self.ticket != 0
+        self.camera = 0
+
+    CAMERA_START, CAMERA_OPENED, CAMERA_STREAMING = 57, 58, 59
+    CAMERA_RELEASED, CAMERA_CAPTURE_CLOSED, CAMERA_HIDDEN, CAMERA_EFFECTS_DONE = 62, 64, 65, 67
+
+    def start_camera(self, now=20):
+        reserved = self.library.vault_camera_reserve(self.ticket, 7, now, 1)
+        assert reserved.status == 0 and reserved.reply == 0 and reserved.ticket != 0
+        self.camera = reserved.ticket
+        started = self.library.vault_lifecycle_event(self.CAMERA_START, now, 1, self.camera)
+        assert started.status == 0
+        snap = self.library.vault_camera_snapshot(self.camera)
+        assert snap.ticket == self.camera and snap.actions & 1
+        assert self.library.vault_lifecycle_event(
+            self.CAMERA_EFFECTS_DONE, now, 1, (snap.revision << 32) | self.camera).status == 0
+        assert self.library.vault_lifecycle_event(self.CAMERA_OPENED, now + 1, 1, self.camera).status == 0
+        assert self.library.vault_lifecycle_event(self.CAMERA_STREAMING, now + 2, 1, self.camera).status == 0
+        snap = self.library.vault_camera_snapshot(self.camera)
+        assert snap.phase == 5
+        assert self.library.vault_lifecycle_event(
+            self.CAMERA_EFFECTS_DONE, now + 2, 1, (snap.revision << 32) | self.camera).status == 0
+        return self.camera
+
+    def close_camera(self, now=30):
+        if self.camera == 0:
+            return
+        camera = self.camera
+        assert self.library.vault_lifecycle_event(self.CAMERA_HIDDEN, now, 1, camera).status == 0
+        assert self.library.vault_lifecycle_event(self.CAMERA_CAPTURE_CLOSED, now + 1, 1, camera).status == 0
+        snap = self.library.vault_camera_snapshot(camera)
+        assert snap.phase == 13 and snap.actions & 128
+        assert self.library.vault_lifecycle_event(
+            self.CAMERA_EFFECTS_DONE, now + 1, 1, (snap.revision << 32) | camera).status == 0
+        assert self.library.vault_lifecycle_event(self.CAMERA_RELEASED, now + 2, 1, camera).status == 0
+        assert self.library.vault_camera_snapshot(0).ticket == 0
+        self.camera = 0
 
     def event(self, event):
         # The only fact is the foreground.
@@ -215,8 +330,18 @@ class AddressFlow:
         assert self.library.vault_work_end(self.ticket) == 0
 
     def close(self):
-        for event in (self.CANCEL, self.EFFECTS_DONE, self.HIDDEN):
-            assert self.event(event).status == 0
+        if self.kind == 4:
+            assert self.event(53).status == 0
+            if self.camera:
+                self.close_camera()
+            for event in (56, 54):
+                assert self.event(event).status == 0
+        else:
+            assert self.event(self.CANCEL).status == 0
+            if self.camera:
+                self.close_camera()
+            for event in (self.EFFECTS_DONE, self.HIDDEN):
+                assert self.event(event).status == 0
         assert self.state()[0] == self.CLOSED
         self.end()
 
@@ -237,7 +362,20 @@ class RoundScanResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("scan", Token),
                 ("unique_fragments", ctypes.c_uint32),
                 ("expected_fragments", ctypes.c_uint32),
-                ("frame_state", ctypes.c_uint32)]
+                ("frame_state", ctypes.c_uint32),
+                ("frame_reply", ctypes.c_uint32)]
+
+
+class VaultCameraSnapshot(ctypes.Structure):
+    _fields_ = [("ticket", ctypes.c_uint64), ("consumer_epoch", ctypes.c_uint64),
+                ("phase", ctypes.c_uint32), ("purpose", ctypes.c_uint32),
+                ("actions", ctypes.c_uint32), ("refusal", ctypes.c_uint32),
+                ("revision", ctypes.c_uint32), ("fault", ctypes.c_uint32)]
+
+
+class RoundScanStatusResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("phase", ctypes.c_uint32),
+                ("unique_fragments", ctypes.c_uint32), ("expected_fragments", ctypes.c_uint32)]
 
 
 class RoundHiddenResult(ctypes.Structure):
@@ -311,11 +449,42 @@ class FinishResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("response", Buffer)]
 
 
+class PolicyResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("value", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32)]
+
+
+_PUBLIC_TESTNET_STORAGE = None
+
+
+def ensure_public_testnet_storage(library):
+    """Install one private temporary vault area for this fixture process."""
+    global _PUBLIC_TESTNET_STORAGE
+    if _PUBLIC_TESTNET_STORAGE is not None:
+        return _PUBLIC_TESTNET_STORAGE
+    wallet_storage = tempfile.mkdtemp(prefix="vault-wallet-abi-")
+    atexit.register(shutil.rmtree, wallet_storage, True)
+    storage_path = wallet_storage.encode()
+    storage_source = (ctypes.c_uint8 * len(storage_path)).from_buffer_copy(storage_path)
+    library.vault_storage_install.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_void_p,
+    ]
+    library.vault_storage_install.restype = ctypes.c_uint32
+    try:
+        assert library.vault_storage_install(1, storage_source, len(storage_path), None) == 0
+    finally:
+        ctypes.memset(storage_source, 0, len(storage_source))
+    _PUBLIC_TESTNET_STORAGE = wallet_storage
+    return wallet_storage
+
+
 def authorize_public_testnet_fixture(library):
     """Create a real selected public vault and ACK its exact Testnet credential proof.
 
-    Uses the installed temporary vault area; this is C ABI evidence, not OS storage evidence.
+    Installs one private temporary vault area for this process; this is C ABI
+    evidence, not OS storage evidence.
     """
+    ensure_public_testnet_storage(library)
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {
         "vault_wallet_call": ([ctypes.c_uint32, pointer, ctypes.c_size_t], FinishResult),
@@ -429,14 +598,17 @@ def check_credential_abi(library):
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
-    assert ctypes.sizeof(CredentialSnapshot) == 24
+    assert ctypes.sizeof(CredentialSnapshot) == 32
     assert ctypes.sizeof(CredentialPrompt) == 24
     assert ctypes.sizeof(CredentialWork) == 32
     assert CredentialSnapshot.action.offset == 8
     assert CredentialSnapshot.revision.offset == 12
     assert CredentialSnapshot.outcome.offset == 16
+    assert CredentialSnapshot.flags.offset == 20
+    assert CredentialSnapshot.retry_delay_ms.offset == 24
     unknown = library.vault_credential_snapshot(0xDEAD)
-    assert (unknown.ticket, unknown.action, unknown.revision, unknown.outcome) == (0, 0, 0, 0)
+    assert (unknown.ticket, unknown.action, unknown.revision, unknown.outcome,
+            unknown.flags, unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0)
     assert library.vault_credential_prompt(0xDEAD).purpose == 0
     assert library.vault_credential_work(0xDEAD).status == 2
     assert library.vault_credential_ack_action(0xDEAD, 1, 1).status == 0
@@ -474,6 +646,254 @@ def check_credential_abi(library):
         assert library.vault_credential_work(ticket).status == 2
     finally:
         assert library.vault_work_end(ticket) == 0
+
+
+def check_setup_abi(library):
+    """Check the additive setup ABI's geometry and refusal decoders."""
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    functions = {
+        "vault_setup_snapshot": ([ctypes.c_uint64], SetupSnapshot),
+        "vault_setup_work": ([ctypes.c_uint64], SetupWork),
+        "vault_setup_begin": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64,
+                               ctypes.c_uint32], LifecycleResult),
+        "vault_setup_action": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32],
+                               LifecycleResult),
+        "vault_setup_ack": ([ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
+        "vault_setup_effects_done": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                     LifecycleResult),
+        "vault_setup_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
+        "vault_setup_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t, pointer,
+                                ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),
+        "vault_setup_work_done": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                   ctypes.c_uint32, pointer, ctypes.c_size_t,
+                                   ctypes.c_uint64], LifecycleResult),
+        "vault_setup_erased": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                ctypes.c_uint8, ctypes.c_uint64], LifecycleResult),
+    }
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(SetupSnapshot) == 80
+    assert ctypes.sizeof(SetupWork) == 32
+    assert SetupSnapshot.action.offset == 12
+    assert SetupSnapshot.revision.offset == 16
+    assert SetupSnapshot.outcome.offset == 20
+    assert SetupSnapshot.saving_revision.offset == 60
+    assert SetupSnapshot.retry_delay_ms.offset == 72
+    unknown = library.vault_setup_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.phase, unknown.action, unknown.revision,
+            unknown.outcome, unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0)
+    assert library.vault_setup_work(0xDEAD).status == 2
+    assert library.vault_setup_ack(0xDEAD, 1).status == 0
+    assert library.vault_setup_action(0xDEAD, 1, 1, 0, 1_000_000, 1).reply == 16  # ABSENT
+    assert library.vault_setup_erased(0xDEAD, 1, 0, 1, 1_000_000).reply == 16
+    assert library.vault_setup_begin(0, 1, 1_000_000, 1).status == 1  # INVALID_INPUT
+
+
+def check_extra_word_abi(library):
+    """Check the additive extra-word ABI's geometry and refusal decoders."""
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    functions = {
+        "vault_extra_word_begin": ([ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32],
+                                   LifecycleResult),
+        "vault_extra_word_snapshot": ([ctypes.c_uint64], ExtraWordSnapshot),
+        "vault_extra_word_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
+        "vault_extra_word_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+                                     pointer, ctypes.c_size_t, pointer, ctypes.c_size_t,
+                                     ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
+        "vault_extra_word_prepare": ([ctypes.c_uint64, ctypes.c_uint32, pointer,
+                                      ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),
+        "vault_extra_word_commit": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                    LifecycleResult),
+        "vault_extra_word_fail": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                   ctypes.c_uint64], LifecycleResult),
+        "vault_extra_word_cancel": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_extra_word_close": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_extra_word_ack": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                 LifecycleResult),
+        "vault_extra_word_effects_done": ([ctypes.c_uint64, ctypes.c_uint32,
+                                           ctypes.c_uint32, ctypes.c_uint64],
+                                          LifecycleResult),
+    }
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert set(functions) <= declared, sorted(set(functions) - declared)
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(ExtraWordSnapshot) == 56
+    assert ExtraWordSnapshot.action.offset == 12
+    assert ExtraWordSnapshot.revision.offset == 16
+    assert ExtraWordSnapshot.outcome.offset == 20
+    assert ExtraWordSnapshot.close_ticket.offset == 32
+    assert ExtraWordSnapshot.retry_delay_ms.offset == 48
+    unknown = library.vault_extra_word_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.phase, unknown.action, unknown.revision,
+            unknown.outcome, unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0)
+    assert library.vault_extra_word_token(0xDEAD, None) == 1  # INVALID_INPUT
+    assert library.vault_extra_word_begin(0, 1_000_000, 1).status == 1
+    assert library.vault_extra_word_ack(0xDEAD, 1, 1_000_000).reply == 4  # ABSENT
+    assert library.vault_extra_word_cancel(0xDEAD, 1_000_000).reply == 4
+    assert library.vault_extra_word_effects_done(0xDEAD, 1, 0, 1_000_000).reply == 4
+
+
+def check_addition_abi(library):
+    """Check the additive addition hand-over ABI's geometry and refusal decoders."""
+    functions = {
+        "vault_addition_begin": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64,
+                                  ctypes.c_uint32], LifecycleResult),
+        "vault_addition_snapshot": ([ctypes.c_uint64], AdditionSnapshot),
+        "vault_addition_step": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                LifecycleResult),
+        "vault_addition_cancel": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_addition_ack": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                               LifecycleResult),
+        "vault_addition_effects_done": ([ctypes.c_uint64, ctypes.c_uint32,
+                                         ctypes.c_uint32, ctypes.c_uint64],
+                                        LifecycleResult),
+    }
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert set(functions) <= declared, sorted(set(functions) - declared)
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(AdditionSnapshot) == 40
+    assert AdditionSnapshot.action.offset == 12
+    assert AdditionSnapshot.revision.offset == 16
+    assert AdditionSnapshot.outcome.offset == 20
+    assert AdditionSnapshot.flags.offset == 24
+    assert AdditionSnapshot.retry_delay_ms.offset == 32
+    unknown = library.vault_addition_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.phase, unknown.action, unknown.revision,
+            unknown.outcome, unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0)
+    assert library.vault_addition_begin(0, 0, 1_000_000, 1).status == 1
+    assert library.vault_addition_step(0xDEAD, 1, 1_000_000).reply == 9  # ABSENT
+    assert library.vault_addition_cancel(0xDEAD, 1_000_000).reply == 9
+    assert library.vault_addition_ack(0xDEAD, 1, 1_000_000).reply == 9  # ABSENT
+    assert library.vault_addition_effects_done(0xDEAD, 1, 0, 1_000_000).reply == 9
+
+
+def check_settings_abi(library):
+    """Check the additive settings ABI's geometry and refusal decoders."""
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    functions = {
+        "vault_settings_snapshot": ([ctypes.c_uint64], SettingsSnapshot),
+        "vault_settings_prompt": ([ctypes.c_uint64], SettingsPrompt),
+        "vault_settings_work": ([ctypes.c_uint64], SettingsWork),
+        "vault_settings_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
+        "vault_settings_begin": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                  pointer, ctypes.c_size_t, ctypes.c_uint64,
+                                  ctypes.c_uint32, pointer, ctypes.c_size_t],
+                                 LifecycleResult),
+        "vault_settings_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+                                   ctypes.c_uint64], LifecycleResult),
+        "vault_settings_probe": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+                                  ctypes.c_uint64], LifecycleResult),
+        "vault_settings_work_done": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                      ctypes.c_uint32, pointer, ctypes.c_size_t,
+                                      ctypes.c_uint64], LifecycleResult),
+        "vault_settings_biometric_done": ([ctypes.c_uint64, ctypes.c_uint32,
+                                           ctypes.c_uint32, ctypes.c_uint64],
+                                          LifecycleResult),
+        "vault_settings_step": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_settings_cancel": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                  LifecycleResult),
+        "vault_settings_ack_action": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                      LifecycleResult),
+    }
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert set(functions) <= declared, sorted(set(functions) - declared)
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(SettingsSnapshot) == 40
+    assert SettingsSnapshot.operation.offset == 8
+    assert SettingsSnapshot.action.offset == 12
+    assert SettingsSnapshot.target.offset == 16
+    assert SettingsSnapshot.revision.offset == 20
+    assert SettingsSnapshot.outcome.offset == 24
+    assert SettingsSnapshot.flags.offset == 28
+    assert SettingsSnapshot.retry_delay_ms.offset == 32
+    assert ctypes.sizeof(SettingsPrompt) == 24
+    assert SettingsPrompt.delay_ms.offset == 16
+    assert ctypes.sizeof(SettingsWork) == 32
+    assert SettingsWork.bytes.offset == 16
+    unknown = library.vault_settings_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.operation, unknown.action, unknown.target,
+            unknown.revision, unknown.outcome, unknown.flags,
+            unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0, 0, 0)
+    prompt = library.vault_settings_prompt(0xDEAD)
+    assert (prompt.method, prompt.feedback, prompt.delay_ms) == (0, 0, 0)
+    assert library.vault_settings_work(0xDEAD).status == 2  # InvalidHandle
+    assert library.vault_settings_token(0xDEAD, None) == 1  # InvalidInput
+    assert library.vault_settings_cancel(0xDEAD, 1, 1_000_000).reply == 3  # ABSENT
+    invalid = library.vault_settings_begin(0, 1, 0, None, 0, 1_000_000, 1, None, 0)
+    assert invalid.status == 1  # InvalidInput
+
+
+def check_presentation_abi(library):
+    """Check the additive presentation/appearance/retirement ABI geometry."""
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    functions = {
+        "vault_presentation_write_begin": ([ctypes.c_uint64, pointer, ctypes.c_size_t,
+                                            pointer, ctypes.c_size_t, ctypes.c_uint32,
+                                            ctypes.c_uint64, ctypes.c_uint32, pointer,
+                                            ctypes.c_size_t], LifecycleResult),
+        "vault_presentation_write_snapshot": ([ctypes.c_uint64], PresentationWriteSnapshot),
+        "vault_presentation_write_work": ([ctypes.c_uint64], PresentationWriteWork),
+        "vault_presentation_write_work_done": ([ctypes.c_uint64, ctypes.c_uint32,
+                                                ctypes.c_uint32, ctypes.c_uint32,
+                                                pointer, ctypes.c_size_t, ctypes.c_uint64],
+                                               LifecycleResult),
+        "vault_presentation_write_step": ([ctypes.c_uint64, ctypes.c_uint64], LifecycleResult),
+        "vault_presentation_write_cancel": ([ctypes.c_uint64, ctypes.c_uint32,
+                                             ctypes.c_uint64], LifecycleResult),
+        "vault_presentation_write_ack_action": ([ctypes.c_uint64, ctypes.c_uint32,
+                                                 ctypes.c_uint64], LifecycleResult),
+        "vault_appearance_begin": ([ctypes.c_uint64], AppearanceTicket),
+        "vault_appearance_finish": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                                     ctypes.c_uint64], AppearanceResult),
+        "vault_retirement_result": ([ctypes.c_uint32, ctypes.c_uint32], RetirementResult),
+    }
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert set(functions) <= declared, sorted(set(functions) - declared)
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(PresentationWriteSnapshot) == 32
+    assert PresentationWriteSnapshot.action.offset == 8
+    assert PresentationWriteSnapshot.revision.offset == 12
+    assert PresentationWriteSnapshot.outcome.offset == 16
+    assert PresentationWriteSnapshot.flags.offset == 20
+    assert PresentationWriteSnapshot.retry_delay_ms.offset == 24
+    assert ctypes.sizeof(PresentationWriteWork) == 32
+    assert PresentationWriteWork.bytes.offset == 16
+    assert ctypes.sizeof(AppearanceTicket) == 24
+    assert AppearanceTicket.ticket.offset == 8
+    assert AppearanceTicket.deadline_ms.offset == 16
+    assert ctypes.sizeof(AppearanceResult) == 16
+    assert ctypes.sizeof(RetirementResult) == 12
+    unknown = library.vault_presentation_write_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.action, unknown.revision, unknown.outcome,
+            unknown.flags, unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0)
+    assert library.vault_presentation_write_work(0xDEAD).status == 2  # InvalidHandle
+    absent = library.vault_presentation_write_cancel(0xDEAD, 1, 1_000_000)
+    assert absent.reply == 3  # ABSENT
+    invalid_appearance = library.vault_appearance_begin(0xFFFFFFFFFFFFFFFF)
+    assert invalid_appearance.status == 1 and invalid_appearance.ticket == 0
+    refused_appearance = library.vault_appearance_finish(0, 0, 0, 1_000_000)
+    assert refused_appearance.status == 1 and refused_appearance.apply == 0
+    assert library.vault_retirement_result(5, 1).outcome == 2  # CANCELLED
+    assert library.vault_retirement_result(5, 0).outcome == 3  # ABSENT
+    assert library.vault_retirement_result(0, 1).outcome == 6  # STORAGE
 
 
 def check_simulator(public_symbols):
@@ -555,8 +975,10 @@ def main():
     library.vault_custody_export_begin.restype = LeaseResult
     assert ctypes.sizeof(LeaseResult) == 36
     assert ctypes.sizeof(RoundLeaseResult) == 36
-    assert ctypes.sizeof(RoundScanResult) == 48
+    assert ctypes.sizeof(RoundScanResult) == 52
     assert RoundScanResult.frame_state.offset == 44
+    assert RoundScanResult.frame_reply.offset == 48
+    assert ctypes.sizeof(VaultCameraSnapshot) == 40
     library.vault_unified_scan_adopt_address.argtypes = [ctypes.c_uint64]
     library.vault_unified_scan_adopt_address.restype = ctypes.c_uint32
     library.vault_unified_scan_adopt_round.argtypes = [ctypes.c_uint64]
@@ -569,6 +991,30 @@ def main():
         ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64,
     ]
     library.vault_lifecycle_event.restype = LifecycleResult
+    library.vault_camera_snapshot.argtypes = [ctypes.c_uint64]
+    library.vault_camera_snapshot.restype = VaultCameraSnapshot
+    library.vault_camera_reserve.argtypes = [
+        ctypes.c_uint64, ctypes.c_int64, ctypes.c_uint64, ctypes.c_uint32,
+    ]
+    library.vault_camera_reserve.restype = LifecycleResult
+    library.vault_policy_setting_logged.argtypes = [ctypes.c_uint32] * 5
+    library.vault_policy_setting_logged.restype = PolicyResult
+    library.vault_security_event.argtypes = [
+        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint64, ctypes.c_uint32,
+    ]
+    library.vault_security_event.restype = LifecycleResult
+    library.vault_security_signal.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+        ctypes.c_uint32, ctypes.c_uint32,
+    ]
+    library.vault_security_signal.restype = LifecycleResult
+    library.vault_security_log_flush.argtypes = []
+    library.vault_security_log_flush.restype = ctypes.c_uint32
+    library.vault_security_log_read.argtypes = [
+        ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_uint32,
+        ctypes.c_uint32,
+    ]
+    library.vault_security_log_read.restype = FinishResult
     library.vault_unified_flow_snapshot.argtypes = [ctypes.c_uint64]
     library.vault_unified_flow_snapshot.restype = FlowSnapshot
     library.vault_custody_export_finish.argtypes = [Token]
@@ -620,7 +1066,6 @@ def main():
     round_functions = {
         "vault_custody_round_scan_begin": ([], RoundScanResult),
         "vault_round_scan_frame": ([Token, pointer, ctypes.c_size_t], RoundScanResult),
-        "vault_round_camera_stopped": ([Token], RoundHiddenResult),
         "vault_round_acknowledge_hidden": ([Token], RoundHiddenAckResult),
         "vault_round_prepare_hidden": ([Token], RoundPreparedResult),
         "vault_round_prepared_review": ([Token], RoundReviewResult),
@@ -660,6 +1105,43 @@ def main():
             result = library.vault_round_scan_frame(scan, source, len(source))
         assert result is not None
         return result
+
+    def camera_event(event, now_ms, camera, facts=1):
+        return library.vault_lifecycle_event(event, now_ms, facts, camera)
+
+    def start_round_scan():
+        work = library.vault_work_begin(3)
+        assert work != 0
+        scan = library.vault_custody_round_scan_begin()
+        assert scan.status == 0
+        reserved = library.vault_camera_reserve(work, 7, 20, 1)
+        assert reserved.status == 0 and reserved.reply == 0 and reserved.ticket != 0, (reserved.status, reserved.reply, reserved.ticket, library.vault_camera_snapshot(0).phase, library.vault_camera_snapshot(0).ticket, library.vault_viewing_status())
+        camera = reserved.ticket
+        started = camera_event(57, 20, camera)
+        assert started.status == 0
+        snap = library.vault_camera_snapshot(camera)
+        assert snap.ticket == camera and snap.phase == 3 and snap.actions & 1
+        ack = library.vault_lifecycle_event(67, 20, 1, (snap.revision << 32) | camera)
+        assert ack.status == 0
+        assert camera_event(58, 21, camera).status == 0
+        assert camera_event(59, 22, camera).status == 0
+        snap = library.vault_camera_snapshot(camera)
+        assert snap.phase == 5 and snap.actions & (32 | 64)
+        ack = library.vault_lifecycle_event(67, 22, 1, (snap.revision << 32) | camera)
+        assert ack.status == 0
+        return work, scan, camera
+
+    def stop_round_camera(camera):
+        closed = camera_event(64, 30, camera)
+        assert closed.status == 0
+        hidden = camera_event(65, 30, camera)
+        assert hidden.status == 0
+        released = camera_event(62, 30, camera)
+        assert released.status == 0
+        assert library.vault_camera_snapshot(0).ticket == 0
+
+    def end_round_work(work):
+        assert library.vault_work_end(work) == 0
 
     def take(result):
         try:
@@ -886,27 +1368,24 @@ def main():
     assert prepared_address_export("mainnet") == prepared_address_export("mainnet")
     assert take(secret_call(library.vault_custody_pq_account_qr, payload)) == (3, b"")
     # Untrusted Testnet QR bytes cannot change the installed Mainnet selection.
-    wrong_network_scan = library.vault_custody_round_scan_begin()
-    assert wrong_network_scan.status == 0 and any(wrong_network_scan.scan.bytes)
-    assert feed_round(wrong_network_scan.scan).status == 11
+    wrong_work, wrong_network_scan, wrong_camera = start_round_scan()
+    assert any(wrong_network_scan.scan.bytes)
+    wrong_result = feed_round(wrong_network_scan.scan)
+    assert wrong_result.status == 11
+    stop_round_camera(wrong_camera)
+    end_round_work(wrong_work)
     after_rejection = library.vault_network_state()
     assert (after_rejection.status, after_rejection.network, after_rejection.epoch) == (
         initial_network.status, initial_network.network, initial_network.epoch,
     )
-    wallet_storage = tempfile.mkdtemp(prefix="vault-wallet-abi-")
-    atexit.register(shutil.rmtree, wallet_storage, True)
-    storage_path = wallet_storage.encode()
-    storage_source = (ctypes.c_uint8 * len(storage_path)).from_buffer_copy(storage_path)
-    library.vault_storage_install.argtypes = [
-        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.c_void_p,
-    ]
-    library.vault_storage_install.restype = ctypes.c_uint32
-    try:
-        assert library.vault_storage_install(1, storage_source, len(storage_path), None) == 0
-    finally:
-        ctypes.memset(storage_source, 0, len(storage_source))
+    wallet_storage = ensure_public_testnet_storage(library)
 
     generation, authorization = authorize_public_testnet_fixture(library)
+    check_setup_abi(library)
+    check_settings_abi(library)
+    check_presentation_abi(library)
+    check_extra_word_abi(library)
+    check_addition_abi(library)
     check_credential_abi(library)
     assert library.vault_network_switch_begin(2, generation, 32, None, 0).status == 6
     switch = library.vault_network_switch_begin(2, generation, 32, authorization.bytes, 32)
@@ -930,11 +1409,12 @@ def main():
     ticket = library.vault_work_begin(4)
     assert ticket != 0
     started = library.vault_lifecycle_event(47, 0, 1, ticket)
-    assert started.status == 0 and started.effects == 1 << 28
+    assert started.status == 0 and started.effects == 0
     rejected_round = library.vault_unified_scan_adopt_round(ticket)
     assert rejected_round.status == 2 and not any(rejected_round.scan.bytes)
     assert rejected_round.unique_fragments == rejected_round.expected_fragments == 0
     assert rejected_round.frame_state == 0
+    assert rejected_round.frame_reply == 0
     assert library.vault_work_end(ticket) == 0
     assert library.vault_unified_flow_snapshot(ticket).phase == 0
 
@@ -1227,12 +1707,11 @@ def main():
     assert library.vault_round_cancel_intake(second.scan) == 0
 
     def prepare_round_candidate():
-        scan = library.vault_custody_round_scan_begin()
-        assert scan.status == 0
-        assert feed_round(scan.scan).status == 0
-        stopped = library.vault_round_camera_stopped(scan.scan)
-        assert stopped.status == 0
-        candidate = library.vault_round_prepare_hidden(stopped.hidden)
+        work, scan, camera = start_round_scan()
+        ready = feed_round(scan.scan)
+        assert ready.status == 0 and ready.frame_reply == 4
+        stop_round_camera(camera)
+        candidate = library.vault_round_prepare_hidden(scan.scan)
         assert candidate.status == 0 and candidate.outcome == 1
         assert any(candidate.candidate.bytes) and 0 < candidate.review_bytes <= CAP
         assert not any(candidate.response.display.bytes) and not any(candidate.response.acknowledgement.bytes)
@@ -1250,9 +1729,9 @@ def main():
         assert (pending.status, pending.state) == (0, 1) and not any(pending.review.bytes)
         denied = library.vault_round_approve(candidate.candidate, candidate.review_binding, 32, 0)
         assert denied.status != 0 and not any(denied.lease.bytes)
-        return scan, candidate
+        return work, scan, candidate
 
-    prepared_scan, candidate = prepare_round_candidate()
+    prepared_work, prepared_scan, candidate = prepare_round_candidate()
     wrong = (ctypes.c_uint8 * 32).from_buffer_copy(candidate.review_binding)
     wrong[0] ^= 1
     refused = library.vault_round_commit_prepared(candidate.candidate, wrong, 32)
@@ -1266,22 +1745,22 @@ def main():
     assert (queried.status, queried.state) == (0, 2)
     assert bytes(committed) == bytes(duplicate) == bytes(queried)
     assert library.vault_round_cancel_intake(prepared_scan.scan) == 0
+    end_round_work(prepared_work)
     retired = library.vault_round_prepared_state(candidate.candidate)
     assert (retired.status, retired.state) == (0, 3) and not any(retired.review.bytes)
-    prepared_scan, candidate = prepare_round_candidate()
+    prepared_work, prepared_scan, candidate = prepare_round_candidate()
     aborted = library.vault_round_abort_prepared(candidate.candidate)
     assert (aborted.status, aborted.retained) == (0, 0)
     repeated = library.vault_round_abort_prepared(candidate.candidate)
     assert (repeated.status, repeated.retained) == (0, 0)
+    end_round_work(prepared_work)
 
     def review_round():
-        scan = library.vault_custody_round_scan_begin()
-        assert scan.status == 0
+        work, scan, camera = start_round_scan()
         ready = feed_round(scan.scan)
-        assert ready.status == 0 and ready.frame_state == 3
-        stopped = library.vault_round_camera_stopped(scan.scan)
-        assert stopped.status == 0
-        acknowledged = library.vault_round_acknowledge_hidden(stopped.hidden)
+        assert ready.status == 0 and ready.frame_state == 3 and ready.frame_reply == 4
+        stop_round_camera(camera)
+        acknowledged = library.vault_round_acknowledge_hidden(scan.scan)
         assert acknowledged.status == 0 and acknowledged.outcome == 1
         review = library.vault_custody_round_review(acknowledged.review)
         try:
@@ -1294,12 +1773,12 @@ def main():
             assert value["member_count"] == 1
         finally:
             library.vault_mobile_free(review.review_json)
-        return acknowledged, binding
+        return work, acknowledged, binding
 
     # The same native round ABI used on both platforms replaces the retired
     # flat owner. Original-PCZT signature verification is also exercised by the
     # round ABI Rust tests and the mandatory native signing-UI lane.
-    active, binding = review_round()
+    active_work, active, binding = review_round()
     try:
         wrong = bytearray(binding)
         wrong[0] ^= 1
@@ -1347,8 +1826,21 @@ def main():
         assert rejected.status == 1 and not rejected.modules.data and rejected.modules.len == 0
     finally:
         assert library.vault_round_terminal_cancel(active.terminal_cancel) == 0
+        end_round_work(active_work)
     assert library.vault_viewing_invalidate() == 0
     assert library.vault_viewing_status() == 14
+
+    policy = library.vault_policy_setting_logged(2, 4, 0, 0, 0)
+    assert policy.status in (0, 7) and policy.value <= 60
+    event = library.vault_security_event(99, 0, 0, 0)
+    assert (event.status, event.effects, event.reply, event.flags, event.ticket, event.wake_ms) == (1, 0, 0, 0, 0, 0)
+    empty_session = (ctypes.c_uint8 * 8)()
+    signal = library.vault_security_signal(8, empty_session, 0, 0, 0)
+    assert (signal.status, signal.ticket) == (1, 0)
+    assert library.vault_security_log_flush() == 0
+    log_read = library.vault_security_log_read(None, 0, 0, 0)
+    assert log_read.status == 1 and not log_read.response.data and log_read.response.len == 0
+    library.vault_mobile_free(log_read.response)
 
     destination = ROOT / "artifacts/mobile-abi.json"
     destination.parent.mkdir(exist_ok=True)
@@ -1367,8 +1859,9 @@ def main():
                    "prepared Quantum-Safe address buffer, repeated reveal and malformed intent refusals",
                    "Quantum-Safe keys account QR buffer and fresh purpose-6 grant consumption",
                    "viewing install staged/cancelled/stale boundary", "round foreign/stale intake exclusion",
-                   "camera stop then hidden ACK before review", "round exact binding and one-use finish",
-                   "bounded response metadata and native mutable frames with paired free"],
+                   "camera capture close then hidden ACK before review", "round exact binding and one-use finish",
+                   "bounded response metadata and native mutable frames with paired free",
+                   "policy and security log ABI calls"],
     }, indent=2) + "\n")
     print("Mobile C ABI: BIP39 custody, viewing/network boundaries and canonical round signing passed.")
 

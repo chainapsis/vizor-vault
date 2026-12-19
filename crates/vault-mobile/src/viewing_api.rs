@@ -8,11 +8,14 @@ use vault_store::{
     passphrase::NativePassphrase,
 };
 
+pub(super) mod addition_flow;
 pub(super) mod address_flow;
 pub(super) mod admission;
 pub(crate) mod auto_lock;
 pub(super) mod camera;
 pub(super) mod camera_permission;
+mod cleanup_deadline;
+pub(super) mod extra_word;
 mod installation;
 mod invalidation;
 pub(super) mod lifecycle;
@@ -23,14 +26,31 @@ pub(super) mod presentation;
 pub(super) mod privacy;
 pub(super) mod private_work;
 pub(super) mod session;
+pub(super) mod setup_flow;
 pub mod unified_flow;
+pub(super) mod word_borrow;
+pub use addition_flow::{
+    VaultAdditionSnapshot, vault_addition_ack, vault_addition_begin, vault_addition_cancel,
+    vault_addition_effects_done, vault_addition_snapshot, vault_addition_step,
+};
 pub use address_flow::{
     VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
 };
 pub use camera::{VaultCameraSnapshot, vault_camera_reserve, vault_camera_snapshot};
 pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
+pub use extra_word::{
+    VaultExtraWordSnapshot, vault_extra_word_ack, vault_extra_word_begin, vault_extra_word_cancel,
+    vault_extra_word_close, vault_extra_word_commit, vault_extra_word_effects_done,
+    vault_extra_word_fail, vault_extra_word_prepare, vault_extra_word_snapshot,
+    vault_extra_word_submit, vault_extra_word_token,
+};
 pub use operation::*;
 pub(crate) use session::pay_retirement_owed;
+pub use setup_flow::{
+    VaultSetupSnapshot, VaultSetupWork, vault_setup_ack, vault_setup_action, vault_setup_begin,
+    vault_setup_effects_done, vault_setup_erased, vault_setup_snapshot, vault_setup_submit,
+    vault_setup_token, vault_setup_work, vault_setup_work_done,
+};
 
 #[cfg(test)]
 use installation::stage_base_identity;
@@ -219,7 +239,96 @@ pub(super) struct ViewingOwner {
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,
     pub(super) operation: operation::CredentialOperations,
+    words: word_borrow::WordBorrows,
+    pub(super) setup: setup_flow::SetupFlows,
+    pub(super) extra_word: extra_word::ExtraWordFlows,
+    pub(super) addition: addition_flow::AdditionFlows,
     presentation: presentation::Presentation,
+    pub(crate) biometric_settings: crate::wallet_api::biometric_settings::BiometricSettings,
+    pub(crate) presentation_write: crate::wallet_api::presentation::PresentationWrite,
+    pub(crate) appearance_tickets: crate::wallet_api::presentation::AppearanceTickets,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WalletSettingsBinding {
+    pub(crate) identity: [u8; 17],
+    pub(crate) epoch: u64,
+}
+
+fn wallet_identity(selected: &vault_store::multi_wallet::SelectedWallet) -> [u8; 17] {
+    let mut identity = [0u8; 17];
+    identity[0] = selected.credential_method() as u8;
+    identity[1..].copy_from_slice(&selected.selection().wallet_id());
+    identity
+}
+
+pub(crate) fn wallet_settings_binding(
+    owner: &ViewingOwner,
+    session: &[u8],
+) -> Option<WalletSettingsBinding> {
+    if selection_mutation_pending(owner) || owner.active_hidden.is_some() {
+        return None;
+    }
+    if session != owner.wallet_epoch.to_le_bytes() {
+        return None;
+    }
+    let selected = owner.wallet.as_ref()?;
+    Some(WalletSettingsBinding {
+        identity: wallet_identity(selected),
+        epoch: owner.wallet_epoch,
+    })
+}
+
+pub(crate) fn wallet_settings_binding_current(
+    owner: &ViewingOwner,
+    identity: &[u8; 17],
+    epoch: u64,
+) -> bool {
+    if selection_mutation_pending(owner) || owner.active_hidden.is_some() {
+        return false;
+    }
+    owner.wallet_epoch == epoch
+        && owner
+            .wallet
+            .as_ref()
+            .is_some_and(|selected| wallet_identity(selected) == *identity)
+}
+
+pub(crate) fn wallet_settings_identity_current(owner: &ViewingOwner, identity: &[u8; 17]) -> bool {
+    if selection_mutation_pending(owner) || owner.active_hidden.is_some() {
+        return false;
+    }
+    !owner.session_control.lock_pending()
+        && owner
+            .wallet
+            .as_ref()
+            .is_some_and(|selected| wallet_identity(selected) == *identity)
+}
+
+pub(crate) fn wallet_settings_current_session(owner: &ViewingOwner) -> Option<[u8; 8]> {
+    if selection_mutation_pending(owner) || owner.active_hidden.is_some() || owner.wallet.is_none()
+    {
+        return None;
+    }
+    Some(owner.wallet_epoch.to_le_bytes())
+}
+
+pub(crate) fn wallet_settings_work_live(owner: &ViewingOwner, ticket: u64) -> bool {
+    owner.private_work.live(ticket)
+        && owner.private_work.kinds_of(&[ticket])
+            == 1 << crate::viewing_api::private_work::VAULT_WORK_CREDENTIAL
+}
+
+pub(crate) fn wallet_settings_facts_known(facts: u32) -> bool {
+    facts & !admission::KNOWN_FACTS == 0
+}
+
+pub(crate) fn wallet_settings_foreground(owner: &ViewingOwner) -> bool {
+    owner.auto_lock.is_foreground()
+}
+
+pub(crate) fn wallet_settings_start_admission(owner: &ViewingOwner, facts: u32) -> u32 {
+    admission::decide_start(owner, facts)
 }
 
 #[derive(Clone)]
@@ -586,6 +695,7 @@ fn erase_terminal_owned_state() {
     // Round/authorization destructors may reenter the viewing owner.
     drop(retired_session);
     drop(retired_viewing);
+    crate::storage::security_log::retire_all_hidden();
     vault_api::reset_draft();
 }
 
@@ -924,6 +1034,15 @@ pub extern "C" fn vault_test_reset_session_state() -> VaultNativeStatus {
         return VaultNativeStatus::Pending;
     }
     VaultNativeStatus::Ok
+}
+
+#[cfg(test)]
+pub(crate) fn bump_wallet_session_for_test() -> bool {
+    let Ok(mut owner) = healthy_lock() else {
+        return false;
+    };
+    owner.wallet_epoch = owner.wallet_epoch.wrapping_add(1);
+    true
 }
 
 #[cfg(test)]

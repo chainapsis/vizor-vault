@@ -198,6 +198,142 @@ impl DraftOwner {
         payload
     }
 
+    /// Creates the one generated draft owned by an admitted setup parent.
+    pub(super) fn setup_create(&mut self, now: Instant) -> Result<(), VaultNativeStatus> {
+        self.expire(now);
+        if self.pending.is_some() || self.confirming.is_some() {
+            return Err(VaultNativeStatus::Pending);
+        }
+        let draft = VaultDraft::generate().map_err(|_| VaultNativeStatus::Unavailable)?;
+        let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
+        self.pending = Some(PendingDraft {
+            token: Zeroizing::new(token.bytes),
+            draft,
+            provenance: BackupProvenance::Generated,
+        });
+        Ok(())
+    }
+
+    /// Replaces any previous setup draft with the checksum-validated restore
+    /// words. A checksum failure leaves no draft behind.
+    pub(super) fn setup_restore(
+        &mut self,
+        words: &[u16],
+        now: Instant,
+    ) -> Result<(), VaultNativeStatus> {
+        self.expire(now);
+        self.reset();
+        let draft = match VaultDraft::restore(words) {
+            Ok(draft) => draft,
+            Err(_) => return Err(VaultNativeStatus::InvalidInput),
+        };
+        let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
+        self.pending = Some(PendingDraft {
+            token: Zeroizing::new(token.bytes),
+            draft,
+            provenance: BackupProvenance::Restored,
+        });
+        Ok(())
+    }
+
+    /// The forty-eight big-endian word indices of the pending setup draft.
+    pub(super) fn setup_words(
+        &self,
+        now: Instant,
+    ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+        if self.expire_for_read(now) {
+            return Err(VaultNativeStatus::Expired);
+        }
+        let pending = self
+            .pending
+            .as_ref()
+            .ok_or(VaultNativeStatus::InvalidLease)?;
+        let words = pending
+            .draft
+            .word_indices()
+            .map_err(|_| VaultNativeStatus::Internal)?;
+        let mut bytes = Zeroizing::new(Vec::with_capacity(WORD_COUNT * 2));
+        for word in words.iter() {
+            bytes.extend_from_slice(&word.to_be_bytes());
+        }
+        Ok(bytes)
+    }
+
+    /// One backup-quiz action over the pending setup draft, returning the same
+    /// twenty-two byte packet the native display already decodes.
+    pub(super) fn setup_quiz(
+        &mut self,
+        now: Instant,
+        action: impl FnOnce(&mut VaultDraft) -> Result<BackupQuizSnapshot, VaultError>,
+    ) -> Result<SetupQuiz, VaultNativeStatus> {
+        if self.expire_for_read(now) {
+            return Err(VaultNativeStatus::Expired);
+        }
+        let pending = self
+            .pending
+            .as_mut()
+            .ok_or(VaultNativeStatus::InvalidLease)?;
+        let result = match action(&mut pending.draft) {
+            Ok(result) => result,
+            Err(VaultError::EntropyUnavailable) => {
+                self.pending = None;
+                return Err(VaultNativeStatus::Unavailable);
+            }
+            Err(_) => return Err(VaultNativeStatus::BindingMismatch),
+        };
+        let mut packet = Zeroizing::new(Vec::with_capacity(22));
+        packet.extend_from_slice(&[1, result.outcome as u8, result.index, result.remaining]);
+        packet.extend_from_slice(&result.generation.to_be_bytes());
+        for option in result.options.iter() {
+            packet.extend_from_slice(&option.to_be_bytes());
+        }
+        Ok(SetupQuiz {
+            outcome: result.outcome as u32,
+            index: u32::from(result.index),
+            remaining: u32::from(result.remaining),
+            generation: result.generation,
+            packet,
+        })
+    }
+
+    pub(super) fn setup_quiz_return(&mut self, now: Instant) -> Result<(), VaultNativeStatus> {
+        if self.expire_for_read(now) {
+            return Err(VaultNativeStatus::Expired);
+        }
+        let pending = self
+            .pending
+            .as_mut()
+            .ok_or(VaultNativeStatus::InvalidLease)?;
+        pending
+            .draft
+            .return_to_backup_words()
+            .map_err(|_| VaultNativeStatus::BindingMismatch)
+    }
+
+    /// A zeroizing copy of the pending setup draft handle for one save step.
+    pub(super) fn setup_token(
+        &self,
+        now: Instant,
+    ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+        if self.expire_for_read(now) {
+            return Err(VaultNativeStatus::Expired);
+        }
+        let pending = self
+            .pending
+            .as_ref()
+            .ok_or(VaultNativeStatus::InvalidLease)?;
+        Ok(Zeroizing::new(pending.token.to_vec()))
+    }
+
+    fn expire_for_read(&self, now: Instant) -> bool {
+        let lifetime = self
+            .confirming
+            .as_ref()
+            .map(|pending| (pending.opened_at, pending.timeout));
+        lifetime
+            .is_some_and(|(opened_at, timeout)| now.saturating_duration_since(opened_at) >= timeout)
+    }
+
     pub(super) fn reset(&mut self) {
         self.pending = None;
         self.confirming = None;
