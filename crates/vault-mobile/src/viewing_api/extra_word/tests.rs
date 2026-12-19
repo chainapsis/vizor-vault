@@ -785,6 +785,16 @@ fn user_close_of_an_opened_flow_with_live_ticket_finishes_closed() {
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT);
     assert_eq!(snap.action, VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT);
     assert_ne!(snap.close_ticket, 0);
+    // While the session owes the close step its own wake drives the answer,
+    // never a repeated 1 ms extra-word wake.
+    let first_drain = vault_lifecycle_event(LIFECYCLE_DRAIN, 1_015, FRONT, 0);
+    assert_ne!(first_drain.wake_ms, 1);
+    let first_wake = vault_lifecycle_event(LIFECYCLE_WAKE, 1_018, FRONT, snap.close_ticket);
+    assert_ne!(first_wake.wake_ms, 1);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).phase,
+        VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT
+    );
     let mut now = 1_020;
     for _ in 0..32 {
         let _ = vault_lifecycle_event(LIFECYCLE_DRAIN, now, FRONT, 0);

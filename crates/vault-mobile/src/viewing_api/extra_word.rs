@@ -189,6 +189,7 @@ struct ExtraWordFlow {
     close_after_cleanup: bool,
     close_ticket: u64,
     close_terminal: Option<(Phase, u32)>,
+    close_asked: bool,
     context_active: bool,
     input_cleanup_done: bool,
     context_drained: bool,
@@ -219,6 +220,7 @@ impl ExtraWordFlow {
             close_after_cleanup: false,
             close_ticket: 0,
             close_terminal: None,
+            close_asked: false,
             context_active: false,
             input_cleanup_done: false,
             context_drained: true,
@@ -254,7 +256,9 @@ impl ExtraWordFlow {
             return None;
         }
         if self.phase == Phase::ClosingContext {
-            return Some(1);
+            // Ask once for the answer. A still-pending close is driven by the
+            // session's own wake; the completed drain asks once with 1 ms.
+            return (!self.close_asked).then_some(1);
         }
         let mut earliest: Option<u64> = None;
         fn consider(earliest: &mut Option<u64>, target: u64, now_ms: u64) {
@@ -890,6 +894,9 @@ fn start_context_close(ticket: u64, now_ms: u64, terminal: Option<(Phase, u32)>)
             flow.phase = Phase::ClosingContext;
             flow.action = VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT;
             flow.close_terminal = terminal;
+            // While the session owes a close step only its wake drives the
+            // answer. Without one, ask once with the 1 ms wake.
+            flow.close_asked = had_context;
             flow.outcome = if had_context {
                 VAULT_EXTRA_WORD_OUTCOME_NONE
             } else {
@@ -1019,6 +1026,8 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
                     && (deadline_due || flow.retry_at_ms == 0 || now_ms >= flow.retry_at_ms);
                 work = Some((flow.ticket, drain_due, false));
             } else if flow.phase == Phase::ClosingContext {
+                // The first check consumes the one own-wake request.
+                flow.close_asked = true;
                 work = Some((flow.ticket, false, true));
             }
         }
@@ -1827,6 +1836,7 @@ pub extern "C" fn vault_extra_word_close(ticket: u64, now_ms: u64) -> VaultLifec
                     flow.phase = Phase::ClosingContext;
                     flow.action = VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT;
                     flow.close_terminal = None;
+                    flow.close_asked = had_context;
                     flow.wipe_context_token();
                     flow.context_active = false;
                     flow.context_drained = true;
