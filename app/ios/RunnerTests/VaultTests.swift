@@ -3018,7 +3018,9 @@ final class VaultTests: XCTestCase {
       var response: Any?
       var nextWindow: UIWindow?
       var nextRoot: UIViewController?
+      var lockDrainRelease: DispatchSemaphore?
       defer {
+        lockDrainRelease?.signal()
         onMain {
           nextWindow?.isHidden = true
           nextWindow?.rootViewController = nil
@@ -3039,6 +3041,13 @@ final class VaultTests: XCTestCase {
         }
         switch scenario {
         case "lock":
+          // Keep the lifecycle Lock drain behind the held worker so its fence
+          // is still pending when the stale inventory reply is checked on main.
+          let drainBlocked = DispatchSemaphore(value: 0)
+          lockDrainRelease = drainBlocked
+          bridge.testEnqueueRustWork {
+            XCTAssertEqual(drainBlocked.wait(timeout: .now() + 8), .success)
+          }
           bridge.testRequestLifecycleLock()
         case "background":
           bridge.testAllScenesBackground = { true }
@@ -3057,6 +3066,8 @@ final class VaultTests: XCTestCase {
       }
       release.signal()
       wait(for: [replied], timeout: 8)
+      lockDrainRelease?.signal()
+      lockDrainRelease = nil
       let error = response as? FlutterError
       XCTAssertNotNil(error, scenario)
       XCTAssertEqual(error?.code, "vault_inactive", scenario)
