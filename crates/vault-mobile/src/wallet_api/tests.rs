@@ -8,6 +8,7 @@ mod credential;
 mod identity_activity;
 mod mutation;
 mod retirement;
+mod setup;
 
 #[derive(Default)]
 struct RetirementPause {
