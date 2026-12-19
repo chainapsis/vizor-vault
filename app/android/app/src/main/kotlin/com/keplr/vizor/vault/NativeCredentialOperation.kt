@@ -8,12 +8,19 @@ internal data class NativeCredentialSnapshot(
     val action: Int,
     val revision: Int,
     val outcome: Int,
+    val retryDelayMs: Long = 0L,
 ) {
     companion object {
         fun decode(packet: ByteArray?): NativeCredentialSnapshot {
-            if (packet == null || packet.size != 24) throw IllegalStateException("credential snapshot")
+            if (packet == null || packet.size != 32) throw IllegalStateException("credential snapshot")
             val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            return NativeCredentialSnapshot(source.long, source.int, source.int, source.int)
+            val ticket = source.long
+            val action = source.int
+            val revision = source.int
+            val outcome = source.int
+            source.int
+            val retryDelayMs = source.long
+            return NativeCredentialSnapshot(ticket, action, revision, outcome, retryDelayMs)
         }
     }
 }
@@ -190,6 +197,7 @@ internal interface NativeCredentialEffects {
     fun clock(): ByteArray
     fun main(block: () -> Unit)
     fun schedule(delayMs: Long, block: () -> Unit): AutoCloseable
+    fun wake()
     fun worker(block: () -> Unit)
     fun apply(result: LifecycleResult)
     fun ensureStorage(): Boolean
@@ -340,11 +348,8 @@ internal class NativeCredentialOperation(
     private var terminalScheduled = false
     private var terminalDelivered = false
     private var deferredTerminal: CredentialOperationStep? = null
-    private var lastRepeatableAction = 0
-    private var holdAction = 0
-    private var holdUntil = 0L
-    private var holdTimer: AutoCloseable? = null
-    @Volatile private var deadlineAt = 0L
+    private var retryTimer: AutoCloseable? = null
+    private var retryWaitMs = 0L
     private var terminalAcked = false
     private var cancelInFlight = false
     private var cancelHint: Int? = null
@@ -420,42 +425,37 @@ internal class NativeCredentialOperation(
         applyAndDispatch(result)
     }
 
-    private fun applyAndDispatch(
-        result: LifecycleResult,
-        snapshot: NativeCredentialSnapshot? = null,
-    ) {
-        clearHold()
-        if (result.status == VaultStatusCode.OK && result.wakeMs > 0 &&
-            (lastRepeatableAction == CredentialAction.PROBE ||
-                lastRepeatableAction == CredentialAction.STEP)) {
-            val current = snapshot ?: try { backend.snapshot(ticket) } catch (_: Exception) { null }
-            if (current != null && current.ticket == ticket &&
-                current.outcome == CredentialOutcome.NONE &&
-                current.action == lastRepeatableAction) {
-                holdAction = lastRepeatableAction
-                holdUntil = saturatingAdd(effects.now(), result.wakeMs)
-                val wait = holdUntil - effects.now()
-                if (wait > 0) try {
-                    holdTimer = effects.schedule(wait) { if (!disposed) dispatch() }
-                } catch (_: Exception) {
-                    clearHold()
-                }
-            }
-        }
+    private fun applyAndDispatch(result: LifecycleResult) {
         effects.apply(result)
-        if (holdAction != 0 && effects.now() < holdUntil) return
-        clearHold()
         dispatch()
     }
 
-    private fun clearHold() {
-        holdAction = 0
-        runCatching { holdTimer?.close() }
-        holdTimer = null
+    private fun clearRetry() {
+        runCatching { retryTimer?.close() }
+        retryTimer = null
+        retryWaitMs = 0L
     }
 
-    private fun saturatingAdd(base: Long, delta: Long): Long =
-        if (delta <= 0 || base > Long.MAX_VALUE - delta) Long.MAX_VALUE else base + delta
+    private fun scheduleRetry(delayMs: Long) {
+        retryWaitMs = delayMs
+        try {
+            retryTimer = effects.schedule(delayMs) {
+                retryTimer = null
+                retryWaitMs = 0L
+                if (disposed) return@schedule
+                effects.wake()
+                dispatch()
+            }
+        } catch (_: Exception) {
+            clearRetry()
+            effects.main {
+                if (!disposed) {
+                    effects.wake()
+                    dispatch()
+                }
+            }
+        }
+    }
 
     fun submit(command: CredentialOperationCommand.Submit, reply: (CredentialOperationStep) -> Unit) {
         issuedToken?.fill(0); issuedToken = null
@@ -509,7 +509,6 @@ internal class NativeCredentialOperation(
                 reply(failed(CredentialOperationFailure.INVALID_REQUEST)); return
             }
             pending = reply
-            lastRepeatableAction = 0
             val result = try {
                 backend.submit(ticket, command.token, effects.now())
             } catch (_: Exception) {
@@ -699,11 +698,13 @@ internal class NativeCredentialOperation(
                 else finish(failed(CredentialOperationFailure.UNAVAILABLE))
                 return
             }
-            if (holdAction != 0) {
-                if (snap.action == holdAction && snap.outcome == CredentialOutcome.NONE &&
-                    effects.now() < holdUntil) return
-                clearHold()
+            if (snap.action != 0 && snap.outcome == CredentialOutcome.NONE && snap.retryDelayMs > 0) {
+                if (retryTimer != null && retryWaitMs == snap.retryDelayMs) return
+                clearRetry()
+                scheduleRetry(snap.retryDelayMs)
+                return
             }
+            clearRetry()
             if (snap.action == 0) {
                 if (snap.outcome != CredentialOutcome.NONE) {
                     if (!terminalAcked) {
@@ -717,22 +718,13 @@ internal class NativeCredentialOperation(
                 return
             }
             when (snap.action) {
-                CredentialAction.PROMPT -> { lastRepeatableAction = 0; issuePrompt(snap.revision) }
-                CredentialAction.BIOMETRIC -> { lastRepeatableAction = 0; presentBiometric(snap.revision) }
-                CredentialAction.PROBE -> {
-                    lastRepeatableAction = CredentialAction.PROBE
-                    runProbe(snap.revision)
-                }
+                CredentialAction.PROMPT -> issuePrompt(snap.revision)
+                CredentialAction.BIOMETRIC -> presentBiometric(snap.revision)
+                CredentialAction.PROBE -> runProbe(snap.revision)
                 CredentialAction.ROOT_READ, CredentialAction.POLICY_READ,
                 CredentialAction.RETIRE_BIOMETRIC, CredentialAction.STEP,
-                CredentialAction.REMOVE_ENROLLMENT -> {
-                    lastRepeatableAction = if (snap.action == CredentialAction.STEP) CredentialAction.STEP else 0
-                    runWork(snap.action, snap.revision)
-                }
-                CredentialAction.CANCEL -> {
-                    lastRepeatableAction = 0
-                    startCancel(cancelHint ?: CredentialReason.EXPIRED)
-                }
+                CredentialAction.REMOVE_ENROLLMENT -> runWork(snap.action, snap.revision)
+                CredentialAction.CANCEL -> startCancel(cancelHint ?: CredentialReason.EXPIRED)
                 else -> failFlow()
             }
         } finally {
@@ -843,7 +835,7 @@ internal class NativeCredentialOperation(
                     snap.action != CredentialAction.PROBE) {
                     credential.clear(); candidate.clear()
                 }
-                applyAndDispatch(result, snap)
+                applyAndDispatch(result)
             }
         }) {
             workerBusy = false
@@ -1062,7 +1054,7 @@ internal class NativeCredentialOperation(
 
     private fun finish(result: CredentialOperationStep) {
         deferredTerminal = null
-        clearHold()
+        clearRetry()
         if (!workerBusy) { credential.clear(); candidate.clear() }
         terminal = result
         val cleanupConfirmed = !cleanupFailed &&
@@ -1083,7 +1075,7 @@ internal class NativeCredentialOperation(
 
     override fun close() {
         check(terminal != null) { "Native credential operation has not settled" }
-        clearHold()
+        clearRetry()
         disposed = true
         CredentialOperationProtocol.erase(ownedValue)
         ownedValue = null

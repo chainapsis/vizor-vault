@@ -45,11 +45,12 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
             currentKind = kind; currentPurpose = purpose; expectedPolicy = expectedPolicyArg
             phase = if (purpose == CredentialPurpose.CONFIRM) 1 else 0
             awaitingBiometric = false
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 120_000)
         }
         override fun submit(ticket: Long, token: ByteArray, nowMs: Long): LifecycleResult {
             if (snap.ticket != ticket || token.size != 32 || token.all { it == 0.toByte() })
                 return LifecycleResult(reply = CredentialOutcome.STALE_OPERATION)
+            var active = true
             if (currentKind == CredentialKind.SETUP && phase == 0) {
                 phase = 1
                 prompt = NativeCredentialPrompt(CredentialPurpose.CONFIRM, prompt.method, 0, 0)
@@ -62,10 +63,12 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
                 phase = 1
                 snap = NativeCredentialSnapshot(ticket, CredentialAction.PROBE, snap.revision + 1, CredentialOutcome.NONE)
             } else {
+                active = false
                 phase = 2
                 snap = NativeCredentialSnapshot(ticket, 0, snap.revision + 1, CredentialOutcome.COMPLETED)
             }
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED,
+                wakeMs = if (active) 120_000 else 0)
         }
         override fun probe(ticket: Long, credential: ByteBuffer, credentialLength: Int,
             candidate: ByteBuffer, candidateLength: Int, nowMs: Long): LifecycleResult {
@@ -73,7 +76,7 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
                 return LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
             phase = 2
             snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, snap.revision + 1, CredentialOutcome.NONE)
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 120_000)
         }
         override fun work(ticket: Long) = NativeCredentialWork(0, 0, 0, 0, ByteArray(0))
         override fun workDone(ticket: Long, work: Int, status: Int, revision: Int,
@@ -138,6 +141,7 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
         override fun clock() = ByteArray(24) { 1 }
         override fun main(block: () -> Unit) = mainDispatch(block)
         override fun schedule(delayMs: Long, block: () -> Unit): AutoCloseable = AutoCloseable { }
+        override fun wake() = Unit
         override fun worker(block: () -> Unit) = workerDispatch(block)
         override fun apply(result: LifecycleResult) = Unit
         override fun ensureStorage() = true

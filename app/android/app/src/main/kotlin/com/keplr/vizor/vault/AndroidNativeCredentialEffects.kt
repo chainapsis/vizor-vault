@@ -27,6 +27,7 @@ internal class AndroidNativeCredentialEffects(
         main.postDelayed(task, delayMs.coerceAtLeast(0L))
         return AutoCloseable { main.removeCallbacks(task) }
     }
+    override fun wake() = activity.lifecycleDriver.wake()
     override fun worker(block: () -> Unit) = AndroidCredentialWork.execute(block)
     override fun apply(result: LifecycleResult) = activity.credentialApply(result)
     override fun ensureStorage(): Boolean = AndroidWalletStorage.ensureInstalled(activity)

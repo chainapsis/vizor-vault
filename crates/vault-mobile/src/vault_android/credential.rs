@@ -446,11 +446,12 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_credentialSnapsho
             crate::vault_credential_snapshot(ticket as u64)
         }))
         .unwrap_or_default();
-        let mut packet = Zeroizing::new([0u8; 24]);
+        let mut packet = Zeroizing::new([0u8; 32]);
         packet[..8].copy_from_slice(&value.ticket.to_be_bytes());
         packet[8..12].copy_from_slice(&value.action.to_be_bytes());
         packet[12..16].copy_from_slice(&value.revision.to_be_bytes());
         packet[16..20].copy_from_slice(&value.outcome.to_be_bytes());
+        packet[24..32].copy_from_slice(&value.retry_delay_ms.to_be_bytes());
         raw_packet(&env, packet.as_slice())
     }))
     .unwrap_or(ptr::null_mut())

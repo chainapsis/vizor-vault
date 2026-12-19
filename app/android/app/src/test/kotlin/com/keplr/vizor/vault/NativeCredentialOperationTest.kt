@@ -26,6 +26,8 @@ class NativeCredentialOperationTest {
         var rejectWorker = false
         var scheduledDelay: Long? = null
         var scheduledBlock: (() -> Unit)? = null
+        var wakeCalls = 0
+        var onWake: (() -> Unit)? = null
         var now = 1_000L
         var facts = AdmissionFact.FOREGROUND or AdmissionFact.DEVICE_SAFE
         var clock = ByteArray(24) { 1 }
@@ -65,6 +67,10 @@ class NativeCredentialOperationTest {
             return AutoCloseable {
                 if (scheduledBlock === block) { scheduledBlock = null; scheduledDelay = null }
             }
+        }
+        override fun wake() {
+            wakeCalls++
+            onWake?.invoke()
         }
         override fun worker(block: () -> Unit) {
             if (rejectWorker) throw java.util.concurrent.RejectedExecutionException()
@@ -209,7 +215,7 @@ class NativeCredentialOperationTest {
         override fun promptDone(ticket: Long, reason: Int, nowMs: Long): LifecycleResult {
             promptDoneReasons += reason
             return promptDoneBehavior?.invoke(ticket, reason, nowMs)
-                ?: LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+                ?: LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 120_000)
         }
 
         override fun biometricDone(ticket: Long, revision: Int, outcome: Int, nowMs: Long): LifecycleResult {
@@ -226,7 +232,7 @@ class NativeCredentialOperationTest {
         override fun ackAction(ticket: Long, revision: Int, nowMs: Long): LifecycleResult {
             ackRevisions += revision
             if (snap.ticket == ticket && snap.revision == revision) snap = snap.copy(action = 0)
-            return LifecycleResult()
+            return LifecycleResult(wakeMs = if (snap.outcome == CredentialOutcome.NONE) 120_000 else 0)
         }
 
         override fun cancel(ticket: Long, reason: Int, nowMs: Long): LifecycleResult {
@@ -236,7 +242,7 @@ class NativeCredentialOperationTest {
             snap = snap.copy(action = 0, revision = snap.revision + 1,
                 outcome = if (reason == CredentialReason.EXPIRED) CredentialOutcome.EXPIRED
                 else CredentialOutcome.CANCELLED)
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 60_000)
+            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
         }
 
         override fun snapshot(ticket: Long): NativeCredentialSnapshot {
@@ -832,7 +838,9 @@ class NativeCredentialOperationTest {
         f.backend.probeBehavior = { ticket, _, _, _ ->
             probes++
             if (probes == 1) {
-                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.PROBE, 3, CredentialOutcome.NONE)
+                f.backend.snap = NativeCredentialSnapshot(
+                    ticket, CredentialAction.PROBE, 3, CredentialOutcome.NONE, 35,
+                )
                 LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 35)
             } else {
                 f.backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
@@ -843,13 +851,16 @@ class NativeCredentialOperationTest {
         f.drain()
         assertEquals(1, f.backend.probeCalls)
         assertEquals(listOf(6 to 0), f.backend.probeLengths)
+        assertEquals(35L, f.effects.scheduledDelay)
         owner.nativeChanged(); f.drain()
         assertEquals(1, f.backend.probeCalls)
         f.effects.now = 5_035L
-        owner.nativeChanged(); f.drain()
+        f.backend.snap = f.backend.snap.copy(retryDelayMs = 0)
+        f.effects.scheduledBlock!!(); f.drain()
         assertEquals(2, f.backend.probeCalls)
         assertEquals(listOf(6 to 0, 6 to 0), f.backend.probeLengths)
         assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+        assertEquals(1, f.effects.wakeCalls)
         assertTrue(f.work.pending.isEmpty())
         owner.close()
     }
@@ -865,7 +876,9 @@ class NativeCredentialOperationTest {
         }
         f.backend.stepBehavior = { ticket, _ ->
             if (f.backend.stepCalls == 1) {
-                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 3, CredentialOutcome.NONE)
+                f.backend.snap = NativeCredentialSnapshot(
+                    ticket, CredentialAction.STEP, 3, CredentialOutcome.NONE, 10,
+                )
                 LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 10)
             } else {
                 f.backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
@@ -875,17 +888,136 @@ class NativeCredentialOperationTest {
         f.submit(owner) {}
         f.drain()
         assertEquals(1, f.backend.stepCalls)
+        assertEquals(10L, f.effects.scheduledDelay)
         owner.nativeChanged(); f.drain()
         assertEquals(1, f.backend.stepCalls)
         f.effects.now = 5_009L
         owner.nativeChanged(); f.drain()
         assertEquals(1, f.backend.stepCalls)
         f.effects.now = 5_010L
-        owner.nativeChanged(); f.drain()
+        f.backend.snap = f.backend.snap.copy(retryDelayMs = 0)
+        f.effects.scheduledBlock!!(); f.drain()
         assertEquals(2, f.backend.stepCalls)
+        assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+        assertEquals(1, f.effects.wakeCalls)
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
+    @Test fun dueAckStepRunsImmediatelyWithDeadlineWake() {
+        val f = Fixture()
+        f.effects.now = 2_000L
+        val owner = f.owner()
+        f.start(owner)
+        f.backend.submitBehavior = { ticket, _, _ ->
+            f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 118_000)
+        }
+        f.backend.stepBehavior = { ticket, _ ->
+            if (f.backend.stepCalls == 1) {
+                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 3, CredentialOutcome.NONE)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 118_000)
+            } else {
+                f.backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            }
+        }
+        f.submit(owner) {}
+        f.drain()
+        assertEquals(2, f.backend.stepCalls)
+        assertNull(f.effects.scheduledBlock)
         assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
         assertTrue(f.work.pending.isEmpty())
         owner.close()
+    }
+
+    @Test fun heldAckRetrySurvivesEngineDetachAndAllowsSecondFlow() {
+        val scheduler = RelayScheduler()
+        val effects = RelayEffects(scheduler)
+        val backend = RelayBackend()
+        val workEffects = PrivateWorkEffects { TestPrivateWork() }
+        fun registry(): CredentialOperationRegistry = CredentialOperationRegistry(
+            workEffects, { true }, {}, { _, _ -> },
+            { it(CredentialOperationReply.Attached) },
+            { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) },
+            effects, backend,
+        )
+        val firstRegistry = registry()
+        val operation = "a".repeat(64)
+        val needs = mutableListOf<CredentialOperationStep>()
+        val terminals = mutableListOf<Int>()
+        val owner = firstRegistry.admitNative(operation, { needs += it }, { true }, {})
+        owner.start(NativeCredentialRequest(
+            operation = operation, kind = CredentialKind.UNLOCK, purpose = CredentialPurpose.UNLOCK,
+            parent = 0, method = WalletCredentialMethod.PIN, grantUse = NativeCredentialGrantUse.RELEASE,
+            onTerminal = { code, grant ->
+                grant?.fill(0)
+                terminals += code
+                if (credentialCompleted(code)) owner.completed("completed")
+                else owner.settledFailure(CredentialOperationFailure.UNAVAILABLE)
+            },
+        ))
+        val token = (needs.single() as CredentialOperationStep.Need).fields()["token"] as ByteArray
+        backend.submitBehavior = { ticket, _, _ ->
+            backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 118_000)
+        }
+        backend.stepBehavior = { ticket, _ ->
+            if (backend.stepCalls == 1) {
+                backend.snap = NativeCredentialSnapshot(
+                    ticket, CredentialAction.STEP, 3, CredentialOutcome.NONE, 10,
+                )
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 10)
+            } else {
+                backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            }
+        }
+        backend.cancelBehavior = { _, _, _ ->
+            // ACK in flight keeps the pending STEP action; the wake timer must run it.
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 10)
+        }
+        owner.submit(CredentialOperationCommand.Submit(
+            operation, token, WalletCredentialMethod.PIN,
+            byteArrayOf(49, 50, 51, 52, 53, 54), null, false,
+        )) { step -> if (step is CredentialOperationStep.Failed) error(step.code) }
+        scheduler.drain()
+        assertEquals(1, backend.stepCalls)
+        assertEquals(10L, effects.scheduledDelay)
+        val held = checkNotNull(effects.scheduledBlock)
+        firstRegistry.engineDetached()
+        effects.now = 1_010L
+        effects.onWake = { backend.snap = backend.snap.copy(retryDelayMs = 0) }
+        scheduler.drain()
+        assertEquals(1, backend.stepCalls)
+        effects.scheduledBlock = null
+        effects.scheduledDelay = null
+        held()
+        scheduler.drain()
+        assertEquals(1, effects.wakeCalls)
+        assertEquals(2, backend.stepCalls)
+        assertEquals(listOf(CredentialOutcome.COMPLETED), terminals)
+        assertFalse(firstRegistry.hasPrivateWork)
+        assertTrue(effects.scheduledBlock == null)
+
+        val secondRegistry = registry()
+        val secondNeeds = mutableListOf<CredentialOperationStep>()
+        val second = secondRegistry.admitNative("b".repeat(64), { secondNeeds += it }, { true }, {})
+        second.start(NativeCredentialRequest(
+            operation = second.operation, kind = CredentialKind.UNLOCK,
+            purpose = CredentialPurpose.UNLOCK, parent = 0,
+            method = WalletCredentialMethod.PIN, grantUse = NativeCredentialGrantUse.RELEASE,
+            onTerminal = { code, grant ->
+                grant?.fill(0)
+                if (credentialCompleted(code)) second.completed("completed")
+                else second.settledFailure(CredentialOperationFailure.UNAVAILABLE)
+            },
+        ))
+        assertTrue(secondNeeds.single() is CredentialOperationStep.Need)
+        backend.cancelBehavior = null
+        second.retire("detached")
+        scheduler.drain()
+        assertFalse(secondRegistry.hasPrivateWork)
     }
 
     @Test fun completedWithoutGrantMapsBackOrDeadlineDuringStep() {

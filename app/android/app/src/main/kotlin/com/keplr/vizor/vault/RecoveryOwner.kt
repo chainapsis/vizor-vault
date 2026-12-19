@@ -37,10 +37,6 @@ internal class AndroidRecoveryOwner(
     private var wantsBiometrics = setupUseBiometrics
     private var biometricEnrollment: AndroidVaultBiometrics.PendingEnrollment? = null
     private var biometricPrompt: AutoCloseable? = null
-    private var waitingCredentialFinish = false
-    private var deferredFinish: Result<Unit>? = null
-    private var pendingFinishWork: PrivateWorkRegistration? = null
-    private var pendingBiometricClean = true
     private var inputOperation: String? = null
     private var inputToken: ByteArray? = null
     private var inputWork: PrivateWorkRegistration? = null
@@ -234,20 +230,9 @@ internal class AndroidRecoveryOwner(
                         setupAuthorization?.fill(0)
                         setupAuthorization = grant
                     }
-                    if (waitingCredentialFinish) {
-                        waitingCredentialFinish = false
-                        val deferred = deferredFinish ?: Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
-                        deferredFinish = null
-                        val pendingWork = pendingFinishWork
-                        pendingFinishWork = null
-                        val clean = pendingBiometricClean
-                        pendingBiometricClean = true
-                        continueFinish(deferred, pendingWork, clean)
-                    } else if (grant != null) {
-                        val token = setupAuthorization
-                        setupAuthorization = null
-                        if (token != null) coordinator.releaseRecoveryPIN(token) {}
-                    }
+                    val token = setupAuthorization
+                    setupAuthorization = null
+                    if (token != null) coordinator.releaseRecoveryPIN(token) {}
                     return@NativeCredentialRequest
                 }
                 if (credentialCompleted(code) && grant != null) {
@@ -358,22 +343,10 @@ internal class AndroidRecoveryOwner(
         val active = passcode
         passcode = null
         if (active != null && active.hasPrivateWork) {
-            waitingCredentialFinish = true
-            deferredFinish = result
-            pendingFinishWork = work
-            pendingBiometricClean = biometricClean
-            val clean = runCatching { active.retire(
+            runCatching { active.retire(
                 if ((result.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.EXPIRED)
                     "expired" else "selectionReplaced",
-            ) }.isSuccess
-            if (!clean && waitingCredentialFinish) {
-                waitingCredentialFinish = false
-                deferredFinish = null
-                pendingFinishWork = null
-                pendingBiometricClean = true
-                continueFinish(result, work, biometricClean)
-            }
-            return
+            ) }
         }
         continueFinish(result, work, biometricClean)
     }
