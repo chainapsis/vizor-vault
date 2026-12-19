@@ -342,6 +342,15 @@ impl Mailbox {
         true
     }
 
+    fn live(&self) -> bool {
+        !self.retired
+            && !self.contract_fault
+            && matches!(
+                self.phase,
+                FLOW_FLAG_MAILBOX_SCANNING | FLOW_FLAG_MAILBOX_READY
+            )
+    }
+
     fn flags(&self) -> u32 {
         let mut flags = self.phase;
         if self.consumed {
@@ -1582,6 +1591,12 @@ fn mailbox_error_report(result: &serde_json::Map<String, serde_json::Value>) -> 
 /// `progress` packs `unique << 32 | expected`, or `u64::MAX` when native has
 /// no final ready count to relay.
 ///
+/// The returned `flags` sets `LIFECYCLE_FLAG_SELECTED_MAILBOX` only for a
+/// `scanProgress` or `scanReady` event while this exact request's selected
+/// mailbox is live and not retired. Native may omit the direct
+/// `sharedSpendEvent` only when that bit is set; other phases, including
+/// `error`, `revoked` and `cleanupDelayed`, leave it clear.
+///
 /// # Safety
 /// `bytes` and `handle` must remain readable for their lengths during this call.
 #[unsafe(no_mangle)]
@@ -1707,6 +1722,15 @@ pub unsafe extern "C" fn vault_flow_selected_event(
         return result;
     }
     report_locked(&mut owner, ticket, report, value, extra, &mut result);
+    if matches!(phase.as_str(), "scanProgress" | "scanReady")
+        && owner
+            .unified_flows
+            .exact_ref(ticket)
+            .and_then(|flow| flow.mailbox.as_ref())
+            .is_some_and(Mailbox::live)
+    {
+        result.flags |= LIFECYCLE_FLAG_SELECTED_MAILBOX;
+    }
     result
 }
 

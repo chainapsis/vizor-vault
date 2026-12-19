@@ -54,6 +54,20 @@ fn report(ticket: u64, report: u32, value: u32, extra: u32) -> VaultLifecycleRes
     crate::vault_unified_report(ticket, report, value, extra)
 }
 
+fn selected_event(ticket: u64, event: &str, handle: &str, progress: u64) -> VaultLifecycleResult {
+    // SAFETY: The owned strings remain readable for their lengths during this call.
+    unsafe {
+        crate::vault_flow_selected_event(
+            ticket,
+            event.as_ptr(),
+            event.len(),
+            handle.as_ptr(),
+            handle.len(),
+            progress,
+        )
+    }
+}
+
 fn snapshot(ticket: u64) -> VaultFlowSnapshot {
     crate::vault_unified_flow_snapshot(ticket)
 }
@@ -557,6 +571,7 @@ fn selected_ready_event_uses_final_fragment_count() {
     };
     assert_eq!(applied.status, VaultNativeStatus::Ok);
     assert_eq!(applied.effects, LIFECYCLE_EFFECT_UNIFIED_CHANGED);
+    assert_ne!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
     let ready = snapshot(ticket);
     assert_eq!(ready.revision, 2);
     assert_eq!(
@@ -568,6 +583,133 @@ fn selected_ready_event_uses_final_fragment_count() {
         (expected, expected)
     );
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn selected_event_mailbox_flag_is_a_table_over_phase_and_lifecycle() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    let handle = "aa".repeat(32);
+    let fresh = || {
+        crate::reset_process_owner_for_test();
+        let _ = install_viewing();
+    };
+    let live_mailbox = || -> (u64, u32) {
+        fresh();
+        let (ticket, started) = start(false);
+        assert_eq!(started.status, VaultNativeStatus::Ok);
+        let _ = request_candidate(ticket);
+        assert_eq!(
+            crate::round_abi::adopt_unified_round_ticket(ticket).status,
+            VaultNativeStatus::Pending
+        );
+        assert_eq!(
+            event(ticket, LIFECYCLE_UNIFIED_SELECTED, FRONT).status,
+            VaultNativeStatus::Ok
+        );
+        let expected = snapshot(ticket).expected_fragments;
+        (ticket, expected)
+    };
+    let progress_event = |unique: u32, expected: u32| {
+        format!(
+            "{{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"scanProgress\",\"result\":{{\"uniqueFragments\":{unique},\"expectedFragments\":{expected}}}}}"
+        )
+    };
+    let ready_event = |ready_handle: &str| {
+        format!(
+            "{{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"scanReady\",\"result\":{{\"handle\":\"{ready_handle}\"}}}}"
+        )
+    };
+    let error_event = "{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"error\",\"result\":{\"code\":\"native\"}}";
+    let revoked_event = "{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"revoked\",\"result\":{}}";
+    let cleanup_event = "{\"version\":1,\"kind\":\"sharedSpend\",\"id\":\"bb\",\"phase\":\"cleanupDelayed\",\"result\":{}}";
+
+    // scanProgress: live scanning mailbox owns it and advances the revision.
+    let (ticket, expected) = live_mailbox();
+    let applied = selected_event(ticket, &progress_event(2, expected), &handle, u64::MAX);
+    assert_eq!(applied.status, VaultNativeStatus::Ok);
+    assert_ne!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    assert_eq!(snapshot(ticket).revision, 2);
+    let _ = finish_close(ticket, true, false);
+
+    // scanReady: live scanning mailbox owns the ready event.
+    let (ticket, expected) = live_mailbox();
+    let packed = (u64::from(expected) << 32) | u64::from(expected);
+    let applied = selected_event(ticket, &ready_event(&handle), &handle, packed);
+    assert_eq!(applied.status, VaultNativeStatus::Ok);
+    assert_ne!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    assert_eq!(
+        snapshot(ticket).flags & FLOW_FLAG_MAILBOX_READY,
+        FLOW_FLAG_MAILBOX_READY
+    );
+    // An ignored late scanProgress still belongs to the live ready mailbox.
+    let ignored = selected_event(
+        ticket,
+        &progress_event(expected, expected),
+        &handle,
+        u64::MAX,
+    );
+    assert_eq!(ignored.status, VaultNativeStatus::Ok);
+    assert_ne!(ignored.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    let _ = finish_close(ticket, true, false);
+
+    // error: always direct, never mailbox-owned.
+    let (ticket, _) = live_mailbox();
+    let applied = selected_event(ticket, error_event, &handle, u64::MAX);
+    assert_eq!(applied.status, VaultNativeStatus::Ok);
+    assert_eq!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    assert_eq!(
+        snapshot(ticket).flags & FLOW_FLAG_MAILBOX_ERROR,
+        FLOW_FLAG_MAILBOX_ERROR
+    );
+    let _ = finish_close(ticket, true, false);
+
+    // revoked: always direct, never mailbox-owned.
+    let (ticket, _) = live_mailbox();
+    let applied = selected_event(ticket, revoked_event, &handle, u64::MAX);
+    assert_eq!(applied.status, VaultNativeStatus::Ok);
+    assert_eq!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    assert_eq!(
+        snapshot(ticket).flags & FLOW_FLAG_MAILBOX_REVOKED,
+        FLOW_FLAG_MAILBOX_REVOKED
+    );
+    let _ = finish_close(ticket, true, false);
+
+    // cleanupDelayed: an ignored phase returns status 0 but no mailbox bit.
+    let (ticket, _) = live_mailbox();
+    let applied = selected_event(ticket, cleanup_event, &handle, u64::MAX);
+    assert_eq!(applied.status, VaultNativeStatus::Ok);
+    assert_eq!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    let _ = finish_close(ticket, true, false);
+
+    // No selected mailbox yet: unowned and no bit.
+    fresh();
+    let (ticket, started) = start(false);
+    assert_eq!(started.status, VaultNativeStatus::Ok);
+    let _ = request_candidate(ticket);
+    let applied = selected_event(ticket, &progress_event(2, 9), &handle, u64::MAX);
+    assert_eq!(applied.status, VaultNativeStatus::InvalidHandle);
+    assert_eq!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    let _ = finish_close(ticket, true, false);
+
+    // A scanReady for another handle is ignored and does not get the bit.
+    let (ticket, _) = live_mailbox();
+    let wrong_handle = "cc".repeat(32);
+    let applied = selected_event(ticket, &ready_event(&wrong_handle), &handle, u64::MAX);
+    assert_eq!(applied.status, VaultNativeStatus::Ok);
+    assert_eq!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    let _ = finish_close(ticket, true, false);
+
+    // A retired mailbox no longer owns progress or ready.
+    let (ticket, expected) = live_mailbox();
+    assert_eq!(
+        event(ticket, LIFECYCLE_UNIFIED_SELECTED_RETIRED, FRONT).status,
+        VaultNativeStatus::Ok
+    );
+    let applied = selected_event(ticket, &progress_event(2, expected), &handle, u64::MAX);
+    assert_eq!(applied.status, VaultNativeStatus::Ok);
+    assert_eq!(applied.flags & LIFECYCLE_FLAG_SELECTED_MAILBOX, 0);
+    let _ = finish_close(ticket, true, false);
 }
 
 #[test]

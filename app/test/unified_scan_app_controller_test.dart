@@ -684,6 +684,127 @@ void main() {
     expect(rig.unified.cancellations, isEmpty);
   });
 
+  test(
+    'early direct progress before selection receipt closes to Home notice',
+    () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      final phases = <UnifiedScanPhase>[];
+      rig.app.unified.addListener(() {
+        final phase = rig.app.unified.phase;
+        if (phases.isEmpty || phases.last != phase) phases.add(phase);
+      });
+      rig.unified.selectionReceipt = Completer<void>();
+      final opening = rig.app.openUnifiedScan();
+      await _flush();
+      final id = rig.unified.session.id;
+      rig.unified.emitCandidate();
+      await _flush();
+      expect(rig.unified.selections, hasLength(1));
+      rig.request.emitProgress(id, uniqueFragments: 2, expectedFragments: 9);
+      rig.unified.selectionReceipt!.complete();
+      await opening;
+      await _flush(10);
+
+      expect(rig.app.stage, AppStage.shell);
+      expect(
+        rig.app.unifiedScanFailureNotice?.message,
+        UnifiedScanController.failureMessage,
+      );
+      expect(
+        rig.app.unifiedScanFailureNotice?.supportCode,
+        'unified_scan_unavailable',
+      );
+      expect(rig.app.requests.phase, RequestPhase.idle);
+      expect(
+        phases,
+        containsAllInOrder([
+          UnifiedScanPhase.candidate,
+          UnifiedScanPhase.adopting,
+          UnifiedScanPhase.closing,
+          UnifiedScanPhase.idle,
+        ]),
+      );
+    },
+  );
+
+  test(
+    'early direct scanReady before selection receipt closes to Home notice',
+    () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      final phases = <UnifiedScanPhase>[];
+      rig.app.unified.addListener(() {
+        final phase = rig.app.unified.phase;
+        if (phases.isEmpty || phases.last != phase) phases.add(phase);
+      });
+      rig.unified.selectionReceipt = Completer<void>();
+      final opening = rig.app.openUnifiedScan();
+      await _flush();
+      final id = rig.unified.session.id;
+      rig.unified.emitCandidate();
+      await _flush();
+      expect(rig.unified.selections, hasLength(1));
+      rig.request.emitScanReady(id);
+      rig.unified.selectionReceipt!.complete();
+      await opening;
+      await _flush(10);
+
+      expect(rig.app.stage, AppStage.shell);
+      expect(
+        rig.app.unifiedScanFailureNotice?.message,
+        UnifiedScanController.failureMessage,
+      );
+      expect(
+        rig.app.unifiedScanFailureNotice?.supportCode,
+        'unified_scan_unavailable',
+      );
+      expect(rig.app.requests.phase, RequestPhase.idle);
+      expect(
+        phases,
+        containsAllInOrder([
+          UnifiedScanPhase.candidate,
+          UnifiedScanPhase.adopting,
+          UnifiedScanPhase.closing,
+          UnifiedScanPhase.idle,
+        ]),
+      );
+    },
+  );
+
+  test('scanReady delivered through selected mailbox reaches review without direct event', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    rig.unified.selectionReceipt = Completer<void>();
+    final opening = rig.app.openUnifiedScan();
+    await _flush();
+    rig.unified.emitCandidate();
+    await _flush();
+    expect(rig.unified.selections, hasLength(1));
+
+    rig.unified.selectionReceipt!.complete();
+    await opening;
+    await _flush(10);
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+
+    rig.unified
+      ..selectedPhase = 'scanReady'
+      ..selectedRevision = 2
+      ..selectedUniqueFragments = 1
+      ..emitSelectedHint();
+    await _flush(10);
+
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.reviewing);
+    expect(rig.app.unifiedScanFailureNotice, isNull);
+    expect(rig.app.unified.terminalFailure, isNull);
+    expect(rig.request.terminated, isEmpty);
+  });
+
   testWidgets('partial request transfer keeps one camera widget identity', (
     tester,
   ) async {

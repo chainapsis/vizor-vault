@@ -59,9 +59,7 @@ internal class AndroidUnifiedScanCoordinator(
         var hiddenWaiters = mutableListOf<(Result<Map<String, Any?>>) -> Unit>()
     }
 
-    private data class Selected(val ticket: Long, val id: String, val handle: String, val request: Boolean) {
-        var retired = false
-    }
+    private data class Selected(val ticket: Long, val id: String, val handle: String)
 
     private var generation = 0L
     private var operation: Operation? = null
@@ -73,8 +71,6 @@ internal class AndroidUnifiedScanCoordinator(
     fun owns(id: String) = operation?.key?.id == id
     fun ownsCamera(handle: String) = operation?.key?.handle == handle
     fun passiveSelection(id: String) = operation?.let { it.key.id == id && it.selection != null } == true
-    /** A unified request still owns the selected mailbox until its presentation retires it. */
-    fun selectedRequestActive(id: String) = selectedInfo?.let { it.id == id && it.request && !it.retired } == true
     private fun phaseOf(state: Int) = state and 0xff
     private fun kindOf(state: Int) = (state ushr 8) and 0xff
     private fun flagsOf(state: Int) = state ushr 16
@@ -205,7 +201,7 @@ internal class AndroidUnifiedScanCoordinator(
         try {
             outcome.getOrThrow(); need(operation === current, VaultFailureCode.CANCELLED)
             need(!ready || capture.closedAndDrained && target.cameraStopped(current.key.id, handle), VaultFailureCode.STORAGE)
-            selectedInfo = Selected(current.ticket, current.key.id, handle, selection == "request")
+            selectedInfo = Selected(current.ticket, current.key.id, handle)
             current.adoptRunning = false
             val result = send(current, LifecycleEvent.UNIFIED_SELECTED,
                 extra = if (ready && capture.closedAndDrained) AdmissionFact.CAPTURE_CLOSED else 0)
@@ -368,7 +364,6 @@ internal class AndroidUnifiedScanCoordinator(
         if (foreground()) facts = facts or AdmissionFact.FOREGROUND
         if (fault) facts = facts or AdmissionFact.CLEANUP_FAULT
         native.event(LifecycleEvent.UNIFIED_SELECTED_RETIRED, info.ticket, facts)
-        info.retired = true
     }
 
     fun effect(effect: Int) {

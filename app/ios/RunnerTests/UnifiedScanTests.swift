@@ -689,8 +689,87 @@ final class UnifiedScanTests: XCTestCase {
     return value
   }
 
+  private func ordinaryMultipartFrames() throws -> [String] {
+    let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: "prepared-round-frames", withExtension: "json"))
+    let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
+    let frames = try XCTUnwrap((corpus["frames"] as? [String: [String]])?["ordinary"])
+    XCTAssertGreaterThan(frames.count, 1)
+    return frames
+  }
+
+  func testSelectedRequestMailboxHintSuppressesDirectSharedSpendUntilPresentationRetired() throws {
+    let frames = try ordinaryMultipartFrames()
+    let testId = id
+    try assertUnifiedRequestThroughBridge(frames: frames, selectedHook: { bridge, messenger, selectedHandle, expected in
+      XCTAssertGreaterThan(expected, 1)
+      var outbound: [FlutterMethodCall] = []
+      self.onMain { messenger.outbound = { outbound.append($0) } }
+      let progress: [String: Any] = [
+        "version": 1, "kind": "sharedSpend", "id": testId, "phase": "scanProgress",
+        "result": ["uniqueFragments": 2, "expectedFragments": expected],
+      ]
+      self.onMain { bridge.handleSigningRoundEvent(progress) }
+      XCTAssertEqual(outbound.map(\.method), ["selectedScanStateChanged"])
+      let hint = try XCTUnwrap(outbound.first?.arguments as? [String: Any])
+      XCTAssertEqual(hint["id"] as? String, testId)
+      XCTAssertEqual(hint["handle"] as? String, selectedHandle)
+      let revision = ((hint["revision"] as? NSNumber)?.intValue ?? (hint["revision"] as? Int)) ?? -1
+      XCTAssertEqual(revision, 2)
+      outbound.removeAll()
+      self.onMain { XCTAssertTrue(bridge.unifiedScans.selectedCleanupCompleted(.request, id: testId)) }
+      self.onMain { bridge.handleSigningRoundEvent(progress) }
+      XCTAssertTrue(outbound.contains { $0.method == "sharedSpendEvent" },
+        "Retired selected requests release the direct sharedSpend path")
+      XCTAssertFalse(outbound.contains { $0.method == "selectedScanStateChanged" })
+      self.onMain { messenger.outbound = nil }
+    })
+  }
+
+  func testRevokedAndErrorBetweenScanReadyAndReviewAckAreDeliveredAndEndTheScope() throws {
+    let frames = try ordinaryMultipartFrames()
+    let testId = id
+    for phase in ["revoked", "error"] {
+      try assertUnifiedRequestThroughBridge(frames: frames, readyHook: { bridge, messenger, selectedHandle, _ in
+        var outbound: [FlutterMethodCall] = []
+        self.onMain { messenger.outbound = { outbound.append($0) } }
+        if phase == "revoked" {
+          self.onMain { bridge.captureProtectionChanged() }
+        } else {
+          self.onMain { bridge.signingRounds.previewFailed(id: testId, handle: selectedHandle) }
+        }
+        let delivered = outbound.contains { call in
+          guard call.method == "sharedSpendEvent",
+                let value = call.arguments as? [String: Any] else { return false }
+          return value["id"] as? String == testId && value["phase"] as? String == phase
+        }
+        XCTAssertTrue(delivered, "\(phase) must take the direct sharedSpend path while the mailbox is live")
+        if phase == "revoked" {
+          // Native notified the exact owner; product Dart terminates that round.
+          _ = self.channelCall(messenger, "terminateSigningOperation", ["version": 1, "id": testId])
+        }
+        let scopeEnded = self.expectation(description: "\(phase) ends signing scope")
+        func pollScope(_ remaining: Int) {
+          self.onMain {
+            if !bridge.signingRounds.hasOwner || remaining == 0 {
+              scopeEnded.fulfill()
+            } else {
+              DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { pollScope(remaining - 1) }
+            }
+          }
+        }
+        pollScope(150)
+        self.wait(for: [scopeEnded], timeout: 4)
+        self.onMain { XCTAssertFalse(bridge.signingRounds.hasOwner, "\(phase) must end the signing scope") }
+        self.onMain { messenger.outbound = nil }
+      })
+    }
+  }
+
   private func assertUnifiedRequestThroughBridge(
-    frames: [String], acknowledgeSelection: Bool = true
+    frames: [String], acknowledgeSelection: Bool = true,
+    selectedHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil,
+    readyHook: ((NativeBridge, NativeBridgeTestMessenger, String, Int) throws -> Void)? = nil
   ) throws {
     let admission = IOSRustAdmission(), storageGate = IOSVaultStorageGate()
     let fixture = try VaultTests.realUnifiedBridgeFixture(admission: admission, storageGate: storageGate)
@@ -780,6 +859,8 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(adopted["requestState"] as? String, singlePart ? "scanReady" : "scanning")
     XCTAssertEqual(record.captureClosedAppDrained, singlePart,
       "A ready request stops the camera during adoption; a partial one stays fenced")
+    let adoptedProgress = adopted["progress"] as? [String: Any]
+    let expectedFragments = (adoptedProgress?["expectedFragments"] as? NSNumber)?.intValue ?? 0
 
     if acknowledgeSelection {
       let selection = try XCTUnwrap(channelCall(messenger, "acknowledgeUnifiedScanSelection", [
@@ -792,6 +873,7 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertTrue(singlePart, "Only a ready request finishes without an acknowledged selection")
       XCTAssertTrue(bridge.unifiedScans.hasOwner)
     }
+    try selectedHook?(bridge, messenger, selectedHandle, expectedFragments)
 
     if !singlePart {
       let selectedAdmission = IOSCameraAdmission(
@@ -822,6 +904,7 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertTrue(record.captureClosedAppDrained)
       let stopped = onMain { bridge.confirmSharedSpendCameraStopped(selectedAdmission) }
       XCTAssertTrue(stopped)
+      try readyHook?(bridge, messenger, selectedHandle, expectedFragments)
     }
 
     let terminated = channelCall(messenger, "terminateSigningOperation", ["version": 1, "id": id])

@@ -210,7 +210,7 @@ extension NativeBridge {
       })
   }
 
-  private func handleSigningRoundEvent(_ event: [String: Any]) {
+  func handleSigningRoundEvent(_ event: [String: Any]) {
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     if IOSAppE2E.recordsSharedSpendEvents {
       IOSAppE2E.recordSharedSpendEvent(event)
@@ -221,8 +221,9 @@ extension NativeBridge {
     let progress = event["phase"] as? String == "scanReady"
       ? id.flatMap { id in handle.flatMap { signingRounds.readyProgress(id: id, handle: $0) } }
       : nil
-    unifiedScans.observeSelectedEvent(event, progress: progress)
-    sendScanEvent(.sharedSpendEvent, arguments: event)
+    if !unifiedScans.observeSelectedEvent(event, progress: progress) {
+      sendScanEvent(.sharedSpendEvent, arguments: event)
+    }
   }
 
   private func completeUnifiedSelectedCleanup(

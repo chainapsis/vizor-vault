@@ -115,6 +115,10 @@ pub const LIFECYCLE_FLAG_ADMITTED: u32 = 1;
 pub const LIFECYCLE_FLAG_DRAIN: u32 = 2;
 /// The pending permission prompt consumed this Android leave hint.
 pub const LIFECYCLE_FLAG_USER_LEAVE_CONSUMED: u32 = 4;
+/// `vault_flow_selected_event` only: this exact selected request mailbox is
+/// live and owns the scanProgress/scanReady event, so native omits the direct
+/// sharedSpendEvent and relies on the mailbox hint and read.
+pub const LIFECYCLE_FLAG_SELECTED_MAILBOX: u32 = 8;
 
 const LOCK_EFFECTS: u32 =
     LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_PUBLISH;
