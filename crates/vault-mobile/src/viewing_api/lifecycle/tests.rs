@@ -355,9 +355,7 @@ fn no_slot_entries_keep_todays_results_healthy_and_poisoned() {
     let empty: [u8; 0] = [];
     // SAFETY: Empty slices with zero lengths are never read.
     assert_eq!(
-        unsafe {
-            crate::vault_flow_selected_event(999, empty.as_ptr(), 0, empty.as_ptr(), 0, 0)
-        },
+        unsafe { crate::vault_flow_selected_event(999, empty.as_ptr(), 0, empty.as_ptr(), 0, 0) },
         selected
     );
     super::FAILED_REPORT_LOCK.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -394,9 +392,7 @@ fn no_slot_entries_keep_todays_results_healthy_and_poisoned() {
     selected.status = VaultNativeStatus::InvalidInput;
     // SAFETY: Empty slices with zero lengths are never read.
     assert_eq!(
-        unsafe {
-            crate::vault_flow_selected_event(999, empty.as_ptr(), 0, empty.as_ptr(), 0, 0)
-        },
+        unsafe { crate::vault_flow_selected_event(999, empty.as_ptr(), 0, empty.as_ptr(), 0, 0) },
         selected
     );
     super::FAILED_REPORT_LOCK.store(false, std::sync::atomic::Ordering::SeqCst);

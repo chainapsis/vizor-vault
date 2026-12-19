@@ -1388,8 +1388,7 @@ fn selection_acknowledgement_before_rebound_opens_on_rebound() {
     assert!(with_owner(|owner| selection_seen(owner, work, new_epoch)));
     let snap = crate::vault_camera_snapshot(camera);
     assert_eq!(
-        snap.phase,
-        VAULT_CAMERA_PHASE_HANDOFF,
+        snap.phase, VAULT_CAMERA_PHASE_HANDOFF,
         "ingress stays closed until REBOUND arrives"
     );
     assert_eq!(snap.actions, VAULT_CAMERA_ACTION_REBIND);
@@ -1634,9 +1633,8 @@ fn pending_camera_effects_and_wake_reach_every_direct_entry() {
     closing();
     let empty: [u8; 0] = [];
     // SAFETY: Empty slices with zero lengths are never read.
-    let selected = unsafe {
-        crate::vault_flow_selected_event(999, empty.as_ptr(), 0, empty.as_ptr(), 0, 0)
-    };
+    let selected =
+        unsafe { crate::vault_flow_selected_event(999, empty.as_ptr(), 0, empty.as_ptr(), 0, 0) };
     assert_eq!(selected.status, VaultNativeStatus::InvalidInput);
     assert_ne!(selected.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
     assert_eq!(selected.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
