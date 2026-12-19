@@ -173,7 +173,7 @@ fn work_done(
 
 fn erased(ticket: u64, cause: u32, clean: bool, now_ms: u64) -> VaultLifecycleResult {
     let snap = snapshot(ticket);
-    crate::vault_setup_erased(ticket, snap.revision, cause, clean, now_ms)
+    crate::vault_setup_erased(ticket, snap.revision, cause, u8::from(clean), now_ms)
 }
 
 fn words_for_create(ticket: u64, now_ms: u64) -> Vec<u8> {
@@ -446,6 +446,24 @@ fn credential_child_failures_end_with_their_explicit_outcome() {
         assert_eq!(snap.outcome, expected_outcome);
         assert_eq!(snap.refusal, refusal);
         assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
+        let _ = crate::vault_work_end(child);
+        let _ = crate::vault_work_end(ticket);
+    }
+}
+
+#[test]
+fn completed_child_without_a_valid_grant_fails_storage() {
+    let _guard = crate::lock_process_owner_for_test();
+    for grant in [None, Some([0u8; 32])] {
+        let ticket = begin_create();
+        let child = credential_ticket();
+        assert_eq!(
+            choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW).reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let result = child_done(ticket, child, 1, grant, NOW);
+        assert_eq!(result.reply, VAULT_SETUP_OUTCOME_STORAGE);
+        assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_FAILED);
         let _ = crate::vault_work_end(child);
         let _ = crate::vault_work_end(ticket);
     }
@@ -725,6 +743,7 @@ fn restore_input_capability_is_one_use_and_checksum_failure_spends_it() {
         crate::vault_setup_submit(ticket, token.as_ptr(), 32, bad_words.as_ptr(), 48, NOW)
     };
     assert_eq!(invalid.reply, VAULT_SETUP_OUTCOME_INVALID_WORDS);
+    crate::vault_api::assert_draft_empty_for_test();
     assert_eq!(
         snapshot(ticket).feedback,
         VAULT_SETUP_FEEDBACK_INVALID_WORDS
