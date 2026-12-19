@@ -601,6 +601,10 @@ def check_extra_word_abi(library):
                                            ctypes.c_uint32, ctypes.c_uint64],
                                           LifecycleResult),
     }
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert set(functions) <= declared, sorted(set(functions) - declared)
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
@@ -634,6 +638,10 @@ def check_addition_abi(library):
                                          ctypes.c_uint32, ctypes.c_uint64],
                                         LifecycleResult),
     }
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert set(functions) <= declared, sorted(set(functions) - declared)
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result

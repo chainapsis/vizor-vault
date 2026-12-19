@@ -1066,8 +1066,14 @@ fn addition_deadline_case(deadline: u64, wake: u64, grace: bool) {
         flow.lock_deadline = Some(CleanupDeadline::new(deadline - 500, deadline));
         flow.retry_at_ms = deadline + 10_000;
     }
-    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, wake, FRONT, 0);
+    let before = vault_addition_snapshot(ticket);
+    let woke = vault_lifecycle_event(LIFECYCLE_WAKE, wake, FRONT, 0);
+    assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     let announced = vault_addition_snapshot(ticket);
+    assert!(
+        announced.revision > before.revision,
+        "WAKE must announce the late lock revision"
+    );
     let first = vault_addition_step(ticket, announced.revision, wake);
     if !grace {
         assert_eq!(first.reply, VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN);
@@ -1077,8 +1083,14 @@ fn addition_deadline_case(deadline: u64, wake: u64, grace: bool) {
         let flow = owner.addition.flow.as_mut().unwrap();
         flow.retry_at_ms = 999_999;
         drop(owner);
-        let _ = vault_lifecycle_event(LIFECYCLE_WAKE, wake + 10_000, FRONT, 0);
+        let before_grace = vault_addition_snapshot(ticket);
+        let woke = vault_lifecycle_event(LIFECYCLE_WAKE, wake + 10_000, FRONT, 0);
+        assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
         let final_rev = vault_addition_snapshot(ticket).revision;
+        assert!(
+            final_rev > before_grace.revision,
+            "WAKE at grace end must announce the final lock revision"
+        );
         let ended = vault_addition_step(ticket, final_rev, wake + 10_000);
         assert_eq!(ended.reply, VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN);
     }
@@ -1096,4 +1108,66 @@ fn wake_exactly_at_lock_deadline_acts_while_retry_is_still_ahead() {
 fn wake_at_sleep_budget_deadline_acts_while_lock_retry_is_still_ahead() {
     let _global = crate::global_c_abi_test_guard();
     addition_deadline_case(222_002, 222_002, true);
+}
+
+fn addition_report_case(event: u32, facts: u32, delay: u32, phase: u32, outcome: u32) {
+    crate::viewing_api::set_auto_lock_delay_seconds(delay);
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
+    let cap = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, cap, 1_001);
+    let tr = vault_addition_snapshot(ticket).revision;
+    assert_eq!(
+        vault_addition_step(ticket, tr, 1_002).reply,
+        VAULT_ADDITION_OUTCOME_LOCKED
+    );
+    let result = vault_lifecycle_event(event, 1_010, facts, 0);
+    assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let snap = vault_addition_snapshot(ticket);
+    assert_eq!(snap.phase, phase, "event {event}");
+    assert_eq!(snap.outcome, outcome, "event {event}");
+    if phase == VAULT_ADDITION_PHASE_LOCKING {
+        assert_eq!(snap.action, VAULT_ADDITION_ACTION_LOCK);
+    } else {
+        assert_eq!(snap.action, VAULT_ADDITION_ACTION_RETIRE);
+    }
+    let _ = vault_work_end(ticket);
+    crate::viewing_api::set_auto_lock_delay_seconds(0);
+}
+
+#[test]
+fn addition_report_background_without_lock_keeps_locking_with_bit_31() {
+    let _global = crate::global_c_abi_test_guard();
+    addition_report_case(
+        LIFECYCLE_BACKGROUND,
+        FRONT,
+        30,
+        VAULT_ADDITION_PHASE_LOCKING,
+        VAULT_ADDITION_OUTCOME_INACTIVE,
+    );
+}
+
+#[test]
+fn addition_report_lock_now_ends_inactive_with_bit_31() {
+    let _global = crate::global_c_abi_test_guard();
+    addition_report_case(
+        LIFECYCLE_LOCK_NOW,
+        FRONT,
+        0,
+        VAULT_ADDITION_PHASE_FAILED,
+        VAULT_ADDITION_OUTCOME_INACTIVE,
+    );
+}
+
+#[test]
+fn addition_report_auto_lock_on_active_ends_inactive_with_bit_31() {
+    let _global = crate::global_c_abi_test_guard();
+    addition_report_case(
+        LIFECYCLE_ACTIVE,
+        VAULT_FACT_FOREGROUND | VAULT_FACT_UNCOVERED,
+        0,
+        VAULT_ADDITION_PHASE_FAILED,
+        VAULT_ADDITION_OUTCOME_INACTIVE,
+    );
 }

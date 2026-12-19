@@ -1983,3 +1983,25 @@ fn wake_at_sleep_budget_deadline_acts_while_retry_is_still_ahead() {
     let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 133_002, FRONT, 0);
     finish_clean(ticket2);
 }
+
+#[test]
+fn retired_ticket_submit_with_wrong_token_still_ends_the_flow() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let _token = read_token(ticket);
+    healthy_lock()
+        .unwrap()
+        .private_work
+        .retire_all(VAULT_WORK_RETIRE_LOCK);
+    let wrong = [0u8; 32];
+    let refused = submit(ticket, &wrong, b"wrong token", b"wrong token", 1_002);
+    assert_eq!(refused.reply, VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
+    assert_eq!(
+        vault_extra_word_snapshot(ticket).ticket,
+        0,
+        "the first retired-ticket check ends the flow before token comparison"
+    );
+    assert_eq!(vault_work_faults(), 0);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+}
