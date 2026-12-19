@@ -342,6 +342,7 @@ struct SaveState {
     committed: bool,
     commit_started: bool,
     bound: bool,
+    bind_attempted: bool,
     bound_identity: Zeroizing<Vec<u8>>,
 }
 
@@ -359,6 +360,7 @@ impl SaveState {
             committed: false,
             commit_started: false,
             bound: false,
+            bind_attempted: false,
             bound_identity: Zeroizing::new(Vec::new()),
         }
     }
@@ -632,7 +634,10 @@ impl SetupFlow {
             if !save.staged_handle.is_empty() {
                 staged = std::mem::take(&mut save.staged_handle);
             }
-            if save.bound && retire_bound && !save.bound_identity.is_empty() {
+            if (save.bound || save.bind_attempted)
+                && retire_bound
+                && !save.bound_identity.is_empty()
+            {
                 bound_identity = std::mem::take(&mut save.bound_identity);
             }
             save.clear_secrets();
@@ -4118,13 +4123,17 @@ fn save_work_done(
                     save.authorization.zeroize();
                     if next == VAULT_SETUP_WORK_BIOMETRIC_BIND {
                         save.identity = Zeroizing::new(bytes[32..].to_vec());
+                        save.bound_identity = save.identity.clone();
+                        save.bind_attempted = true;
                     }
                 }
                 if work == VAULT_SETUP_WORK_BIOMETRIC_BIND {
                     if status == VAULT_SETUP_WORK_RESULT_OK {
                         save.bound = true;
-                        save.bound_identity = save.identity.clone();
                     } else {
+                        save.bound = false;
+                        save.bind_attempted = false;
+                        save.bound_identity.zeroize();
                         flow.use_biometrics = false;
                         flow.feedback = VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED;
                     }

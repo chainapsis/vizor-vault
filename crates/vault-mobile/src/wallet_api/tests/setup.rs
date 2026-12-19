@@ -3604,6 +3604,61 @@ fn skipped_biometric_prompt_continues_without_biometrics() {
 }
 
 #[test]
+fn failed_bind_or_cancel_while_bind_is_open_still_retires_the_factor() {
+    for case in ["failed", "storage", "uncertain", "lost", "cancel"] {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_biometric_save_to_stage(ticket, NOW);
+        let (kind, _, _) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_SAVE_STAGE);
+        assert_eq!(
+            finish_biometric_stage(ticket, &[0x66u8; 17], NOW).reply,
+            VAULT_SETUP_OUTCOME_NONE
+        );
+        let (kind, revision, identity) = work(ticket);
+        assert_eq!(kind, VAULT_SETUP_WORK_BIOMETRIC_BIND);
+        assert_eq!(identity, vec![0x66u8; 17]);
+        if case == "cancel" {
+            let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+            assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+            // A late BIND OK after cancel cannot revive the flow; the factor
+            // is still retired once the wallet is proved not written.
+            let late = work_done_with_revision(
+                ticket,
+                kind,
+                VAULT_SETUP_WORK_RESULT_OK,
+                revision,
+                &[],
+                NOW + 2,
+            );
+            assert_eq!(late.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+        } else {
+            let status = match case {
+                "failed" => VAULT_SETUP_WORK_RESULT_FAILED,
+                "storage" => VAULT_SETUP_WORK_RESULT_STORAGE,
+                "uncertain" => VAULT_SETUP_WORK_RESULT_UNCERTAIN,
+                "lost" => VAULT_SETUP_WORK_RESULT_LOST,
+                _ => unreachable!(),
+            };
+            let failed = work_done_with_revision(ticket, kind, status, revision, &[], NOW + 1);
+            assert_eq!(failed.reply, VAULT_SETUP_OUTCOME_STORAGE, "case {case}");
+        }
+        let seen = drive_terminal_releases(ticket, NOW + 3);
+        let kinds: Vec<u32> = seen.iter().map(|entry| entry.0).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                VAULT_SETUP_WORK_SAVE_RELEASE,
+                VAULT_SETUP_WORK_BIOMETRIC_RETIRE
+            ],
+            "case {case}"
+        );
+        assert_eq!(seen[1].1, vec![0x66u8; 17], "case {case}");
+        assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+    }
+}
+
+#[test]
 fn bound_biometric_factor_is_retired_only_after_proved_non_write() {
     // Commit proved unchanged (non-write): release staged handle, retire factor, retire.
     {
