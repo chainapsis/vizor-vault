@@ -1019,6 +1019,37 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun cancelLockOrBackgroundWhileCommitIsHeldReportsStorageInsteadOfCancelled() {
+        for (action in listOf("cancel", "lock", "background")) {
+            val f = coordinatorFixture()
+            try {
+                val entered = java.util.concurrent.CountDownLatch(1)
+                val release = java.util.concurrent.CountDownLatch(1)
+                f.fixture.wallet.commitEntered = entered
+                f.fixture.wallet.commitRelease = release
+                f.start(5)
+                f.biometric.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+                val worker = f.scheduler.workers.removeFirst()
+                val commitThread = Thread { worker() }.also { it.start() }
+                assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                when (action) {
+                    "cancel" -> f.coordinator.cancel()
+                    "lock" -> { assertTrue(f.fixture.wallet.lock()); f.coordinator.cancel() }
+                    "background" -> f.coordinator.stop()
+                }
+                release.countDown()
+                commitThread.join(2000)
+                assertFalse(commitThread.isAlive)
+                f.scheduler.drain()
+                val failure = checkNotNull(checkNotNull(f.result).exceptionOrNull()) as VaultFailure
+                assertEquals(action, VaultFailureCode.STORAGE, failure.code)
+                assertEquals(1, f.fixture.wallet.commitCalls)
+                assertTrue(action, f.coordinator.hasCleanupFault)
+            } finally { f.close() }
+        }
+    }
+
+    @Test
     fun deleteInstallFailureIsUnavailableWithoutGateFaultAndRetriesInSameOwner() {
         val f = coordinatorFixture()
         try {
@@ -1927,6 +1958,8 @@ class AndroidMultiWalletStoreTest {
         var commitThrows: Throwable? = null
         var omitCommitByte = false
         var commitCalls = 0
+        var commitEntered: java.util.concurrent.CountDownLatch? = null
+        var commitRelease: java.util.concurrent.CountDownLatch? = null
         val ackHandles = mutableListOf<ByteArray>()
         var lastReservedToken = ByteArray(0)
         val commandOrder = mutableListOf<Pair<Int, List<ByteArray>>>()
@@ -2085,6 +2118,8 @@ class AndroidMultiWalletStoreTest {
                 }
                 33 -> {
                     commitCalls++
+                    commitEntered?.countDown()
+                    commitRelease?.await(2, java.util.concurrent.TimeUnit.SECONDS)
                     commitThrows?.let { throw it }
                     val result = commitResult ?: if (changeDocument || currentChangesDocument)
                         WalletSettlementResult.COMMITTED_CHANGED else WalletSettlementResult.UNCHANGED
