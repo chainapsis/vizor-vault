@@ -12,12 +12,13 @@ use crate::{
     viewing_api::{
         admission::VAULT_FACT_DEVICE_SAFE,
         lifecycle::{
-            LIFECYCLE_ACTIVE, LIFECYCLE_ADMISSION, LIFECYCLE_BACKGROUND, LIFECYCLE_INACTIVE,
+            LIFECYCLE_ACTIVE, LIFECYCLE_ADMISSION, LIFECYCLE_BACKGROUND, LIFECYCLE_FLAG_ADMITTED,
+            LIFECYCLE_FLAG_DRAIN, LIFECYCLE_FLAG_USER_LEAVE_CONSUMED, LIFECYCLE_INACTIVE,
             vault_lifecycle_event,
         },
     },
     wallet_api::{
-        COMMITTED_CHANGED, MISMATCH, OK, PENDING, STORAGE, UNCERTAIN, UNCHANGED,
+        COMMITTED_CHANGED, MISMATCH, OK, PENDING, STALE, STORAGE, UNCERTAIN, UNCHANGED,
         VAULT_WALLET_COMMAND_COMMIT, vault_wallet_call,
     },
 };
@@ -574,6 +575,16 @@ fn all_nine_sources_map_to_expected_kinds_and_invalid_inputs_are_refused() {
 }
 
 #[test]
+fn log_flush_flag_owns_its_own_bit_apart_from_lifecycle_flags() {
+    assert_eq!(VAULT_SECURITY_FLAG_LOG_FLUSH, 16);
+    let lifecycle =
+        LIFECYCLE_FLAG_ADMITTED | LIFECYCLE_FLAG_DRAIN | LIFECYCLE_FLAG_USER_LEAVE_CONSUMED;
+    assert_eq!(VAULT_SECURITY_FLAG_LOG_FLUSH & lifecycle, 0);
+    // Bit 8 is reserved by the selected-mailbox lifecycle flag in native tables.
+    assert_eq!(VAULT_SECURITY_FLAG_LOG_FLUSH & 8, 0);
+}
+
+#[test]
 fn capture_eligibility_duplicate_end_cancel_and_capture_cap() {
     let _guard = crate::global_c_abi_test_guard();
     crate::storage::reset_for_test();
@@ -957,8 +968,10 @@ fn hidden_vault_logs_stay_in_memory_only_and_isolate_from_standard_log() {
         ]
     );
 
-    // Enqueue one hidden job, then close & reopen hidden BEFORE flushing:
-    // the stale generation must not land in the replacement hidden context!
+    // Enqueue one hidden job and keep a hidden capture ticket, then close &
+    // reopen hidden BEFORE flushing: both queued work and the ticket must be
+    // dropped when the hidden context retires, so the stale generation cannot
+    // land in the replacement hidden context.
     assert_eq!(
         signal(
             VAULT_SECURITY_SOURCE_IGNORED,
@@ -969,7 +982,9 @@ fn hidden_vault_logs_stay_in_memory_only_and_isolate_from_standard_log() {
         .flags,
         VAULT_SECURITY_FLAG_LOG_FLUSH
     );
+    assert_eq!(hidden_entries_for_test(), (1, 1));
     close_hidden();
+    assert_eq!(hidden_entries_for_test(), (0, 0));
 
     // Hidden ticket captured before close cannot complete on base.
     assert_eq!(
@@ -999,6 +1014,40 @@ fn hidden_vault_logs_stay_in_memory_only_and_isolate_from_standard_log() {
             .is_empty()
     );
     close_hidden();
+
+    // Lock also drops queued hidden events and hidden capture tickets.
+    open_hidden(b"extra-secret-word", 0);
+    let locked_ticket = vault_security_event(
+        VAULT_SECURITY_EVENT_BEGIN,
+        VAULT_FACT_FOREGROUND,
+        u64::from(VAULT_SECURITY_SOURCE_ROUND_RESPONSE),
+        0,
+    )
+    .ticket;
+    assert_ne!(locked_ticket, 0);
+    assert_eq!(
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &session,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .flags,
+        VAULT_SECURITY_FLAG_LOG_FLUSH
+    );
+    assert_eq!(hidden_entries_for_test(), (1, 1));
+    lock_wallet();
+    assert_eq!(hidden_entries_for_test(), (0, 0));
+    assert_eq!(
+        vault_security_event(
+            VAULT_SECURITY_EVENT_END,
+            VAULT_FACT_FOREGROUND,
+            locked_ticket,
+            DAY
+        )
+        .flags,
+        0
+    );
 }
 
 #[test]
@@ -1603,6 +1652,17 @@ fn delete_commit_retires_log_before_document_and_releases_only_on_exact_unchange
     );
     assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
     assert!(log_file2.exists());
+    // Queue one event before the clean delete, without flushing it.
+    assert_eq!(
+        signal(
+            VAULT_SECURITY_SOURCE_IGNORED,
+            &session2,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .flags,
+        VAULT_SECURITY_FLAG_LOG_FLUSH
+    );
     let token_d = stage_removal(&root2, b"012345", 5_000);
     let commit_d = wallet_call(
         VAULT_WALLET_COMMAND_COMMIT,
@@ -1611,11 +1671,257 @@ fn delete_commit_retires_log_before_document_and_releases_only_on_exact_unchange
     assert_eq!(commit_d.code, OK);
     assert_eq!(commit_d.extra.as_slice(), &[COMMITTED_CHANGED]);
     assert!(!log_file2.exists());
+    // Before ACK, a new event and a read are refused and flushing the queued
+    // pre-delete event creates no file.
+    assert_eq!(
+        signal(
+            VAULT_SECURITY_SOURCE_NETWORK,
+            &session2,
+            DAY,
+            VAULT_FACT_FOREGROUND
+        )
+        .status,
+        VaultNativeStatus::Unavailable
+    );
+    assert_eq!(
+        read_rows(&session2, DAY, VAULT_FACT_FOREGROUND),
+        Err(VaultNativeStatus::ViewingStale)
+    );
+    assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
+    assert!(!log_file2.exists());
     assert_eq!(
         wallet_call(4, [&[], &[], &[], &[], &[], &[], &token_d, &[]]).code,
         OK
     );
+    assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
+    assert!(!log_file2.exists());
     assert!(LOG_STATE.lock().unwrap().retired.contains(&key2));
+}
+
+#[test]
+fn delete_waits_for_a_running_log_write_and_keeps_the_fence() {
+    let _guard = crate::global_c_abi_test_guard();
+    crate::storage::reset_for_test();
+    let dirs = TestDirs::new();
+    dirs.install_all();
+    let (root, _session) = setup_store_and_open_wallet(b"012345", 0);
+    let wallet_id = current_wallet_id();
+    let log_file = dirs.log.join(key_hex(&wallet_key(&wallet_id)));
+    assert_eq!(
+        vault_security_event(
+            VAULT_SECURITY_EVENT_RECORD,
+            VAULT_FACT_FOREGROUND,
+            u64::from(VAULT_SECURITY_SOURCE_SETUP_CREATED),
+            DAY,
+        )
+        .flags,
+        VAULT_SECURITY_FLAG_LOG_FLUSH
+    );
+    assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
+    assert!(log_file.exists());
+    let token = stage_removal(&root, b"012345", 2_000);
+    let commit_token = token.clone();
+    // A log write in progress holds LOG_DIR; the delete must wait for it to
+    // finish before unlinking the log and writing the removal document.
+    let dir_hold = LOG_DIR.lock().unwrap();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let commit = std::thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        let reply = wallet_call(
+            VAULT_WALLET_COMMAND_COMMIT,
+            [&[], &[], &[], &[], &[], &[], &token, &[]],
+        );
+        done_tx.send((reply.code, reply.extra.to_vec())).unwrap();
+    });
+    started_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(
+        done_rx
+            .recv_timeout(std::time::Duration::from_millis(150))
+            .is_err(),
+        "delete must wait for the running log write"
+    );
+    drop(dir_hold);
+    let (code, extra) = done_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    commit.join().unwrap();
+    assert_eq!(code, OK);
+    assert_eq!(extra.as_slice(), &[COMMITTED_CHANGED]);
+    assert!(!log_file.exists());
+    assert!(
+        LOG_STATE
+            .lock()
+            .unwrap()
+            .retired
+            .contains(&wallet_key(&wallet_id))
+    );
+    assert_eq!(
+        wallet_call(4, [&[], &[], &[], &[], &[], &[], &commit_token, &[]]).code,
+        OK
+    );
+}
+
+#[test]
+fn failed_commit_releases_fence_on_proved_non_change_paths() {
+    let _guard = crate::global_c_abi_test_guard();
+    for case in [
+        "ack_after_failed_commit",
+        "second_commit_after_failed_commit",
+    ] {
+        crate::storage::reset_for_test();
+        let dirs = TestDirs::new();
+        dirs.install_all();
+        let (root, _session) = setup_store_and_open_wallet(b"012345", 0);
+        let wallet_id = current_wallet_id();
+        let key = wallet_key(&wallet_id);
+        let log_file = dirs.log.join(key_hex(&key));
+        assert_eq!(
+            vault_security_event(
+                VAULT_SECURITY_EVENT_RECORD,
+                VAULT_FACT_FOREGROUND,
+                u64::from(VAULT_SECURITY_SOURCE_SETUP_CREATED),
+                DAY,
+            )
+            .flags,
+            VAULT_SECURITY_FLAG_LOG_FLUSH
+        );
+        assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
+        assert!(log_file.exists());
+        let token = stage_removal(&root, b"012345", 2_000);
+        // Counter write succeeds, then the removal document write fails before
+        // rename; the staged owner still holds its retired log wallet.
+        arm_fault_after(FaultStage::BeforeRename, 1, || {
+            Err(io::Error::other("pre-doc-rename"))
+        });
+        let first = wallet_call(
+            VAULT_WALLET_COMMAND_COMMIT,
+            [&[], &[], &[], &[], &[], &[], &token, &[]],
+        );
+        clear_fault();
+        assert_eq!(first.code, STORAGE);
+        assert_eq!(first.extra.as_slice(), &[UNCHANGED]);
+        assert!(LOG_STATE.lock().unwrap().retired.contains(&key));
+        assert_eq!(
+            read_rows(&_session, DAY, VAULT_FACT_FOREGROUND),
+            Err(VaultNativeStatus::ViewingStale)
+        );
+        match case {
+            "ack_after_failed_commit" => {
+                let ack = wallet_call(4, [&[], &[], &[], &[], &[], &[], &token, &[]]);
+                assert_ne!(ack.code, OK);
+                assert!(
+                    !LOG_STATE.lock().unwrap().retired.contains(&key),
+                    "ACK after failed commit must release the proved non-change fence"
+                );
+            }
+            "second_commit_after_failed_commit" => {
+                crate::viewing_api::wallet_selection::request_lock_for_test();
+                let second = wallet_call(
+                    VAULT_WALLET_COMMAND_COMMIT,
+                    [&[], &[], &[], &[], &[], &[], &token, &[]],
+                );
+                assert_eq!(second.code, STALE);
+                assert_eq!(second.extra.as_slice(), &[UNCHANGED]);
+                assert!(
+                    !LOG_STATE.lock().unwrap().retired.contains(&key),
+                    "a second commit that proves no change must release the fence"
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn lock_between_failed_commit_and_cancel_keeps_release_proof() {
+    let _guard = crate::global_c_abi_test_guard();
+    crate::storage::reset_for_test();
+    let dirs = TestDirs::new();
+    dirs.install_all();
+    let (root, _session) = setup_store_and_open_wallet(b"012345", 0);
+    let wallet_id = current_wallet_id();
+    let key = wallet_key(&wallet_id);
+    let log_file = dirs.log.join(key_hex(&key));
+    assert_eq!(
+        vault_security_event(
+            VAULT_SECURITY_EVENT_RECORD,
+            VAULT_FACT_FOREGROUND,
+            u64::from(VAULT_SECURITY_SOURCE_SETUP_CREATED),
+            DAY,
+        )
+        .flags,
+        VAULT_SECURITY_FLAG_LOG_FLUSH
+    );
+    assert_eq!(vault_security_log_flush(), VaultNativeStatus::Ok);
+    assert!(log_file.exists());
+    let token = stage_removal(&root, b"012345", 2_000);
+    arm_fault_after(FaultStage::BeforeRename, 1, || {
+        Err(io::Error::other("pre-doc-rename"))
+    });
+    let failed = wallet_call(
+        VAULT_WALLET_COMMAND_COMMIT,
+        [&[], &[], &[], &[], &[], &[], &token, &[]],
+    );
+    clear_fault();
+    assert_eq!(failed.code, STORAGE);
+    assert_eq!(failed.extra.as_slice(), &[UNCHANGED]);
+    assert!(!log_file.exists());
+    assert!(LOG_STATE.lock().unwrap().retired.contains(&key));
+    // Lock while the failed staged owner still holds the retired wallet.
+    lock_wallet();
+    assert!(LOG_STATE.lock().unwrap().retired.contains(&key));
+    let cancel = wallet_call(10, [&[], &[], &[], &[], &[], &[], &token, &[]]);
+    assert_eq!(cancel.code, OK);
+    assert_eq!(cancel.extra.as_slice(), &[UNCHANGED]);
+    assert!(
+        !LOG_STATE.lock().unwrap().retired.contains(&key),
+        "cancel after Lock must release the unchanged-document fence"
+    );
+}
+
+#[test]
+fn temporary_log_files_are_cleaned_at_install_and_retire() {
+    let _guard = crate::global_c_abi_test_guard();
+    crate::storage::reset_for_test();
+    let dirs = TestDirs::new();
+    fs::create_dir_all(&dirs.log).unwrap();
+    fs::set_permissions(&dirs.log, fs::Permissions::from_mode(0o700)).unwrap();
+    let install_legacy = dirs.log.join(format!(".{}.tmp", "a".repeat(64)));
+    let install_staged = dirs
+        .log
+        .join(format!(".{}.{}.tmp", "b".repeat(64), "c".repeat(16)));
+    let unrelated = dirs.log.join("keep-me");
+    fs::write(&install_legacy, b"legacy").unwrap();
+    fs::write(&install_staged, b"staged").unwrap();
+    fs::write(&unrelated, b"keep").unwrap();
+    dirs.install(VAULT_STORAGE_AREA_VAULT, &dirs.vault, None);
+    dirs.install(VAULT_STORAGE_AREA_SECURITY_LOG, &dirs.log, None);
+    dirs.install(VAULT_STORAGE_AREA_POLICY, &dirs.policy, None);
+    assert!(!install_legacy.exists());
+    assert!(!install_staged.exists());
+    assert!(unrelated.exists());
+
+    let (root, _session) = setup_store_and_open_wallet(b"012345", 0);
+    let wallet_id = current_wallet_id();
+    let hex_key = key_hex(&wallet_key(&wallet_id));
+    let retire_staged = dirs.log.join(format!(".{hex_key}.0123456789abcdef.tmp"));
+    fs::write(&retire_staged, b"staged").unwrap();
+    fs::set_permissions(&retire_staged, fs::Permissions::from_mode(0o600)).unwrap();
+    let token = stage_removal(&root, b"012345", 2_000);
+    let commit = wallet_call(
+        VAULT_WALLET_COMMAND_COMMIT,
+        [&[], &[], &[], &[], &[], &[], &token, &[]],
+    );
+    assert_eq!(commit.code, OK);
+    assert_eq!(commit.extra.as_slice(), &[COMMITTED_CHANGED]);
+    assert!(!retire_staged.exists());
+    assert_eq!(
+        wallet_call(4, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
+        OK
+    );
 }
 
 #[derive(Default)]

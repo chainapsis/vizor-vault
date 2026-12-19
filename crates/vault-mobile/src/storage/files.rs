@@ -479,8 +479,8 @@ impl Directory {
             #[cfg(not(target_os = "ios"))]
             let synced = unsafe { libc::fsync(file.as_raw_fd()) } == 0;
             #[cfg(feature = "native-test-isolation")]
-            let injected_sync_failure = TEST_FILE_SYNC_FAILURE
-                .swap(false, std::sync::atomic::Ordering::SeqCst);
+            let injected_sync_failure =
+                TEST_FILE_SYNC_FAILURE.swap(false, std::sync::atomic::Ordering::SeqCst);
             #[cfg(not(feature = "native-test-isolation"))]
             let injected_sync_failure = false;
             if injected_sync_failure || !synced {
