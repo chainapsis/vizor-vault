@@ -11,113 +11,6 @@ import UIKit
 
 // This test-only Keychain implements no OS authentication guarantee. Its only
 // secret is the checked-in public synthetic BIP39 account, never a user vault.
-private final class SyntheticVaultKeychain: IOSVaultKeychain {
-  private let lock = NSLock()
-  private var record: Data?
-  private var recordIdentity: String?
-  private(set) var additionMetadata: [[String: Any]] = []
-  private(set) var metadataPolicies: [(context: LAContext, noninteractive: Bool, reuse: TimeInterval)] = []
-  private(set) var contexts: [LAContext] = []
-  private(set) var creationPolicies: [(noninteractive: Bool, reuse: TimeInterval)] = []
-  private(set) var readPolicies: [(context: ObjectIdentifier, noninteractive: Bool, reuse: TimeInterval, reason: String)] = []
-  private(set) var protectedQueryFlags: [(attributes: Bool, data: Bool, reference: Bool, persistentReference: Bool)] = []
-  var copyFailure: OSStatus?
-  var inventoryFailure: OSStatus?
-  var protectedResult: (([String: Any], Data) -> CFTypeRef)?
-  var onCopy: (() -> Void)?
-
-  var recordSnapshot: Data? {
-    lock.lock(); defer { lock.unlock() }
-    return record
-  }
-
-  private func identity(_ values: [String: Any]) -> String {
-    "\(values[kSecAttrService as String] as! String)|\(values[kSecAttrAccount as String] as! String)"
-  }
-
-  func add(_ query: CFDictionary) -> OSStatus {
-    lock.lock()
-    defer { lock.unlock() }
-    var metadata = query as! [String: Any]
-    guard let value = metadata.removeValue(forKey: kSecValueData as String) else {
-      return errSecParam
-    }
-    additionMetadata.append(metadata)
-    let context = metadata[kSecUseAuthenticationContext as String] as! LAContext
-    creationPolicies.append((context.interactionNotAllowed,
-                             context.touchIDAuthenticationAllowableReuseDuration))
-    guard record == nil else { return errSecDuplicateItem }
-    let data = value as! CFData
-    record = Data(bytes: CFDataGetBytePtr(data)!, count: CFDataGetLength(data))
-    recordIdentity = identity(metadata)
-    return errSecSuccess
-  }
-
-  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
-    let values = query as! [String: Any]
-    lock.lock()
-    let context = values[kSecUseAuthenticationContext as String] as! LAContext
-    let snapshot = record
-    let matches = recordIdentity == identity(values)
-    let returnsAttributes = values[kSecReturnAttributes as String] as? Bool == true
-    let returnsData = values[kSecReturnData as String] as? Bool == true
-    if returnsAttributes && !returnsData {
-      let policy = (context, context.interactionNotAllowed,
-                    context.touchIDAuthenticationAllowableReuseDuration)
-      metadataPolicies.append(policy)
-      var attributes = additionMetadata.last
-      attributes?.removeValue(forKey: kSecUseAuthenticationContext as String)
-      attributes?[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
-      let failure = inventoryFailure
-      lock.unlock()
-      XCTAssertTrue(policy.1)
-      XCTAssertEqual(policy.2, 0)
-      guard matches, let attributes else { return (errSecItemNotFound, nil) }
-      if let failure { return (failure, nil) }
-      return (errSecSuccess, attributes as CFDictionary)
-    }
-    contexts.append(context)
-    readPolicies.append((ObjectIdentifier(context), context.interactionNotAllowed,
-                         context.touchIDAuthenticationAllowableReuseDuration,
-                         context.localizedReason))
-    protectedQueryFlags.append((
-      returnsAttributes, returnsData,
-      values[kSecReturnRef as String] as? Bool == true,
-      values[kSecReturnPersistentRef as String] as? Bool == true))
-    let failure = copyFailure
-    let hook = onCopy
-    let resultOverride = protectedResult
-    var attributes = additionMetadata.last
-    attributes?.removeValue(forKey: kSecUseAuthenticationContext as String)
-    attributes?[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
-    lock.unlock()
-    XCTAssertTrue(returnsData)
-    XCTAssertTrue(returnsAttributes)
-    hook?()
-    if !matches { return (errSecItemNotFound, nil) }
-    if let failure { return (failure, nil) }
-    guard let snapshot, var attributes else { return (errSecItemNotFound, nil) }
-    if let resultOverride { return (errSecSuccess, resultOverride(attributes, snapshot)) }
-    attributes[kSecValueData as String] = snapshot as CFData
-    return (errSecSuccess, attributes as CFDictionary)
-  }
-
-  func replaceSyntheticRecord(_ record: Data?) {
-    lock.lock()
-    self.record = record
-    lock.unlock()
-  }
-
-  func delete(_ query: CFDictionary) -> OSStatus {
-    lock.lock(); defer { lock.unlock() }
-    let values = query as! [String: Any]
-    guard record != nil, recordIdentity == identity(values) else { return errSecItemNotFound }
-    record = nil
-    recordIdentity = nil
-    return errSecSuccess
-  }
-}
-
 /// Test-only Root64 Keychain for exercising the production multi-wallet read
 /// path. Root64 is a WhenUnlocked item with no ACL or authentication context.
 private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
@@ -134,6 +27,16 @@ private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
   private(set) var protectedQueryFlags: [(
     attributes: Bool, data: Bool, reference: Bool, persistentReference: Bool
   )] = []
+  private var obsolete: (service: String, account: String, record: Data)?
+  private(set) var queriedIdentities: [(service: String?, account: String?)] = []
+
+  func seedObsoleteSyntheticRecord(service: String, account: String, record: Data) {
+    lock.lock(); obsolete = (service, account, Data(record)); lock.unlock()
+  }
+
+  func obsoleteSyntheticRecord() -> Data? {
+    lock.lock(); defer { lock.unlock() }; return obsolete?.record
+  }
 
   func add(_ query: CFDictionary) -> OSStatus {
     var values = query as! [String: Any]
@@ -163,7 +66,20 @@ private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
     guard let context = values[kSecUseAuthenticationContext as String] as? LAContext,
           context.interactionNotAllowed else { return (errSecInteractionNotAllowed, nil) }
     lock.lock()
+    let service = values[kSecAttrService as String] as? String
+    let account = values[kSecAttrAccount as String] as? String
+    queriedIdentities.append((service, account))
     let returnsData = values[kSecReturnData as String] as? Bool == true
+    if let obsolete, service == obsolete.service, account == obsolete.account {
+      var attributes: [String: Any] = [
+        kSecAttrService as String: obsolete.service,
+        kSecAttrAccount as String: obsolete.account,
+        kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+      ]
+      if returnsData { attributes[kSecValueData as String] = obsolete.record as CFData }
+      lock.unlock()
+      return (errSecSuccess, attributes as CFDictionary)
+    }
     if returnsData {
       readPolicies.append((
         values[kSecUseAuthenticationContext as String] != nil,
@@ -218,274 +134,64 @@ private final class SyntheticWalletRootKeychain: IOSVaultKeychain {
   }
 }
 
-private final class SyntheticVaultExpectations: IOSVaultExpectations {
-  var present: Bool
-  var readFailure: IOSVaultFailure?
-  var commitFailure = false
-  var failAfterWrite = false
-  var removalFailure = false
-  var failAfterRemoval = false
-  var onRemoval: (() -> Void)?
-  var onRead: (() -> Void)?
-  var pending: IOSVaultPendingCreation?
-  var pendingFailure: IOSVaultFailure?
-  var explicitForm: IOSVaultExpectationForm?
-  private var nextTransaction: UInt8 = 1
-  init(present: Bool = false) { self.present = present }
-  func read() throws -> Bool {
-    onRead?()
-    if let readFailure { throw readFailure }
-    return present
-  }
-  func readForm() throws -> IOSVaultExpectationForm? {
-    if let explicitForm { return explicitForm }
-    return try read() ? .bound(.mainnet) : nil
-  }
-  func commitNew() throws {
-    guard !present, !commitFailure else { throw IOSVaultFailure.storage }
-    present = true
-    if failAfterWrite { throw IOSVaultFailure.storage }
-  }
-  func readPendingCreation() throws -> IOSVaultPendingCreation? {
-    if let pendingFailure { throw pendingFailure }
-    return pending
-  }
-  func prepareCreation(_ network: IOSVaultNetwork) throws -> IOSVaultPendingCreation {
-    guard pending == nil else { throw IOSVaultFailure.storage }
-    var id = Data(repeating: 0, count: IOSVaultPendingCreation.transactionBytes)
-    id[id.startIndex] = nextTransaction
-    nextTransaction &+= 1
-    let value = try IOSVaultPendingCreation(state: .prepared, network: network, transactionId: id)
-    pending = value
-    return value
-  }
-  func authorizeCreation(_ prepared: IOSVaultPendingCreation) throws -> IOSVaultPendingCreation {
-    guard pending == prepared, prepared.state == .prepared else { throw IOSVaultFailure.storage }
-    let value = try IOSVaultPendingCreation(state: .authorized, network: prepared.network,
-      transactionId: prepared.transactionId)
-    pending = value
-    return value
-  }
-  func deleteCreation(_ value: IOSVaultPendingCreation) throws {
-    guard pending == value else { throw IOSVaultFailure.storage }
-    pending = nil
-  }
-  func removeVerified() throws {
-    onRemoval?()
-    guard present, !removalFailure else { throw IOSVaultFailure.storage }
-    present = false
-    if failAfterRemoval { throw IOSVaultFailure.storage }
-  }
-  func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval {
-    guard try recoverCreationJournal() == nil else { throw IOSVaultFailure.storage }
-    return Prepared(self, present: try read())
-  }
-  private final class Prepared: IOSPreparedVaultExpectationRemoval {
-    private let owner: SyntheticVaultExpectations
-    private let present: Bool
-    private var closed = false
-    var form: IOSVaultExpectationForm? { present ? .bound(.mainnet) : nil }
-    init(_ owner: SyntheticVaultExpectations, present: Bool) { self.owner = owner; self.present = present }
-    func requireCurrent() throws {
-      guard !closed, try owner.read() == present, try owner.readPendingCreation() == nil else { throw IOSVaultFailure.storage }
-    }
-    func removeVerified() throws { try requireCurrent(); if present { try owner.removeVerified() } }
-    func requireAbsent() throws {
-      guard !closed, try !owner.read() else { throw IOSVaultFailure.storage }
-    }
-    func close() throws { closed = true }
-  }
+private func walletAdditionMetadata(origin: UInt8) throws -> Data {
+  Data([origin]) + Data("2026-11".utf8)
 }
+
+private func actualMultiWalletStore(
+  installWallet: Bool = true,
+  authenticateBiometricEnrollment: @escaping (
+    IOSWalletCredentialIdentity, @escaping () -> Bool
+  ) throws -> Bool = {
+    try IOSVaultBiometrics.shared.authenticateIfEnabled($0, current: $1)
+  },
+  signingPolicyReader: @escaping (IOSWalletCredentialIdentity) throws -> IOSSigningAuthorizationPolicy = {
+    try IOSVaultBiometrics.shared.signingPolicy($0)
+  },
+  now: @escaping () -> TimeInterval = IOSMonotonicClock.now
+)
+  throws -> (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL) {
+  XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+  let directory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("vault-tests-multi-wallet-\(UUID().uuidString)", isDirectory: true)
+  let files = IOSWalletFiles(directory: directory, testProtectionVerification: { location in
+    let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory),
+          (attributes[.posixPermissions] as? NSNumber)?.intValue ==
+            (isDirectory.boolValue ? 0o700 : 0o600),
+          try location.resourceValues(forKeys: [.isExcludedFromBackupKey])
+            .isExcludedFromBackup == true else {
+      throw IOSVaultFailure.corrupt
+    }
+  })
+  files.testFullSync = { _ in 0 }
+  let rootKeychain = SyntheticWalletRootKeychain()
+  let store = IOSMultiWalletStore(
+    files: files, roots: IOSWalletRootStore(keychain: rootKeychain), monotonicNow: now,
+    authenticateBiometricEnrollment: authenticateBiometricEnrollment,
+    signingPolicyReader: signingPolicyReader)
+  try store.prepareEmptyStore()
+  guard installWallet else { return (store, rootKeychain, directory) }
+
+  let pin = IOSWalletPIN()
+  [UInt8(1), 2, 3, 4, 5, 6].forEach { XCTAssertTrue(pin.append($0)) }
+
+  var indices = Data(repeating: 0, count: 48)
+  indices[47] = 102
+  let draft = indices.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
+  XCTAssertEqual(draft.status, 0)
+  let added = try store.addDraft(
+    pin: pin, draftToken: draft.lease, answers: .restoredDraft(),
+    metadata: try walletAdditionMetadata(origin: 2), current: { true })
+  XCTAssertEqual(added.outcome, .ok)
+
+  return (store, rootKeychain, directory)
+}
+
 
 // Simulator file protection observations are synthetic; syscalls, backup
 // exclusion and the system protection setter still execute on actual files.
-private final class SyntheticVaultFileProtection: IOSVaultExpectationTestProtection {
-  private struct Identity: Hashable { let device: Int32; let inode: UInt64 }
-  private var protected: Set<Identity> = []
-  var onVerify: ((URL) throws -> Void)?
-  private func identity(_ url: URL) throws -> Identity {
-    var info = stat()
-    guard lstat(url.path, &info) == 0 else { throw IOSVaultFailure.unavailable }
-    return Identity(device: info.st_dev, inode: info.st_ino)
-  }
-  func apply(_ url: URL) throws {
-    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
-    protected.insert(try identity(url))
-  }
-  func verify(_ url: URL) throws {
-    guard protected.contains(try identity(url)) else { throw IOSVaultFailure.corrupt }
-    try onVerify?(url)
-  }
-  func remove(_ url: URL) throws { protected.remove(try identity(url)) }
-}
-
-private final class InventoryKeychain: IOSVaultKeychain {
-  struct CopyTrace: Equatable {
-    let identity: IOSVaultIdentity
-    let status: OSStatus
-    let returnsAttributes: Bool
-    let hasReturnData: Bool
-    let hasReturnReference: Bool
-    let hasReturnPersistentReference: Bool
-    let hasAuthenticationUI: Bool
-    let interactionNotAllowed: Bool
-    let context: ObjectIdentifier
-  }
-  var status: OSStatus = errSecSuccess
-  var result: CFTypeRef?
-  var copies = 0
-  var contexts: [LAContext] = []
-  private(set) var copyTrace: [CopyTrace] = []
-  var permitsAuthentication = false
-  var onCopy: (() -> Void)?
-  var onProtectedCopy: (() -> Void)?
-  var protectedResult: CFTypeRef?
-  func add(_ query: CFDictionary) -> OSStatus { XCTFail("Inventory cannot mutate Keychain"); return errSecParam }
-  func delete(_ query: CFDictionary) -> OSStatus { XCTFail("Inventory cannot remove custody"); return errSecParam }
-  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
-    copies += 1
-    let query = query as! [String: Any]
-    let returnsData = query[kSecReturnData as String] as? Bool == true
-    XCTAssertEqual(query[kSecReturnAttributes as String] as? Bool, true)
-    for key in [kSecReturnRef, kSecReturnPersistentRef, kSecUseAuthenticationUI] {
-      XCTAssertNil(query[key as String])
-    }
-    XCTAssertEqual(query[kSecMatchLimit as String] as? String, kSecMatchLimitOne as String)
-    XCTAssertEqual(query[kSecAttrSynchronizable as String] as? Bool, false)
-    let context = query[kSecUseAuthenticationContext as String] as! LAContext
-    XCTAssertEqual(context.interactionNotAllowed, !returnsData)
-    let invalidatedAuthentication = returnsData && permitsAuthentication && context.localizedReason.isEmpty
-    XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
-    contexts.append(context)
-    let selected = NetworkVaultKeychain.key(.bound)
-    let requested = "\(query[kSecAttrService as String] as! String)|\(query[kSecAttrAccount as String] as! String)"
-    let represented: String? = (result as? [String: Any]).flatMap {
-      guard let service = $0[kSecAttrService as String] as? String,
-            let account = $0[kSecAttrAccount as String] as? String else { return nil }
-      return "\(service)|\(account)"
-    }
-    let known = Set(IOSVaultIdentity.known.map(NetworkVaultKeychain.key))
-    let item = represented.flatMap { known.contains($0) ? $0 : nil } ?? selected
-    guard let identity = IOSVaultIdentity.known.first(where: { NetworkVaultKeychain.key($0) == requested }) else {
-      XCTFail("Inventory requested an unknown identity")
-      return (errSecParam, nil)
-    }
-    let operationStatus: OSStatus = permitsAuthentication && !returnsData ? errSecSuccess : status
-    let returnedStatus: OSStatus = requested != item
-      ? errSecItemNotFound
-      : (invalidatedAuthentication ? errSecUserCanceled : operationStatus)
-    copyTrace.append(CopyTrace(
-      identity: identity,
-      status: returnedStatus,
-      returnsAttributes: query[kSecReturnAttributes as String] as? Bool == true,
-      hasReturnData: query[kSecReturnData as String] != nil,
-      hasReturnReference: query[kSecReturnRef as String] != nil,
-      hasReturnPersistentReference: query[kSecReturnPersistentRef as String] != nil,
-      hasAuthenticationUI: query[kSecUseAuthenticationUI as String] != nil,
-      interactionNotAllowed: context.interactionNotAllowed,
-      context: ObjectIdentifier(context)))
-    guard requested == item else { return (returnedStatus, nil) }
-    if invalidatedAuthentication { return (returnedStatus, nil) }
-    if returnsData && permitsAuthentication { XCTAssertFalse(context.localizedReason.isEmpty) }
-    if returnsData {
-      let hook = onProtectedCopy
-      onProtectedCopy = nil
-      hook?()
-    }
-    let hook = onCopy
-    onCopy = nil
-    hook?()
-    guard returnedStatus == errSecSuccess else { return (returnedStatus, nil) }
-    return (returnedStatus, returnsData ? (protectedResult ?? result) : result)
-  }
-}
-
-private func protectedInventoryAttributes() -> CFDictionary {
-  let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil)!
-  return [
-    kSecAttrService as String: IOSVaultIdentity.bound.service,
-    kSecAttrAccount as String: IOSVaultIdentity.bound.account,
-    kSecAttrSynchronizable as String: false,
-    kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-    kSecAttrAccessControl as String: access,
-    kSecAttrGeneric as String: IOSVaultQueries.policyMarker,
-  ] as CFDictionary
-}
-
-private func protectedInventoryResult() -> CFDictionary {
-  let words = Data(repeating: 0, count: 47) + Data([102])
-  let draft = words.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
-  XCTAssertEqual(draft.status, 0)
-  let confirmed = vault_custody_complete_restore(draft.lease)
-  defer { vault_mobile_free(confirmed.response) }
-  XCTAssertEqual(confirmed.status, 0)
-  XCTAssertEqual(confirmed.response.len, IOSVaultQueries.payloadBytes)
-  var attributes = protectedInventoryAttributes() as! [String: Any]
-  if let data = confirmed.response.data {
-    attributes[kSecValueData as String] = Data(bytes: data, count: confirmed.response.len)
-  }
-  return attributes as CFDictionary
-}
-
-private final class RemovalKeychain: IOSVaultKeychain {
-  var present = true
-  var deleteStatus: OSStatus = errSecSuccess
-  var deleteNoop = false
-  var initialObservationStatus: OSStatus?
-  var observationStatuses: [OSStatus] = []
-  var observationResult: CFTypeRef?
-  var events: [String] = []
-  private(set) var metadataQueries: [IOSVaultIdentity] = []
-  var contexts: [LAContext] = []
-  var onDelete: (() throws -> Void)?
-  let neighbor = Data("public-neighbor-fixture".utf8)
-  private let presentIdentity = IOSVaultIdentity.bound
-  private var deletionAttempted = false
-
-  func add(_ query: CFDictionary) -> OSStatus { XCTFail("Removal cannot create custody"); return errSecParam }
-  private func check(_ query: CFDictionary, observing: Bool) -> IOSVaultIdentity {
-    let values = query as! [String: Any]
-    let identity = IOSVaultIdentity.known.first {
-      values[kSecAttrService as String] as? String == $0.service &&
-        values[kSecAttrAccount as String] as? String == $0.account
-    }!
-    var keys = Set(IOSVaultQueries.identity(identity).keys).union([kSecUseAuthenticationContext as String])
-    if observing { keys.formUnion([kSecMatchLimit as String, kSecReturnAttributes as String]) }
-    XCTAssertEqual(Set(values.keys), keys)
-    for (key, value) in IOSVaultQueries.identity(identity) { XCTAssertEqual(values[key] as? NSObject, value as? NSObject) }
-    for key in [kSecReturnData, kSecReturnRef, kSecReturnPersistentRef, kSecValueData, kSecUseAuthenticationUI] {
-      XCTAssertNil(values[key as String])
-    }
-    let context = values[kSecUseAuthenticationContext as String] as! LAContext
-    XCTAssertTrue(context.interactionNotAllowed)
-    XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
-    XCTAssertFalse(contexts.contains { $0 === context })
-    contexts.append(context)
-    return identity
-  }
-  func delete(_ query: CFDictionary) -> OSStatus {
-    let identity = check(query, observing: false)
-    guard identity == presentIdentity, present else { return errSecItemNotFound }
-    deletionAttempted = true
-    events.append("key-delete")
-    if deleteStatus == errSecSuccess && !deleteNoop { present = false }
-    do { try onDelete?() } catch { XCTFail("Removal fixture failed: \(error)") }
-    return deleteStatus
-  }
-  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
-    let identity = check(query, observing: true)
-    metadataQueries.append(identity)
-    guard identity == presentIdentity else { return (errSecItemNotFound, nil) }
-    guard deletionAttempted else {
-      if let initialObservationStatus { return (initialObservationStatus, nil) }
-      return present ? (errSecSuccess, [:] as CFDictionary) : (errSecItemNotFound, nil)
-    }
-    events.append("key-absence")
-    if !observationStatuses.isEmpty { return (observationStatuses.removeFirst(), observationResult) }
-    return present ? (errSecSuccess, [:] as CFDictionary) : (errSecItemNotFound, nil)
-  }
-}
-
 /// Grants one hidden close and gives it a fixed answer on the next wake.
 private func scriptedClose(_ reply: UInt32) -> IOSLifecycleDriver.Report {
   { event, now, facts, arg in
@@ -959,12 +665,24 @@ private final class FailingEndAddressWork: IOSPrivateWork {
   var faulted: Bool { real.faulted }
 }
 
+
+/// Fresh empty production multi-wallet store for tests that never touch storage.
+private func testMultiWalletStore() -> IOSMultiWalletStore {
+  let directory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("vault-tests-empty-store-\(UUID().uuidString)", isDirectory: true)
+  let files = IOSWalletFiles(directory: directory, testProtectionVerification: { _ in })
+  return IOSMultiWalletStore(files: files, roots: IOSWalletRootStore(keychain: SyntheticWalletRootKeychain()))
+}
+
 final class VaultTests: XCTestCase {
   func testApprovalWithoutALeaseFaultsBeforeProtectedRead() {
+    let (store, keychain, directory) = try! actualMultiWalletStore(installWallet: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
     onMain {
-      let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-        testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+      let sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(
+        sessions: sessions,
+        testMultiWallet: store)
       sessions.roundApprovalOverride = { _, _ in VaultRoundLeaseResult() }
       coordinator.didBecomeActive()
       var review = VaultNativeToken()
@@ -1004,8 +722,11 @@ final class VaultTests: XCTestCase {
     let admission = IOSRustAdmission()
     let sessions = FaultVaultSessions()
     sessions.passphraseStatusOverride = { VaultPassphraseContextStateResult(status: 0, kind: 1, generation: 9) }
-    let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate, sessions: sessions)
+    let vault = IOSVaultCoordinator(
+      admission: admission,
+      storageGate: storageGate,
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     return NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission,
       testPresentationSafe: { true }, testSigningRounds: rounds,
       testSessionSnapshot: syntheticSessionSnapshot())
@@ -1017,8 +738,11 @@ final class VaultTests: XCTestCase {
     let admission = IOSRustAdmission()
     let sessions = FaultVaultSessions()
     sessions.lifecycleEventOverride = lifecycle
-    let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate, sessions: sessions)
+    let vault = IOSVaultCoordinator(
+      admission: admission,
+      storageGate: storageGate,
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     return NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission,
       testPresentationSafe: { true }, testSigningRounds: rounds,
       testSessionSnapshot: syntheticSessionSnapshot())
@@ -1026,8 +750,10 @@ final class VaultTests: XCTestCase {
 
   /// A bridge with its own production signing coordinator and synthetic custody.
   static func signingBridgeFixture(admission: IOSRustAdmission, storageGate: IOSVaultStorageGate) -> NativeBridge {
-    let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate)
+    let vault = IOSVaultCoordinator(
+      admission: admission,
+      storageGate: storageGate,
+      testMultiWallet: testMultiWalletStore())
     return NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
       testVault: vault, admission: admission, testPresentationSafe: { true })
   }
@@ -1055,8 +781,11 @@ final class VaultTests: XCTestCase {
     let sessions = FaultVaultSessions()
     sessions.passphraseStatusOverride = { VaultPassphraseContextStateResult(status: 0, kind: 2, generation: 9) }
     sessions.lifecycleEventOverride = scriptedClose(VAULT_LIFECYCLE_REPLY_CLOSED)
-    let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: storageGate, sessions: sessions)
+    let vault = IOSVaultCoordinator(
+      admission: admission,
+      storageGate: storageGate,
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: workEffects, testVault: vault, admission: admission,
       testPresentationSafe: { true }, testSigningRounds: rounds,
       testSessionSnapshot: syntheticSessionSnapshot())
@@ -1065,9 +794,11 @@ final class VaultTests: XCTestCase {
 
   /// Runs the real approval refusal mapping while keeping custody synthetic.
   static func signingApprovalFixture(status: UInt32) -> (IOSVaultCoordinator, () -> Void) {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let vault = IOSVaultCoordinator(testKeychain: keychain,
-      testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    let (store, keychain, _) = try! actualMultiWalletStore(installWallet: false)
+    let sessions = FaultVaultSessions()
+    let vault = IOSVaultCoordinator(
+      sessions: sessions,
+      testMultiWallet: store)
     sessions.roundApprovalOverride = { _, _ in
       var result = VaultRoundLeaseResult()
       result.status = status
@@ -1082,8 +813,9 @@ final class VaultTests: XCTestCase {
 
   func testSessionProjectionPrecedesMainChannelReply() {
     let admission = IOSRustAdmission()
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission), admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: testMultiWalletStore()), admission: admission,
       testSessionSnapshot: Self.syntheticSessionSnapshot())
     let peer = NativeBridgeTestMessenger()
     var trace: [String] = []
@@ -1097,8 +829,9 @@ final class VaultTests: XCTestCase {
 
   func testFailedSessionPublicationUsesBoundedExistingCleanupPath() {
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: testMultiWalletStore())
     var reads = 0
     let snapshot = IOSSessionSnapshot(read: { _ in
       reads += 1
@@ -1123,8 +856,9 @@ final class VaultTests: XCTestCase {
 
   func testNativeCleanupFaultIsFoldedBeforeTheSuccessfulCompletionCheck() throws {
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: testMultiWalletStore())
     let root = try coordinator.storageGate.reserveOwner()
     defer { root.close() }
     var folded = false
@@ -1157,8 +891,9 @@ final class VaultTests: XCTestCase {
   func testMalformedContextAbiRetiresBeforeAdmissionOrSuccessfulReply() {
     for failedStage: UInt32 in [1, 2] {
       let admission = IOSRustAdmission()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), admission: admission)
+      let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: testMultiWalletStore())
       var checks = 0
       let snapshot = IOSSessionSnapshot(read: { _ in
         VaultSessionSnapshotResult(status: 0, selection: 1, hidden: 0, fault: 0,
@@ -1193,8 +928,10 @@ final class VaultTests: XCTestCase {
     let sessions = FaultVaultSessions()
     sessions.passphraseStatusOverride = { VaultPassphraseContextStateResult(status: 0, kind: 1, generation: 9) }
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testSessionSnapshot: Self.syntheticSessionSnapshot())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive() }
@@ -1343,73 +1080,17 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  private func walletAdditionMetadata(origin: UInt8) throws -> Data {
-    Data([origin]) + Data("2026-11".utf8)
-  }
-
-  private func actualMultiWalletStore(
-    installWallet: Bool = true,
-    authenticateBiometricEnrollment: @escaping (
-      IOSWalletCredentialIdentity, @escaping () -> Bool
-    ) throws -> Bool = {
-      try IOSVaultBiometrics.shared.authenticateIfEnabled($0, current: $1)
-    },
-    signingPolicyReader: @escaping (IOSWalletCredentialIdentity) throws -> IOSSigningAuthorizationPolicy = {
-      try IOSVaultBiometrics.shared.signingPolicy($0)
-    },
-    now: @escaping () -> TimeInterval = IOSMonotonicClock.now
-  )
-    throws -> (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL) {
-    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-    let directory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("vault-tests-multi-wallet-\(UUID().uuidString)", isDirectory: true)
-    let files = IOSWalletFiles(directory: directory, testProtectionVerification: { location in
-      let attributes = try FileManager.default.attributesOfItem(atPath: location.path)
-      var isDirectory: ObjCBool = false
-      guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory),
-            (attributes[.posixPermissions] as? NSNumber)?.intValue ==
-              (isDirectory.boolValue ? 0o700 : 0o600),
-            try location.resourceValues(forKeys: [.isExcludedFromBackupKey])
-              .isExcludedFromBackup == true else {
-        throw IOSVaultFailure.corrupt
-      }
-    })
-    files.testFullSync = { _ in 0 }
-    let rootKeychain = SyntheticWalletRootKeychain()
-    let store = IOSMultiWalletStore(
-      files: files, roots: IOSWalletRootStore(keychain: rootKeychain), monotonicNow: now,
-      authenticateBiometricEnrollment: authenticateBiometricEnrollment,
-      signingPolicyReader: signingPolicyReader)
-    try store.prepareEmptyStore()
-    guard installWallet else { return (store, rootKeychain, directory) }
-
-    let pin = IOSWalletPIN()
-    [UInt8(1), 2, 3, 4, 5, 6].forEach { XCTAssertTrue(pin.append($0)) }
-
-    var indices = Data(repeating: 0, count: 48)
-    indices[47] = 102
-    let draft = indices.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
-    XCTAssertEqual(draft.status, 0)
-    let added = try store.addDraft(
-      pin: pin, draftToken: draft.lease, answers: .restoredDraft(),
-      metadata: try walletAdditionMetadata(origin: 2), current: { true })
-    XCTAssertEqual(added.outcome, .ok)
-
-    return (store, rootKeychain, directory)
-  }
-
   private func actualMultiWalletCoordinator(
     sessions: IOSVaultNativeSessions,
     admission: IOSRustAdmission = IOSRustAdmission(),
     now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
     capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil,
-    testLegacyKeychain: SyntheticVaultKeychain = SyntheticVaultKeychain(),
     storageGate: IOSVaultStorageGate = IOSVaultStorageGate()
   ) throws -> (IOSVaultCoordinator, SyntheticWalletRootKeychain, URL) {
     let (coordinator, rootKeychain, _, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: sessions, admission: admission, now: now,
       capturePassphraseAttemptDelivery: capturePassphraseAttemptDelivery,
-      testLegacyKeychain: testLegacyKeychain, storageGate: storageGate)
+      storageGate: storageGate)
     return (coordinator, rootKeychain, directory)
   }
 
@@ -1418,19 +1099,34 @@ final class VaultTests: XCTestCase {
     admission: IOSRustAdmission = IOSRustAdmission(),
     now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
     capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil,
-    testLegacyKeychain: SyntheticVaultKeychain = SyntheticVaultKeychain(),
     storageGate: IOSVaultStorageGate = IOSVaultStorageGate()
   ) throws -> (IOSVaultCoordinator, SyntheticWalletRootKeychain, IOSMultiWalletStore, URL) {
     let (store, rootKeychain, directory) = try actualMultiWalletStore(now: now)
 
     let coordinator = IOSVaultCoordinator(
-      testKeychain: testLegacyKeychain,
-      testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: storageGate, now: now, sessions: sessions,
+      admission: admission,
+      storageGate: storageGate,
+      now: now,
+      sessions: sessions,
       capturePassphraseAttemptDelivery: capturePassphraseAttemptDelivery,
       testMultiWallet: store)
     installFixedSelectedReauthorization(on: coordinator, store: store)
     return (coordinator, rootKeychain, store, directory)
+  }
+
+  private func installedMultiWalletCoordinator(
+    sessions: IOSVaultNativeSessions,
+    admission: IOSRustAdmission = IOSRustAdmission(),
+    now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+    storageGate: IOSVaultStorageGate = IOSVaultStorageGate()
+  ) -> (IOSVaultCoordinator, SyntheticWalletRootKeychain, IOSMultiWalletStore, URL) {
+    let result = try! actualMultiWalletCoordinatorWithStore(
+      sessions: sessions, admission: admission, now: now, storageGate: storageGate)
+    addTeardownBlock {
+      try? result.2.lockUntilSettled()
+      try? FileManager.default.removeItem(at: result.3)
+    }
+    return result
   }
 
   private func unlockFixedSelectedWallet(_ store: IOSMultiWalletStore) throws {
@@ -1564,15 +1260,18 @@ final class VaultTests: XCTestCase {
   }
 
   func testNativeFirstVideoFramePublishesOnlyOnceForCurrentViewOnMainWithoutProtectedRead() throws {
-    let admission = IOSRustAdmission(), keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: FaultVaultSessions())
+    let admission = IOSRustAdmission()
+    let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(
+      sessions: FaultVaultSessions(), admission: admission)
+    // Fixture addDraft performs two fresh Root64 reads: authorizeDraftPIN and
+    // commitAuthorizedDraft (MultiWallet.swift:1225, :1311).
+    let setupReads = keychain.readPolicies.count
+    XCTAssertEqual(setupReads, 2)
     var presentationSafe = true
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { presentationSafe }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
-    create(coordinator)
     _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let arguments: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
     let started = try XCTUnwrap(bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])
@@ -1605,7 +1304,8 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(preview.alpha, 1)
       XCTAssertTrue(preview.isOpaque)
     }
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads,
+      "First video frame publication reads no protected Keychain record")
     _ = bridgeCall(messenger, "cancelVaultAddressScan", arguments)
     let detached = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in preview.testSession == nil }, object: nil)
     wait(for: [detached], timeout: 8)
@@ -1614,14 +1314,13 @@ final class VaultTests: XCTestCase {
   }
 
   func testNativeCameraCloseRetiresFlashlightWithoutAnAppLifecycleChange() throws {
-    let admission = IOSRustAdmission(), keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: FaultVaultSessions())
+    let admission = IOSRustAdmission()
+    let (coordinator, _, _, _) = installedMultiWalletCoordinator(
+      sessions: FaultVaultSessions(), admission: admission)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
-    create(coordinator)
     _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let arguments: [String: Any] = ["version": 1, "id": String(repeating: "ce", count: 32)]
     let started = try XCTUnwrap(bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])
@@ -1856,8 +1555,13 @@ final class VaultTests: XCTestCase {
   }
 
   func testRetirementChannelRejectsExpandedIntentAndReturnsAbsentWithoutPINAttempt() {
-    let expected = SyntheticVaultExpectations(present: true), id = String(repeating: "a", count: 64)
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: expected)
+    let (store, keychain, directory) = try! actualMultiWalletStore(installWallet: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let rootBefore = keychain.syntheticRecord()
+    XCTAssertEqual(rootBefore?.count, 64,
+      "Empty multi-wallet setup installs the 64-byte Root64 keychain record")
+    let id = String(repeating: "a", count: 64)
+    let coordinator = IOSVaultCoordinator(testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: IOSRustAdmission())
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil) }
@@ -1878,7 +1582,10 @@ final class VaultTests: XCTestCase {
     }
     let stale = bridgeCall(messenger, "cancelVaultRetirement", ["version": 1, "id": String(repeating: "b", count: 64)]) as? [String: Any]
     XCTAssertEqual(stale?["status"] as? String, "absent")
-    XCTAssertTrue(expected.present); XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertEqual(keychain.syntheticRecord(), rootBefore,
+      "Retirement cancellation must preserve the multi-wallet Root64 record")
+    XCTAssertEqual(store.observation().state, .empty)
+    XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
   func testMultiWalletCancellationRequiresExactLaunchIdAndLockRequiresIdle() {
@@ -1887,7 +1594,7 @@ final class VaultTests: XCTestCase {
 
     do {
       let coordinator = IOSVaultCoordinator(
-        testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+        testMultiWallet: testMultiWalletStore())
       let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: IOSRustAdmission())
       let messenger = NativeBridgeTestMessenger()
       let terminal = expectation(description: "exact delete flow cancelled")
@@ -1923,7 +1630,7 @@ final class VaultTests: XCTestCase {
 
     do {
       let coordinator = IOSVaultCoordinator(
-        testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+        testMultiWallet: testMultiWalletStore())
       let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: IOSRustAdmission())
       let messenger = NativeBridgeTestMessenger()
       let terminal = expectation(description: "exact passcode flow cancelled")
@@ -1974,8 +1681,9 @@ final class VaultTests: XCTestCase {
     let documentBefore = try store.files.snapshot().document
     let identityBefore = try store.selectedCredentialIdentity()
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
@@ -2050,8 +1758,9 @@ final class VaultTests: XCTestCase {
     XCTAssertNotNil(rootBefore)
     XCTAssertFalse(filesBefore.isEmpty)
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
@@ -2082,13 +1791,12 @@ final class VaultTests: XCTestCase {
   func testPrivateHiddenAckWaitersRetainExclusionUntilReplyReturns() throws {
     for purpose in ["Address"] {
       let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-        admission: admission, storageGate: gate)
+      let (coordinator, _, _, _) = installedMultiWalletCoordinator(
+        sessions: FaultVaultSessions(), admission: admission, storageGate: gate)
       let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
         testPresentationSafe: { true }, testCameraAuthorized: { true })
       let messenger = NativeBridgeTestMessenger()
       onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
-      create(coordinator)
       let arguments: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64)]
       // Creation bypasses this bridge; observe its native context before wallet data admission.
       _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
@@ -2106,8 +1814,11 @@ final class VaultTests: XCTestCase {
 
   func testMetadataObservationHoldsExclusionThroughReplyAndDropsStaleResult() throws {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: gate, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      storageGate: gate,
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     let entered = expectation(description: "metadata inspection admitted"), replied = expectation(description: "metadata stale reply")
     let release = DispatchSemaphore(value: 0)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testInventory: {
@@ -2133,8 +1844,9 @@ final class VaultTests: XCTestCase {
   func testInventoryCleanupFaultWinsBeforeDispatchWithoutInspectingStorage() throws {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: gate)
+      admission: admission,
+      storageGate: gate,
+      testMultiWallet: testMultiWalletStore())
     var inspections = 0
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testInventory: {
       inspections += 1
@@ -2575,8 +2287,9 @@ final class VaultTests: XCTestCase {
   func testInventoryCleanupFaultWinsAtDeliveryAfterObservationAdmission() throws {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: gate)
+      admission: admission,
+      storageGate: gate,
+      testMultiWallet: testMultiWalletStore())
     let entered = expectation(description: "inventory observation admitted")
     let replied = expectation(description: "cleanup fault delivered")
     let release = DispatchSemaphore(value: 0)
@@ -2659,8 +2372,9 @@ final class VaultTests: XCTestCase {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
@@ -2737,8 +2451,9 @@ final class VaultTests: XCTestCase {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let previousDelay = bridge.testAutoLockDelay()
@@ -2818,8 +2533,9 @@ final class VaultTests: XCTestCase {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
@@ -3201,8 +2917,9 @@ final class VaultTests: XCTestCase {
     }
     let rootBefore = keychain.syntheticRecord()
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
@@ -3316,9 +3033,13 @@ final class VaultTests: XCTestCase {
   }
 
   func testRecoveryPreflightRetainsRootThroughRefusedPresentationReply() throws {
-    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate(), keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: gate)
+    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+    let (store, keychain, directory) = try actualMultiWalletStore(installWallet: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      storageGate: gate,
+      testMultiWallet: store)
     let entered = expectation(description: "recovery preflight admitted"), replied = expectation(description: "no presenter reply")
     let release = DispatchSemaphore(value: 0)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testInventory: {
@@ -3336,18 +3057,22 @@ final class VaultTests: XCTestCase {
     expectRemovalBlocked(gate, by: .busy)
     onMain { coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) } }
     release.signal(); wait(for: [replied], timeout: 8)
-    XCTAssertTrue(keychain.contexts.isEmpty)
+    XCTAssertTrue(keychain.readPolicies.isEmpty)
     let removal = try gate.reserveRemoval(); removal.close()
   }
 
   func testPrivateAddressRootExcludesRemovalBeforeReadAndUntilHiddenAck() throws {
-    let admission = IOSRustAdmission(), keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let admission = IOSRustAdmission()
+    let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(
+      sessions: FaultVaultSessions(), admission: admission)
+    // Fixture addDraft performs two fresh Root64 reads: authorizeDraftPIN and
+    // commitAuthorizedDraft (MultiWallet.swift:1225, :1311).
+    let setupReads = keychain.readPolicies.count
+    XCTAssertEqual(setupReads, 2)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
-    create(coordinator)
     _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let arguments: [String: Any] = ["version": 1, "id": String(repeating: "b", count: 64)]
     XCTAssertNotNil((bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])?["handle"])
@@ -3355,7 +3080,8 @@ final class VaultTests: XCTestCase {
     _ = bridgeCall(messenger, "cancelVaultAddressScan", arguments)
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
     _ = bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments)
-    XCTAssertTrue(keychain.contexts.isEmpty)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads,
+      "Address scan and hidden ACK read no protected Keychain record")
     let removal = try coordinator.storageGate.reserveRemoval(); removal.close()
   }
 
@@ -3393,8 +3119,10 @@ final class VaultTests: XCTestCase {
 
   func testUserLockWaitsForTheExactResourceRootAndAnswersBothCallers() throws {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: gate)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      storageGate: gate,
+      testMultiWallet: testMultiWalletStore())
     let effects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }
     let bridge = NativeBridge(testPrivateWorkEffects: effects, testVault: coordinator, admission: admission,
       testPresentationSafe: { true })
@@ -3464,8 +3192,11 @@ final class VaultTests: XCTestCase {
 
   func testExpiredUserLockFaultsTheNativeCleanupItStillWaitsFor() throws {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate(), clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: gate, now: clock.now)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      storageGate: gate,
+      now: clock.now,
+      testMultiWallet: testMultiWalletStore())
     let effects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }
     let bridge = NativeBridge(testPrivateWorkEffects: effects, testVault: coordinator,
       admission: admission, testPresentationSafe: { true })
@@ -3493,8 +3224,10 @@ final class VaultTests: XCTestCase {
 
   func testEachLockAnswerKeepsItsChannelReply() {
     let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
       testVault: coordinator, admission: admission, testPresentationSafe: { true })
     let messenger = NativeBridgeTestMessenger()
@@ -3517,9 +3250,10 @@ final class VaultTests: XCTestCase {
       let (store, _, directory) = try actualMultiWalletStore()
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: gate,
-        testMultiWallet: store)
+      let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      storageGate: gate,
+      testMultiWallet: store)
       let work = IOSTestPrivateWork(), effects = IOSPrivateWorkEffects { _ in work }
       let bridge = NativeBridge(testPrivateWorkEffects: effects, testVault: coordinator,
         admission: admission, testMultiWallet: store)
@@ -3597,8 +3331,9 @@ final class VaultTests: XCTestCase {
       }
       let gate = IOSVaultStorageGate()
       let coordinator = IOSVaultCoordinator(
-        testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-        storageGate: gate, sessions: sessions)
+        storageGate: gate,
+        sessions: sessions,
+        testMultiWallet: testMultiWalletStore())
       let delivered = expectation(description: "voting refused before review publication")
       var token = VaultNativeToken()
       withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
@@ -3630,8 +3365,9 @@ final class VaultTests: XCTestCase {
     }
     let gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      storageGate: gate, sessions: sessions)
+      storageGate: gate,
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     let delivered = expectation(description: "batch refused before review publication")
     var token = VaultNativeToken()
     withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
@@ -3661,8 +3397,9 @@ final class VaultTests: XCTestCase {
     }
     let gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      storageGate: gate, sessions: sessions)
+      storageGate: gate,
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     let delivered = expectation(description: "ordinary send refused before review publication")
     var token = VaultNativeToken()
     withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
@@ -3686,8 +3423,9 @@ final class VaultTests: XCTestCase {
       return refused
     }
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      storageGate: IOSVaultStorageGate(), sessions: sessions)
+      storageGate: IOSVaultStorageGate(),
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     let drained = expectation(description: "review drained")
     var token = VaultNativeToken()
     withUnsafeMutableBytes(of: &token) { $0[0] = 0x42 }
@@ -4010,9 +3748,9 @@ final class VaultTests: XCTestCase {
     let gate = IOSVaultStorageGate(), other = IOSVaultStorageGate()
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      storageGate: gate, sessions: sessions)
+      storageGate: gate,
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     let foreign = try other.reserveOwner(), stale = try gate.reserveOwner()
     stale.close()
     onMain {
@@ -4031,9 +3769,9 @@ final class VaultTests: XCTestCase {
     for kind in ["root", "observation", "removal"] {
       let blockedGate = IOSVaultStorageGate(), blockedSessions = FaultVaultSessions()
       let blocked = IOSVaultCoordinator(
-        testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(),
-        storageGate: blockedGate, sessions: blockedSessions)
+        storageGate: blockedGate,
+        sessions: blockedSessions,
+        testMultiWallet: testMultiWalletStore())
       let root = kind == "root" ? try blockedGate.reserveOwner() : nil
       let observation = kind == "observation" ? try blockedGate.acquireObservation() : nil
       let removal = kind == "removal" ? try blockedGate.reserveRemoval() : nil
@@ -4156,588 +3894,31 @@ final class VaultTests: XCTestCase {
     let removal = try gate.reserveRemoval(); removal.close()
   }
 
-  func testCoordinatorRemovalRetainsExclusionThroughTerminalReply() throws {
-    let gate = IOSVaultStorageGate(), keychain = RemovalKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(present: true), storageGate: gate)
-    let finished = expectation(description: "removal terminal reply")
-    onMain {
-      coordinator.didBecomeActive()
-      coordinator.removeConfirmedVault { result in
-        XCTAssertNil(result.failure)
-        XCTAssertTrue(gate.removalPending)
-        coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) }
-        coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .busy) }
-        finished.fulfill()
-      }
-    }
-    wait(for: [finished], timeout: 8)
-    onMain { XCTAssertFalse(gate.removalPending) }
-    let root = try gate.reserveOwner(); root.close()
-  }
 
-  func testRemovalUsesExactNoninteractiveIdentityAndVerifiesCustodyBeforeMarker() {
-    let keychain = RemovalKeychain()
-    let marker = SyntheticVaultExpectations(present: true)
-    marker.onRemoval = { keychain.events.append("marker-delete"); XCTAssertFalse(keychain.present) }
-    XCTAssertNil(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "marker-delete", "key-absence"])
-    XCTAssertEqual(keychain.contexts.count, 5)
-    XCTAssertEqual(keychain.metadataQueries,
-                   IOSVaultIdentity.known + [.bound] + IOSVaultIdentity.known + IOSVaultIdentity.known)
-    XCTAssertFalse(marker.present)
-    XCTAssertEqual(keychain.neighbor, Data("public-neighbor-fixture".utf8))
-    keychain.events.removeAll()
-    XCTAssertNil(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure)
-    XCTAssertFalse(keychain.events.contains("key-delete"))
-  }
 
-  func testRemovalPreservesExpectationForEveryKeychainDeleteOrAbsenceFailure() {
-    for status in [errSecAuthFailed, errSecInteractionNotAllowed, errSecNotAvailable, errSecUserCanceled, errSecDecode, errSecParam] {
-      let keychain = RemovalKeychain()
-      let marker = SyntheticVaultExpectations(present: true)
-      keychain.deleteStatus = status
-      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
-      XCTAssertEqual(keychain.events, ["key-delete"])
-      XCTAssertTrue(marker.present)
-    }
-    for status in [errSecSuccess, errSecAuthFailed, errSecInteractionNotAllowed, errSecNotAvailable, errSecDecode, errSecParam] {
-      let keychain = RemovalKeychain()
-      let marker = SyntheticVaultExpectations(present: true)
-      keychain.observationStatuses = [status]
-      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
-      XCTAssertEqual(keychain.events, ["key-delete", "key-absence"])
-      XCTAssertTrue(marker.present)
-    }
-    let keychain = RemovalKeychain()
-    let marker = SyntheticVaultExpectations(present: true)
-    keychain.observationStatuses = [errSecItemNotFound]
-    keychain.observationResult = [:] as CFDictionary
-    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
-    XCTAssertTrue(marker.present)
-  }
 
-  func testRemovalDiagnosticPreservesRawKeychainFailureWithoutChangingPolicy() throws {
-    for status in [errSecAuthFailed, errSecInteractionNotAllowed, errSecNotAvailable, errSecUserCanceled, errSecParam] {
-      for deleting in [false, true] {
-        let keychain = RemovalKeychain(), marker = SyntheticVaultExpectations(present: true)
-        let trace = IOSRetirementDiagnosticTrace(), prepared = try marker.prepareRemoval()
-        if deleting { keychain.deleteStatus = status } else { keychain.observationStatuses = [status] }
-        XCTAssertThrowsError(try IOSVaultRemoval.mutateHeld(keychain: keychain, prepared: prepared, diagnostics: trace))
-        XCTAssertEqual(trace.wire?["phase"] as? String,
-          deleting ? "retirement-keychain-delete" : "retirement-keychain-absence")
-        XCTAssertEqual(trace.wire?["osStatus"] as? Int32, status)
-        XCTAssertEqual(Set(trace.wire!.keys), ["version", "phase", "osStatus"])
-        XCTAssertTrue(marker.present)
-        try prepared.close()
-      }
-    }
-    let unknown = RemovalKeychain(), existing = SyntheticVaultExpectations(present: true)
-    unknown.initialObservationStatus = errSecNotAvailable
-    let failed = IOSRetirementDiagnosticTrace(), held = try existing.prepareRemoval()
-    XCTAssertThrowsError(try IOSVaultRemoval.mutateHeld(keychain: unknown, prepared: held, diagnostics: failed))
-    XCTAssertEqual(failed.wire?["phase"] as? String, "retirement-keychain-presence")
-    XCTAssertEqual(failed.wire?["osStatus"] as? Int32, errSecNotAvailable)
-    XCTAssertTrue(unknown.present); XCTAssertTrue(existing.present)
-    try held.close()
-    let keychain = RemovalKeychain(), marker = SyntheticVaultExpectations(present: true)
-    let trace = IOSRetirementDiagnosticTrace(), prepared = try marker.prepareRemoval()
-    try IOSVaultRemoval.mutateHeld(keychain: keychain, prepared: prepared, diagnostics: trace)
-    try prepared.close()
-    XCTAssertNil(trace.wire)
-  }
 
-  func testRemovalFinalInventoryDiagnosticObservesExistingQueryWithoutAddingOne() {
-    for status in [errSecSuccess, errSecInteractionNotAllowed, errSecNotAvailable] {
-      let keychain = RemovalKeychain(), trace = IOSRetirementDiagnosticTrace()
-      keychain.initialObservationStatus = status
-      let observed = IOSVaultInventory.observe(keychain: keychain,
-        expectations: SyntheticVaultExpectations(present: false), retirementDiagnostics: trace)
-      XCTAssertNotEqual(observed.state, .empty)
-      XCTAssertEqual(trace.wire?["phase"] as? String, "retirement-final-inventory")
-      XCTAssertEqual(trace.wire?["osStatus"] as? Int32, status)
-      XCTAssertEqual(keychain.metadataQueries.count, 1)
-    }
-    let absent = RemovalKeychain(), trace = IOSRetirementDiagnosticTrace()
-    absent.present = false
-    XCTAssertEqual(IOSVaultInventory.observe(keychain: absent,
-      expectations: SyntheticVaultExpectations(present: false), retirementDiagnostics: trace).state, .empty)
-    XCTAssertNil(trace.wire)
-    XCTAssertEqual(absent.metadataQueries.count, 1)
-  }
 
-  func testRemovalRefusesMalformedExpectationAndUnconfirmedDeletionWithoutReadingSecrets() {
-    for failure in [IOSVaultFailure.corrupt, .unavailable, .storage] {
-      let keychain = RemovalKeychain()
-      let marker = SyntheticVaultExpectations(present: true)
-      marker.readFailure = failure
-      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
-      XCTAssertTrue(keychain.events.isEmpty)
-      XCTAssertTrue(marker.present)
-    }
-    let keychain = RemovalKeychain()
-    let marker = SyntheticVaultExpectations(present: true)
-    keychain.deleteNoop = true
-    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
-    XCTAssertTrue(keychain.present)
-    XCTAssertTrue(marker.present)
-  }
 
-  func testExplicitRemovalCanFinishMissingCustodyOrMarkerWithoutRepair() {
-    let keychain = RemovalKeychain()
-    let marker = SyntheticVaultExpectations(present: true)
-    keychain.present = false
-    keychain.deleteStatus = errSecItemNotFound
-    XCTAssertNil(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure)
-    XCTAssertFalse(marker.present)
-    let orphan = RemovalKeychain()
-    XCTAssertNil(IOSVaultRemoval.perform(keychain: orphan, expectations: marker).failure)
-    XCTAssertFalse(orphan.present)
-    XCTAssertFalse(marker.present)
-    XCTAssertEqual(orphan.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
-  }
 
-  func testRemovalCannotReportSuccessAfterMarkerOrFinalAbsenceFailure() {
-    for afterUnlink in [false, true] {
-      let keychain = RemovalKeychain()
-      let marker = SyntheticVaultExpectations(present: true)
-      marker.removalFailure = !afterUnlink
-      marker.failAfterRemoval = afterUnlink
-      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
-      XCTAssertFalse(keychain.present)
-      XCTAssertEqual(marker.present, !afterUnlink)
-      XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence"])
-    }
-    let keychain = RemovalKeychain()
-    let marker = SyntheticVaultExpectations(present: true)
-    keychain.observationStatuses = [errSecItemNotFound, errSecItemNotFound, errSecNotAvailable]
-    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
-    XCTAssertFalse(marker.present)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
-  }
 
-  func testFileRemovalDeletesOnlyTheValidFixedMarkerAndNeverCreatesStorage() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let directory = root.appendingPathComponent("vault", isDirectory: true)
-    let protection = SyntheticVaultFileProtection()
-    let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
-    XCTAssertNoThrow(try marker.removeVerified())
-    XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
-    try marker.commitNew()
-    let neighbor = directory.appendingPathComponent("neighbor")
-    try Data("neighbor-fixture".utf8).write(to: neighbor)
-    try marker.removeVerified()
-    XCTAssertFalse(try marker.read())
-    XCTAssertEqual(try Data(contentsOf: neighbor), Data("neighbor-fixture".utf8))
-    XCTAssertNoThrow(try marker.removeVerified())
-  }
 
-  func testFileRemovalFailureCutsNeverClaimSuccessAndPreserveNeighbors() throws {
-    for stage in ["open", "unlink", "sync", "absence", "directory", "close"] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let protection = SyntheticVaultFileProtection()
-      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
-      try marker.commitNew()
-      let neighbor = marker.directory.appendingPathComponent("neighbor")
-      try Data("neighbor-fixture".utf8).write(to: neighbor)
-      var reached = false
-      marker.testBeforeRemoval = { step in
-        if step == stage { reached = true; throw IOSVaultFailure.storage }
-      }
-      XCTAssertThrowsError(try marker.removeVerified())
-      XCTAssertTrue(reached)
-      XCTAssertEqual(try marker.read(), ["open", "unlink"].contains(stage))
-      XCTAssertEqual(try Data(contentsOf: neighbor), Data("neighbor-fixture".utf8))
-    }
-  }
 
-  func testReinstalledVaultRemovalRetiresOnlyCurrentKeychainWithoutCreatingMarker() throws {
-    for existingDirectory in [false, true] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"),
-        testProtection: SyntheticVaultFileProtection())
-      let neighbor = marker.directory.appendingPathComponent("neighbor")
-      if existingDirectory {
-        try marker.commitNew()
-        try FileManager.default.removeItem(at: marker.directory.appendingPathComponent("vault.expected"))
-        try Data("public-neighbor-fixture".utf8).write(to: neighbor)
-      }
-      let keychain = RemovalKeychain()
-      let prepared = try marker.prepareRemoval()
-      XCTAssertNil(prepared.form)
-      // Preparation and cancelling its confirmation leave the item untouched.
-      try prepared.requireCurrent(); try prepared.close()
-      XCTAssertTrue(keychain.present)
-      XCTAssertTrue(keychain.events.isEmpty)
-      XCTAssertNil(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure)
-      XCTAssertFalse(keychain.present)
-      XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
-      XCTAssertNil(try marker.readForm())
-      XCTAssertNil(try marker.readPendingCreation())
-      if existingDirectory {
-        XCTAssertEqual(try Data(contentsOf: neighbor), Data("public-neighbor-fixture".utf8))
-      } else { XCTAssertFalse(FileManager.default.fileExists(atPath: root.path)) }
-    }
-  }
 
-  func testMarkerlessRemovalRefusesNewMarkerJournalOrDirectoryBeforeDeletion() throws {
-    for variant in ["new-directory", "replacement-directory", "marker", "journal", "temporary"] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"),
-        testProtection: SyntheticVaultFileProtection())
-      if variant != "new-directory" {
-        try marker.commitNew()
-        try FileManager.default.removeItem(at: marker.directory.appendingPathComponent("vault.expected"))
-      }
-      let prepared = try marker.prepareRemoval()
-      switch variant {
-      case "replacement-directory":
-        try FileManager.default.moveItem(at: marker.directory, to: root.appendingPathComponent("retained"))
-        try marker.commitNew()
-      case "journal": _ = try marker.prepareCreation(.mainnet)
-      case "temporary":
-        try Data().write(to: marker.directory.appendingPathComponent(".creation-foreign.prepare.tmp"))
-      default: try marker.commitNew()
-      }
-      let keychain = RemovalKeychain()
-      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage, variant)
-      XCTAssertTrue(keychain.present, variant)
-      XCTAssertTrue(keychain.events.isEmpty, variant)
-    }
-  }
 
-  func testMarkerlessRemovalPreservesPreexistingCreationArtifacts() throws {
-    for variant in ["journal", "prepare-temporary", "marker-temporary"] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"),
-        testProtection: SyntheticVaultFileProtection())
-      try marker.commitNew()
-      try FileManager.default.removeItem(at: marker.directory.appendingPathComponent("vault.expected"))
-      let artifact: URL
-      if variant == "journal" {
-        _ = try marker.prepareCreation(.mainnet)
-        artifact = marker.directory.appendingPathComponent("vault.creation.pending")
-      } else {
-        let name = variant == "prepare-temporary"
-          ? ".creation-" + String(repeating: "a", count: 64) + ".prepare.tmp"
-          : ".creation-marker-" + UUID().uuidString + ".tmp"
-        artifact = marker.directory.appendingPathComponent(name)
-        try Data().write(to: artifact)
-        XCTAssertEqual(chmod(artifact.path, 0o600), 0)
-      }
-      let before = try Data(contentsOf: artifact)
-      let keychain = RemovalKeychain()
-      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
-      XCTAssertTrue(keychain.present)
-      XCTAssertTrue(keychain.events.isEmpty)
-      XCTAssertEqual(try Data(contentsOf: artifact), before)
-      XCTAssertNil(try marker.readForm())
-    }
-  }
 
-  func testMarkerlessRemovalPreservesCustodyWhenDeleteOrAbsenceCannotBeConfirmed() throws {
-    for variant in ["delete", "noop", "absence"] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"),
-        testProtection: SyntheticVaultFileProtection())
-      let keychain = RemovalKeychain()
-      if variant == "delete" { keychain.deleteStatus = errSecInteractionNotAllowed }
-      if variant == "noop" { keychain.deleteNoop = true }
-      if variant == "absence" { keychain.observationStatuses = [errSecNotAvailable] }
-      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, expectations: marker).failure, .storage)
-      XCTAssertEqual(keychain.present, variant != "absence")
-      XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
-    }
-  }
 
-  func testMarkerlessRemovalNeverDeletesAReplacementMarkerAfterKeychainDeletion() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"),
-      testProtection: SyntheticVaultFileProtection())
-    let prepared = try marker.prepareRemoval()
-    let keychain = RemovalKeychain()
-    keychain.onDelete = { try marker.commitNew() }
-    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
-    XCTAssertFalse(keychain.present)
-    XCTAssertTrue(try marker.read())
-  }
 
-  func testPreparedFileRemovalHoldsReadOnlyIdentityUntilExplicitClose() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let protection = SyntheticVaultFileProtection()
-    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
-    try marker.commitNew()
-    let path = marker.directory.appendingPathComponent("vault.expected")
-    let before = try Data(contentsOf: path)
-    let prepared = try marker.prepareRemoval()
-    try prepared.requireCurrent()
-    try prepared.close(); try prepared.close()
-    XCTAssertEqual(try Data(contentsOf: path), before)
-    XCTAssertTrue(try marker.read())
-    let keychain = RemovalKeychain()
-    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
-    XCTAssertTrue(keychain.events.isEmpty)
-    XCTAssertTrue(keychain.present)
-  }
 
-  func testPreparedFileRemovalRefusesReplacementBeforeAnyKeychainMutation() throws {
-    for directorySwap in [false, true] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let protection = SyntheticVaultFileProtection()
-      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
-      try marker.commitNew()
-      let prepared = try marker.prepareRemoval()
-      let original = directorySwap ? marker.directory : marker.directory.appendingPathComponent("vault.expected")
-      let retained = root.appendingPathComponent("retained")
-      try FileManager.default.moveItem(at: original, to: retained)
-      try marker.commitNew()
-      let keychain = RemovalKeychain()
-      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
-      XCTAssertTrue(keychain.events.isEmpty)
-      XCTAssertTrue(keychain.present)
-      XCTAssertTrue(try marker.read())
-      XCTAssertTrue(FileManager.default.fileExists(atPath: retained.path))
-    }
-  }
 
-  func testPreparedFileRemovalRefusesAlteredMarkerBeforeAnyKeychainMutation() throws {
-    for variant in ["bytes", "mode", "hardlink", "protection", "backup"] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let protection = SyntheticVaultFileProtection()
-      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
-      try marker.commitNew()
-      let prepared = try marker.prepareRemoval()
-      let path = marker.directory.appendingPathComponent("vault.expected")
-      switch variant {
-      case "bytes":
-        let descriptor = open(path.path, O_WRONLY | O_NOFOLLOW)
-        XCTAssertGreaterThanOrEqual(descriptor, 0)
-        let bytes = Data(repeating: 0, count: 16)
-        let count = bytes.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
-        XCTAssertEqual(count, 16); XCTAssertEqual(Darwin.close(descriptor), 0)
-      case "mode": XCTAssertEqual(chmod(path.path, 0o644), 0)
-      case "hardlink": XCTAssertEqual(link(path.path, marker.directory.appendingPathComponent("alias").path), 0)
-      case "protection": try protection.remove(path)
-      default:
-        var url = path; var attributes = URLResourceValues(); attributes.isExcludedFromBackup = false
-        try url.setResourceValues(attributes)
-      }
-      let keychain = RemovalKeychain()
-      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
-      XCTAssertTrue(keychain.events.isEmpty)
-      XCTAssertTrue(keychain.present)
-      XCTAssertTrue(FileManager.default.fileExists(atPath: path.path))
-    }
-  }
 
-  func testPreparedFileRemovalRechecksIdentityAfterPathBasedAttributeLookup() throws {
-    for directorySwap in [false, true] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let protection = SyntheticVaultFileProtection()
-      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
-      try marker.commitNew()
-      let prepared = try marker.prepareRemoval()
-      let original = directorySwap ? marker.directory : marker.directory.appendingPathComponent("vault.expected")
-      var reached = false
-      protection.onVerify = { url in
-        guard url == original else { return }
-        protection.onVerify = nil; reached = true
-        try FileManager.default.moveItem(at: original, to: root.appendingPathComponent("retained"))
-        try marker.commitNew()
-      }
-      let keychain = RemovalKeychain()
-      XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
-      XCTAssertTrue(reached)
-      XCTAssertTrue(keychain.events.isEmpty)
-      XCTAssertTrue(try marker.read())
-    }
-  }
 
-  func testPreparedFileRemovalPreservesReplacementAfterKeychainDeletion() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let protection = SyntheticVaultFileProtection()
-    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
-    try marker.commitNew()
-    let prepared = try marker.prepareRemoval()
-    let keychain = RemovalKeychain()
-    keychain.onDelete = {
-      let path = marker.directory.appendingPathComponent("vault.expected")
-      try FileManager.default.moveItem(at: path, to: root.appendingPathComponent("retained"))
-      try marker.commitNew()
-    }
-    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
-    XCTAssertFalse(keychain.present)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence"])
-    XCTAssertTrue(try marker.read())
-  }
 
-  func testPreparedFileRemovalCannotAcceptDirectoryReplacementAtFinalCheck() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let protection = SyntheticVaultFileProtection()
-    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
-    try marker.commitNew()
-    let prepared = try marker.prepareRemoval()
-    var reached = false
-    marker.testBeforeRemoval = { step in
-      guard step == "directory" else { return }
-      reached = true
-      try FileManager.default.moveItem(at: marker.directory, to: root.appendingPathComponent("retained"))
-      try marker.commitNew()
-    }
-    let keychain = RemovalKeychain()
-    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
-    XCTAssertTrue(reached)
-    XCTAssertFalse(keychain.present)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence"])
-    XCTAssertTrue(try marker.read())
-  }
 
-  func testPreparedFileRemovalCloseFailureCannotPublishSuccessOrRetryConsumedDescriptors() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let protection = SyntheticVaultFileProtection()
-    let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
-    try marker.commitNew()
-    let prepared = try marker.prepareRemoval()
-    var closeAttempts = 0
-    marker.testBeforeRemoval = { step in
-      if step == "close" { closeAttempts += 1; throw IOSVaultFailure.storage }
-    }
-    let keychain = RemovalKeychain()
-    XCTAssertEqual(IOSVaultRemoval.perform(keychain: keychain, prepared: prepared).failure, .storage)
-    XCTAssertEqual(closeAttempts, 1)
-    XCTAssertFalse(try marker.read())
-    XCTAssertFalse(keychain.present)
-    try prepared.close()
-    XCTAssertEqual(closeAttempts, 1)
-    XCTAssertThrowsError(try prepared.requireAbsent())
-  }
 
-  func testFileRemovalRefusesCorruptRelaxedLinkedOrSpecialMarkers() throws {
-    for variant in ["corrupt", "mode", "hardlink", "symlink", "fifo", "directory", "protection", "backup"] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let protection = SyntheticVaultFileProtection()
-      let marker = IOSFileVaultExpectations(testDirectory: root.appendingPathComponent("vault"), testProtection: protection)
-      try marker.commitNew()
-      let path = marker.directory.appendingPathComponent("vault.expected")
-      let neighbor = marker.directory.appendingPathComponent("neighbor")
-      try Data("neighbor-fixture".utf8).write(to: neighbor)
-      switch variant {
-      case "corrupt": try Data(repeating: 0, count: 16).write(to: path)
-      case "mode": XCTAssertEqual(chmod(path.path, 0o644), 0)
-      case "hardlink": XCTAssertEqual(link(path.path, marker.directory.appendingPathComponent("alias").path), 0)
-      case "symlink": XCTAssertEqual(unlink(path.path), 0); XCTAssertEqual(symlink(neighbor.path, path.path), 0)
-      case "fifo": XCTAssertEqual(unlink(path.path), 0); XCTAssertEqual(mkfifo(path.path, 0o600), 0)
-      case "directory": XCTAssertEqual(unlink(path.path), 0); XCTAssertEqual(mkdir(path.path, 0o700), 0)
-      case "protection": try protection.remove(path)
-      default:
-        var url = path; var values = URLResourceValues(); values.isExcludedFromBackup = false
-        try url.setResourceValues(values)
-      }
-      XCTAssertThrowsError(try marker.removeVerified())
-      var info = stat()
-      XCTAssertEqual(lstat(path.path, &info), 0)
-      XCTAssertEqual(try Data(contentsOf: neighbor), Data("neighbor-fixture".utf8))
-    }
-  }
 
-  func testConfirmedRemovalDrainsAcrossBackgroundAndRejectsReentrantUse() {
-    let keychain = RemovalKeychain()
-    let marker = SyntheticVaultExpectations(present: true)
-    let entered = expectation(description: "removal entered")
-    let finished = expectation(description: "removal finished")
-    let cancelled = expectation(description: "cancel joined removal drain")
-    let drain = DispatchSemaphore(value: 0)
-    marker.onRemoval = { entered.fulfill(); _ = drain.wait(timeout: .now() + 8) }
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-    onMain {
-      coordinator.installSelectedReauthorization { _, completion in
-        completion(.failure(.custodyMissing))
-      }
-    }
-    onMain {
-      coordinator.didBecomeActive()
-      coordinator.removeConfirmedVault { result in
-        XCTAssertNil(result.failure); finished.fulfill()
-      }
-    }
-    wait(for: [entered], timeout: 8)
-    onMain {
-      XCTAssertTrue(coordinator.isBusy)
-      coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .busy) }
-      coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .busy) }
-      coordinator.stop()
-      coordinator.cancel { XCTAssertNil($0.failure); cancelled.fulfill() }
-      XCTAssertTrue(coordinator.isBusy)
-    }
-    drain.signal()
-    wait(for: [finished, cancelled], timeout: 8)
-    let idle = expectation(for: NSPredicate { _, _ in
-      self.onMainValue { !coordinator.isBusy }
-    }, evaluatedWith: nil)
-    wait(for: [idle], timeout: 8)
-    onMain { XCTAssertFalse(coordinator.isBusy) }
-    XCTAssertFalse(marker.present)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
-    onMain { coordinator.didBecomeActive() }
-    XCTAssertNil(revealPhrase(coordinator, expected: .custodyMissing))
-  }
 
-  func testRemovalFailureLatchesCoordinatorClosedEvenIfPublicStorageAppearsEmpty() {
-    let keychain = RemovalKeychain()
-    let marker = SyntheticVaultExpectations(present: true)
-    marker.failAfterRemoval = true
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-    let finished = expectation(description: "failed removal drained")
-    onMain {
-      coordinator.didBecomeActive()
-      coordinator.removeConfirmedVault { result in
-        XCTAssertEqual(result.failure, .storage); XCTAssertTrue(coordinator.hasCleanupFault); finished.fulfill()
-      }
-    }
-    wait(for: [finished], timeout: 8)
-    XCTAssertFalse(keychain.present)
-    XCTAssertFalse(marker.present)
-    let events = keychain.events
-    onMain {
-      coordinator.stop(); coordinator.didBecomeActive()
-      coordinator.removeConfirmedVault { XCTAssertEqual($0.failure, .storage) }
-      coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .storage) }
-    }
-    XCTAssertEqual(keychain.events, events)
-  }
 
-  func testAcceptedRemovalWithoutExpectationRetiresAuthenticatedCustody() {
-    let keychain = RemovalKeychain()
-    let marker = SyntheticVaultExpectations()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-    let finished = expectation(description: "missing expectation removal completed")
-    onMain {
-      coordinator.didBecomeActive()
-      coordinator.removeConfirmedVault { result in
-        XCTAssertNil(result.failure)
-        XCTAssertFalse(coordinator.hasCleanupFault)
-        finished.fulfill()
-      }
-    }
-    wait(for: [finished], timeout: 8)
-    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
-    XCTAssertFalse(keychain.present)
-    XCTAssertFalse(marker.present)
-  }
 
   private func receiveCases() -> [[String: Any]] {
     let document = try! JSONSerialization.jsonObject(with: fixture("receive-addresses", "json")) as! [String: Any]
@@ -5195,8 +4376,8 @@ final class VaultTests: XCTestCase {
   func testPassphrasePendingStatusNeverPublishesBaseOrPassphrase() {
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions)
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     sessions.passphraseStatusOverride = {
       VaultPassphraseContextStateResult(status: 4, kind: 1, generation: 0)
     }
@@ -5367,10 +4548,8 @@ final class VaultTests: XCTestCase {
 
   func testPassphraseCancelKeepsExactTokenAcrossExpiredAndPendingUntilTerminalDrain() {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let (coordinator, _, _, _) = installedMultiWalletCoordinator(sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
     let terminal = expectation(description: "pending passphrase retires after exact drain")
     beginPassphrase(coordinator) { result in
       XCTAssertEqual(result.failure, .cancelled); terminal.fulfill()
@@ -5398,10 +4577,8 @@ final class VaultTests: XCTestCase {
 
   func testPassphraseCancelKeepsExactTokenAcrossRepeatedPendingUntilTerminalDrain() {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let (coordinator, _, _, _) = installedMultiWalletCoordinator(sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
     let terminal = expectation(description: "pending passphrase retires")
     beginPassphrase(coordinator) { result in
       XCTAssertEqual(result.failure, .cancelled); terminal.fulfill()
@@ -5478,10 +4655,8 @@ final class VaultTests: XCTestCase {
 
   func testPassphraseCancelPollingNeverBlocksMainRetirement() {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let (coordinator, _, _, _) = installedMultiWalletCoordinator(sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
     let terminal = expectation(description: "pending passphrase retires")
     beginPassphrase(coordinator) { result in
       XCTAssertEqual(result.failure, .cancelled); terminal.fulfill()
@@ -6187,9 +5362,8 @@ final class VaultTests: XCTestCase {
     }
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions, testMultiWallet: store)
+      sessions: sessions,
+      testMultiWallet: store)
     installFixedSelectedReauthorization(on: coordinator, store: store)
     onMain { coordinator.didBecomeActive() }
 
@@ -6229,9 +5403,9 @@ final class VaultTests: XCTestCase {
     XCTAssertNotEqual(vault_viewing_status(), 0)
 
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      admission: admission, sessions: sessions, testMultiWallet: store)
+      admission: admission,
+      sessions: sessions,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
@@ -6319,105 +5493,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 1)
   }
 
-  func testSimulatorKeychainReturnedAttributesValidateExactFalseSynchronization() throws {
-#if targetEnvironment(simulator)
-    let suffix = UUID().uuidString.lowercased()
-    let identity = IOSVaultIdentity(
-      service: "com.keplr.vizor.vault.tests.vault.\(suffix)",
-      account: "public-synthetic-\(suffix)",
-      marker: Data("vault-tests/attribute-measurement/\(suffix)".utf8))
-    XCTAssertFalse(IOSVaultIdentity.known.contains(identity))
-
-    let record = CurrentCustodyFixture.mainnetRecord
-    XCTAssertEqual(record.count, IOSVaultQueries.payloadBytes)
-    let access = try XCTUnwrap(SecAccessControlCreateWithFlags(
-      nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [], nil))
-    let addition: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: identity.service,
-      kSecAttrAccount as String: identity.account,
-      kSecAttrSynchronizable as String: false,
-      kSecUseDataProtectionKeychain as String: true,
-      kSecAttrAccessControl as String: access,
-      kSecAttrGeneric as String: identity.marker,
-      kSecValueData as String: record,
-    ]
-    XCTAssertEqual(addition[kSecAttrSynchronizable as String] as? Bool, false)
-    let addStatus = SecItemAdd(addition as CFDictionary, nil)
-    XCTAssertEqual(addStatus, errSecSuccess)
-    guard addStatus == errSecSuccess else { return }
-
-    let exactIdentity: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: identity.service,
-      kSecAttrAccount as String: identity.account,
-      kSecAttrSynchronizable as String: false,
-      kSecUseDataProtectionKeychain as String: true,
-    ]
-    defer {
-      let deleted = SecItemDelete(exactIdentity as CFDictionary)
-      XCTAssertEqual(deleted, errSecSuccess)
-      let absent = SecItemCopyMatching(exactIdentity as CFDictionary, nil)
-      XCTAssertEqual(absent, errSecItemNotFound)
-      print("KEYCHAIN_ATTRIBUTE_MEASUREMENT cleanup_deleted=\(deleted == errSecSuccess) cleanup_absent=\(absent == errSecItemNotFound)")
-    }
-
-    var retrieval = exactIdentity
-    retrieval[kSecMatchLimit as String] = kSecMatchLimitOne
-    retrieval[kSecReturnData as String] = true
-    retrieval[kSecReturnAttributes as String] = true
-    var raw: CFTypeRef?
-    let copyStatus = SecItemCopyMatching(retrieval as CFDictionary, &raw)
-    XCTAssertEqual(copyStatus, errSecSuccess)
-    guard copyStatus == errSecSuccess, let raw else { return }
-    XCTAssertEqual(CFGetTypeID(raw), CFDictionaryGetTypeID())
-    guard CFGetTypeID(raw) == CFDictionaryGetTypeID() else { return }
-    let attributes = unsafeBitCast(raw, to: CFDictionary.self)
-    func value(_ key: CFString) -> CFTypeRef? {
-      guard let pointer = CFDictionaryGetValue(
-        attributes, Unmanaged.passUnretained(key).toOpaque())
-      else { return nil }
-      return unsafeBitCast(pointer, to: CFTypeRef.self)
-    }
-    if let synchronizable = value(kSecAttrSynchronizable) {
-      XCTAssertTrue([
-        CFBooleanGetTypeID(), CFNumberGetTypeID(),
-      ].contains(CFGetTypeID(synchronizable)))
-    }
-    XCTAssertEqual(value(kSecAttrAccessible).map { CFGetTypeID($0) }, CFStringGetTypeID())
-    XCTAssertEqual(value(kSecAttrGeneric).map { CFGetTypeID($0) }, CFDataGetTypeID())
-    XCTAssertEqual(value(kSecAttrAccessControl).map { CFGetTypeID($0) }, SecAccessControlGetTypeID())
-    XCTAssertEqual(IOSVaultInventory.validateAttributes(
-      attributes, identity: identity, requireData: true).failure, .accessibilityMismatch)
-
-    let validated = IOSVaultInventory.validateSimulatorMeasurementAttributes(
-      attributes, identity: identity, requireData: true)
-    XCTAssertNil(validated.failure)
-    let returned = try XCTUnwrap(validated.data)
-    XCTAssertEqual(CFDataGetLength(returned), IOSVaultQueries.payloadBytes)
-    XCTAssertTrue(CFEqual(returned, record as CFData))
-    func typeName(_ value: CFTypeRef?) -> String {
-      guard let value else { return "absent" }
-      switch CFGetTypeID(value) {
-      case CFBooleanGetTypeID(): return "CFBoolean"
-      case CFNumberGetTypeID(): return "CFNumber"
-      case CFStringGetTypeID(): return "CFString"
-      case CFDataGetTypeID(): return "CFData"
-      case SecAccessControlGetTypeID(): return "SecAccessControl"
-      default: return "unexpected"
-      }
-    }
-    let accessibilityMatches = value(kSecAttrAccessible).map {
-      CFEqual($0, kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
-    } ?? false
-    let markerMatches = value(kSecAttrGeneric).map {
-      CFEqual($0, identity.marker as CFData)
-    } ?? false
-    print("KEYCHAIN_ATTRIBUTE_MEASUREMENT sync=\(typeName(value(kSecAttrSynchronizable))) false_or_zero=\(validated.failure == nil) pdmn=\(typeName(value(kSecAttrAccessible))) class=WhenUnlockedThisDeviceOnly class_match=\(accessibilityMatches) gena=\(typeName(value(kSecAttrGeneric))) marker_match=\(markerMatches) accc=\(typeName(value(kSecAttrAccessControl))) payload_bytes=\(CFDataGetLength(returned)) product_policy_rejected=A04")
-#else
-    XCTFail("The real-Keychain measurement must run on Simulator.")
-#endif
-  }
 
   func testPhraseRootFailureRetiresExactOwnerWithoutReadingWordsOrReset() throws {
     let sessions = FaultVaultSessions()
@@ -6945,7 +6020,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testAddressScanAliasStaysBoundUntilHiddenCleanup() {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+    let coordinator = IOSVaultCoordinator(testMultiWallet: testMultiWalletStore())
     let owner = addressOwner(coordinator, registry: IOSCameraAdmissionRegistry(), clock: VaultTestClock())
     var alias = ""
     onMain {
@@ -6972,8 +6047,8 @@ final class VaultTests: XCTestCase {
 
   func testAdoptedAddressBindsAFreshAliasAndARefusedBindingKeepsNoOwner() throws {
     for binds in [true, false] {
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      let (coordinator, _, _, _) = installedMultiWalletCoordinator(sessions: FaultVaultSessions())
+      onMain { coordinator.didBecomeActive() }
       let owner = addressOwner(coordinator, registry: IOSCameraAdmissionRegistry(), clock: VaultTestClock())
       let root = try coordinator.storageGate.reserveOwner()
       let admission = IOSCameraAdmission(token: 1, viewId: 1, handle: String(repeating: "1", count: 64), generation: 1, purpose: .unified)
@@ -7013,14 +6088,20 @@ final class VaultTests: XCTestCase {
 
   func testAddressCheckUsesProcessViewAndVerifiesAllSixOriginalVaultCases() {
     for entry in receiveCases() {
-      let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
-      onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: clock.now() + 300)
+      let sessions = FaultVaultSessions(), clock = VaultTestClock()
+      let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(
+        sessions: sessions, now: clock.now)
+      // Fixture addDraft performs two fresh Root64 reads: authorizeDraftPIN and
+      // commitAuthorizedDraft (MultiWallet.swift:1225, :1311).
+      let setupReads = keychain.readPolicies.count
+      XCTAssertEqual(setupReads, 2)
+      onMain { coordinator.didBecomeActive() }
       let registry = IOSCameraAdmissionRegistry()
       let owner = addressOwner(coordinator, registry: registry, clock: clock)
       let address = entry["address"] as! String
       let handle = acceptAddress(owner, registry: registry, address: address)
-      XCTAssertTrue(keychain.readPolicies.isEmpty)
+      XCTAssertEqual(keychain.readPolicies.count, setupReads,
+        "Address capture reads no protected Keychain record")
       let done = expectation(description: "viewing-context address derivation and exact cleanup")
       onMain { owner.verify(id: "address") { result in
         let value = try! result.get()
@@ -7036,7 +6117,8 @@ final class VaultTests: XCTestCase {
         done.fulfill()
       } }
       wait(for: [done], timeout: 8)
-      XCTAssertTrue(keychain.readPolicies.isEmpty)
+      XCTAssertEqual(keychain.readPolicies.count, setupReads,
+        "Address verification uses the process view without a protected Keychain read")
       XCTAssertEqual(sessions.resets, 0)
       XCTAssertFalse(coordinator.isBusy)
       onMain {
@@ -7050,9 +6132,13 @@ final class VaultTests: XCTestCase {
   }
 
   func testUnavailableViewingContextRejectsAddressWithoutProtectedReadOrReset() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(sessions: sessions)
+    // Fixture addDraft performs two fresh Root64 reads: authorizeDraftPIN and
+    // commitAuthorizedDraft (MultiWallet.swift:1225, :1311).
+    let setupReads = keychain.readPolicies.count
+    XCTAssertEqual(setupReads, 2)
+    onMain { coordinator.didBecomeActive() }
     let registry = IOSCameraAdmissionRegistry()
     let current = addressOwner(coordinator, registry: registry, clock: VaultTestClock())
     _ = acceptAddress(current, registry: registry, address: receiveCases()[1]["address"] as! String)
@@ -7060,14 +6146,15 @@ final class VaultTests: XCTestCase {
     let denied = expectation(description: "address process view unavailable")
     onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .native); denied.fulfill() } }
     wait(for: [denied], timeout: 8)
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads,
+      "Unavailable viewing context reads no protected Keychain record")
     acknowledgeAddress(current)
     XCTAssertFalse(current.hasCleanupFault)
     XCTAssertEqual(sessions.resets, 0)
   }
 
   func testAddressHiddenReceiptWaitsForRootChild() {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+    let coordinator = IOSVaultCoordinator(testMultiWallet: testMultiWalletStore())
     let current = addressOwner(coordinator, registry: IOSCameraAdmissionRegistry(), clock: VaultTestClock())
     let settled = expectation(description: "root child and work end joined")
     var receipt: Result<Bool, IOSVaultFailure>?
@@ -7087,7 +6174,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testAddressRegistrationEndFailureReachesExactHiddenCleanupReceipt() throws {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+    let coordinator = IOSVaultCoordinator(testMultiWallet: testMultiWalletStore())
     onMain { coordinator.didBecomeActive() }
     let work = FailingEndAddressWork()
     var protected = false
@@ -7106,8 +6193,8 @@ final class VaultTests: XCTestCase {
 
   func testAddressDeadlineRejectsAResultThatArrivesAfterIt() {
     let sessions = FaultVaultSessions(), clock = VaultTestClock()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+    let (coordinator, _, _, _) = installedMultiWalletCoordinator(sessions: sessions, now: clock.now)
+    onMain { coordinator.didBecomeActive() }
     let registry = IOSCameraAdmissionRegistry(), worker = DispatchQueue(label: "address-test-deadline")
     let current = addressOwner(coordinator, registry: registry, clock: clock, worker: worker)
     _ = acceptAddress(current, registry: registry, address: receiveCases()[1]["address"] as! String)
@@ -7121,8 +6208,8 @@ final class VaultTests: XCTestCase {
   }
 
   func testAddressInterruptedDuringVerificationDrainsBeforeHiddenAckAndNeverPublishes() {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let (coordinator, _, _, _) = installedMultiWalletCoordinator(sessions: FaultVaultSessions())
+    onMain { coordinator.didBecomeActive() }
     let registry = IOSCameraAdmissionRegistry(), worker = DispatchQueue(label: "address-test-interrupt")
     var active = true
     let owner = addressOwner(coordinator, registry: registry, clock: VaultTestClock(), foreground: { active }, worker: worker)
@@ -7143,7 +6230,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testAddressCompletionIsReservedBeforeReentryAndStopAcknowledgementCannotReviveCancellation() {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+    let coordinator = IOSVaultCoordinator(testMultiWallet: testMultiWalletStore())
     let owner = addressOwner(coordinator, registry: IOSCameraAdmissionRegistry(), clock: VaultTestClock())
     let address = receiveCases()[1]["address"] as! String
     onMain {
@@ -7160,7 +6247,7 @@ final class VaultTests: XCTestCase {
   func testAddressUserCancelOmitsOnlyTheScenePlateWhileOtherExitsProtect() {
     enum Exit { case user, inactive, interrupt }
     for exit in [Exit.user, .inactive, .interrupt] {
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations())
+      let coordinator = IOSVaultCoordinator(testMultiWallet: testMultiWalletStore())
       var active = true, revocations = 0, protections = 0
       let owner = addressOwner(coordinator, registry: IOSCameraAdmissionRegistry(), clock: VaultTestClock(),
         foreground: { active }, revoke: { _ in revocations += 1 }, protect: { protections += 1 })
@@ -7176,16 +6263,14 @@ final class VaultTests: XCTestCase {
   }
 
   func testNativeAddressChannelUserCancelPostsNoSceneCoverButUnsafeCancelDoes() {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+    let (coordinator, _, _, _) = installedMultiWalletCoordinator(
+      sessions: sessions, admission: admission)
     var safe = true
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { safe }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     XCTAssertEqual(sessions.resets, 1, "The first activation resets the idle session")
-    create(coordinator)
-    // This fixture creates custody outside the bridge. Observe its current
-    // session before the messenger echoes context on the first wallet-data call.
     XCTAssertFalse(bridgeCall(messenger, "readScreenLockAdvice", ["version": 1]) is FlutterError)
     var covers = 0
     let observer = NotificationCenter.default.addObserver(forName: NativeBridge.accountDisplayRevoked,
@@ -7207,18 +6292,23 @@ final class VaultTests: XCTestCase {
   }
 
   func testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
+    let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(
+      sessions: sessions, admission: admission)
+    // Fixture addDraft performs two fresh Root64 reads: authorizeDraftPIN and
+    // commitAuthorizedDraft (MultiWallet.swift:1225, :1311).
+    let setupReads = keychain.readPolicies.count
+    XCTAssertEqual(setupReads, 2)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
     XCTAssertEqual(sessions.resets, 1, "The first activation resets the idle session")
-    create(coordinator)
     _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let id = String(repeating: "cd", count: 32), arguments: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
     let start = try XCTUnwrap(bridgeCall(messenger, "startVaultAddressScan", arguments) as? [String: Any])
     let handle = try XCTUnwrap(start["handle"] as? String)
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads,
+      "Address channel validation reads no protected Keychain record")
     XCTAssertEqual((bridgeCall(messenger, "verifyVaultAddress", ["version": 1, "id": id, "address": "forbidden"]) as? FlutterError)?.code, "invalid_argument")
     var camera: IOSCameraAdmission!
     onMain { camera = bridge.reserveCamera(viewId: 90, handle: handle); XCTAssertEqual(camera.purpose, .receiveAddress); XCTAssertTrue(bridge.attachCamera(camera) {}) }
@@ -7230,7 +6320,8 @@ final class VaultTests: XCTestCase {
     } }
     wait(for: [accepted], timeout: 8)
     XCTAssertEqual((bridgeCall(messenger, "verifyVaultAddress", arguments) as? FlutterError)?.code, "vault_busy")
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(keychain.readPolicies.count, setupReads,
+      "Address frame acceptance reads no protected Keychain record")
     onMain { XCTAssertTrue(bridge.confirmAddressCameraStopped(camera)) }
     let value = bridgeCall(messenger, "verifyVaultAddress", arguments) as! [String: Any]
     XCTAssertEqual(Set(value.keys), ["version", "id", "verification"])
@@ -7247,8 +6338,9 @@ final class VaultTests: XCTestCase {
 
   func testLivePreviewWorkResumesActualSceneCoverWhileClosingWorkStaysCovered() throws {
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission)
     let lease = try XCTUnwrap(Mirror(reflecting: bridge).children
       .first { $0.label == "scanPreviewPresentation" }?.value as? IOSScanPreviewPresentation)
@@ -7296,13 +6388,12 @@ final class VaultTests: XCTestCase {
 
   func testSelectedAddressCancelJoinsExactCameraWorkBeforeReply() throws {
     let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    let (coordinator, _, _, _) = installedMultiWalletCoordinator(
+      sessions: sessions, admission: admission)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
-    create(coordinator)
     _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let id = String(repeating: "cd", count: 32), args: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
     let start = try XCTUnwrap(bridgeCall(messenger, "startVaultAddressScan", args) as? [String: Any])
@@ -7326,15 +6417,12 @@ final class VaultTests: XCTestCase {
 
   func testActualUnifiedCameraShowsUnsupportedGuidanceForNonASCIIFrameAndKeepsScanning() throws {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: gate)
+    let (coordinator, _, _, _) = installedMultiWalletCoordinator(
+      sessions: FaultVaultSessions(), admission: admission, storageGate: gate)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
-    create(coordinator)
-    // Custody was created outside the bridge; observe it before echoing context.
     XCTAssertFalse(bridgeCall(messenger, "readScreenLockAdvice", ["version": 1]) is FlutterError)
     let id = String(repeating: "c", count: 64)
     let started = try XCTUnwrap(bridgeCall(messenger, "startUnifiedScan",
@@ -7376,10 +6464,12 @@ final class VaultTests: XCTestCase {
 
   func testScanChannelRejectsMalformedRequestsBeforeTakingOwnership() {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
-    let keys = SyntheticVaultKeychain()
+    let (store, keys, directory) = try! actualMultiWalletStore(installWallet: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
     let coordinator = IOSVaultCoordinator(
-      testKeychain: keys, testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: gate)
+      admission: admission,
+      storageGate: gate,
+      testMultiWallet: store)
     let bridge = NativeBridge(
       testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
       testVault: coordinator, admission: admission, testPresentationSafe: { true },
@@ -7415,15 +6505,12 @@ final class VaultTests: XCTestCase {
     // Cleanup uses the actual platform view, capture record, storage child and
     // session/metadata queues. Never send the camera channel's start command.
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
-    let keys = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keys, testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: gate)
+    let (coordinator, keys, _, _) = installedMultiWalletCoordinator(
+      sessions: FaultVaultSessions(), admission: admission, storageGate: gate)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
-    create(coordinator)
     _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let reads = keys.readPolicies.count
     let id = String(repeating: "d", count: 64)
@@ -7557,8 +6644,8 @@ final class VaultTests: XCTestCase {
   func testSelectedCameraFailureCleanupWaitsForExactCameraDrain() throws {
     // Public synthetic coordinator state; no private request, camera or device.
     let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    let (coordinator, _, _, _) = installedMultiWalletCoordinator(
+      sessions: sessions, admission: admission)
     let round = IOSSigningRoundFake(SharedSpendTests(), gate: coordinator.storageGate)
     var nativeCancels: Int { round.requests.filter { $0 == VAULT_LIFECYCLE_ROUND_CANCEL }.count }
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
@@ -7566,7 +6653,6 @@ final class VaultTests: XCTestCase {
       testSigningRounds: round.rounds)
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
-    create(coordinator)
     _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
     let id = round.id, rounds = round.rounds
     _ = bridgeCall(messenger, "terminateSigningOperation", ["version": 1, "id": id])
@@ -7618,8 +6704,9 @@ final class VaultTests: XCTestCase {
 
   func testRequestCancellationPreservesOtherPurposeCameraWork() throws {
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
@@ -7641,8 +6728,8 @@ final class VaultTests: XCTestCase {
   func testAbsentSelectedCleanupBridgeReturnsAbsentWithoutRecordCleanup() {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission)
+      admission: admission,
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission)
     let messenger = NativeBridgeTestMessenger()
     let id = String(repeating: "e", count: 64)
@@ -7712,8 +6799,8 @@ final class VaultTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions, testMultiWallet: store)
+      sessions: sessions,
+      testMultiWallet: store)
     installFixedSelectedReauthorization(on: coordinator, store: store)
     onMain { coordinator.didBecomeActive() }
     XCTAssertNil(export(coordinator, expected: IOSVaultBiometrics.policyChangedFailure()))
@@ -7767,8 +6854,8 @@ final class VaultTests: XCTestCase {
     let (store, _, directory) = try actualMultiWalletStore()
     defer { try? FileManager.default.removeItem(at: directory) }
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions, testMultiWallet: store)
+      sessions: sessions,
+      testMultiWallet: store)
     onMain { coordinator.didBecomeActive() }
     XCTAssertNil(export(coordinator, expected: .unavailable))
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
@@ -8561,13 +7648,13 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  /// "Shielded only" is the account QR as it was: the viewing export, no
-  /// protected read, alongside the separate Quantum-Safe keys choice.
-  func testShieldedAccountQrIsUnchangedAndReadsNoSeedAlongsideQuantumStorage() throws {
-    let keychain = SyntheticVaultKeychain()
+  /// "Shielded only" is the account QR as it was: the viewing export, one
+  /// fresh Root64 read for the PIN check, and no seed derivation, alongside
+  /// the separate Quantum-Safe keys choice.
+  func testShieldedAccountQrIsUnchangedAndReadsRootOnceForPINCheckNeverSeedAlongsideQuantumStorage() throws {
     let sessions = FaultVaultSessions()
-    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
-      sessions: sessions, testLegacyKeychain: keychain)
+    let (coordinator, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions)
     defer {
       if IOSVaultNetwork.selected != .mainnet { switchSelectedNetwork(coordinator, store, to: .mainnet) }
       XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
@@ -8584,6 +7671,7 @@ final class VaultTests: XCTestCase {
       }
     }
     let readsBefore = keychain.readPolicies.count
+    let selectedPayloadReadsBefore = store.testSelectedPayloadReads
     let off = try XCTUnwrap(export(coordinator))
     let on = try XCTUnwrap(export(coordinator))
     XCTAssertEqual(on, off, "The shielded account QR display is byte-identical")
@@ -8595,19 +7683,21 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(plainAccount.fieldCount, 6)
     let display = try XCTUnwrap(JSONSerialization.jsonObject(with: on) as? [String: Any])
     XCTAssertNil(display["quantumStorage"])
-    XCTAssertEqual(protectedReads, 0, "No protected read is requested")
-    XCTAssertEqual(keychain.readPolicies.count, readsBefore)
+    XCTAssertEqual(protectedReads, 0, "No seed read grant is requested")
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore + 2,
+      "Each shielded account export reads Root64 once for the PIN check; neither derives the seed")
+    XCTAssertEqual(store.testSelectedPayloadReads, selectedPayloadReadsBefore,
+      "Shielded account export must not enter withSelectedPayload or invoke native command 5")
     XCTAssertEqual(sessions.pqAccountQrCalls, 0)
     XCTAssertEqual(sessions.pairingExportBegins.map(\.0),
       [IOSAccountExportKind.account.rawValue, IOSAccountExportKind.account.rawValue])
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  func testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead() throws {
-    let keychain = SyntheticVaultKeychain()
+  func testViewingAccountRevealExportsSingleAccountMapAndReadsRootOnceForPINCheckNeverSeed() throws {
     let sessions = FaultVaultSessions()
-    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
-      sessions: sessions, testLegacyKeychain: keychain)
+    let (coordinator, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions)
     defer { try? FileManager.default.removeItem(at: directory) }
     onMain { coordinator.didBecomeActive() }
 
@@ -8618,7 +7708,10 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.pairingExportBegins[0].1, Data(repeating: 0xab, count: 32))
     XCTAssertEqual(sessions.pairingExports, 1)
     XCTAssertEqual(sessions.pairingRenders, 1)
-    XCTAssertEqual(keychain.readPolicies.count, readsBefore)
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1,
+      "Viewing account export reads Root64 once for the PIN check and never the seed")
+    XCTAssertEqual(store.testSelectedPayloadReads, 0,
+      "Viewing account export must not enter withSelectedPayload or invoke native command 5")
     let pairingBytes = try XCTUnwrap(sessions.renderedPairings.first)
 
     let account = try TestAccountExport(pairingBytes)
@@ -8689,36 +7782,98 @@ final class VaultTests: XCTestCase {
     ] {
       XCTAssertEqual(nativeJSON(retired)["ok"] as? Bool, false)
     }
-    XCTAssertEqual(keychain.readPolicies.count, readsBefore)
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1)
+    XCTAssertEqual(store.testSelectedPayloadReads, 0)
     XCTAssertEqual(sessions.pairingExports, 1)
   }
 
-  func testAccountPairingUsesViewingIdentityWithoutReadingDeniedKeychain() throws {
-    let keychain = SyntheticVaultKeychain()
+  func testAccountPairingDeniedRootReadForPINCheckFailsClosedWithCustodyCorrupt() throws {
     let sessions = FaultVaultSessions()
-    let (coordinator, _, directory) = try actualMultiWalletCoordinator(
-      sessions: sessions, testLegacyKeychain: keychain)
+    let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+      sessions: sessions)
     defer { try? FileManager.default.removeItem(at: directory) }
     onMain { coordinator.didBecomeActive() }
     let readsBefore = keychain.readPolicies.count
-    keychain.copyFailure = errSecAuthFailed
-    XCTAssertNotNil(export(coordinator))
+    keychain.protectedCopyFailure = errSecAuthFailed
+    XCTAssertNil(export(coordinator, expected: .custodyCorrupt))
+    awaitCleanup(coordinator)
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
-    XCTAssertEqual(sessions.pairingExports, 1)
-    XCTAssertEqual(sessions.pairingRenders, 1)
-    XCTAssertEqual(keychain.readPolicies.count, readsBefore)
+    XCTAssertEqual(sessions.pairingExports, 0)
+    XCTAssertEqual(sessions.pairingRenders, 0)
+    XCTAssertEqual(sessions.pairingCancelledLeases, sessions.pairingExportLeases)
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1,
+      "The denied PIN-check Root64 read is the only attempted fresh read")
     XCTAssertEqual(sessions.resets, 0)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
-  func testAccountPairingBeginFailureNeverStartsProtectedRead() {
-    let keychain = SyntheticVaultKeychain()
+  func testAccountPairingViewingExportReadsNoKeychainOrSeedAfterVerification() throws {
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions
-    )
+    let (coordinator, keychain, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var reauthorizations = 0
+    onMain {
+      coordinator.installSelectedReauthorization { _, _ in
+        reauthorizations += 1
+        XCTFail("Account pairing must not request a protected seed read")
+      }
+      coordinator.didBecomeActive()
+    }
+    let readsBefore = keychain.readPolicies.count
+    let selectedPayloadReadsBefore = store.testSelectedPayloadReads
+    // Let the production PIN-check Root64 read finish, then deny any later
+    // protected copy. The viewing export must not touch Keychain again.
+    keychain.onCopy = { keychain.protectedCopyFailure = errSecAuthFailed }
+    XCTAssertNotNil(export(coordinator))
+    XCTAssertEqual(sessions.pairingExportBegins.count, 1)
+    XCTAssertEqual(sessions.pairingExports, 1)
+    XCTAssertEqual(sessions.pairingRenders, 1)
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore + 1,
+      "Only the selected-wallet PIN-check Root64 read precedes the viewing export, which reads no Keychain record itself")
+    XCTAssertEqual(store.testSelectedPayloadReads, selectedPayloadReadsBefore,
+      "The viewing export must not enter withSelectedPayload or invoke native command 5")
+    XCTAssertEqual(reauthorizations, 0)
+    XCTAssertEqual(sessions.resets, 0)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+  }
+
+  /// SECURITY.md: do not inspect, migrate or adopt old Testnet or
+  /// single-record identities.
+  func testObsoleteSingleRecordIdentityIsNeverQueriedAdoptedOrMigrated() throws {
+    let (store, keychain, directory) = try actualMultiWalletStore()
+    defer {
+      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let obsoleteService = "com.keplr.vizor.vault.vault.v3"
+    let obsoleteAccount = "bip39-english-24-mainnet-0"
+    let previous = Data(repeating: 9, count: 80)
+    keychain.seedObsoleteSyntheticRecord(
+      service: obsoleteService, account: obsoleteAccount, record: previous)
+    let sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(sessions: sessions, testMultiWallet: store)
+    installFixedSelectedReauthorization(on: coordinator, store: store)
     onMain { coordinator.didBecomeActive() }
-    create(coordinator)
+    XCTAssertEqual(store.observation().state, .locked)
+    let words = try XCTUnwrap(revealPhrase(coordinator))
+    XCTAssertEqual(words.wordIndex(at: 23), 102)
+    closePhrase(coordinator)
+    XCTAssertNotNil(export(coordinator))
+    XCTAssertEqual(keychain.obsoleteSyntheticRecord(), previous)
+    XCTAssertFalse(keychain.queriedIdentities.contains {
+      $0.service == obsoleteService || $0.account == obsoleteAccount
+    }, "Current multi-wallet restoration must not discover obsolete single-record identities")
+    XCTAssertTrue(keychain.queriedIdentities.allSatisfy {
+      $0.service == IOSWalletRootIdentity.bound.service &&
+        $0.account == IOSWalletRootIdentity.bound.account
+    })
+  }
+
+  func testAccountPairingBeginFailureNeverStartsProtectedRead() {
+    let sessions = FaultVaultSessions()
+    let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(sessions: sessions)
+    onMain { coordinator.didBecomeActive() }
     let readsBefore = keychain.readPolicies.count
     sessions.pairingExportBeginOverride = {
       VaultNativeLeaseResult(status: 4, lease: VaultNativeToken())
@@ -8735,10 +7890,9 @@ final class VaultTests: XCTestCase {
     // Export finish and render read no protected record, so Rust's 3 there never means a
     // record that fails to derive the authorized identity: it is no custody fault.
     for render in [false, true] {
-      let keychain = SyntheticVaultKeychain()
       let sessions = FaultVaultSessions()
       let (coordinator, _, directory) = try actualMultiWalletCoordinator(
-        sessions: sessions, testLegacyKeychain: keychain)
+        sessions: sessions)
       defer { try? FileManager.default.removeItem(at: directory) }
       onMain { coordinator.didBecomeActive() }
       if render {
@@ -8758,10 +7912,9 @@ final class VaultTests: XCTestCase {
   }
 
   func testProtectedAccountPairingWorkKeepsItsOriginalDeadline() throws {
-    let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions(), clock = VaultTestClock()
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(
-      sessions: sessions, now: clock.now, testLegacyKeychain: keychain)
+      sessions: sessions, now: clock.now)
     defer { try? FileManager.default.removeItem(at: directory) }
     onMain { coordinator.didBecomeActive() }
     let reading = expectation(description: "viewing-only account finish entered")
@@ -8978,32 +8131,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.pairingRenders, 2)
   }
 
-  func testCreateAndDuplicateCreationPreserveFirstProtectedRecord() throws {
-    let keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations())
-    onMain { coordinator.didBecomeActive() }
-    create(coordinator)
-    XCTAssertEqual(keychain.additionMetadata.count, 1)
-    let metadata = keychain.additionMetadata[0]
-    XCTAssertEqual(metadata[kSecAttrSynchronizable as String] as? Bool, false)
-    XCTAssertEqual(metadata[kSecUseDataProtectionKeychain as String] as? Bool, true)
-    // Fresh custody uses only the identity bound to the build network.
-    XCTAssertEqual(metadata[kSecAttrService as String] as? String, "com.keplr.vizor.vault.vault.v3")
-    XCTAssertEqual(metadata[kSecAttrAccount as String] as? String,
-                   "bip39-english-24-\(IOSVaultNetwork.selected.label)-0")
-    XCTAssertNotNil(metadata[kSecAttrAccessControl as String])
-    XCTAssertEqual(metadata[kSecAttrGeneric as String] as? Data, IOSVaultQueries.policyMarker)
-    XCTAssertTrue(keychain.creationPolicies[0].noninteractive)
-    XCTAssertEqual(keychain.creationPolicies[0].reuse, 0)
-    let firstRecord = try XCTUnwrap(keychain.recordSnapshot)
-    XCTAssertEqual(firstRecord.count, IOSVaultQueries.payloadBytes)
-    create(coordinator, expected: .alreadyExists)
-    XCTAssertTrue(keychain.recordSnapshot == firstRecord,
-      "Duplicate creation must preserve the complete original protected record")
-    XCTAssertEqual(keychain.additionMetadata.count, 1)
-    XCTAssertTrue(keychain.contexts.isEmpty)
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
-  }
 
   func testBackupQuizRetriesOnTheSamePositionAndCompletionIsOneUse() throws {
     let (token, _) = draft(verified: false)
@@ -9093,166 +8220,9 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testInventoryUsesOnlyNoninteractiveAttributesAndNeverReturnsSecretData() {
-    let expectations = SyntheticVaultExpectations(present: true)
-    let keychain = InventoryKeychain()
-    let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil)!
-    let attributes: [String: Any] = [
-      kSecAttrService as String: IOSVaultIdentity.bound.service,
-      kSecAttrAccount as String: IOSVaultIdentity.bound.account,
-      kSecAttrSynchronizable as String: false,
-      kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-      kSecAttrAccessControl as String: access,
-      kSecAttrGeneric as String: IOSVaultQueries.policyMarker,
-    ]
-    keychain.result = attributes as CFDictionary
-    let healthy = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
-    XCTAssertEqual(healthy.state, .locked)
-    XCTAssertNil(healthy.issue)
-    XCTAssertTrue(healthy.recoveryEligible)
-    XCTAssertEqual(Set(healthy.wire.keys), ["version", "state", "profile", "recoveryEligible"])
-    expectations.present = false
-    let unmarked = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
-    XCTAssertEqual(unmarked.state, .inconsistent)
-    XCTAssertEqual(unmarked.issue, .markerMissing)
-    expectations.present = true
-    XCTAssertEqual(IOSVaultInventory.locked.wire["profile"] as? String, "ios-keychain-device-passcode")
-    XCTAssertEqual(Set(IOSVaultInventory.locked.wire.keys), ["version", "state", "profile"])
-    for (key, value, issue) in [
-      (kSecAttrService as String, "wrong" as Any, IOSVaultInspectionIssue.serviceMismatch),
-      (kSecAttrAccount as String, "wrong" as Any, .accountMismatch),
-      (kSecAttrSynchronizable as String, true as Any, .synchronizationMismatch),
-      (kSecAttrAccessible as String, kSecAttrAccessibleAfterFirstUnlock as Any, .accessibilityMismatch),
-      (kSecAttrAccessControl as String, "invalid" as Any, .accessControlMismatch),
-      (kSecAttrGeneric as String, Data() as Any, .policyMismatch),
-      (kSecValueData as String, Data([0]) as Any, .unexpectedData),
-    ] {
-      var altered = attributes; altered[key] = value
-      keychain.result = altered as CFDictionary
-      let observed = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
-      XCTAssertEqual(observed.state, .inconsistent)
-      XCTAssertEqual(observed.issue, issue)
-      XCTAssertEqual(observed.wire["inspectionCode"] as? String, issue.rawValue)
-      XCTAssertFalse(observed.recoveryEligible)
-      XCTAssertEqual(Set(observed.wire.keys), ["version", "state", "inspectionCode", "recoveryEligible"])
-    }
-    for key in attributes.keys where key != kSecAttrSynchronizable as String {
-      var altered = attributes; altered.removeValue(forKey: key)
-      keychain.result = altered as CFDictionary
-      XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: expectations), .inconsistent)
-    }
-    keychain.result = Data([0]) as CFData
-    let invalid = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
-    XCTAssertEqual(invalid.state, .inconsistent)
-    XCTAssertEqual(invalid.issue, .attributesInvalid)
-    XCTAssertEqual(keychain.copies, 15 * IOSVaultIdentity.known.count + 14)
-    for context in keychain.contexts {
-      var error: NSError?
-      XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
-      XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
-    }
-  }
 
-  func testSynchronizationAttributeAcceptsOnlyAbsentOrExactFalseRepresentations() {
-    let access = SecAccessControlCreateWithFlags(
-      nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil)!
-    let identity = IOSVaultIdentity.bound
-    let base: [String: Any] = [
-      kSecAttrService as String: identity.service,
-      kSecAttrAccount as String: identity.account,
-      kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-      kSecAttrAccessControl as String: access,
-      kSecAttrGeneric as String: identity.marker,
-    ]
 
-    for representation: Any? in [nil, false, NSNumber(value: Int64(0)), NSNumber(value: 0.0)] {
-      var attributes = base
-      if let representation { attributes[kSecAttrSynchronizable as String] = representation }
-      XCTAssertNil(IOSVaultInventory.validateAttributes(
-        attributes as CFDictionary, identity: identity, requireData: false).failure)
-    }
-    for representation: Any in [
-      true, NSNumber(value: Int64(1)), NSNumber(value: Int64(-1)), NSNumber(value: 0.5),
-      "0", Data(),
-    ] {
-      var attributes = base
-      attributes[kSecAttrSynchronizable as String] = representation
-      XCTAssertEqual(IOSVaultInventory.validateAttributes(
-        attributes as CFDictionary, identity: identity, requireData: false).failure,
-        .synchronizationMismatch)
-    }
 
-    var altered = base
-    altered[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-    XCTAssertEqual(IOSVaultInventory.validateAttributes(
-      altered as CFDictionary, identity: identity, requireData: false).failure,
-      .accessibilityMismatch)
-    altered = base; altered[kSecAttrGeneric as String] = Data()
-    XCTAssertEqual(IOSVaultInventory.validateAttributes(
-      altered as CFDictionary, identity: identity, requireData: false).failure,
-      .policyMismatch)
-    altered = base; altered[kSecAttrAccessControl as String] = "invalid"
-    XCTAssertEqual(IOSVaultInventory.validateAttributes(
-      altered as CFDictionary, identity: identity, requireData: false).failure,
-      .accessControlMismatch)
-  }
-
-  func testObsoleteCustodyIsOutsideInventoryAndDoesNotBlockRestoration() throws {
-    let legacyKeychain = NetworkVaultKeychain()
-    let current = IOSVaultIdentity.bound
-    let obsolete = IOSVaultIdentity(service: "com.keplr.vizor.vault.vault.v2",
-      account: current.account, marker: Data("obsolete-user-presence".utf8))
-    let previous = Data(repeating: 9, count: 80)
-    legacyKeychain.seed(obsolete, previous)
-    let (store, rootKeychain, directory) = try actualMultiWalletStore()
-    defer {
-      XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-      try? FileManager.default.removeItem(at: directory)
-    }
-    let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(
-      testKeychain: legacyKeychain, testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions, testMultiWallet: store)
-    installFixedSelectedReauthorization(on: coordinator, store: store)
-    onMain { coordinator.didBecomeActive() }
-    XCTAssertEqual(store.observation().state, .locked)
-    let readsBeforeReveal = rootKeychain.readPolicies.count
-    let words = try XCTUnwrap(revealPhrase(coordinator))
-    XCTAssertEqual(words.wordIndex(at: 23), 102)
-    closePhrase(coordinator)
-    XCTAssertEqual(rootKeychain.readPolicies.count, readsBeforeReveal + 2)
-    XCTAssertNotNil(export(coordinator))
-    XCTAssertEqual(legacyKeychain.data(obsolete), previous)
-    XCTAssertTrue(legacyKeychain.queriedIdentities.isEmpty,
-      "Current multi-wallet restoration must not discover obsolete single-record identities")
-  }
-
-  func testOneCustodyIdentityIsIndependentOfTheSelectedTransactionNetwork() {
-    let keychain = NetworkVaultKeychain()
-    keychain.seed(.bound, CurrentCustodyFixture.mainnetRecord)
-    let marker = SyntheticVaultExpectations(present: true)
-    marker.explicitForm = .bound(.mainnet)
-    let observed = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
-    XCTAssertEqual(observed.state, .locked)
-    XCTAssertNil(observed.issue)
-    XCTAssertTrue(keychain.queriedIdentities.allSatisfy { $0 == NetworkVaultKeychain.key(.bound) })
-    XCTAssertEqual(IOSVaultIdentity.known, [.bound])
-    XCTAssertTrue(keychain.reads.isEmpty)
-    XCTAssertTrue(keychain.events.isEmpty)
-  }
-
-  func testRestoreViewingPreparationFailureLeavesNoDurableRecord() {
-    let keychain = SyntheticVaultKeychain()
-    let marker = SyntheticVaultExpectations()
-    let sessions = FaultVaultSessions()
-    sessions.viewingPrepareStatus = 9
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker, sessions: sessions)
-    onMain { coordinator.didBecomeActive() }
-    create(coordinator, expected: .storage)
-    XCTAssertTrue(keychain.additionMetadata.isEmpty)
-    XCTAssertFalse(marker.present)
-    XCTAssertNil(marker.pending)
-  }
 
   func testLockedInventoryRequiresColdBootstrapUntilViewingContextIsReady() throws {
     let sessions = FaultVaultSessions()
@@ -9264,8 +8234,7 @@ final class VaultTests: XCTestCase {
     try store.lock()
     XCTAssertEqual(sessions.viewingInvalidate(), 0)
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), sessions: sessions,
+      sessions: sessions,
       testMultiWallet: store)
     let observation = store.observation()
     let protectedReads = keychain.readPolicies.count
@@ -9287,8 +8256,7 @@ final class VaultTests: XCTestCase {
       try? FileManager.default.removeItem(at: directory)
     }
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), sessions: sessions,
+      sessions: sessions,
       testMultiWallet: store)
     onMain { coordinator.didBecomeActive() }
     keychain.metadataCopyFailure = errSecInteractionNotAllowed
@@ -9313,9 +8281,9 @@ final class VaultTests: XCTestCase {
     let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
     XCTAssertEqual(sessions.viewingInvalidate(), 0)
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      admission: admission, sessions: sessions, testMultiWallet: store)
+      admission: admission,
+      sessions: sessions,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
@@ -9472,9 +8440,9 @@ final class VaultTests: XCTestCase {
     keychain.mutateMetadata { $0[kSecAttrGeneric as String] = Data() }
 
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      admission: admission, sessions: sessions, testMultiWallet: store)
+      admission: admission,
+      sessions: sessions,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     onMain {
@@ -9506,8 +8474,8 @@ final class VaultTests: XCTestCase {
     XCTAssertNotEqual(vault_viewing_status(), 0)
 
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     onMain {
       XCTAssertEqual(
         coordinator.classifyInventory(IOSVaultInventoryObservation(.locked)).failure,
@@ -9563,50 +8531,6 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(commits, 0)
   }
 
-  func testFailedInventoryNeverTreatsAuthenticationOrStorageFailureAsAnEmptyVault() {
-    let keychain = InventoryKeychain()
-    keychain.result = protectedInventoryAttributes()
-    keychain.status = errSecInteractionNotAllowed
-    let absentMarker = IOSVaultInventory.observe(
-      keychain: keychain, expectations: SyntheticVaultExpectations())
-    XCTAssertEqual(absentMarker.state, .inconsistent)
-    XCTAssertEqual(absentMarker.issue, .markerMissing)
-    XCTAssertEqual(keychain.copyTrace.map(\.identity), IOSVaultIdentity.known)
-    for (status, markerPresent, expected, issue) in [
-      (errSecItemNotFound, false, IOSVaultInventory.empty, nil as IOSVaultInspectionIssue?),
-      (errSecDecode, true, .corrupt, .keychainCorrupt),
-      (errSecInteractionNotAllowed, true, .locked, nil),
-      (errSecNotAvailable, true, .unavailable, .keychainUnavailable),
-      (errSecAuthFailed, true, .unavailable, .keychainFailure),
-      (errSecMissingEntitlement, true, .unavailable, .keychainFailure),
-      (errSecParam, true, .unavailable, .keychainFailure),
-      (errSecUserCanceled, true, .unavailable, .keychainFailure),
-    ] {
-      let before = keychain.copyTrace.count
-      keychain.status = status
-      let expectations = SyntheticVaultExpectations(present: markerPresent)
-      let observed = IOSVaultInventory.observe(keychain: keychain, expectations: expectations)
-      XCTAssertEqual(observed.state, expected)
-      XCTAssertEqual(observed.issue, issue)
-      let trace = Array(keychain.copyTrace.dropFirst(before))
-      let selected = IOSVaultIdentity.bound
-      let selectedIndex = IOSVaultIdentity.known.firstIndex(of: selected)!
-      let expectedIdentities: [IOSVaultIdentity]
-      if status == errSecInteractionNotAllowed {
-        expectedIdentities = IOSVaultIdentity.known + [selected]
-      } else if status == errSecItemNotFound {
-        expectedIdentities = IOSVaultIdentity.known
-      } else {
-        expectedIdentities = Array(IOSVaultIdentity.known.prefix(selectedIndex + 1))
-      }
-      XCTAssertEqual(trace.map(\.identity), expectedIdentities)
-      XCTAssertTrue(trace.filter { $0.identity == selected }.allSatisfy { $0.status == status })
-      for entry in trace where entry.identity != selected {
-        XCTAssertEqual(entry.status, errSecItemNotFound)
-      }
-    }
-    XCTAssertEqual(Set(IOSVaultInventory.empty.wire.keys), ["version", "state"])
-  }
 
   func testDeliberateInventoryUsesNoACLRootAndClosesItsExactOwner() {
     let fixture: (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL)
@@ -9621,10 +8545,10 @@ final class VaultTests: XCTestCase {
     let setupReads = keychain.readPolicies.count
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: gate,
-      sessions: FaultVaultSessions(), testMultiWallet: store)
+      admission: admission,
+      storageGate: gate,
+      sessions: FaultVaultSessions(),
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
@@ -9688,8 +8612,9 @@ final class VaultTests: XCTestCase {
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     try store.lock()
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let peer = NativeBridgeTestMessenger()
@@ -9723,9 +8648,9 @@ final class VaultTests: XCTestCase {
       let (store, _, directory) = try actualMultiWalletStore()
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       let admission = IOSRustAdmission()
-      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), admission: admission,
-        testMultiWallet: store), admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store), admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
       let peer = NativeBridgeTestMessenger()
       peer.automaticPrivacyReady = false
       let context = try privacyWindow(bridge, peer)
@@ -9769,8 +8694,9 @@ final class VaultTests: XCTestCase {
         let (store, _, directory) = try actualMultiWalletStore()
         defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
         let admission = IOSRustAdmission()
-        let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-          testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
+        let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store),
           admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
         var available = true
         onMain { bridge.testProtectedDataAvailable = { available } }
@@ -9827,8 +8753,9 @@ final class VaultTests: XCTestCase {
       let (store, _, directory) = try actualMultiWalletStore()
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       let admission = IOSRustAdmission()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+      let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
       let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
         testPresentationSafe: { true }, testMultiWallet: store)
       let peer = NativeBridgeTestMessenger()
@@ -9892,8 +8819,9 @@ final class VaultTests: XCTestCase {
     let (store, _, directory) = try actualMultiWalletStore()
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store),
       admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let peer = NativeBridgeTestMessenger()
     peer.automaticPrivacyReady = false
@@ -9995,8 +8923,9 @@ final class VaultTests: XCTestCase {
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       try store.lock()
       let admission = IOSRustAdmission()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+      let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
       let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
         testPresentationSafe: { true }, testMultiWallet: store)
       let old = NativeBridgeTestMessenger(), next = NativeBridgeTestMessenger()
@@ -10070,8 +8999,9 @@ final class VaultTests: XCTestCase {
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       try store.lock()
       let admission = IOSRustAdmission()
-      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
+      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store),
         admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
       let old = NativeBridgeTestMessenger(), next = NativeBridgeTestMessenger()
       let context = try privacyWindow(bridge, old)
@@ -10110,7 +9040,7 @@ final class VaultTests: XCTestCase {
     let (store, _, directory) = try actualMultiWalletStore()
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(admission: admission, testMultiWallet: store),
       admission: admission, testMultiWallet: store)
     let peer = NativeBridgeTestMessenger()
     var events: [String] = []
@@ -10141,8 +9071,9 @@ final class VaultTests: XCTestCase {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let native = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let peer = NativeBridgeTestMessenger()
@@ -10201,8 +9132,9 @@ final class VaultTests: XCTestCase {
     let (store, _, directory) = try actualMultiWalletStore()
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let old = NativeBridgeTestMessenger(), next = NativeBridgeTestMessenger()
@@ -10250,8 +9182,9 @@ final class VaultTests: XCTestCase {
       let (store, _, directory) = try actualMultiWalletStore()
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       let admission = IOSRustAdmission()
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+      let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
       var safe = true
       let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
         testPresentationSafe: { safe }, testMultiWallet: store)
@@ -10329,8 +9262,9 @@ final class VaultTests: XCTestCase {
     let (store, _, directory) = try actualMultiWalletStore()
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     var now: TimeInterval = 1_000
@@ -10380,8 +9314,9 @@ final class VaultTests: XCTestCase {
     let (store, _, directory) = try actualMultiWalletStore()
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     var now: TimeInterval = 1_000
@@ -10435,8 +9370,9 @@ final class VaultTests: XCTestCase {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let old = NativeBridgeTestMessenger(), next = NativeBridgeTestMessenger()
@@ -10497,10 +9433,10 @@ final class VaultTests: XCTestCase {
     let setupReads = keychain.readPolicies.count
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: gate,
-      sessions: FaultVaultSessions(), testMultiWallet: store)
+      admission: admission,
+      storageGate: gate,
+      sessions: FaultVaultSessions(),
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
@@ -10585,9 +9521,9 @@ final class VaultTests: XCTestCase {
 
       let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
       let coordinator = IOSVaultCoordinator(
-        testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(),
-        admission: admission, storageGate: gate, testMultiWallet: store)
+        admission: admission,
+        storageGate: gate,
+        testMultiWallet: store)
       let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
       let messenger = NativeBridgeTestMessenger()
       var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
@@ -10678,9 +9614,10 @@ final class VaultTests: XCTestCase {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      admission: admission, storageGate: gate, sessions: sessions)
+      admission: admission,
+      storageGate: gate,
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     var observation = IOSVaultInventoryObservation(.empty)
     var ready = false
     var presenterRequests = 0
@@ -10751,9 +9688,8 @@ final class VaultTests: XCTestCase {
     }
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      admission: admission, testMultiWallet: store)
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var recoveryPINs: [IOSCredentialPrompt] = []
@@ -10845,8 +9781,8 @@ final class VaultTests: XCTestCase {
   func testVaultInspectV2UnlockHasNoSetupEntryAndOnlyReportsAnOpenedOrCancelledResult() throws {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission)
+      admission: admission,
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testInventoryObservation: {
         IOSVaultInventoryObservation(.locked, recoveryEligible: true)
@@ -10905,9 +9841,9 @@ final class VaultTests: XCTestCase {
   func testPassiveVaultInventoryReturnsLockedStorageWithoutViewingAuthority() {
     let sessions = FaultVaultSessions(), admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      admission: admission, sessions: sessions)
+      admission: admission,
+      sessions: sessions,
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testInventoryObservation: {
         IOSVaultInventoryObservation(.locked, recoveryEligible: true)
@@ -10992,8 +9928,9 @@ final class VaultTests: XCTestCase {
       let (store, _, directory) = try actualMultiWalletStore()
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       let admission = IOSRustAdmission()
-      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-        testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store),
+      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store),
         admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
       let peer = NativeBridgeTestMessenger()
       peer.automaticPrivacyReady = false
@@ -11036,8 +9973,7 @@ final class VaultTests: XCTestCase {
     }
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testCapacityReached: { true }, testMultiWallet: store)
@@ -11071,8 +10007,7 @@ final class VaultTests: XCTestCase {
     }
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
@@ -11107,8 +10042,7 @@ final class VaultTests: XCTestCase {
     }
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
@@ -11142,8 +10076,7 @@ final class VaultTests: XCTestCase {
     try store.lockUntilSettled()
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
@@ -11184,8 +10117,7 @@ final class VaultTests: XCTestCase {
     try store.lockUntilSettled()
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
@@ -11228,8 +10160,7 @@ final class VaultTests: XCTestCase {
     try store.beginAdditionTransfer(current: { true })
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     defer { onMain { XCTAssertTrue(bridge.testReleaseTerminalSetupFlow()) } }
@@ -11308,8 +10239,7 @@ final class VaultTests: XCTestCase {
     }
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
@@ -11363,8 +10293,7 @@ final class VaultTests: XCTestCase {
     }
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission,
+      admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
@@ -11517,9 +10446,9 @@ final class VaultTests: XCTestCase {
     let gate = IOSVaultStorageGate()
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission,
-      storageGate: gate, testMultiWallet: store)
+      admission: admission,
+      storageGate: gate,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     bridge.testSetupBiometricPresentation = .init(
       displayName: "Face ID", systemImageName: "faceid")
@@ -11861,8 +10790,8 @@ final class VaultTests: XCTestCase {
   func testInspectionChannelGuardFailuresCarryFixedInventoryDiagnostics() {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission)
+      admission: admission,
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission)
     let messenger = NativeBridgeTestMessenger()
     onMain { messenger.configure(bridge, presenter: nil) }
@@ -11895,9 +10824,9 @@ final class VaultTests: XCTestCase {
         : VaultPassphraseContextStateResult(status: 14, kind: 0, generation: 0)
     }
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      admission: admission, sessions: sessions, testMultiWallet: store)
+      admission: admission,
+      sessions: sessions,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
       testInventoryObservation: {
         IOSVaultInventoryObservation(.locked, recoveryEligible: true)
@@ -11978,612 +10907,11 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testExpectationDistinguishesMissingCustodyAndNeverMasksProviderFailure() {
-    let keychain = InventoryKeychain()
-    let marker = SyntheticVaultExpectations()
-    keychain.status = errSecItemNotFound
-    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .empty)
-    marker.present = true
-    let missing = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
-    XCTAssertEqual(missing.state, .missing)
-    XCTAssertEqual(missing.issue, .keychainMissing)
-    keychain.status = errSecNotAvailable
-    XCTAssertEqual(IOSVaultInventory.inspect(keychain: keychain, expectations: marker), .unavailable)
-    let copies = keychain.copies
-    marker.readFailure = .corrupt
-    let corrupt = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
-    XCTAssertEqual(corrupt.state, .corrupt)
-    XCTAssertEqual(corrupt.issue, .markerCorrupt)
-    marker.readFailure = .unavailable
-    let unavailable = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
-    XCTAssertEqual(unavailable.state, .unavailable)
-    XCTAssertEqual(unavailable.issue, .markerUnavailable)
-    XCTAssertEqual(keychain.copies, copies)
-    XCTAssertEqual(Set(IOSVaultInventory.missing.wire.keys), ["version", "state"])
-  }
 
-  func testExpectationCommitFailureReconcilesOnlyTheAuthorizedCreation() {
-    for afterWrite in [false, true] {
-      let keychain = SyntheticVaultKeychain()
-      let marker = SyntheticVaultExpectations()
-      marker.commitFailure = !afterWrite
-      marker.failAfterWrite = afterWrite
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-      onMain { coordinator.didBecomeActive() }
-      create(coordinator, expected: .storage)
-      XCTAssertEqual(keychain.additionMetadata.count, 1)
-      XCTAssertEqual(marker.present, afterWrite)
-      XCTAssertEqual(marker.pending?.state, .authorized)
-      // A fresh coordinator may finish only the exact journaled transaction.
-      marker.commitFailure = false
-      marker.failAfterWrite = false
-      let reopened = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-      onMain { reopened.didBecomeActive() }
-      create(reopened, expected: .alreadyExists)
-      XCTAssertEqual(keychain.additionMetadata.count, 1)
-      XCTAssertTrue(marker.present)
-      XCTAssertNil(marker.pending)
-      XCTAssertNil(export(reopened, expected: .unavailable))
-    }
-  }
 
-  func testCreationJournalReconciliationPreservesAmbiguousStates() throws {
-    func journal(_ state: IOSVaultPendingCreationState, _ network: IOSVaultNetwork = .selected) throws
-      -> IOSVaultPendingCreation {
-      try IOSVaultPendingCreation(state: state, network: network,
-        transactionId: Data([7] + Array(repeating: 0, count: IOSVaultPendingCreation.transactionBytes - 1)))
-    }
 
-    do {
-      let marker = SyntheticVaultExpectations(); marker.pending = try journal(.prepared)
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: marker)
-      XCTAssertFalse(coordinator.hasCleanupFault); XCTAssertNil(marker.pending); XCTAssertFalse(marker.present)
-    }
-    do {
-      let marker = SyntheticVaultExpectations(); marker.pending = try journal(.authorized)
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: marker)
-      XCTAssertFalse(coordinator.hasCleanupFault); XCTAssertNil(marker.pending); XCTAssertFalse(marker.present)
-    }
-    do {
-      let keychain = SyntheticVaultKeychain(), marker = SyntheticVaultExpectations()
-      let original = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-      onMain { original.didBecomeActive() }
-      marker.commitFailure = true
-      create(original, expected: .storage)
-      marker.commitFailure = false
-      let reopened = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-      XCTAssertFalse(reopened.hasCleanupFault); XCTAssertTrue(marker.present); XCTAssertNil(marker.pending)
-    }
-    do {
-      let keychain = SyntheticVaultKeychain(), marker = SyntheticVaultExpectations()
-      let original = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-      onMain { original.didBecomeActive() }
-      marker.commitFailure = true
-      create(original, expected: .storage)
-      marker.commitFailure = false
-      marker.pending = try journal(.prepared)
-      let reopened = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-      XCTAssertTrue(reopened.hasCleanupFault)
-      XCTAssertNotNil(marker.pending)
-      XCTAssertFalse(marker.present)
-    }
-    XCTAssertThrowsError(try journal(.authorized, .testnet)) {
-      XCTAssertEqual($0 as? IOSVaultFailure, .corrupt)
-    }
-  }
 
-  func testCreationJournalRestoresExactIdentityAsLockedPendingBootstrap() throws {
-    let keychain = NetworkVaultKeychain(), marker = SyntheticVaultExpectations()
-    let identity = IOSVaultIdentity.bound
-    keychain.seed(identity, CurrentCustodyFixture.mainnetRecord)
-    keychain.inventoryStatus[NetworkVaultKeychain.key(identity)] = errSecInteractionNotAllowed
-    marker.pending = try IOSVaultPendingCreation(state: .authorized, network: .selected,
-      transactionId: Data([11] + Array(repeating: 0, count: IOSVaultPendingCreation.transactionBytes - 1)))
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-    XCTAssertFalse(coordinator.hasCleanupFault)
-    XCTAssertTrue(marker.present)
-    XCTAssertNil(marker.pending)
-    let observed = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
-    XCTAssertEqual(observed.state, .locked)
-    XCTAssertNil(observed.issue)
-    XCTAssertTrue(observed.recoveryEligible)
-  }
 
-  func testMarkerlessSelectedItemWithoutJournalIsNeverOpenedOrDeleted() {
-    let keychain = NetworkVaultKeychain(), marker = SyntheticVaultExpectations()
-    let identity = IOSVaultIdentity.bound
-    keychain.seed(identity, CurrentCustodyFixture.mainnetRecord)
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-    XCTAssertFalse(coordinator.hasCleanupFault)
-    XCTAssertFalse(marker.present)
-    XCTAssertNil(marker.pending)
-    XCTAssertEqual(keychain.data(identity), CurrentCustodyFixture.mainnetRecord)
-    let observed = IOSVaultInventory.observe(keychain: keychain, expectations: marker)
-    XCTAssertEqual(observed.state, .inconsistent)
-    XCTAssertEqual(observed.issue, .markerMissing)
-  }
-
-  func testBadOrDisappearingExpectationPreventsProtectedUseAndNeverRepairsIt() throws {
-    do {
-      let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
-        sessions: FaultVaultSessions())
-      defer {
-        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-        try? FileManager.default.removeItem(at: directory)
-      }
-      onMain { coordinator.didBecomeActive() }
-      let setupReads = keychain.readPolicies.count
-      let document = directory.appendingPathComponent("wallets.bin")
-      XCTAssertEqual(chmod(document.path, 0o644), 0)
-      XCTAssertNil(revealPhrase(coordinator, expected: .custodyCorrupt))
-      XCTAssertEqual(keychain.readPolicies.count, setupReads,
-        "Malformed document metadata must fail before Root64 authentication")
-      onMain {
-        XCTAssertEqual(
-          coordinator.classifyInventory(IOSVaultInventoryObservation(.locked)).failure,
-          .unavailable)
-      }
-      XCTAssertEqual(vault_custody_round_scan_begin().status, 14,
-        "A corrupt selected-wallet document must invalidate the process viewing state")
-      XCTAssertEqual(chmod(document.path, 0o600), 0)
-    }
-
-    do {
-      let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
-        sessions: FaultVaultSessions())
-      defer {
-        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-        try? FileManager.default.removeItem(at: directory)
-      }
-      onMain { coordinator.didBecomeActive() }
-      let setupReads = keychain.readPolicies.count
-      let document = directory.appendingPathComponent("wallets.bin")
-      let heldDocument = directory.appendingPathComponent("wallets.held")
-      try FileManager.default.moveItem(at: document, to: heldDocument)
-      XCTAssertNil(revealPhrase(coordinator, expected: .custodyMissing))
-      XCTAssertEqual(keychain.readPolicies.count, setupReads,
-        "Missing current document must fail before Root64 authentication")
-      try FileManager.default.moveItem(at: heldDocument, to: document)
-    }
-
-    do {
-      let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
-        sessions: FaultVaultSessions())
-      defer {
-        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
-        try? FileManager.default.removeItem(at: directory)
-      }
-      onMain { coordinator.didBecomeActive() }
-      let setupReads = keychain.readPolicies.count
-      keychain.onCopy = {
-        keychain.onCopy = nil
-        keychain.replaceSyntheticRecord(nil)
-      }
-      XCTAssertNil(revealPhrase(coordinator, expected: .custodyMissing),
-        "C2 may authenticate the original Root64, but the protected read must reject its disappearance")
-      XCTAssertNil(revealPhrase(coordinator, expected: .cancelled),
-        "The first missing-Root failure invalidates viewing before another phrase owner can begin")
-      XCTAssertEqual(keychain.readPolicies.count, setupReads + 2)
-      XCTAssertNil(keychain.syntheticRecord(),
-        "A disappearing Root64 must not be silently repaired")
-    }
-  }
-
-  func testExpectationCodecRejectsEveryExpandedOrAlteredField() throws {
-    for network in [IOSVaultNetwork.mainnet] {
-      let bytes = IOSVaultExpectationCodec.encode(network)
-      XCTAssertEqual(bytes, Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 3, UInt8(network.rawValue), 0, 0, 0, 0]))
-      XCTAssertEqual(try IOSVaultExpectationCodec.decode(bytes), .bound(network))
-      for index in bytes.indices {
-        var altered = bytes
-        altered[index] ^= 1
-        XCTAssertThrowsError(try IOSVaultExpectationCodec.validate(altered)) {
-          XCTAssertEqual($0 as? IOSVaultFailure, .corrupt)
-        }
-      }
-    }
-    XCTAssertThrowsError(try IOSVaultExpectationCodec.decode(IOSVaultExpectationCodec.encode(.testnet)))
-    let obsolete = Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 1, 3, 0, 0, 0, 0, 0])
-    XCTAssertThrowsError(try IOSVaultExpectationCodec.decode(obsolete))
-    for length in [0, 15, 17, 32] {
-      XCTAssertThrowsError(try IOSVaultExpectationCodec.validate(Data(repeating: 0, count: length)))
-    }
-  }
-
-  func testCreationJournalCodecBindsStateNetworkTransactionAndDigest() throws {
-    for network in [IOSVaultNetwork.mainnet] {
-      for state in [IOSVaultPendingCreationState.prepared, .authorized] {
-        let value = try IOSVaultPendingCreation(state: state, network: network,
-          transactionId: Data([UInt8(network.rawValue), state.rawValue] +
-            Array(repeating: 9, count: IOSVaultPendingCreation.transactionBytes - 2)))
-        let encoded = IOSVaultPendingCreationCodec.encode(value)
-        XCTAssertEqual(encoded.count, IOSVaultPendingCreationCodec.bytes)
-        XCTAssertEqual(try IOSVaultPendingCreationCodec.decode(encoded), value)
-        for index in encoded.indices {
-          var altered = encoded; altered[index] ^= 1
-          XCTAssertThrowsError(try IOSVaultPendingCreationCodec.decode(altered)) {
-            XCTAssertEqual($0 as? IOSVaultFailure, .corrupt)
-          }
-        }
-      }
-    }
-    XCTAssertThrowsError(try IOSVaultPendingCreation(state: .prepared, network: .testnet,
-      transactionId: Data(repeating: 9, count: IOSVaultPendingCreation.transactionBytes)))
-    XCTAssertThrowsError(try IOSVaultPendingCreation(state: .prepared, network: .mainnet,
-      transactionId: Data(repeating: 0, count: IOSVaultPendingCreation.transactionBytes)))
-  }
-
-  func testFileCreationJournalPublishesTransitionsAndBlocksRemovalUntilDeleted() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let directory = root.appendingPathComponent("vault", isDirectory: true)
-    let protection = SyntheticVaultFileProtection()
-    let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
-    let prepared = try marker.prepareCreation(.selected)
-    XCTAssertEqual(try marker.readPendingCreation(), prepared)
-    XCTAssertThrowsError(try marker.prepareRemoval()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
-    let authorized = try marker.authorizeCreation(prepared)
-    XCTAssertEqual(authorized.state, .authorized)
-    XCTAssertEqual(try marker.recoverCreationJournal(), authorized)
-    let path = directory.appendingPathComponent("vault.creation.pending")
-    XCTAssertEqual(try path.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
-    XCTAssertNoThrow(try protection.verify(path))
-    XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: path.path)[.posixPermissions] as? NSNumber)?.intValue,
-                   0o600)
-    try marker.deleteCreation(authorized)
-    XCTAssertNil(try marker.readPendingCreation())
-    XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
-  }
-
-  func testFileCreationJournalPreservesMalformedAndForeignTemporaryState() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let directory = root.appendingPathComponent("vault", isDirectory: true)
-    let protection = SyntheticVaultFileProtection()
-    let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
-    let prepared = try marker.prepareCreation(.selected)
-    let pending = directory.appendingPathComponent("vault.creation.pending")
-    var corrupt = try Data(contentsOf: pending); corrupt[corrupt.startIndex] ^= 1
-    try corrupt.write(to: pending)
-    try protection.apply(pending)
-    XCTAssertThrowsError(try marker.recoverCreationJournal())
-    XCTAssertTrue(FileManager.default.fileExists(atPath: pending.path))
-    try IOSVaultPendingCreationCodec.encode(prepared).write(to: pending)
-    try protection.apply(pending)
-    let foreign = directory.appendingPathComponent(".creation-foreign.prepare.tmp")
-    try Data([1]).write(to: foreign)
-    XCTAssertEqual(chmod(foreign.path, 0o600), 0)
-    try protection.apply(foreign)
-    XCTAssertThrowsError(try marker.recoverCreationJournal())
-    XCTAssertTrue(FileManager.default.fileExists(atPath: foreign.path))
-    XCTAssertEqual(try marker.readPendingCreation(), prepared)
-  }
-
-  func testFileCreationJournalRecoversExactInterruptedPublications() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let directory = root.appendingPathComponent("vault", isDirectory: true)
-    let protection = SyntheticVaultFileProtection()
-    let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
-    let prepared = try marker.prepareCreation(.selected)
-    try marker.deleteCreation(prepared)
-    let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
-    let prepareTemporary = directory.appendingPathComponent(".creation-\(id).prepare.tmp")
-    try IOSVaultPendingCreationCodec.encode(prepared).write(to: prepareTemporary)
-    XCTAssertEqual(chmod(prepareTemporary.path, 0o600), 0)
-    try protection.apply(prepareTemporary)
-    // The prepare file did not reach its fixed-name publication point, so it
-    // cannot precede a Keychain mutation and is safely retired on restart.
-    XCTAssertNil(try marker.recoverCreationJournal())
-    XCTAssertFalse(FileManager.default.fileExists(atPath: prepareTemporary.path))
-
-    let published = try marker.prepareCreation(.selected)
-    XCTAssertEqual(published.state, .prepared)
-
-    let publishedId = published.transactionId.map { String(format: "%02x", $0) }.joined()
-    let authorized = try IOSVaultPendingCreation(state: .authorized, network: published.network,
-      transactionId: published.transactionId)
-    let authorizeTemporary = directory.appendingPathComponent(".creation-\(publishedId).authorize.tmp")
-    try IOSVaultPendingCreationCodec.encode(authorized).write(to: authorizeTemporary)
-    XCTAssertEqual(chmod(authorizeTemporary.path, 0o600), 0)
-    try protection.apply(authorizeTemporary)
-    var excluded = authorizeTemporary
-    var exclusion = URLResourceValues(); exclusion.isExcludedFromBackup = true
-    try excluded.setResourceValues(exclusion)
-    XCTAssertEqual(try marker.recoverCreationJournal(), authorized)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: authorizeTemporary.path))
-    XCTAssertEqual(try marker.readPendingCreation(), authorized)
-  }
-
-  func testFileCreationJournalRetiresBoundedPreKeyWriteCuts() throws {
-    let variants = [Data(), Data([1, 2, 3]), Data(repeating: 0xa5, count: IOSVaultPendingCreationCodec.bytes)]
-    for bytes in variants {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let directory = root.appendingPathComponent("vault", isDirectory: true)
-      let marker = IOSFileVaultExpectations(testDirectory: directory,
-        testProtection: SyntheticVaultFileProtection())
-      let prepared = try marker.prepareCreation(.selected)
-      try marker.deleteCreation(prepared)
-      let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
-      let temporary = directory.appendingPathComponent(".creation-\(id).prepare.tmp")
-      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: bytes,
-        attributes: [.posixPermissions: 0o600]))
-      // Deliberately do not apply child protection: this models interruption
-      // immediately after exclusive inode creation. The protected parent and
-      // safe held inode still prove that no journal publication occurred.
-      XCTAssertNil(try marker.recoverCreationJournal())
-      XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
-      XCTAssertNil(try marker.readPendingCreation())
-      XCTAssertNil(try marker.readForm())
-    }
-  }
-
-  func testFileCreationJournalRetiresPartialAuthorizationBeforeSwap() throws {
-    for bytes in [Data(), Data([4, 5]), Data(repeating: 0x5a, count: IOSVaultPendingCreationCodec.bytes)] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let directory = root.appendingPathComponent("vault", isDirectory: true)
-      let marker = IOSFileVaultExpectations(testDirectory: directory,
-        testProtection: SyntheticVaultFileProtection())
-      let prepared = try marker.prepareCreation(.selected)
-      let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
-      let temporary = directory.appendingPathComponent(".creation-\(id).authorize.tmp")
-      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: bytes,
-        attributes: [.posixPermissions: 0o600]))
-      XCTAssertEqual(try marker.recoverCreationJournal(), prepared)
-      XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
-      XCTAssertEqual(try marker.readPendingCreation(), prepared)
-      XCTAssertNil(try marker.readForm())
-    }
-  }
-
-  func testCoordinatorRestartConvergesPreKeyWriteCutsWithoutCreatingCustody() throws {
-    for authorizeCut in [false, true] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let directory = root.appendingPathComponent("vault", isDirectory: true)
-      let marker = IOSFileVaultExpectations(testDirectory: directory,
-        testProtection: SyntheticVaultFileProtection())
-      let prepared = try marker.prepareCreation(.selected)
-      if !authorizeCut { try marker.deleteCreation(prepared) }
-      let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
-      let kind = authorizeCut ? "authorize" : "prepare"
-      let temporary = directory.appendingPathComponent(".creation-\(id).\(kind).tmp")
-      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data([1]),
-        attributes: [.posixPermissions: 0o600]))
-      let keychain = SyntheticVaultKeychain()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-      XCTAssertFalse(coordinator.hasCleanupFault)
-      XCTAssertTrue(keychain.additionMetadata.isEmpty)
-      XCTAssertNil(try marker.readPendingCreation())
-      XCTAssertNil(try marker.readForm())
-      XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
-    }
-  }
-
-  func testFileCreationJournalRequiresExactPostSwapResidue() throws {
-    for validResidue in [true, false] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let directory = root.appendingPathComponent("vault", isDirectory: true)
-      let protection = SyntheticVaultFileProtection()
-      let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
-      let prepared = try marker.prepareCreation(.selected)
-      let authorized = try marker.authorizeCreation(prepared)
-      let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
-      let temporary = directory.appendingPathComponent(".creation-\(id).authorize.tmp")
-      let bytes = validResidue ? IOSVaultPendingCreationCodec.encode(prepared) : Data(repeating: 7,
-        count: IOSVaultPendingCreationCodec.bytes)
-      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: bytes,
-        attributes: [.posixPermissions: 0o600]))
-      try protection.apply(temporary)
-      var excluded = temporary
-      var exclusion = URLResourceValues(); exclusion.isExcludedFromBackup = true
-      try excluded.setResourceValues(exclusion)
-      if validResidue {
-        XCTAssertEqual(try marker.recoverCreationJournal(), authorized)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
-      } else {
-        XCTAssertThrowsError(try marker.recoverCreationJournal())
-        XCTAssertTrue(FileManager.default.fileExists(atPath: temporary.path))
-      }
-      XCTAssertEqual(try marker.readPendingCreation(), authorized)
-      XCTAssertNil(try marker.readForm())
-    }
-  }
-
-  func testFileCreationJournalPreservesUnsafeAndAmbiguousPreKeyFiles() throws {
-    enum UnsafeVariant { case symlink, hardlink, publicMode, oversized, multiple, foreign, zeroId }
-    for variant in [UnsafeVariant.symlink, .hardlink, .publicMode, .oversized, .multiple, .foreign, .zeroId] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let directory = root.appendingPathComponent("vault", isDirectory: true)
-      let protection = SyntheticVaultFileProtection()
-      let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
-      let prepared = try marker.prepareCreation(.selected)
-      try marker.deleteCreation(prepared)
-      let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
-      var temporary = directory.appendingPathComponent(".creation-\(id).prepare.tmp")
-      switch variant {
-      case .symlink:
-        try FileManager.default.createSymbolicLink(at: temporary,
-          withDestinationURL: directory.appendingPathComponent("missing"))
-      case .hardlink:
-        let source = directory.appendingPathComponent("source")
-        XCTAssertTrue(FileManager.default.createFile(atPath: source.path, contents: Data(),
-          attributes: [.posixPermissions: 0o600]))
-        XCTAssertEqual(link(source.path, temporary.path), 0)
-      case .publicMode:
-        XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
-          attributes: [.posixPermissions: 0o644]))
-      case .oversized:
-        XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path,
-          contents: Data(repeating: 1, count: IOSVaultPendingCreationCodec.bytes + 1),
-          attributes: [.posixPermissions: 0o600]))
-      case .multiple:
-        XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
-          attributes: [.posixPermissions: 0o600]))
-        let other = directory.appendingPathComponent(".creation-\(String(repeating: "1", count: 64)).prepare.tmp")
-        XCTAssertTrue(FileManager.default.createFile(atPath: other.path, contents: Data(),
-          attributes: [.posixPermissions: 0o600]))
-      case .foreign:
-        temporary = directory.appendingPathComponent(".creation-foreign.prepare.tmp")
-        XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
-          attributes: [.posixPermissions: 0o600]))
-      case .zeroId:
-        temporary = directory.appendingPathComponent(".creation-\(String(repeating: "0", count: 64)).prepare.tmp")
-        XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
-          attributes: [.posixPermissions: 0o600]))
-      }
-      XCTAssertThrowsError(try marker.recoverCreationJournal())
-      var preserved = stat()
-      XCTAssertEqual(lstat(temporary.path, &preserved), 0)
-      XCTAssertNil(try marker.readPendingCreation())
-      XCTAssertNil(try marker.readForm())
-    }
-  }
-
-  func testFileCreationJournalPreservesPreKeyFileWhenParentMetadataFails() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let directory = root.appendingPathComponent("vault", isDirectory: true)
-    let marker = IOSFileVaultExpectations(testDirectory: directory,
-      testProtection: SyntheticVaultFileProtection())
-    let prepared = try marker.prepareCreation(.selected)
-    try marker.deleteCreation(prepared)
-    let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
-    let temporary = directory.appendingPathComponent(".creation-\(id).prepare.tmp")
-    XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
-      attributes: [.posixPermissions: 0o600]))
-    XCTAssertEqual(chmod(directory.path, 0o755), 0)
-    XCTAssertThrowsError(try marker.recoverCreationJournal())
-    XCTAssertTrue(FileManager.default.fileExists(atPath: temporary.path))
-  }
-
-  func testFileCreationJournalRetiresBoundedMarkerWriteCutsOnlyForAuthorizedCreation() throws {
-    for bytes in [Data(), Data([8, 9]), Data(repeating: 0xcc, count: IOSVaultExpectationCodec.bytes)] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let directory = root.appendingPathComponent("vault", isDirectory: true)
-      let marker = IOSFileVaultExpectations(testDirectory: directory,
-        testProtection: SyntheticVaultFileProtection())
-      let prepared = try marker.prepareCreation(.selected)
-      let authorized = try marker.authorizeCreation(prepared)
-      let temporary = directory.appendingPathComponent(".creation-marker-\(UUID().uuidString).tmp")
-      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: bytes,
-        attributes: [.posixPermissions: 0o600]))
-      XCTAssertEqual(try marker.recoverCreationJournal(), authorized)
-      XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
-      XCTAssertEqual(try marker.readPendingCreation(), authorized)
-      XCTAssertNil(try marker.readForm())
-    }
-  }
-
-  func testFileCreationJournalPreservesUnsafeOrUnboundMarkerTemporary() throws {
-    for authorized in [false, true] {
-      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let directory = root.appendingPathComponent("vault", isDirectory: true)
-      let marker = IOSFileVaultExpectations(testDirectory: directory,
-        testProtection: SyntheticVaultFileProtection())
-      let prepared = try marker.prepareCreation(.selected)
-      if authorized { _ = try marker.authorizeCreation(prepared) }
-      let temporary = directory.appendingPathComponent(".creation-marker-\(UUID().uuidString).tmp")
-      XCTAssertTrue(FileManager.default.createFile(atPath: temporary.path, contents: Data(),
-        attributes: [.posixPermissions: authorized ? 0o644 : 0o600]))
-      XCTAssertThrowsError(try marker.recoverCreationJournal())
-      XCTAssertTrue(FileManager.default.fileExists(atPath: temporary.path))
-      XCTAssertEqual(try marker.readPendingCreation()?.state, authorized ? .authorized : .prepared)
-      XCTAssertNil(try marker.readForm())
-    }
-
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let directory = root.appendingPathComponent("vault", isDirectory: true)
-    let marker = IOSFileVaultExpectations(testDirectory: directory,
-      testProtection: SyntheticVaultFileProtection())
-    let prepared = try marker.prepareCreation(.selected)
-    _ = try marker.authorizeCreation(prepared)
-    let foreign = directory.appendingPathComponent(".creation-marker-foreign.tmp")
-    XCTAssertTrue(FileManager.default.createFile(atPath: foreign.path, contents: Data(),
-      attributes: [.posixPermissions: 0o600]))
-    XCTAssertThrowsError(try marker.recoverCreationJournal())
-    XCTAssertTrue(FileManager.default.fileExists(atPath: foreign.path))
-  }
-
-  func testProductionFileExpectationNeverSubstitutesMissingSystemProtection() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let marker = IOSFileVaultExpectations(directory: root.appendingPathComponent("vault", isDirectory: true))
-    do {
-      try marker.commitNew()
-      XCTAssertTrue(try marker.read())
-      let attributes = try FileManager.default.attributesOfItem(atPath: marker.directory.path)
-      let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue ?? (attributes[.protectionKey] as? String)
-      XCTAssertEqual(protection, FileProtectionType.complete.rawValue)
-    } catch {
-      let attributes = try FileManager.default.attributesOfItem(atPath: marker.directory.path)
-      let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue ?? (attributes[.protectionKey] as? String)
-      XCTAssertNotEqual(protection, FileProtectionType.complete.rawValue)
-      XCTAssertEqual(error as? IOSVaultFailure, .storage)
-      XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-      XCTAssertFalse(FileManager.default.fileExists(atPath: marker.directory.appendingPathComponent("vault.expected").path))
-    }
-  }
-
-  func testFileExpectationPersistsPrivatelyAndInspectionNeverCreatesOrReplacesIt() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let directory = root.appendingPathComponent("vault", isDirectory: true)
-    let protection = SyntheticVaultFileProtection()
-    let marker = IOSFileVaultExpectations(testDirectory: directory, testProtection: protection)
-    XCTAssertFalse(try marker.read())
-    XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
-    try marker.commitNew()
-    let path = directory.appendingPathComponent("vault.expected")
-    let bytes = try Data(contentsOf: path)
-    let modified = try FileManager.default.attributesOfItem(atPath: path.path)[.modificationDate] as! Date
-    XCTAssertTrue(try IOSFileVaultExpectations(testDirectory: directory, testProtection: protection).read())
-    XCTAssertEqual(try Data(contentsOf: path), IOSVaultExpectationCodec.encode(.selected))
-    XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path.path)[.modificationDate] as? Date, modified)
-    XCTAssertThrowsError(try marker.commitNew())
-    XCTAssertEqual(try Data(contentsOf: path), bytes)
-    for url in [directory, path] {
-      XCTAssertEqual(try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
-      XCTAssertNoThrow(try protection.verify(url))
-      try protection.remove(url)
-      XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-      try protection.apply(url)
-      var altered = url
-      var values = URLResourceValues()
-      values.isExcludedFromBackup = false
-      try altered.setResourceValues(values)
-      XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-      values.isExcludedFromBackup = true
-      try altered.setResourceValues(values)
-    }
-    // Malformed contents, relaxed permissions and links stay failed closed.
-    XCTAssertEqual(chmod(directory.path, 0o755), 0)
-    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-    XCTAssertEqual(chmod(directory.path, 0o700), 0)
-    try Data(repeating: 0, count: 16).write(to: path)
-    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-    try bytes.write(to: path)
-    XCTAssertEqual(chmod(path.path, 0o644), 0)
-    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-    XCTAssertEqual(chmod(path.path, 0o600), 0)
-    let alias = directory.appendingPathComponent("alias")
-    XCTAssertEqual(link(path.path, alias.path), 0)
-    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-    XCTAssertEqual(unlink(alias.path), 0)
-    XCTAssertEqual(unlink(path.path), 0)
-    XCTAssertEqual(symlink(alias.path, path.path), 0)
-    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-    XCTAssertEqual(unlink(path.path), 0)
-    XCTAssertEqual(mkfifo(path.path, 0o600), 0)
-    XCTAssertThrowsError(try marker.read()) { XCTAssertEqual($0 as? IOSVaultFailure, .corrupt) }
-  }
 
   func testCustodyWireCodesAreDistinctFromDraftAndOperationFailures() {
     XCTAssertEqual(IOSVaultFailure.custodyMissing.channelCode, "vault_custody_missing")
@@ -13154,9 +11482,8 @@ final class VaultTests: XCTestCase {
       try? FileManager.default.removeItem(at: directory)
     }
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      sessions: sessions, testMultiWallet: store)
+      sessions: sessions,
+      testMultiWallet: store)
     onMain { coordinator.didBecomeActive() }
 
     XCTAssertNil(revealPhrase(coordinator, expected: .unavailable))
@@ -13284,8 +11611,9 @@ final class VaultTests: XCTestCase {
     let before = try store.selectedPresentation()
     let document = try store.files.snapshot().document
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     biometricBridge = bridge
@@ -13381,9 +11709,9 @@ final class VaultTests: XCTestCase {
     }
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(),
-      admission: admission, sessions: FaultVaultSessions(), testMultiWallet: store)
+      admission: admission,
+      sessions: FaultVaultSessions(),
+      testMultiWallet: store)
     onMain { coordinator.didBecomeActive() }
     let stale = try store.selectionSession()
     _ = try store.updateSelectedPresentation(
@@ -13580,13 +11908,11 @@ final class VaultTests: XCTestCase {
   }
 
   func testViewingScanUsesInstalledIdentityWithoutProtectedKeychainReadOrReset() {
-    let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    let (coordinator, keychain, _, _) = installedMultiWalletCoordinator(sessions: sessions)
     onMain { coordinator.didBecomeActive() }
-    create(coordinator)
     let reads = keychain.readPolicies.count
-    keychain.copyFailure = errSecAuthFailed
+    keychain.protectedCopyFailure = errSecAuthFailed
     let owner = vault_custody_round_scan_begin()
     XCTAssertEqual(owner.status, 0)
     XCTAssertEqual(keychain.readPolicies.count, reads)
@@ -13826,8 +12152,8 @@ final class VaultTests: XCTestCase {
   func testNativeSigningRoundReplayRegistersFreshQrPresentationOwner() {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      admission: admission)
+      admission: admission,
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission)
     let messenger = NativeBridgeTestMessenger()
     let displayId = String(repeating: "d", count: 64)
@@ -13870,8 +12196,8 @@ final class VaultTests: XCTestCase {
   func testInactiveRevokesQrAndHeldRoundReplayReopensOnlyAfterResume() {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
-      admission: admission)
+      admission: admission,
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission)
     let messenger = NativeBridgeTestMessenger()
     let oldId = String(repeating: "d", count: 64)
@@ -14268,9 +12594,9 @@ final class VaultTests: XCTestCase {
     let sessions = FaultVaultSessions()
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission,
-      sessions: sessions, testMultiWallet: store)
+      admission: admission,
+      sessions: sessions,
+      testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true },
       testMultiWallet: store)
@@ -14395,23 +12721,6 @@ final class VaultTests: XCTestCase {
   private func onMainValue<T>(_ action: () -> T) -> T {
     if Thread.isMainThread { return action() }
     return DispatchQueue.main.sync(execute: action)
-  }
-
-  @discardableResult
-  private func create(_ coordinator: IOSVaultCoordinator, expected: IOSVaultFailure? = nil,
-                      deadline: TimeInterval? = nil) {
-    let words = Data(repeating: 0, count: 47) + Data([102])
-    let draft = words.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
-    XCTAssertEqual(draft.status, 0)
-    let done = expectation(description: "restored vault stored")
-    onMain {
-      coordinator.completeRestoredDraft(token: draft.lease,
-        deadline: deadline ?? IOSMonotonicClock.now() + 300) { result in
-        XCTAssertEqual(result.failure, expected)
-        done.fulfill()
-      }
-    }
-    wait(for: [done], timeout: 8)
   }
 
   @discardableResult
@@ -14606,144 +12915,8 @@ final class VaultTests: XCTestCase {
 }
 
 // Public synthetic BIP39 entropy-zero records for the current network-bound format.
-private enum CurrentCustodyFixture {
-  static let testnetRecord = bytes("565a4f464656310000010200000000010000000000000000000000000000000000000000000000000000000000000000275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44")
-  static let mainnetRecord = bytes("565a4f4646563100000101000000000100000000000000000000000000000000000000000000000000000000000000000213d2bcd0895a303067930e5bda1fe79057b95da0b42fff7adefdd915ca44df")
-
-  static func bytes(_ hex: String) -> Data {
-    Data(stride(from: 0, to: hex.count, by: 2).map { index -> UInt8 in
-      let start = hex.index(hex.startIndex, offsetBy: index)
-      return UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16)!
-    })
-  }
-
-  static func attributes(_ identity: IOSVaultIdentity) -> [String: Any] {
-    var values = IOSVaultQueries.addition(Data([0]) as CFData, context: LAContext(), identity: identity)! as! [String: Any]
-    values.removeValue(forKey: kSecValueData as String)
-    values.removeValue(forKey: kSecUseAuthenticationContext as String)
-    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
-    return values
-  }
-
-  /// A protected, backup-excluded real marker file with exact bytes.
-  static func writeMarker(_ bytes: Data, in directory: URL, protection: SyntheticVaultFileProtection) throws {
-    let excluded: URLResourceValues = { var values = URLResourceValues(); values.isExcludedFromBackup = true; return values }()
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                            attributes: [.posixPermissions: 0o700])
-    try protection.apply(directory)
-    var folder = directory; try folder.setResourceValues(excluded)
-    let path = directory.appendingPathComponent("vault.expected")
-    XCTAssertTrue(FileManager.default.createFile(atPath: path.path, contents: bytes, attributes: [.posixPermissions: 0o600]))
-    try protection.apply(path)
-    var file = path; try file.setResourceValues(excluded)
-  }
-}
-
 /// Test-only Keychain keyed by service and account. No OS authentication is
 /// modelled; reads record the exact context and reason only.
-private final class NetworkVaultKeychain: IOSVaultKeychain {
-  private struct Item { var data: Data; var attributes: [String: Any] }
-  private let lock = NSLock()
-  private var items: [String: Item] = [:]
-  private(set) var events: [String] = []
-  private(set) var reads: [(identity: String, context: LAContext, reason: String)] = []
-  private(set) var queriedIdentities: [String] = []
-  private func requireCurrent(_ key: String) -> Bool {
-    lock.lock(); queriedIdentities.append(key); lock.unlock()
-    let current = (IOSVaultIdentity.known + IOSVaultIdentity.known).map(Self.key).contains(key)
-    XCTAssertTrue(current, "Obsolete custody must never be queried, read or deleted")
-    return current
-  }
-  var readStatus: [String: OSStatus] = [:]
-  var inventoryStatus: [String: OSStatus] = [:]
-  var deleteStatus: [String: OSStatus] = [:]
-  var addStatus: OSStatus?
-  var onRead: ((String) -> Void)?
-  var onInventory: ((String) -> Void)?
-
-  static func key(_ identity: IOSVaultIdentity) -> String { "\(identity.service)|\(identity.account)" }
-  private static func key(_ values: [String: Any]) -> String {
-    "\(values[kSecAttrService as String] as! String)|\(values[kSecAttrAccount as String] as! String)"
-  }
-
-  func seed(_ identity: IOSVaultIdentity, _ data: Data) {
-    lock.lock(); defer { lock.unlock() }
-    items[Self.key(identity)] = Item(data: data, attributes: CurrentCustodyFixture.attributes(identity))
-  }
-  func data(_ identity: IOSVaultIdentity) -> Data? {
-    lock.lock(); defer { lock.unlock() }
-    return items[Self.key(identity)]?.data
-  }
-  func attributes(_ identity: IOSVaultIdentity) -> [String: Any]? {
-    lock.lock(); defer { lock.unlock() }
-    return items[Self.key(identity)]?.attributes
-  }
-  var identities: Set<String> { lock.lock(); defer { lock.unlock() }; return Set(items.keys) }
-
-  func add(_ query: CFDictionary) -> OSStatus {
-    var values = query as! [String: Any]
-    let context = values.removeValue(forKey: kSecUseAuthenticationContext as String) as! LAContext
-    XCTAssertTrue(context.interactionNotAllowed)
-    XCTAssertEqual(context.touchIDAuthenticationAllowableReuseDuration, 0)
-    let key = Self.key(values)
-    guard requireCurrent(key) else { return errSecParam }
-    lock.lock(); defer { lock.unlock() }
-    events.append("add:\(key)")
-    if let addStatus { return addStatus }
-    guard items[key] == nil else { return errSecDuplicateItem }
-    let value = values.removeValue(forKey: kSecValueData as String) as! CFData
-    values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
-    items[key] = Item(data: Data(bytes: CFDataGetBytePtr(value)!, count: CFDataGetLength(value)), attributes: values)
-    return errSecSuccess
-  }
-
-  func copy(_ query: CFDictionary) -> (OSStatus, CFTypeRef?) {
-    let values = query as! [String: Any]
-    let context = values[kSecUseAuthenticationContext as String] as! LAContext
-    let key = Self.key(values)
-    guard requireCurrent(key) else { return (errSecParam, nil) }
-    let returnsData = values[kSecReturnData as String] as? Bool == true
-    let returnsAttributes = values[kSecReturnAttributes as String] as? Bool == true
-    guard returnsData else {
-      XCTAssertNil(values[kSecReturnData as String])
-      lock.lock()
-      let item = items[key]
-      let status = inventoryStatus[key]
-      let hook = onInventory
-      lock.unlock()
-      hook?(key)
-      if let status, item != nil { return (status, nil) }
-      return item.map { (errSecSuccess, $0.attributes as CFDictionary) } ?? (errSecItemNotFound, nil)
-    }
-    XCTAssertFalse(context.interactionNotAllowed)
-    XCTAssertTrue(returnsAttributes)
-    lock.lock()
-    events.append("read:\(key)")
-    reads.append((key, context, context.localizedReason))
-    let status = readStatus[key]
-    let item = items[key]
-    let hook = onRead
-    lock.unlock()
-    hook?(key)
-    if let status { return (status, nil) }
-    guard let item else { return (errSecItemNotFound, nil) }
-    var result = item.attributes
-    result[kSecValueData as String] = item.data as CFData
-    return (errSecSuccess, result as CFDictionary)
-  }
-
-  func delete(_ query: CFDictionary) -> OSStatus {
-    let values = query as! [String: Any]
-    XCTAssertNil(values[kSecValueData as String])
-    let key = Self.key(values)
-    guard requireCurrent(key) else { return errSecParam }
-    lock.lock(); defer { lock.unlock() }
-    events.append("delete:\(key)")
-    if let status = deleteStatus[key] { return status }
-    return items.removeValue(forKey: key) == nil ? errSecItemNotFound : errSecSuccess
-  }
-}
-
 private enum TestPairingDecodeError: Error {
   case invalid
   case emptyFrames
@@ -14981,8 +13154,9 @@ final class QrCameraTeardownTests: XCTestCase {
   }
   private func bridge() -> NativeBridge {
     let admission = IOSRustAdmission()
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let coordinator = IOSVaultCoordinator(
+      admission: admission,
+      testMultiWallet: testMultiWalletStore())
     return NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission)
   }
   private func checkLastRelease(queue: DispatchQueue?, explicitStop: Bool = false) {
@@ -15080,8 +13254,8 @@ extension VaultTests {
   }
 
   func testInactiveCameraPermissionQueryIsNotReportedAsPermissionDenial() {
-    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
-      testExpectations: SyntheticVaultExpectations())
+    let coordinator = IOSVaultCoordinator(
+      testMultiWallet: testMultiWalletStore())
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: IOSRustAdmission(),
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     onMain {

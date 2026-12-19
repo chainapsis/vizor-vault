@@ -280,7 +280,6 @@ internal object VaultLimits {
     const val UR_FRAGMENT_BYTES = 4096
 }
 
-internal val VAULT_MARKER_HEAD = byteArrayOf(83, 69, 65, 76, 69, 88, 80, 0, 0, 2)
 internal val AUTO_LOCK_DELAYS = setOf(0, 30, 60)
 
 internal enum class VaultUrMessageType(val nativeValue: Int) {

@@ -935,6 +935,30 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun badGcmTagOnRootRecordThroughProductRootReadReportsCustodyCorrupt() {
+        fixture().use { fixture ->
+            fixture.installRootAndDocument()
+            val rootPath = fixture.files.directory.resolve("root.bin")
+            val root = fixture.files.rootRecord()!!
+            val document = fixture.files.document()!!
+            try {
+                root[root.lastIndex] = (root[root.lastIndex].toInt() xor 1).toByte()
+                Files.write(rootPath, root)
+                Files.setPosixFilePermissions(rootPath, PosixFilePermissions.fromString("rw-------"))
+                expect(VaultFailureCode.CUSTODY_CORRUPT) {
+                    fixture.finishRead(fixture.store.prepareNetworkEntry(ByteArray(32) { 0x24 }))
+                }
+                assertArrayEquals(document, fixture.files.document())
+                assertTrue(fixture.keys.contains())
+                assertEquals(0, fixture.keys.deleteCalls)
+            } finally {
+                root.fill(0)
+                document.fill(0)
+            }
+        }
+    }
+
+    @Test
     fun inventoryNeverTreatsAnOccupiedStoreWithAnUnusableRootAsSetupEligible() {
         val fixture = fixture()
         val unusableRoot = ByteArray(103) { 0x41 }

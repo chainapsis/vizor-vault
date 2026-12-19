@@ -3,7 +3,6 @@
 use super::{camel, lower_first};
 use crate::{
     export_api,
-    vault_files::MARKER_HEAD,
     viewing_api::{auto_lock::AUTO_LOCK_DELAYS_SECONDS, privacy},
     wallet_api,
 };
@@ -139,8 +138,7 @@ fn joined<T: ToString>(values: &[T]) -> String {
 
 pub(super) fn kotlin() -> String {
     let mut out = format!(
-        "\ninternal val VAULT_MARKER_HEAD = byteArrayOf({})\ninternal val AUTO_LOCK_DELAYS = setOf({})\n",
-        joined(&MARKER_HEAD),
+        "\ninternal val AUTO_LOCK_DELAYS = setOf({})\n",
         joined(&AUTO_LOCK_DELAYS_SECONDS)
     );
     for set in enums() {
@@ -160,8 +158,7 @@ pub(super) fn kotlin() -> String {
 
 pub(super) fn swift() -> String {
     let mut out = format!(
-        "\nlet vaultMarkerHead = Data([{}])\nlet autoLockDelays = [{}]\n",
-        joined(&MARKER_HEAD),
+        "\nlet autoLockDelays = [{}]\n",
         joined(&AUTO_LOCK_DELAYS_SECONDS)
     );
     for set in enums() {

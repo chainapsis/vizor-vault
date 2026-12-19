@@ -125,7 +125,6 @@ class RecoveryInstrumentation : Instrumentation() {
     private var nativeProducerProfile: String? = null
     private var nativeCorpusCase: String? = null
     private var nativeImmediateCase: String? = null
-    private var creationFilesystemNonce: String? = null
     private var twoAppNamespace: String? = null
     private var canonicalPairedNamespace: String? = null
     private var canonicalPairedSource: CanonicalPairedSource? = null
@@ -259,12 +258,6 @@ class RecoveryInstrumentation : Instrumentation() {
         nativeProducerProfile = arguments?.getString("nativeProducerProfile")
         nativeCorpusCase = arguments?.getString("nativeCorpusCase")
         nativeImmediateCase = arguments?.getString("nativeImmediateCase")
-        creationFilesystemNonce = arguments?.getString("creationFilesystemNonce")
-        if (lane == "creation-filesystem") {
-            check(creationFilesystemNonce?.matches(Regex("^[0-9a-f]{32}$")) == true)
-        } else {
-            check(creationFilesystemNonce == null)
-        }
         check(nativeProducerProfile == null || nativeProducerProfile in setOf(
             "maximum-no-change",
             "ordinary",
@@ -298,7 +291,6 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(!(appFaultsPath || sourcePartBoundaryPath || intakeBudgetPath || byteBoundaryPath || signingFaultPermissionPath || signingFaultsPath) || listOf(
             nativeProducerProfile, nativeCorpusCase, nativeImmediateCase,
-            creationFilesystemNonce,
         ).all { it == null }) { "Fault lanes do not accept another fixture selector" }
         val requestedProfile = arguments?.getString("profile")
         val requestedImmediateNoteCount = arguments?.getString("immediateNoteCount")
@@ -306,7 +298,6 @@ class RecoveryInstrumentation : Instrumentation() {
             requestedProfile == null && requestedImmediateNoteCount == null &&
                 arguments?.getString("namespace") == null
         )) { "Fault lanes do not accept profile or namespace inputs" }
-        check(creationFilesystemNonce == null || requestedProfile == null)
         check(requestedProfile == null || requestedProfile in CurrentPairedSigningContract.PROFILES) {
             "Retired flat profiles require the historical fixture pin"
         }
@@ -436,12 +427,6 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!retirementAuthPath) { "The obsolete single-wallet retirement fixture is unavailable." }
             if (sensitiveAccessibilityBaseline) { runSensitiveAccessibilityBaseline(report); return }
             configureFixtureNetwork(report)
-            creationFilesystemNonce?.let { nonce ->
-                report.putString("creationFilesystemReport", CreationFilesystemProbe.run(targetContext, nonce).toString())
-                finish(Activity.RESULT_OK, report)
-                return
-            }
-
             canonicalPairedNamespace?.let { namespace ->
                 runCanonicalPaired(namespace, checkNotNull(canonicalPairedSource), report)
                 return
@@ -505,19 +490,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 runPassphraseForm(report)
                 return
             }
-            if (appFlow || nativeAccessibilityPath || passphrasePath) {
+            if (!phrasePagesPath) {
                 check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
                 val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-                Files.deleteIfExists(root.resolve("vault/vault.bin"))
-                Files.deleteIfExists(root.resolve("vault/vault.expected"))
-                Files.deleteIfExists(root.resolve("key-marker"))
-                if (nativeAccessibilityPath || passphrasePath) {
-                    listOf(
-                        "multi-wallet/wallets.bin",
-                        "multi-wallet/root.bin",
-                        "multi-wallet/attempts.bin",
-                    ).forEach { Files.deleteIfExists(root.resolve(it)) }
-                }
+                clearSyntheticVault(root)
             }
             var activity = startActivitySync(fixtureIntent()
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -537,14 +513,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK, report)
                 return
             }
-            stage = "atomic vault publication"
-            verifyAtomicPublication(activity)
-            stage = "read-only vault inventory"
-            verifyInventoryHeaders(activity)
-            stage = "durable vault expectation"
-            verifyVaultExpectations(activity)
-            stage = "held-directory vault removal"
-            verifyVaultRemovalFiles(activity, report)
             stage = "recovery draft ownership"
             verifyDraftOwnership()
             // Recovery now shares the actual Flutter setup and global input surface.
@@ -552,10 +520,6 @@ class RecoveryInstrumentation : Instrumentation() {
             capture(activity, report, "restorePng")
             enterAndRestore(activity, report = report)
             if (!nativeAccessibilityPath) capture(activity, report, "restoreSubmissionPng")
-            stage = "protect restored vault"
-            if (!appFlow && !passphrasePath && !activity.multiWalletStoreMode) {
-                allow(activity, setPasscode = true)
-            }
             stage = "persist confirmed restoration"
             if (appFlow || passphrasePath) {
                 awaitLockedHome()
@@ -618,26 +582,16 @@ class RecoveryInstrumentation : Instrumentation() {
                     }, { accountFailure = it as VaultFailure })
                 }
             }
-            if (activity.multiWalletStoreMode) {
-                await { CredentialUi(this).isVisible() || accountFailure != null }
-                check(accountFailure == null && account == null)
-                enterPublicTestWalletPasscode(activity, setPasscode = false)
-                await { account != null }
-                val expected = targetContext.assets.open("native-vault/compiled-account-export.cbor").use { it.readBytes() }
-                AccountExportEvidence.verify(account!!, expected, checkNotNull(activity.pairingContextName))
-                mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
-                await { !activity.nativeVault.isBusy }
-                check(account!!.all { it == 0.toByte() })
-            } else {
-                // This excluded flat-storage fixture has no selected-vault verifier.
-                // It cannot acquire ACCOUNT authority through a generic read.
-                await { accountFailure != null && !activity.nativeVault.isBusy }
-                check(accountFailure!!.code == VaultFailureCode.UNAVAILABLE)
-                check(account == null)
-                check(activity.testAuth.snapshot().toString() == authenticationBeforeAccount)
-            }
-            check(E2EVaultKeys.protectedReads.get() == readsBeforeAccount +
-                if (activity.multiWalletStoreMode) 2 else 0)
+            await { CredentialUi(this).isVisible() || accountFailure != null }
+            check(accountFailure == null && account == null)
+            enterPublicTestWalletPasscode(activity, setPasscode = false)
+            await { account != null }
+            val expected = targetContext.assets.open("native-vault/compiled-account-export.cbor").use { it.readBytes() }
+            AccountExportEvidence.verify(account!!, expected, checkNotNull(activity.pairingContextName))
+            mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
+            await { !activity.nativeVault.isBusy }
+            check(account!!.all { it == 0.toByte() })
+            check(E2EVaultKeys.protectedReads.get() == readsBeforeAccount + 2)
             check(activity.selectedPayloadReads.get() == selectedReadsBeforeAccount)
 
             stage = "retired direct flat intake commands are unavailable"
@@ -665,9 +619,7 @@ class RecoveryInstrumentation : Instrumentation() {
             // A failed owned-key cleanup must block another draft at presentation.
             mainNow {
                 stage = "cleanup-fault recovery"
-                Files.deleteIfExists(activity.testRoot.resolve("vault/vault.bin"))
-                Files.deleteIfExists(activity.testRoot.resolve("vault/vault.expected"))
-                Files.deleteIfExists(activity.testRoot.resolve("key-marker"))
+                clearSyntheticVault(activity.testRoot)
                 activity.beginRestore()
             }
             enterAndRestore(activity)
@@ -683,7 +635,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check((activity.recoveryResult!!.exceptionOrNull() as VaultFailure).code == VaultFailureCode.STORAGE)
                 check(recoveryOwner(activity) == null)
             }
-            report.putString("stream", "Atomic no-replace publication, held-directory file retirement, native recovery, modal isolation, confirmed vault, export, retired flat-command refusal and cleanup-fault gating passed; canonical round signing runs in its separate lane. Synthetic custody only.\n")
+            report.putString("stream", "Native recovery, modal isolation, confirmed vault, export, retired flat-command refusal and cleanup-fault gating passed; canonical round signing runs in its separate lane. Synthetic custody only.\n")
             finish(Activity.RESULT_OK, report)
         } catch (error: Throwable) {
             accountQrFailureDiagnostic?.let {
@@ -769,7 +721,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
             val location = error.stackTrace.firstOrNull { it.className.startsWith("com.keplr.vizor.vault") }
-            report.putString("stream", "Native recovery component failed: ${error.javaClass.simpleName} ${(error as? VaultFailure)?.code?.name ?: ""} during $stage at ${location?.methodName}:${location?.lineNumber}; detail ${error.message?.take(160) ?: "none"}; file ${currentActivity?.fileFailure ?: "none"}\n")
+            report.putString("stream", "Native recovery component failed: ${error.javaClass.simpleName} ${(error as? VaultFailure)?.code?.name ?: ""} during $stage at ${location?.methodName}:${location?.lineNumber}; detail ${error.message?.take(160) ?: "none"}\n")
             finish(Activity.RESULT_CANCELED, report)
         }
     }
@@ -933,11 +885,6 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("vaultNativeProducerProfile", nativeProducerProfile)
         .putExtra("vaultNativeCorpusCase", nativeCorpusCase)
         .putExtra("vaultNativeImmediateCase", nativeImmediateCase)
-        .putExtra(
-            "vaultMultiWalletStoreMode",
-            restoreEntryPath || coldEntryPath || polishNativeEntryOnly ||
-                nativeAccessibilityPath || phrasePagesPath || passphrasePath,
-        )
         .putExtra("vaultAppFaultScenario", appFaultScenario?.wireName)
         .putExtra("vaultSourcePartBoundaryScenario", sourcePartBoundaryScenario?.wireName)
         .putExtra("vaultIntakeBudgetScenario", intakeBudgetScenario)
@@ -947,9 +894,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun runAppFaults(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
+        clearSyntheticVault(root)
 
         var activity = startActivitySync(
             fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -1109,9 +1054,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun runSourcePartBoundary(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
+        clearSyntheticVault(root)
 
         val manifestBytes = targetContext.assets.open("source-part-boundary/manifest.json").use {
             it.readBytes()
@@ -1705,9 +1648,7 @@ class RecoveryInstrumentation : Instrumentation() {
             await { old.isDestroyed }
         }
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
+        clearSyntheticVault(root)
         val activity = startActivitySync(fixtureIntent(
             AppFaultScenario.VALID_A_REVIEW_CANCEL.takeIf { appFixture },
             scenario,
@@ -2599,7 +2540,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun runReceiveIssuance(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val activity = startActivitySync(
-            fixtureIntent().putExtra("vaultMultiWalletStoreMode", true)
+            fixtureIntent()
                 .putExtra("vaultPublicRecoveryFixture", true)
                 .putExtra("vaultE2ERootNamespace", "receive-issuance-${java.util.UUID.randomUUID()}")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -2675,7 +2616,6 @@ class RecoveryInstrumentation : Instrumentation() {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val activity = startActivitySync(
             fixtureIntent()
-                .putExtra("vaultMultiWalletStoreMode", true)
                 .putExtra("vaultPublicRecoveryFixture", true)
                 .putExtra("vaultE2ERootNamespace", "unified-address-${java.util.UUID.randomUUID()}")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -2819,17 +2759,13 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun runSigningRoundPath(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
+        clearSyntheticVault(root)
         val activity = startActivitySync(
             fixtureIntent()
-                .putExtra("vaultMultiWalletStoreMode", true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
-        check(activity.multiWalletStoreMode)
 
         stage = "signing-round public fixture restoration"
         verifyAppNavigation(activity)
@@ -3010,7 +2946,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.recoveryNativeOverride == null)
             if (scenario == "cold-observe") walkthroughColdObserve(activity)
             else {
-                check(!Files.exists(activity.testRoot.resolve("vault/vault.bin")))
+                check(!Files.exists(activity.testRoot.resolve("multi-wallet/wallets.bin")))
                 if (scenario.startsWith("backup-") || scenario in setOf("words-home", "words-screen-off",
                         "save-reuses-setup-authorization", "kill-words")) walkthroughRecovery(activity, scenario)
                 else {
@@ -3310,7 +3246,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(flutterNode("Vault setup cancelled.") == null)
             }
             check(flutterNode("Vault setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.") == null)
-            check(!Files.exists(activity.testRoot.resolve("vault/vault.bin")))
+            check(!Files.exists(activity.testRoot.resolve("multi-wallet/wallets.bin")))
             walkthroughCheckpoint("backup_final_flutter_" +
                 if (scenario == "backup-exhaust-restart") "protection_cancelled" else "welcome_silent")
             return
@@ -3344,7 +3280,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(!activity.hasGeneratedWords())
         walkthroughSensitive = false
         walkthroughAwaitHome(activity)
-        check(Files.exists(activity.testRoot.resolve("vault/vault.bin")))
+        check(Files.exists(activity.testRoot.resolve("multi-wallet/wallets.bin")))
         check(activity.walkthroughGeneratedCreates() == 1)
     }
 
@@ -3491,7 +3427,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun walkthroughKillCheckpoint(activity: E2EMainActivity, phase: String) {
         val pending = JSONObject().put("phase", phase).put("processId", android.os.Process.myPid())
             .put("publicFixture", walkthroughPublicFixture)
-            .put("storePresent", Files.exists(activity.testRoot.resolve("vault/vault.bin")))
+            .put("storePresent", Files.exists(activity.testRoot.resolve("multi-wallet/wallets.bin")))
         java.io.File(targetContext.filesDir, "walkthrough-r3/pending-kill.json").writeText(pending.toString())
         walkthroughCheckpoint("host_kill_$phase", waitForHost = true)
         error("Expected external process kill; a resume acknowledgement cannot pass this scenario")
@@ -3515,11 +3451,9 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun runSigningRoundLifetimePath(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
+        clearSyntheticVault(root)
         val activity = startActivitySync(
-            fixtureIntent().putExtra("vaultMultiWalletStoreMode", true)
+            fixtureIntent()
                 .putExtra("vaultE2ERootNamespace", "signing-lifetime-${java.util.UUID.randomUUID()}")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as E2EMainActivity
@@ -3722,9 +3656,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun runRestoreEntryPath(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.createDirectories(root.resolve("vault"))
-        listOf("vault/vault.bin", "vault/vault.expected", "key-marker", "multi-wallet/wallets.bin", "multi-wallet/root.bin", "multi-wallet/attempts.bin", "restore-entry-checkpoint.json")
-            .forEach { Files.deleteIfExists(root.resolve(it)) }
+        clearSyntheticVault(root)
+        Files.deleteIfExists(root.resolve("restore-entry-checkpoint.json"))
 
         val activity = startActivitySync(
             fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -3779,8 +3712,8 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!CredentialUi(this).isVisible())
             check(!CredentialUi(this).isVisible())
         }
-        check(!Files.exists(root.resolve("vault/vault.bin")))
-        check(!Files.exists(root.resolve("vault/vault.expected")))
+        check(!Files.exists(root.resolve("multi-wallet/wallets.bin")))
+        check(!Files.exists(root.resolve("multi-wallet/root.bin")))
 
         stage = "actual welcome restore entry"
         launchFlutterRestoration(activity)
@@ -3844,7 +3777,6 @@ class RecoveryInstrumentation : Instrumentation() {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         appearance.apply(this)
         val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .putExtra("vaultMultiWalletStoreMode", true)
             .putExtra("vaultPublicRecoveryFixture", true)
             .putExtra("vaultE2ERootNamespace", "security-log-${java.util.UUID.randomUUID()}")) as E2EMainActivity
         currentActivity = activity
@@ -3886,7 +3818,7 @@ class RecoveryInstrumentation : Instrumentation() {
     internal fun startCheckedRecoveryComponent(
         activity: E2EMainActivity, mode: AndroidRecoverySession.Mode,
     ): AndroidRecoveryOwner {
-        check(activity.multiWalletStoreMode && activity.intent.getBooleanExtra("vaultPublicRecoveryFixture", false))
+        check(activity.intent.getBooleanExtra("vaultPublicRecoveryFixture", false))
         currentActivity = activity
         try {
             val action = if (mode == AndroidRecoverySession.Mode.CREATE)
@@ -4013,7 +3945,6 @@ class RecoveryInstrumentation : Instrumentation() {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         appearance.apply(this)
         val launch = fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .putExtra("vaultMultiWalletStoreMode", true)
             .putExtra("vaultPasswordCustodyCapture", true)
             .putExtra("vaultBiometricVisualAvailable", true)
             .putExtra("vaultPublicRecoveryFixture", creating)
@@ -4327,10 +4258,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun runPrepareSettingsRoundTrip(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        listOf(
-            "vault/vault.bin", "vault/vault.expected", "key-marker",
-            "multi-wallet/wallets.bin", "multi-wallet/root.bin", "multi-wallet/attempts.bin",
-        ).forEach { Files.deleteIfExists(root.resolve(it)) }
+        clearSyntheticVault(root)
 
         val activity = startActivitySync(
             fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -4639,7 +4567,6 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun authorizeAccountDisclosure(activity: E2EMainActivity) {
-        check(activity.multiWalletStoreMode)
         await { CredentialUi(this).isVisible() }
         check(activity.pairingContextExport == null)
         val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
@@ -4741,11 +4668,9 @@ class RecoveryInstrumentation : Instrumentation() {
         )
         contract.reset()
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
+        clearSyntheticVault(root)
         val activity = startActivitySync(
-            fixtureIntent().putExtra("vaultMultiWalletStoreMode", true)
+            fixtureIntent()
                 .putExtra("vaultE2ERootNamespace", "canonical-paired-${java.util.UUID.randomUUID()}")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as E2EMainActivity
@@ -5451,9 +5376,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun runCameraPath(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
+        clearSyntheticVault(root)
         val activity = startActivitySync(
             fixtureIntent()
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -5747,9 +5670,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val contract = TwoAppSigningContract.open(targetContext.filesDir.toPath(), namespace, profile)
         contract.reset()
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
-        Files.deleteIfExists(root.resolve("vault/vault.bin"))
-        Files.deleteIfExists(root.resolve("vault/vault.expected"))
-        Files.deleteIfExists(root.resolve("key-marker"))
+        clearSyntheticVault(root)
         E2EVaultKeys.protectedReads.set(0)
         E2EVaultKeys.creations.set(0)
 
@@ -6066,7 +5987,6 @@ class RecoveryInstrumentation : Instrumentation() {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val activity = startActivitySync(
             fixtureIntent()
-                .putExtra("vaultMultiWalletStoreMode", true)
                 .putExtra("vaultPublicRecoveryFixture", true)
                 .putExtra("vaultE2ERootNamespace", "passphrase-form-${java.util.UUID.randomUUID()}")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -6332,13 +6252,11 @@ class RecoveryInstrumentation : Instrumentation() {
         // The basic recovery lane retains flat-storage fault/retirement fixtures.
         // ACCOUNT disclosure instead owns a serial current-format vault activity.
         val accountActivity = startActivitySync(fixtureIntent()
-            .putExtra("vaultMultiWalletStoreMode", true)
             .putExtra("vaultE2ERootNamespace", "account-disclosure-${java.util.UUID.randomUUID()}")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
         currentActivity = accountActivity
         try {
             waitForIdleSync()
-            check(accountActivity.multiWalletStoreMode)
             verifyAppNavigation(accountActivity)
             enterAndRestore(accountActivity)
             awaitSharedSpendHome()
@@ -6967,7 +6885,6 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra("vaultCreationMode", false)
-            .putExtra("vaultMultiWalletStoreMode", true)
             .putExtra("vaultPublicRecoveryFixture", true)
             .putExtra("vaultE2ERootNamespace", "recovery-ax-$nonce")) as E2EMainActivity
         currentActivity = activity
@@ -7462,7 +7379,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(FlutterControlId.SETTINGS_RECHECK)
         }
         revealFlutter("Show secret passphrase")
-        val path = activity.testRoot.resolve("vault/vault.bin")
+        val path = activity.testRoot.resolve("multi-wallet/root.bin")
         val corrupted = Files.readAllBytes(path)
         corrupted[corrupted.lastIndex] = (corrupted.last().toInt() xor 1).toByte()
         Files.write(path, corrupted)
@@ -7490,7 +7407,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Your wallet data didn't pass its check")
         check(flutterNode("Check again") == null)
         check(Files.readAllBytes(path).contentEquals(corrupted))
-        check(Files.exists(path.parent.resolve("vault.expected")) && activity.testKeys.contains())
+        check(Files.exists(path.parent.resolve("wallets.bin")) && activity.testKeys.contains())
         corrupted.fill(0)
         report.putString("flutterCustodyFaultCases", JSONObject().put("schema", "vault.custody-fault-ui.v1")
             .put("syntheticOnly", true).put("fault", "corrupt")
@@ -7983,7 +7900,6 @@ class RecoveryInstrumentation : Instrumentation() {
             it in setOf("create-introduction", "create-confirm-exhausted", "create-save", "create-protecting")
         } == true
         val intent = fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (publicPhraseReshow || publicBackupCapture) intent.putExtra("vaultMultiWalletStoreMode", true)
         // Existing isolated public-restored fixture for visual CREATE coverage;
         // this does not establish generated-backup or hardware custody correctness.
         if (publicBackupCapture) intent.putExtra("vaultPublicRecoveryFixture", true)
@@ -8538,11 +8454,7 @@ class RecoveryInstrumentation : Instrumentation() {
         record("restore-protecting")
         stage = "native catalog $profile restore authorization"
         try {
-            if (activity.multiWalletStoreMode) {
-                enterPublicTestWalletPasscode(activity)
-            } else {
-                allow(activity)
-            }
+            enterPublicTestWalletPasscode(activity)
         } catch (failure: Throwable) {
             runCatching {
                 val original = activity.recoveryResult?.exceptionOrNull()
@@ -8621,7 +8533,7 @@ class RecoveryInstrumentation : Instrumentation() {
     /** Capture only a newly restored, exclusively public fixture. This callback
      * never submits credential input or requests phrase/account disclosure. */
     private fun runPhoneFeedbackCredential(activity: E2EMainActivity, report: Bundle) {
-        check(activity.packageName == "com.keplr.vizor.vault.e2e" && activity.multiWalletStoreMode &&
+        check(activity.packageName == "com.keplr.vizor.vault.e2e" &&
             !activity.actualSystemStoreMode &&
             activity.intent.getStringExtra("vaultE2ERootNamespace")?.startsWith("public-presentation-") == true)
         val method = checkNotNull(phoneFeedbackMethod)
@@ -8944,135 +8856,19 @@ class RecoveryInstrumentation : Instrumentation() {
         result!!.getOrThrow()
     }
 
+    private fun clearSyntheticVault(root: java.nio.file.Path) {
+        Files.deleteIfExists(root.resolve("key-marker"))
+        listOf(
+            "multi-wallet/wallets.bin",
+            "multi-wallet/root.bin",
+            "multi-wallet/attempts.bin",
+        ).forEach { Files.deleteIfExists(root.resolve(it)) }
+    }
+
     private fun <T> mainValue(body: () -> T): T {
         var result: Result<T>? = null
         runOnMainSync { result = runCatching(body) }
         return result!!.getOrThrow()
-    }
-
-    private fun verifyVaultRemovalFiles(activity: E2EMainActivity, report: Bundle) {
-        val root = Files.createTempDirectory(activity.testRoot, "retirement-")
-        fun candidate(name: String): java.nio.file.Path {
-            val path = Files.createDirectory(root.resolve(name))
-            android.system.Os.chmod(path.toString(), 0x1C0)
-            Files.write(path.resolve("vault.bin"), ByteArray(119))
-            android.system.Os.chmod(path.resolve("vault.bin").toString(), 0x180)
-            FileVaultExpectations(path).commitNew(AndroidVaultProfile.STRONGBOX)
-            Files.write(path.resolve("neighbor"), "public-neighbor-fixture".encodeToByteArray())
-            return path
-        }
-        fun begin(path: java.nio.file.Path): ByteArray = consumeNativeBeginPacket(NativeBridge.beginVaultRemovalFiles(path.toString().encodeToByteArray()))
-        try {
-            val path = candidate("complete")
-            for ((name, size) in listOf(".vault-public.tmp" to 80, ".vault-interrupted.tmp" to 0)) {
-                Files.write(path.resolve(name), ByteArray(size))
-                android.system.Os.chmod(path.resolve(name).toString(), 0x180)
-            }
-            val trace = mutableListOf<String>()
-            var key = true
-            val gate = AndroidVaultStorageGate()
-            val removal = AndroidVaultRemoval(gate, object : VaultRemovalKeys {
-                override fun deleteFixed() {
-                    trace.add("key-delete")
-                    check(!Files.exists(path.resolve("vault.bin")) && FileVaultExpectations(path).read() != null)
-                    key = false
-                }
-                override fun requireAbsent() { trace.add("key-absence"); check(!key) }
-            }) {
-                trace.add("files-open")
-                val files = NativeVaultRemovalFiles.open(path)
-                object : VaultRemovalFiles {
-                    override fun removeCiphertext() { trace.add("ciphertext-delete"); files.removeCiphertext() }
-                    override fun requireCiphertextAbsent() { trace.add("ciphertext-absence"); files.requireCiphertextAbsent() }
-                    override fun removeMarker() { trace.add("marker-delete"); files.removeMarker() }
-                    override fun requireEmpty() { trace.add("files-absence"); files.requireEmpty() }
-                    override fun close() { trace.add("files-close"); files.close() }
-                }
-            }
-            gate.reserveRemoval().use { removal.perform(it) }
-            check(!key && FileVaultExpectations(path).read() == null)
-            check(Files.list(path).use { it.iterator().asSequence().map { p -> p.fileName.toString() }.toList() } == listOf("neighbor"))
-            check(Files.readAllBytes(path.resolve("neighbor")).contentEquals("public-neighbor-fixture".encodeToByteArray()))
-
-            val partial = candidate("partial")
-            Files.delete(partial.resolve("vault.bin"))
-            NativeVaultRemovalFiles.open(partial).use {
-                it.removeCiphertext(); it.requireCiphertextAbsent(); it.removeMarker(); it.requireEmpty()
-            }
-            val unsafe = candidate("unsafe")
-            Files.createSymbolicLink(unsafe.resolve(".vault-stale.tmp"), unsafe.resolve("neighbor"))
-            NativeVaultRemovalFiles.open(unsafe).use {
-                check(runCatching { it.removeCiphertext() }.exceptionOrNull() is VaultFailure)
-            }
-            check(Files.exists(unsafe.resolve("vault.bin")) && FileVaultExpectations(unsafe).read() != null)
-            check(Files.readAllBytes(unsafe.resolve("neighbor")).contentEquals("public-neighbor-fixture".encodeToByteArray()))
-
-            val malformed = candidate("malformed")
-            Files.write(malformed.resolve("vault.expected"), ByteArray(16))
-            check(runCatching { NativeVaultRemovalFiles.open(malformed) }.exceptionOrNull() is VaultFailure)
-            check(Files.readAllBytes(malformed.resolve("vault.expected")).contentEquals(ByteArray(16)))
-            check(Files.exists(malformed.resolve("vault.bin")))
-            val absent = root.resolve("absent")
-            check(runCatching { NativeVaultRemovalFiles.open(absent) }.exceptionOrNull() is VaultFailure)
-            check(!Files.exists(absent))
-
-            val oldPath = candidate("old-owner")
-            val currentPath = candidate("new-owner")
-            val old = begin(oldPath)
-            check(NativeBridge.closeVaultRemovalFiles(old) == 0)
-            val current = begin(currentPath)
-            check(NativeBridge.closeVaultRemovalFiles(old) == 2)
-            check(NativeBridge.stepVaultRemovalFiles(old, 0) == 2)
-            check(NativeBridge.stepVaultRemovalFiles(current, 0) == 0)
-            check(NativeBridge.closeVaultRemovalFiles(current) == 0)
-            old.fill(0); current.fill(0)
-            check(Files.exists(oldPath.resolve("vault.bin")) && FileVaultExpectations(currentPath).read() != null)
-            val expectedTrace = listOf("files-open", "ciphertext-delete", "key-delete", "key-absence", "ciphertext-absence", "marker-delete", "files-absence", "key-absence", "files-close")
-            check(trace == expectedTrace)
-            report.putString("vaultRemovalCases", JSONObject()
-                .put("schema", "vault.android-vault-removal-files.v1").put("syntheticOnly", true)
-                .put("trace", org.json.JSONArray(trace))
-                .put("cases", org.json.JSONArray(listOf("complete", "partial", "unsafeTemporary", "malformedMarker", "noDirectoryCreation", "staleOwner", "neighborPreserved"))).toString())
-        } finally {
-            Files.walk(root).use { it.sorted(java.util.Comparator.reverseOrder()).forEach { path -> Files.delete(path) } }
-        }
-    }
-
-    private fun verifyAtomicPublication(activity: E2EMainActivity) {
-        val directory = Files.createTempDirectory(activity.testRoot, "publication-")
-        fun candidate(size: Int = 119) = Files.createTempFile(directory, ".vault-", ".tmp").also {
-            Files.write(it, ByteArray(size) { 0x42 })
-        }
-        fun publish(source: java.nio.file.Path, target: String = "vault.bin") = NativeBridge.publishVaultFile(
-            directory.toString().encodeToByteArray(), source.fileName.toString().encodeToByteArray(),
-            target.encodeToByteArray())
-        val target = directory.resolve("vault.bin")
-        try {
-            val initial = candidate()
-            check(publish(initial) == 0 && !Files.exists(initial))
-            val replacement = candidate()
-            Files.write(replacement, ByteArray(119) { 0x71 })
-            check(publish(replacement) == 1)
-            check(Files.readAllBytes(target).all { it == 0x42.toByte() })
-            check(Files.exists(replacement))
-            Files.delete(target)
-            Files.createSymbolicLink(target, directory.resolve("absent-target"))
-            check(publish(replacement) == 1 && Files.isSymbolicLink(target))
-            Files.delete(target)
-            val short = candidate(118)
-            check(publish(short) == 3 && !Files.exists(target))
-            val link = directory.resolve(".vault-source-link.tmp")
-            Files.createSymbolicLink(link, replacement)
-            check(publish(link) == 3 && !Files.exists(target))
-            val expectation = Files.createTempFile(directory, ".expected-", ".tmp")
-            Files.write(expectation, ByteArray(VaultExpectationCodec.BYTES))
-            check(publish(expectation, "vault.bin") == 3)
-            check(publish(expectation, "vault.expected") == 0)
-            check(Files.size(directory.resolve("vault.expected")) == VaultExpectationCodec.BYTES.toLong())
-        } finally {
-            Files.list(directory).use { entries -> entries.forEach { Files.deleteIfExists(it) } }
-            Files.delete(directory)
-        }
     }
 
     private fun verifyDraftOwnership() {
@@ -9094,89 +8890,6 @@ class RecoveryInstrumentation : Instrumentation() {
         check(replacement.quizIndex == 0)
         replacement.close()
         check(NativeBridge.resetOwner())
-    }
-
-    private fun verifyInventoryHeaders(activity: E2EMainActivity) {
-        val directory = Files.createTempDirectory(activity.testRoot, "inventory-")
-        val path = directory.resolve("vault.bin")
-        val record = VaultEnvelope.encrypted(AndroidVaultProfile.STRONGBOX, ByteArray(12), ByteArray(96)).use { it.encode() }
-        fun reject() {
-            try { inspectAndroidVaultHeader(path); error("Expected corrupt file metadata") }
-            catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.CORRUPT) }
-        }
-        try {
-            Files.createFile(path, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
-                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")))
-            Files.write(path, record)
-            val modified = Files.getLastModifiedTime(path)
-            check(inspectAndroidVaultHeader(path) == (2 to AndroidVaultProfile.STRONGBOX))
-            check(Files.readAllBytes(path).contentEquals(record) && Files.getLastModifiedTime(path) == modified)
-            android.system.Os.chmod(path.toString(), 0x1A4)
-            reject()
-            android.system.Os.chmod(path.toString(), 0x180)
-            Files.write(path, ByteArray(118)); reject()
-            Files.write(path, ByteArray(119)); reject()
-            Files.delete(path)
-            Files.createSymbolicLink(path, directory.resolve("missing")); reject()
-            Files.delete(path)
-            android.system.Os.mkfifo(path.toString(), 0x180); reject()
-        } finally {
-            Files.deleteIfExists(path)
-            Files.delete(directory)
-        }
-    }
-
-    private fun verifyVaultExpectations(activity: E2EMainActivity) {
-        val directory = Files.createTempDirectory(activity.testRoot, "expectation-")
-        val path = directory.resolve("vault.expected")
-        val alias = directory.resolve("alias")
-        val marker = FileVaultExpectations(directory)
-        fun reject() {
-            try { marker.read(); error("Expected corrupt expectation") }
-            catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.CORRUPT) }
-        }
-        try {
-            val absent = directory.resolve("absent")
-            check(FileVaultExpectations(absent).read() == null && !Files.exists(absent))
-            check(marker.read() == null && !Files.exists(path))
-            marker.commitNew(AndroidVaultProfile.STRONGBOX)
-            val bytes = Files.readAllBytes(path)
-            val modified = Files.getLastModifiedTime(path)
-            check(FileVaultExpectations(directory).read() == AndroidVaultProfile.STRONGBOX)
-            check(Files.getLastModifiedTime(path) == modified)
-            try { marker.commitNew(AndroidVaultProfile.TEE); error("Cannot replace an expectation") }
-            catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.STORAGE) }
-            check(Files.readAllBytes(path).contentEquals(bytes))
-            val noKey = object : VaultKeys {
-                override fun contains() = false
-                override fun load(): VaultWrappingKey = error("No key")
-                override fun generate(profile: AndroidVaultProfile): VaultWrappingKey = error("Read-only")
-                override fun deleteCreated(key: VaultWrappingKey): Unit = error("Read-only")
-            }
-            check(inspectVaultInventory(noKey, FileVaultExpectations(directory), { false }, { error("No blob") }).state == VaultInventoryState.MISSING)
-            android.system.Os.chmod(directory.toString(), 0x1ED); reject()
-            android.system.Os.chmod(directory.toString(), 0x1C0)
-            android.system.Os.chmod(path.toString(), 0x1A4); reject()
-            android.system.Os.chmod(path.toString(), 0x180)
-            try {
-                Files.createLink(alias, path); reject(); Files.delete(alias)
-            } catch (_: java.nio.file.AccessDeniedException) {
-                // Android app SELinux forbids hard links; denial must preserve
-                // the original marker and must not create the alias.
-                check(!Files.exists(alias) && marker.read() == AndroidVaultProfile.STRONGBOX)
-            }
-            for (length in listOf(0, 15, 16, 17)) { Files.write(path, ByteArray(length)); reject() }
-            Files.delete(path)
-            Files.createSymbolicLink(path, alias); reject(); Files.delete(path)
-            Files.createDirectory(path); reject(); Files.delete(path)
-            android.system.Os.mkfifo(path.toString(), 0x180); reject()
-        } finally {
-            // Failed publication conservatively retains its temporary. Remove
-            // only this test-owned directory after the storage assertions.
-            Files.walk(directory).use { entries ->
-                entries.sorted(java.util.Comparator.reverseOrder()).forEach { Files.delete(it) }
-            }
-        }
     }
 
     private fun enterAndRestore(activity: E2EMainActivity, acceptedWords: Int = 0, report: Bundle? = null) {

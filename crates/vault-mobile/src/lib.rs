@@ -43,8 +43,6 @@ mod unified_scan_api;
 #[cfg(target_os = "android")]
 mod vault_android;
 mod vault_api;
-#[cfg(any(target_os = "android", all(test, unix)))]
-mod vault_files;
 mod viewing_api;
 mod wallet_api;
 pub use address_api::{
