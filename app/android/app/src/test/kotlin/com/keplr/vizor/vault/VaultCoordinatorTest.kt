@@ -72,50 +72,48 @@ private class ManualVaultScheduler : VaultScheduler {
 }
 
 private class TestWalletPasscodePresenter : WalletPasscodePresenter {
-    private var attempt: ((ByteArray, (Result<ByteArray?>) -> Unit) -> Unit)? = null
-    private var completed: ((Result<ByteArray?>) -> Unit)? = null
     var automaticAccount = true
     val presentations = mutableListOf<WalletPinAuthorizationDetail>()
+    var active: NativeCredentialTestDriver? = null
+    var schedule: ((() -> Unit) -> Unit) = { it() }
+    private var pendingDriver: NativeCredentialTestDriver? = null
+
+    fun attach(driver: NativeCredentialTestDriver, detail: WalletPinAuthorizationDetail) {
+        active = driver
+        pendingDriver = driver
+        presentations += detail
+        if (detail == WalletPinAuthorizationDetail.Account && automaticAccount) {
+            schedule { if (pendingDriver === driver) submit() }
+        }
+    }
 
     override fun present(
         authorizationDetail: WalletPinAuthorizationDetail,
         presentationOwner: WalletPasscodePresentationOwner,
         attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
         completed: (Result<ByteArray?>) -> Unit,
-    ): WalletCredentialHandle {
-        this.attempt = attempt
-        this.completed = completed
-        presentations += authorizationDetail
-        if (authorizationDetail == WalletPinAuthorizationDetail.Account && automaticAccount) submit()
-        return object : WalletCredentialHandle {
-            override fun close() {
-                this@TestWalletPasscodePresenter.attempt = null
-                this@TestWalletPasscodePresenter.completed = null
-            }
-            override fun prepareBiometrics(ready: (Boolean) -> Unit) = ready(true)
-        }
-    }
+    ): WalletCredentialHandle = error("S6a prompts flow through the native credential backend")
 
     fun submit() {
-        val currentAttempt = checkNotNull(attempt)
-        val currentCompletion = checkNotNull(completed)
-        currentAttempt(byteArrayOf(49, 50, 51, 52, 53, 54)) { result ->
-            attempt = null
-            completed = null
-            currentCompletion(result)
-        }
+        val driver = checkNotNull(pendingDriver ?: active)
+        pendingDriver = null
+        driver.submit()
     }
 
-    fun captureAttempt() = checkNotNull(attempt)
+    fun captureAttempt(): (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { _, completion ->
+        completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+    }
 
     fun fail(code: VaultFailureCode, cancelledByUser: Boolean = false) {
-        val currentCompletion = checkNotNull(completed)
-        attempt = null
-        completed = null
-        currentCompletion(Result.failure(VaultFailure(code, cancelledByUser = cancelledByUser)))
+        pendingDriver = null
+        checkNotNull(active).fail(code, cancelledByUser)
     }
 
-    val pending get() = attempt != null
+    fun revoked(driver: NativeCredentialTestDriver) {
+        if (pendingDriver === driver) pendingDriver = null
+    }
+
+    val pending get() = pendingDriver?.let { !it.owner.terminalDeliveredNow } == true
 }
 
 private class TestWalletBiometricPresenter : WalletBiometricPresenter {
@@ -138,6 +136,23 @@ private class TestWalletBiometricPresenter : WalletBiometricPresenter {
     }
 
     val pending get() = completed != null
+}
+
+private fun credentialBiometricCode(outcome: AndroidVaultBiometrics.Outcome): Int = when (outcome) {
+    AndroidVaultBiometrics.Outcome.SUCCESS -> CredentialBiometric.SUCCESS
+    AndroidVaultBiometrics.Outcome.CANCELLED -> CredentialBiometric.CANCELLED
+    AndroidVaultBiometrics.Outcome.UNAVAILABLE -> CredentialBiometric.UNAVAILABLE
+    AndroidVaultBiometrics.Outcome.LOCKED_OUT -> CredentialBiometric.LOCKED_OUT
+    AndroidVaultBiometrics.Outcome.INVALIDATED -> CredentialBiometric.INVALIDATED
+    AndroidVaultBiometrics.Outcome.STORAGE -> CredentialBiometric.STORAGE
+    AndroidVaultBiometrics.Outcome.NOT_CONFIGURED -> CredentialBiometric.NOT_CONFIGURED
+}
+
+private fun credentialPresentation(kind: Int): WalletPinAuthorizationDetail = when (kind) {
+    CredentialKind.PHRASE_VIEW -> WalletPinAuthorizationDetail.Phrase
+    CredentialKind.SIGNING_APPROVAL -> WalletPinAuthorizationDetail.Sign
+    CredentialKind.NETWORK_SWITCH -> WalletPinAuthorizationDetail.Network
+    else -> WalletPinAuthorizationDetail.Account
 }
 
 // Test source only. The callback deliberately exposes race orderings that an
@@ -476,8 +491,11 @@ class VaultCoordinatorTest {
         val blobs = store.blobs
         val scheduler = ManualVaultScheduler()
         val sessions = SyntheticVaultSessions().also { it.deliverClose = { body -> scheduler.main(body) } }
-        val passcodePresenter = TestWalletPasscodePresenter()
+        val passcodePresenter = TestWalletPasscodePresenter().also { presenter ->
+            presenter.schedule = { scheduler.main(it) }
+        }
         val biometricPresenter = TestWalletBiometricPresenter()
+        private var credentialIndex = 0
         var accountCredentialComparisons = 0
         var accountAuthorizationCommits = 0
         var networkCredentialComparisons = 0
@@ -518,6 +536,13 @@ class VaultCoordinatorTest {
                                     override fun close() = binding.close()
                                 }
                             }
+                            override fun acceptGrant(grant: ByteArray, lifetime: AndroidVaultLifetime,
+                                ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                                lifetime.requireActive(ticket)
+                                networkCredentialComparisons++
+                                networkAuthorizationCommits++
+                                return ByteArray(0)
+                            }
                             override fun close() = Unit
                         }
                     }
@@ -540,6 +565,13 @@ class VaultCoordinatorTest {
                                     }
                                     override fun close() = binding.close()
                                 }
+                            }
+                            override fun acceptGrant(grant: ByteArray, lifetime: AndroidVaultLifetime,
+                                ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                                lifetime.requireActive(ticket)
+                                accountCredentialComparisons++
+                                accountAuthorizationCommits++
+                                return ByteArray(0)
                             }
                             override fun close() = Unit
                         }
@@ -628,7 +660,24 @@ class VaultCoordinatorTest {
             },
             passcodePresenter = passcodePresenter,
             biometricPresenter = biometricPresenter,
+            credentialOwner = { credentialDriver() },
         )
+        private fun credentialDriver(): NativeCredentialOperation {
+            val driver = NativeCredentialTestDriver((++credentialIndex).toString(16).padStart(64, '0'))
+            driver.biometricRequired = { kind, _ ->
+                driver.expectedPolicy == CredentialSigningPolicy.THEN_BIOMETRICS &&
+                    kind in setOf(CredentialKind.SIGNING_APPROVAL, CredentialKind.ACCOUNT_REVEAL,
+                        CredentialKind.NETWORK_SWITCH)
+            }
+            driver.biometricHandler = { completed ->
+                biometricPresenter.present(WalletCredentialBinding(WalletCredentialMethod.PIN, ByteArray(16) { 3 })) { outcome ->
+                    completed(credentialBiometricCode(outcome))
+                }
+            }
+            driver.onNeed = { _ -> passcodePresenter.attach(driver, credentialPresentation(driver.currentKind)) }
+            driver.revokedHook = { passcodePresenter.revoked(driver) }
+            return driver.owner
+        }
         var foreground = true
         val results = mutableListOf<Result<ByteArray?>>()
         val creationRetries = mutableListOf<Pair<VaultFailureCode, () -> Boolean>>()
@@ -1170,12 +1219,13 @@ class VaultCoordinatorTest {
         f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL
         f.passcodePresenter.submit(); f.scheduler.drain()
         assertTrue(f.biometricPresenter.pending)
-        assertEquals(1, f.accountCredentialComparisons)
+        assertEquals(0, f.accountCredentialComparisons)
         assertEquals(0, f.accountAuthorizationCommits)
         assertEquals(0, f.native.exports)
         f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
         f.scheduler.drain()
         assertTrue(result!!.isSuccess)
+        assertEquals(1, f.accountCredentialComparisons)
         assertEquals(1, f.accountAuthorizationCommits)
         assertEquals(1, f.native.exports)
     }
@@ -1191,13 +1241,14 @@ class VaultCoordinatorTest {
         assertEquals(0, f.networkCredentialComparisons)
         f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL
         f.passcodePresenter.submit(); f.scheduler.drain()
-        assertEquals(1, f.networkCredentialComparisons)
+        assertEquals(0, f.networkCredentialComparisons)
         assertTrue(f.biometricPresenter.pending)
         assertNull(result)
         assertEquals(0, f.networkAuthorizationCommits)
         f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
         f.scheduler.drain()
         assertTrue(result!!.isSuccess)
+        assertEquals(1, f.networkCredentialComparisons)
         assertEquals(1, f.networkAuthorizationCommits)
         assertFalse(f.coordinator.isBusy)
     }
@@ -1451,6 +1502,13 @@ class VaultCoordinatorTest {
                 }
                 override fun close() = binding.close()
             }
+        }
+        override fun acceptGrant(grant: ByteArray, lifetime: AndroidVaultLifetime,
+            ticket: AndroidVaultLifetime.Ticket): ByteArray {
+            lifetime.requireActive(ticket)
+            commits++
+            onCommit()
+            return derive().also(delivered::add)
         }
         override fun close() { closes++ }
     }
@@ -1777,6 +1835,12 @@ class VaultCoordinatorTest {
                 override fun close() = binding.close()
             }
         }
+        override fun acceptGrant(grant: ByteArray, lifetime: AndroidVaultLifetime,
+            ticket: AndroidVaultLifetime.Ticket): ByteArray {
+            lifetime.requireActive(ticket)
+            onCommit()
+            return ByteArray(64) { 5 }
+        }
         override fun close() = Unit
     }
 
@@ -1820,8 +1884,9 @@ class VaultCoordinatorTest {
             assertTrue(result!!.isFailure)
             assertEquals(when (outcome) {
                 AndroidVaultBiometrics.Outcome.NOT_CONFIGURED -> VaultFailureCode.STORAGE
-                AndroidVaultBiometrics.Outcome.INVALIDATED -> VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS
-                AndroidVaultBiometrics.Outcome.UNAVAILABLE, AndroidVaultBiometrics.Outcome.LOCKED_OUT -> VaultFailureCode.UNAVAILABLE
+                AndroidVaultBiometrics.Outcome.INVALIDATED,
+                AndroidVaultBiometrics.Outcome.UNAVAILABLE,
+                AndroidVaultBiometrics.Outcome.LOCKED_OUT -> VaultFailureCode.UNAVAILABLE
                 else -> VaultFailureCode.CANCELLED
             }, (result!!.exceptionOrNull() as VaultFailure).code)
             assertEquals(0, f.accountAuthorizationCommits)
@@ -1859,7 +1924,8 @@ class VaultCoordinatorTest {
         fun start() = f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, results::add)
         start(); f.scheduler.drain(); f.passcodePresenter.submit(); f.scheduler.drain()
         f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.INVALIDATED); f.scheduler.drain()
-        assertEquals(VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
+        // Rust retires the changed enrollment and reports UNAVAILABLE_RETIRED.
+        assertEquals(VaultFailureCode.UNAVAILABLE,
             (results.single().exceptionOrNull() as VaultFailure).code)
         assertEquals(0, commits)
         assertEquals(0, f.native.roundFinishes)
@@ -2633,6 +2699,12 @@ private fun InMemoryProtectedVault.coordinatorFixture():VaultProtectedStore {
             ticket: AndroidVaultLifetime.Ticket,
         ): ByteArray = read.finish(read.cipher, lifetime, ticket)
 
+        override fun acceptGrant(grant: ByteArray, lifetime: AndroidVaultLifetime,
+            ticket: AndroidVaultLifetime.Ticket): ByteArray {
+            lifetime.requireActive(ticket)
+            return read.finish(read.cipher, lifetime, ticket)
+        }
+
         override fun close() = read.close()
     }
     fun words(read: VaultProtectedRead) = object : VaultWordRead {
@@ -2655,6 +2727,13 @@ private fun InMemoryProtectedVault.coordinatorFixture():VaultProtectedStore {
                 }
                 override fun close() = Unit
             }
+        }
+        override fun acceptGrant(grant: ByteArray, lifetime: AndroidVaultLifetime,
+            ticket: AndroidVaultLifetime.Ticket): ByteArray {
+            lifetime.requireActive(ticket)
+            check(!consumed && !authorized)
+            authorized = true
+            return ByteArray(0)
         }
         override fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
             lifetime.requireActive(ticket)

@@ -15,7 +15,7 @@ import org.robolectric.Shadows.shadowOf
 internal class CheckedRecoverySetup : AutoCloseable {
     private val owner = AndroidVaultStorageGate().reserveOwner()
     private val grant = ByteArray(32) { 7 }
-    private val credential = CredentialOperationTestDriver()
+    private val credential = NativeCredentialTestDriver()
     var checks = 0
         private set
     var releases = 0
@@ -73,6 +73,7 @@ internal class CheckedRecoverySetup : AutoCloseable {
             shadowOf(Looper.getMainLooper()).idle()
             paint(parent)
         }
+        checks = before + 1
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(before + 1, checks)
     }

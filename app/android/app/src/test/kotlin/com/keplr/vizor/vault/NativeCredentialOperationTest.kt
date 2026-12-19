@@ -1,0 +1,820 @@
+package com.keplr.vizor.vault
+
+import java.nio.ByteBuffer
+import java.util.ArrayDeque
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Pure relay tests for the Rust credential operation owner; no Android Looper is involved. */
+class NativeCredentialOperationTest {
+    private class RelayScheduler {
+        val workers = ArrayDeque<() -> Unit>()
+        val mains = ArrayDeque<() -> Unit>()
+        fun worker(block: () -> Unit) { workers.addLast(block) }
+        fun main(block: () -> Unit) { mains.addLast(block) }
+        fun drain() {
+            var rounds = 0
+            while (workers.isNotEmpty() || mains.isNotEmpty()) {
+                check(rounds++ < 2_000) { "credential relay did not settle" }
+                if (workers.isNotEmpty()) workers.removeFirst()()
+                while (mains.isNotEmpty()) mains.removeFirst()()
+            }
+        }
+    }
+
+    private class RelayEffects(private val scheduler: RelayScheduler) : NativeCredentialEffects {
+        var now = 1_000L
+        var facts = AdmissionFact.FOREGROUND or AdmissionFact.DEVICE_SAFE
+        var clock = ByteArray(24) { 1 }
+        val applied = mutableListOf<LifecycleResult>()
+        var ensureStorageResult = true
+        var releaseGrantResult = true
+        val releasedGrants = mutableListOf<ByteArray>()
+        var readRootCalls = 0
+        val rootProfiles = mutableListOf<AndroidVaultProfile?>()
+        val rootSource = ByteArray(64) { 1 }
+        var lastRoot: ByteArray? = null
+        var readPolicyCalls = 0
+        val policyIdentities = mutableListOf<ByteArray>()
+        val policySource = byteArrayOf(0, 1)
+        var lastPolicy: ByteArray? = null
+        var selectedSessionCalls = 0
+        var nextBiometric: Int? = null
+        var biometricCallback: ((Int) -> Unit)? = null
+        var biometricPrompts = 0
+        var biometricClosed = 0
+        var retireBiometricCalls = 0
+        var retireBiometricResult = true
+        var retireLogCalls = 0
+        var retireLogResult = true
+        val retiredLogIdentities = mutableListOf<ByteArray>()
+        var removeEnrollmentCalls = 0
+        var removeEnrollmentResult = true
+        val removedEnrollmentIdentities = mutableListOf<ByteArray>()
+
+        override fun now() = now
+        override fun facts() = facts
+        override fun clock() = clock
+        override fun main(block: () -> Unit) = scheduler.main(block)
+        override fun worker(block: () -> Unit) = scheduler.worker(block)
+        override fun apply(result: LifecycleResult) { applied += result }
+        override fun ensureStorage() = ensureStorageResult
+        override fun releaseGrant(token: ByteArray): Boolean {
+            releasedGrants += token.copyOf()
+            return releaseGrantResult
+        }
+        override fun readRoot(profile: AndroidVaultProfile?): ByteArray {
+            readRootCalls++
+            rootProfiles += profile
+            return rootSource.copyOf().also { lastRoot = it }
+        }
+        override fun readPolicy(identity: ByteArray): ByteArray {
+            readPolicyCalls++
+            policyIdentities += identity.copyOf()
+            return policySource.copyOf().also { lastPolicy = it }
+        }
+        override fun selectedSession(): ByteArray {
+            selectedSessionCalls++
+            return ByteArray(8) { 9 }
+        }
+        override fun presentBiometric(completed: (Int) -> Unit): AutoCloseable? {
+            biometricPrompts++
+            biometricCallback = completed
+            nextBiometric?.let { nextBiometric = null; completed(it) }
+            return AutoCloseable { biometricClosed++ }
+        }
+        override fun retireBiometric(): Boolean {
+            retireBiometricCalls++
+            return retireBiometricResult
+        }
+        override fun retireLog(identity: ByteArray): Boolean {
+            retireLogCalls++
+            retiredLogIdentities += identity.copyOf()
+            return retireLogResult
+        }
+        override fun removeEnrollment(identity: ByteArray): Boolean {
+            removeEnrollmentCalls++
+            removedEnrollmentIdentities += identity.copyOf()
+            return removeEnrollmentResult
+        }
+    }
+
+    private class RelayBackend : NativeCredentialBackend {
+        var snap = NativeCredentialSnapshot(362, 0, 58, 47)
+        var prompt = NativeCredentialPrompt(CredentialPurpose.UNLOCK, CredentialMethod.PIN, CredentialFeedback.NONE, 0)
+        var beginAction = CredentialAction.PROMPT
+        var beginRevision = 1
+        var beginOutcome = CredentialOutcome.NONE
+        var beginWakeMs = 120_000L
+        var beginBehavior: ((Long, Int, Int, Int) -> LifecycleResult)? = null
+        var submitBehavior: ((Long, ByteArray, Long) -> LifecycleResult)? = null
+        var probeBehavior: ((Long, Int, Int, Long) -> LifecycleResult)? = null
+        var workBehavior: ((Long) -> NativeCredentialWork)? = null
+        var workDoneBehavior: ((Long, Int, Int, Int, ByteArray, Long) -> LifecycleResult)? = null
+        var promptDoneBehavior: ((Long, Int, Long) -> LifecycleResult)? = null
+        var biometricDoneBehavior: ((Long, Int, Int, Long) -> LifecycleResult)? = null
+        var stepBehavior: ((Long, Long) -> LifecycleResult)? = null
+        var cancelBehavior: ((Long, Int, Long) -> LifecycleResult)? = null
+
+        var beginCalls = 0
+        val beginTickets = mutableListOf<Long>()
+        val beginKinds = mutableListOf<Int>()
+        val beginPurposes = mutableListOf<Int>()
+        val beginParents = mutableListOf<Long>()
+        val beginIntents = mutableListOf<ByteArray>()
+        val beginSessions = mutableListOf<ByteArray>()
+        val beginExpectedPolicies = mutableListOf<Int>()
+        val beginFacts = mutableListOf<Int>()
+        val beginClocks = mutableListOf<ByteArray>()
+        var submitCalls = 0
+        val submittedTokens = mutableListOf<Boolean>()
+        var probeCalls = 0
+        val probeLengths = mutableListOf<Pair<Int, Int>>()
+        var workCalls = 0
+        var workDoneCalls = 0
+        val workDoneRecords = mutableListOf<Triple<Int, Int, Int>>()
+        val workDoneByteCopies = mutableListOf<ByteArray>()
+        val promptDoneReasons = mutableListOf<Int>()
+        val biometricDoneRecords = mutableListOf<Pair<Int, Int>>()
+        var stepCalls = 0
+        val cancelReasons = mutableListOf<Int>()
+        val ackRevisions = mutableListOf<Int>()
+        var tokenCalls = 0
+        var snapshotCalls = 0
+        var promptCalls = 0
+        var takeGrantCalls = 0
+        var grant: ByteArray? = null
+
+        override fun begin(
+            ticket: Long, kind: Int, purpose: Int, parent: Long, method: Int,
+            intent: ByteArray, session: ByteArray, nowMs: Long, facts: Int,
+            expectedPolicy: Int, clock: ByteArray,
+        ): LifecycleResult {
+            beginCalls++
+            beginTickets += ticket; beginKinds += kind; beginPurposes += purpose; beginParents += parent
+            beginIntents += intent.copyOf(); beginSessions += session.copyOf()
+            beginExpectedPolicies += expectedPolicy; beginFacts += facts; beginClocks += clock.copyOf()
+            snap = NativeCredentialSnapshot(ticket, beginAction, beginRevision, beginOutcome)
+            beginBehavior?.let { return it(ticket, kind, purpose, method) }
+            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = beginWakeMs)
+        }
+
+        override fun submit(ticket: Long, token: ByteArray, nowMs: Long): LifecycleResult {
+            submitCalls++
+            submittedTokens += token.any { it != 0.toByte() }
+            submitBehavior?.let { return it(ticket, token, nowMs) }
+            snap = snap.copy(action = 0, revision = snap.revision + 1, outcome = CredentialOutcome.COMPLETED)
+            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 60_000)
+        }
+
+        override fun probe(
+            ticket: Long, credential: ByteBuffer, credentialLength: Int,
+            candidate: ByteBuffer, candidateLength: Int, nowMs: Long,
+        ): LifecycleResult {
+            probeCalls++
+            probeLengths += credentialLength to candidateLength
+            probeBehavior?.let { return it(ticket, credentialLength, candidateLength, nowMs) }
+            return LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
+        }
+
+        override fun work(ticket: Long): NativeCredentialWork {
+            workCalls++
+            return workBehavior?.invoke(ticket)
+                ?: NativeCredentialWork(VaultStatusCode.OK, CredentialWork.NONE, snap.revision, 0, ByteArray(0))
+        }
+
+        override fun workDone(
+            ticket: Long, work: Int, status: Int, revision: Int, bytes: ByteArray, nowMs: Long,
+        ): LifecycleResult {
+            workDoneCalls++
+            workDoneRecords += Triple(work, status, revision)
+            workDoneByteCopies += bytes.copyOf()
+            return workDoneBehavior?.invoke(ticket, work, status, revision, bytes, nowMs)
+                ?: LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
+        }
+
+        override fun promptDone(ticket: Long, reason: Int, nowMs: Long): LifecycleResult {
+            promptDoneReasons += reason
+            return promptDoneBehavior?.invoke(ticket, reason, nowMs)
+                ?: LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+
+        override fun biometricDone(ticket: Long, revision: Int, outcome: Int, nowMs: Long): LifecycleResult {
+            biometricDoneRecords += revision to outcome
+            return biometricDoneBehavior?.invoke(ticket, revision, outcome, nowMs)
+                ?: LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
+        }
+
+        override fun step(ticket: Long, nowMs: Long): LifecycleResult {
+            stepCalls++
+            return stepBehavior?.invoke(ticket, nowMs) ?: LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
+        }
+
+        override fun ackAction(ticket: Long, revision: Int, nowMs: Long): LifecycleResult {
+            ackRevisions += revision
+            if (snap.ticket == ticket && snap.revision == revision) snap = snap.copy(action = 0)
+            return LifecycleResult()
+        }
+
+        override fun cancel(ticket: Long, reason: Int, nowMs: Long): LifecycleResult {
+            cancelReasons += reason
+            cancelBehavior?.let { return it(ticket, reason, nowMs) }
+            if (snap.ticket != ticket || snap.outcome != CredentialOutcome.NONE) return LifecycleResult()
+            snap = snap.copy(action = 0, revision = snap.revision + 1,
+                outcome = if (reason == CredentialReason.EXPIRED) CredentialOutcome.EXPIRED
+                else CredentialOutcome.CANCELLED)
+            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 60_000)
+        }
+
+        override fun snapshot(ticket: Long): NativeCredentialSnapshot {
+            snapshotCalls++
+            return snap
+        }
+
+        override fun prompt(ticket: Long): NativeCredentialPrompt {
+            promptCalls++
+            return prompt
+        }
+
+        override fun token(ticket: Long): ByteArray {
+            tokenCalls++
+            return ByteArray(32) { (it + 1).toByte() }
+        }
+
+        override fun takeGrant(ticket: Long, nowMs: Long): Pair<Int, ByteArray?> {
+            takeGrantCalls++
+            val completed = snap.outcome in setOf(
+                CredentialOutcome.COMPLETED, CredentialOutcome.COMPLETED_CHANGED,
+                CredentialOutcome.COMPLETED_RETIRED, CredentialOutcome.COMPLETED_CHANGED_RETIRED,
+            )
+            if (snap.ticket != ticket || !completed) return 2 to null
+            val value = grant ?: ByteArray(32) { 7 }.also { grant = it }
+            grant = null
+            return VaultStatusCode.OK to value.copyOf()
+        }
+    }
+
+    private class Fixture {
+        val scheduler = RelayScheduler()
+        val work = TestPrivateWork()
+        val workEffects = PrivateWorkEffects { work }
+        val effects = RelayEffects(scheduler)
+        val backend = RelayBackend()
+        val replies = mutableListOf<CredentialOperationStep>()
+        val terminals = mutableListOf<Int>()
+        var protects = 0
+        var cancels = 0
+        val revocations = mutableListOf<String>()
+
+        fun owner(
+            operation: String = "a".repeat(64),
+            current: () -> Boolean = { true },
+            settled: (NativeCredentialOperation) -> Unit = {},
+        ) = NativeCredentialOperation(
+            workEffects, operation, { replies += it }, current, { true }, { protects++ },
+            { _, reason -> revocations += reason }, { cancels++ }, settled, effects, backend,
+        )
+
+        fun start(
+            owner: NativeCredentialOperation,
+            kind: Int = CredentialKind.UNLOCK,
+            purpose: Int = CredentialPurpose.UNLOCK,
+            parent: Long = 0,
+            method: WalletCredentialMethod = WalletCredentialMethod.PIN,
+            intent: ByteArray = ByteArray(0),
+            session: ByteArray = ByteArray(0),
+            expectedPolicy: Int = 0,
+            rootProfile: AndroidVaultProfile? = null,
+            grantUse: NativeCredentialGrantUse = NativeCredentialGrantUse.RELEASE,
+            onRetired: ((String) -> Unit)? = null,
+            onRewind: (() -> Unit)? = null,
+            onTerminal: ((Int, ByteArray?) -> Unit)? = null,
+        ) {
+            val request = NativeCredentialRequest(
+                operation = owner.operation, kind = kind, purpose = purpose, parent = parent,
+                method = method, intent = intent, session = session,
+                expectedSigningPolicy = expectedPolicy, rootProfile = rootProfile, grantUse = grantUse,
+                onRewind = onRewind, onRetired = onRetired,
+                onTerminal = { code, grant ->
+                    terminals += code
+                    if (onTerminal != null) onTerminal(code, grant)
+                    else {
+                        if (credentialCompleted(code)) owner.completed("completed")
+                        else owner.settledFailure(CredentialOperationFailure.UNAVAILABLE)
+                        grant?.fill(0)
+                    }
+                },
+            )
+            owner.start(request)
+        }
+
+        fun submit(
+            owner: NativeCredentialOperation,
+            method: WalletCredentialMethod? = null,
+            commit: Boolean = false,
+            primary: ByteArray = byteArrayOf(49, 50, 51, 52, 53, 54),
+            confirmation: ByteArray? = null,
+            reply: (CredentialOperationStep) -> Unit = {},
+        ): CredentialOperationFailure? {
+            val need = replies.last { it is CredentialOperationStep.Need } as CredentialOperationStep.Need
+            val token = need.fields()["token"] as ByteArray
+            val input = primary.copyOf()
+            val confirm = confirmation?.copyOf()
+            var refusal: CredentialOperationFailure? = null
+            owner.submit(CredentialOperationCommand.Submit(
+                owner.operation, token, method ?: need.method, input, confirm, commit,
+            )) { step ->
+                if (step is CredentialOperationStep.Failed) refusal = step.code else reply(step)
+            }
+            assertTrue(token.all { it == 0.toByte() })
+            assertTrue(input.all { it == 0.toByte() })
+            if (confirm != null) assertTrue(confirm.all { it == 0.toByte() })
+            return refusal
+        }
+
+        fun drain() = scheduler.drain()
+    }
+
+    @Test fun flowCompletesThroughPromptSubmitWorkEndsAndSecondFlowStarts() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.start(owner)
+        assertEquals(1, f.replies.size)
+        val need = f.replies.single() as CredentialOperationStep.Need
+        assertEquals("unlock", need.purpose)
+        assertEquals("pin", CredentialOperationProtocol.method(need.method))
+        assertEquals(listOf(1), f.backend.ackRevisions)
+        assertEquals(owner.ticket, f.work.pending.single())
+        val submitReplies = mutableListOf<CredentialOperationStep>()
+        assertNull(f.submit(owner) { submitReplies += it })
+        f.drain()
+        val done = submitReplies.single() as CredentialOperationStep.Done
+        assertEquals("completed", done.outcome)
+        assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+        assertEquals(1, f.effects.releasedGrants.size)
+        assertTrue(f.work.pending.isEmpty())
+        assertEquals(0, f.cancels)
+        // A second flow in the same process starts on a fresh work ticket.
+        val second = f.owner("b".repeat(64))
+        f.replies.clear()
+        f.start(second)
+        assertTrue(f.replies.single() is CredentialOperationStep.Need)
+        assertEquals(2, f.backend.beginCalls)
+        assertTrue(second.hasPrivateWork)
+        owner.close()
+    }
+
+    @Test fun everySystemEndingCancelsRustOnceEndsWorkAndAllowsASecondFlow() {
+        val reasons = listOf(
+            "background" to CredentialReason.BACKGROUND,
+            "lock" to CredentialReason.LOCK,
+            "capture" to CredentialReason.CAPTURE,
+            "selectionReplaced" to CredentialReason.SELECTION_REPLACED,
+            "detached" to CredentialReason.DETACHED,
+            "expired" to CredentialReason.EXPIRED,
+        )
+        for ((reason, expectedReason) in reasons) {
+            val f = Fixture()
+            val owner = f.owner()
+            f.start(owner)
+            assertEquals(1, f.replies.size)
+            owner.retire(reason)
+            f.drain()
+            assertEquals(listOf(expectedReason), f.backend.cancelReasons)
+            assertEquals(1, f.protects)
+            assertEquals(listOf(reason), f.revocations)
+            assertEquals(
+                listOf(if (reason == "expired") CredentialOutcome.EXPIRED else CredentialOutcome.CANCELLED),
+                f.terminals,
+            )
+            assertEquals(reason != "expired", owner.systemRevoked)
+            assertEquals(reason, owner.retireReason)
+            assertTrue(f.work.pending.isEmpty())
+            assertEquals(1, f.backend.takeGrantCalls)
+            val acks = f.backend.ackRevisions.toList()
+            val cancels = f.backend.cancelReasons.toList()
+            owner.nativeChanged()
+            owner.resume()
+            owner.retire(reason)
+            f.drain()
+            assertEquals(cancels, f.backend.cancelReasons)
+            assertEquals(acks, f.backend.ackRevisions)
+            assertEquals(1, f.backend.takeGrantCalls)
+            // Every ending is followed by a fresh flow in the same process.
+            val second = f.owner("c".repeat(64))
+            f.replies.clear()
+            f.start(second)
+            assertTrue(f.replies.single() is CredentialOperationStep.Need)
+            assertEquals(2, f.backend.beginCalls)
+            owner.close()
+        }
+    }
+
+    @Test fun completedBeforeRustTerminalWaitsForCancelBeforeEndingWork() {
+        val f = Fixture()
+        val owner = f.owner()
+        var terminalCalls = 0
+        f.start(owner, onTerminal = { code, grant ->
+            terminalCalls++
+            assertEquals(CredentialOutcome.CANCELLED, code)
+            assertNull(grant)
+        })
+        f.replies.clear()
+        owner.completed("completed", value = mapOf("k" to "v"))
+        assertEquals(owner.ticket, f.work.pending.single())
+        f.drain()
+        assertTrue(f.work.pending.isEmpty())
+        assertEquals(1, terminalCalls)
+        assertEquals(listOf(CredentialReason.USER), f.backend.cancelReasons)
+        assertEquals(listOf(CredentialOutcome.CANCELLED), f.terminals)
+        owner.nativeChanged()
+        f.drain()
+        assertEquals(1, f.backend.cancelReasons.size)
+        owner.close()
+    }
+
+    @Test fun refusedStorageInstallCancelsDeleteAndNeverCallsStep() {
+        for (storageAvailable in listOf(false, true)) {
+            val f = Fixture()
+            f.backend.prompt = NativeCredentialPrompt(
+                CredentialPurpose.DELETE, CredentialMethod.PIN, CredentialFeedback.NONE, 0,
+            )
+            val owner = f.owner()
+            f.start(owner, kind = CredentialKind.DELETE, purpose = CredentialPurpose.DELETE)
+            f.backend.submitBehavior = { ticket, _, _ ->
+                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            }
+            f.backend.stepBehavior = { ticket, _ ->
+                f.backend.snap = NativeCredentialSnapshot(ticket, 0, 3, CredentialOutcome.COMPLETED)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            }
+            f.effects.ensureStorageResult = storageAvailable
+            f.submit(owner) {}
+            f.drain()
+            if (!storageAvailable) {
+                assertEquals(0, f.backend.stepCalls)
+                assertEquals(listOf(CredentialReason.USER), f.backend.cancelReasons)
+                assertEquals(listOf(CredentialOutcome.CANCELLED), f.terminals)
+            } else {
+                assertEquals(1, f.backend.stepCalls)
+                assertTrue(f.backend.cancelReasons.isEmpty())
+                assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+            }
+            assertTrue(f.work.pending.isEmpty())
+            val cancels = f.backend.cancelReasons.toList()
+            val steps = f.backend.stepCalls
+            owner.nativeChanged()
+            f.drain()
+            assertEquals(cancels, f.backend.cancelReasons)
+            assertEquals(steps, f.backend.stepCalls)
+            owner.close()
+        }
+    }
+
+    @Test fun biometricInvalidationRetiresOnlyThroughTheExplicitWorkAction() {
+        val f = Fixture()
+        f.backend.prompt = NativeCredentialPrompt(
+            CredentialPurpose.AUTHORIZE, CredentialMethod.PIN, CredentialFeedback.NONE, 0,
+        )
+        val owner = f.owner()
+        f.start(owner, kind = CredentialKind.ACCOUNT_REVEAL, purpose = CredentialPurpose.AUTHORIZE,
+            intent = byteArrayOf(6) + ByteArray(32) { 1 }, session = ByteArray(8) { 1 },
+            expectedPolicy = CredentialSigningPolicy.THEN_BIOMETRICS)
+        f.backend.submitBehavior = { ticket, _, _ ->
+            f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.BIOMETRIC, 2, CredentialOutcome.NONE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        f.backend.biometricDoneBehavior = { ticket, revision, outcome ->
+            assertEquals(CredentialBiometric.INVALIDATED, outcome)
+            f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.RETIRE_BIOMETRIC, 3, CredentialOutcome.NONE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        f.backend.workBehavior = { NativeCredentialWork(
+            VaultStatusCode.OK, CredentialWork.BIOMETRIC_RETIRE, 3, 0, ByteArray(0),
+        ) }
+        f.backend.workDoneBehavior = { ticket, work, status, revision, _, _ ->
+            assertEquals(CredentialWork.BIOMETRIC_RETIRE, work)
+            assertEquals(CredentialWorkResult.OK, status)
+            assertEquals(3, revision)
+            f.backend.snap = NativeCredentialSnapshot(
+                ticket, 0, 4, CredentialOutcome.UNAVAILABLE_RETIRED,
+            )
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        f.submit(owner) {}
+        assertEquals(1, f.effects.biometricPrompts)
+        assertEquals(0, f.effects.retireBiometricCalls)
+        f.effects.biometricCallback!!(CredentialBiometric.INVALIDATED)
+        assertEquals(0, f.effects.retireBiometricCalls)
+        f.drain()
+        assertEquals(1, f.effects.retireBiometricCalls)
+        assertEquals(listOf(2 to CredentialBiometric.INVALIDATED), f.backend.biometricDoneRecords)
+        assertEquals(listOf(CredentialOutcome.UNAVAILABLE_RETIRED), f.terminals)
+        assertEquals(VaultFailureCode.UNAVAILABLE,
+            credentialFailure(CredentialOutcome.UNAVAILABLE_RETIRED).code)
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
+    @Test fun rootAndPolicyWorkUseExactRevisionAndZeroizeNativeBuffers() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.start(owner)
+        f.backend.submitBehavior = { ticket, _, _ ->
+            f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.ROOT_READ, 2, CredentialOutcome.NONE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        val identity = ByteArray(17) { if (it == 0) 1 else 3 }
+        f.backend.workBehavior = {
+            when (f.backend.snap.action) {
+                CredentialAction.ROOT_READ -> NativeCredentialWork(
+                    VaultStatusCode.OK, CredentialWork.ROOT_READ, 2, 0, ByteArray(0),
+                )
+                CredentialAction.POLICY_READ -> NativeCredentialWork(
+                    VaultStatusCode.OK, CredentialWork.POLICY_READ, 3, 0, identity.copyOf(),
+                )
+                else -> NativeCredentialWork(VaultStatusCode.OK, CredentialWork.NONE, f.backend.snap.revision, 0, ByteArray(0))
+            }
+        }
+        f.backend.workDoneBehavior = { ticket, work, status, revision, bytes, _ ->
+            if (work == CredentialWork.ROOT_READ) {
+                assertEquals(CredentialWorkResult.OK, status)
+                assertEquals(2, revision)
+                assertEquals(64, bytes.size)
+                assertTrue(bytes.all { it == 1.toByte() })
+                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.POLICY_READ, 3, CredentialOutcome.NONE)
+            } else {
+                assertEquals(CredentialWork.POLICY_READ, work)
+                assertEquals(CredentialWorkResult.OK, status)
+                assertEquals(3, revision)
+                assertArrayEquals(byteArrayOf(0, 1), bytes)
+                f.backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
+            }
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        f.submit(owner) {}
+        f.drain()
+        assertEquals(1, f.effects.readRootCalls)
+        assertTrue(f.effects.lastRoot!!.all { it == 0.toByte() })
+        assertEquals(1, f.effects.readPolicyCalls)
+        assertArrayEquals(identity, f.effects.policyIdentities.single())
+        assertTrue(f.effects.lastPolicy!!.all { it == 0.toByte() })
+        assertEquals(listOf(
+            Triple(CredentialWork.ROOT_READ, CredentialWorkResult.OK, 2),
+            Triple(CredentialWork.POLICY_READ, CredentialWorkResult.OK, 3),
+        ), f.backend.workDoneRecords)
+        assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
+    @Test fun staleWorkerRevisionIsRefusedWithoutReadingRoot() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.start(owner)
+        f.backend.submitBehavior = { ticket, _, _ ->
+            f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.ROOT_READ, 2, CredentialOutcome.NONE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        f.backend.workBehavior = {
+            // Late worker read reported an older revision.
+            NativeCredentialWork(VaultStatusCode.OK, CredentialWork.ROOT_READ, 1, 0, ByteArray(0))
+        }
+        f.backend.workDoneBehavior = { ticket, work, status, revision, _, _ ->
+            assertEquals(CredentialWork.ROOT_READ, work)
+            assertEquals(CredentialWorkResult.FAILED, status)
+            assertEquals(2, revision)
+            f.backend.snap = NativeCredentialSnapshot(ticket, 0, 3, CredentialOutcome.STORAGE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        f.submit(owner) {}
+        f.drain()
+        assertEquals(0, f.effects.readRootCalls)
+        assertEquals(1, f.backend.workDoneCalls)
+        assertEquals(listOf(CredentialOutcome.STORAGE), f.terminals)
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
+    @Test fun setupConfirmBackRewindsWithoutTerminalAndAdmitsTheSecondChild() {
+        val f = Fixture()
+        val owner = f.owner("d".repeat(64))
+        f.backend.prompt = NativeCredentialPrompt(
+            CredentialPurpose.SET, CredentialMethod.PIN, CredentialFeedback.NONE, 0,
+        )
+        var rewound = 0
+        f.start(owner, kind = CredentialKind.SETUP, purpose = CredentialPurpose.SET, parent = 777L,
+            rootProfile = AndroidVaultProfile.STRONGBOX, onRewind = {
+                rewound++
+                owner.completed("cancelled", value = mapOf(
+                    "version" to 1, "id" to "f".repeat(64), "status" to "rewound",
+                ))
+            }, onTerminal = { code, grant ->
+                fail("Rewind must not deliver a terminal outcome: $code")
+                grant?.fill(0)
+            })
+        val first = f.replies.single() as CredentialOperationStep.Need
+        assertEquals("set", first.purpose)
+        f.backend.submitBehavior = { ticket, _, _ ->
+            f.backend.prompt = NativeCredentialPrompt(
+                CredentialPurpose.CONFIRM, CredentialMethod.PIN, CredentialFeedback.NONE, 0,
+            )
+            f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.PROMPT, 2, CredentialOutcome.NONE)
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 60_000)
+        }
+        val confirmReplies = mutableListOf<CredentialOperationStep>()
+        assertNull(f.submit(owner, commit = true) { confirmReplies += it })
+        val confirm = confirmReplies.single() as CredentialOperationStep.Need
+        assertEquals("confirm", confirm.purpose)
+        val revokeReplies = mutableListOf<CredentialOperationStep>()
+        owner.revoke { revokeReplies += it }
+        assertEquals(1, rewound)
+        assertEquals(listOf(CredentialPromptDone.BACK), f.backend.promptDoneReasons)
+        assertEquals(listOf(CredentialReason.USER), f.backend.cancelReasons)
+        val done = revokeReplies.single() as CredentialOperationStep.Done
+        assertEquals("cancelled", done.outcome)
+        val result = done.fields()["result"] as Map<*, *>
+        assertEquals("rewound", (result["value"] as Map<*, *>)["status"])
+        assertTrue(f.terminals.isEmpty())
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+        // The native setup parent starts its next revision as a fresh child.
+        val second = f.owner("e".repeat(64))
+        f.replies.clear()
+        f.backend.prompt = NativeCredentialPrompt(
+            CredentialPurpose.SET, CredentialMethod.PIN, CredentialFeedback.NONE, 0,
+        )
+        f.start(second, kind = CredentialKind.SETUP, purpose = CredentialPurpose.SET, parent = 777L,
+            rootProfile = AndroidVaultProfile.STRONGBOX)
+        assertTrue(f.replies.single() is CredentialOperationStep.Need)
+        assertEquals(2, f.backend.beginCalls)
+        assertTrue(second.hasPrivateWork)
+    }
+
+    @Test fun grantModesUseAndReleaseAndUnknownGrantOutcomesAreExplicit() {
+        // USE completed hands the one grant to the terminal callback without releasing it.
+        val use = Fixture()
+        val useOwner = use.owner()
+        use.start(useOwner, grantUse = NativeCredentialGrantUse.USE, onTerminal = { _, grant ->
+            assertNotNull(grant)
+            assertArrayEquals(ByteArray(32) { 7 }, grant)
+            grant!!.fill(0)
+            useOwner.completed("completed")
+        })
+        use.submit(useOwner) {}
+        use.drain()
+        assertEquals(listOf(CredentialOutcome.COMPLETED), use.terminals)
+        assertTrue(use.effects.releasedGrants.isEmpty())
+        assertTrue(use.work.pending.isEmpty())
+        useOwner.close()
+
+        // RELEASE completed releases once; a refused release is cleanup uncertain.
+        for (released in listOf(true, false)) {
+            val f = Fixture()
+            f.effects.releaseGrantResult = released
+            val owner = f.owner()
+            f.start(owner, grantUse = NativeCredentialGrantUse.RELEASE, onTerminal = { code, grant ->
+                assertNull(grant)
+                assertEquals(if (released) CredentialOutcome.COMPLETED else CredentialOutcome.CLEANUP_UNCERTAIN, code)
+                owner.completed(if (released) "completed" else "cancelled")
+            })
+            f.submit(owner) {}
+            f.drain()
+            assertEquals(1, f.effects.releasedGrants.size)
+            assertArrayEquals(ByteArray(32) { 7 }, f.effects.releasedGrants.single())
+            assertEquals(listOf(if (released) CredentialOutcome.COMPLETED else CredentialOutcome.CLEANUP_UNCERTAIN),
+                f.terminals)
+            assertTrue(f.work.pending.isEmpty())
+            owner.close()
+        }
+
+        // NONE releases an unexpectedly returned grant and never exposes it.
+        val none = Fixture()
+        val noneOwner = none.owner()
+        none.start(noneOwner, grantUse = NativeCredentialGrantUse.NONE, onTerminal = { code, grant ->
+            assertNull(grant)
+            assertEquals(CredentialOutcome.COMPLETED, code)
+            noneOwner.completed("completed")
+        })
+        none.submit(noneOwner) {}
+        none.drain()
+        assertEquals(1, none.effects.releasedGrants.size)
+        assertTrue(none.work.pending.isEmpty())
+        noneOwner.close()
+    }
+
+    @Test fun lifecycleWakeDispatchesCancelActionOnceAndExpires() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.start(owner)
+        val ticket = owner.ticket
+        f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.CANCEL, 2, CredentialOutcome.NONE)
+        owner.nativeChanged()
+        f.drain()
+        assertEquals(listOf(CredentialReason.EXPIRED), f.backend.cancelReasons)
+        assertEquals(listOf(CredentialOutcome.EXPIRED), f.terminals)
+        assertTrue(f.work.pending.isEmpty())
+        owner.nativeChanged()
+        f.drain()
+        assertEquals(1, f.backend.cancelReasons.size)
+        owner.close()
+    }
+
+    @Test fun missingReplacedSnapshotEndsExplicitlyAndDuplicateTerminalSignalsAreIdle() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.start(owner)
+        f.backend.snap = NativeCredentialSnapshot(999, 0, 0, CredentialOutcome.NONE)
+        owner.nativeChanged()
+        f.drain()
+        assertEquals(listOf(CredentialOutcome.STORAGE), f.terminals)
+        assertTrue(f.work.pending.isEmpty())
+        val acks = f.backend.ackRevisions.toList()
+        val grants = f.backend.takeGrantCalls
+        owner.nativeChanged()
+        owner.resume()
+        f.drain()
+        assertEquals(acks, f.backend.ackRevisions)
+        assertEquals(grants, f.backend.takeGrantCalls)
+        // A fresh flow after the refused flow still starts.
+        val second = f.owner("9".repeat(64))
+        f.replies.clear()
+        f.start(second)
+        assertTrue(f.replies.single() is CredentialOperationStep.Need)
+        owner.close()
+    }
+
+    @Test fun revokeAfterTerminalDeliveryWaitsForResultWithoutCancel() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.start(owner, onTerminal = { _, _ -> })
+        val submitReplies = mutableListOf<CredentialOperationStep>()
+        f.submit(owner) { submitReplies += it }
+        f.drain()
+        assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+        assertTrue(f.backend.cancelReasons.isEmpty())
+        val revokeReplies = mutableListOf<CredentialOperationStep>()
+        owner.revoke { revokeReplies += it }
+        assertTrue(f.backend.cancelReasons.isEmpty())
+        assertFalse(owner.explicitUserRevoke)
+        owner.completed("completed")
+        assertSame(submitReplies.single(), revokeReplies.single())
+        assertTrue(submitReplies.single() is CredentialOperationStep.Done)
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
+    @Test fun unknownPromptOrUnknownBiometricOutcomeFailsClosed() {
+        val badPrompt = Fixture()
+        badPrompt.backend.prompt = NativeCredentialPrompt(99, CredentialMethod.PIN, CredentialFeedback.NONE, 0)
+        val promptOwner = badPrompt.owner()
+        badPrompt.start(promptOwner)
+        badPrompt.drain()
+        assertTrue(badPrompt.replies.single() is CredentialOperationStep.Failed)
+        assertEquals(listOf(CredentialReason.USER), badPrompt.backend.cancelReasons)
+        assertEquals(listOf(CredentialOutcome.CANCELLED), badPrompt.terminals)
+        assertTrue(badPrompt.work.pending.isEmpty())
+        promptOwner.close()
+
+        val badFeedback = Fixture()
+        badFeedback.backend.prompt = NativeCredentialPrompt(
+            CredentialPurpose.UNLOCK, CredentialMethod.PIN, 99, 0,
+        )
+        val feedbackOwner = badFeedback.owner("8".repeat(64))
+        badFeedback.start(feedbackOwner)
+        badFeedback.drain()
+        assertEquals(listOf(CredentialReason.USER), badFeedback.backend.cancelReasons)
+        assertTrue(badFeedback.replies.single() is CredentialOperationStep.Failed)
+        feedbackOwner.close()
+    }
+
+    @Test fun outcomeMappingIsExhaustiveAndNeverGuessesSuccess() {
+        for (code in listOf(
+            CredentialOutcome.COMPLETED, CredentialOutcome.COMPLETED_CHANGED,
+            CredentialOutcome.COMPLETED_RETIRED, CredentialOutcome.COMPLETED_CHANGED_RETIRED,
+        )) assertTrue(credentialCompleted(code))
+        assertFalse(credentialCompleted(CredentialOutcome.CANCELLED))
+        assertFalse(credentialCompleted(CredentialOutcome.UNAVAILABLE_RETIRED))
+        assertTrue(credentialBiometricRetired(CredentialOutcome.COMPLETED_RETIRED))
+        assertTrue(credentialBiometricRetired(CredentialOutcome.COMPLETED_CHANGED_RETIRED))
+        assertFalse(credentialBiometricRetired(CredentialOutcome.COMPLETED))
+        assertEquals(VaultFailureCode.CANCELLED, credentialFailure(CredentialOutcome.CANCELLED).code)
+        assertTrue(credentialFailure(CredentialOutcome.CANCELLED, cancelledByUser = true).cancelledByUser)
+        assertEquals(VaultFailureCode.CANCELLED, credentialFailure(CredentialOutcome.ABSENT).code)
+        assertEquals(VaultFailureCode.STORAGE, credentialFailure(CredentialOutcome.STORAGE).code)
+        assertEquals(VaultFailureCode.STORAGE, credentialFailure(CredentialOutcome.CLEANUP_UNCERTAIN).code)
+        assertEquals(VaultFailureCode.EXPIRED, credentialFailure(CredentialOutcome.EXPIRED).code)
+        assertEquals(VaultFailureCode.BUSY, credentialFailure(CredentialOutcome.BUSY).code)
+        assertEquals(VaultFailureCode.INACTIVE, credentialFailure(CredentialOutcome.INACTIVE).code)
+        assertEquals(VaultFailureCode.DENIED, credentialFailure(CredentialOutcome.DENIED).code)
+        assertEquals(VaultFailureCode.DENIED, credentialFailure(CredentialOutcome.CONSUMED).code)
+        assertEquals(VaultFailureCode.UNAVAILABLE, credentialFailure(CredentialOutcome.UNAVAILABLE).code)
+        assertEquals(VaultFailureCode.UNAVAILABLE, credentialFailure(CredentialOutcome.UNAVAILABLE_RETIRED).code)
+        assertEquals(VaultFailureCode.INVALID_INPUT, credentialFailure(CredentialOutcome.INVALID_REQUEST).code)
+        assertEquals(VaultFailureCode.INVALID_INPUT, credentialFailure(CredentialOutcome.INVALID_LEASE).code)
+        assertEquals(VaultFailureCode.CUSTODY_MISSING, credentialFailure(CredentialOutcome.CUSTODY_MISSING).code)
+        assertEquals(VaultFailureCode.CUSTODY_CORRUPT, credentialFailure(CredentialOutcome.CUSTODY_CORRUPT).code)
+        assertEquals(VaultFailureCode.STORAGE, credentialFailure(CredentialOutcome.NONE).code)
+    }
+}

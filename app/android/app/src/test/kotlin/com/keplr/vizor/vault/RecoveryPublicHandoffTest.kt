@@ -112,7 +112,7 @@ class RecoveryPublicHandoffTest {
                     WalletCredentialMethod.PASSWORD else WalletCredentialMethod.PIN
                 var returns = 0
                 for ((index, method) in listOf(initial, other, initial, other).withIndex()) {
-                    val driver = CredentialOperationTestDriver((index + 1).toString().repeat(64))
+                    val driver = NativeCredentialTestDriver((index + 1).toString().repeat(64))
                     f.afterCredentialCancelled = { returns++; driver.owner.completed("cancelled") }
                     if (index == 0) f.overlay.start(driver.owner)
                     else f.overlay.restartCredential(driver.owner, method, false)
