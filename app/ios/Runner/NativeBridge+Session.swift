@@ -561,7 +561,7 @@ extension NativeBridge {
     defer { session.wordCoverReason = nil }
     session.privacyCover.require(republish: true)
     signingRounds.notifyPrivacyRevocation(cause: cause == .capture ? .capture : .other)
-    session.extraWordInput?.close()
+    session.extraWordInput?.cancel()
     session.credentialOperations.revoke(reason: cause == .screenshot ? "screenshot" : "capture")
     session.walletPasscodeChange?.cancel()
     if session.setupFlow?.isPublicChoice == true {
@@ -580,7 +580,7 @@ extension NativeBridge {
     if unsafe { session.privacyCover.require(republish: true) }
     signingRounds.notifyPrivacyRevocation(cause: .capture)
     if unsafe {
-      session.extraWordInput?.close()
+      session.extraWordInput?.cancel()
       session.credentialOperations.revoke(reason: "capture")
       session.walletPasscodeChange?.cancel()
     }
@@ -612,7 +612,7 @@ extension NativeBridge {
     if !unifiedAddress { addressScans.interrupt() }
     revokeAccountDisplay(cancelPending: true)
     if closePhrase { session.phrasePresenter?.close() }
-    session.extraWordInput?.close()
+    session.extraWordInput?.cancel()
   }
 
   func revokeQrKeepAwake() {

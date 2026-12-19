@@ -14,7 +14,6 @@ extension IOSVaultCoordinator {
     fileprivate var phraseDisplay: PhraseDisplay?
     fileprivate var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
     fileprivate var retiringPhraseId: String?
-    fileprivate var retiringPassphraseId: String?
   }
 
   private static var operationStoreAccess: StoreAccess { lifecycleStoreAccess(LifecycleAccess()) }
@@ -71,7 +70,7 @@ extension IOSVaultCoordinator {
     precondition(Thread.isMainThread)
     resources.lifetime.didBecomeActive()
     if let operation = operationState.operation, let result = operation.ready {
-      deliver(operation, result, passphraseAttempt: operation.passphraseAttempt)
+      deliver(operation, result)
     }
   }
 
@@ -110,36 +109,6 @@ extension IOSVaultCoordinator {
     custody.close(released: released)
   }
 
-  fileprivate func finishPassphraseAttempt(
-    _ operation: Operation, attempt: PassphraseAttempt,
-    result: Result<Void, IOSVaultFailure>
-  ) {
-    guard self.operationState.operation === operation,
-      operation.passphraseAttempt === attempt
-    else { return }
-    attempt.cancel()
-    operation.passphraseAttempt = nil
-    let callback = attempt.completion
-    attempt.completion = nil
-    callback?(result)
-  }
-
-  func cancelPassphrase(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
-    precondition(Thread.isMainThread)
-    guard let operation = operationState.operation,
-      case .read(.passphrase(let owner)) = operation.intent, owner.id == id
-    else {
-      if operationState.retiringPassphraseId == id {
-        operationState.cleanupWaiters.append { completion($0.map { true }) }
-      } else {
-        completion(hasCleanupFault ? .failure(.storage) : .success(false))
-      }
-      return
-    }
-    operationState.cleanupWaiters.append { completion($0.map { true }) }
-    retire(operation, failure: .cancelled)
-  }
-
   func walletContext() -> IOSWalletContext? {
     precondition(Thread.isMainThread)
     guard !hasCleanupFault else { return nil }
@@ -165,42 +134,6 @@ extension IOSVaultCoordinator {
   }
 
   func passphraseContextKind() -> IOSPassphraseContextKind { walletContext()?.kind ?? .unavailable }
-
-  /// An extra-word open still in progress owns its own custody root.
-  var passphraseOpenInProgress: Bool {
-    guard let operation = operationState.operation, case .read(.passphrase) = operation.intent else { return false }
-    return true
-  }
-
-  func closePassphraseContext(completion: ((Result<Bool, IOSVaultFailure>) -> Void)?) {
-    precondition(Thread.isMainThread)
-    guard !hasCleanupFault else {
-      completion?(.failure(.storage))
-      return
-    }
-    if let operation = operationState.operation, case .read(.passphrase) = operation.intent {
-      operationState.cleanupWaiters.append { completion?($0.map { true }) }
-      retire(operation, failure: .cancelled)
-      return
-    }
-    guard operationState.operation == nil else {
-      completion?(.failure(.busy))
-      return
-    }
-    operationState.closeReplies += 1
-    lifecycleDriver.answer(lifecycleDriver.send(VAULT_LIFECYCLE_CLOSE_HIDDEN, within: resources.admission.transition)) { reply in
-      self.operationState.closeReplies -= 1
-      switch reply {
-      case VAULT_LIFECYCLE_REPLY_CLOSED: completion?(.success(true))
-      case VAULT_LIFECYCLE_REPLY_NOT_OPEN: completion?(.success(false))
-      case VAULT_LIFECYCLE_REPLY_INTERRUPTED: completion?(.failure(.cancelled))
-      default:
-        self.resources.latchCleanupFault()
-        completion?(.failure(.storage))
-      }
-      self.notifyCleanupWaiters()
-    }
-  }
 
   /// Releases only the already authenticated, exact one-use phrase read.
   /// The original lifetime, custody and grant are rechecked by the worker.
@@ -511,18 +444,10 @@ extension IOSVaultCoordinator {
   }
 
   fileprivate func deliver(
-    _ operation: Operation, _ result: Result<IOSVaultReadResult, IOSVaultFailure>,
-    passphraseAttempt: PassphraseAttempt? = nil
+    _ operation: Operation, _ result: Result<IOSVaultReadResult, IOSVaultFailure>
   ) {
     precondition(Thread.isMainThread)
     guard self.operationState.operation === operation, !operation.delivered else { return }
-    if case .read(.passphrase) = operation.intent {
-      guard let current = operation.passphraseAttempt, current === passphraseAttempt else { return }
-      guard current.isCurrent(now: resources.now) else {
-        retire(operation, failure: .expired)
-        return
-      }
-    }
     guard operation.custody.isCurrent else {
       retire(operation, failure: .cancelled)
       return
@@ -536,16 +461,6 @@ extension IOSVaultCoordinator {
     switch result {
     case .failure(let failure):
       operation.diagnostics?.fail(failure.diagnosticReason)
-      if case .read(.passphrase(let owner)) = operation.intent,
-        owner.canRetryAuthentication,
-        [.cancelled, .denied, .unavailable].contains(failure)
-      {
-        operation.ready = nil
-        if let attempt = operation.passphraseAttempt {
-          finishPassphraseAttempt(operation, attempt: attempt, result: .failure(failure))
-        }
-        return
-      }
       let invalidateViewing = protectedCustodyFault(operation.intent, failure)
       if invalidateViewing { resources.setViewingBootstrap(.invalidated, LifecycleAccess()) }
       if case .read(.viewingInstall) = operation.intent {
@@ -593,26 +508,6 @@ extension IOSVaultCoordinator {
       operation.completion = nil
       callback?(committed ? .success(.created) : .failure(.storage))
       notifyCleanupWaiters()
-    case .success(.passphrasePrepared(let owner)):
-      // The protected query's autorelease scope and borrowed CFData have ended.
-      // Release platform custody before publishing the selected process view.
-      self.operationState.operation = nil
-      operation.ready = nil
-      operation.timer?.cancel()
-      operation.passphraseAttempt?.cancel()
-      operation.passphraseAttempt?.completion = nil
-      operation.passphraseAttempt = nil
-      resources.lifetime.beginCleanup(operation.ticket)
-      operation.custody.close(released: !hasCleanupFault)
-      let committed = resources.admission.transition {
-        owner.commit { resources.sessions.commitPassphraseContext($0) }
-      }
-      resources.lifetime.finishCleanup(released: committed)
-      if !committed { resources.latchCleanupFault() }
-      let callback = operation.completion
-      operation.completion = nil
-      callback?(committed ? .success(.passphraseOpened) : .failure(.storage))
-      notifyCleanupWaiters()
     case .success(.phrase(let words)):
       guard case .read(.phrase(let owner)) = operation.intent,
         let displayTicket = resources.lifetime.transferToUntimed(operation.ticket)
@@ -635,7 +530,7 @@ extension IOSVaultCoordinator {
       operation.completion = nil
       let releaseImmediately: Bool
       switch response {
-      case .created, .inventory, .signingRoundReview, .signingRoundResponse, .passphraseOpened:
+      case .created, .inventory, .signingRoundReview, .signingRoundResponse:
         releaseImmediately = true
       default: releaseImmediately = false
       }
@@ -659,7 +554,7 @@ extension IOSVaultCoordinator {
     let performsFreshProtectedRead: Bool
     switch intent {
     case .read(.signingRoundFinish),
-      .read(.phrase), .read(.viewingInstall), .read(.passphrase),
+      .read(.phrase), .read(.viewingInstall),
       .read(.pqAccountQr):
       performsFreshProtectedRead = true
     case .exportAccount(let owner):
@@ -711,15 +606,9 @@ extension IOSVaultCoordinator {
     if case .read(let intent) = operation.intent { intent.closeHandle(Self.operationStoreAccess) }
     self.operationState.operation = nil
     operation.timer?.cancel()
-    operation.passphraseAttempt?.cancel()
-    operation.passphraseAttempt?.completion = nil
-    operation.passphraseAttempt = nil
     if case .read(.phrase(let owner)) = operation.intent {
       operationState.retiringPhraseId = owner.id
       owner.conceal(failure ?? .cancelled)
-    }
-    if case .read(.passphrase(let owner)) = operation.intent {
-      operationState.retiringPassphraseId = owner.id
     }
     operation.response?.closePresentation(Self.operationStoreAccess)
     operation.response = nil
@@ -757,8 +646,6 @@ extension IOSVaultCoordinator {
       let exactReleased: Bool
       if case .exportAccount(let owner) = operation.intent {
         exactReleased = owner.close()
-      } else if case .read(.passphrase(let owner)) = operation.intent {
-        exactReleased = owner.cancel()
       } else {
         exactReleased = true
       }
@@ -770,11 +657,6 @@ extension IOSVaultCoordinator {
           self.operationState.retiringPhraseId == owner.id
         {
           self.operationState.retiringPhraseId = nil
-        }
-        if case .read(.passphrase(let owner)) = operation.intent,
-          self.operationState.retiringPassphraseId == owner.id
-        {
-          self.operationState.retiringPassphraseId = nil
         }
         self.notifyCleanupWaiters()
         if let failure {
@@ -802,10 +684,6 @@ extension IOSVaultCoordinator {
     case .read(.networkEntry), .read(.pqAccountQr): return true
     case .read(.viewingInstall(let owner)):
       return owner.cancel()
-    case .read(.passphrase):
-      // The exact token may need bounded Pending/Expired polling while a
-      // prepare claim drains. The serial cleanup worker owns that wait.
-      return true
     case .exportAccount(let owner):
       return owner.requestCancellation()
     }
@@ -820,8 +698,7 @@ extension IOSVaultCoordinator {
       case .success(.phrase), .success(.inventory),
         .success(.signingRoundReview), .success(.signingRoundResponse),
         .success(.viewingPrepared),
-        .success(.creationViewingPrepared),
-        .success(.passphrasePrepared), .success(.passphraseOpened):
+        .success(.creationViewingPrepared):
         self.resources.latchCleanupFault()
         completion(.failure(.storage))
       }
@@ -856,10 +733,9 @@ extension IOSVaultCoordinator.RequestContext {
 
   func deliver(
     _ operation: IOSVaultCoordinator.Operation,
-    _ result: Result<IOSVaultReadResult, IOSVaultFailure>,
-    passphraseAttempt: IOSVaultCoordinator.PassphraseAttempt? = nil
+    _ result: Result<IOSVaultReadResult, IOSVaultFailure>
   ) {
-    owner.deliver(operation, result, passphraseAttempt: passphraseAttempt)
+    owner.deliver(operation, result)
   }
 
   func retire(
@@ -874,14 +750,6 @@ extension IOSVaultCoordinator.RequestContext {
     _ failure: IOSVaultFailure
   ) -> Bool {
     owner.protectedCustodyFault(intent, failure)
-  }
-
-  func finishPassphraseAttempt(
-    _ operation: IOSVaultCoordinator.Operation,
-    attempt: IOSVaultCoordinator.PassphraseAttempt,
-    result: Result<Void, IOSVaultFailure>
-  ) {
-    owner.finishPassphraseAttempt(operation, attempt: attempt, result: result)
   }
 
   func read(

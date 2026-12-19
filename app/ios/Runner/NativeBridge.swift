@@ -1081,7 +1081,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           self.credentialOperations.handle(method, fields: fields, packet: packet, reply: reply)
         }
       }, didDetach: { [weak self] in
-        self?.extraWordInput?.close()
+        self?.extraWordInput?.cancel()
         self?.interruptWordDisplay("interrupted")
         self?.privacyCover.detach()
         self?.credentialOperations.revoke(reason: "detached")
