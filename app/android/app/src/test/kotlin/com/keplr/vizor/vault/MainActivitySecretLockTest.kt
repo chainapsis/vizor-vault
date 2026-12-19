@@ -281,41 +281,6 @@ class MainActivitySecretLockTest {
         assertFalse(qr.end("public-response"))
     }
 
-    @Test @Config(sdk = [32], shadows = [RecoveryFlutterBackShadow::class]) fun legacyBackForwardsCredentialNavigationWithoutCancellingItsNativeOwner() {
-        val f = Fixture()
-        val walletId = ByteArray(16) { (it + 1).toByte() }
-        val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, walletId.copyOf())
-        val delivered = CountDownLatch(1)
-        var value: Any? = null
-        var error: String? = null
-        val result = object : io.flutter.plugin.common.MethodChannel.Result {
-            override fun success(result: Any?) { value = result; delivered.countDown() }
-            override fun error(code: String, message: String?, details: Any?) {
-                error = code
-                delivered.countDown()
-            }
-            override fun notImplemented() = fail("Biometric configuration channel must exist")
-        }
-        val owner = BiometricConfigurationOwner<Any>(result, binding, true)
-        set(f.activity, "isForeground", true)
-        set(f.activity, "biometricConfiguration", owner)
-
-        RecoveryFlutterBackShadow.forwarded = 0
-        f.activity.onBackPressed()
-        assertEquals(1, RecoveryFlutterBackShadow.forwarded)
-        assertEquals(1L, delivered.count)
-        MainActivity::class.java.getDeclaredMethod("cancelBiometricConfigurationForLifecycle")
-            .apply { isAccessible = true }.invoke(f.activity)
-        await(delivered)
-
-        assertNull(error)
-        assertEquals(mapOf("version" to 1, "status" to "cancelled"), value)
-        assertTrue(binding.walletId.all { it == 0.toByte() })
-        assertNull(MainActivity::class.java.getDeclaredField("biometricConfiguration")
-            .apply { isAccessible = true }.get(f.activity))
-        assertFalse(f.activity.isFinishing)
-    }
-
     @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
     fun legacyBackForwardsEveryDetachedPublicBackupPhaseToFlutter() {
         for (phase in listOf(SetupBackupPhase.INTRODUCTION, SetupBackupPhase.CONFIRMED, SetupBackupPhase.EXHAUSTED)) {
@@ -516,8 +481,6 @@ class MainActivitySecretLockTest {
                 assertFalse(java.nio.file.Files.exists(marker.resolveSibling(marker.fileName.toString() + ".new")))
                 assertEquals(WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS to true,
                     AndroidVaultBiometrics.signingSettings(f.activity, walletId))
-                assertNull(MainActivity::class.java.getDeclaredField("biometricConfiguration")
-                    .apply { isAccessible = true }.get(f.activity))
                 assertFalse(coordinator.isBusy)
                 assertFalse(coordinator.hasCleanupFault)
             } finally {

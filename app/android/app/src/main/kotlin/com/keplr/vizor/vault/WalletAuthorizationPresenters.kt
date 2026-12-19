@@ -22,9 +22,6 @@ internal interface WalletBiometricPresenter {
     ): AutoCloseable
 }
 
-internal fun allowsBiometricRemovalFallback(outcome: AndroidVaultBiometrics.Outcome): Boolean =
-    outcome == AndroidVaultBiometrics.Outcome.UNAVAILABLE || outcome == AndroidVaultBiometrics.Outcome.INVALIDATED
-
 internal fun biometricOutcomeFailure(outcome: AndroidVaultBiometrics.Outcome): VaultFailure? = when (outcome) {
     AndroidVaultBiometrics.Outcome.SUCCESS,
     AndroidVaultBiometrics.Outcome.INVALIDATED,

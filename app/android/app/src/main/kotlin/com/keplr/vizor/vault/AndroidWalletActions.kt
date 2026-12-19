@@ -14,7 +14,6 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
     protected abstract var nativeWalletFlowId: String?
     protected abstract var vaultInspectEpoch: Long
     protected abstract var recoveryFault: Boolean
-    protected abstract val biometricFlow: BiometricConfigurationFlow<NativeScope>
     protected abstract var retiredPasscodeChangeId: String?
     protected abstract val credentialFlutterEngine: FlutterEngine?
     protected abstract var launchInventoryObserved: Boolean
@@ -29,18 +28,32 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                 if (id == null) result.error("invalid_argument", "Invalid wallet removal request.", null)
                 else activity.presentRetirement(id, result as? CredentialOperationAdmission) { outcome -> outcome.fold(
                     { status ->
-                        if (status == VaultRetirementOutcome.REMOVED) {
+                        val raw = when (status) {
+                            VaultRetirementOutcome.REMOVED -> RetirementOutcome.REMOVED
+                            VaultRetirementOutcome.CANCELLED -> RetirementOutcome.CANCELLED
+                            else -> RetirementOutcome.ABSENT
+                        }
+                        val mapped = mapRustRetirementOutcome(raw, targetCurrent = true)
+                        if (mapped == RetirementOutcome.REMOVED) {
                             qrPresentation.revokeAll()
                             accountDisplayId = null
-                            // Removal clears one encrypted slot; global settings and root stay.
                         }
-                        result.success(mapOf("version" to 1, "id" to id, "status" to status.name.lowercase(java.util.Locale.ROOT)))
+                        if (retirementOutcomeIsError(mapped)) {
+                            result.error("vault_storage", "Wallet removal did not complete.", null)
+                        } else {
+                            result.success(mapOf("version" to 1, "id" to id, "status" to retirementOutcomeName(mapped)))
+                        }
                     },
                     { failure ->
                         val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
+                        val raw = if (code == VaultFailureCode.STORAGE) RetirementOutcome.CLEANUP_UNCERTAIN
+                            else RetirementOutcome.ABSENT
+                        val mapped = mapRustRetirementOutcome(raw, targetCurrent = true)
                         if (code == VaultFailureCode.RETIREMENT_REFUSED)
                             result.success(mapOf("version" to 1, "id" to id, "status" to "refused"))
-                        else result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Wallet removal did not complete.", null)
+                        else if (retirementOutcomeIsError(mapped))
+                            result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Wallet removal did not complete.", null)
+                        else result.success(mapOf("version" to 1, "id" to id, "status" to retirementOutcomeName(mapped)))
                     },
                 ) }
             }
@@ -48,10 +61,18 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                 val id = VaultReviewScanRequest.parse(call.arguments)
                 if (id == null) result.error("invalid_argument", "Invalid wallet removal cancellation.", null)
                 else if (nativeWalletFlowId == id && nativeWalletFlow != null) nativeWalletFlow!!.close { cleanup ->
-                    if (cleanup.isSuccess) result.success(mapOf("version" to 1, "id" to id, "status" to "cancelled"))
-                    else result.error("vault_storage","Wallet removal closure was not confirmed.", null)
+                    val mapped = mapRustRetirementOutcome(
+                        if (cleanup.isSuccess) RetirementOutcome.CANCELLED else RetirementOutcome.CLEANUP_UNCERTAIN,
+                        targetCurrent = true,
+                    )
+                    if (retirementOutcomeIsError(mapped))
+                        result.error("vault_storage", "Wallet removal closure was not confirmed.", null)
+                    else result.success(mapOf("version" to 1, "id" to id, "status" to retirementOutcomeName(mapped)))
                 }
-                else result.success(mapOf("version" to 1, "id" to id, "status" to "absent"))
+                else {
+                    val mapped = mapRustRetirementOutcome(RetirementOutcome.ABSENT, targetCurrent = false)
+                    result.success(mapOf("version" to 1, "id" to id, "status" to retirementOutcomeName(mapped)))
+                }
             }
             "revealAccount", "revealReceiveAddress", "revealQuantumSafeAccount" -> {
                 val id = AccountReveal.parse(call.arguments)
@@ -313,37 +334,90 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             result.error(androidVaultChannelCode(it), "Biometric configuration is unavailable now.", null)
             return
         }
-        val prepared = walletSettings.prepare(result, signingPolicy, activity::vaultBiometricsConfigured) ?: return
+        val prepared = walletSettings.prepare(result, signingPolicy) {
+            AndroidVaultBiometrics.configuredForSettings(activity, it)
+        } ?: return
         val binding = prepared.binding
+        val admission = result as? CredentialOperationAdmission
+        if (admission == null) {
+            binding.close()
+            result.error("vault_unavailable", null, null)
+            return
+        }
         val scope = try { reserveScope(ScopeKind.WALLET, randomPrivateId()) }
         catch (_: Exception) {
             binding.close()
             result.error("vault_busy", "Biometric configuration is unavailable now.", null)
             return
         }
-        val owner = BiometricConfigurationOwner<NativeScope>(result, binding, prepared.configured, signingPolicy).apply {
-            this.scope = scope
-        }
-        biometricConfiguration = owner
-        val admission = result as? CredentialOperationAdmission
-        if (admission == null) {
-            biometricConfiguration = null
-            binding.close()
+        val settingsEffects = AndroidSettingsEffects(activity, binding)
+        val session = try { WalletPresentation.read().copySessionBytes() } catch (_: Exception) {
+            settingsEffects.close()
             finishScope(scope, true) { result.error("vault_unavailable", null, null) }
             return
         }
-        owner.operation = try { admission.admit(
-            { biometricConfiguration === owner && nativeScope === scope && scope.owner.isCurrent },
-            { if (biometricConfiguration === owner) cancelBiometricConfigurationForLifecycle() })
+        val operationKind = when {
+            signingPolicy != null -> SettingsOperation.POLICY
+            prepared.configured -> SettingsOperation.DISABLE
+            else -> SettingsOperation.ENABLE
+        }
+        val target = signingPolicy?.wire?.toInt() ?: 0
+        val op = try {
+            admission.admitSlot<NativeSettingsOperation> { workEffects, effects, current, settled, reply ->
+                NativeSettingsOperation(
+                    workEffects = workEffects,
+                    operationId = admission.operation,
+                    initialReply = reply,
+                    current = { current() && nativeScope === scope && scope.owner.isCurrent },
+                    safe = { isForeground && screenIsInteractive() },
+                    protect = { appPrivacyCover.reconsiderSafety() },
+                    revoked = { _, _ -> },
+                    cancelParent = {},
+                    settled = {
+                        settingsEffects.close()
+                        settled(it)
+                    },
+                    effects = effects,
+                    settingsEffects = settingsEffects,
+                    onTerminal = { outcome ->
+                        val verified = outcome != SettingsOutcome.CLEANUP_UNCERTAIN &&
+                            outcome != SettingsOutcome.STORAGE && !activity.nativeVault.hasCleanupFault
+                        finishScope(scope, verified) {
+                            when (outcome) {
+                                SettingsOutcome.COMPLETED ->
+                                    result.success(mapOf("version" to 1, "status" to "configured"))
+                                SettingsOutcome.CANCELLED, SettingsOutcome.ABSENT,
+                                SettingsOutcome.STALE, SettingsOutcome.STALE_OPERATION ->
+                                    result.success(mapOf("version" to 1, "status" to "cancelled"))
+                                SettingsOutcome.BUSY ->
+                                    result.error("vault_busy", "Biometric configuration is unavailable now.", null)
+                                SettingsOutcome.INACTIVE ->
+                                    result.error("vault_inactive", "Biometric configuration is unavailable now.", null)
+                                SettingsOutcome.EXPIRED ->
+                                    result.error("vault_expired", "Biometric configuration timed out.", null)
+                                SettingsOutcome.UNAVAILABLE ->
+                                    result.error("vault_unavailable", "Biometric configuration is unavailable now.", null)
+                                SettingsOutcome.DENIED ->
+                                    result.error("vault_denied", "Biometric configuration was denied.", null)
+                                SettingsOutcome.INVALID_REQUEST ->
+                                    result.error("invalid_argument", "Invalid biometric configuration.", null)
+                                else ->
+                                    result.error("vault_storage", "Biometric configuration cleanup was not confirmed.", null)
+                            }
+                        }
+                    },
+                )
+            }
         } catch (failure: Exception) {
-            biometricConfiguration = null
-            binding.close()
-            finishScope(scope, true) { result.error(androidVaultChannelCode((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE), null, null) }
+            session.fill(0)
+            settingsEffects.close()
+            finishScope(scope, true) {
+                result.error(androidVaultChannelCode((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE), null, null)
+            }
             return
         }
-        scope.credential = owner.operation
         scope.committed = true
-        biometricFlow.start(owner)
+        op.start(operationKind, target, session)
     }
 
     fun writeSlotPresentation(
@@ -353,6 +427,12 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         result: MethodChannel.Result,
         completed: (Throwable?) -> Unit,
     ) {
+        val registry = credentialOperations
+        if (registry == null) {
+            expectedSession.fill(0)
+            result.error("vault_unavailable", "Account name is unavailable now.", null)
+            return
+        }
         val scope = try { reserveScope(ScopeKind.WALLET, randomPrivateId()) }
         catch (_: Exception) {
             expectedSession.fill(0)
@@ -360,18 +440,46 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             return
         }
         val bytes = name.toByteArray(Charsets.UTF_8)
-        scope.committed = true
-        try {
-            activity.nativeVault.writeWalletPresentation(bytes, avatar, expectedSession) { outcome ->
-                outcome.getOrNull()?.fill(0)
-                finishScope(scope, verifiedCustodyCleanup(outcome, activity.nativeVault.hasCleanupFault)) {
-                    completed(outcome.exceptionOrNull())
-                }
+        val op = try {
+            registry.admitSlot<NativePresentationWriteOperation> { workEffects, effects, _, settled ->
+                lateinit var holder: NativePresentationWriteOperation
+                holder = NativePresentationWriteOperation(
+                    workEffects = workEffects,
+                    effects = effects,
+                    onTerminal = { outcome ->
+                        settled(holder)
+                        val verified = outcome != PresentationWriteOutcome.CLEANUP_UNCERTAIN &&
+                            outcome != PresentationWriteOutcome.STORAGE && !activity.nativeVault.hasCleanupFault
+                        finishScope(scope, verified) {
+                            if (presentationWriteIsFailure(outcome)) {
+                                completed(VaultFailure(when (outcome) {
+                                    PresentationWriteOutcome.CANCELLED, PresentationWriteOutcome.ABSENT,
+                                    PresentationWriteOutcome.STALE -> VaultFailureCode.CANCELLED
+                                    PresentationWriteOutcome.BUSY -> VaultFailureCode.BUSY
+                                    PresentationWriteOutcome.INACTIVE -> VaultFailureCode.INACTIVE
+                                    PresentationWriteOutcome.EXPIRED -> VaultFailureCode.EXPIRED
+                                    PresentationWriteOutcome.INVALID_REQUEST -> VaultFailureCode.INVALID_INPUT
+                                    else -> VaultFailureCode.STORAGE
+                                }))
+                            } else {
+                                // Both COMPLETED and CHANGED (11) are durable successes for the user.
+                                completed(null)
+                            }
+                        }
+                    },
+                )
+                holder
             }
-        } finally {
+        } catch (failure: Exception) {
             bytes.fill(0)
             expectedSession.fill(0)
+            finishScope(scope, true) {
+                completed(failure)
+            }
+            return
         }
+        scope.committed = true
+        op.start(expectedSession, bytes, avatar)
     }
 
     fun inspectVaultWithViewing(result: MethodChannel.Result) {

@@ -88,7 +88,7 @@ class NativeSettingsAndPresentationTest {
         var cancelReasons = mutableListOf<Int>()
         var stepCalls = 0
         var lastPrompt = NativeSettingsPrompt(CredentialMethod.PIN, SettingsFeedback.NONE, 0L)
-        var currentWork = NativeSettingsWork(VaultStatusCode.OK, SettingsWork.POLICY_READ, 1, ByteArray(17) { 1 })
+        var currentWork = NativeSlotWork(VaultStatusCode.OK, SettingsWork.POLICY_READ, 1, ByteArray(17) { 1 })
         var lastSnap = NativeSettingsSnapshot(0, 0, 0, 0, 0, 0, 0, 0L)
         var tokenBytes = ByteArray(32) { 0x55 }
 
@@ -104,7 +104,9 @@ class NativeSettingsAndPresentationTest {
             return lastSnap
         }
         override fun prompt(ticket: Long): NativeSettingsPrompt = lastPrompt
-        override fun work(ticket: Long): NativeSettingsWork = currentWork
+        var workQueue = ArrayDeque<NativeSlotWork>()
+        override fun work(ticket: Long): NativeSlotWork =
+            if (workQueue.isNotEmpty()) workQueue.removeFirst() else currentWork
         override fun token(ticket: Long): ByteArray = tokenBytes.copyOf()
         override fun submit(ticket: Long, token: ByteArray, nowMs: Long): LifecycleResult = ok()
         override fun probe(ticket: Long, credential: ByteBuffer, credentialLength: Int, nowMs: Long): LifecycleResult {
@@ -139,7 +141,7 @@ class NativeSettingsAndPresentationTest {
         var stepCalls = 0
         var cancelReasons = mutableListOf<Int>()
         var lastSnap = NativePresentationWriteSnapshot(0, 0, 0, 0, 0, 0L)
-        var currentWork = NativePresentationWriteWork(VaultStatusCode.OK, PresentationWriteWork.ROOT_READ, 1, ByteArray(17) { 1 })
+        var currentWork = NativeSlotWork(VaultStatusCode.OK, PresentationWriteWork.ROOT_READ, 1, ByteArray(17) { 1 })
 
         fun enqueue(vararg list: NativePresentationWriteSnapshot) {
             snaps.addAll(list)
@@ -152,7 +154,7 @@ class NativeSettingsAndPresentationTest {
             if (snaps.isNotEmpty()) lastSnap = snaps.removeFirst()
             return lastSnap
         }
-        override fun work(ticket: Long): NativePresentationWriteWork = currentWork
+        override fun work(ticket: Long): NativeSlotWork = currentWork
         override fun workDone(ticket: Long, work: Int, status: Int, revision: Int, bytes: ByteArray, nowMs: Long): LifecycleResult = ok()
         override fun step(ticket: Long, nowMs: Long): LifecycleResult {
             stepCalls++
@@ -204,6 +206,10 @@ class NativeSettingsAndPresentationTest {
                 return null
             }
         }
+        backend.workQueue.addAll(listOf(
+            NativeSlotWork(VaultStatusCode.OK, SettingsWork.POLICY_READ, 1, ByteArray(17) { 1 }),
+            NativeSlotWork(VaultStatusCode.OK, SettingsWork.BIOMETRIC_BIND, 3, ByteArray(17) { 1 }),
+        ))
         backend.enqueue(
             NativeSettingsSnapshot(10, SettingsOperation.ENABLE, SettingsAction.POLICY_READ, 0, 1, SettingsOutcome.NONE, 0, 0L),
             NativeSettingsSnapshot(10, SettingsOperation.ENABLE, SettingsAction.BIOMETRIC_PROMPT, 0, 2, SettingsOutcome.NONE, 0, 0L),
@@ -313,6 +319,10 @@ class NativeSettingsAndPresentationTest {
             }
             override fun presentSettingsBiometric(operation: Int, identity: ByteArray, completed: (Int) -> Unit): AutoCloseable? = null
         }
+        backend.workQueue.addAll(listOf(
+            NativeSlotWork(VaultStatusCode.OK, SettingsWork.BIOMETRIC_BIND, 1, ByteArray(17) { 1 }),
+            NativeSlotWork(VaultStatusCode.OK, SettingsWork.BIOMETRIC_RETIRE, 2, ByteArray(17) { 1 }),
+        ))
         backend.enqueue(
             NativeSettingsSnapshot(12, SettingsOperation.ENABLE, SettingsAction.BIOMETRIC_BIND, 0, 1, SettingsOutcome.NONE, 0, 0L),
             NativeSettingsSnapshot(12, SettingsOperation.ENABLE, SettingsAction.RETIRE_ENROLLMENT, 0, 2, SettingsOutcome.NONE, 0, 0L),
@@ -407,6 +417,9 @@ class NativeSettingsAndPresentationTest {
             override fun presentSettingsBiometric(operation: Int, identity: ByteArray, completed: (Int) -> Unit): AutoCloseable? = null
         }
         backend.lastPrompt = NativeSettingsPrompt(CredentialMethod.PIN, SettingsFeedback.NONE, 0L)
+        backend.workQueue.addAll(listOf(
+            NativeSlotWork(VaultStatusCode.OK, SettingsWork.ROOT_READ, 2, ByteArray(0)),
+        ))
         backend.enqueue(
             NativeSettingsSnapshot(13, SettingsOperation.POLICY, SettingsAction.CREDENTIAL_PROMPT, SettingsPolicy.THEN_BIOMETRICS, 1, SettingsOutcome.NONE, 0, 0L),
             NativeSettingsSnapshot(13, SettingsOperation.POLICY, SettingsAction.ROOT_READ, SettingsPolicy.THEN_BIOMETRICS, 2, SettingsOutcome.NONE, 0, 0L),

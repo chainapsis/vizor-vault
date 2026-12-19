@@ -267,15 +267,6 @@ class WalletCredentialTest {
         owner.close()
     }
 
-    @Test fun lifecycleSettlementWaitsForTheCredentialAttemptReceipt() {
-        val state = BiometricConfigurationAttemptState()
-
-        state.start()
-        assertNull(state.settle("cancelled"))
-        assertEquals("cancelled", state.finish())
-        assertEquals("configured", state.settle("configured"))
-    }
-
     @Test fun biometricSettingsFreshnessKeepsTheOriginalNativeAuthorizationDeadline() {
         val admittedAt = 4_000L
         val deadline = walletAuthorizationDeadline(admittedAt)

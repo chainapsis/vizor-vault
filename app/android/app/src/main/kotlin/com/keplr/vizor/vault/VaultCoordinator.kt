@@ -192,16 +192,6 @@ internal class AndroidVaultCoordinator(
             completion, deadline = deadline)
     }
 
-    fun writeWalletPresentation(
-        name: ByteArray,
-        avatar: Int,
-        session: ByteArray,
-        completion: (Result<ByteArray?>) -> Unit,
-    ):Boolean {
-        scheduler.requireMain()
-        if(name.size>128||session.size!=8){completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false}
-        return start(Intent.Presentation(name.copyOf(),avatar,session.copyOf()),completion)
-    }
     fun walletAction(
         kind: Int,
         passcode: ByteArray,
@@ -213,22 +203,6 @@ internal class AndroidVaultCoordinator(
     ): Boolean {
         return startWalletAction(kind, passcode, authorization, concealExpired, deadline,
             biometricPresented, null, completion)
-    }
-
-    /** Only an unavailable enrolled factor permits this selected-vault removal fallback. */
-    fun authorizeBiometricRemovalFallback(
-        binding: WalletCredentialBinding,
-        unavailable: AndroidVaultBiometrics.Outcome,
-        passcode: ByteArray,
-        deadline: Long,
-        completion: (Result<ByteArray?>) -> Unit,
-    ): Boolean {
-        scheduler.requireMain()
-        if (!allowsBiometricRemovalFallback(unavailable)) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)))
-            return false
-        }
-        return startWalletAction(3, passcode, ByteArray(0), {}, deadline, { ready -> ready(false) }, binding, completion)
     }
 
     private fun startWalletAction(
