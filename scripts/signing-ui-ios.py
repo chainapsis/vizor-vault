@@ -304,6 +304,27 @@ def build_command(destination: str, derived: Path) -> list[str]:
     ]
 
 
+def prebuilt_command_matches(recorded: object, destination: str, derived: Path) -> bool:
+    if recorded == build_command(destination, derived):
+        return True
+    if (not isinstance(recorded, list)
+            or any(not isinstance(item, str) for item in recorded)):
+        return False
+    # xcodebuild -sdk iphonesimulator build-for-testing produces a
+    # simulator-UDID-independent bundle; allow reusing one verified receipt
+    # across explicit simulator destinations when every other argument matches.
+    try:
+        dest_index = recorded.index("-destination")
+    except ValueError:
+        return False
+    if dest_index + 1 >= len(recorded):
+        return False
+    built_dest = recorded[dest_index + 1]
+    if DESTINATION_RE.fullmatch(built_dest) is None:
+        return False
+    return recorded == build_command(built_dest, derived)
+
+
 def resolve_build(derived: Path) -> dict:
     products = derived / "Build/Products"
     manifests = list(products.glob("RunnerAppE2E_*.xctestrun"))
@@ -1133,7 +1154,8 @@ def run_case(args: argparse.Namespace) -> dict:
         preflight = strict_json(args.prebuilt / "build-receipt.json")
         build = preflight["build"]
         if (preflight.get("source") != before or build.get("source") != before or build["exitCode"] != 0
-                or build["command"] != build_command(args.destination, args.derived_data.absolute())):
+                or not prebuilt_command_matches(
+                    build["command"], args.destination, args.derived_data.absolute())):
             raise AdapterError("iOS preflight build does not match source or configuration")
     else:
         build = prepare_build(args, output, before)
