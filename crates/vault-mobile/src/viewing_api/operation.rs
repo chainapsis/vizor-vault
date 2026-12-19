@@ -508,6 +508,7 @@ struct CredentialFlow {
     expected_policy: Option<u32>,
     admission_identity: Option<[u8; 17]>,
     identity: Option<[u8; 17]>,
+    clock_boot: [u8; 16],
     biometric_purpose: u32,
     biometric_required: bool,
     biometric_retired: bool,
@@ -542,6 +543,7 @@ impl CredentialFlow {
         expected_policy: Option<u32>,
         admission_identity: Option<[u8; 17]>,
         biometric_purpose: u32,
+        clock_boot: [u8; 16],
     ) -> Self {
         let mut flow = Self {
             ticket,
@@ -565,6 +567,7 @@ impl CredentialFlow {
             expected_policy,
             admission_identity,
             identity: None,
+            clock_boot,
             biometric_purpose,
             biometric_required: false,
             biometric_retired: false,
@@ -925,6 +928,7 @@ fn begin_inner(
     now_ms: u64,
     facts: u32,
     expected_signing_policy: u32,
+    clock_boot: [u8; 16],
 ) -> VaultLifecycleResult {
     if ticket == 0
         || !valid_kind(kind)
@@ -1056,6 +1060,7 @@ fn begin_inner(
         expected_policy,
         admission_identity,
         biometric_purpose,
+        clock_boot,
     );
     let result = result_for(&flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     owner.operation.flow = Some(flow);
@@ -1090,7 +1095,21 @@ unsafe fn credential_begin_impl(
     now_ms: u64,
     facts: u32,
     expected_signing_policy: u32,
+    clock: *const u8,
+    clock_len: usize,
 ) -> VaultLifecycleResult {
+    if clock_len != 24 {
+        return invalid_input_result();
+    }
+    let clock = match copy_bounded(clock, clock_len, 24) {
+        Ok(value) if value.len() == 24 => value,
+        _ => return invalid_input_result(),
+    };
+    let mut clock_boot = [0u8; 16];
+    clock_boot.copy_from_slice(&clock[..16]);
+    if clock_boot.iter().all(|byte| *byte == 0) {
+        return invalid_input_result();
+    }
     let intent = match copy_bounded(intent, intent_len, 64) {
         Ok(value) => value,
         Err(_) => return invalid_input_result(),
@@ -1110,6 +1129,7 @@ unsafe fn credential_begin_impl(
         now_ms,
         facts,
         expected_signing_policy,
+        clock_boot,
     )
 }
 
@@ -1482,7 +1502,7 @@ unsafe fn credential_probe_impl(
         Ok(value) => value,
         _ => return invalid_input_result(),
     };
-    let (root, intent, token_for_probe, generation, session_consumed) = {
+    let (root, intent, token_for_probe, generation, clock_boot) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
@@ -1545,17 +1565,17 @@ unsafe fn credential_probe_impl(
             Zeroizing::new(flow.intent.to_vec()),
             (kind_field, session),
             generation,
-            false,
+            flow.clock_boot,
         )
     };
     let (kind_field, session) = token_for_probe;
-    let _ = session_consumed;
     let reserved = steps::reserve(
         root.as_slice(),
         intent.as_slice(),
         session.as_slice(),
         &kind_field,
         now_ms,
+        &clock_boot,
     );
     let reserved_token = {
         let Ok(mut owner) = healthy_lock() else {
@@ -1643,6 +1663,7 @@ unsafe fn credential_probe_impl(
         intent.as_slice(),
         reserved_handle.as_slice(),
         now_ms,
+        &clock_boot,
     );
     #[cfg(test)]
     test_hooks::pause_after_probe();
@@ -2723,6 +2744,7 @@ pub(super) fn credential_event(
                 now_ms,
                 facts & KNOWN_FACTS,
                 0,
+                [1u8; 16],
             )
         }
         LIFECYCLE_CREDENTIAL_SUBMIT => {
@@ -2845,6 +2867,8 @@ pub unsafe extern "C" fn vault_credential_begin(
     now_ms: u64,
     facts: u32,
     expected_signing_policy: u32,
+    clock: *const u8,
+    clock_len: usize,
 ) -> VaultLifecycleResult {
     let mut result = unsafe {
         credential_begin_impl(
@@ -2860,6 +2884,8 @@ pub unsafe extern "C" fn vault_credential_begin(
             now_ms,
             facts,
             expected_signing_policy,
+            clock,
+            clock_len,
         )
     };
     super::lifecycle::merge_credential_result(now_ms, &mut result);

@@ -59,6 +59,7 @@ fn begin_with_policy(
     } else {
         session.as_ptr()
     };
+    let boot = [1u8; 24];
     unsafe {
         crate::vault_credential_begin(
             ticket,
@@ -73,6 +74,8 @@ fn begin_with_policy(
             now_ms,
             FOREGROUND,
             expected_signing_policy,
+            boot.as_ptr(),
+            boot.len(),
         )
     }
 }

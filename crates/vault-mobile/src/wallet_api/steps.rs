@@ -86,12 +86,11 @@ fn call(command: u32, fields: [&[u8]; 8]) -> StepReply {
     }
 }
 
-/// Native sleep-inclusive monotonic time mapped to the attempt-budget clock.
-/// The boot identity is process-stable; tests and devices supply the real
-/// time through `now_ms` at the credential boundary.
-pub(crate) fn clock_bytes(now_ms: u64) -> [u8; 24] {
+/// Native sleep-inclusive monotonic clock bytes: the caller-supplied boot
+/// identity followed by the real time at the credential boundary.
+pub(crate) fn clock_bytes(now_ms: u64, boot: &[u8; 16]) -> [u8; 24] {
     let mut bytes = [0u8; 24];
-    bytes[..16].fill(1);
+    bytes[..16].copy_from_slice(boot);
     bytes[16..].copy_from_slice(&now_ms.to_be_bytes());
     bytes
 }
@@ -102,8 +101,9 @@ pub(crate) fn reserve(
     session: &[u8],
     kind: &[u8],
     now_ms: u64,
+    boot: &[u8; 16],
 ) -> StepReply {
-    let clock = clock_bytes(now_ms);
+    let clock = clock_bytes(now_ms, boot);
     call(2, [root, &[], &[], &[], intent, &clock, session, kind])
 }
 
@@ -115,8 +115,9 @@ pub(crate) fn probe(
     intent: &[u8],
     reserved: &[u8],
     now_ms: u64,
+    boot: &[u8; 16],
 ) -> StepReply {
-    let clock = clock_bytes(now_ms);
+    let clock = clock_bytes(now_ms, boot);
     call(
         3,
         [root, &[], &[], credential, intent, &clock, reserved, &[]],
@@ -192,5 +193,13 @@ mod tests {
     fn call_preserves_wallet_error_codes_and_zeroizes_the_raw_reply() {
         let reply = commit(&[0u8; 32]);
         assert_eq!(reply.code, STEP_STALE);
+    }
+
+    #[test]
+    fn clock_bytes_keep_the_supplied_boot_identity() {
+        let boot = [7u8; 16];
+        let bytes = clock_bytes(42, &boot);
+        assert_eq!(&bytes[..16], &boot);
+        assert_eq!(&bytes[16..], &42u64.to_be_bytes());
     }
 }

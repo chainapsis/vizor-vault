@@ -1032,7 +1032,8 @@ VaultLifecycleResult vault_credential_begin(uint64_t ticket, uint32_t kind,
     uint32_t purpose, uint64_t parent, uint32_t method,
     const uint8_t *intent, size_t intent_len,
     const uint8_t *session, size_t session_len,
-    uint64_t now_ms, uint32_t facts, uint32_t expected_signing_policy);
+    uint64_t now_ms, uint32_t facts, uint32_t expected_signing_policy,
+    const uint8_t *clock, size_t clock_len);
 VaultLifecycleResult vault_credential_submit(uint64_t ticket,
     const uint8_t *token, size_t token_len, uint64_t now_ms);
 VaultLifecycleResult vault_credential_probe(uint64_t ticket,

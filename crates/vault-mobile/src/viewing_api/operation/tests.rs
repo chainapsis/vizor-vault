@@ -131,6 +131,8 @@ fn second_prompt_token_generation_replaces_the_first_and_submit_is_one_use() {
             1_000,
             1,
             0,
+            [1u8; 24].as_ptr(),
+            24,
         )
     };
     assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
@@ -422,6 +424,8 @@ fn credential_results_report_the_other_owner_wake() {
             1_000,
             facts,
             0,
+            [1u8; 24].as_ptr(),
+            24,
         )
     };
     assert_eq!(began.status, VaultNativeStatus::Ok);
@@ -440,5 +444,41 @@ fn credential_results_report_the_other_owner_wake() {
         "credential result carries the background grace wake: {}",
         cancelled.wake_ms
     );
+    let _ = crate::vault_work_end(ticket);
+}
+
+#[test]
+fn begin_keeps_the_native_clock_boot_identity() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = crate::vault_work_begin(crate::viewing_api::private_work::VAULT_WORK_CREDENTIAL);
+    assert_ne!(ticket, 0);
+    let mut clock = [0u8; 24];
+    clock[..16].copy_from_slice(b"unit-boot-000001");
+    let facts = crate::viewing_api::admission::VAULT_FACT_FOREGROUND;
+    let began = unsafe {
+        vault_credential_begin(
+            ticket,
+            VAULT_CREDENTIAL_KIND_UNLOCK,
+            VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+            0,
+            VAULT_CREDENTIAL_METHOD_PIN,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            1_000,
+            facts,
+            0,
+            clock.as_ptr(),
+            clock.len(),
+        )
+    };
+    assert_eq!(began.status, VaultNativeStatus::Ok);
+    {
+        let owner = crate::viewing_api::healthy_lock().unwrap();
+        let flow = owner.operation.flow.as_ref().expect("flow");
+        assert_eq!(&flow.clock_boot, &clock[..16]);
+    }
+    let _ = vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, 1_000);
     let _ = crate::vault_work_end(ticket);
 }
