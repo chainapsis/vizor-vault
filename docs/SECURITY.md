@@ -189,7 +189,9 @@ observed: Control Center or the notification shade, opening and closing the app
 switcher or Recents, or a system permission or authentication prompt. Android
 treats `onPause` with an interactive, unlocked screen as transient; iOS treats
 `willResignActive` until `didEnterBackground` as transient. Both platforms
-apply the same rule.
+apply the same rule. Rust's camera permission owner decides prompt outcomes and
+keeps keyless exclusion through the OS callback; native reads the OS status and
+reports its callbacks and foreground transitions.
 
 Transient inactivity immediately discards typed PIN, password and extra-word
 values, revealed input, recovery-word display and quiz presentation,

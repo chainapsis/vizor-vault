@@ -118,11 +118,10 @@ file names below omit `.kt`.
   and `SigningRoundPackets` handle the scan, review and closes, and read native
   packets through `SigningRoundNative`. `SigningRoundReview` reads the review
   identifiers and the response geometry it bounds.
-- `AndroidVaultStore` in `VaultStore` coordinates protected creation and reads.
-  `VaultKeys` handles Android Keystore access, `VaultEnvelope` defines the encrypted
-  record and `VaultBlobFiles` handles ciphertext files. `VaultPendingCreation`
-  reconciles journaled writes. The store scopes direct buffers to calls through
-  `VaultNativeAccess`.
+- `AndroidVaultStore` in `VaultFailureMapping` classifies platform failures.
+  `VaultKeys` handles Android Keystore access and `VaultBlobFiles` keeps shared
+  wallet ciphertext temporary helpers. `MultiWalletOperations` scopes direct
+  buffers to calls through `VaultNativeAccess`.
 
 Both platforms separate wallet presentation and settings calls into
 `WalletPresentationChannel` and `WalletSettingsChannel`. `WalletFiles` owns
@@ -920,8 +919,9 @@ effects: retire registered work, end the flows of that screen, stop the protecte
 operation and release the camera. Inactivity also resets a session that nothing
 owns; background admits no reset, so it waits for the return or a Lock. Native
 covers the screen and records the OS fact first, then runs them. Registered work
-that stays live keeps its operation, and an OS permission prompt keeps its own
-request. Background also closes the extra-word vault by itself, even during
+that stays live keeps its operation, and Rust keeps an OS permission prompt's
+own request until its OS callback ends. Background also closes the extra-word
+vault by itself, even during
 grace, and asks native to hold the process while a Lock, that close or a native
 cleanup is owed. A kept signing display and the grace period owe nothing. A
 foreground return resets a session that nothing owns on both platforms.

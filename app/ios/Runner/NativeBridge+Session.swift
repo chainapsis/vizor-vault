@@ -300,11 +300,11 @@ extension NativeBridge {
       session.multiWalletMutationLock.lock()
       session.credentialBackgroundEpoch &+= 1
       session.multiWalletMutationLock.unlock()
-      cameraPermission.interrupt()
       vault.stop()
       // A foreground that stays owes its owners a resume after the Lock.
       session.multiWalletForegroundResumePending = lifecycleGate.foregroundActive
     case VAULT_LIFECYCLE_EFFECT_RELEASE_CAMERA: break // Each scan owner stops its own camera.
+    case VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED: cameraPermission.effect(); return
     case VAULT_LIFECYCLE_EFFECT_IDLE_RESET: vault.resetIdleSession()
     case VAULT_LIFECYCLE_EFFECT_HOLD: beginBackgroundHold()
     case VAULT_LIFECYCLE_EFFECT_RELEASE: endBackgroundHold()
@@ -459,7 +459,6 @@ extension NativeBridge {
     session.recoveryPresenter?.suspendRestoreWakeHold()
     session.privacyCover.require(republish: lifecycleGate.foregroundActive)
     session.lifecycle.send(VAULT_LIFECYCLE_INACTIVE)
-    cameraPermission.willResignActive()
     session.credentialOperations.suspend()
     leaveForeground()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
@@ -493,7 +492,6 @@ extension NativeBridge {
     vault.didBecomeActive()
     session.privacyCover.require(republish: true)
     session.biometricSettings?.resume()
-    cameraPermission.didBecomeActive()
     if lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe {
       unifiedScans.didBecomeActive()
       unifiedScans.restoreSelectedRequestKeepAwake {

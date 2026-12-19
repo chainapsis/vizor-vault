@@ -30,7 +30,7 @@ internal class EntryWaitingCapture(
 
     init {
         check(activity.packageName == "com.keplr.vizor.vault.e2e")
-        check(activity.intent.getBooleanExtra("vaultPasswordCustodyCapture", false) && activity.multiWalletStoreMode)
+        check(activity.intent.getBooleanExtra("vaultPasswordCustodyCapture", false))
         check(activity.intent.getStringExtra("vaultE2ERootNamespace")?.matches(
             Regex("entry-waiting-[a-f0-9-]{36}")) == true)
     }

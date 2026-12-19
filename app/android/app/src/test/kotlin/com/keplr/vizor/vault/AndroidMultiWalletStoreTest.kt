@@ -1470,6 +1470,20 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun badGcmTagOnRootRecordThroughProductRootReadReportsCustodyCorrupt() {
+        fixture().use { f ->
+            f.installRootAndDocument()
+            val root = f.wallet.rootRecord
+            root[root.lastIndex] = (root[root.lastIndex].toInt() xor 1).toByte()
+            expect(VaultFailureCode.CUSTODY_CORRUPT) {
+                f.finishRead(f.store.prepareNetworkEntry(ByteArray(32) { 0x24 }))
+            }
+            assertTrue(f.keys.contains())
+            assertEquals(0, f.keys.deleteCalls)
+        }
+    }
+
+    @Test
     fun walletPacketsMatchRustDecoderFieldPositions() {
         val root = ByteArray(64) { 1 }
         val clock = ByteArray(24) { 2 }

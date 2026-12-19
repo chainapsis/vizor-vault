@@ -375,7 +375,6 @@ class MultiWalletInstrumentation : Instrumentation() {
         val activity = startActivitySync(
             Intent(targetContext, E2EMainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra("vaultMultiWalletStoreMode", true)
                 .putExtra("vaultActualSystemStoreMode", true)
                 .putExtra("vaultActualSystemSetupAdmission", true)
                 .putExtra("vaultWalkthroughR3", true)
@@ -1085,7 +1084,6 @@ class MultiWalletInstrumentation : Instrumentation() {
             val activity = startActivitySync(
                 Intent(targetContext, E2EMainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra("vaultMultiWalletStoreMode", true)
                     .putExtra("vaultActualSystemStoreMode", true)
                     .putExtra("vaultActualSystemSetupAdmission", true)
                     .putExtra("vaultE2ERootNamespace", namespace),
@@ -1959,15 +1957,16 @@ class MultiWalletInstrumentation : Instrumentation() {
                 WalletNative.call(13).use { selected ->
                     check(selected.outcome == 0) { "selectedOutcome=${selected.outcome}" }
                 }
-                // A fresh app has an EMPTY legacy fixture, which legitimately
+                // A fresh app has an EMPTY synthetic store, which legitimately
                 // opens Restore and waits for input. This negative admission
-                // case needs its own explicitly unavailable public fixture.
+                // case needs its own explicitly corrupt multi-wallet store.
                 val foreignNamespace = "unavailable-entry-${System.nanoTime()}"
                 val foreignRoot = targetContext.noBackupFilesDir.toPath()
                     .resolve("e2e-recovery").resolve(foreignNamespace)
-                val foreignVault = Files.createDirectories(foreignRoot.resolve("vault"))
-                val foreignDocument = foreignVault.resolve("vault.bin")
-                Files.write(foreignDocument, byteArrayOf(0))
+                val foreignWallet = Files.createDirectories(foreignRoot.resolve("multi-wallet"))
+                val foreignRootRecord = foreignWallet.resolve("root.bin")
+                Files.write(foreignRootRecord, ByteArray(103))
+                android.system.Os.chmod(foreignRootRecord.toString(), 0x180)
                 val activity = startActivitySync(
                     Intent(
                         targetContext,
@@ -1979,7 +1978,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     val foreignInventory = java.util.concurrent.atomic.AtomicReference<VaultInventoryState>()
                     runOnMainSync { foreignInventory.set(activity.inspectNativeInventory().state) }
                     check(foreignInventory.get() !in setOf(VaultInventoryState.EMPTY, VaultInventoryState.LOCKED)) {
-                        "Expected an unavailable foreign fixture store, got ${foreignInventory.get()}"
+                        "Expected an unavailable foreign wallet store, got ${foreignInventory.get()}"
                     }
                     step = "recovery-entry-unpermitted-activity-call"
                     val entry = java.util.concurrent.atomic.AtomicReference<Result<Unit>?>(null)
@@ -2047,8 +2046,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                     awaitCondition("native-flow-recovery-activity-destroyed") {
                         activity.isDestroyed
                     }
-                    Files.deleteIfExists(foreignDocument)
-                    Files.deleteIfExists(foreignVault)
+                    Files.deleteIfExists(foreignRootRecord)
+                    Files.deleteIfExists(foreignWallet)
                     Files.deleteIfExists(foreignRoot)
                 }
             }
@@ -2070,7 +2069,6 @@ class MultiWalletInstrumentation : Instrumentation() {
             val activity = startActivitySync(
                 Intent(targetContext, E2EMainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra("vaultMultiWalletStoreMode", true)
                     .putExtra("vaultE2ERootNamespace", fixtureNamespace)
             ) as E2EMainActivity
             val fixtureRoot = activity.testRoot

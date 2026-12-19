@@ -3,7 +3,7 @@ import Foundation
 import Vision
 
 private let requiredTest =
-  "VaultTests/testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead()"
+  "VaultTests/testViewingAccountRevealExportsSingleAccountMapAndReadsRootOnceForPINCheckNeverSeed()"
 private let evidenceName = "native-pairing-qr-evidence.json"
 private let evidenceSchema = "vault.ios-pairing-qr-evidence.v1"
 private let maximumEvidenceBytes = 96 * 1024

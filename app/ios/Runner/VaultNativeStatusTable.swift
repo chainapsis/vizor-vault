@@ -1271,7 +1271,6 @@ extension IOSVaultFailure {
   ]
 }
 
-let vaultMarkerHead = Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 2])
 let autoLockDelays = [0, 30, 60]
 
 enum VaultUrMessageType: UInt32, CaseIterable {

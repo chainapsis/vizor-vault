@@ -90,7 +90,6 @@
 		C016BA424C00000100000003 /* VaultOperationOwners.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016BA424C00000200000003 /* VaultOperationOwners.swift */; };
 		7D534E415400000100000003 /* VaultNativeSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D534E415400000200000003 /* VaultNativeSessions.swift */; };
 		D758F913B103495D841D5C35 /* VaultQueries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 842ABE432BB943F88CF85691 /* VaultQueries.swift */; };
-		7D5345414C00000100000025 /* VaultExpectation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000025 /* VaultExpectation.swift */; };
 		7D5345414C00000100000026 /* VaultStorageGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000026 /* VaultStorageGate.swift */; };
 		7D5345414C00000100000028 /* NativeWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000028 /* NativeWork.swift */; };
 		7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000029 /* NativeWorkTests.swift */; };
@@ -280,7 +279,6 @@
 		C016BA424C00000200000003 /* VaultOperationOwners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultOperationOwners.swift; sourceTree = "<group>"; };
 		7D534E415400000200000003 /* VaultNativeSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultNativeSessions.swift; sourceTree = "<group>"; };
 		842ABE432BB943F88CF85691 /* VaultQueries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultQueries.swift; sourceTree = "<group>"; };
-		7D5345414C00000200000025 /* VaultExpectation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultExpectation.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000026 /* VaultStorageGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultStorageGate.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000028 /* NativeWork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeWork.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000029 /* NativeWorkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeWorkTests.swift; sourceTree = "<group>"; };
@@ -570,7 +568,6 @@
 				D5A216FE4C00000200000043 /* SigningRoundPackets.swift */,
 				6F1A3F2F6D87DE3795FEBE33 /* VaultNativeStatusTable.swift */,
 				EF3627EAE8D5F7F9D8F20770 /* ResponseLimits.swift */,
-				7D5345414C00000200000025 /* VaultExpectation.swift */,
 				7D5345414C00000200000026 /* VaultStorageGate.swift */,
 				7D5345414C00000200000028 /* NativeWork.swift */,
 				7D5345414C00000200000041 /* PresentationPreferences.swift */,
@@ -957,7 +954,6 @@
 				D5A216FE4C00000100000043 /* SigningRoundPackets.swift in Sources */,
 				5FF487CEF96B7FE78266F719 /* VaultNativeStatusTable.swift in Sources */,
 				79B595DA4DC5F013CD0399CC /* ResponseLimits.swift in Sources */,
-				7D5345414C00000100000025 /* VaultExpectation.swift in Sources */,
 				7D5345414C00000100000026 /* VaultStorageGate.swift in Sources */,
 				7D5345414C00000100000028 /* NativeWork.swift in Sources */,
 				7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */,

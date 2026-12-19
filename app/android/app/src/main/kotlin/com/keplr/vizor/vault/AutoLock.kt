@@ -12,6 +12,21 @@ internal object AutoLockDelay {
     fun valid(value: Any?): Boolean = value is Int && value in AUTO_LOCK_DELAYS
 }
 
+internal class PermissionSnapshot(
+    val ticket: Long = 0,
+    val phase: Int = 0,
+    val requestCode: Int = 0,
+    val outcome: Int = 0,
+) {
+    companion object {
+        fun decode(packet: ByteArray?): PermissionSnapshot {
+            if (packet == null || packet.size != 20) return PermissionSnapshot()
+            val fields = ByteBuffer.wrap(packet).order(java.nio.ByteOrder.BIG_ENDIAN)
+            return PermissionSnapshot(fields.long, fields.int, fields.int, fields.int)
+        }
+    }
+}
+
 internal class LifecycleResult(val effects: Int = 0, val reply: Int = 0, val flags: Int = 0,
     val ticket: Long = 0, val wakeMs: Long = 0, val status: Int = 0) {
     companion object {
@@ -36,12 +51,18 @@ internal class AndroidLifecycleDriver(
     private val scheduler: VaultScheduler,
     private val rust: (event: Int, nowMs: Long, facts: Int, arg: Long) -> LifecycleResult,
 ) : AddressFlowNative {
-    interface Host { fun lifecycleFacts(): Int; fun lifecycleEffect(effect: Int) }
+    interface Host {
+        fun lifecycleFacts(): Int
+        fun lifecycleEffect(effect: Int)
+        fun lifecycleDrainApplied() {}
+    }
     private val hosts = linkedSetOf<Host>()
     private val started = mutableSetOf<Host>()
     /** The callers each waiting ticket still owes an answer. */
     private val replies = mutableMapOf<Long, MutableList<(Int) -> Unit>>()
     private var timer: AutoCloseable? = null
+    internal var readPermissionSnapshot: (Long) -> PermissionSnapshot =
+        { PermissionSnapshot.decode(NativeBridge.permissionSnapshot(it)) }
 
     fun attach(host: Host) { hosts.add(host) }
     fun start(host: Host) {
@@ -74,6 +95,11 @@ internal class AndroidLifecycleDriver(
         val result = send(event, arg)
         if (result.reply != 0) reply(result.reply) else replies.getOrPut(result.ticket) { mutableListOf() }.add(reply)
     }
+
+    /** Relays one permission event to Rust and applies the returned effects. */
+    fun permissionEvent(event: Int, arg: Long = 0, facts: Int? = null): LifecycleResult =
+        send(event, arg, own = facts)
+    fun permissionSnapshot(ticket: Long = 0): PermissionSnapshot = readPermissionSnapshot(ticket)
 
     override fun event(event: Int, ticket: Long, facts: Int) = send(event, ticket, own = facts)
     override fun fragment(ticket: Long, text: ByteArray) =
@@ -108,7 +134,10 @@ internal class AndroidLifecycleDriver(
             (host?.let(::listOf) ?: hosts.toList()).forEach { it.lifecycleEffect(1 shl bit) }
         if (result.flags and LifecycleFlag.DRAIN != 0) scheduler.worker {
             val step = report(LifecycleEvent.DRAIN, 0, 0)
-            scheduler.main { apply(step, 0) }
+            scheduler.main {
+                apply(step, 0)
+                hosts.toList().forEach { it.lifecycleDrainApplied() }
+            }
         }
         if (result.reply != 0) replies.remove(ticket)?.forEach { runCatching { it(result.reply) } }
     }

@@ -835,6 +835,11 @@ extension IOSVaultCoordinator {
     let result: Result<Void, IOSVaultFailure> = hasCleanupFault ? .failure(.storage) : .success(())
     callbacks.forEach { $0(result) }
   }
+
+  func lifecycleDrainApplied() {
+    precondition(Thread.isMainThread)
+    notifyCleanupWaiters()
+  }
 }
 
 extension IOSVaultCoordinator.RequestContext {
