@@ -51,6 +51,12 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   override func sceneWillResignActive(_ scene: UIScene) {
+    #if DEBUG
+    if AppDelegate.isUnitTestHost {
+      super.sceneWillResignActive(scene)
+      return
+    }
+    #endif
     nativeBridge.wordDisplayWillCover(reason: "suspended")
     installPrivacyCover()
     nativeBridge.willResignActive()
@@ -59,6 +65,12 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   override func sceneDidEnterBackground(_ scene: UIScene) {
+    #if DEBUG
+    if AppDelegate.isUnitTestHost {
+      super.sceneDidEnterBackground(scene)
+      return
+    }
+    #endif
     installPrivacyCover()
     nativeBridge.didEnterBackground()
     super.sceneDidEnterBackground(scene)
@@ -66,6 +78,9 @@ class SceneDelegate: FlutterSceneDelegate {
 
   override func sceneDidBecomeActive(_ scene: UIScene) {
     super.sceneDidBecomeActive(scene)
+    #if DEBUG
+    if AppDelegate.isUnitTestHost { return }
+    #endif
     #if !(DEBUG && VAULT_APP_E2E && targetEnvironment(simulator))
     screenshotShield.reassert()
     #endif

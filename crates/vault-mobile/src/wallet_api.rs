@@ -1378,7 +1378,10 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             {
                 return Err(MultiWalletError::InvalidInput);
             }
-            let root = RootRecord::from_protected_record(f[0])?;
+            // A malformed root record is invalid caller input, not a storage
+            // read failure; keep it distinct from I/O STORAGE refusals.
+            let root = RootRecord::from_protected_record(f[0])
+                .map_err(|_| MultiWalletError::InvalidInput)?;
             let _exclusive = storage_writer_exclusion()?;
             let outcome = crate::storage::with_wallet(
                 |files| -> std::io::Result<Result<Vec<u8>, MultiWalletError>> {
