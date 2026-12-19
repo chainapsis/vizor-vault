@@ -74,6 +74,8 @@ pub struct VaultAdditionSnapshot {
     pub outcome: u32,
     pub flags: u32,
     pub reserved: u32,
+    /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
+    pub retry_delay_ms: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -238,6 +240,15 @@ impl AdditionFlow {
             outcome: self.outcome,
             flags,
             reserved: 0,
+            retry_delay_ms: self.retry_remaining(),
+        }
+    }
+
+    fn retry_remaining(&self) -> u64 {
+        if self.active() && !self.retired && self.retry_at_ms > self.now_ms {
+            self.retry_at_ms - self.now_ms
+        } else {
+            0
         }
     }
 
@@ -320,6 +331,7 @@ impl AdditionFlow {
     fn schedule_retry(&mut self, now_ms: u64) {
         let delay = self.retry_delay_ms.clamp(RETRY_FIRST_MS, RETRY_MAX_MS);
         self.retry_delay_ms = delay.saturating_mul(2).min(RETRY_MAX_MS);
+        self.now_ms = now_ms;
         self.retry_at_ms = now_ms.saturating_add(delay);
         self.action = match self.phase {
             Phase::Transferring => VAULT_ADDITION_ACTION_TRANSFER,

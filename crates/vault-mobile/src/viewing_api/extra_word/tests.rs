@@ -180,12 +180,17 @@ fn snapshot_geometry_and_debug_carry_no_secret_fields() {
         flags: VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY,
         close_ticket: 0,
         reserved: 0,
+        retry_delay_ms: 0,
     };
     let debug = format!("{snapshot:?}");
     assert!(!debug.contains("token"));
     assert!(!debug.contains("passphrase"));
     assert!(!debug.contains("secret"));
-    assert_eq!(std::mem::size_of::<VaultExtraWordSnapshot>(), 48);
+    assert_eq!(std::mem::size_of::<VaultExtraWordSnapshot>(), 56);
+    assert_eq!(
+        std::mem::offset_of!(VaultExtraWordSnapshot, retry_delay_ms),
+        48
+    );
 }
 
 #[test]
@@ -392,11 +397,17 @@ fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     let token = read_token(ticket);
     submit(ticket, &token, b"commit retry", b"commit retry", 1_001);
     let prep_rev = vault_extra_word_snapshot(ticket).revision;
+    let prepared = prepare(ticket, prep_rev, &payload, 1_002);
+    assert_eq!(prepared.reply, VAULT_EXTRA_WORD_OUTCOME_NONE);
+    assert!(prepared.wake_ms > 100_000);
+    let prepared_snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(prepared_snap.phase, VAULT_EXTRA_WORD_PHASE_COMMITTING);
+    assert_eq!(prepared_snap.action, VAULT_EXTRA_WORD_ACTION_COMMIT);
     assert_eq!(
-        prepare(ticket, prep_rev, &payload, 1_002).reply,
-        VAULT_EXTRA_WORD_OUTCOME_NONE
+        prepared_snap.retry_delay_ms, 0,
+        "the next commit action is due at once"
     );
-    let commit_rev = vault_extra_word_snapshot(ticket).revision;
+    let commit_rev = prepared_snap.revision;
     // A live export worker makes commit_inner answer Pending, not a failure.
     healthy_lock().unwrap().export_worker_claims = 1;
     let pending = vault_extra_word_commit(ticket, commit_rev, 1_003);
@@ -406,6 +417,7 @@ fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     let waiting = vault_extra_word_snapshot(ticket);
     assert_eq!(waiting.phase, VAULT_EXTRA_WORD_PHASE_COMMITTING);
     assert_eq!(waiting.action, VAULT_EXTRA_WORD_ACTION_COMMIT);
+    assert_eq!(waiting.retry_delay_ms, 10);
     assert_ne!(waiting.revision, commit_rev);
     assert!(healthy_lock().unwrap().pending_hidden.is_some());
     // A repeat before the back-off wake does not call commit again.
@@ -415,7 +427,9 @@ fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     healthy_lock().unwrap().export_worker_claims = 0;
     let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 1_013, FRONT, 0);
     assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
-    let retry_rev = vault_extra_word_snapshot(ticket).revision;
+    let ready_snap = vault_extra_word_snapshot(ticket);
+    assert_eq!(ready_snap.retry_delay_ms, 0, "WAKE consumes the retry hold");
+    let retry_rev = ready_snap.revision;
     assert_ne!(retry_rev, waiting.revision);
     let opened = vault_extra_word_commit(ticket, retry_rev, 1_014);
     assert_eq!(opened.reply, VAULT_EXTRA_WORD_OUTCOME_OPENED);
@@ -2042,4 +2056,98 @@ fn retired_ticket_submit_with_wrong_token_still_ends_the_flow() {
     );
     assert_eq!(vault_work_faults(), 0);
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn cancel_action_is_not_held_while_rust_drains_a_claimed_context() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"hold drain", b"hold drain", 1_001);
+    let claim = Arc::clone(
+        healthy_lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .authorization
+            .as_ref()
+            .unwrap(),
+    );
+    let _ = vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 1_010, FRONT, 0);
+    let locked = vault_extra_word_snapshot(ticket);
+    assert_eq!(locked.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
+    assert_eq!(locked.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
+    assert_eq!(
+        locked.retry_delay_ms, 0,
+        "CANCEL closes the input now and does not wait for Rust's drain"
+    );
+    let _ = effects_done(ticket, 0, 1_011);
+    for now in [1_020u64, 1_040, 1_080, 1_180] {
+        let wake = vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, 0);
+        assert_eq!(wake.status, VaultNativeStatus::Ok);
+        let snap = vault_extra_word_snapshot(ticket);
+        assert_eq!(snap.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
+        assert_eq!(snap.retry_delay_ms, 0, "WAKE at {now} keeps CANCEL due now");
+    }
+    drop(claim);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 3_000, FRONT, 0);
+    finish_clean(ticket);
+}
+
+#[test]
+fn wake_only_driver_past_commit_deadline_ends_the_extra_word_flow() {
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"deadline retry", b"deadline retry", 1_001);
+    let prep_rev = vault_extra_word_snapshot(ticket).revision;
+    assert_eq!(prepare(ticket, prep_rev, &payload, 1_002).reply, 0);
+    let commit_rev = vault_extra_word_snapshot(ticket).revision;
+    let deadline = 1_001 + 120_000;
+    healthy_lock().unwrap().export_worker_claims = 1;
+    let pending = vault_extra_word_commit(ticket, commit_rev, deadline - 5);
+    assert_eq!(pending.reply, VAULT_EXTRA_WORD_OUTCOME_NONE);
+    assert_eq!(pending.wake_ms, 5);
+    assert_eq!(vault_extra_word_snapshot(ticket).retry_delay_ms, 10);
+    healthy_lock().unwrap().export_worker_claims = 0;
+    let mut now = deadline - 5;
+    let mut ended = false;
+    for _ in 0..16 {
+        let snap = vault_extra_word_snapshot(ticket);
+        if snap.phase >= VAULT_EXTRA_WORD_PHASE_OPENED {
+            ended = true;
+            break;
+        }
+        if snap.retry_delay_ms > 0 {
+            now = now.saturating_add(snap.retry_delay_ms);
+            let wake = vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, 0);
+            assert_eq!(wake.status, VaultNativeStatus::Ok);
+        } else if snap.action == VAULT_EXTRA_WORD_ACTION_COMMIT {
+            let _ = vault_extra_word_commit(ticket, snap.revision, now);
+        } else if snap.action == VAULT_EXTRA_WORD_ACTION_CANCEL {
+            let _ = effects_done(ticket, 0, now);
+        } else {
+            now = now.saturating_add(1);
+            let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, 0);
+        }
+    }
+    assert!(
+        ended,
+        "the extra-word flow must end inside the WAKE-only driver"
+    );
+    let snap = vault_extra_word_snapshot(ticket);
+    assert!(
+        matches!(
+            snap.phase,
+            VAULT_EXTRA_WORD_PHASE_CANCELLED
+                | VAULT_EXTRA_WORD_PHASE_CLOSED
+                | VAULT_EXTRA_WORD_PHASE_FAILED
+        ),
+        "unexpected terminal extra-word phase {}",
+        snap.phase
+    );
+    finish_clean(ticket);
 }

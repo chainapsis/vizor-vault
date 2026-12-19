@@ -98,7 +98,11 @@ fn effects_done_requires_the_exact_revision_for_clean_and_fault_reports() {
 
 #[test]
 fn snapshot_geometry_and_ack_exact_revision() {
-    assert_eq!(std::mem::size_of::<VaultAdditionSnapshot>(), 32);
+    assert_eq!(std::mem::size_of::<VaultAdditionSnapshot>(), 40);
+    assert_eq!(
+        std::mem::offset_of!(VaultAdditionSnapshot, retry_delay_ms),
+        32
+    );
     let _global = crate::global_c_abi_test_guard();
     let (_root, _doc) = test_wallet_root_and_doc(1);
     let ticket = setup_active_ticket(1_000);
@@ -176,16 +180,27 @@ fn pending_transfer_waits_by_wake_with_backoff() {
     let ticket = setup_active_ticket(1_000);
     assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
     let cap_rev = vault_addition_snapshot(ticket).revision;
-    vault_addition_step(ticket, cap_rev, 1_001);
+    let capacity = vault_addition_step(ticket, cap_rev, 1_001);
+    assert_eq!(capacity.reply, VAULT_ADDITION_OUTCOME_NONE);
+    assert!(capacity.wake_ms > 100_000);
+    let transfer = vault_addition_snapshot(ticket);
+    assert_eq!(transfer.action, VAULT_ADDITION_ACTION_TRANSFER);
+    assert_eq!(
+        transfer.retry_delay_ms, 0,
+        "the next transfer is due at once"
+    );
     // Hold a real export claim so poll_switch stays Pending.
     healthy_lock().unwrap().export_worker_claims = 1;
-    let r1 = vault_addition_snapshot(ticket).revision;
+    let r1 = transfer.revision;
     let p1 = vault_addition_step(ticket, r1, 1_010);
     assert_eq!(p1.reply, VAULT_ADDITION_OUTCOME_NONE);
     assert_eq!(p1.wake_ms, 10);
+    assert_eq!(vault_addition_snapshot(ticket).retry_delay_ms, 10);
     let w1 = vault_lifecycle_event(LIFECYCLE_WAKE, 1_020, FRONT, 0);
     assert_ne!(w1.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
-    let r2 = vault_addition_snapshot(ticket).revision;
+    let ready = vault_addition_snapshot(ticket);
+    assert_eq!(ready.retry_delay_ms, 0, "WAKE consumes the retry hold");
+    let r2 = ready.revision;
     let p2 = vault_addition_step(ticket, r2, 1_020);
     assert_eq!(p2.wake_ms, 20);
     healthy_lock().unwrap().export_worker_claims = 0;
@@ -1208,4 +1223,61 @@ fn addition_report_auto_lock_on_active_ends_inactive_with_bit_31() {
         VAULT_ADDITION_PHASE_FAILED,
         VAULT_ADDITION_OUTCOME_INACTIVE,
     );
+}
+
+#[test]
+fn wake_only_driver_past_transfer_deadline_ends_the_addition_flow() {
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
+    let cap_rev = vault_addition_snapshot(ticket).revision;
+    assert_eq!(
+        vault_addition_step(ticket, cap_rev, 1_001).reply,
+        VAULT_ADDITION_OUTCOME_NONE
+    );
+    let deadline = 1_001 + 120_000;
+    healthy_lock().unwrap().export_worker_claims = 1;
+    let transfer_rev = vault_addition_snapshot(ticket).revision;
+    let pending = vault_addition_step(ticket, transfer_rev, deadline - 5);
+    assert_eq!(pending.reply, VAULT_ADDITION_OUTCOME_NONE);
+    assert_eq!(pending.wake_ms, 5);
+    assert_eq!(vault_addition_snapshot(ticket).retry_delay_ms, 10);
+    healthy_lock().unwrap().export_worker_claims = 0;
+    let mut now = deadline - 5;
+    let mut ended = false;
+    for _ in 0..16 {
+        let snap = vault_addition_snapshot(ticket);
+        if snap.phase >= VAULT_ADDITION_PHASE_LOCKED {
+            ended = true;
+            break;
+        }
+        if snap.retry_delay_ms > 0 {
+            now = now.saturating_add(snap.retry_delay_ms);
+            let wake = vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, 0);
+            assert_eq!(wake.status, VaultNativeStatus::Ok);
+        } else if snap.action != 0 && snap.action != VAULT_ADDITION_ACTION_RETIRE {
+            let _ = vault_addition_step(ticket, snap.revision, now);
+        } else {
+            now = now.saturating_add(1);
+            let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now, FRONT, 0);
+        }
+    }
+    assert!(
+        ended,
+        "the addition flow must end inside the WAKE-only driver"
+    );
+    let snap = vault_addition_snapshot(ticket);
+    assert!(
+        matches!(
+            snap.phase,
+            VAULT_ADDITION_PHASE_LOCKED
+                | VAULT_ADDITION_PHASE_FULL
+                | VAULT_ADDITION_PHASE_CANCELLED
+                | VAULT_ADDITION_PHASE_FAILED
+        ),
+        "unexpected terminal addition phase {}",
+        snap.phase
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
 }

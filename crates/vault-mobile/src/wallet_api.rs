@@ -17,6 +17,7 @@ pub(crate) mod biometric_settings;
 #[cfg(test)]
 pub(crate) mod flow_test_hooks;
 pub(crate) mod presentation;
+pub(crate) mod release;
 mod settlement;
 pub(crate) mod steps;
 
@@ -413,6 +414,11 @@ where
     if CLEANUP_SPAWN_FAILS.swap(false, std::sync::atomic::Ordering::SeqCst) {
         return Err(());
     }
+    #[cfg(test)]
+    if release::control::armed() {
+        release::control::register_job(Box::new(body), Box::new(on_panic));
+        return Ok(());
+    }
     std::thread::Builder::new()
         .name(name.to_owned())
         .spawn(move || {
@@ -435,9 +441,6 @@ where
         .map_err(|_| ())
 }
 
-pub(crate) const CLEANUP_SLEEP_GRACE_MS: u64 = 10_000;
-/// Normal retry pauses are at most 1 s, so a longer silence is a wake gap.
-pub(crate) const CLEANUP_WAKE_GAP_MS: u64 = 1_000;
 pub(crate) const CLEANUP_RETRY_FIRST_MS: u64 = 10;
 pub(crate) const CLEANUP_RETRY_MAX_MS: u64 = 1_000;
 
@@ -445,50 +448,93 @@ pub(crate) fn cleanup_next_retry_ms(delay_ms: u64) -> u64 {
     delay_ms.saturating_mul(2).min(CLEANUP_RETRY_MAX_MS)
 }
 
-/// One cleanup deadline shared by the S6c settings and presentation release
-/// loops. A cleanup still pending when the process slept past its deadline
-/// gets one new 10-second budget; a later gap never renews it. Callers act at
-/// the next retry or at the deadline, whichever is due first.
+/// One hard cleanup deadline shared by the credential, settings and
+/// presentation release loops: total waiting never exceeds the 120-second
+/// budget, including after a process sleep gap.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CleanupBudget {
     base_ms: u64,
-    grace_until_ms: Option<u64>,
-    last_attempt_ms: u64,
 }
 
 impl CleanupBudget {
-    pub(crate) fn new(now_ms: u64, base_ms: u64) -> Self {
-        Self {
-            base_ms,
-            grace_until_ms: None,
-            last_attempt_ms: now_ms,
-        }
+    pub(crate) fn new(_now_ms: u64, base_ms: u64) -> Self {
+        Self { base_ms }
     }
 
     pub(crate) fn due_ms(&self) -> u64 {
-        self.grace_until_ms.unwrap_or(self.base_ms)
+        self.base_ms
     }
 
     /// Records a PENDING cleanup reply at `now_ms` and returns whether the
     /// cleanup budget has ended with the claim still held.
     pub(crate) fn pending(&mut self, now_ms: u64) -> bool {
-        let gap = now_ms.saturating_sub(self.last_attempt_ms) > CLEANUP_WAKE_GAP_MS;
-        self.last_attempt_ms = now_ms;
-        if now_ms < self.base_ms {
-            return false;
-        }
-        if self.grace_until_ms.is_none() {
-            if gap {
-                self.grace_until_ms = Some(now_ms.saturating_add(CLEANUP_SLEEP_GRACE_MS));
-                return false;
-            }
-            return true;
-        }
-        now_ms >= self.due_ms()
+        now_ms >= self.base_ms
     }
 
     pub(crate) fn sleep_ms(&self, now_ms: u64, retry_delay_ms: u64) -> u64 {
         retry_delay_ms.min(self.due_ms().saturating_sub(now_ms))
+    }
+}
+
+/// Result of one off-main command-10 release attempt with retries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CancelOutcome {
+    NoToken,
+    Unchanged,
+    Changed,
+    Uncertain,
+    Unknown,
+}
+
+fn cancel_reply_outcome(reply: &steps::StepReply) -> CancelOutcome {
+    match reply
+        .extra
+        .first()
+        .copied()
+        .filter(|_| reply.extra.len() == 1)
+    {
+        Some(0) => CancelOutcome::Unchanged,
+        Some(1) => CancelOutcome::Changed,
+        Some(2) => CancelOutcome::Uncertain,
+        Some(3) => CancelOutcome::Unknown,
+        _ => CancelOutcome::Uncertain,
+    }
+}
+
+/// The one shared command-10 release retry loop for credential, settings and
+/// presentation owners. PENDING retries use the 10 ms..1 s back-off inside one
+/// hard 120-second total limit.
+pub(crate) fn cancel_wallet_with_retry(
+    token: Option<std::sync::Arc<Zeroizing<Vec<u8>>>>,
+) -> CancelOutcome {
+    #[cfg(test)]
+    if let Some(outcome) = release::control::run(token.is_some()) {
+        return outcome;
+    }
+    let Some(token) = token else {
+        return CancelOutcome::NoToken;
+    };
+    let started = std::time::Instant::now();
+    let mut budget = CleanupBudget::new(0, crate::SESSION_TIMEOUT.as_millis() as u64);
+    let mut delay_ms = CLEANUP_RETRY_FIRST_MS;
+    loop {
+        let reply = steps::cancel(token.as_slice());
+        if reply.code == steps::STEP_OK {
+            return cancel_reply_outcome(&reply);
+        }
+        if reply.code != steps::STEP_PENDING {
+            return CancelOutcome::Uncertain;
+        }
+        let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if budget.pending(now_ms) {
+            return CancelOutcome::Uncertain;
+        }
+        let sleep_ms = budget.sleep_ms(now_ms, delay_ms);
+        if sleep_ms == 0 {
+            continue;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+        delay_ms = cleanup_next_retry_ms(delay_ms);
     }
 }
 
@@ -497,7 +543,7 @@ mod cleanup_budget_tests {
     use super::*;
 
     #[test]
-    fn normal_deadline_latches_without_a_sleep_gap() {
+    fn hard_deadline_latches_at_120_seconds_even_after_a_sleep_gap() {
         let mut budget = CleanupBudget::new(1_000, 121_000);
         let mut now = 1_000;
         while now < 121_000 {
@@ -505,22 +551,11 @@ mod cleanup_budget_tests {
             now += 1_000;
         }
         assert!(budget.pending(now));
-        assert!(budget.grace_until_ms.is_none());
-    }
-
-    #[test]
-    fn sleep_gap_grants_one_fixed_ten_second_budget() {
-        let mut budget = CleanupBudget::new(1_000, 121_000);
-        assert!(!budget.pending(1_000));
-        assert!(!budget.pending(200_000));
-        assert_eq!(budget.due_ms(), 210_000);
-        // A second gap inside the budget does not renew it.
-        assert!(!budget.pending(209_999));
-        assert_eq!(budget.due_ms(), 210_000);
-        // Sleeping no longer than the retry or deadline reaches the attempt.
-        assert_eq!(budget.sleep_ms(209_000, 1_000), 1_000);
-        assert_eq!(budget.sleep_ms(209_500, 1_000), 500);
-        assert!(budget.pending(210_000));
+        // A sleep past the deadline never extends the total budget.
+        let mut slept = CleanupBudget::new(1_000, 121_000);
+        assert!(!slept.pending(1_000));
+        assert!(slept.pending(200_000));
+        assert_eq!(slept.due_ms(), 121_000);
     }
 
     #[test]
@@ -533,14 +568,11 @@ mod cleanup_budget_tests {
             seen.push(delay);
         }
         assert_eq!(seen, [10, 20, 40, 80, 160, 320, 640, 1_000, 1_000]);
-        let mut budget = CleanupBudget::new(120_000, 121_000);
-        // Before a gap, the retry is capped by the remaining deadline budget.
+        let budget = CleanupBudget::new(120_000, 121_000);
         assert_eq!(budget.sleep_ms(120_995, 1_000), 5);
-        assert!(!budget.pending(130_000));
-        assert_eq!(budget.due_ms(), 140_000);
-        assert_eq!(budget.sleep_ms(139_950, 10), 10);
-        assert_eq!(budget.sleep_ms(139_999, 1_000), 1);
-        assert!(budget.pending(140_000));
+        assert_eq!(budget.sleep_ms(120_999, 1_000), 1);
+        let mut ended = CleanupBudget::new(120_000, 121_000);
+        assert!(ended.pending(121_000));
     }
 }
 
