@@ -859,6 +859,64 @@ fn lock_ends_flow_inside_rust_and_late_token_is_refused() {
 }
 
 #[test]
+fn user_cancel_during_proof_never_lowers_policy_or_factor() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let prompt = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT, NOW);
+    assert_eq!(prompt.action, VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT);
+    let cancelled = cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 1);
+    assert_eq!(cancelled.reply, VAULT_SETTINGS_OUTCOME_CANCELLED);
+    assert_eq!(snapshot(ticket).outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
+    assert_eq!(snapshot(ticket).action, 0);
+    assert_eq!(h.policy_writes, 0);
+    assert_eq!(h.retires, 0);
+    assert_eq!(
+        h.record,
+        Some((true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS))
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn lock_before_policy_write_ends_flow_and_preserves_the_policy() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(false, VAULT_SETTINGS_POLICY_CREDENTIAL));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_POLICY_WRITE, NOW);
+    assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+    assert_eq!(h.policy_writes, 0);
+    let locked = lock_now(NOW + 1);
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_CANCEL);
+    assert_eq!(
+        cancel(ticket, VAULT_SETTINGS_REASON_LOCK, NOW + 2).reply,
+        VAULT_SETTINGS_OUTCOME_CANCELLED
+    );
+    assert_eq!(snapshot(ticket).outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
+    assert_eq!(h.policy_writes, 0);
+    assert_eq!(h.policy_reads, 1);
+    assert_eq!(h.record, Some((false, VAULT_SETTINGS_POLICY_CREDENTIAL)));
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn expiry_uses_the_single_deadline_and_never_renews_on_fallback() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
