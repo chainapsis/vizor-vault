@@ -621,10 +621,10 @@ internal class QrCameraView(
         if (current.purpose == CameraPurpose.UNIFIED) {
             admission?.let { activity.failUnifiedCamera(it, reason) }
         }
-        val cleanup = error !in setOf("camera_permission", "camera_unavailable", "camera_timeout")
+        // A bad QR, decoder error or failed start is an ordinary work failure.
+        // Only a failed physical close may latch a cleanup fault.
         RustCameraAdapter.reportEvent(
-            LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId,
-            if (cleanup) AdmissionFact.CLEANUP_FAULT else 0,
+            LifecycleEvent.CAMERA_WORK_FAILED, current.cameraId, 0,
         )
         if (current.purpose != CameraPurpose.UNIFIED) emitResult(errorResponse(error))
     }
