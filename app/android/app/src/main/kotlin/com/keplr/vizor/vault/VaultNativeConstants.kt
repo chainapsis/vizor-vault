@@ -211,6 +211,174 @@ internal object CredentialPromptDone {
     const val CANCEL = 2
 }
 
+internal object SettingsOperation {
+    const val ENABLE = 1
+    const val DISABLE = 2
+    const val POLICY = 3
+}
+
+internal object SettingsPolicy {
+    const val CREDENTIAL = 1
+    const val THEN_BIOMETRICS = 2
+}
+
+internal object SettingsAction {
+    const val POLICY_READ = 1
+    const val BIOMETRIC_PROMPT = 2
+    const val BIOMETRIC_BIND = 4
+    const val CREDENTIAL_PROMPT = 8
+    const val ROOT_READ = 16
+    const val PROBE = 32
+    const val STEP = 64
+    const val POLICY_WRITE = 128
+    const val RETIRE_ENROLLMENT = 256
+    const val CANCEL = 512
+}
+
+internal object SettingsWork {
+    const val NONE = 0
+    const val POLICY_READ = 1
+    const val POLICY_WRITE = 2
+    const val BIOMETRIC_BIND = 3
+    const val BIOMETRIC_RETIRE = 4
+    const val ROOT_READ = 5
+}
+
+internal object SettingsWorkResult {
+    const val OK = 0
+    const val FAILED = 1
+    const val UNREADABLE = 2
+    const val UNCERTAIN = 3
+    const val MISSING = 4
+    const val MISMATCH = 5
+    const val LOST = 6
+}
+
+internal object SettingsBiometric {
+    const val SUCCESS = 1
+    const val CANCELLED = 2
+    const val MISMATCH = 3
+    const val NONINTERACTIVE = 4
+    const val ERROR = 5
+    const val UNAVAILABLE = 6
+    const val INVALIDATED = 7
+    const val LOCKOUT = 8
+    const val STORAGE = 9
+    const val NOT_CONFIGURED = 10
+}
+
+internal object SettingsOutcome {
+    const val NONE = 0
+    const val COMPLETED = 1
+    const val CANCELLED = 2
+    const val ABSENT = 3
+    const val STORAGE = 4
+    const val STALE = 5
+    const val STALE_OPERATION = 6
+    const val BUSY = 7
+    const val INACTIVE = 8
+    const val EXPIRED = 9
+    const val UNAVAILABLE = 10
+    const val INVALID_REQUEST = 11
+    const val CLEANUP_UNCERTAIN = 12
+    const val DENIED = 13
+}
+
+internal object SettingsReason {
+    const val USER = 1
+    const val BACKGROUND = 2
+    const val LOCK = 3
+    const val EXPIRED = 4
+    const val SELECTION_REPLACED = 5
+    const val DETACHED = 6
+    const val CAPTURE = 7
+}
+
+internal object SettingsFeedback {
+    const val NONE = 0
+    const val MISMATCH = 1
+    const val DUPLICATE = 2
+    const val DELAYED = 3
+}
+
+internal object PresentationWriteAction {
+    const val ROOT_READ = 1
+    const val STEP = 2
+    const val CANCEL = 4
+}
+
+internal object PresentationWriteWork {
+    const val NONE = 0
+    const val ROOT_READ = 1
+}
+
+internal object PresentationWriteWorkResult {
+    const val OK = 0
+    const val FAILED = 1
+    const val UNREADABLE = 2
+    const val UNCERTAIN = 3
+    const val MISSING = 4
+    const val LOST = 5
+}
+
+internal object PresentationWriteOutcome {
+    const val NONE = 0
+    const val COMPLETED = 1
+    const val CANCELLED = 2
+    const val ABSENT = 3
+    const val STORAGE = 4
+    const val STALE = 5
+    const val INVALID_REQUEST = 6
+    const val BUSY = 7
+    const val INACTIVE = 8
+    const val EXPIRED = 9
+    const val CLEANUP_UNCERTAIN = 10
+}
+
+internal object PresentationWriteReason {
+    const val USER = 1
+    const val BACKGROUND = 2
+    const val LOCK = 3
+    const val EXPIRED = 4
+    const val SELECTION_REPLACED = 5
+    const val DETACHED = 6
+    const val CAPTURE = 7
+}
+
+internal object AppearanceWork {
+    const val OK = 0
+    const val FAILED = 1
+    const val UNAVAILABLE = 2
+}
+
+internal object AppearanceOutcome {
+    const val COMPLETED = 1
+    const val UNAVAILABLE = 2
+    const val STALE = 3
+}
+
+internal object AppearanceTheme {
+    const val SYSTEM = 0
+    const val LIGHT = 1
+    const val DARK = 2
+}
+
+internal object RetirementOutcome {
+    const val REMOVED = 1
+    const val CANCELLED = 2
+    const val ABSENT = 3
+    const val BUSY = 4
+    const val INACTIVE = 5
+    const val STORAGE = 6
+    const val STALE = 7
+    const val INVALID_REQUEST = 8
+    const val EXPIRED = 9
+    const val DENIED = 10
+    const val CLEANUP_UNCERTAIN = 11
+    const val CONSUMED = 12
+    const val UNAVAILABLE = 13
+}
+
 internal object FlowPhase {
     const val SCANNING = 1
     const val STOPPING = 2
