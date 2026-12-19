@@ -871,9 +871,7 @@ impl BiometricSettings {
         };
         let base_outcome = ended_reason_outcome(flow.cancel_reason);
         let pending = !fixed_uncertain && (worker_owns_release || token.is_some());
-        let outcome = if fixed_uncertain {
-            VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
-        } else if worker_owns_release && phase != Phase::Ack {
+        let outcome = if fixed_uncertain || (worker_owns_release && phase != Phase::Ack) {
             VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
         } else {
             base_outcome
