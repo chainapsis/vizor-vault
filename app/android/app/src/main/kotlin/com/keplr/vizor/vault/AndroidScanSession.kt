@@ -115,6 +115,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         } },
         installConsumer = { record, binding -> currentCapture === record && record.rebindSelectedConsumer(binding) },
         releaseCapture = ::releaseCaptureSlot,
+        openIngress = { RustCameraAdapter.openIngress() },
     )
 
     internal fun cameraFlowFailure(lease: RustCameraLease, reason: VaultFailureCode) {

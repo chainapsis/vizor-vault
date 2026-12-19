@@ -280,7 +280,7 @@ internal class QrCameraView(
         if (closed || disposed) { finish(); return }
         current.consumerEpoch = snapshot.consumerEpoch
         CameraPurpose.fromRust(snapshot.purpose)?.let { current.purpose = it }
-        fenced = false
+        fenced = true
         lastFragment = null
         analyzing.set(false)
         RustCameraAdapter.reportEvent(LifecycleEvent.CAMERA_REBOUND, current.cameraId, 0)
@@ -322,6 +322,15 @@ internal class QrCameraView(
         val current = lease ?: run { finish(); return }
         RustCameraAdapter.releaseHost(current.cameraId)
         finish()
+    }
+
+    override fun openIngress(cameraId: Long) {
+        val current = lease ?: return
+        if (current.cameraId != cameraId || closed || disposed) return
+        fenced = false
+        lastFragment = null
+        analyzing.set(false)
+        torch.publishTorchState()
     }
 
     private fun observePreviewFrames() {

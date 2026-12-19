@@ -55,6 +55,8 @@ internal interface RustCameraHost {
     fun closeCameraPhysically(completion: (Boolean) -> Unit)
     /** Executes the real host release after closed and hidden were reported. */
     fun releaseCameraHost()
+    /** Opens frame ingress after Rust processed UNIFIED_SELECTION_SEEN. */
+    fun openIngress(cameraId: Long) {}
     /** Runs after CAMERA_CAPTURE_CLOSED or its cleanup failure was reported. */
     fun captureClosedReported(ok: Boolean) {}
 }
@@ -234,6 +236,18 @@ internal object RustCameraAdapter {
     fun reportDisposed(cameraId: Long, facts: Int = 0) {
         hiddenReportedFor = cameraId
         reportEvent(LifecycleEvent.CAMERA_DISPOSED, cameraId, facts)
+    }
+
+    fun openIngress() {
+        val current = lease ?: return
+        openIngress(current.cameraId)
+    }
+
+    fun openIngress(cameraId: Long) {
+        if (!onMainNow()) { main.post { openIngress(cameraId) }; return }
+        val current = lease ?: return
+        if (current.cameraId != cameraId) return
+        host?.openIngress(cameraId)
     }
 
     private fun applyResult(result: LifecycleResult) {

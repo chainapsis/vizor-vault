@@ -843,7 +843,7 @@ internal class E2EReviewQrView(
             if (closed || !selectedTailPending) return
             val consumer = currentConsumer(admission)
             if (consumer?.purpose == CameraPurpose.REQUEST_REVIEW && captureRecord.ingressOpen &&
-                activity.isCameraActive(consumer)) {
+                !fenced && activity.isCameraActive(consumer)) {
                 selectedTailPending = false
                 submit(1)
             } else main.postDelayed(this, 5)
@@ -931,6 +931,12 @@ internal class E2EReviewQrView(
             }
             else -> completion()
         }
+    }
+
+    override fun openIngress(cameraId: Long) {
+        if (cameraId != lease.cameraId || closed) return
+        fenced = false
+        if (selectedTailPending) main.post(selectedTailPump)
     }
 
     private fun runAction(completion: () -> Unit) {

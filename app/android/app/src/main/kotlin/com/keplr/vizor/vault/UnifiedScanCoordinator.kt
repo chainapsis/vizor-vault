@@ -34,6 +34,7 @@ internal class AndroidUnifiedScanCoordinator(
     },
     private val beginKeepAwake: (String) -> Boolean = { true },
     private val endKeepAwake: (String) -> Unit = {},
+    private val openIngress: () -> Unit = {},
 ) {
     private data class Key(val id: String, val handle: String, val generation: Long) {
         fun base(): Map<String, Any?> = mapOf("version" to 1, "id" to id, "handle" to handle, "generation" to generation)
@@ -227,6 +228,7 @@ internal class AndroidUnifiedScanCoordinator(
             command.selectedHandle == handle && target.current(current.key.id, kind, handle) &&
             capture.acknowledgeSelection(capture.source, handle, kind), VaultFailureCode.CANCELLED)
         need(send(current, LifecycleEvent.UNIFIED_SELECTION_SEEN).status == 0, VaultFailureCode.CANCELLED)
+        openIngress()
         // A partial request transfers the same grant to its selected scanner.
         // Ready requests and addresses have already left the scan surface.
         if (kind == "address" || flagsOf(state) and FlowFlag.MAILBOX_READY != 0) endKeepAwake(current.key.id)
