@@ -2302,6 +2302,7 @@ pub extern "C" fn vault_extra_word_effects_done(
 /// Reads the selected wallet's protected payload for the active extra-word
 /// context. The context token stays inside Rust; only the 80-byte record is
 /// returned for the one synchronous prepare call.
+#[cfg(target_os = "android")]
 pub(crate) fn selected_payload_for_native(
     ticket: u64,
     root: &[u8],
@@ -2336,7 +2337,8 @@ pub(crate) fn selected_payload_for_native(
     let finish = unsafe { crate::vault_wallet_call(5, input.as_ptr(), input.len()) };
     let status = finish.status;
     let buffer = finish.response;
-    let parsed = if status == VaultNativeStatus::Ok && !buffer.data.is_null() && buffer.len <= 4096 {
+    let parsed = if status == VaultNativeStatus::Ok && !buffer.data.is_null() && buffer.len <= 4096
+    {
         // SAFETY: finish owns this live response buffer.
         let raw = unsafe { std::slice::from_raw_parts(buffer.data, buffer.len) };
         let bytes = Zeroizing::new(raw.to_vec());
@@ -2349,11 +2351,16 @@ pub(crate) fn selected_payload_for_native(
     parsed
 }
 
+#[cfg(target_os = "android")]
 fn parse_selected_payload(bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     if bytes.len() < 56 {
         return Err(VaultNativeStatus::Internal);
     }
-    let code = u32::from_be_bytes(bytes[..4].try_into().map_err(|_| VaultNativeStatus::Internal)?);
+    let code = u32::from_be_bytes(
+        bytes[..4]
+            .try_into()
+            .map_err(|_| VaultNativeStatus::Internal)?,
+    );
     match code {
         0 => {}
         6 => return Err(VaultNativeStatus::ViewingStale),

@@ -160,7 +160,11 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_setupBegin<'local
     facts: jint,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let result = match (u32::try_from(mode), u64::try_from(now_ms), u32::try_from(facts)) {
+        let result = match (
+            u32::try_from(mode),
+            u64::try_from(now_ms),
+            u32::try_from(facts),
+        ) {
             (Ok(mode), Ok(now_ms), Ok(facts)) => {
                 crate::vault_setup_begin(ticket as u64, mode, now_ms, facts)
             }
@@ -231,7 +235,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_setupEffectsDone<
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let result = match (u32::try_from(facts), u64::try_from(now_ms)) {
-            (Ok(facts), Ok(now_ms)) => crate::vault_setup_effects_done(ticket as u64, facts, now_ms),
+            (Ok(facts), Ok(now_ms)) => {
+                crate::vault_setup_effects_done(ticket as u64, facts, now_ms)
+            }
             _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
         };
         lifecycle_result(&env, &result)
@@ -298,7 +304,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_setupWork<'local>
     ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let value = match catch_unwind(AssertUnwindSafe(|| crate::vault_setup_work(ticket as u64))) {
+        let value = match catch_unwind(AssertUnwindSafe(|| crate::vault_setup_work(ticket as u64)))
+        {
             Ok(value) => value,
             Err(_) => crate::VaultSetupWork {
                 status: VaultNativeStatus::Internal,
@@ -961,15 +968,15 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_credentialSubmit<
     now_ms: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Ok(token), Ok(now_ms)) = (
-            bounded_array(&env, &token, 32),
-            u64::try_from(now_ms),
-        ) else {
+        let (Ok(token), Ok(now_ms)) = (bounded_array(&env, &token, 32), u64::try_from(now_ms))
+        else {
             return invalid_lifecycle(&env);
         };
         let result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: zeroizing token owner lives through this call.
-            unsafe { crate::vault_credential_submit(ticket as u64, token.as_ptr(), token.len(), now_ms) }
+            unsafe {
+                crate::vault_credential_submit(ticket as u64, token.as_ptr(), token.len(), now_ms)
+            }
         }))
         .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
         lifecycle_result(&env, &result)
@@ -1022,7 +1029,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_credentialWork<'l
     ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let value = match catch_unwind(AssertUnwindSafe(|| crate::vault_credential_work(ticket as u64))) {
+        let value = match catch_unwind(AssertUnwindSafe(|| {
+            crate::vault_credential_work(ticket as u64)
+        })) {
             Ok(value) => value,
             Err(_) => crate::VaultCredentialWork {
                 status: VaultNativeStatus::Internal,
