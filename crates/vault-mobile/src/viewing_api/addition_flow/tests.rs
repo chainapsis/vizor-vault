@@ -574,6 +574,65 @@ fn direct_results_carry_other_owners_effects_and_earliest_wake() {
 }
 
 #[test]
+fn undelivered_finished_transfer_is_revoked_on_leave_but_delivered_is_kept() {
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
+    let cap_rev = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, cap_rev, 1_001);
+    let tr_rev = vault_addition_snapshot(ticket).revision;
+    let locked = vault_addition_step(ticket, tr_rev, 1_002);
+    assert_eq!(locked.reply, VAULT_ADDITION_OUTCOME_LOCKED);
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert!(matches!(
+        healthy_lock().unwrap().wallet_addition,
+        Some(wallet_selection::AdditionSetup::Pending(_))
+    ));
+    // The result was never acknowledged; losing the screen locks it back.
+    let detached = vault_lifecycle_event(LIFECYCLE_DETACHED, 1_010, SHARED_FACTS, 0);
+    assert_ne!(detached.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let revoked = vault_addition_snapshot(ticket);
+    assert_eq!(revoked.phase, VAULT_ADDITION_PHASE_LOCKING);
+    assert_eq!(revoked.action, VAULT_ADDITION_ACTION_LOCK);
+    let locked_back = vault_addition_step(ticket, revoked.revision, 1_011);
+    assert_eq!(locked_back.reply, VAULT_ADDITION_OUTCOME_INACTIVE);
+    assert!(healthy_lock().unwrap().wallet_addition.is_none());
+    assert!(healthy_lock().unwrap().wallet.is_none());
+    addition_effects_done(ticket, 0, 1_012);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(vault_work_faults(), 0);
+
+    // A delivered result keeps the setup permission across the same leave.
+    let (_root2, _doc2) = test_wallet_root_and_doc(1);
+    let ticket2 = setup_active_ticket(2_000);
+    assert_eq!(vault_addition_begin(ticket2, 0, 2_000, FRONT).reply, 0);
+    let cap_rev = vault_addition_snapshot(ticket2).revision;
+    vault_addition_step(ticket2, cap_rev, 2_001);
+    let tr_rev = vault_addition_snapshot(ticket2).revision;
+    assert_eq!(
+        vault_addition_step(ticket2, tr_rev, 2_002).reply,
+        VAULT_ADDITION_OUTCOME_LOCKED
+    );
+    let locked = vault_addition_snapshot(ticket2);
+    assert_eq!(
+        vault_addition_ack(ticket2, locked.revision, 2_003).effects
+            & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        0
+    );
+    let _ = vault_lifecycle_event(LIFECYCLE_DETACHED, 2_010, SHARED_FACTS, 0);
+    assert_eq!(
+        vault_addition_snapshot(ticket2).phase,
+        VAULT_ADDITION_PHASE_LOCKED
+    );
+    assert!(matches!(
+        healthy_lock().unwrap().wallet_addition,
+        Some(wallet_selection::AdditionSetup::Pending(_))
+    ));
+    assert_eq!(vault_work_end(ticket2), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn real_wallet_addition_reaches_locked_and_claimable_setup_permission() {
     let _global = crate::global_c_abi_test_guard();
     let (_root, _doc) = test_wallet_root_and_doc(1);

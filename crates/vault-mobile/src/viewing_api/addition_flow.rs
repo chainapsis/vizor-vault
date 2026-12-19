@@ -257,6 +257,21 @@ impl AdditionFlow {
         if self.revoke_reason.is_none() {
             self.revoke_reason = Some(reason);
         }
+        if self.phase == Phase::Locked && self.pending_effect() {
+            // A finished transfer whose result native never received (or could
+            // not deliver) loses its one-use setup permission on leaving.
+            self.preserved_outcome = Some(reason.outcome());
+            self.outcome = reason.outcome();
+            if self.lock_deadline_ms.is_none() {
+                self.lock_deadline_ms = now_ms.checked_add(ACTION_TIMEOUT_MS);
+            }
+            self.retry_at_ms = 0;
+            self.retry_delay_ms = RETRY_FIRST_MS;
+            self.phase = Phase::Locking;
+            self.action = VAULT_ADDITION_ACTION_LOCK;
+            self.bump();
+            return;
+        }
         if !self.active() || self.retired || self.phase == Phase::Locking {
             return;
         }
@@ -322,10 +337,9 @@ impl AdditionFlows {
         let Some(flow) = self.flow.as_mut() else {
             return;
         };
-        if !flow.active() || flow.retired {
+        if flow.retired {
             return;
         }
-        flow.now_ms = now_ms;
         let reason = match event {
             AutoLockEvent::LockNow => Some(RevokeReason::Lock),
             AutoLockEvent::Background if lock => Some(RevokeReason::Lock),
@@ -333,7 +347,15 @@ impl AdditionFlows {
             _ if lock => Some(RevokeReason::Lock),
             _ => None,
         };
-        if let Some(reason) = reason {
+        let Some(reason) = reason else {
+            return;
+        };
+        flow.now_ms = now_ms;
+        if flow.phase == Phase::Locked {
+            if flow.pending_effect() {
+                flow.revoke(reason, now_ms);
+            }
+        } else if flow.active() {
             flow.revoke(reason, now_ms);
         }
     }
@@ -411,7 +433,9 @@ pub(super) fn detached(now_ms: u64) -> bool {
         return false;
     };
     flow.now_ms = now_ms;
-    if flow.active() && !flow.retired {
+    if !flow.retired
+        && (flow.active() || flow.phase == Phase::Locked && flow.pending_effect())
+    {
         flow.revoke(RevokeReason::Destroy, now_ms);
     }
     flow.pending_effect()
