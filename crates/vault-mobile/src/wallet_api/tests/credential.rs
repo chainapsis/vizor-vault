@@ -3729,6 +3729,157 @@ fn signing_approval_child_consumed_lease_and_one_use_grant() {
 }
 
 #[test]
+fn signing_approval_accepts_adopted_unified_round_parent_and_ticket_end_cancels_child() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::install_viewing_for_test(material().as_slice());
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let fragment = crate::round_api::intake_tests::abi_unified_single_fragment();
+    let unified = crate::viewing_api::unified_flow::test_begin_unified(Some(&fragment));
+    let adopted = crate::round_abi::adopt_unified_round_ticket(unified);
+    assert_eq!(adopted.status, VaultNativeStatus::Ok);
+    let child = credential_ticket();
+    let result = begin_with(
+        child,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        unified,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(child).action, VAULT_CREDENTIAL_ACTION_PROMPT);
+    drive_to_prompt(child, &root, &policy(false, 1));
+    assert_eq!(crate::vault_work_end(unified), VaultNativeStatus::Ok);
+    let snap = snapshot(child);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert_eq!(snap.action, 0);
+    end_ticket(child);
+}
+
+#[test]
+fn signing_approval_refuses_a_unified_scan_that_is_still_scanning() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::install_viewing_for_test(material().as_slice());
+    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let unified = crate::viewing_api::unified_flow::test_begin_unified(None);
+    let child = credential_ticket();
+    let refused = begin_with(
+        child,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        unified,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    end_ticket(child);
+    assert_eq!(crate::vault_work_end(unified), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn signing_approval_refuses_an_adopted_address_and_a_foreign_unified_ticket() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::install_viewing_for_test(material().as_slice());
+    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let address = crate::public_orchard_address(
+        crate::selected_network(),
+        &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
+        [0; 11],
+    )
+    .unwrap();
+    let unified = crate::viewing_api::unified_flow::test_begin_unified(Some(&address));
+    assert_eq!(
+        crate::viewing_api::unified_flow::adopt_address(unified),
+        Ok(())
+    );
+    let child = credential_ticket();
+    let refused = begin_with(
+        child,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        unified,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    end_ticket(child);
+    assert_eq!(crate::vault_work_end(unified), VaultNativeStatus::Ok);
+
+    let other = crate::vault_work_begin(crate::VAULT_WORK_UNIFIED_SCAN);
+    assert_ne!(other, 0);
+    let child = credential_ticket();
+    let refused = begin_with(
+        child,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        other,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    end_ticket(child);
+    assert_eq!(crate::vault_work_end(other), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn signing_approval_refuses_an_adopted_request_whose_unified_ticket_is_closing() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::install_viewing_for_test(material().as_slice());
+    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let fragment = crate::round_api::intake_tests::abi_unified_single_fragment();
+    let unified = crate::viewing_api::unified_flow::test_begin_unified(Some(&fragment));
+    assert_eq!(
+        crate::round_abi::adopt_unified_round_ticket(unified).status,
+        VaultNativeStatus::Ok
+    );
+    let facts = FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+    let cancel = crate::vault_lifecycle_event(
+        crate::viewing_api::unified_flow::LIFECYCLE_UNIFIED_CANCEL,
+        NOW,
+        facts | crate::viewing_api::admission::VAULT_FACT_DELIBERATE,
+        unified,
+    );
+    assert_eq!(cancel.status, VaultNativeStatus::Ok);
+    let selected = crate::vault_lifecycle_event(
+        crate::viewing_api::unified_flow::LIFECYCLE_UNIFIED_SELECTED,
+        NOW,
+        facts,
+        unified,
+    );
+    assert_eq!(selected.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        crate::vault_unified_flow_snapshot(unified).phase,
+        crate::viewing_api::unified_flow::UNIFIED_PHASE_CLOSING
+    );
+    let child = credential_ticket();
+    let refused = begin_with(
+        child,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        unified,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(refused.reply, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    end_ticket(child);
+    assert_eq!(crate::vault_work_end(unified), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
     let _guard = crate::lock_process_owner_for_test();
     let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
@@ -4024,6 +4175,55 @@ fn user_lock_and_wallet_invalidation_revoke_live_credential_flows() {
         assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
         end_ticket(ticket);
     }
+}
+
+#[test]
+fn user_lock_during_held_commit_then_ack_gives_no_grant_and_locks_wallet() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    reach_phrase_commit(ticket, &root);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    crate::viewing_api::operation::test_hooks::arm_after_commit();
+    let worker = std::thread::spawn(move || crate::vault_credential_step(ticket, NOW));
+    crate::viewing_api::operation::test_hooks::wait_commit_reached();
+    let facts = FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+    let locked = crate::vault_lifecycle_event(LIFECYCLE_USER_LOCK, NOW, facts, 0);
+    assert_eq!(locked.status, VaultNativeStatus::Ok);
+    assert_eq!(locked.reply, 0);
+    assert_ne!(locked.ticket, 0);
+    crate::viewing_api::operation::test_hooks::release_after_commit();
+    let committed = worker.join().unwrap();
+    assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+    let acked = crate::vault_credential_step(ticket, NOW);
+    assert_eq!(acked.reply, VAULT_CREDENTIAL_OUTCOME_STORAGE);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_STORAGE);
+    assert_eq!(snap.action, 0);
+    let mut grant = [0u8; 32];
+    assert_eq!(
+        unsafe { crate::vault_credential_take_grant(ticket, grant.as_mut_ptr(), NOW) },
+        VaultNativeStatus::InvalidHandle
+    );
+    assert!(grant.iter().all(|byte| *byte == 0));
+    assert!(crate::wallet_api::read_grant_token_for_test().is_none());
+    end_ticket(ticket);
+    let mut settled = None;
+    for now in 2..64u64 {
+        let _ =
+            crate::vault_lifecycle_event(crate::viewing_api::lifecycle::LIFECYCLE_DRAIN, now, 0, 0);
+        let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, now, facts, locked.ticket);
+        if wake.reply != 0 {
+            settled = Some(wake);
+            break;
+        }
+    }
+    let settled = settled.expect("user lock did not settle");
+    assert_eq!(
+        settled.reply,
+        crate::viewing_api::lifecycle::LIFECYCLE_REPLY_LOCKED
+    );
+    assert!(crate::viewing_api::wallet_locked_for_test());
 }
 
 #[test]

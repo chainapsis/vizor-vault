@@ -1153,11 +1153,18 @@ fn begin_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     };
-    if let Some(parent_kind) = expected_parent
-        && (!owner.private_work.live(parent)
-            || owner.private_work.kinds_of(&[parent]) != 1 << parent_kind)
-    {
-        return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    if let Some(parent_kind) = expected_parent {
+        let live = owner.private_work.live(parent);
+        let kinds = owner.private_work.kinds_of(&[parent]);
+        let exact = live && kinds == 1 << parent_kind;
+        let adopted_round = kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+            && parent_kind == VAULT_WORK_SIGNING_ROUND
+            && live
+            && kinds == 1 << super::private_work::VAULT_WORK_UNIFIED_SCAN
+            && super::unified_flow::owns_adopted_request_round(&owner, parent);
+        if !exact && !adopted_round {
+            return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+        }
     }
     let admission = if parent == 0 {
         crate::viewing_api::admission::decide_start(&owner, facts)

@@ -513,3 +513,43 @@ fn consumed_approval_records_are_bounded_and_cleared_with_parent() {
             .is_some_and(|flow| flow.consumed_approval.is_none())
     );
 }
+
+#[test]
+fn user_lock_claim_revokes_active_credential_flow_before_lifecycle() {
+    let _guard = crate::lock_process_owner_for_test();
+    let facts = crate::viewing_api::admission::VAULT_FACT_FOREGROUND
+        | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+    {
+        let mut owner = crate::viewing_api::healthy_lock().unwrap();
+        owner.operation.flow = Some(setup_test_flow(77, 88, VAULT_CREDENTIAL_KIND_SETUP));
+    }
+    let id = crate::viewing_api::session::user_lock(2, facts, false).unwrap();
+    assert_ne!(id, 0);
+    let owner = crate::viewing_api::healthy_lock().unwrap();
+    let flow = owner.operation.flow.as_ref().expect("flow");
+    assert_eq!(flow.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+}
+
+#[test]
+fn lifecycle_user_lock_revoke_runs_when_the_lock_joins_an_existing_attempt() {
+    let _guard = crate::lock_process_owner_for_test();
+    let facts = crate::viewing_api::admission::VAULT_FACT_FOREGROUND
+        | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+    let first = crate::viewing_api::session::user_lock(1, facts, false).unwrap();
+    assert_ne!(first, 0);
+    {
+        let mut owner = crate::viewing_api::healthy_lock().unwrap();
+        owner.operation.flow = Some(setup_test_flow(77, 88, VAULT_CREDENTIAL_KIND_SETUP));
+    }
+    let locked = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_USER_LOCK,
+        2,
+        facts,
+        0,
+    );
+    assert_eq!(locked.status, VaultNativeStatus::Ok);
+    assert_eq!(locked.ticket, first);
+    let owner = crate::viewing_api::healthy_lock().unwrap();
+    let flow = owner.operation.flow.as_ref().expect("flow");
+    assert_eq!(flow.action, VAULT_CREDENTIAL_ACTION_CANCEL);
+}

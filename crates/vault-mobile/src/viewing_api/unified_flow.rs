@@ -510,6 +510,16 @@ pub(crate) fn owns_ticket(owner: &ViewingOwner, ticket: u64) -> bool {
     owner.unified_flows.exact_ref(ticket).is_some()
 }
 
+/// Whether this exact unified-scan ticket handed its request candidate to the
+/// live signing round and has not started closing.
+pub(crate) fn owns_adopted_request_round(owner: &ViewingOwner, ticket: u64) -> bool {
+    owner.unified_flows.exact_ref(ticket).is_some_and(|flow| {
+        flow.selected_transfer
+            && flow.kind == UNIFIED_KIND_REQUEST
+            && flow.phase < UNIFIED_PHASE_CLOSING
+    })
+}
+
 fn release_neutral(ticket: u64) -> bool {
     let Ok(mut session) = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))

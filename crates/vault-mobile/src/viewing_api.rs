@@ -512,6 +512,15 @@ pub(crate) fn owner_lock_free_for_test() -> bool {
     owner().try_lock().is_ok()
 }
 
+#[cfg(test)]
+pub(crate) fn wallet_locked_for_test() -> bool {
+    healthy_lock().ok().is_some_and(|owner| {
+        owner.wallet.is_none()
+            && owner.wallet_identity.is_none()
+            && !owner.session_control.lock_pending()
+    })
+}
+
 /// Used only by worker destructors after dropping their payload/authorization.
 /// Recovering this guard permits drain accounting, never resuming work.
 /// A signing cleanup failed. New work stays refused for this process.
