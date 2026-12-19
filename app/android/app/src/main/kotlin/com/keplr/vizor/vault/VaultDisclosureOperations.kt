@@ -25,12 +25,14 @@ internal sealed class VaultDisclosureOperations(
     fun exportAccount(
         id: String,
         kind: AndroidAccountExportKind = AndroidAccountExportKind.ACCOUNT,
+        onAuthorized: () -> Unit = {},
         completion: (Result<ByteArray?>) -> Unit,
     ) {
         beginAccountExport(id, kind, { result ->
             val failure = result.exceptionOrNull()
             if (failure != null) completion(Result.failure(failure))
             else {
+                onAuthorized()
                 renderAccount(completion)
             }
         })
@@ -104,12 +106,14 @@ internal sealed class VaultDisclosureOperations(
      */
     fun revealPqAccountQr(
         id: String,
+        onAuthorized: () -> Unit = {},
         completion: (Result<ByteArray?>) -> Unit,
-    ) = revealPq(AndroidPqReveal.ACCOUNT_QR, id, completion)
+    ) = revealPq(AndroidPqReveal.ACCOUNT_QR, id, onAuthorized, completion)
 
     private fun revealPq(
         kind: AndroidPqReveal,
         id: String,
+        onAuthorized: () -> Unit,
         completion: (Result<ByteArray?>) -> Unit,
     ) {
         scheduler.requireMain()
@@ -137,7 +141,7 @@ internal sealed class VaultDisclosureOperations(
                 reservation = currentReservation
                 onCustodyAdmission()
                 lifetime.requireActive(currentReservation.ticket)
-                Intent.PqReveal(kind, operationBytes.copyOf(), admission.ticket())
+                Intent.PqReveal(kind, operationBytes.copyOf(), admission.ticket(), onAuthorized)
             }
         } catch (error: Exception) {
             reservation?.let { lifetime.cancel(it.ticket); closeReservation(it) }

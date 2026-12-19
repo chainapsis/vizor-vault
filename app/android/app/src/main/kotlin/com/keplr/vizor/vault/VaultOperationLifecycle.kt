@@ -73,7 +73,7 @@ internal sealed class VaultOperationLifecycle(
         class PhraseReveal(val id: String, val handle: ByteArray, val conceal: (VaultFailure) -> Unit,
             val whenDisplaySafe: (() -> Unit) -> Unit) : Intent
         /** No Rust session: the purpose-6 read grant is bound to [operation], the reveal id. */
-        class PqReveal(val kind: AndroidPqReveal, val operation: ByteArray, val admissionTicket: Long) : Intent
+        class PqReveal(val kind: AndroidPqReveal, val operation: ByteArray, val admissionTicket: Long, val onAuthorized: () -> Unit = {}) : Intent
         class PassphraseOpen(
             val id: String,
             val token: ByteArray,

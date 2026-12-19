@@ -26,7 +26,8 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val phraseStarting: Boolean
     protected abstract val recoveryStarting: Boolean
     protected abstract var accountRevealId: String?
-    protected abstract var accountObservation: AccountRevealObservationOwner?
+    protected abstract var accountObservation: NativeRevealRelay?
+    protected abstract var activeSwitch: NativeSwitchRelay?
     protected abstract var accountDisplayId: String?
     protected abstract val accountHandler: android.os.Handler
     protected abstract val custodyFault: Boolean
@@ -196,6 +197,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             LifecycleEffect.UNIFIED_CHANGED ->
                 activity.unifiedScans.effect(effect)
             LifecycleEffect.PERMISSION_CHANGED -> activity.scanSession.permissionChanged()
+            LifecycleEffect.CREDENTIAL_CHANGED -> {
+                accountObservation?.nativeChanged()
+                activeSwitch?.nativeChanged()
+            }
             else -> activity.addressScans.effect(effect)
         }
     }
@@ -238,6 +243,16 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 result.error(androidVaultChannelCode(AndroidVaultStore.failureCode(error)), "Finish the current step before switching networks.", null)
                 return
             }
+        val relay = scope.owner.privateWork?.ticket?.takeIf { it != 0L }?.let { ticket ->
+            NativeSwitchRelay(
+                ticket = ticket,
+                nowMs = android.os.SystemClock::elapsedRealtime,
+                apply = { res -> activity.runOnUiThread { activity.lifecycleDriver.applyResult(res) } },
+            ).also {
+                activeSwitch = it
+                it.begin(target.wire.toInt(), activity.admissionFacts())
+            }
+        }
         val epoch = runtimeNetworkState()["epoch"] as Long
         val deadline = android.os.SystemClock.elapsedRealtime() + VaultLimits.PROTECTED_ACTION_MS
         var token: ByteArray? = null
@@ -261,11 +276,14 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 val binding = WalletPresentation.binding(checkNotNull(token))
                 try {
                     if (!binding.contentEquals(expected)) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
-                } finally {
-                    binding.fill(0)
-                }
+                } finally { binding.fill(0) }
+                relay?.step(SwitchStep.COMMIT_BEGIN, SwitchStepStatus.OK)
                 val status = activity.rustAdmission.transition { NativeBridge.networkSwitchCommit(checkNotNull(token)) }
-                if (status != 0) throw VaultFailure(if (status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
+                if (status != 0) {
+                    relay?.step(SwitchStep.COMMITTED, SwitchStepStatus.FAILED)
+                    throw VaultFailure(if (status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
+                }
+                relay?.step(SwitchStep.COMMITTED, SwitchStepStatus.OK)
                 token?.fill(0); token = null
             } catch (error: Exception) { terminal = error }
             var released = try {
@@ -279,6 +297,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
             if (!released) terminal = VaultFailure(VaultFailureCode.STORAGE)
             val error = terminal
+            if (error == null) relay?.step(SwitchStep.SETTLED, SwitchStepStatus.OK)
+            else relay?.cancel(ProtectedReason.USER)
+            relay?.close()
+            if (activeSwitch === relay) activeSwitch = null
             if (error != null) {
                 val code = AndroidVaultStore.failureCode(error as? Exception ?: Exception())
                 if (code in setOf(VaultFailureCode.CUSTODY_CORRUPT, VaultFailureCode.CUSTODY_MISSING,
@@ -341,9 +363,15 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                     } finally {
                         packet.fill(0)
                     }
-                    if (needsRead == 0) finish(null)
-                    else if (needsRead == 1) activity.nativeVault.prepareNetworkEntry(checkNotNull(token)) {
-                        finish(it.exceptionOrNull())
+                    if (needsRead == 0) {
+                        relay?.step(SwitchStep.STAGED_CACHED, SwitchStepStatus.OK)
+                        finish(null)
+                    } else if (needsRead == 1) {
+                        relay?.step(SwitchStep.STAGED_READ, SwitchStepStatus.OK)
+                        activity.nativeVault.prepareNetworkEntry(checkNotNull(token)) {
+                            if (it.isSuccess) relay?.step(SwitchStep.PREPARED, SwitchStepStatus.OK)
+                            finish(it.exceptionOrNull())
+                        }
                     } else finish(VaultFailure(VaultFailureCode.NATIVE))
                 }
                 if (target != VaultNetwork.TESTNET) {
@@ -359,7 +387,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 } finally { authorization.fill(0) }
                 activity.nativeVault.authorizeNetworkSwitch(checkNotNull(token), deadline) { outcome ->
                     if (outcome.isFailure) finish(outcome.exceptionOrNull())
-                    else beginSwitch()
+                    else {
+                        relay?.step(SwitchStep.AUTHORIZED, SwitchStepStatus.OK)
+                        beginSwitch()
+                    }
                 }
             }
         }

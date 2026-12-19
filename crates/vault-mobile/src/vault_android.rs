@@ -11,6 +11,7 @@ use vault_store::native_vault::PAYLOAD_BYTES;
 
 mod camera;
 mod network;
+mod protected;
 mod qr;
 mod session;
 mod viewing;

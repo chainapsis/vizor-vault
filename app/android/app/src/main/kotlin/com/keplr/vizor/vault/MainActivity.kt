@@ -203,7 +203,8 @@ open class MainActivity : FlutterActivity() {
         override val recoveryStarting: Boolean get() = activity.recoveryStarting
         override var recoveryFault: Boolean by activity::recoveryFault
         override var accountRevealId: String? by activity::accountRevealId
-        override var accountObservation: AccountRevealObservationOwner? by activity::accountObservation
+        override var accountObservation: NativeRevealRelay? by activity::accountObservation
+        override var activeSwitch: NativeSwitchRelay? by activity::activeSwitch
         override var accountDisplayId: String? by activity::accountDisplayId
         override val accountHandler: android.os.Handler get() = activity.accountHandler
         override val biometricFlow: BiometricConfigurationFlow<NativeScope> get() = activity.biometricFlow
@@ -390,7 +391,8 @@ open class MainActivity : FlutterActivity() {
     private var recoveryStarting = false
     private var recoveryFault = false
     private var accountRevealId: String? = null
-    private var accountObservation: AccountRevealObservationOwner? = null
+    private var accountObservation: NativeRevealRelay? = null
+    private var activeSwitch: NativeSwitchRelay? = null
     private var accountDisplayId: String? = null
     private var accountChannel: MethodChannel? = null
     private val securityLogObserver by lazy { AndroidWalletSecurityLogObserver(this) }

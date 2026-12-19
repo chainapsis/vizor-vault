@@ -159,7 +159,7 @@ internal sealed class VaultOperationExecution(
                     }
                     is Intent.AccountExport -> store.prepareAccountDisclosureAuthorization(intent.token)
                     is Intent.PqReveal -> when (intent.kind) {
-                        AndroidPqReveal.ACCOUNT_QR -> store.preparePqAccountQr(intent.operation)
+                        AndroidPqReveal.ACCOUNT_QR -> store.preparePqAccountQr(intent.operation, intent.onAuthorized)
                     }
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
                     is Intent.PassphraseOpen -> store.preparePassphraseOpen(intent.token)
