@@ -1237,11 +1237,14 @@ final class VaultTests: XCTestCase {
     let rustPolicy = policy == .credentialThenBiometrics
       ? VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS
       : VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL
+    let rustPurpose = kind == VAULT_CREDENTIAL_KIND_UNLOCK
+      ? VAULT_CREDENTIAL_PURPOSE_UNLOCK
+      : VAULT_CREDENTIAL_PURPOSE_AUTHORIZE
     let began = clock.withUnsafeBytes { clockRaw in
       material.withUnsafeBytes { intentRaw in
         session.bytes.withUnsafeBytes { sessRaw in
           vault_credential_begin(
-            ticket, kind, VAULT_CREDENTIAL_PURPOSE_AUTHORIZE, effectiveParent,
+            ticket, kind, rustPurpose, effectiveParent,
             VAULT_CREDENTIAL_METHOD_PIN,
             intentRaw.bindMemory(to: UInt8.self).baseAddress, material.count,
             sessRaw.bindMemory(to: UInt8.self).baseAddress, session.bytes.count,

@@ -749,9 +749,11 @@ extension NativeBridge {
         message: "Account reveal is unavailable now.")); return
     }
     root.privateWork = work
+    routing.rustCredentialRelay.setActiveSlotWork(work)
     routing.accountStorageOwner = root
     routing.accountRevealId = id
     func failed(_ failure: IOSVaultFailure) {
+      routing.rustCredentialRelay.setActiveSlotWork(nil)
       if routing.accountRevealId == id { routing.accountRevealId = nil }
       if failure == .storage { root.block() }
       _ = routing.rustProtectedRelay.cancelSlot(ticket: slotTicket, reason: VAULT_PROTECTED_REASON_USER)
@@ -814,6 +816,7 @@ extension NativeBridge {
         guard self.accountDisplayIsSafe else { failed(.unavailable); return }
         _ = self.routing.rustProtectedRelay.workDone(ticket: slotTicket, result: VAULT_PROTECTED_RESULT_OK_PRE_COMMIT)
         self.routing.rustProtectedRelay.releaseSlotResources(ticket: slotTicket, confirmed: true)
+        self.routing.rustCredentialRelay.setActiveSlotWork(nil)
         self.routing.accountRevealId = nil
         self.routing.accountDisplayId = id
         result(["version": 1, "id": id, "display": FlutterStandardTypedData(bytes: display)])

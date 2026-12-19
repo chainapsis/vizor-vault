@@ -58,6 +58,7 @@ final class IOSRustCredentialRelay {
     let requestId: String?
     let verificationOnly: Bool
     let work: IOSPrivateWorkRegistration
+    let ownsWork: Bool
     let storageOwner: IOSVaultStorageGate.Owner?
     let storageUse: IOSVaultStorageGate.Use?
     let parentCompletion: ((Result<Data, IOSVaultFailure>) -> Void)?
@@ -75,12 +76,12 @@ final class IOSRustCredentialRelay {
 
     init(id: String, ticket: UInt64, kind: UInt32 = VAULT_CREDENTIAL_KIND_UNLOCK,
          requestId: String? = nil, verificationOnly: Bool = false,
-         work: IOSPrivateWorkRegistration,
+         work: IOSPrivateWorkRegistration, ownsWork: Bool = true,
          storageOwner: IOSVaultStorageGate.Owner?, storageUse: IOSVaultStorageGate.Use?,
          parentCompletion: ((Result<Data, IOSVaultFailure>) -> Void)? = nil,
          pendingReply: Reply?) {
       self.id = id; self.ticket = ticket; self.kind = kind; self.requestId = requestId
-      self.verificationOnly = verificationOnly; self.work = work
+      self.verificationOnly = verificationOnly; self.work = work; self.ownsWork = ownsWork
       self.storageOwner = storageOwner; self.storageUse = storageUse
       self.parentCompletion = parentCompletion; self.pendingReply = pendingReply
     }
@@ -447,6 +448,16 @@ final class IOSRustCredentialRelay {
     waiters.forEach { $0(terminal) }
   }
 
+  /// Shared protected-slot work registration while an S6d reveal is active.
+  /// Its credential child must reuse this exact ticket so Rust's
+  /// `slot_busy_except(ticket)` permits the paired proof.
+  private var activeSlotWork: IOSPrivateWorkRegistration?
+
+  func setActiveSlotWork(_ work: IOSPrivateWorkRegistration?) {
+    precondition(Thread.isMainThread)
+    activeSlotWork = work
+  }
+
   func beginReauthorization(
     kind: UInt32,
     parent: UInt64,
@@ -466,10 +477,12 @@ final class IOSRustCredentialRelay {
     parentOp.reply = nil
     parentOp.admitted = true
     let rustMethod = method == .password ? VAULT_CREDENTIAL_METHOD_PASSWORD : VAULT_CREDENTIAL_METHOD_PIN
+    let sharedWork = (kind == VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL) ? activeSlotWork : nil
     begin(id: parentOp.id, kind: kind, purpose: VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
           parent: parent, method: rustMethod, intent: intent, session: session,
           expectedSigningPolicy: expectedSigningPolicy, requestId: nil,
           verificationOnly: verificationOnly, ownsStorage: false, facts: facts,
+          existingWork: sharedWork,
           parentCompletion: completion, reply: reply)
   }
 
@@ -558,7 +571,7 @@ final class IOSRustCredentialRelay {
                      method: UInt32, intent: Data? = nil, session: Data? = nil,
                      expectedSigningPolicy: UInt32 = 0, requestId: String?,
                      verificationOnly: Bool = false, ownsStorage: Bool = true,
-                     facts: UInt32,
+                     facts: UInt32, existingWork: IOSPrivateWorkRegistration? = nil,
                      parentCompletion: ((Result<Data, IOSVaultFailure>) -> Void)? = nil,
                      reply: @escaping Reply) {
     precondition(Thread.isMainThread)
@@ -583,11 +596,20 @@ final class IOSRustCredentialRelay {
       failStart("unavailable"); return
     }
     var beganTicket: UInt64 = 0
-    guard let work = workEffects.begin(VAULT_WORK_CREDENTIAL, retire: { [weak self] reason in
-      guard let self, beganTicket != 0 else { return }
-      self.cancel(ticket: beganTicket, reason: Self.retirementReason(reason))
-    }) else {
-      failStart("busy", VAULT_CREDENTIAL_OUTCOME_BUSY); return
+    let work: IOSPrivateWorkRegistration
+    let ownsWork: Bool
+    if let existingWork {
+      work = existingWork
+      ownsWork = false
+    } else {
+      guard let started = workEffects.begin(VAULT_WORK_CREDENTIAL, retire: { [weak self] reason in
+        guard let self, beganTicket != 0 else { return }
+        self.cancel(ticket: beganTicket, reason: Self.retirementReason(reason))
+      }) else {
+        failStart("busy", VAULT_CREDENTIAL_OUTCOME_BUSY); return
+      }
+      work = started
+      ownsWork = true
     }
     let ticket = work.ticket
     beganTicket = ticket
@@ -619,7 +641,7 @@ final class IOSRustCredentialRelay {
     }
     guard result.status == 0, result.reply == VAULT_CREDENTIAL_OUTCOME_NONE else {
       let code = result.status == 0 ? Self.outcomeWireCode(result.reply) : "unavailable"
-      work.end(confirmed: result.reply != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN)
+      if ownsWork { work.end(confirmed: result.reply != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN) }
       failStart(code, result.status == 0 ? result.reply : VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE); return
     }
     let storageOwner: IOSVaultStorageGate.Owner?
@@ -644,7 +666,7 @@ final class IOSRustCredentialRelay {
             _ = vault_credential_ack_action(ticket, snap.revision, self.nowMs())
           }
           DispatchQueue.main.async {
-            work.end(confirmed: true)
+            if ownsWork { work.end(confirmed: true) }
             failStart(code, outcome)
           }
         }
@@ -660,7 +682,7 @@ final class IOSRustCredentialRelay {
     clearRetryTimer()
     active = ActiveFlow(
       id: id, ticket: ticket, kind: kind, requestId: requestId,
-      verificationOnly: verificationOnly, work: work,
+      verificationOnly: verificationOnly, work: work, ownsWork: ownsWork,
       storageOwner: storageOwner, storageUse: storageUse,
       parentCompletion: parentCompletion, pendingReply: reply
     )
@@ -1228,7 +1250,7 @@ final class IOSRustCredentialRelay {
     if !confirmed { flow.storageUse?.block() }
     flow.storageUse?.close()
     flow.storageOwner?.close()
-    let workSettled = flow.work.end(confirmed: confirmed)
+    let workSettled = flow.ownsWork ? flow.work.end(confirmed: confirmed) : true
     let finalConfirmed = confirmed && workSettled
 
     if let parentCompletion = flow.parentCompletion {

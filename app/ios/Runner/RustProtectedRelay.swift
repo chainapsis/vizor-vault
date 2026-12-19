@@ -1,14 +1,8 @@
 import Foundation
 
 /// Thin Swift relay over S6d `vault_protected_*`, `vault_protected_switch_*`,
-/// and `vault_protected_reveal_*`.
-/// Rules enforced here:
-/// 1. Begin the Rust protected slot BEFORE acquiring `VAULT_FACT_ROOT`.
-/// 2. Plain ACCOUNT_REVEAL (intent=1) stores raw canonical account QR UR payload
-///    bytes (<= 1,536 bytes) in `vault_protected_reveal_store`, reads once via
-///    `vault_protected_reveal_read`, and renders display only from those returned
-///    bytes while zeroizing raw buffers on every exit.
-/// 3. Re-read snapshots on effect bit 30 (`CREDENTIAL_CHANGED`).
+/// and `vault_protected_reveal_*`. Begins the slot before acquiring VAULT_FACT_ROOT,
+/// stores/reads plain ACCOUNT_REVEAL (intent=1, <=1536B) once, and syncs on bit 30.
 final class IOSRustProtectedRelay {
   struct Effects {
     let acquireRoot: () throws -> (owner: IOSVaultStorageGate.Owner, use: IOSVaultStorageGate.Use)
@@ -26,9 +20,7 @@ final class IOSRustProtectedRelay {
     var use: IOSVaultStorageGate.Use?
     var dispatchedRevision: UInt32 = 0
     var settling = false
-    init(ticket: UInt64, intent: UInt32) {
-      self.ticket = ticket; self.intent = intent
-    }
+    init(ticket: UInt64, intent: UInt32) { self.ticket = ticket; self.intent = intent }
   }
 
   private let worker: DispatchQueue
@@ -96,78 +88,46 @@ final class IOSRustProtectedRelay {
   }
 
   func cancelSlot(ticket: UInt64, reason: UInt32) -> VaultLifecycleResult {
-    let res = vault_protected_cancel(ticket, reason, nowMs())
-    applyResult(res)
-    return res
+    let res = vault_protected_cancel(ticket, reason, nowMs()); applyResult(res); return res
   }
-
   func releaseSlotResources(ticket: UInt64, confirmed: Bool) {
     precondition(Thread.isMainThread)
     guard let slot = activeSlot, slot.ticket == ticket else { return }
     if !confirmed { slot.use?.block() }
-    slot.use?.close(); slot.use = nil
-    slot.owner?.close(); slot.owner = nil
-    activeSlot = nil
+    slot.use?.close(); slot.use = nil; slot.owner?.close(); slot.owner = nil; activeSlot = nil
   }
-
-  // MARK: - Network switch coordinator
-
-  func beginSwitch(
-    ticket: UInt64, target: UInt32, facts: UInt32,
-    onSnapshot: @escaping (VaultSwitchSnapshot) -> Void
-  ) -> VaultLifecycleResult {
+  func beginSwitch(ticket: UInt64, target: UInt32, facts: UInt32,
+                   onSnapshot: @escaping (VaultSwitchSnapshot) -> Void) -> VaultLifecycleResult {
     precondition(Thread.isMainThread)
     let res = vault_protected_switch_begin(ticket, target, nowMs(), facts)
     if res.status == 0 && res.reply == VAULT_PROTECTED_OUTCOME_NONE {
-      activeSwitchTicket = ticket
-      switchDispatchedRevision = 0
-      onSwitchSnapshot = onSnapshot
-      applyResultOnMain(res)
+      activeSwitchTicket = ticket; switchDispatchedRevision = 0
+      onSwitchSnapshot = onSnapshot; applyResultOnMain(res)
     }
     return res
   }
-
   func switchStep(ticket: UInt64, step: UInt32, status: UInt32) -> VaultLifecycleResult {
-    let res = vault_protected_switch_step(ticket, step, status, nowMs())
-    applyResult(res)
-    return res
+    let res = vault_protected_switch_step(ticket, step, status, nowMs()); applyResult(res); return res
   }
-
   func cancelSwitch(ticket: UInt64, reason: UInt32) -> VaultLifecycleResult {
-    let res = vault_protected_switch_cancel(ticket, reason, nowMs())
-    applyResult(res)
-    return res
+    let res = vault_protected_switch_cancel(ticket, reason, nowMs()); applyResult(res); return res
   }
-
-  // MARK: - Reveal coordinator (account, receive-address, Quantum-Safe)
-
-  func beginReveal(
-    ticket: UInt64, intent: UInt32, facts: UInt32,
-    onSnapshot: @escaping (VaultRevealSnapshot) -> Void
-  ) -> VaultLifecycleResult {
+  func beginReveal(ticket: UInt64, intent: UInt32, facts: UInt32,
+                   onSnapshot: @escaping (VaultRevealSnapshot) -> Void) -> VaultLifecycleResult {
     precondition(Thread.isMainThread)
     let res = vault_protected_reveal_begin(ticket, intent, nowMs(), facts)
     if res.status == 0 && res.reply == VAULT_PROTECTED_OUTCOME_NONE {
-      activeRevealTicket = ticket
-      revealDispatchedRevision = 0
-      onRevealSnapshot = onSnapshot
-      applyResultOnMain(res)
+      activeRevealTicket = ticket; revealDispatchedRevision = 0
+      onRevealSnapshot = onSnapshot; applyResultOnMain(res)
     }
     return res
   }
-
   func revealStep(ticket: UInt64, step: UInt32) -> VaultLifecycleResult {
-    let res = vault_protected_reveal_step(ticket, step, nowMs())
-    applyResult(res)
-    return res
+    let res = vault_protected_reveal_step(ticket, step, nowMs()); applyResult(res); return res
   }
-
-  /// Stores reveal bytes into Rust. For plain ACCOUNT_REVEAL (intent=1), Rust
-  /// strictly caps raw canonical account QR UR payload bytes at 1,536 bytes.
   func storeReveal(ticket: UInt64, bytes: UnsafeBufferPointer<UInt8>) -> VaultLifecycleResult {
     let res = vault_protected_reveal_store(ticket, bytes.baseAddress, bytes.count, nowMs())
-    applyResult(res)
-    return res
+    applyResult(res); return res
   }
 
   /// Reads the reveal payload at most once. The returned buffer MUST be
