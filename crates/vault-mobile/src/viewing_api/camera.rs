@@ -1168,11 +1168,33 @@ pub(super) fn undelivered(owner: &mut ViewingOwner) {
     }
 }
 
+/// Marks a result from an unhealthy owner fail-closed for any camera this
+/// process still holds.
+fn mark_unhealthy(result: &mut VaultLifecycleResult) {
+    result.status = VaultNativeStatus::Internal;
+    result.effects |= LIFECYCLE_EFFECT_CAMERA_CLOSE;
+}
+
+/// Merges pending camera effects and the camera's wake into a result produced
+/// by another entry while the viewing owner is locked.
+fn augment_locked(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult) {
+    let effects = owner.camera.pending_effects();
+    result.effects |= effects;
+    if effects != 0 || owner.camera.has_wait() {
+        let existing = result.wake_ms;
+        super::lifecycle::wait(owner, now_ms, result);
+        if existing != 0 && (result.wake_ms == 0 || existing < result.wake_ms) {
+            result.wake_ms = existing;
+        }
+    }
+}
+
 /// One camera event through the shared lifecycle entry.
 pub(super) fn event(event_num: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
+    let _network_entry = crate::network_api::entry();
     let mut result = VaultLifecycleResult::new(0, 0);
     let Ok(mut owner) = healthy_lock() else {
-        result.status = VaultNativeStatus::Internal;
+        mark_unhealthy(&mut result);
         return result;
     };
     let previous_fault = owner.camera.slot.as_ref().map(|slot| slot.fault);
@@ -1192,13 +1214,24 @@ pub(super) fn event(event_num: u32, now_ms: u64, facts: u32, arg: u64) -> VaultL
     result
 }
 
-/// Runs after every ordinary lifecycle result, repeating pending camera effects
-/// only on the next event. The close effect has a wake in `next_wake`.
-pub(super) fn follow(result: &mut VaultLifecycleResult) {
-    let Ok(owner) = healthy_lock() else {
+/// Runs last after every ordinary lifecycle result and every other direct
+/// entry, adding pending camera effects and wait so none is lost.
+pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
+    let Ok(mut owner) = healthy_lock() else {
+        mark_unhealthy(result);
         return;
     };
-    result.effects |= owner.camera.pending_effects();
+    augment_locked(&mut owner, now_ms, result);
+}
+
+/// Same as [`follow`] for direct entries that carry no native clock.
+pub(super) fn follow_clocked(result: &mut VaultLifecycleResult) {
+    let Ok(mut owner) = healthy_lock() else {
+        mark_unhealthy(result);
+        return;
+    };
+    let now_ms = owner.round.now_ms();
+    augment_locked(&mut owner, now_ms, result);
 }
 
 /// Reads the current slot when `camera` is zero, otherwise that exact camera id.
@@ -1228,11 +1261,11 @@ pub extern "C" fn vault_camera_reserve(
         return result;
     }
     if crate::ensure_custody_healthy().is_err() {
-        result.status = VaultNativeStatus::Internal;
+        mark_unhealthy(&mut result);
         return result;
     }
     let Ok(mut owner) = owner().lock() else {
-        result.status = VaultNativeStatus::Internal;
+        mark_unhealthy(&mut result);
         return result;
     };
     let admission = super::admission::decide(&owner, VAULT_ADMIT_CAMERA, facts);
@@ -1242,17 +1275,12 @@ pub extern "C" fn vault_camera_reserve(
             VAULT_ADMISSION_INACTIVE => LIFECYCLE_REPLY_INTERRUPTED,
             _ => LIFECYCLE_REPLY_BUSY,
         };
-        return result;
-    }
-    if !owner.private_work.live(ticket) {
+    } else if !owner.private_work.live(ticket) {
         result.status = VaultNativeStatus::InvalidHandle;
-        return result;
+    } else {
+        result = owner.camera.reserve_registered(ticket, view_id);
     }
-    result = owner.camera.reserve_registered(ticket, view_id);
-    if result.status == VaultNativeStatus::Ok && result.reply == 0 && result.ticket != 0 {
-        result.effects = owner.camera.pending_effects();
-        super::lifecycle::wait(&mut owner, now_ms, &mut result);
-    }
+    augment_locked(&mut owner, now_ms, &mut result);
     result
 }
 

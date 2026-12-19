@@ -1376,6 +1376,100 @@ fn close_wake_steps_up_and_acknowledgement_ends_the_timer() {
 }
 
 #[test]
+fn pending_camera_effects_and_wake_reach_every_direct_entry() {
+    let _guard = crate::global_c_abi_test_guard();
+    let closing = || {
+        reset_slot();
+        let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+        let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+        let closed = at(LIFECYCLE_CAMERA_WORK_FAILED, 50, FRONT, camera);
+        assert_ne!(closed.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+        assert_eq!(closed.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
+        (work, camera)
+    };
+
+    closing();
+    let lifecycle = at(LIFECYCLE_ACTIVE, 60, FRONT, 0);
+    assert_ne!(lifecycle.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(lifecycle.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
+
+    closing();
+    let address = at(
+        crate::viewing_api::address_flow::LIFECYCLE_SCAN_CANCEL,
+        60,
+        FRONT,
+        999,
+    );
+    assert_eq!(address.status, VaultNativeStatus::InvalidHandle);
+    assert_ne!(address.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(address.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
+
+    closing();
+    let unified = at(LIFECYCLE_UNIFIED_CANCEL, 60, FRONT, 999);
+    assert_eq!(unified.status, VaultNativeStatus::InvalidHandle);
+    assert_ne!(unified.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(unified.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
+
+    closing();
+    let permission = at(
+        crate::viewing_api::camera_permission::LIFECYCLE_PERMISSION_GRANTED,
+        60,
+        FRONT,
+        999,
+    );
+    assert_ne!(permission.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(permission.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
+
+    let (work, _) = closing();
+    let reserved = crate::vault_camera_reserve(work, 999, 60, FRONT);
+    assert_eq!(reserved.status, VaultNativeStatus::Ok);
+    assert_eq!(reserved.reply, LIFECYCLE_REPLY_BUSY);
+    assert_ne!(reserved.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(reserved.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
+
+    closing();
+    // SAFETY: A null pointer with zero length is never read.
+    let address_frame = unsafe { crate::vault_flow_fragment(0, std::ptr::null(), 0) };
+    assert_ne!(address_frame.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(address_frame.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
+
+    closing();
+    let report = crate::vault_unified_report(999, 1, 0, 0);
+    assert_eq!(report.status, VaultNativeStatus::InvalidHandle);
+    assert_ne!(report.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(report.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
+
+    closing();
+    // SAFETY: Null pointers with zero lengths are never read.
+    let selected = unsafe {
+        crate::vault_flow_selected_event(999, std::ptr::null(), 0, std::ptr::null(), 0, 0)
+    };
+    assert_eq!(selected.status, VaultNativeStatus::InvalidInput);
+    assert_ne!(selected.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(selected.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
+}
+
+#[test]
+fn poisoned_owner_camera_event_and_follow_request_the_close_effect() {
+    let _guard = crate::global_c_abi_test_guard();
+    foreground_at(0);
+    let panic = std::panic::catch_unwind(|| {
+        let _owner = crate::viewing_api::owner().lock().unwrap();
+        panic!("poison the viewing owner for this test");
+    });
+    assert!(panic.is_err());
+    let event = at(LIFECYCLE_CAMERA_START, 1, FRONT, 1);
+    assert_eq!(event.status, VaultNativeStatus::Internal);
+    assert_ne!(event.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    let follow = at(LIFECYCLE_ACTIVE, 2, FRONT, 0);
+    assert_eq!(follow.status, VaultNativeStatus::Internal);
+    assert_ne!(follow.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    let reserve = crate::vault_camera_reserve(1, 7, 3, FRONT);
+    assert_eq!(reserve.status, VaultNativeStatus::Internal);
+    assert_ne!(reserve.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+}
+
+#[test]
 fn user_lock_and_detached_close_a_held_camera() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
@@ -1384,6 +1478,7 @@ fn user_lock_and_detached_close_a_held_camera() {
     let locked = at(LIFECYCLE_USER_LOCK, 10, FRONT, 0);
     assert_eq!(locked.status, VaultNativeStatus::Ok);
     assert_ne!(locked.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert_eq!(locked.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
     let snap = crate::vault_camera_snapshot(camera);
     assert_eq!(snap.phase, VAULT_CAMERA_PHASE_CLOSING);
     assert_eq!(snap.actions, 0);
@@ -1411,6 +1506,7 @@ fn user_lock_and_detached_close_a_held_camera() {
         let detached = at(LIFECYCLE_DETACHED, 5, FRONT, destroyed);
         assert_eq!(detached.status, VaultNativeStatus::Ok);
         assert_ne!(detached.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+        assert_eq!(detached.wake_ms, CAMERA_CLOSE_WAKE_BASE_MS);
         let snap = crate::vault_camera_snapshot(camera);
         assert_eq!(snap.phase, VAULT_CAMERA_PHASE_CLOSING);
         assert_eq!(snap.actions, 0);

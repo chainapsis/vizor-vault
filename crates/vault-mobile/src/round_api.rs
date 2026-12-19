@@ -1103,6 +1103,10 @@ impl RoundRuntime {
         self.clock.observe(now_ms);
     }
 
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.clock.now()
+    }
+
     pub(super) fn worker_count(&self) -> usize {
         self.work.active
     }

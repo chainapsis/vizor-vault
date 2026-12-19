@@ -539,8 +539,14 @@ fn a_poisoned_owner_still_conceals_and_answers() {
     .join();
     let cancelled = send(LIFECYCLE_SCAN_CANCEL, ticket);
     assert_eq!(cancelled.status, VaultNativeStatus::Internal);
-    assert_eq!(cancelled.effects, CLOSE_EFFECTS | CHANGED);
-    assert_eq!(send(LIFECYCLE_EFFECTS_DONE, ticket).effects, CHANGED);
+    assert_eq!(
+        cancelled.effects,
+        CLOSE_EFFECTS | CHANGED | LIFECYCLE_EFFECT_CAMERA_CLOSE
+    );
+    assert_eq!(
+        send(LIFECYCLE_EFFECTS_DONE, ticket).effects,
+        CHANGED | LIFECYCLE_EFFECT_CAMERA_CLOSE
+    );
     assert_eq!(
         vault_flow_snapshot(ticket),
         VaultFlowSnapshot {

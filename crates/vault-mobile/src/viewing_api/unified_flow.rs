@@ -1375,6 +1375,12 @@ pub extern "C" fn vault_unified_report(
     value: u32,
     extra: u32,
 ) -> VaultLifecycleResult {
+    let mut result = unified_report(ticket, report, value, extra);
+    super::camera::follow_clocked(&mut result);
+    result
+}
+
+fn unified_report(ticket: u64, report: u32, value: u32, extra: u32) -> VaultLifecycleResult {
     let _network_entry = crate::network_api::entry();
     let mut result = VaultLifecycleResult::new(0, 0);
     let Ok(mut owner) = healthy_lock() else {
@@ -1586,6 +1592,23 @@ fn mailbox_error_report(result: &serde_json::Map<String, serde_json::Value>) -> 
 /// `bytes` and `handle` must remain readable for their lengths during this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_flow_selected_event(
+    ticket: u64,
+    bytes: *const u8,
+    len: usize,
+    handle: *const u8,
+    handle_len: usize,
+    progress: u64,
+) -> VaultLifecycleResult {
+    // SAFETY: This entry forwards the caller's pointer and length contract.
+    let mut result =
+        unsafe { flow_selected_event(ticket, bytes, len, handle, handle_len, progress) };
+    super::camera::follow_clocked(&mut result);
+    result
+}
+
+/// # Safety
+/// `bytes` and `handle` must remain readable for their lengths during this call.
+unsafe fn flow_selected_event(
     ticket: u64,
     bytes: *const u8,
     len: usize,
