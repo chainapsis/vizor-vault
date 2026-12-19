@@ -6337,6 +6337,12 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   }
 
   func hostIngressOpened() {
+    // Rust opens the ingress inside the selection acknowledgement. Frames come
+    // on a later main turn, after the reply, as from a real capture session.
+    DispatchQueue.main.async { [weak self] in self?.submitSelectedContinuation() }
+  }
+
+  private func submitSelectedContinuation() {
     guard !closed, let continuation = pendingSelectedContinuation else { return }
     guard coordinator.resumeTransferred() else { return }
     IOSUnifiedScanE2E.transferred(
