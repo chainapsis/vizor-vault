@@ -187,9 +187,52 @@ pub(crate) mod test_hooks {
     }
 
     static PROBE_PAUSE: OnceLock<(Mutex<ProbePause>, Condvar)> = OnceLock::new();
+    static COMMIT_PAUSE: OnceLock<(Mutex<ProbePause>, Condvar)> = OnceLock::new();
 
     fn probe_pause() -> &'static (Mutex<ProbePause>, Condvar) {
         PROBE_PAUSE.get_or_init(|| (Mutex::new(ProbePause::default()), Condvar::new()))
+    }
+
+    fn commit_pause() -> &'static (Mutex<ProbePause>, Condvar) {
+        COMMIT_PAUSE.get_or_init(|| (Mutex::new(ProbePause::default()), Condvar::new()))
+    }
+
+    pub(crate) fn arm_after_commit() {
+        let (lock, _) = commit_pause();
+        *lock.lock().unwrap() = ProbePause {
+            armed: true,
+            reached: false,
+            released: false,
+        };
+    }
+
+    pub(crate) fn wait_commit_reached() {
+        let (lock, ready) = commit_pause();
+        let mut guard = lock.lock().unwrap();
+        while !guard.reached {
+            guard = ready.wait(guard).unwrap();
+        }
+    }
+
+    pub(crate) fn release_after_commit() {
+        let (lock, ready) = commit_pause();
+        let mut guard = lock.lock().unwrap();
+        guard.released = true;
+        ready.notify_all();
+    }
+
+    pub(super) fn pause_after_commit() {
+        let (lock, ready) = commit_pause();
+        let mut guard = lock.lock().unwrap();
+        if !guard.armed {
+            return;
+        }
+        guard.reached = true;
+        ready.notify_all();
+        while !guard.released {
+            guard = ready.wait(guard).unwrap();
+        }
+        *guard = ProbePause::default();
     }
 
     pub(crate) fn arm_after_probe() {
@@ -471,6 +514,8 @@ struct CredentialFlow {
     retire_continue: bool,
     prepared_outcome: Option<u32>,
     settlement_changed: bool,
+    commit_sent: bool,
+    commit_in_flight: bool,
     root: Option<Arc<Zeroizing<Vec<u8>>>>,
     wallet_token: Option<Arc<Zeroizing<Vec<u8>>>>,
     reservation_counter: Option<Zeroizing<Vec<u8>>>,
@@ -526,6 +571,8 @@ impl CredentialFlow {
             retire_continue: false,
             prepared_outcome: None,
             settlement_changed: false,
+            commit_sent: false,
+            commit_in_flight: false,
             root: None,
             wallet_token: None,
             reservation_counter: None,
@@ -1062,25 +1109,40 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     let Some(token) = token else {
         return CancelOutcome::NoToken;
     };
-    let reply = steps::cancel(token.as_slice());
-    if reply.code != steps::STEP_OK {
-        return CancelOutcome::Uncertain;
-    }
-    match reply.extra.first().copied().unwrap_or(3) {
-        0 => CancelOutcome::Unchanged,
-        1 => CancelOutcome::Changed,
-        2 => CancelOutcome::Uncertain,
-        _ => CancelOutcome::Unknown,
+    let started = std::time::Instant::now();
+    let mut delay_ms = 10u64;
+    loop {
+        let reply = steps::cancel(token.as_slice());
+        if reply.code == steps::STEP_OK {
+            return match reply.extra.first().copied().unwrap_or(3) {
+                0 => CancelOutcome::Unchanged,
+                1 => CancelOutcome::Changed,
+                2 => CancelOutcome::Uncertain,
+                _ => CancelOutcome::Unknown,
+            };
+        }
+        if reply.code != steps::STEP_PENDING {
+            return CancelOutcome::Uncertain;
+        }
+        if started.elapsed() >= crate::SESSION_TIMEOUT {
+            return CancelOutcome::Uncertain;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        delay_ms = (delay_ms * 2).min(100);
     }
 }
 
-fn outcome_for_cancel(cancel: CancelOutcome, reason: u32) -> u32 {
+fn clean_before_commit(cancel: CancelOutcome, commit_sent: bool) -> bool {
+    matches!(cancel, CancelOutcome::NoToken | CancelOutcome::Unchanged)
+        || !commit_sent && cancel == CancelOutcome::Unknown
+}
+
+fn outcome_for_cancel(cancel: CancelOutcome, reason: u32, commit_sent: bool) -> u32 {
     match cancel {
         CancelOutcome::Changed => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
-        CancelOutcome::Uncertain | CancelOutcome::Unknown => {
-            VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
-        }
-        CancelOutcome::NoToken | CancelOutcome::Unchanged => {
+        CancelOutcome::Uncertain => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+        CancelOutcome::Unknown if commit_sent => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+        CancelOutcome::NoToken | CancelOutcome::Unchanged | CancelOutcome::Unknown => {
             if reason == VAULT_CREDENTIAL_REASON_EXPIRED {
                 VAULT_CREDENTIAL_OUTCOME_EXPIRED
             } else {
@@ -1096,7 +1158,7 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
         result.status = VaultNativeStatus::Internal;
         return result;
     }
-    let token = {
+    let (token, commit_sent) = {
         let Ok(mut owner) = healthy_lock() else {
             let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             result.status = VaultNativeStatus::Internal;
@@ -1110,15 +1172,16 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
         }
-        if flow.phase == Phase::Ack {
-            // A durable commit with ACK in flight cannot be undone by a later
-            // cancel. Remember the reason and let the late ACK result win.
-            flow.cancel_reason = Some(reason);
+        if flow.phase == Phase::Ack || (flow.phase == Phase::Commit && flow.commit_in_flight) {
+            // A durable commit with ACK or the compare/commit itself in flight
+            // cannot be undone here. Remember the reason and let the result win.
+            flow.cancel_reason.get_or_insert(reason);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
+        let commit_sent = flow.commit_sent;
         let token = flow.wallet_token.clone();
         if token.is_none() {
-            let outcome = outcome_for_cancel(CancelOutcome::NoToken, reason);
+            let outcome = outcome_for_cancel(CancelOutcome::NoToken, reason, commit_sent);
             flow.cancel_reason = Some(reason);
             flow.complete(outcome);
             return result_for(flow, outcome, now_ms);
@@ -1126,10 +1189,10 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
         flow.generation = flow.generation.wrapping_add(1);
         flow.action = VAULT_CREDENTIAL_ACTION_CANCEL;
         flow.bump();
-        token
+        (token, commit_sent)
     };
     let canceled = cancel_wallet(token);
-    let outcome = outcome_for_cancel(canceled, reason);
+    let outcome = outcome_for_cancel(canceled, reason, commit_sent);
     let Ok(mut owner) = healthy_lock() else {
         let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
@@ -1148,7 +1211,7 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
 }
 
 fn finish_storage_with_cleanup(ticket: u64, now_ms: u64, outcome: u32) -> VaultLifecycleResult {
-    let token = {
+    let (token, commit_sent) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
@@ -1160,14 +1223,13 @@ fn finish_storage_with_cleanup(ticket: u64, now_ms: u64, outcome: u32) -> VaultL
             return result_for(flow, outcome, now_ms);
         }
         flow.generation = flow.generation.wrapping_add(1);
-        flow.wallet_token.take()
+        (flow.wallet_token.take(), flow.commit_sent)
     };
     let cancel = cancel_wallet(token);
     let outcome = match cancel {
         CancelOutcome::Changed => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
-        CancelOutcome::Uncertain | CancelOutcome::Unknown => {
-            VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
-        }
+        CancelOutcome::Uncertain => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+        CancelOutcome::Unknown if commit_sent => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
         _ => outcome,
     };
     let Ok(mut owner) = healthy_lock() else {
@@ -1522,7 +1584,9 @@ pub unsafe extern "C" fn vault_credential_probe(
         if flow.generation != generation {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
-        if matches!(cancel, CancelOutcome::Uncertain | CancelOutcome::Unknown) {
+        if cancel == CancelOutcome::Uncertain
+            || (cancel == CancelOutcome::Unknown && flow.commit_sent)
+        {
             flow.complete(VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN, now_ms);
         }
@@ -2101,7 +2165,7 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
         }
     };
     if cleanup_needed {
-        let token = {
+        let (token, commit_sent) = {
             let Ok(mut owner) = healthy_lock() else {
                 return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             };
@@ -2113,19 +2177,17 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
                 return result_for(flow, outcome, now_ms);
             }
             flow.generation = flow.generation.wrapping_add(1);
-            flow.wallet_token.take()
+            (flow.wallet_token.take(), flow.commit_sent)
         };
         let canceled = cancel_wallet(token);
         let outcome = match (cleanup_outcome, canceled) {
-            (VAULT_CREDENTIAL_OUTCOME_NONE, CancelOutcome::Uncertain | CancelOutcome::Unknown) => {
-                VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+            (VAULT_CREDENTIAL_OUTCOME_NONE, c) if clean_before_commit(c, commit_sent) => {
+                VAULT_CREDENTIAL_OUTCOME_NONE
             }
-            (VAULT_CREDENTIAL_OUTCOME_NONE, _) => VAULT_CREDENTIAL_OUTCOME_NONE,
+            (VAULT_CREDENTIAL_OUTCOME_NONE, _) => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
             (_, CancelOutcome::Changed) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
-            (_, CancelOutcome::Uncertain | CancelOutcome::Unknown) => {
-                VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
-            }
-            (outcome, _) => outcome,
+            (_, c) if clean_before_commit(c, commit_sent) => cleanup_outcome,
+            (_, _) => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
         };
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
@@ -2216,11 +2278,15 @@ pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLife
             flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
         };
+        flow.commit_sent = true;
+        flow.commit_in_flight = true;
         flow.generation = flow.generation.wrapping_add(1);
         let generation = flow.generation;
         (token, generation)
     };
     let reply = steps::commit(token.as_slice());
+    #[cfg(test)]
+    test_hooks::pause_after_commit();
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
@@ -2231,35 +2297,82 @@ pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLife
         let outcome = flow.outcome;
         return result_for(flow, outcome, now_ms);
     }
+    flow.commit_in_flight = false;
     if flow.phase != Phase::Commit || flow.generation != generation {
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     }
-    match reply.code {
-        steps::STEP_OK => {
-            let result_byte = reply.extra.first().copied().unwrap_or(3);
-            flow.settlement_changed = result_byte == 1;
-            flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-        }
-        steps::STEP_PENDING => result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms),
-        steps::STEP_STORAGE if reply.extra.first().copied() == Some(0) => {
-            // A retryable counter write failure leaves the staged owner in
-            // place; native repeats the action and no grant is issued.
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-        }
-        steps::STEP_STALE => {
-            flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms)
-        }
-        _ => {
-            let outcome = match reply.extra.first().copied() {
-                Some(2) => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
-                _ => VAULT_CREDENTIAL_OUTCOME_STORAGE,
-            };
-            flow.complete(outcome);
-            result_for(flow, outcome, now_ms)
-        }
+    let settlement = if reply.extra.len() == 1 {
+        reply.extra.first().copied()
+    } else {
+        None
+    };
+    // The explicit settlement byte wins over the outcome code. A delete that
+    // reached the document must still be ACKed and reported as completed.
+    if settlement == Some(1) {
+        flow.settlement_changed = true;
+        flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     }
+    if settlement == Some(0) {
+        match reply.code {
+            steps::STEP_OK => {
+                flow.settlement_changed = false;
+                flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+            }
+            steps::STEP_STORAGE | steps::STEP_PENDING => {
+                // Retryable unchanged result: keep the staged owner and let
+                // native repeat the action.
+                if flow.cancel_reason.is_some() {
+                    if flow.action != VAULT_CREDENTIAL_ACTION_CANCEL {
+                        flow.action = VAULT_CREDENTIAL_ACTION_CANCEL;
+                        flow.bump();
+                    }
+                    return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+                }
+                flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+            }
+            steps::STEP_STALE => {
+                let outcome = if flow.cancel_reason == Some(VAULT_CREDENTIAL_REASON_EXPIRED) {
+                    VAULT_CREDENTIAL_OUTCOME_EXPIRED
+                } else if let Some(reason) = flow.cancel_reason {
+                    if reason == VAULT_CREDENTIAL_REASON_USER {
+                        VAULT_CREDENTIAL_OUTCOME_CANCELLED
+                    } else {
+                        VAULT_CREDENTIAL_OUTCOME_CANCELLED
+                    }
+                } else {
+                    VAULT_CREDENTIAL_OUTCOME_STALE
+                };
+                flow.complete(outcome);
+                return result_for(flow, outcome, now_ms);
+            }
+            _ => {}
+        }
+    } else if settlement == Some(2) {
+        let outcome = VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN;
+        flow.complete(outcome);
+        return result_for(flow, outcome, now_ms);
+    } else if reply.code == steps::STEP_PENDING {
+        if flow.cancel_reason.is_some() {
+            if flow.action != VAULT_CREDENTIAL_ACTION_CANCEL {
+                flow.action = VAULT_CREDENTIAL_ACTION_CANCEL;
+                flow.bump();
+            }
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        }
+        flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+    }
+    let outcome = match (reply.code, settlement) {
+        (_, Some(2)) => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+        (steps::STEP_STALE, _) => VAULT_CREDENTIAL_OUTCOME_STALE,
+        (steps::STEP_INVALID, _) => VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST,
+        _ => VAULT_CREDENTIAL_OUTCOME_STORAGE,
+    };
+    flow.complete(outcome);
+    result_for(flow, outcome, now_ms)
 }
 
 #[unsafe(no_mangle)]

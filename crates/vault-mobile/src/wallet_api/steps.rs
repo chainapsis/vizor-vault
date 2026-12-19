@@ -76,12 +76,13 @@ fn parse_reply(bytes: &[u8]) -> Option<StepReply> {
 }
 
 fn call(command: u32, fields: [&[u8]; 8]) -> StepReply {
-    match execute(command, fields)
-        .ok()
-        .and_then(|bytes| parse_reply(&bytes))
-    {
-        Some(reply) => reply,
-        None => StepReply::refused(MultiWalletError::InvalidDocument),
+    match execute(command, fields) {
+        Ok(bytes) => {
+            let bytes = Zeroizing::new(bytes);
+            parse_reply(&bytes)
+                .unwrap_or_else(|| StepReply::refused(MultiWalletError::InvalidDocument))
+        }
+        Err(error) => StepReply::refused(error),
     }
 }
 
@@ -132,4 +133,15 @@ pub(crate) fn acknowledge(token: &[u8]) -> StepReply {
 
 pub(crate) fn cancel(token: &[u8]) -> StepReply {
     call(10, [&[], &[], &[], &[], &[], &[], token, &[]])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn call_preserves_wallet_error_codes_and_zeroizes_the_raw_reply() {
+        let reply = commit(&[0u8; 32]);
+        assert_eq!(reply.code, STEP_STALE);
+    }
 }

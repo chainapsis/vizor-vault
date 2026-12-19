@@ -373,3 +373,30 @@ fn flow_steps_fixture_matches_generator_and_covers_every_handler() {
         .join("../../fixtures/app/flow_steps_v1.json");
     crate::adapter_contracts::check_file(&path, &bytes);
 }
+
+#[test]
+fn cancel_unknown_is_clean_only_before_commit_was_sent() {
+    use super::{CancelOutcome, clean_before_commit, outcome_for_cancel};
+    assert!(clean_before_commit(CancelOutcome::Unknown, false));
+    assert!(!clean_before_commit(CancelOutcome::Unknown, true));
+    assert_eq!(
+        outcome_for_cancel(CancelOutcome::Unknown, VAULT_CREDENTIAL_REASON_USER, false),
+        VAULT_CREDENTIAL_OUTCOME_CANCELLED
+    );
+    assert_eq!(
+        outcome_for_cancel(CancelOutcome::Unknown, VAULT_CREDENTIAL_REASON_USER, true),
+        VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+    );
+    assert_eq!(
+        outcome_for_cancel(
+            CancelOutcome::Uncertain,
+            VAULT_CREDENTIAL_REASON_USER,
+            false
+        ),
+        VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+    );
+    assert_eq!(
+        outcome_for_cancel(CancelOutcome::Changed, VAULT_CREDENTIAL_REASON_USER, true),
+        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+    );
+}

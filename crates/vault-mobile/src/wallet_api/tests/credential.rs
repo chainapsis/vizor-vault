@@ -655,6 +655,56 @@ fn replaced_while_comparing_drops_the_viewing_lock_before_cancel() {
 }
 
 #[test]
+fn cancel_during_commit_keeps_the_durable_byte_and_acks_the_delete() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (ticket, result) = begin(
+        VAULT_CREDENTIAL_KIND_DELETE,
+        VAULT_CREDENTIAL_PURPOSE_DELETE,
+        0,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    complete_counter_write(ticket, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(
+        complete_checkpoint(ticket, NOW).action,
+        VAULT_CREDENTIAL_ACTION_POLICY_READ
+    );
+    assert_eq!(
+        complete_policy(ticket, &policy(false, 1), NOW).action,
+        VAULT_CREDENTIAL_ACTION_COMMIT
+    );
+    crate::viewing_api::operation::test_hooks::arm_after_commit();
+    let worker = std::thread::spawn(move || crate::vault_credential_commit(ticket, NOW));
+    crate::viewing_api::operation::test_hooks::wait_commit_reached();
+    let cancel = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
+    assert_eq!(cancel.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_COMMIT);
+    crate::viewing_api::operation::test_hooks::release_after_commit();
+    let committed = worker.join().unwrap();
+    assert_eq!(committed.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ACK);
+    let acknowledged = crate::vault_credential_acknowledge(ticket, NOW);
+    assert_eq!(
+        acknowledged.reply,
+        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+    );
+    assert_eq!(
+        snapshot(ticket).outcome,
+        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+    );
+    end_ticket(ticket);
+}
+
+#[test]
 fn policy_read_uses_probe_identity_and_refuses_a_changed_signing_policy() {
     let _guard = crate::lock_process_owner_for_test();
     let (root, _current) = open_account_wallet(NetworkId::Mainnet);
