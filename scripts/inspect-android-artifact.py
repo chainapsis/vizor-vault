@@ -467,7 +467,6 @@ def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, a
                 b"E2EReviewQrViewFactory", b"E2EReviewQrView", b"E2EReviewCaptures", b"E2EAddressCaptures",
                 b"E2ESelectedMailbox", b"flowSelectedObservation",
                 b"RecoveryInstrumentation", b"Synthetic key access", b"e2e-recovery",
-                b"CreationFilesystemProbe", b"vault.android-creation-filesystem-probe.v1",
                 b"vault.custody-fault-ui.v1", b"flutterCustodyFaultCases",
                 b"observeAccountDisplay", b"publicAccountDisplay", b"accountQr",
             )

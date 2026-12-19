@@ -61,8 +61,7 @@ class CreationModeInstrumentation : Instrumentation() {
             val owned = startActivitySync(
                 Intent(targetContext, E2EMainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra("vaultCreationMode", true)
-                    .putExtra("vaultMultiWalletStoreMode", true),
+                    .putExtra("vaultCreationMode", true),
             ) as E2EMainActivity
             activity = owned
             waitForIdleSync()
