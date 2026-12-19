@@ -609,6 +609,7 @@ pub extern "C" fn vault_addition_begin(
             || owner.operation.active()
             || owner.biometric_settings.active()
             || owner.presentation_write.active()
+            || owner.protected.slot_busy()
             || owner.wallet_transition
             || owner.wallet_addition.is_some()
         {

@@ -6431,6 +6431,20 @@ fn addition_decision_running_refuses_begin_busy_without_changing_permission_unti
         refused.reply, VAULT_SETUP_OUTCOME_BUSY,
         "begin must answer BUSY before touching the wallet while the decision runs"
     );
+    let slot_ticket = crate::vault_work_begin(crate::VAULT_WORK_CREDENTIAL);
+    assert_ne!(slot_ticket, 0);
+    let protected = crate::viewing_api::protected::vault_protected_begin(
+        slot_ticket,
+        crate::viewing_api::protected::VAULT_PROTECTED_INTENT_INSPECT,
+        NOW + 3,
+        FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
+    );
+    assert_eq!(
+        protected.reply,
+        crate::viewing_api::protected::VAULT_PROTECTED_OUTCOME_BUSY,
+        "slot begin must refuse while the setup addition decision runs"
+    );
+    let _ = crate::vault_work_end(slot_ticket);
     assert_eq!(
         snapshot(ticket).flags
             & (VAULT_SETUP_FLAG_ADDITION_LOCKED | VAULT_SETUP_FLAG_ADDITION_RENEWED),
@@ -6461,4 +6475,93 @@ fn addition_decision_running_refuses_begin_busy_without_changing_permission_unti
     retire_setup_for_next(successor, NOW + 6);
     assert_eq!(call(6, [&[]; 8]).code, OK);
     let _ = second;
+}
+
+#[test]
+fn setup_begin_refuses_busy_while_addition_decision_waits_before_wake() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _root = prepare_occupied_addition();
+    let ticket = begin_create();
+    // Ending the ticket ends the active flow and leaves the deferred renew or
+    // lock decision pending until the required WAKE runs it.
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(snapshot(ticket).outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
+    assert_eq!(
+        snapshot(ticket).flags
+            & (VAULT_SETUP_FLAG_ADDITION_LOCKED | VAULT_SETUP_FLAG_ADDITION_RENEWED),
+        0,
+        "no decision has run before WAKE"
+    );
+    let second = setup_ticket();
+    let refused = begin(second, VAULT_SETUP_MODE_CREATE, NOW + 1);
+    assert_eq!(
+        refused.reply, VAULT_SETUP_OUTCOME_BUSY,
+        "begin must answer BUSY before touching the wallet while a decision waits"
+    );
+    assert_eq!(
+        snapshot(ticket).flags
+            & (VAULT_SETUP_FLAG_ADDITION_LOCKED | VAULT_SETUP_FLAG_ADDITION_RENEWED),
+        0,
+        "the refused begin did not run the waiting decision"
+    );
+    let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 2, FOREGROUND, 0);
+    assert_eq!(wake.status, VaultNativeStatus::Ok);
+    let locked = wait_for_addition_flag(ticket, VAULT_SETUP_FLAG_ADDITION_LOCKED);
+    assert_ne!(
+        locked.flags & VAULT_SETUP_FLAG_ADDITION_LOCKED,
+        0,
+        "WAKE runs the pending decision and locks the destroyed addition"
+    );
+    assert_eq!(locked.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED, 0);
+    let _ = crate::vault_work_end(second);
+    let _ = call(6, [&[]; 8]);
+}
+
+#[test]
+fn addition_decision_retries_busy_renew_with_shared_backoff_instead_of_locking() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _root = prepare_occupied_addition();
+    let ticket = begin_create();
+    let baseline = crate::wallet_api::setup_addition_renew_busy_attempts_for_test();
+    crate::wallet_api::set_gate_busy_for_test(true);
+    let cancelled = action(ticket, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 1);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while crate::wallet_api::setup_addition_renew_busy_attempts_for_test() == baseline {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the deferred addition decision did not retry a busy gate"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        snapshot(ticket).flags
+            & (VAULT_SETUP_FLAG_ADDITION_LOCKED | VAULT_SETUP_FLAG_ADDITION_RENEWED),
+        0,
+        "a busy gate keeps the decision waiting instead of locking the wallet"
+    );
+    crate::wallet_api::set_gate_busy_for_test(false);
+    let renewed = wait_for_addition_flag(ticket, VAULT_SETUP_FLAG_ADDITION_RENEWED);
+    assert_ne!(
+        renewed.flags & VAULT_SETUP_FLAG_ADDITION_RENEWED,
+        0,
+        "the backoff retry renews once the gate is free"
+    );
+    assert_eq!(
+        renewed.flags & VAULT_SETUP_FLAG_ADDITION_LOCKED,
+        0,
+        "the busy gate did not lock the wallet or cost the add permission"
+    );
+    retire_setup_for_next(ticket, NOW + 2);
+    let successor = begin_create();
+    assert_eq!(snapshot(successor).phase, VAULT_SETUP_PHASE_CHOICE);
+    let cancelled = action(successor, VAULT_SETUP_COMMAND_CANCEL, 0, NOW + 4);
+    assert_eq!(cancelled.reply, VAULT_SETUP_OUTCOME_CANCELLED);
+    assert_ne!(
+        wait_for_addition_flag(successor, VAULT_SETUP_FLAG_ADDITION_RENEWED).flags
+            & VAULT_SETUP_FLAG_ADDITION_RENEWED,
+        0
+    );
+    retire_setup_for_next(successor, NOW + 5);
+    assert_eq!(call(6, [&[]; 8]).code, OK);
 }

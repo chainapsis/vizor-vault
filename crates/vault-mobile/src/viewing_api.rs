@@ -25,6 +25,8 @@ mod passphrase_context;
 pub(super) mod presentation;
 pub(super) mod privacy;
 pub(super) mod private_work;
+pub(super) mod protected;
+pub(crate) mod reveal_flow;
 pub(super) mod session;
 pub(super) mod setup_flow;
 pub mod unified_flow;
@@ -44,7 +46,21 @@ pub use extra_word::{
     vault_extra_word_fail, vault_extra_word_prepare, vault_extra_word_snapshot,
     vault_extra_word_submit, vault_extra_word_token,
 };
+pub use network::{
+    VaultSwitchSnapshot, vault_protected_switch_ack, vault_protected_switch_begin,
+    vault_protected_switch_cancel, vault_protected_switch_snapshot, vault_protected_switch_step,
+};
 pub use operation::*;
+pub use protected::{
+    VaultProtectedSnapshot, vault_protected_ack, vault_protected_begin, vault_protected_begin_work,
+    vault_protected_cancel, vault_protected_is_slot_free, vault_protected_snapshot,
+    vault_protected_work_done,
+};
+pub use reveal_flow::{
+    VaultRevealReadResult, VaultRevealSnapshot, vault_protected_reveal_ack,
+    vault_protected_reveal_begin, vault_protected_reveal_cancel, vault_protected_reveal_read,
+    vault_protected_reveal_snapshot, vault_protected_reveal_step, vault_protected_reveal_store,
+};
 pub(crate) use session::pay_retirement_owed;
 pub use setup_flow::{
     VaultSetupSnapshot, VaultSetupWork, vault_setup_ack, vault_setup_action, vault_setup_begin,
@@ -239,6 +255,8 @@ pub(super) struct ViewingOwner {
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,
     pub(super) operation: operation::CredentialOperations,
+    pub(super) protected: protected::ProtectedSlot,
+    pub(super) reveal: reveal_flow::RevealFlowState,
     words: word_borrow::WordBorrows,
     pub(super) setup: setup_flow::SetupFlows,
     pub(super) extra_word: extra_word::ExtraWordFlows,
@@ -405,7 +423,7 @@ impl SelectedDisclosureClaim {
         drop(owner);
         finish_named_export(self.identity(), name)
     }
-    fn is_current(&self, owner: &ViewingOwner) -> bool {
+    pub(super) fn is_current(&self, owner: &ViewingOwner) -> bool {
         !selection_mutation_pending(owner)
             && owner.generation == self.snapshot.generation
             && selected_origin(owner) == Some(self.snapshot.origin)

@@ -162,6 +162,7 @@ enum {
 #define VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL 5u
 #define VAULT_CREDENTIAL_KIND_PHRASE_VIEW 6u
 #define VAULT_CREDENTIAL_KIND_NETWORK_SWITCH 7u
+#define VAULT_CREDENTIAL_KIND_CHANGE 8u
 #define VAULT_CREDENTIAL_PURPOSE_UNLOCK 1u
 #define VAULT_CREDENTIAL_PURPOSE_CURRENT 2u
 #define VAULT_CREDENTIAL_PURPOSE_SET 3u
@@ -522,6 +523,104 @@ enum {
 #define VAULT_ADDITION_FLAG_CLEANUP_UNCERTAIN 2u
 #define VAULT_ADDITION_FLAG_LOCK_OWED 4u
 #define VAULT_ADDITION_FLAG_RETIRED 8u
+#define VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL 1u
+#define VAULT_PROTECTED_INTENT_RECEIVE_ADDRESS_REVEAL 2u
+#define VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL 3u
+#define VAULT_PROTECTED_INTENT_NETWORK_SWITCH 4u
+#define VAULT_PROTECTED_INTENT_INSPECT 5u
+#define VAULT_PROTECTED_INTENT_ROUND_SIGN 6u
+#define VAULT_PROTECTED_PHASE_NONE 0u
+#define VAULT_PROTECTED_PHASE_STARTING 1u
+#define VAULT_PROTECTED_PHASE_RUNNING 2u
+#define VAULT_PROTECTED_PHASE_CANCELLING 3u
+#define VAULT_PROTECTED_PHASE_TERMINAL 4u
+#define VAULT_PROTECTED_ACTION_NONE 0u
+#define VAULT_PROTECTED_ACTION_RUN 1u
+#define VAULT_PROTECTED_ACTION_CANCEL 2u
+#define VAULT_PROTECTED_ACTION_RETIRE 4u
+#define VAULT_PROTECTED_OUTCOME_NONE 0u
+#define VAULT_PROTECTED_OUTCOME_COMPLETED 1u
+#define VAULT_PROTECTED_OUTCOME_FAILED 2u
+#define VAULT_PROTECTED_OUTCOME_CANCELLED 3u
+#define VAULT_PROTECTED_OUTCOME_INACTIVE 4u
+#define VAULT_PROTECTED_OUTCOME_EXPIRED 5u
+#define VAULT_PROTECTED_OUTCOME_LOCKED 6u
+#define VAULT_PROTECTED_OUTCOME_INTERRUPTED 7u
+#define VAULT_PROTECTED_OUTCOME_BUSY 8u
+#define VAULT_PROTECTED_OUTCOME_DENIED 9u
+#define VAULT_PROTECTED_OUTCOME_STORAGE 10u
+#define VAULT_PROTECTED_OUTCOME_ABSENT 11u
+#define VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN 12u
+#define VAULT_PROTECTED_OUTCOME_INVALID_REQUEST 13u
+#define VAULT_PROTECTED_REASON_USER 1u
+#define VAULT_PROTECTED_REASON_BACKGROUND 2u
+#define VAULT_PROTECTED_REASON_LOCK 3u
+#define VAULT_PROTECTED_REASON_EXPIRED 4u
+#define VAULT_PROTECTED_REASON_DETACHED 5u
+#define VAULT_PROTECTED_RESULT_OK_PRE_COMMIT 1u
+#define VAULT_PROTECTED_RESULT_OK_COMMITTED 2u
+#define VAULT_PROTECTED_RESULT_FAILED 3u
+#define VAULT_PROTECTED_RESULT_UNCERTAIN 4u
+#define VAULT_PROTECTED_RESULT_PANIC 5u
+#define VAULT_PROTECTED_FLAG_RELEASE_PENDING 1u
+#define VAULT_PROTECTED_FLAG_CLEANUP_UNCERTAIN 2u
+#define VAULT_PROTECTED_FLAG_HIDDEN_CLOSING 4u
+#define VAULT_PROTECTED_FLAG_RETIRED 8u
+#define VAULT_PROTECTED_FLAG_SLOT_FREE 16u
+#define VAULT_SWITCH_PHASE_NONE 0u
+#define VAULT_SWITCH_PHASE_AUTHORIZING 1u
+#define VAULT_SWITCH_PHASE_STAGING 2u
+#define VAULT_SWITCH_PHASE_PREPARING 3u
+#define VAULT_SWITCH_PHASE_COMMITTING 4u
+#define VAULT_SWITCH_PHASE_SETTLING 5u
+#define VAULT_SWITCH_PHASE_CANCELLING 6u
+#define VAULT_SWITCH_PHASE_TERMINAL 7u
+#define VAULT_SWITCH_ACTION_NONE 0u
+#define VAULT_SWITCH_ACTION_AUTHORIZE 1u
+#define VAULT_SWITCH_ACTION_BEGIN 2u
+#define VAULT_SWITCH_ACTION_PREPARE 4u
+#define VAULT_SWITCH_ACTION_COMMIT 8u
+#define VAULT_SWITCH_ACTION_SETTLE 16u
+#define VAULT_SWITCH_ACTION_CANCEL 32u
+#define VAULT_SWITCH_ACTION_RETIRE 64u
+#define VAULT_SWITCH_STEP_AUTHORIZED 1u
+#define VAULT_SWITCH_STEP_STAGED_CACHED 2u
+#define VAULT_SWITCH_STEP_STAGED_READ 3u
+#define VAULT_SWITCH_STEP_PREPARED 4u
+#define VAULT_SWITCH_STEP_COMMIT_BEGIN 5u
+#define VAULT_SWITCH_STEP_COMMITTED 6u
+#define VAULT_SWITCH_STEP_SETTLED 7u
+#define VAULT_SWITCH_STEP_STATUS_OK 1u
+#define VAULT_SWITCH_STEP_STATUS_FAILED 2u
+#define VAULT_SWITCH_STEP_STATUS_UNCERTAIN 3u
+#define VAULT_SWITCH_STEP_STATUS_PANIC 4u
+#define VAULT_SWITCH_FLAG_RELEASE_PENDING 1u
+#define VAULT_SWITCH_FLAG_REQUIRES_READ 2u
+#define VAULT_SWITCH_FLAG_HIDDEN_CLOSING 4u
+#define VAULT_SWITCH_FLAG_CLEANUP_UNCERTAIN 8u
+#define VAULT_SWITCH_FLAG_SLOT_FREE 16u
+#define VAULT_REVEAL_PHASE_NONE 0u
+#define VAULT_REVEAL_PHASE_AUTHORIZING 1u
+#define VAULT_REVEAL_PHASE_RENDERING 2u
+#define VAULT_REVEAL_PHASE_READY 3u
+#define VAULT_REVEAL_PHASE_CANCELLING 4u
+#define VAULT_REVEAL_PHASE_TERMINAL 5u
+#define VAULT_REVEAL_ACTION_NONE 0u
+#define VAULT_REVEAL_ACTION_AUTHORIZE 1u
+#define VAULT_REVEAL_ACTION_RENDER 2u
+#define VAULT_REVEAL_ACTION_SHOW 4u
+#define VAULT_REVEAL_ACTION_CANCEL 8u
+#define VAULT_REVEAL_ACTION_RETIRE 16u
+#define VAULT_REVEAL_FLAG_RELEASE_PENDING 1u
+#define VAULT_REVEAL_FLAG_READY 2u
+#define VAULT_REVEAL_FLAG_CONSUMED 4u
+#define VAULT_REVEAL_FLAG_HIDDEN_CLOSING 8u
+#define VAULT_REVEAL_FLAG_CLEANUP_UNCERTAIN 16u
+#define VAULT_REVEAL_FLAG_SLOT_FREE 32u
+#define VAULT_REVEAL_STEP_AUTHORIZED 1u
+#define VAULT_REVEAL_STEP_RENDER_FAILED 2u
+#define VAULT_REVEAL_STEP_RENDER_UNCERTAIN 3u
+#define VAULT_REVEAL_STEP_RENDER_PANIC 4u
 #define VAULT_SETUP_FEEDBACK_NONE 0u
 #define VAULT_SETUP_FEEDBACK_INVALID_WORDS 1u
 #define VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED 2u
@@ -1522,6 +1621,15 @@ VaultLifecycleResult vault_credential_cancel(uint64_t ticket, uint32_t reason,
     uint64_t now_ms);
 /* Takes the one-use grant/continuation after a completed step exactly once. */
 uint32_t vault_credential_take_grant(uint64_t ticket, uint8_t *out, uint64_t now_ms);
+/* Bounded authorized read for a completed selected-wallet re-authorization
+ * (kinds 4..=7): consumes the flow's terminal one-use grant with wallet
+ * command 5, releases it with command 10 after dropping the Viewing lock, and
+ * returns the bounded 80-byte protected record in bytes. Free with
+ * vault_mobile_free. */
+VaultCredentialWork vault_credential_authorized_read(uint64_t ticket,
+    const uint8_t *root, size_t root_len,
+    const uint8_t *intent, size_t intent_len,
+    uint64_t now_ms);
 /* The process camera slot. One slot exists; native never names a scan alias.
  * vault_camera_reserve registers a view by live work ticket and view id and
  * returns the camera id in ticket. CAMERA_CHANGED tells native to read the
@@ -1895,6 +2003,115 @@ VaultLifecycleResult vault_addition_ack(uint64_t ticket, uint32_t revision,
     uint64_t now_ms);
 VaultLifecycleResult vault_addition_effects_done(uint64_t ticket, uint32_t revision,
     uint32_t facts, uint64_t now_ms);
+
+/* Single-slot owner keeping protected operations mutually exclusive. Reuses
+ * CREDENTIAL_CHANGED (bit 30). retry_delay_ms == 0 means act now; > 0 means
+ * wait and send WAKE; a held action is not acknowledged before it runs. While
+ * VAULT_PROTECTED_FLAG_RELEASE_PENDING is set, an in-flight worker/release can
+ * still change or finalize the outcome. The first cancel/expiry/background/
+ * Lock/detach reason wins. A 120-second sleep-inclusive total limit ends lost
+ * native work as VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN, requests Lock and
+ * frees the slot. CANCEL reports VAULT_PROTECTED_ACTION_CANCEL even when no
+ * worker was started; cancel reports the terminal outcome once no release is
+ * pending. Slot begin refuses while an ended credential/settings/rename release
+ * or the setup addition decision runs; credential, settings, rename, setup,
+ * extra-word and addition refuse while the slot is busy, except the credential
+ * belonging to the active slot ticket. */
+typedef struct VaultProtectedSnapshot {
+  uint64_t ticket;
+  uint32_t intent;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultProtectedSnapshot;
+VaultLifecycleResult vault_protected_begin(uint64_t ticket, uint32_t intent,
+    uint64_t now_ms, uint32_t facts);
+VaultProtectedSnapshot vault_protected_snapshot(uint64_t ticket);
+VaultLifecycleResult vault_protected_begin_work(uint64_t ticket,
+    uint32_t commit_sent, uint64_t now_ms);
+VaultLifecycleResult vault_protected_work_done(uint64_t ticket,
+    uint32_t result, uint64_t now_ms);
+VaultLifecycleResult vault_protected_cancel(uint64_t ticket, uint32_t reason,
+    uint64_t now_ms);
+VaultLifecycleResult vault_protected_ack(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+uint32_t vault_protected_is_slot_free(void);
+
+/* Protected network-switch coordinator over the single protected slot and
+ * existing vault_credential_* kind-7 verification-only proof. Reuses bit 30.
+ * AUTHORIZED checks the bound fresh proof before staging. BEGIN is held until
+ * ACTIVE and has no started worker while held; ACTIVE starts it. A cancel,
+ * Lock, background, deadline or ticket end while a worker runs reports
+ * VAULT_SWITCH_ACTION_CANCEL and the real commit refuses, including inside the
+ * post-retirement commit window. First cancel reason wins. Lost native work at
+ * the total limit ends CLEANUP_UNCERTAIN with Lock and a free slot; a durable
+ * commit settles as COMPLETED. */
+typedef struct VaultSwitchSnapshot {
+  uint64_t ticket;
+  uint32_t target;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultSwitchSnapshot;
+VaultLifecycleResult vault_protected_switch_begin(uint64_t ticket,
+    uint32_t target, uint64_t now_ms, uint32_t facts);
+VaultSwitchSnapshot vault_protected_switch_snapshot(uint64_t ticket);
+VaultLifecycleResult vault_protected_switch_step(uint64_t ticket,
+    uint32_t step, uint32_t status, uint64_t now_ms);
+VaultLifecycleResult vault_protected_switch_cancel(uint64_t ticket,
+    uint32_t reason, uint64_t now_ms);
+VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
+    uint32_t revision, uint64_t now_ms);
+
+/* Protected account and receive-address reveal coordinator over the single
+ * protected slot. Reuses bit 30. One-time read erases the buffer on every exit.
+ * Step AUTHORIZED checks the reveal proof itself and otherwise refuses DENIED:
+ * no proof, no account. A held RENDER while inactive owns no started worker;
+ * ACTIVE calls begin_work and marks release pending. Cancel, background, Lock,
+ * detach or deadline while held ends at once; first cancel reason wins. Lost
+ * native work at the total limit ends CLEANUP_UNCERTAIN with Lock and a free
+ * slot. A held action is not acknowledged before it runs. CANCEL reports
+ * VAULT_REVEAL_ACTION_CANCEL even when nothing started. Plain account QR output
+ * is capped at 1,536 bytes; receive-address and Quantum-Safe display JSON are
+ * capped at 96 KiB. */
+typedef struct VaultRevealSnapshot {
+  uint64_t ticket;
+  uint32_t intent;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultRevealSnapshot;
+typedef struct VaultRevealReadResult {
+  uint32_t status;
+  uint32_t outcome;
+  uint32_t revision;
+  size_t bytes_written;
+} VaultRevealReadResult;
+VaultLifecycleResult vault_protected_reveal_begin(uint64_t ticket,
+    uint32_t intent, uint64_t now_ms, uint32_t facts);
+VaultRevealSnapshot vault_protected_reveal_snapshot(uint64_t ticket);
+VaultLifecycleResult vault_protected_reveal_step(uint64_t ticket,
+    uint32_t step, uint64_t now_ms);
+VaultLifecycleResult vault_protected_reveal_store(uint64_t ticket,
+    const uint8_t *bytes, size_t len, uint64_t now_ms);
+VaultRevealReadResult vault_protected_reveal_read(uint64_t ticket,
+    uint8_t *out, size_t out_cap, size_t *out_len, uint64_t now_ms);
+VaultLifecycleResult vault_protected_reveal_cancel(uint64_t ticket,
+    uint32_t reason, uint64_t now_ms);
+VaultLifecycleResult vault_protected_reveal_ack(uint64_t ticket,
+    uint32_t revision, uint64_t now_ms);
 
 #ifdef __cplusplus
 }
