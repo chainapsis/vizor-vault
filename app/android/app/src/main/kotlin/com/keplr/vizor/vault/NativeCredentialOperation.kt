@@ -333,8 +333,6 @@ internal class NativeCredentialOperation(
     private var retiring = false
     private var request: NativeCredentialRequest? = null
     private var started = false
-    private var promptPurpose: Int? = null
-    private var promptMethod: Int? = null
     private var issuedToken: ByteArray? = null
     private var dispatching = false
     private var workerBusy = false
@@ -452,16 +450,18 @@ internal class NativeCredentialOperation(
             }
             if (pending != null) { reply(failed(CredentialOperationFailure.BUSY)); return }
             val active = request
-            val purpose = promptPurpose
-            val method = promptMethod
-            if (!started || active == null || purpose == null || method == null) {
+            if (!started || active == null) {
                 reply(failed(CredentialOperationFailure.STALE_OPERATION)); return
             }
+            val prompt = try { backend.prompt(ticket) } catch (_: Exception) {
+                reply(failed(CredentialOperationFailure.STALE_OPERATION)); return
+            }
+            val purpose = prompt.purpose
             val expectedCommit = purpose == CredentialPurpose.SET || purpose == CredentialPurpose.CONFIRM
             if (command.commit != expectedCommit) {
                 denyWithoutComparison(reply); return
             }
-            val switched = command.method.wire.toInt() != method
+            val switched = command.method.wire.toInt() != prompt.method
             if (switched && !(active.kind == CredentialKind.UNLOCK && purpose == CredentialPurpose.UNLOCK)) {
                 denyWithoutComparison(reply); return
             }
@@ -493,7 +493,6 @@ internal class NativeCredentialOperation(
                 credential.clear(); candidate.clear()
                 reply(failed(CredentialOperationFailure.INVALID_REQUEST)); return
             }
-            if (switched) promptMethod = command.method.wire.toInt()
             pending = reply
             lastRepeatableAction = 0
             val result = try {
@@ -511,6 +510,11 @@ internal class NativeCredentialOperation(
                 return
             }
             if (snap.action != 0) {
+                if (snap.action == CredentialAction.PROMPT &&
+                    !(active.kind == CredentialKind.SETUP && prompt.purpose == CredentialPurpose.SET &&
+                        command.method == WalletCredentialMethod.PIN)) {
+                    credential.clear(); candidate.clear()
+                }
                 applyAndDispatch(result)
                 return
             }
@@ -533,7 +537,6 @@ internal class NativeCredentialOperation(
         // A wrong wire method/phase is refused before Rust compares any bytes.
         reply(failed(CredentialOperationFailure.DENIED))
         credential.clear(); candidate.clear()
-        promptPurpose = null; promptMethod = null
         startCancel(CredentialReason.USER)
     }
 
@@ -551,11 +554,9 @@ internal class NativeCredentialOperation(
             finish(failed(CredentialOperationFailure.STALE_OPERATION)); return
         }
         if (active.kind == CredentialKind.SETUP && active.onRewind != null &&
-            promptPurpose == CredentialPurpose.CONFIRM) {
+            runCatching { backend.prompt(ticket).purpose }.getOrNull() == CredentialPurpose.CONFIRM) {
             rewindSetupChild(active); return
         }
-        promptPurpose = null
-        promptMethod = null
         if (!workerBusy) { credential.clear(); candidate.clear() }
         if (!terminalDelivered && !terminalScheduled) startCancel(CredentialReason.USER)
     }
@@ -580,7 +581,6 @@ internal class NativeCredentialOperation(
         } catch (_: Exception) {
             finish(failed(CredentialOperationFailure.CLEANUP_UNCERTAIN)); return
         }
-        promptPurpose = null; promptMethod = null
         credential.clear(); candidate.clear()
         try { active.onRewind?.invoke() } catch (_: Exception) {
             finish(failed(CredentialOperationFailure.CLEANUP_UNCERTAIN))
@@ -726,7 +726,6 @@ internal class NativeCredentialOperation(
     }
 
     private fun issuePrompt(revision: Int) {
-        credential.clear(); candidate.clear()
         if (!safe() || !current()) return
         val reply = pending
         if (reply == null) {
@@ -760,15 +759,15 @@ internal class NativeCredentialOperation(
             CredentialFeedback.BIOMETRICS_LOCKED_OUT -> "biometricsLockedOut"
             else -> { failFlow(CredentialOutcome.STORAGE); return }
         }
+        if (prompt.delayMs !in 0L..3_600_000L) {
+            failFlow(CredentialOutcome.STORAGE); return
+        }
         val token = try { backend.token(ticket) } catch (_: Exception) {
             failFlow(CredentialOutcome.STORAGE); return
         }
-        val delay = prompt.delayMs.coerceIn(0L, 3_600_000L)
         issuedToken?.fill(0)
         issuedToken = token
-        val step = CredentialOperationStep.Need(operation, purpose, method, delay, token, feedback)
-        promptPurpose = prompt.purpose
-        promptMethod = prompt.method
+        val step = CredentialOperationStep.Need(operation, purpose, method, prompt.delayMs, token, feedback)
         pending = null
         try {
             reply(step)
@@ -801,10 +800,14 @@ internal class NativeCredentialOperation(
         if (biometricRevision != revision) return
         biometricRevision = null
         biometricPrompt = null
-        val result = try {
-            backend.biometricDone(ticket, revision, outcome, effects.now())
-        } catch (_: Exception) { LifecycleResult.lost }
-        applyAndDispatch(result)
+        if (!submitWorker {
+            val result = try {
+                backend.biometricDone(ticket, revision, outcome, effects.now())
+            } catch (_: Exception) { LifecycleResult.lost }
+            effects.main {
+                if (!disposed && !terminalDelivered) applyAndDispatch(result)
+            }
+        }) refusedDispatch()
     }
 
     private fun runProbe(revision: Int) {
@@ -996,7 +999,6 @@ internal class NativeCredentialOperation(
         terminalDelivered = true
         cleanupFailed = cleanupFailed || outcome == CredentialOutcome.CLEANUP_UNCERTAIN
         nativeBiometricRetired = credentialBiometricRetired(outcome)
-        promptPurpose = null; promptMethod = null
         issuedToken?.fill(0); issuedToken = null
         credential.clear(); candidate.clear()
         runCatching { biometricPrompt?.close() }

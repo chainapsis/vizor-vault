@@ -23,6 +23,7 @@ class NativeCredentialOperationTest {
     }
 
     private class RelayEffects(private val scheduler: RelayScheduler) : NativeCredentialEffects {
+        var rejectWorker = false
         var now = 1_000L
         var facts = AdmissionFact.FOREGROUND or AdmissionFact.DEVICE_SAFE
         var clock = ByteArray(24) { 1 }
@@ -56,7 +57,10 @@ class NativeCredentialOperationTest {
         override fun facts() = facts
         override fun clock() = clock
         override fun main(block: () -> Unit) = scheduler.main(block)
-        override fun worker(block: () -> Unit) = scheduler.worker(block)
+        override fun worker(block: () -> Unit) {
+            if (rejectWorker) throw java.util.concurrent.RejectedExecutionException()
+            scheduler.worker(block)
+        }
         override fun apply(result: LifecycleResult) { applied += result }
         override fun ensureStorage() = ensureStorageResult
         override fun releaseGrant(token: ByteArray): Boolean {
@@ -255,11 +259,11 @@ class NativeCredentialOperationTest {
         }
     }
 
-    private class Fixture {
+    private class Fixture(val rejectWork: Boolean = false) {
         val scheduler = RelayScheduler()
         val work = TestPrivateWork()
         val workEffects = PrivateWorkEffects { work }
-        val effects = RelayEffects(scheduler)
+        val effects = RelayEffects(scheduler).also { it.rejectWorker = rejectWork }
         val backend = RelayBackend()
         val replies = mutableListOf<CredentialOperationStep>()
         val terminals = mutableListOf<Int>()
@@ -723,6 +727,24 @@ class NativeCredentialOperationTest {
         owner.close()
     }
 
+    @Test fun refusedWorkerDispatchEndsTheFlowWithCleanupAfterPrompt() {
+        val f = Fixture()
+        val owner = f.owner()
+        var terminal = -1
+        f.start(owner, onTerminal = { code, grant ->
+            terminal = code
+            grant?.fill(0)
+            owner.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+        })
+        f.effects.rejectWorker = true
+        owner.retire("background")
+        assertEquals(CredentialOutcome.CLEANUP_UNCERTAIN, terminal)
+        assertFalse(owner.hasPrivateWork)
+        assertTrue(f.work.pending.isEmpty())
+        assertTrue(f.work.faulted)
+        owner.close()
+    }
+
     @Test fun lifecycleWakeDispatchesCancelActionOnceAndExpires() {
         val f = Fixture()
         val owner = f.owner()
@@ -905,6 +927,50 @@ class NativeCredentialOperationTest {
         assertEquals(listOf(CredentialReason.USER), badFeedback.backend.cancelReasons)
         assertTrue(badFeedback.replies.single() is CredentialOperationStep.Failed)
         feedbackOwner.close()
+    }
+
+    @Test fun promptFeedbackCodesMapToTheirExactWireValues() {
+        for ((code, wire) in listOf(
+            CredentialFeedback.NONE to "none",
+            CredentialFeedback.MISMATCH to "mismatch",
+            CredentialFeedback.CONFIRMATION_MISMATCH to "confirmationMismatch",
+            CredentialFeedback.DUPLICATE to "duplicate",
+            CredentialFeedback.BIOMETRIC_CANCELLED to "biometricCancelled",
+            CredentialFeedback.BIOMETRICS_UNAVAILABLE to "biometricsUnavailable",
+            CredentialFeedback.BIOMETRICS_LOCKED_OUT to "biometricsLockedOut",
+        )) {
+            val f = Fixture()
+            val owner = f.owner()
+            f.backend.prompt = NativeCredentialPrompt(
+                CredentialPurpose.UNLOCK, CredentialMethod.PIN, code, 0,
+            )
+            f.start(owner)
+            val need = f.replies.single() as CredentialOperationStep.Need
+            assertEquals(wire, need.fields()["feedback"])
+            owner.retire("background")
+            f.drain()
+            owner.close()
+        }
+    }
+
+    @Test fun completedRetiredOutcomeMarksOnlyOneSuccessfulDoneReceipt() {
+        val f = Fixture()
+        val owner = f.owner()
+        val submitReplies = mutableListOf<CredentialOperationStep>()
+        f.start(owner, grantUse = NativeCredentialGrantUse.RELEASE)
+        f.backend.submitBehavior = { ticket, _, _ ->
+            f.backend.snap = NativeCredentialSnapshot(
+                ticket, 0, 2, CredentialOutcome.COMPLETED_CHANGED_RETIRED,
+            )
+            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        }
+        assertNull(f.submit(owner) { submitReplies += it })
+        f.drain()
+        val done = submitReplies.single() as CredentialOperationStep.Done
+        val result = done.fields()["result"] as Map<*, *>
+        assertEquals("completed", result["outcome"])
+        assertEquals(true, result["biometricEnrollmentRetired"])
+        owner.close()
     }
 
     @Test fun outcomeMappingIsExhaustiveAndNeverGuessesSuccess() {
