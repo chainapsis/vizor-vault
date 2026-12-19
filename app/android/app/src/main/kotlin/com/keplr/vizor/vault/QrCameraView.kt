@@ -188,6 +188,10 @@ internal class QrCameraView(
 
     private fun currentLease(): RustCameraLease? = lease?.takeIf { !disposed && !closed }
 
+    private fun stillCurrent(current: RustCameraLease): Boolean =
+        !closed && !disposed && !paused && !fenced &&
+            lease?.cameraId == current.cameraId && activity.ownsCameraLease(current)
+
     private fun bindCamera(completion: () -> Unit) {
         val finish = once(completion)
         val current = lease ?: run { finish(); return }
@@ -533,13 +537,18 @@ internal class QrCameraView(
                             postFatal("camera_resource_limit"); return
                         }
                         if (fragment.any { it.code > 127 }) {
-                            mainHandler.post { frameAdmission(current)?.let { activity.unsupportedUnifiedCamera(it) } }
+                            mainHandler.post {
+                                if (stillCurrent(current)) {
+                                    frameAdmission(current)?.let { activity.unsupportedUnifiedCamera(it) }
+                                }
+                            }
                             return
                         }
                         val bytes = fragment.toByteArray(Charsets.US_ASCII)
                         delivered = true
                         mainHandler.post {
                             try {
+                                if (!stillCurrent(current)) return@post
                                 val ad = frameAdmission(current)
                                 val terminal = ad != null && activity.acceptUnifiedCamera(ad, bytes)
                                 if (!terminal) lastFragment = null
@@ -552,6 +561,7 @@ internal class QrCameraView(
                         delivered = true
                         mainHandler.post {
                             try {
+                                if (!stillCurrent(current)) return@post
                                 val ad = frameAdmission(current)
                                 val accepted = ad != null && activity.acceptAddressCamera(ad, fragment)
                                 if (accepted) {
@@ -568,6 +578,7 @@ internal class QrCameraView(
                         delivered = true
                         mainHandler.post {
                             try {
+                                if (!stillCurrent(current)) return@post
                                 val ad = frameAdmission(current)
                                 val response = ad?.let { activity.dispatchCameraFrame(it, command) }
                                 if (response == null) {
