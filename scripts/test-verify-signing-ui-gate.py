@@ -595,6 +595,40 @@ class SigningUiGateTest(unittest.TestCase):
             with self.assertRaises(ios["AdapterError"]):
                 validate(value, profile, [8, 3])
 
+    def test_android_second_request_cancellation_observation_is_checked(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        validate = android["validate_second_request_cancellation"]
+        observed = {
+            "selectedPayloadReadsBefore": 1,
+            "selectedPayloadReadsAfter": 1,
+            "selectedPayloadReadDelta": 0,
+            "backActionReturned": True,
+        }
+        validate(observed, "ordinary")
+        for invocation in ("independent", "pq16", "voting-single", "voting-multi"):
+            validate(None, invocation)
+            with self.assertRaises(android["AdapterError"]):
+                validate(observed, invocation)
+        for field, value in (
+            ("selectedPayloadReadsBefore", 0), ("selectedPayloadReadsBefore", 2),
+            ("selectedPayloadReadsBefore", True), ("selectedPayloadReadsAfter", 0),
+            ("selectedPayloadReadsAfter", 2), ("selectedPayloadReadDelta", 1),
+            ("backActionReturned", False), ("backActionReturned", 1),
+            ("backActionReturned", None),
+        ):
+            changed = copy.deepcopy(observed)
+            changed[field] = value
+            with self.subTest(field=field, value=value), \
+                    self.assertRaises(android["AdapterError"]):
+                validate(changed, "ordinary")
+        for mutated in (
+            None,
+            {key: value for key, value in observed.items() if key != "backActionReturned"},
+            {**observed, "extra": 0},
+        ):
+            with self.subTest(mutated=mutated), self.assertRaises(android["AdapterError"]):
+                validate(mutated, "ordinary")
+
     def test_valid_exact_result_passes(self):
         GATE["validate_result"](self.result, self.case, self.invocation, self.identity)
 

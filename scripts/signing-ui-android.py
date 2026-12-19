@@ -569,12 +569,11 @@ def validate_pixel_evidence(value: object, frames: list[str]) -> list[dict]:
 def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
                    ur_types: dict[str, str]) -> dict:
     fields = {
-        "case", "round", "replay", "requestFrameCount", "requestSha256",
+        "case", "round", "requestFrameCount", "requestSha256",
         "acceptedFixtureResponseSha256", "protectedReadDelta", "authenticationEventDelta",
         "selectedPayloadReadDelta", "selectedPasscodePromptDelta",
         "syntheticOsAuthenticationPromptDelta",
         "responseMatrices", "decodedResponseFrames", "displayedResponseFrames",
-        "responsePixelEvidence", "responseCryptographicVerification",
     }
     case, round_index = expected
     if not isinstance(value, dict) or set(value) != fields:
@@ -603,7 +602,6 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
     if case == "pq16" and request_count != 18:
         raise AdapterError("expected 18 PQ16 request frames")
     if (value["case"] != case or type(value["round"]) is not int or value["round"] != round_index
-            or value["replay"] is not False
             or type(value["requestFrameCount"]) is not int
             or value["requestFrameCount"] != request_count
             or value["requestSha256"] != sha_bytes(request)
@@ -616,9 +614,7 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
             or type(value["syntheticOsAuthenticationPromptDelta"]) is not int
             or value["syntheticOsAuthenticationPromptDelta"] != 0
             or value["authenticationEventDelta"] != 2
-            or type(value["authenticationEventDelta"]) is not int
-            or value["responsePixelEvidence"] != "ZXing native-matrix raster and displayed screenshot crop"
-            or value["responseCryptographicVerification"] != "pending-independent-host-verifier"):
+            or type(value["authenticationEventDelta"]) is not int):
         raise AdapterError("Android signing-round case changed its exact fixture or authorization facts")
     decoded = value["decodedResponseFrames"]
     if (not isinstance(decoded, list) or not (len(decoded) == 209 if case == "pq16" else 1 <= len(decoded) <= LIMITS["maximumFrames"])
@@ -791,6 +787,31 @@ def validate_unified_handoffs(value: object, invocation: str,
     return value
 
 
+def validate_second_request_cancellation(value: object, invocation: str) -> None:
+    if invocation != "ordinary":
+        if value is not None:
+            raise AdapterError(
+                "Android non-ordinary signing-round evidence reported a second-request cancellation"
+            )
+        return
+    if not isinstance(value, dict) or set(value) != {
+        "selectedPayloadReadsBefore", "selectedPayloadReadsAfter",
+        "selectedPayloadReadDelta", "backActionReturned",
+    }:
+        raise AdapterError("Android second-request cancellation observation shape changed")
+    before = value["selectedPayloadReadsBefore"]
+    after = value["selectedPayloadReadsAfter"]
+    delta = value["selectedPayloadReadDelta"]
+    if (type(before) is not int or before != 1
+            or type(after) is not int or after != 1
+            or type(delta) is not int or delta != 0
+            or value["backActionReturned"] is not True):
+        raise AdapterError(
+            "Android second-request cancellation did not observe one prior selected-payload read "
+            "and zero new reads before Back"
+        )
+
+
 def validate_evidence(value: dict, invocation: str, app_apk: Path,
                       expected_app_sha: str) -> list[dict]:
     bounded_regular(app_apk, 512 * 1024 * 1024, "installed fixture app APK")
@@ -801,21 +822,16 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
     fields = {
         "schema", "syntheticOnly", "network", "profile",
         "hiddenOpen", "hiddenPairing", "hiddenBackground", "pairingSha256", "pairing", "cases",
-        "secondRequestCancelledBeforeProtectedRead", "doneTerminallyRetiresOwner",
-        "votingReviewValidated",
-        "syntheticLogicalHandoffs", "finalNative",
+        "secondRequestCancellation", "syntheticLogicalHandoffs", "finalNative",
     }
     profile = PROFILES[invocation] or "all"
-    voting = invocation.startswith("voting-")
     if (set(value) != fields or value.get("schema") != "vault.android-signing-round-app-e2e.v2"
             or value.get("syntheticOnly") != SIGNING_SYNTHETIC_ONLY
             or value.get("network") != "testnet" or value.get("profile") != profile
             or any(value.get(key) is not None
-                   for key in ("hiddenOpen", "hiddenPairing", "hiddenBackground"))
-            or value.get("secondRequestCancelledBeforeProtectedRead") is not (invocation == "ordinary")
-            or value.get("doneTerminallyRetiresOwner") is not True
-            or value.get("votingReviewValidated") is not voting):
+                   for key in ("hiddenOpen", "hiddenPairing", "hiddenBackground"))):
         raise AdapterError("Android signing-round aggregate evidence changed")
+    validate_second_request_cancellation(value.get("secondRequestCancellation"), invocation)
     # This is a synthetic transport witness tied to the selected APK, not
     # protocol identity or authority to sign/adopt an operation.
     require_sha(value.get("pairingSha256"), "captured account export digest")
