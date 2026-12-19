@@ -25,13 +25,15 @@ use zeroize::{Zeroize, Zeroizing};
 /// Native reads the setup snapshot and executes its ordered action.
 pub const LIFECYCLE_EFFECT_SETUP_CHANGED: u32 = 1 << 31;
 
-/// Setup result events. They carry only scalars; results that need an action
-/// revision use the matching `vault_setup_*` call with the revision.
-pub const LIFECYCLE_SETUP_EFFECTS_DONE: u32 = 80;
+/// Cover and teardown facts delivered on the shared lifecycle event entry.
+/// Results that have a data call (retire cleanup, step results, erasure)
+/// never use an event; these three stay events because native observes them
+/// as OS/lifecycle transitions with no action revision or bytes: FLOW_END is
+/// native teardown of the setup ticket, SUSPEND/RESUME are cover raised and
+/// lowered (distinct from Dart's revisioned RESUME_DISPLAY action).
 pub const LIFECYCLE_SETUP_FLOW_END: u32 = 81;
 pub const LIFECYCLE_SETUP_SUSPEND: u32 = 82;
 pub const LIFECYCLE_SETUP_RESUME: u32 = 83;
-pub const LIFECYCLE_SETUP_WORK_FAILED: u32 = 84;
 
 pub const VAULT_SETUP_MODE_CREATE: u32 = 1;
 pub const VAULT_SETUP_MODE_RESTORE: u32 = 2;
@@ -266,8 +268,6 @@ struct SaveState {
     authorization: Zeroizing<Vec<u8>>,
     cancel_reason: Option<RevokeReason>,
     committed: bool,
-    late_revision: u32,
-    late_step: u32,
 }
 
 impl SaveState {
@@ -282,8 +282,6 @@ impl SaveState {
             authorization,
             cancel_reason: None,
             committed: false,
-            late_revision: 0,
-            late_step: VAULT_SETUP_WORK_NONE,
         }
     }
 
@@ -350,7 +348,11 @@ struct SetupFlow {
     awaiting_erase: bool,
     after_erase: AfterErase,
     save: Option<SaveState>,
-    late_save: Option<SaveState>,
+    saved_committed: bool,
+    /// An in-flight commit or acknowledgement whose reply may still prove a
+    /// durable change after the flow already ended uncertain. Only the step
+    /// and action revision are kept; it holds no secret.
+    late_save: Option<(u32, u32)>,
     input: RecoveryInput,
     feedback: u32,
     cleanup: u32,
@@ -401,6 +403,7 @@ impl SetupFlow {
             awaiting_erase: false,
             after_erase: AfterErase::None,
             save: None,
+            saved_committed: false,
             late_save: None,
             input: RecoveryInput::default(),
             feedback: VAULT_SETUP_FEEDBACK_NONE,
@@ -482,7 +485,7 @@ impl SetupFlow {
         if borrow_open {
             flags |= VAULT_SETUP_FLAG_BORROW_OPEN;
         }
-        if self.save.as_ref().is_some_and(|save| save.committed) {
+        if self.saved_committed {
             flags |= VAULT_SETUP_FLAG_SAVE_COMMITTED;
         }
         if self.retired {
@@ -549,7 +552,13 @@ impl SetupFlows {
         self.flow.as_ref().and_then(|flow| flow.wake(now_ms))
     }
 
-    pub(super) fn observe(&mut self, event: AutoLockEvent, now_ms: u64, lock: bool) {
+    pub(super) fn observe(
+        &mut self,
+        words: &mut WordBorrows,
+        event: AutoLockEvent,
+        now_ms: u64,
+        lock: bool,
+    ) {
         let Some(flow) = self.flow.as_mut() else {
             return;
         };
@@ -564,7 +573,7 @@ impl SetupFlows {
             _ => None,
         };
         if let Some(reason) = reason {
-            revoke(flow, reason, now_ms);
+            revoke(flow, words, reason, now_ms);
         }
     }
 
@@ -587,7 +596,7 @@ impl SetupFlows {
         }
         flow.now_ms = now_ms;
         let mut terminal_now = false;
-        let mut retired_late = false;
+        let mut retired_late = None;
         if let Some(save) = flow.save.as_mut() {
             if now_ms >= save.deadline_ms && save.cancel_reason.is_none() {
                 save.cancel_reason = Some(RevokeReason::Expired);
@@ -595,9 +604,7 @@ impl SetupFlows {
                 if save.step < VAULT_SETUP_WORK_SAVE_COMMIT {
                     terminal_now = true;
                 } else {
-                    save.late_revision = flow.revision;
-                    save.late_step = save.step;
-                    retired_late = true;
+                    retired_late = Some((save.step, flow.revision));
                 }
             } else if save.retry_at_ms > 0 && now_ms >= save.retry_at_ms && flow.action == 0 {
                 save.retry_at_ms = 0;
@@ -608,8 +615,10 @@ impl SetupFlows {
         }
         if terminal_now {
             terminal_after_deadline(flow, RevokeReason::Expired);
-        } else if retired_late {
-            let late = flow.save.take();
+        } else if let Some(late) = retired_late {
+            if let Some(mut save) = flow.save.take() {
+                save.clear_secrets();
+            }
             flow.settle(
                 Phase::Failed,
                 VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN,
@@ -617,7 +626,7 @@ impl SetupFlows {
                 VAULT_SETUP_ACTION_RETIRE,
             );
             flow.cleanup = 2;
-            flow.late_save = late;
+            flow.late_save = Some(late);
         }
         flow.resend || flow.pending_effect()
     }
@@ -922,7 +931,12 @@ fn fail(flow: &mut SetupFlow, phase: Phase, outcome: u32, refusal: u32) {
 /// Ends the flow at once on user cancel, Lock, background or destroy. An
 /// accepted durable save is allowed to answer later; every other step ends
 /// synchronously in Rust and asks native to retire its owners.
-fn revoke(flow: &mut SetupFlow, reason: RevokeReason, now_ms: u64) {
+fn revoke(
+    flow: &mut SetupFlow,
+    words: &mut WordBorrows,
+    reason: RevokeReason,
+    now_ms: u64,
+) {
     flow.now_ms = now_ms;
     flow.input.clear();
     if flow.phase == Phase::Saving
@@ -952,7 +966,27 @@ fn revoke(flow: &mut SetupFlow, reason: RevokeReason, now_ms: u64) {
     } else {
         Phase::Failed
     };
-    flow.settle(phase, outcome, reason.refusal(), VAULT_SETUP_ACTION_RETIRE);
+    let refusal = reason.refusal();
+    if words.view().is_some() {
+        // Closing a displayed borrow is the first effect even when main is
+        // blocked: wipe the native packet, report the actual result, then
+        // retire the rest of the terminal owners.
+        words.begin_erase(flow.ticket, reason.cause());
+        flow.settle(
+            phase,
+            outcome,
+            refusal,
+            VAULT_SETUP_ACTION_SECRET_ERASE,
+        );
+        flow.awaiting_erase = true;
+        flow.after_erase = AfterErase::Terminal {
+            phase,
+            outcome,
+            refusal,
+        };
+    } else {
+        flow.settle(phase, outcome, refusal, VAULT_SETUP_ACTION_RETIRE);
+    }
     if let Some(mut save) = flow.save.take() {
         save.clear_secrets();
     }
@@ -1032,43 +1066,51 @@ fn poll_child() {
 // Lifecycle events.
 // ---------------------------------------------------------------------------
 
+/// Reports that native retired the setup owners. `facts` carries the known
+/// facts, including `VAULT_FACT_CLEANUP_FAULT` when the retire did not confirm.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_setup_effects_done(
+    ticket: u64,
+    facts: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    if crate::round_api::validate_now_ms(now_ms).is_err() || facts & !KNOWN_FACTS != 0 {
+        return invalid_input_result();
+    }
+    let fault = facts & VAULT_FACT_CLEANUP_FAULT != 0;
+    let Ok(mut owner) = healthy_lock() else {
+        return refused_result(VAULT_SETUP_OUTCOME_STORAGE);
+    };
+    let Some(flow) = owner.setup.flow.as_mut() else {
+        return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
+    };
+    if flow.ticket != ticket {
+        return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
+    }
+    flow.now_ms = now_ms;
+    flow.retired = true;
+    flow.cleanup = if fault { 2 } else { 1 };
+    if fault {
+        flow.refusal = VAULT_SETUP_REFUSAL_STORAGE;
+        flow.quiz_cleanup_clean = false;
+        if flow.outcome != VAULT_SETUP_OUTCOME_COMPLETED {
+            flow.outcome = VAULT_SETUP_OUTCOME_STORAGE;
+            flow.phase = Phase::Failed;
+        }
+    }
+    if flow.action == VAULT_SETUP_ACTION_RETIRE {
+        flow.action = 0;
+        flow.unacked = false;
+    }
+    let reply = flow.outcome;
+    result_for(flow, reply, now_ms)
+}
+
 pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
     match event {
-        LIFECYCLE_SETUP_EFFECTS_DONE => {
-            if facts & !KNOWN_FACTS != 0 {
-                return invalid_input_result();
-            }
-            let fault = facts & VAULT_FACT_CLEANUP_FAULT != 0;
-            let Ok(mut owner) = healthy_lock() else {
-                return refused_result(VAULT_SETUP_OUTCOME_STORAGE);
-            };
-            let Some(flow) = owner.setup.flow.as_mut() else {
-                return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
-            };
-            if flow.ticket != ticket {
-                return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
-            }
-            flow.now_ms = now_ms;
-            flow.retired = true;
-            flow.cleanup = if fault { 2 } else { 1 };
-            if fault {
-                flow.refusal = VAULT_SETUP_REFUSAL_STORAGE;
-                flow.quiz_cleanup_clean = false;
-                if flow.outcome != VAULT_SETUP_OUTCOME_COMPLETED {
-                    flow.outcome = VAULT_SETUP_OUTCOME_STORAGE;
-                    flow.phase = Phase::Failed;
-                }
-            }
-            if flow.action == VAULT_SETUP_ACTION_RETIRE {
-                flow.action = 0;
-                flow.unacked = false;
-            }
-            let reply = flow.outcome;
-            result_for(flow, reply, now_ms)
-        }
         LIFECYCLE_SETUP_FLOW_END => {
             if facts & !KNOWN_FACTS != 0 {
                 return invalid_input_result();
@@ -1076,7 +1118,8 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
             let Ok(mut owner) = healthy_lock() else {
                 return refused_result(VAULT_SETUP_OUTCOME_STORAGE);
             };
-            let Some(flow) = owner.setup.flow.as_mut() else {
+            let ViewingOwner { setup, words, .. } = &mut *owner;
+            let Some(flow) = setup.flow.as_mut() else {
                 return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
             };
             if flow.ticket != ticket {
@@ -1084,7 +1127,7 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
             }
             flow.now_ms = now_ms;
             if flow.active() {
-                revoke(flow, RevokeReason::Destroy, now_ms);
+                revoke(flow, words, RevokeReason::Destroy, now_ms);
             }
             let reply = flow.outcome;
             result_for(flow, reply, now_ms)
@@ -1162,31 +1205,6 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
             let reply = flow.outcome;
             result_for(flow, reply, now_ms)
         }
-        LIFECYCLE_SETUP_WORK_FAILED => {
-            let encoded = facts & !KNOWN_FACTS;
-            let work = encoded & 0xFF;
-            let status = (encoded >> 8) & 0xFF;
-            if encoded & !0xFFFF != 0 || !valid_work_result(status) {
-                return invalid_input_result();
-            }
-            let (revision, now) = {
-                let Ok(mut owner) = healthy_lock() else {
-                    return refused_result(VAULT_SETUP_OUTCOME_STORAGE);
-                };
-                let Some(flow) = owner.setup.flow.as_mut() else {
-                    return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
-                };
-                if flow.ticket != ticket {
-                    return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
-                }
-                flow.now_ms = flow.now_ms.max(now_ms);
-                (flow.revision, flow.now_ms)
-            };
-            // SAFETY: null with zero length is accepted by the callee.
-            unsafe {
-                vault_setup_work_done(ticket, work, status, revision, std::ptr::null(), 0, now)
-            }
-        }
         _ => invalid_input_result(),
     }
 }
@@ -1197,17 +1215,19 @@ pub(super) fn detached(now_ms: u64, _destroyed: bool) -> bool {
     let Ok(mut owner) = healthy_lock() else {
         return false;
     };
-    let Some(flow) = owner.setup.flow.as_mut() else {
+    let ViewingOwner { setup, words, .. } = &mut *owner;
+    let Some(flow) = setup.flow.as_mut() else {
         return false;
     };
     if flow.active() {
-        revoke(flow, RevokeReason::Destroy, now_ms);
+        revoke(flow, words, RevokeReason::Destroy, now_ms);
     }
     flow.pending_effect()
 }
 
 pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u64, lock: bool) {
-    owner.setup.observe(event, now_ms, lock);
+    let ViewingOwner { setup, words, .. } = owner;
+    setup.observe(words, event, now_ms, lock);
 }
 
 pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
@@ -1831,8 +1851,9 @@ fn cancel_action(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> VaultLif
         let flow = owner.setup.flow.as_ref().expect("flow exists");
         return result_for(flow, VAULT_SETUP_OUTCOME_NONE, now_ms);
     }
-    let flow = owner.setup.flow.as_mut().expect("flow exists");
-    revoke(flow, RevokeReason::User, now_ms);
+    let ViewingOwner { setup, words, .. } = owner;
+    let flow = setup.flow.as_mut().expect("flow exists");
+    revoke(flow, words, RevokeReason::User, now_ms);
     let reply = flow.outcome;
     result_for(flow, reply, now_ms)
 }
@@ -2193,7 +2214,7 @@ pub extern "C" fn vault_setup_erased(
             flow.after_erase,
         )
     };
-    if !active {
+    if !active && !awaiting {
         let flow = owner.setup.flow.as_ref().expect("flow exists");
         return result_for(flow, outcome, now_ms);
     }
@@ -2355,7 +2376,7 @@ pub extern "C" fn vault_setup_work(ticket: u64) -> VaultSetupWork {
         value.status = VaultNativeStatus::Internal;
         return value;
     };
-    let (revision, work, action, phase, borrow_generation, borrow_revision, packet, save_parts) = {
+    let (revision, work, action, phase, borrow_generation, borrow_revision, save_parts) = {
         let Some(flow) = owner
             .setup
             .flow
@@ -2374,7 +2395,6 @@ pub extern "C" fn vault_setup_work(ticket: u64) -> VaultSetupWork {
             flow.phase,
             flow.borrow_generation,
             flow.borrow_revision,
-            flow.quiz_packet.clone(),
             flow.save
                 .as_ref()
                 .map(|save| (save.identity.to_vec(), save.staged_handle.to_vec())),
@@ -2411,7 +2431,12 @@ pub extern "C" fn vault_setup_work(ticket: u64) -> VaultSetupWork {
             {
                 return empty();
             }
-            match packet {
+            match owner
+                .setup
+                .flow
+                .as_mut()
+                .and_then(|flow| flow.quiz_packet.take())
+            {
                 Some(value) => value,
                 None => return empty(),
             }
@@ -2532,21 +2557,16 @@ pub unsafe extern "C" fn vault_setup_work_done(
         };
         flow.now_ms = now_ms;
         if !flow.active() {
-            let late = flow.late_save.as_mut().is_some_and(|late| {
-                late.late_step == work
-                    && late.late_revision == revision
-                    && work == VAULT_SETUP_WORK_SAVE_ACK
-            });
+            let late = flow.late_save == Some((work, revision));
             if late && settlement_byte(bytes.as_slice()) == Some(1) {
-                if let Some(mut late) = flow.late_save.take() {
-                    late.committed = true;
-                    late.clear_secrets();
-                }
+                flow.late_save = None;
+                flow.saved_committed = true;
                 flow.phase = Phase::Completed;
                 flow.outcome = VAULT_SETUP_OUTCOME_COMPLETED;
                 flow.refusal = VAULT_SETUP_REFUSAL_NONE;
                 flow.cleanup = 1;
                 flow.action = VAULT_SETUP_ACTION_RETIRE;
+                flow.pending_work = VAULT_SETUP_WORK_NONE;
                 flow.bump();
                 late_completed = true;
             } else {
@@ -2779,8 +2799,6 @@ fn save_work_done(
                 let delay = save.retry_delay_ms.clamp(RETRY_FIRST_MS, RETRY_MAX_MS);
                 save.retry_delay_ms = (delay.saturating_mul(2)).min(RETRY_MAX_MS);
                 save.retry_at_ms = now_ms.saturating_add(delay);
-                save.late_revision = revision;
-                save.late_step = step_of(save.step);
                 (save.step, delay)
             };
             let _ = delay;
@@ -2797,6 +2815,9 @@ fn save_work_done(
                 let save = flow.save.as_mut().expect("save exists");
                 if work == VAULT_SETUP_WORK_SAVE_STAGE {
                     save.staged_handle = Zeroizing::new(bytes[..32].to_vec());
+                    // The setup authorization is spent by the stage call;
+                    // later steps use only the staged wallet handle.
+                    save.authorization.zeroize();
                     if next == VAULT_SETUP_WORK_BIOMETRIC_BIND {
                         save.identity = Zeroizing::new(bytes[32..].to_vec());
                     }
@@ -2815,9 +2836,6 @@ fn save_work_done(
                 save.step = next;
                 save.retry_at_ms = 0;
                 save.retry_delay_ms = RETRY_FIRST_MS;
-                if next == VAULT_SETUP_WORK_SAVE_ACK {
-                    save.late_revision = 0;
-                }
                 flow.pending_work = next;
                 flow.action = VAULT_SETUP_ACTION_WORK;
                 flow.revision = flow.revision.saturating_add(1).max(1);
@@ -2834,6 +2852,8 @@ fn save_work_done(
                 save.clear_secrets();
             }
             flow.save = None;
+            flow.late_save = None;
+            flow.saved_committed = true;
             flow.phase = Phase::Completed;
             flow.outcome = VAULT_SETUP_OUTCOME_COMPLETED;
             flow.refusal = VAULT_SETUP_REFUSAL_NONE;
@@ -2853,6 +2873,14 @@ fn save_work_done(
                 save.clear_secrets();
             }
             flow.save = None;
+            // An in-flight commit or acknowledgment may still be proved
+            // durable by its late result, including a lost reply.
+            if matches!(
+                work,
+                VAULT_SETUP_WORK_SAVE_COMMIT | VAULT_SETUP_WORK_SAVE_ACK
+            ) {
+                flow.late_save = Some((work, revision));
+            }
             flow.phase = Phase::Failed;
             flow.outcome = outcome;
             flow.refusal = refusal;
@@ -2868,8 +2896,27 @@ fn save_work_done(
     }
 }
 
-fn step_of(step: u32) -> u32 {
-    step
+#[cfg(test)]
+/// Read-only lengths of the secret holders for lifetime tests.
+pub(crate) fn retained_secret_lengths_for_test(
+    ticket: u64,
+) -> Option<(usize, usize, usize, bool)> {
+    let owner = healthy_lock().ok()?;
+    let flow = owner
+        .setup
+        .flow
+        .as_ref()
+        .filter(|flow| flow.ticket == ticket)?;
+    Some((
+        flow.quiz_packet.as_ref().map_or(0, |value| value.len()),
+        flow.save
+            .as_ref()
+            .map_or(0, |save| save.authorization.len()),
+        flow.save
+            .as_ref()
+            .map_or(0, |save| save.staged_handle.len()),
+        flow.input.active(),
+    ))
 }
 
 #[cfg(test)]

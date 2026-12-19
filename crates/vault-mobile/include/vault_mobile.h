@@ -111,11 +111,9 @@ enum {
 #define VAULT_LIFECYCLE_CREDENTIAL_CANCEL 72u
 #define VAULT_LIFECYCLE_CREDENTIAL_REVOKE 73u
 #define VAULT_LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE 74u
-#define VAULT_LIFECYCLE_SETUP_EFFECTS_DONE 80u
 #define VAULT_LIFECYCLE_SETUP_FLOW_END 81u
 #define VAULT_LIFECYCLE_SETUP_SUSPEND 82u
 #define VAULT_LIFECYCLE_SETUP_RESUME 83u
-#define VAULT_LIFECYCLE_SETUP_WORK_FAILED 84u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_END_OWNERS 4u
@@ -1200,6 +1198,10 @@ VaultLifecycleResult vault_setup_begin(uint64_t ticket, uint32_t mode,
 VaultLifecycleResult vault_setup_action(uint64_t ticket, uint32_t action,
     uint32_t revision, uint64_t value, uint64_t now_ms, uint32_t facts);
 VaultLifecycleResult vault_setup_ack(uint64_t ticket, uint32_t revision);
+/* Native retired the setup owners; facts carries CLEANUP_FAULT when the
+ * retire did not confirm. */
+VaultLifecycleResult vault_setup_effects_done(uint64_t ticket, uint32_t facts,
+    uint64_t now_ms);
 /* One-use recovery input token written to out[32]. */
 uint32_t vault_setup_token(uint64_t ticket, uint8_t *out);
 VaultLifecycleResult vault_setup_submit(uint64_t ticket,

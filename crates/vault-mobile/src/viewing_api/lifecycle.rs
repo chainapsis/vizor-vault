@@ -183,7 +183,7 @@ pub extern "C" fn vault_lifecycle_event(
         {
             return operation::credential_event(event, now_ms, facts, arg);
         }
-        if (setup_flow::LIFECYCLE_SETUP_EFFECTS_DONE..=setup_flow::LIFECYCLE_SETUP_WORK_FAILED)
+        if (setup_flow::LIFECYCLE_SETUP_FLOW_END..=setup_flow::LIFECYCLE_SETUP_RESUME)
             .contains(&event)
         {
             return setup_flow::event(event, now_ms, facts, arg);
@@ -557,7 +557,7 @@ fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
         if owner.session_control.keeps_frame() {
             result.effects = LIFECYCLE_EFFECT_RETIRE;
         }
-        owner.setup.observe(AutoLockEvent::LockNow, now_ms, true);
+        setup_flow::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
         wait(&mut owner, now_ms, &mut result);
     }
     result

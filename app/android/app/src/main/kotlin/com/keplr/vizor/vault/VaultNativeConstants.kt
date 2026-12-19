@@ -57,11 +57,9 @@ internal object LifecycleEvent {
     const val CREDENTIAL_CANCEL = 72
     const val CREDENTIAL_REVOKE = 73
     const val CREDENTIAL_BIOMETRIC_DONE = 74
-    const val SETUP_EFFECTS_DONE = 80
     const val SETUP_FLOW_END = 81
     const val SETUP_SUSPEND = 82
     const val SETUP_RESUME = 83
-    const val SETUP_WORK_FAILED = 84
 }
 
 internal object LifecycleEffect {

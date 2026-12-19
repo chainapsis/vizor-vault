@@ -504,6 +504,8 @@ def check_setup_abi(library):
                                 ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32],
                                LifecycleResult),
         "vault_setup_ack": ([ctypes.c_uint64, ctypes.c_uint32], LifecycleResult),
+        "vault_setup_effects_done": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                     LifecycleResult),
         "vault_setup_token": ([ctypes.c_uint64, pointer], ctypes.c_uint32),
         "vault_setup_submit": ([ctypes.c_uint64, pointer, ctypes.c_size_t, pointer,
                                 ctypes.c_size_t, ctypes.c_uint64], LifecycleResult),

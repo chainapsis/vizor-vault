@@ -32,8 +32,8 @@ pub use operation::*;
 pub(crate) use session::pay_retirement_owed;
 pub use setup_flow::{
     VaultSetupSnapshot, VaultSetupWork, vault_setup_ack, vault_setup_action, vault_setup_begin,
-    vault_setup_erased, vault_setup_snapshot, vault_setup_submit, vault_setup_token,
-    vault_setup_work, vault_setup_work_done,
+    vault_setup_effects_done, vault_setup_erased, vault_setup_snapshot, vault_setup_submit,
+    vault_setup_token, vault_setup_work, vault_setup_work_done,
 };
 
 #[cfg(test)]
