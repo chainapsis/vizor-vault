@@ -78,6 +78,7 @@ class SigningRoundPreparationBoundaryTest {
         fun scan(): String {
             val alias = adapter.startRound(id).getOrThrow().handle
             assertTrue(adapter.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+            packets.event64()
             assertTrue(adapter.cameraStopped(alias))
             return alias
         }

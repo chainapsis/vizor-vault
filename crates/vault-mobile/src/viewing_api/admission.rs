@@ -32,7 +32,6 @@ pub const VAULT_FACT_CLEANUP_FAULT: u32 = 2;
 pub const VAULT_FACT_ROOT: u32 = 4;
 /// Native work that is starting, running or draining without a registration.
 pub const VAULT_FACT_OPERATION: u32 = 8;
-pub const VAULT_FACT_CAMERA_OWNER: u32 = 16;
 /// A preview image or a hidden acknowledgement is still outstanding.
 pub const VAULT_FACT_PRESENTATION: u32 = 32;
 /// The reserved root belongs to registered work, so a user Lock can join it.
@@ -48,19 +47,12 @@ pub const VAULT_FACT_UNCOVERED: u32 = 512;
 pub const VAULT_FACT_DEVICE_SAFE: u32 = 1024;
 /// The answer is for a read that was interrupted after it began.
 pub const VAULT_FACT_STALE: u32 = 2048;
-/// The camera belongs to registered work, which still owes its exact stop.
-pub const VAULT_FACT_CAMERA_RETAINED: u32 = 8192;
 /// The unified scan accepts only a receive-address QR.
 pub const VAULT_FACT_ADDRESS_ONLY: u32 = 1 << 14;
 /// The user deliberately left the current flow.
 pub const VAULT_FACT_DELIBERATE: u32 = 1 << 15;
-/// The selected capture is closed and drained.
-pub const VAULT_FACT_CAPTURE_CLOSED: u32 = 1 << 16;
-pub(super) const KNOWN_FACTS: u32 = ((1 << 12) - 1)
-    | VAULT_FACT_CAMERA_RETAINED
-    | VAULT_FACT_ADDRESS_ONLY
-    | VAULT_FACT_DELIBERATE
-    | VAULT_FACT_CAPTURE_CLOSED;
+pub(super) const KNOWN_FACTS: u32 =
+    ((1 << 12) - 1) | VAULT_FACT_ADDRESS_ONLY | VAULT_FACT_DELIBERATE;
 
 pub(super) fn decide_start(owner: &ViewingOwner, facts: u32) -> u32 {
     decide(owner, VAULT_ADMIT_START, facts)
@@ -85,15 +77,15 @@ const SCANS: u32 = ROUND | 1 << VAULT_WORK_ADDRESS_SCAN;
 
 pub(super) fn decide(owner: &ViewingOwner, purpose: u32, facts: u32) -> u32 {
     use {
-        VAULT_FACT_CAMERA_OWNER as CAMERA, VAULT_FACT_OPERATION as OPERATION,
-        VAULT_FACT_PRESENTATION as PRESENTATION, VAULT_FACT_ROOT as ROOT,
+        VAULT_FACT_OPERATION as OPERATION, VAULT_FACT_PRESENTATION as PRESENTATION,
+        VAULT_FACT_ROOT as ROOT,
     };
     // Facts that refuse this purpose, and registered kinds that do not.
     let (blocking, allowed) = match purpose {
-        VAULT_ADMIT_START => (ROOT | OPERATION | CAMERA | PRESENTATION, 0),
+        VAULT_ADMIT_START => (ROOT | OPERATION | PRESENTATION, 0),
         VAULT_ADMIT_READ => (OPERATION | PRESENTATION, 0),
         VAULT_ADMIT_CLOSE => (ROOT, 0),
-        VAULT_ADMIT_RESUME => (OPERATION | CAMERA, ROUND),
+        VAULT_ADMIT_RESUME => (OPERATION, ROUND),
         VAULT_ADMIT_CAMERA => (OPERATION, SCANS),
         VAULT_ADMIT_OWNED => (0, u32::MAX),
         _ => return VAULT_ADMISSION_STORAGE,

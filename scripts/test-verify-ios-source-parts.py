@@ -594,7 +594,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertIn('"status": Int(result.status)', source)
         self.assertIn("guard let sourcePartBoundary else { return }", source)
         self.assertIn("frames = IOSAppE2E.beginUnifiedSourcePartBoundary(admission: admission)", source)
-        self.assertIn("self.capture = IOSAppE2E.bindSourcePartSelected(admission: selected)", source)
+        self.assertIn("self.capture = IOSAppE2E.bindSourcePartSelected(admission: self.admission)", source)
         self.assertNotIn("let sourcePartInput = admission.purpose", source)
         self.assertIn("recordSourcePartNeutralCompletion(response)", source)
 

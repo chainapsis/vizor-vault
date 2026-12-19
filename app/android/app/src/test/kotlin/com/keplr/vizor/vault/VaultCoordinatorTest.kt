@@ -488,7 +488,6 @@ class VaultCoordinatorTest {
         var walletCredentialAction: VaultCredentialAction? = null
         var walletCredentialActionFactory: ((Int, ByteArray, ByteArray) -> VaultProtectedRead)? = null
         val admission = AndroidRustAdmission()
-        val cameras = CameraAdmissionRegistry()
         var retryableCreationFailures = 0
         var reportDurableCreation = false
         var creationPrepareCount = 0
@@ -620,7 +619,7 @@ class VaultCoordinatorTest {
             scheduler = scheduler,
             sessions = sessions,
             owner = { owner },
-            onCustodyAdmission = { cameras.invalidate()?.invoke() },
+            onCustodyAdmission = {},
             nativeAccess = native,
             walletAuthorizationCancel = { token ->
                 if (setupProbe == null) WalletNative.release(token)

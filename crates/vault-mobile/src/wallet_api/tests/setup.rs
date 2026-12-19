@@ -579,13 +579,13 @@ fn ended_ticket_with_a_live_real_credential_child_drains_the_claim_first() {
 }
 
 #[test]
-fn choose_method_facts_do_not_clash_with_capture_closed() {
+fn choose_method_facts_do_not_clash_with_known_facts() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
     let child = credential_ticket();
     let snap = snapshot(ticket);
     let params = ((VAULT_SETUP_METHOD_PASSWORD - 1) & 0x3) | 0x4;
-    let facts = FOREGROUND | crate::VAULT_FACT_CAPTURE_CLOSED | (params << 17);
+    let facts = FOREGROUND | crate::VAULT_FACT_DELIBERATE | (params << 17);
     let chosen = action_with(
         ticket,
         VAULT_SETUP_COMMAND_CHOOSE_METHOD,

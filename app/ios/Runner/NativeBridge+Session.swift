@@ -277,12 +277,13 @@ extension NativeBridge {
   }
 
   /// Runs one effect of a lifecycle result. Rust chose it and its order.
+  /// Explicit cases only: an unknown or retired bit never falls through to a
+  /// privacy cover, and camera bits always route to the process adapter.
   func applyLifecycleEffect(_: SessionCall, _ effect: UInt32) {
     precondition(Thread.isMainThread)
     switch effect {
-    case VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE...VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER:
-      unifiedScans.effect(effect); return
-    case VAULT_LIFECYCLE_EFFECT_CAMERA_REGISTER...VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED: addressScans.effect(effect); return
+    case VAULT_LIFECYCLE_EFFECT_COVER:
+      session.privacyCover.require(republish: true)
     case VAULT_LIFECYCLE_EFFECT_RETIRE:
       revokeQrKeepAwake()
       let qrRevoked = session.qrPresentation?.revokeAll() == true
@@ -305,27 +306,54 @@ extension NativeBridge {
       vault.stop()
       // A foreground that stays owes its owners a resume after the Lock.
       session.multiWalletForegroundResumePending = lifecycleGate.foregroundActive
-    case VAULT_LIFECYCLE_EFFECT_RELEASE_CAMERA: break // Each scan owner stops its own camera.
-    case VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED: cameraPermission.effect(); return
-    case VAULT_LIFECYCLE_EFFECT_IDLE_RESET: vault.resetIdleSession()
-    case VAULT_LIFECYCLE_EFFECT_HOLD: beginBackgroundHold()
-    case VAULT_LIFECYCLE_EFFECT_RELEASE: endBackgroundHold()
-    case VAULT_LIFECYCLE_EFFECT_PUBLISH: publishMultiWalletRetirement(session.call)
-    case VAULT_LIFECYCLE_EFFECT_RESUME: resumeCustodyIfReady(session.call)
+    case VAULT_LIFECYCLE_EFFECT_IDLE_RESET:
+      vault.resetIdleSession()
+    case VAULT_LIFECYCLE_EFFECT_PUBLISH:
+      publishMultiWalletRetirement(session.call)
+    case VAULT_LIFECYCLE_EFFECT_HOLD:
+      beginBackgroundHold()
+    case VAULT_LIFECYCLE_EFFECT_RELEASE:
+      endBackgroundHold()
+    case VAULT_LIFECYCLE_EFFECT_RESUME:
+      resumeCustodyIfReady(session.call)
     case VAULT_LIFECYCLE_EFFECT_REFRESH_COVER:
       session.privacyCover.require(republish: true)
       notifyPrivacyCoverMayBeRemovedIfSafe()
-    case VAULT_LIFECYCLE_EFFECT_KEEP_FRAME: session.privacyCover.observeOperationSettlement()
+    case VAULT_LIFECYCLE_EFFECT_KEEP_FRAME:
+      session.privacyCover.observeOperationSettlement()
     case VAULT_LIFECYCLE_EFFECT_LOCK_FAILED:
       session.privacyCover.require(republish: true)
       NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-    case VAULT_LIFECYCLE_EFFECT_EXPIRE_APPROVAL: endSigningApproval(expired: true); return
-    case VAULT_LIFECYCLE_EFFECT_CANCEL_APPROVAL: endSigningApproval(expired: false); return
-    case VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED: signingRounds.reportDelayedCleanup(); return
-    default: session.privacyCover.require(republish: true) // VAULT_LIFECYCLE_EFFECT_COVER
+    case VAULT_LIFECYCLE_EFFECT_EXPIRE_APPROVAL:
+      endSigningApproval(expired: true)
+    case VAULT_LIFECYCLE_EFFECT_CANCEL_APPROVAL:
+      endSigningApproval(expired: false)
+    case VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED:
+      signingRounds.reportDelayedCleanup()
+    case VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE:
+      cameraAdapter.effect(effect)
+    case VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY,
+         VAULT_LIFECYCLE_EFFECT_FLOW_COVER,
+         VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE,
+         VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED:
+      addressScans.effect(effect)
+    case VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED:
+      cameraPermission.effect()
+    case VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER,
+         VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE,
+         VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED:
+      unifiedScans.effect(effect)
+    case VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED:
+      cameraAdapter.sync()
+    default:
+      // Unknown or retired bits never execute an unrelated flow effect.
+      break
     }
     #if DEBUG
-    if effect >= VAULT_LIFECYCLE_EFFECT_REFRESH_COVER { testMultiWalletBackgroundLockDidFinish?() }
+    if effect >= VAULT_LIFECYCLE_EFFECT_REFRESH_COVER
+        && effect <= VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED {
+      testMultiWalletBackgroundLockDidFinish?()
+    }
     #endif
   }
 

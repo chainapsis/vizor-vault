@@ -21,9 +21,8 @@ mod response;
 mod review;
 
 pub use intake::{
-    vault_custody_round_scan_begin, vault_round_acknowledge_hidden, vault_round_camera_stopped,
-    vault_round_cancel_intake, vault_round_scan_frame, vault_round_scan_status,
-    vault_unified_scan_adopt_round,
+    vault_custody_round_scan_begin, vault_round_acknowledge_hidden, vault_round_cancel_intake,
+    vault_round_scan_frame, vault_round_scan_status, vault_unified_scan_adopt_round,
 };
 pub use response::{
     vault_round_mark_delivery_lost, vault_round_redisplay, vault_round_response_frame,
@@ -66,6 +65,7 @@ pub struct VaultRoundScanResult {
     pub unique_fragments: u32,
     pub expected_fragments: u32,
     pub frame_state: u32,
+    pub frame_reply: u32,
 }
 
 #[repr(C)]
@@ -224,6 +224,7 @@ impl VaultRoundScanResult {
             unique_fragments: 0,
             expected_fragments: 0,
             frame_state: 0,
+            frame_reply: 0,
         }
     }
 }
@@ -238,7 +239,8 @@ impl VaultRoundScanStatusResult {
     }
 }
 impl VaultRoundHiddenResult {
-    fn error(status: VaultNativeStatus) -> Self {
+    #[cfg(test)]
+    pub(crate) fn error(status: VaultNativeStatus) -> Self {
         Self {
             status,
             hidden: empty_token(),

@@ -209,7 +209,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         error_path = view.split("private fun receiveResponse", 1)[1].split("val sharedFinal", 1)[0]
         self.assertEqual(error_path.count("recordResponse(response, true)"), 1)
         self.assertIn("captureRecord.noteFailure(reason)", error_path)
-        self.assertIn("activity.cancelCaptureConsumer(captureRecord, consumer, reason)", error_path)
+        self.assertIn("activity.scanSession.cancelCaptureConsumer(captureRecord, consumer, reason)", error_path)
         self.assertIn("captureRecord.close", error_path)
         self.assertIn("if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null", view)
         self.assertIn("check(activity.intakeBudgetInput == null && activity.byteBoundaryInput == null)", view)
@@ -220,11 +220,11 @@ class AndroidSourcePartTests(unittest.TestCase):
         )
         rebound = view.split("private fun sourcePartRebound", 1)[1].split("fun sourcePartFrameResult", 1)[0]
         self.assertIn("check(record === activeRecord)", rebound)
-        self.assertIn("val snapshot = readSelected(ticket, binding.id, binding.handle)", rebound)
+        self.assertIn("val snapshot = readSelected(ticket, source.id, consumer.handle)", rebound)
         self.assertIn('snapshot["revision"] == 1', rebound)
         self.assertIn('progress["uniqueFragments"] == 1', rebound)
-        self.assertIn("binding.captureGeneration == record.source.admission.generation", rebound)
-        self.assertIn("binding.consumerEpoch == record.consumerEpoch", rebound)
+        self.assertIn("consumer.generation == source.admission.generation", rebound)
+        self.assertIn("record.consumerEpoch == consumer.generation", rebound)
         self.assertIn("activity.unifiedCaptures.sourcePartFrameResult(captureRecord, ordinal, bytes)", view)
         release = view.split("private fun sourcePartReleased", 1)[1].split("fun viewCreated", 1)[0]
         self.assertIn('checkNotNull(record.failure).name.lowercase(Locale.ROOT)', release)

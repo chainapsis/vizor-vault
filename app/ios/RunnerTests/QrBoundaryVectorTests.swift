@@ -21,7 +21,8 @@ final class QrBoundaryVectorTests: XCTestCase {
     var nonASCIICalls = 0
   }
 
-  private let purposes: [IOSCameraPurpose] = [.requestReview, .receiveAddress, .unified]
+  private enum CameraPurpose { case requestReview, receiveAddress, unified }
+  private let purposes: [CameraPurpose] = [.requestReview, .receiveAddress, .unified]
 
   private func vectors() throws -> [Vector] {
     let url = try XCTUnwrap(Bundle(for: Self.self).url(
@@ -40,7 +41,7 @@ final class QrBoundaryVectorTests: XCTestCase {
     return rows
   }
 
-  private func observe(_ text: String, purpose: IOSCameraPurpose) throws -> Observation {
+  private func observe(_ text: String, purpose: CameraPurpose) throws -> Observation {
     var result = Observation()
     let progress = try JSONSerialization.data(withJSONObject: [
       "ok": true, "handle": String(repeating: "a", count: 64), "status": "incomplete",

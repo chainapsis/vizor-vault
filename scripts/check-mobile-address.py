@@ -106,6 +106,7 @@ def main():
     def begin():
         flow = AddressFlow(library)
         assert flow.start() == 0 and flow.state() == (flow.SCANNING, 0)
+        flow.start_camera()
         return flow
 
     def check(flow):
@@ -119,6 +120,7 @@ def main():
 
     def verify(flow, address):
         assert flow.scan(address) == flow.CAMERA_CLOSE
+        flow.close_camera()
         assert flow.event(flow.CAMERA_CLOSED).status == 0
         return check(flow)
 
@@ -230,17 +232,19 @@ def main():
         address = vectors["cases"][0]["address"].encode()
         flow = AddressFlow(library, kind=4)
         started = flow.event(47)
-        assert started.status == 0 and started.effects == 1 << 28
+        assert started.status == 0
+        flow.start_camera()
         uri = b"zcash:" + address
         assert flow.scan(uri) == 1 << 27
         assert flow.state() == (1, 0)
-        assert flow.scan(address) == 1 << 24
+        assert flow.scan(address) == flow.CAMERA_CLOSE
+        flow.close_camera()
         assert flow.event(49).status == 0
         adopted = library.vault_unified_scan_adopt_address(flow.ticket)
         assert adopted == 0
         result = check(flow)
         assert result.status == 0 and result.verdict == 1
-        flow.close()
+        flow.end()
         ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
         malformed = [b"", b"a" * 128, b"a" * 129, b"\xff", address.upper(), b" " + address, address + b"\n", b"zcash:" + address]
         unsupported = json.loads((ROOT / "fixtures/receive-addresses.json").read_text())
@@ -271,7 +275,7 @@ def main():
         invalidated = begin()
         assert library.vault_viewing_invalidate() == 0
         assert library.vault_viewing_status() == 14
-        assert invalidated.scan(address) & invalidated.CAMERA_CLOSE == 0
+        assert invalidated.scan(address) & invalidated.CAMERA_CLOSE == invalidated.CAMERA_CLOSE
         assert invalidated.state() == (invalidated.CLOSING, 2)
         invalidated.close()
         install_viewing(bytes(payload))
