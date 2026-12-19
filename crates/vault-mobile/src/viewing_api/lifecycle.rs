@@ -14,6 +14,7 @@ use super::{
     address_flow::{self, LIFECYCLE_EFFECTS_DONE, LIFECYCLE_SCAN_START},
     admission::*,
     auto_lock::{AutoLockDecision, AutoLockEvent},
+    camera,
     camera_permission::{self, LIFECYCLE_EFFECT_PERMISSION_CHANGED},
     *,
 };
@@ -185,31 +186,36 @@ pub extern "C" fn vault_lifecycle_event(
         if facts & !KNOWN_FACTS != 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
         }
-        if event == LIFECYCLE_EFFECTS_DONE {
+        let mut result = if event == LIFECYCLE_EFFECTS_DONE {
             if camera_permission::is_effect_ack(arg) {
-                return camera_permission::event(event, now_ms, facts, arg);
+                camera_permission::event(event, now_ms, facts, arg)
+            } else {
+                address_flow::event(event, now_ms, facts, arg)
             }
-            return address_flow::event(event, now_ms, facts, arg);
-        }
-        if (LIFECYCLE_SCAN_START..LIFECYCLE_EFFECTS_DONE).contains(&event) {
-            return address_flow::event(event, now_ms, facts, arg);
-        }
-        if (super::unified_flow::LIFECYCLE_UNIFIED_SCAN_START
+        } else if (LIFECYCLE_SCAN_START..LIFECYCLE_EFFECTS_DONE).contains(&event) {
+            address_flow::event(event, now_ms, facts, arg)
+        } else if (super::unified_flow::LIFECYCLE_UNIFIED_SCAN_START
             ..=super::unified_flow::LIFECYCLE_UNIFIED_EFFECTS_DONE)
             .contains(&event)
         {
-            return super::unified_flow::event(event, now_ms, facts, arg);
-        }
-        if (camera_permission::LIFECYCLE_PERMISSION_REQUEST
+            super::unified_flow::event(event, now_ms, facts, arg)
+        } else if (camera_permission::LIFECYCLE_PERMISSION_REQUEST
             ..=camera_permission::LIFECYCLE_USER_LEAVE)
             .contains(&event)
         {
-            return camera_permission::event(event, now_ms, facts, arg);
-        }
-        let mut result = lifecycle_event(event, now_ms, facts, arg);
-        address_flow::follow(now_ms, &mut result);
-        camera_permission::follow(event, &mut result);
-        super::unified_flow::follow(now_ms, &mut result);
+            camera_permission::event(event, now_ms, facts, arg)
+        } else if (camera::LIFECYCLE_CAMERA_START..=camera::LIFECYCLE_CAMERA_EFFECTS_DONE)
+            .contains(&event)
+        {
+            return camera::event(event, now_ms, facts, arg);
+        } else {
+            let mut value = lifecycle_event(event, now_ms, facts, arg);
+            address_flow::follow(now_ms, &mut value);
+            camera_permission::follow(event, &mut value);
+            super::unified_flow::follow(now_ms, &mut value);
+            value
+        };
+        camera::follow(now_ms, &mut result);
         result
     })
     .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
@@ -255,16 +261,22 @@ fn lifecycle_event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecy
         LIFECYCLE_USER_LOCK => user_lock(now_ms, facts, arg != 0),
         LIFECYCLE_CLOSE_HIDDEN => close_hidden(now_ms),
         LIFECYCLE_SETTLE => settled(now_ms),
-        // Native already covered the screen it is replacing.
-        LIFECYCLE_DETACHED => VaultLifecycleResult::new(
-            LIFECYCLE_EFFECT_END_OWNERS
-                | if arg != 0 {
-                    LEAVE_EFFECTS & !LIFECYCLE_EFFECT_COVER
-                } else {
-                    0
-                },
-            0,
-        ),
+        // Native already covered the screen it is replacing. A held camera
+        // still closes, whatever the argument.
+        LIFECYCLE_DETACHED => {
+            if let Ok(mut owner) = healthy_lock() {
+                owner.camera.close_for_lifecycle();
+            }
+            VaultLifecycleResult::new(
+                LIFECYCLE_EFFECT_END_OWNERS
+                    | if arg != 0 {
+                        LEAVE_EFFECTS & !LIFECYCLE_EFFECT_COVER
+                    } else {
+                        0
+                    },
+                0,
+            )
+        }
         _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
     }
 }
@@ -286,6 +298,7 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     owner
         .camera_permission
         .observe(event, now_ms, decision.lock);
+    owner.camera.observe(event, now_ms, decision.lock);
     let control = &mut owner.session_control;
     let mut flags = 0;
     if decision.admitted {
@@ -339,7 +352,7 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     if decision.entered || event == AutoLockEvent::Wake || event == AutoLockEvent::Active {
         hold(owner, now_ms, facts, &mut result);
     }
-    if waits {
+    if waits || owner.camera.has_wait() {
         wait(owner, now_ms, &mut result);
     }
     result
@@ -421,6 +434,7 @@ fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
         .chain(owner.address_flows.wake(now_ms))
         .chain(owner.session_control.hold_wake())
         .chain(owner.camera_permission.wake(now_ms))
+        .chain(owner.camera.wake(now_ms))
         .chain(crate::round_api::approval_wake(owner))
         .chain(crate::round_api::flow::next_wake(owner, now_ms))
         .min()
@@ -517,6 +531,9 @@ fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
         crate::wallet_api::invalidate_pending();
         return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
     }
+    if let Ok(mut owner) = healthy_lock() {
+        owner.camera.close_for_lifecycle();
+    }
     let ticket = match session::user_lock(now_ms, facts, painted) {
         Ok(ticket) => ticket,
         Err(reply) => {
@@ -599,6 +616,7 @@ pub(crate) fn lifecycle_delivery_failed() {
         crate::round_api::flow::step_undelivered(&mut owner);
         address_flow::undelivered(&mut owner);
         super::unified_flow::undelivered(&mut owner);
+        camera::undelivered(&mut owner);
     }
 }
 

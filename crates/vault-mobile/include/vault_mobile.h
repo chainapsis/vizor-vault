@@ -114,6 +114,17 @@ enum {
 #define VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN 54u
 #define VAULT_LIFECYCLE_UNIFIED_SELECTED_RETIRED 55u
 #define VAULT_LIFECYCLE_UNIFIED_EFFECTS_DONE 56u
+#define VAULT_LIFECYCLE_CAMERA_START 57u
+#define VAULT_LIFECYCLE_CAMERA_OPENED 58u
+#define VAULT_LIFECYCLE_CAMERA_STREAMING 59u
+#define VAULT_LIFECYCLE_CAMERA_FENCED 60u
+#define VAULT_LIFECYCLE_CAMERA_REBOUND 61u
+#define VAULT_LIFECYCLE_CAMERA_RELEASED 62u
+#define VAULT_LIFECYCLE_CAMERA_DISPOSED 63u
+#define VAULT_LIFECYCLE_CAMERA_CAPTURE_CLOSED 64u
+#define VAULT_LIFECYCLE_CAMERA_HIDDEN 65u
+#define VAULT_LIFECYCLE_CAMERA_WORK_FAILED 66u
+#define VAULT_LIFECYCLE_CAMERA_EFFECTS_DONE 67u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_END_OWNERS 4u
@@ -143,6 +154,7 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE 67108864u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED 134217728u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER 268435456u
+#define VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED 536870912u
 #define VAULT_FLOW_SCANNING 1u
 #define VAULT_FLOW_STOPPING 2u
 #define VAULT_FLOW_CANDIDATE 3u
@@ -225,6 +237,36 @@ enum {
 #define VAULT_PERMISSION_PHASE_PROMPT 2u
 #define VAULT_PERMISSION_PHASE_COMPLETE 3u
 #define VAULT_PERMISSION_PHASE_REVOKED 4u
+#define VAULT_CAMERA_PHASE_NONE 0u
+#define VAULT_CAMERA_PHASE_REGISTERED 1u
+#define VAULT_CAMERA_PHASE_RESERVED 2u
+#define VAULT_CAMERA_PHASE_STARTING 3u
+#define VAULT_CAMERA_PHASE_OPENED 4u
+#define VAULT_CAMERA_PHASE_STREAMING 5u
+#define VAULT_CAMERA_PHASE_PAUSED 6u
+#define VAULT_CAMERA_PHASE_FENCING 7u
+#define VAULT_CAMERA_PHASE_FENCED 8u
+#define VAULT_CAMERA_PHASE_HANDOFF 9u
+#define VAULT_CAMERA_PHASE_ACTIVE 10u
+#define VAULT_CAMERA_PHASE_CLOSING 11u
+#define VAULT_CAMERA_PHASE_CLOSED 12u
+#define VAULT_CAMERA_PHASE_RELEASING 13u
+#define VAULT_CAMERA_PHASE_HANDOFF_FAULT 14u
+#define VAULT_CAMERA_PHASE_CLEANUP_FAULT 15u
+#define VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS 1u
+#define VAULT_CAMERA_PURPOSE_UNIFIED 2u
+#define VAULT_CAMERA_PURPOSE_REQUEST_REVIEW 3u
+#define VAULT_CAMERA_ACTION_RUN 1u
+#define VAULT_CAMERA_ACTION_PAUSE 2u
+#define VAULT_CAMERA_ACTION_RESUME 4u
+#define VAULT_CAMERA_ACTION_FENCE 8u
+#define VAULT_CAMERA_ACTION_REBIND 16u
+#define VAULT_CAMERA_ACTION_FIRST_FRAME 32u
+#define VAULT_CAMERA_ACTION_TORCH 64u
+#define VAULT_CAMERA_ACTION_RELEASE_HOST 128u
+#define VAULT_CAMERA_FAULT_NONE 0u
+#define VAULT_CAMERA_FAULT_HANDOFF 1u
+#define VAULT_CAMERA_FAULT_CLEANUP 2u
 #define VAULT_PRIVACY_BIND 1u
 #define VAULT_PRIVACY_PROTECT 2u
 #define VAULT_PRIVACY_OBSERVE 3u
@@ -318,6 +360,7 @@ enum {
 #define VAULT_QUIZ_EXHAUSTED 3u
 #define VAULT_QUIZ_COMPLETE 4u
 #define VAULT_LIMIT_PROTECTED_ACTION_MS 120000u
+#define VAULT_LIMIT_CAMERA_START_MS 10000u
 #define VAULT_LIMIT_SETUP_DRAFT_MS 300000u
 #define VAULT_LIMIT_WALLET_DOCUMENT_BYTES 1652u
 #define VAULT_LIMIT_WALLET_COUNTER_BYTES 128u
@@ -937,6 +980,34 @@ typedef struct VaultPermissionSnapshot {
 } VaultPermissionSnapshot;
 /* Zero selects the current permission; a nonzero value selects that ticket. */
 VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
+
+/* The process camera slot. One slot exists; native never names a scan alias.
+ * vault_camera_reserve registers a view by live work ticket and view id and
+ * returns the camera id in ticket. CAMERA_CHANGED tells native to read the
+ * current camera with vault_camera_snapshot(0), run actions in the order listed
+ * by VAULT_CAMERA_ACTION_* bits, acknowledge with the revisioned
+ * CAMERA_EFFECTS_DONE event (id in low 32 bits, revision in high 32 bits), and
+ * report CAMERA_CAPTURE_CLOSED/HIDDEN/DISPOSED/RELEASED facts. CAMERA_CLOSE
+ * means close whatever camera this process holds without reading the snapshot;
+ * it repeats until CAMERA_CAPTURE_CLOSED. Every action bit must be safe to run
+ * twice: a repeat can arrive before its acknowledgement, and native executes
+ * the snapshot actions in order then acknowledges the snapshot revision. An
+ * old or unknown acknowledgement is ignored. A cleanup fault is sticky for the
+ * process; an ordinary or handoff fault releases only after closed, hidden and
+ * host release. */
+typedef struct VaultCameraSnapshot {
+  uint64_t ticket; /* camera id; zero without a capture */
+  uint64_t consumer_epoch;
+  uint32_t phase; /* VAULT_CAMERA_PHASE_* */
+  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* */
+  uint32_t actions; /* ordered VAULT_CAMERA_ACTION_* bits */
+  uint32_t refusal; /* VaultNativeStatus value or 0 */
+  uint32_t revision; /* action revision acknowledged by CAMERA_EFFECTS_DONE */
+  uint32_t fault; /* VAULT_CAMERA_FAULT_* */
+} VaultCameraSnapshot;
+VaultCameraSnapshot vault_camera_snapshot(uint64_t camera);
+VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
+    uint64_t now_ms, uint32_t facts);
 
 /* The receive-address check uses the same entry, from SCAN_START to
  * EFFECTS_DONE. arg is the live work ticket native registered for the check,
