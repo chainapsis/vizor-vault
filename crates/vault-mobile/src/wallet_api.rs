@@ -13,6 +13,10 @@ use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletActio
 
 mod addition;
 mod authorization;
+pub(crate) mod biometric_settings;
+#[cfg(test)]
+pub(crate) mod flow_test_hooks;
+pub(crate) mod presentation;
 mod settlement;
 pub(crate) mod steps;
 
@@ -371,6 +375,173 @@ pub(crate) fn transition_gate() -> Result<WalletTransitionGate, VaultNativeStatu
     gate()
         .map(WalletTransitionGate)
         .map_err(|_| VaultNativeStatus::Internal)
+}
+
+#[cfg(test)]
+static CLEANUP_SPAWN_FAILS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+static CLEANUP_WORKER_PANICS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) fn fail_next_cleanup_spawn() {
+    CLEANUP_SPAWN_FAILS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn panic_next_cleanup_worker() {
+    CLEANUP_WORKER_PANICS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn reset_cleanup_test_hooks() {
+    CLEANUP_SPAWN_FAILS.store(false, std::sync::atomic::Ordering::SeqCst);
+    CLEANUP_WORKER_PANICS.store(false, std::sync::atomic::Ordering::SeqCst);
+    steps::reset_cleanup_test_hooks();
+}
+
+/// Starts one off-main-thread cleanup worker from an extern "C" ticket ending.
+/// Spawn failure is returned to the caller; a worker panic is contained and
+/// reported to `on_panic` as cleanup uncertainty instead of aborting.
+pub(crate) fn spawn_cleanup_worker<F, P>(name: &str, body: F, on_panic: P) -> Result<(), ()>
+where
+    F: FnOnce() + Send + 'static,
+    P: FnOnce() + Send + 'static,
+{
+    #[cfg(test)]
+    if CLEANUP_SPAWN_FAILS.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return Err(());
+    }
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(test)]
+                if CLEANUP_WORKER_PANICS.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    panic!("test-only cleanup worker panic");
+                }
+                body();
+            }));
+            if result.is_err() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_panic));
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    invalidate_pending();
+                    let _ = crate::wallet_selection::lock();
+                }));
+            }
+        })
+        .map(|_| ())
+        .map_err(|_| ())
+}
+
+pub(crate) const CLEANUP_SLEEP_GRACE_MS: u64 = 10_000;
+/// Normal retry pauses are at most 1 s, so a longer silence is a wake gap.
+pub(crate) const CLEANUP_WAKE_GAP_MS: u64 = 1_000;
+pub(crate) const CLEANUP_RETRY_FIRST_MS: u64 = 10;
+pub(crate) const CLEANUP_RETRY_MAX_MS: u64 = 1_000;
+
+pub(crate) fn cleanup_next_retry_ms(delay_ms: u64) -> u64 {
+    delay_ms.saturating_mul(2).min(CLEANUP_RETRY_MAX_MS)
+}
+
+/// One cleanup deadline shared by the S6c settings and presentation release
+/// loops. A cleanup still pending when the process slept past its deadline
+/// gets one new 10-second budget; a later gap never renews it. Callers act at
+/// the next retry or at the deadline, whichever is due first.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CleanupBudget {
+    base_ms: u64,
+    grace_until_ms: Option<u64>,
+    last_attempt_ms: u64,
+}
+
+impl CleanupBudget {
+    pub(crate) fn new(now_ms: u64, base_ms: u64) -> Self {
+        Self {
+            base_ms,
+            grace_until_ms: None,
+            last_attempt_ms: now_ms,
+        }
+    }
+
+    pub(crate) fn due_ms(&self) -> u64 {
+        self.grace_until_ms.unwrap_or(self.base_ms)
+    }
+
+    /// Records a PENDING cleanup reply at `now_ms` and returns whether the
+    /// cleanup budget has ended with the claim still held.
+    pub(crate) fn pending(&mut self, now_ms: u64) -> bool {
+        let gap = now_ms.saturating_sub(self.last_attempt_ms) > CLEANUP_WAKE_GAP_MS;
+        self.last_attempt_ms = now_ms;
+        if now_ms < self.base_ms {
+            return false;
+        }
+        if self.grace_until_ms.is_none() {
+            if gap {
+                self.grace_until_ms = Some(now_ms.saturating_add(CLEANUP_SLEEP_GRACE_MS));
+                return false;
+            }
+            return true;
+        }
+        now_ms >= self.due_ms()
+    }
+
+    pub(crate) fn sleep_ms(&self, now_ms: u64, retry_delay_ms: u64) -> u64 {
+        retry_delay_ms.min(self.due_ms().saturating_sub(now_ms))
+    }
+}
+
+#[cfg(test)]
+mod cleanup_budget_tests {
+    use super::*;
+
+    #[test]
+    fn normal_deadline_latches_without_a_sleep_gap() {
+        let mut budget = CleanupBudget::new(1_000, 121_000);
+        let mut now = 1_000;
+        while now < 121_000 {
+            assert!(!budget.pending(now));
+            now += 1_000;
+        }
+        assert!(budget.pending(now));
+        assert!(budget.grace_until_ms.is_none());
+    }
+
+    #[test]
+    fn sleep_gap_grants_one_fixed_ten_second_budget() {
+        let mut budget = CleanupBudget::new(1_000, 121_000);
+        assert!(!budget.pending(1_000));
+        assert!(!budget.pending(200_000));
+        assert_eq!(budget.due_ms(), 210_000);
+        // A second gap inside the budget does not renew it.
+        assert!(!budget.pending(209_999));
+        assert_eq!(budget.due_ms(), 210_000);
+        // Sleeping no longer than the retry or deadline reaches the attempt.
+        assert_eq!(budget.sleep_ms(209_000, 1_000), 1_000);
+        assert_eq!(budget.sleep_ms(209_500, 1_000), 500);
+        assert!(budget.pending(210_000));
+    }
+
+    #[test]
+    fn retry_backoff_runs_from_ten_ms_to_one_second_and_deadline_caps_it() {
+        let mut delay = CLEANUP_RETRY_FIRST_MS;
+        assert_eq!(delay, 10);
+        let mut seen = vec![delay];
+        for _ in 0..8 {
+            delay = cleanup_next_retry_ms(delay);
+            seen.push(delay);
+        }
+        assert_eq!(seen, [10, 20, 40, 80, 160, 320, 640, 1_000, 1_000]);
+        let mut budget = CleanupBudget::new(120_000, 121_000);
+        // Before a gap, the retry is capped by the remaining deadline budget.
+        assert_eq!(budget.sleep_ms(120_995, 1_000), 5);
+        assert!(!budget.pending(130_000));
+        assert_eq!(budget.due_ms(), 140_000);
+        assert_eq!(budget.sleep_ms(139_950, 10), 10);
+        assert_eq!(budget.sleep_ms(139_999, 1_000), 1);
+        assert!(budget.pending(140_000));
+    }
 }
 
 fn gate() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
@@ -931,6 +1102,22 @@ pub(crate) fn read_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
     gate.read
         .as_ref()
         .map(|(token, _)| Zeroizing::new(token[..].to_vec()))
+}
+
+#[cfg(test)]
+pub(crate) fn change_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.change
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token.bytes.to_vec()))
+}
+
+#[cfg(test)]
+pub(crate) fn gate_entry_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.entry
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token.bytes.to_vec()))
 }
 
 #[cfg(test)]

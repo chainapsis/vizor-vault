@@ -148,7 +148,7 @@ pub struct VaultLifecycleResult {
 }
 
 impl VaultLifecycleResult {
-    pub(super) fn new(effects: u32, flags: u32) -> Self {
+    pub(crate) fn new(effects: u32, flags: u32) -> Self {
         Self {
             status: VaultNativeStatus::Ok,
             effects,
@@ -214,7 +214,10 @@ pub extern "C" fn vault_lifecycle_event(
         } else if (camera::LIFECYCLE_CAMERA_START..=camera::LIFECYCLE_CAMERA_EFFECTS_DONE)
             .contains(&event)
         {
-            return camera::event(event, now_ms, facts, arg);
+            let mut value = camera::event(event, now_ms, facts, arg);
+            crate::wallet_api::biometric_settings::settings_follow(now_ms, &mut value);
+            crate::wallet_api::presentation::presentation_follow(now_ms, &mut value);
+            return value;
         } else {
             let mut value = lifecycle_event(event, now_ms, facts, arg);
             let ready_wake = if matches!(
@@ -237,6 +240,8 @@ pub extern "C" fn vault_lifecycle_event(
             value
         };
         camera::follow(now_ms, &mut result);
+        crate::wallet_api::biometric_settings::settings_follow(now_ms, &mut result);
+        crate::wallet_api::presentation::presentation_follow(now_ms, &mut result);
         result
     })
     .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
@@ -329,6 +334,12 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
         .observe(event, now_ms, decision.lock);
     owner.camera.observe(event, now_ms, decision.lock);
     owner.operation.observe(event, now_ms, decision.lock);
+    owner
+        .biometric_settings
+        .observe(event, now_ms, decision.lock);
+    owner
+        .presentation_write
+        .observe(event, now_ms, decision.lock);
     setup_flow::observe(owner, event, now_ms, decision.lock);
     extra_word::observe(owner, event, now_ms, decision.lock);
     addition_flow::observe(owner, event, now_ms, decision.lock);
@@ -366,7 +377,10 @@ fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
     {
         result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
     }
-    if owner.operation.pending_effect() {
+    if owner.operation.pending_effect()
+        || owner.biometric_settings.pending_effect()
+        || owner.presentation_write.pending_effect()
+    {
         result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }
     if owner.setup.pending_effect() {
@@ -473,7 +487,7 @@ pub(super) fn keep_earlier_wake(result: &mut VaultLifecycleResult, earlier: u64)
 /// Direct credential/setup results carry every other owner's pending effect
 /// and the single earliest wake, because native keeps one timer across all
 /// owners.
-pub(super) fn merge_credential_result(now_ms: u64, result: &mut VaultLifecycleResult) {
+pub(crate) fn merge_credential_result(now_ms: u64, result: &mut VaultLifecycleResult) {
     setup_flow::finalize_deferred(now_ms);
     address_flow::follow(now_ms, result);
     camera_permission::follow(u32::MAX, result);
@@ -485,7 +499,10 @@ pub(super) fn merge_credential_result(now_ms: u64, result: &mut VaultLifecycleRe
     let Ok(owner) = healthy_lock() else {
         return;
     };
-    if owner.operation.pending_effect() {
+    if owner.operation.pending_effect()
+        || owner.biometric_settings.pending_effect()
+        || owner.presentation_write.pending_effect()
+    {
         result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }
     if owner.setup.pending_effect()
@@ -522,6 +539,8 @@ fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
         .chain(owner.camera_permission.wake(now_ms))
         .chain(owner.camera.wake(now_ms))
         .chain(owner.operation.wake(now_ms))
+        .chain(owner.biometric_settings.wake(now_ms))
+        .chain(owner.presentation_write.wake(now_ms))
         .chain(owner.setup.wake(now_ms))
         .chain(owner.extra_word.wake(now_ms))
         .chain(owner.addition.wake(now_ms))
@@ -593,6 +612,8 @@ fn drain(now_ms: u64) -> VaultLifecycleResult {
             owner.session_control.next_wake(now_ms).is_some()
                 || crate::round_api::flow::next_wake(owner, now_ms).is_some()
                 || owner.operation.wake(now_ms).is_some()
+                || owner.biometric_settings.wake(now_ms).is_some()
+                || owner.presentation_write.wake(now_ms).is_some()
         })
         .and_then(|owner| next_wake(&owner, now_ms))
         .unwrap_or(1);
@@ -648,6 +669,12 @@ fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
         owner
             .operation
             .revoke(operation::VAULT_CREDENTIAL_REASON_LOCK);
+        owner
+            .biometric_settings
+            .revoke(crate::wallet_api::biometric_settings::VAULT_SETTINGS_REASON_LOCK);
+        owner
+            .presentation_write
+            .revoke(crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_REASON_LOCK);
         if owner.session_control.keeps_frame() {
             result.effects = LIFECYCLE_EFFECT_RETIRE;
         }
@@ -719,6 +746,8 @@ pub(crate) fn lifecycle_delivery_failed() {
         crate::round_api::flow::step_undelivered(&mut owner);
         address_flow::undelivered(&mut owner);
         owner.operation.undelivered();
+        owner.biometric_settings.undelivered();
+        owner.presentation_write.undelivered();
         super::unified_flow::undelivered(&mut owner);
         camera::undelivered(&mut owner);
         owner.setup.undelivered();
