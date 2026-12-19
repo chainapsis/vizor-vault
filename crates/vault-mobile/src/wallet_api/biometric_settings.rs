@@ -182,6 +182,13 @@ impl PolicyRecord {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadbackKind {
+    Enable,
+    PolicyWrite,
+    Removal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     PolicyRead,
     BiometricPrompt,
@@ -219,6 +226,7 @@ struct SettingsFlow {
     deadline_ms: u64,
     now_ms: u64,
     policy: Option<PolicyRecord>,
+    readback: Option<ReadbackKind>,
     expected_enrolled: bool,
     expected_policy: u32,
     owns_new_enrollment: bool,
@@ -265,6 +273,7 @@ impl SettingsFlow {
             deadline_ms: now_ms.saturating_add(FLOW_TIMEOUT_MS),
             now_ms,
             policy: None,
+            readback: None,
             expected_enrolled: false,
             expected_policy: VAULT_SETTINGS_POLICY_CREDENTIAL,
             owns_new_enrollment: false,
@@ -285,6 +294,17 @@ impl SettingsFlow {
 
     fn active(&self) -> bool {
         self.phase != Phase::Terminal
+    }
+
+    fn durable_wait(&self) -> bool {
+        match self.phase {
+            Phase::PolicyWrite | Phase::RetireEnrollment => true,
+            Phase::PolicyReadback => matches!(
+                self.readback,
+                Some(ReadbackKind::PolicyWrite | ReadbackKind::Removal)
+            ),
+            _ => false,
+        }
     }
 
     fn expired(&self, now_ms: u64) -> bool {
@@ -392,9 +412,9 @@ impl SettingsFlow {
         if !self.active() {
             return;
         }
-        // A removal already published to native must finish before the flow
-        // may report the remembered cancellation or expiry.
-        if self.phase == Phase::RetireEnrollment {
+        // A durable write, removal or its readback already published to native
+        // must finish before the flow may report the remembered interruption.
+        if self.durable_wait() {
             return;
         }
         if self.phase == Phase::Cancel && self.action == VAULT_SETTINGS_ACTION_CANCEL {
@@ -413,6 +433,7 @@ impl SettingsFlow {
         self.retry_delay_ms = 0;
         self.prepared_outcome = None;
         self.bind_action_revision = None;
+        self.readback = None;
         self.bump();
         self.clear_secrets();
         outcome
@@ -422,6 +443,7 @@ impl SettingsFlow {
     /// may be reported. Used for a failed enable readback and for a late
     /// successful bind after this flow stopped owning the toggle.
     fn prepare_retirement(&mut self, outcome: u32, late_bind: bool) {
+        self.readback = None;
         self.phase = Phase::RetireEnrollment;
         self.action = VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT;
         self.prepared_outcome = Some(outcome);
@@ -630,10 +652,7 @@ impl BiometricSettings {
         let Some(flow) = self.flow.as_mut() else {
             return false;
         };
-        if flow.active()
-            && flow.expired(now_ms)
-            && flow.phase != Phase::RetireEnrollment
-        {
+        if flow.active() && flow.expired(now_ms) && !flow.durable_wait() {
             flow.now_ms = now_ms;
             flow.revoke(VAULT_SETTINGS_REASON_EXPIRED);
         }
@@ -674,10 +693,7 @@ impl BiometricSettings {
         };
         if let Some(reason) = reason {
             flow.revoke(reason);
-        } else if flow.active()
-            && flow.expired(now_ms)
-            && flow.phase != Phase::RetireEnrollment
-        {
+        } else if flow.active() && flow.expired(now_ms) && !flow.durable_wait() {
             flow.revoke(VAULT_SETTINGS_REASON_EXPIRED);
         }
     }
@@ -863,7 +879,7 @@ pub extern "C" fn vault_settings_work(ticket: u64) -> VaultSettingsWork {
             return empty();
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
-        if !flow.active() || (!live && flow.phase != Phase::RetireEnrollment) {
+        if !flow.active() || (!live && !flow.durable_wait()) {
             return empty();
         }
         let (work, bytes) = flow.work();
@@ -1110,6 +1126,7 @@ fn work_done_late_bind(
         if status == VAULT_SETTINGS_WORK_RESULT_UNCERTAIN
             || status == VAULT_SETTINGS_WORK_RESULT_LOST
         {
+            flow.owns_new_enrollment = true;
             let outcome = flow
                 .prepared_outcome
                 .unwrap_or(VAULT_SETTINGS_OUTCOME_STORAGE);
@@ -1193,19 +1210,19 @@ fn work_done_inner(
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
         }
-        let retirement = flow.phase == Phase::RetireEnrollment;
-        if flow.cancel_reason.is_some() && !retirement {
+        let durable = flow.durable_wait();
+        if flow.cancel_reason.is_some() && !durable {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_CANCELLED, now_ms);
         }
-        if !live && !retirement {
+        if !live && !durable {
             flow.revoke(VAULT_SETTINGS_REASON_LOCK);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
-        if flow.expired(now_ms) && !retirement {
+        if flow.expired(now_ms) && !durable {
             flow.revoke(VAULT_SETTINGS_REASON_EXPIRED);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
-        if !binding_current && !retirement {
+        if !binding_current && !durable {
             flow.revoke(VAULT_SETTINGS_REASON_SELECTION_REPLACED);
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
@@ -1288,6 +1305,7 @@ fn work_done_inner(
                     flow.owns_new_enrollment = true;
                     flow.expected_enrolled = true;
                     flow.expected_policy = VAULT_SETTINGS_POLICY_CREDENTIAL;
+                    flow.readback = Some(ReadbackKind::Enable);
                     flow.advance(Phase::PolicyReadback, VAULT_SETTINGS_ACTION_POLICY_READ);
                     result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
                 }
@@ -1296,10 +1314,17 @@ fn work_done_inner(
                 if work != VAULT_SETTINGS_WORK_POLICY_WRITE {
                     return result_for(flow, VAULT_SETTINGS_OUTCOME_INVALID_REQUEST, now_ms);
                 }
+                if status == VAULT_SETTINGS_WORK_RESULT_UNCERTAIN
+                    || status == VAULT_SETTINGS_WORK_RESULT_LOST
+                {
+                    flow.complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN);
+                    return result_for(flow, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN, now_ms);
+                }
                 if status != VAULT_SETTINGS_WORK_RESULT_OK {
                     flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
                     return result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
                 }
+                flow.readback = Some(ReadbackKind::PolicyWrite);
                 flow.advance(Phase::PolicyReadback, VAULT_SETTINGS_ACTION_POLICY_READ);
                 result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
             }
@@ -1321,7 +1346,7 @@ fn work_done_inner(
                 if matches {
                     flow.complete(VAULT_SETTINGS_OUTCOME_COMPLETED);
                     result_for(flow, VAULT_SETTINGS_OUTCOME_COMPLETED, now_ms)
-                } else if flow.operation == VAULT_SETTINGS_OPERATION_ENABLE
+                } else if flow.readback == Some(ReadbackKind::Enable)
                     && flow.owns_new_enrollment
                 {
                     flow.prepare_retirement(VAULT_SETTINGS_OUTCOME_STORAGE, false);
@@ -1342,6 +1367,7 @@ fn work_done_inner(
                     } else {
                         flow.expected_enrolled = false;
                         flow.expected_policy = VAULT_SETTINGS_POLICY_CREDENTIAL;
+                        flow.readback = Some(ReadbackKind::Removal);
                         flow.advance(Phase::PolicyReadback, VAULT_SETTINGS_ACTION_POLICY_READ);
                         result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
                     }
@@ -1503,6 +1529,7 @@ pub extern "C" fn vault_settings_biometric_done(
             Phase::BiometricCheck => {
                 if outcome == VAULT_SETTINGS_BIOMETRIC_SUCCESS {
                     flow.biometric_verified = true;
+                    flow.readback = None;
                     flow.advance(Phase::PolicyWrite, VAULT_SETTINGS_ACTION_POLICY_WRITE);
                     result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
                 } else if outcome == VAULT_SETTINGS_BIOMETRIC_INVALIDATED {
@@ -2018,6 +2045,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                         VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT,
                     );
                 } else {
+                    flow.readback = None;
                     flow.advance(Phase::PolicyWrite, VAULT_SETTINGS_ACTION_POLICY_WRITE);
                 }
             }
@@ -2141,7 +2169,7 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
             previous.zeroize();
         }
         flow.challenge_token = None;
-        if flow.phase == Phase::RetireEnrollment {
+        if flow.durable_wait() {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
         }
         if flow.bind_action_revision.is_some() {

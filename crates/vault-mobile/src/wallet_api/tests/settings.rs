@@ -866,6 +866,123 @@ fn expired_late_bind_retirement_finishes_and_never_stays_busy() {
 }
 
 #[test]
+fn policy_write_and_readback_survive_lock_and_late_failure_blocks_storage() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_POLICY_WRITE, NOW);
+    assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+    let locked = lock_now(NOW + 1);
+    assert_ne!(
+        locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        0,
+        "Lock records cancellation without undoing an issued policy write"
+    );
+    let after_lock = snapshot(ticket);
+    assert_eq!(after_lock.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+    assert_eq!(after_lock.revision, ready.revision);
+    let cancelled = cancel(ticket, VAULT_SETTINGS_REASON_USER, NOW + 2);
+    assert_eq!(cancelled.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+    let writing = h.perform_action(ticket, NOW + 3);
+    assert_eq!(writing.action, VAULT_SETTINGS_ACTION_POLICY_READ);
+    let terminal = h.perform_action(ticket, NOW + 4);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED);
+    assert_eq!(h.record, Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)));
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+
+    // A late failed or uncertain write must keep the storage doubt instead of
+    // reporting the remembered cancellation.
+    for (status, expected) in [
+        (
+            VAULT_SETTINGS_WORK_RESULT_UNCERTAIN,
+            VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
+        ),
+        (
+            VAULT_SETTINGS_WORK_RESULT_LOST,
+            VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN,
+        ),
+        (
+            VAULT_SETTINGS_WORK_RESULT_FAILED,
+            VAULT_SETTINGS_OUTCOME_STORAGE,
+        ),
+    ] {
+        let late_ticket = new_ticket();
+        let started = begin_settings(
+            late_ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_THEN_BIOMETRICS,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let ready = h.drive_until_action(late_ticket, VAULT_SETTINGS_ACTION_POLICY_WRITE, NOW);
+        assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+        let cancelled = cancel(late_ticket, VAULT_SETTINGS_REASON_USER, NOW + 1);
+        assert_eq!(cancelled.reply, VAULT_SETTINGS_OUTCOME_NONE);
+        let failed = work_done(
+            late_ticket,
+            VAULT_SETTINGS_WORK_POLICY_WRITE,
+            status,
+            ready.revision,
+            &[],
+            NOW + 2,
+        );
+        assert_eq!(failed.reply, expected, "status {status}");
+        let terminal = snapshot(late_ticket);
+        assert_eq!(terminal.action, 0, "status {status}");
+        assert_eq!(terminal.outcome, expected, "status {status}");
+        assert_eq!(crate::vault_work_end(late_ticket), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
+fn invalidated_retirement_waits_for_lock_and_reports_unavailable() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    h.bio_outcomes
+        .push_back(VAULT_SETTINGS_BIOMETRIC_INVALIDATED);
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT, NOW);
+    assert_eq!(ready.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT);
+    let locked = lock_now(NOW + 1);
+    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    let waiting = snapshot(ticket);
+    assert_eq!(waiting.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT);
+    assert_eq!(waiting.revision, ready.revision);
+    let retired = work_done(
+        ticket,
+        VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE,
+        VAULT_SETTINGS_WORK_RESULT_OK,
+        ready.revision,
+        &[],
+        NOW + 2,
+    );
+    assert_eq!(retired.reply, VAULT_SETTINGS_OUTCOME_UNAVAILABLE);
+    let terminal = snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_UNAVAILABLE);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn stale_action_revision_results_change_nothing() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(None);
