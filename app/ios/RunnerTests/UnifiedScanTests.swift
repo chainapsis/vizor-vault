@@ -872,6 +872,8 @@ final class UnifiedScanTests: XCTestCase {
       "version": 1, "id": id, "handle": selectedHandle, "selection": "request",
     ])
     onMain { bridge.signingRounds.interrupt() }
+    finishAdapterCamera(fixture, opened.host, handle: opened.handle,
+                         generation: opened.generation)
     let closed = expectation(for: NSPredicate { _, _ in
       self.onMain { !bridge.signingRounds.hasOwner && vault_work_pending() == 0 }
     }, evaluatedWith: nil)
