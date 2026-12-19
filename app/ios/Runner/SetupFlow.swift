@@ -239,7 +239,7 @@ final class IOSSetupFlowOwner {
       lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
       if !settledLocal {
         if snap.phase == VAULT_SETUP_PHASE_COMPLETED { settle(.success(())) }
-        else { cancelPresentation() }
+        cancelPresentation()
       }
     }
   }
