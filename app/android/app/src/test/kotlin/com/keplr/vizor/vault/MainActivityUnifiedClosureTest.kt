@@ -563,4 +563,99 @@ class MainActivityUnifiedClosureTest {
         f.call("acknowledgeScanPresentation", f.presentationArgs())
         assertTrue("A foreign cancel must not leave a deferred parent close", f.owner.isCurrent)
     }
+
+    @Test fun selectedRequestMailboxHintSuppressesDirectSharedSpendUntilPresentationRetired() {
+        val activity = testMainActivityController().get()
+        val id = "ab".repeat(32)
+        val selected = "ef".repeat(32)
+        val scheduler = RoundScheduler()
+        var coordinatorRef: AndroidUnifiedScanCoordinator? = null
+        val native = object : UnifiedFlowNative {
+            override fun event(event: Int, ticket: Long, facts: Int) = LifecycleResult()
+            override fun fragment(ticket: Long, bytes: ByteArray) = LifecycleResult()
+            override fun state(ticket: Long) = 0
+            override fun progress(ticket: Long) = 0L
+            override fun adoptAddress(ticket: Long) = VaultStatusCode.INVALID_HANDLE
+            override fun adoptRound(ticket: Long): ByteArray? = null
+            override fun consume(ticket: Long, revision: Int) = FlowConsume.ABSENT
+            override fun report(ticket: Long, report: Int, value: Int, extra: Int) = LifecycleResult()
+            override fun flowCodeNamed(name: String) = -1
+            override fun selectedRead(ticket: Long, id: String, handle: String) = null
+            override fun selectedEvent(ticket: Long, event: ByteArray, handle: String, progress: Long): LifecycleResult {
+                coordinatorRef?.effect(LifecycleEffect.UNIFIED_CHANGED)
+                return LifecycleResult(effects = LifecycleEffect.UNIFIED_CHANGED)
+            }
+            override fun notice(ticket: Long) = "{\"hint\":2}"
+        }
+        val sent = mutableListOf<MethodCall>()
+        val messenger = object : io.flutter.plugin.common.BinaryMessenger {
+            override fun send(channel: String, message: java.nio.ByteBuffer?) = send(channel, message, null)
+            override fun send(channel: String, message: java.nio.ByteBuffer?,
+                callback: io.flutter.plugin.common.BinaryMessenger.BinaryReply?) {
+                sent += io.flutter.plugin.common.StandardMethodCodec.INSTANCE
+                    .decodeMethodCall(message!!.also { it.rewind() })
+            }
+            override fun setMessageHandler(channel: String,
+                handler: io.flutter.plugin.common.BinaryMessenger.BinaryMessageHandler?) {}
+        }
+        val channel = MethodChannel(messenger, "test/account")
+        MainActivity::class.java.getDeclaredField("accountChannel").apply { isAccessible = true }
+            .set(activity, channel)
+        val coordinator = AndroidUnifiedScanCoordinator(
+            scheduler = scheduler,
+            native = native,
+            ticket = { 7L },
+            target = object : UnifiedScanTarget {
+                override fun address(id: String, stop: UnifiedStoppedTransfer) =
+                    Result.failure<Map<String, Any?>>(VaultFailure(VaultFailureCode.CANCELLED))
+                override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
+                    activate: Boolean) = Result.failure<Map<String, Any?>>(VaultFailure(VaultFailureCode.CANCELLED))
+                override fun cameraStopped(id: String, handle: String) = false
+                override fun current(id: String, selection: String, handle: String) = false
+                override fun cancel(id: String, selection: String, handle: String?, userCancelled: Boolean,
+                    completion: (Result<Unit>) -> Unit) = completion(Result.success(Unit))
+                override fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit) =
+                    completion(Result.success(Unit))
+            },
+            foreground = { true },
+            registerCamera = { false },
+            stopCamera = { _, reply -> reply(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))) },
+            retireCamera = { false },
+            selected = { _, _ -> },
+            selectedStateChanged = { channel.invokeMethod("selectedScanStateChanged", it) },
+            event = {},
+            revoke = { _, _ -> },
+            protect = {},
+            releaseRoot = { _, _ -> },
+            captureForSource = { _, _, _ -> null },
+            installConsumer = { _, _ -> false },
+            releaseCapture = { false },
+        )
+        coordinatorRef = coordinator
+        val selectedType = AndroidUnifiedScanCoordinator::class.java.declaredClasses.single { it.simpleName == "Selected" }
+        val selectedValue = selectedType.declaredConstructors.first { it.parameterTypes.size == 4 }
+            .apply { isAccessible = true }.newInstance(7L, id, selected, true)
+        AndroidUnifiedScanCoordinator::class.java.getDeclaredField("selectedInfo")
+            .apply { isAccessible = true }.set(coordinator, selectedValue)
+        MainActivity::class.java.getDeclaredField("unifiedScans\$delegate")
+            .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
+        val deliver = AndroidScanSession::class.java.getDeclaredMethod(
+            "deliverSharedSpendEvent", Map::class.java).apply { isAccessible = true }
+        deliver.invoke(activity.scanSession, mapOf(
+            "version" to 1, "kind" to "sharedSpend", "id" to id, "phase" to "scanReady",
+            "result" to mapOf("handle" to selected),
+        ))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(listOf("selectedScanStateChanged"), sent.map { it.method })
+        assertEquals(mapOf("version" to 1, "id" to id, "handle" to selected, "revision" to 2), sent.single().arguments)
+        coordinator.selectedRetired(id)
+        sent.clear()
+        deliver.invoke(activity.scanSession, mapOf(
+            "version" to 1, "kind" to "sharedSpend", "id" to id, "phase" to "scanReady",
+            "result" to mapOf("handle" to selected),
+        ))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue("Retired selected requests release the direct sharedSpend path",
+            sent.any { it.method == "sharedSpendEvent" })
+    }
 }

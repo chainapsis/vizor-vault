@@ -318,7 +318,13 @@ internal class E2EUnifiedCaptures {
         if (binding != null) {
             val ticket = checkNotNull(activity.unifiedTicketForObservation(binding.id, binding.handle))
             val snapshot = E2ESelectedMailbox.read(ticket, binding.id, binding.handle)
-            check(snapshot["status"] == "snapshot" && snapshot["consumed"] == true)
+            if (snapshot["status"] != "snapshot" || snapshot["consumed"] != true) {
+                throw AssertionError(
+                    "Selected presentation requires a consumed mailbox: status=${snapshot["status"]} " +
+                        "phase=${snapshot["phase"]} consumed=${snapshot["consumed"]} " +
+                        "revision=${snapshot["revision"]} retired=${snapshot["retired"]}",
+                )
+            }
             selectedSnapshot = snapshot
             flowObservation = snapshot
             item.put("selectedMailboxRead", true)
