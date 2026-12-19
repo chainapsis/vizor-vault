@@ -828,7 +828,8 @@ final class MultiWalletTests: XCTestCase {
         try store.beginAdditionTransfer(current: { true })
         try store.claimAdditionRecovery()
       }
-      assertOK(try addPublicWallet(to: store, pin: pin(digits), origin: 2))
+      assertOK(try addPublicWallet(
+        to: store, pin: pin(digits), origin: UInt8(index + 1)))
     }
     return (store, walletFiles, directory)
   }
@@ -4753,8 +4754,7 @@ final class MultiWalletTests: XCTestCase {
         try store.beginAdditionTransfer(current: { true })
         try store.claimAdditionRecovery()
       }
-      assertOK(try addPublicWallet(
-        to: store, pin: pin(digits), origin: UInt8(index + 1)))
+      assertOK(try addPublicWallet(to: store, pin: pin(digits), origin: 2))
     }
     keychain.resetMetrics()
     let beforeFull = try TestWalletFiles.snapshot(in: directory)
