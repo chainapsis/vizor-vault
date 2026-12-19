@@ -978,7 +978,7 @@ private enum IOSUnifiedScanE2E {
   }
 
   static func transferred(
-    handle: String, cameraId: UInt64, viewId: Int64, epoch: UInt64,
+    handle: String, cameraId: UInt64, viewId: Int64, epoch: UInt64, captureGeneration: UInt64,
     session: ObjectIdentifier, root: ObjectIdentifier, preview: ObjectIdentifier
   ) {
     precondition(Thread.isMainThread)
@@ -988,7 +988,7 @@ private enum IOSUnifiedScanE2E {
     records[records.count - 1]["selectedEpoch"] = epoch
     records[records.count - 1]["selectedCaptureToken"] = cameraId
     records[records.count - 1]["selectedCaptureViewId"] = viewId
-    records[records.count - 1]["selectedCaptureGeneration"] = epoch
+    records[records.count - 1]["selectedCaptureGeneration"] = captureGeneration
     records[records.count - 1]["selectedHandle"] = handle
     if IOSAppE2E.isSourcePartBoundaryEnabled {
       records[records.count - 1]["selectedRoot"] = String(describing: root)
@@ -6054,6 +6054,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private let channel: FlutterMethodChannel
   private let bridge: NativeBridge
   private let unifiedCaptureOrigin: Bool
+  private let captureGeneration: UInt64
   private var admission: IOSAppE2ECameraAdmission
   private let cameraId: UInt64
   private var handle: String
@@ -6099,6 +6100,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       handle: handle, purpose: purpose, cameraId: lease.cameraId, viewId: lease.viewId,
       generation: lease.consumerEpoch, token: lease.cameraId)
     self.admission = admission
+    self.captureGeneration = lease.consumerEpoch
     self.unifiedCaptureOrigin = purpose == .unified
     let signingInput = purpose == .requestReview
       ? IOSSigningFaultE2E.cameraInput(owner: handle)
@@ -6360,9 +6362,11 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private func submitSelectedContinuation() {
     guard !closed, let continuation = pendingSelectedContinuation else { return }
     guard coordinator.resumeTransferred() else { return }
+    let snapshot = bridge.cameraAdapter.snapshot(cameraId)
     IOSUnifiedScanE2E.transferred(
       handle: handle, cameraId: cameraId, viewId: admission.viewId,
-      epoch: admission.generation, session: ObjectIdentifier(cameraFixture),
+      epoch: snapshot.consumer_epoch, captureGeneration: captureGeneration,
+      session: ObjectIdentifier(cameraFixture),
       root: ObjectIdentifier(self), preview: ObjectIdentifier(surface))
     pendingSelectedContinuation = nil
     waitForActiveAndSubmit(selectedTail: continuation, remaining: 400)
