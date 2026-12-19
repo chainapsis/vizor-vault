@@ -29,7 +29,8 @@ internal class CredentialOperationRegistry(
         get() = native?.hasPrivateWork == true || slot?.hasPrivateWork == true
     /** Rust owns the credential flow; exactly one Rust operation may be live. */
     fun admitNative(operation: String, initialReply: (CredentialOperationStep) -> Unit,
-        current: () -> Boolean, cancelParent: () -> Unit): NativeCredentialOperation {
+        current: () -> Boolean, cancelParent: () -> Unit,
+        sharedWork: PrivateWorkRegistration? = null): NativeCredentialOperation {
         if (detached) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (hasPrivateWork) throw VaultFailure(VaultFailureCode.BUSY)
         require(CredentialOperationProtocol.operation(operation))
@@ -42,7 +43,7 @@ internal class CredentialOperationRegistry(
             current = { !detached && native === owner && current() }, safe = safe,
             protect = protect, revoked = revoked, cancelParent = cancelParent,
             settled = { if (detached && native === it) { it.close(); native = null } },
-            effects = effects, backend = nativeBackend)
+            effects = effects, backend = nativeBackend, sharedWork = sharedWork)
         native = owner
         return owner
     }

@@ -242,7 +242,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                         }
                     }
                 }
-            })
+            }, sharedWork = revealWork)
         } catch (failure: Exception) {
             relay.close()
             finishScope(scope, true) { result.error(androidVaultChannelCode((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE), null, null) }

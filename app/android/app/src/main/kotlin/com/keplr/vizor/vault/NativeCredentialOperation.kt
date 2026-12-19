@@ -337,6 +337,7 @@ internal class NativeCredentialOperation(
     private val settled: (NativeCredentialOperation) -> Unit = {},
     private val effects: NativeCredentialEffects,
     private val backend: NativeCredentialBackend = RustCredentialNative,
+    private val sharedWork: PrivateWorkRegistration? = null,
 ) : NativeCredentialFlow {
     private var pending: ((CredentialOperationStep) -> Unit)? = initialReply
     private var cancellationReply: ((CredentialOperationStep) -> Unit)? = null
@@ -373,9 +374,11 @@ internal class NativeCredentialOperation(
     private val candidate = DirectSecretBuffer()
     private val credential = DirectSecretBuffer()
 
-    private val work = workEffects.begin(PrivateWorkCode.CREDENTIAL) { reason ->
-        retire(credentialRevocation(reason))
-    } ?: throw VaultFailure(VaultFailureCode.BUSY)
+    private val work: PrivateWorkRegistration = sharedWork ?: (
+        workEffects.begin(PrivateWorkCode.CREDENTIAL) { reason ->
+            retire(credentialRevocation(reason))
+        } ?: throw VaultFailure(VaultFailureCode.BUSY)
+    )
 
     val ticket: Long get() = work.ticket
     internal fun currentRequest(): NativeCredentialRequest? = request
@@ -1061,7 +1064,10 @@ internal class NativeCredentialOperation(
         terminal = result
         val cleanupConfirmed = !cleanupFailed &&
             (terminal as? CredentialOperationStep.Failed)?.code != CredentialOperationFailure.CLEANUP_UNCERTAIN
-        if (work.end(confirmed = cleanupConfirmed) == false) {
+        val ended = if (sharedWork == null) work.end(confirmed = cleanupConfirmed) else {
+            if (!cleanupConfirmed) { work.fault(); false } else true
+        }
+        if (!ended) {
             CredentialOperationProtocol.erase(ownedValue)
             ownedValue = null
             terminal = failed(CredentialOperationFailure.CLEANUP_UNCERTAIN)

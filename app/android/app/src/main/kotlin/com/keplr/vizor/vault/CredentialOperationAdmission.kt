@@ -27,9 +27,10 @@ internal class CredentialOperationAdmission(
     init { require(CredentialOperationProtocol.operation(operation)) }
 
     /** Rust-owned credential operation; no Kotlin state-machine decisions. */
-    fun admitNative(current: () -> Boolean, cancelParent: () -> Unit): NativeCredentialOperation {
+    fun admitNative(current: () -> Boolean, cancelParent: () -> Unit,
+        sharedWork: PrivateWorkRegistration? = null): NativeCredentialOperation {
         check(nativeOwner == null && slotOwner == null && !finished)
-        return registry.admitNative(operation, ::step, current, cancelParent).also { nativeOwner = it }
+        return registry.admitNative(operation, ::step, current, cancelParent, sharedWork).also { nativeOwner = it }
     }
 
     /** Admits a general Rust-owned operation sharing the single exclusive slot. */
