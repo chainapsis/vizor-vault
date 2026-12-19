@@ -895,7 +895,9 @@ impl CredentialOperations {
 
     #[cfg(any(test, target_os = "android"))]
     pub(super) fn undelivered(&mut self) {
-        self.resend = true;
+        if self.flow.is_some() {
+            self.resend = true;
+        }
     }
 }
 

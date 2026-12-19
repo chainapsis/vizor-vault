@@ -595,6 +595,27 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
 }
 
 #[test]
+fn undelivered_result_without_a_credential_flow_never_sets_credential_effect() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let facts = FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+    crate::viewing_api::lifecycle_delivery_failed();
+    let active = crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW, facts, 0);
+    assert_eq!(active.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        active.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        0,
+        "bit 30 must not appear without a credential flow"
+    );
+    let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW, facts, 0);
+    assert_eq!(
+        wake.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        0,
+        "bit 30 stays absent after a delivery failure without a flow"
+    );
+}
+
+#[test]
 fn credential_numbers_are_additive_and_keep_old_events_bits() {
     assert_eq!(LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 1 << 30);
     assert_eq!(LIFECYCLE_EFFECT_CREDENTIAL_CHANGED & (1 << 31), 0);
