@@ -1337,6 +1337,18 @@ VaultLifecycleResult vault_settings_cancel(uint64_t ticket, uint32_t reason,
 VaultLifecycleResult vault_settings_ack_action(uint64_t ticket, uint32_t revision,
     uint64_t now_ms);
 
+/* Presentation write, appearance ticket and retirement mapping. These calls are
+ * additive and inert with no live presentation flow on the registered
+ * credential-kind ticket. Every result carries the action revision and one
+ * explicit outcome; native never derives an answer from effect bits.
+ *
+ * VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED (11) means command 33 proved the
+ * wallet document changed, but command 11 readback could not verify the new
+ * presentation (for example the session was locked away). It is durable, not
+ * a failure: native must not show a failure, must not repeat the write, and
+ * should read the name and picture again after unlock. Outcome numbers are
+ * decoded per surface: 11 is INVALID_REQUEST in settings and
+ * CLEANUP_UNCERTAIN in retirement; never share the number between surfaces. */
 typedef struct VaultPresentationWriteSnapshot {
   uint64_t ticket;
   uint32_t action; /* VAULT_PRESENTATION_WRITE_ACTION_* */

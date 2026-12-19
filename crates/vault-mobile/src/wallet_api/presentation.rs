@@ -6,7 +6,11 @@
 //! commits with command 33, acknowledges with command 4 and only succeeds after
 //! command 11 readback matches the requested name/avatar and exact session.
 //! Lock, background, expiry and selection replacement cancel before commit; a
-//! verified commit continues to readback rather than being reported as undone.
+//! verified commit continues to ACK and readback rather than being reported as
+//! undone. If the session is gone before a verified readback, outcome CHANGED
+//! says the change is durable, not a failure: do not repeat the write and read
+//! the name and picture again after unlock. Outcome numbers are decoded per
+//! surface and never shared across surfaces.
 //!
 //! Appearance changes have no vault authority. Rust issues a 1500 ms request
 //! ticket, accepts a result only from that current request inside the budget,
@@ -55,7 +59,10 @@ pub const VAULT_PRESENTATION_WRITE_OUTCOME_INACTIVE: u32 = 8;
 pub const VAULT_PRESENTATION_WRITE_OUTCOME_EXPIRED: u32 = 9;
 pub const VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN: u32 = 10;
 /// Commit settlement proved the wallet document changed, but authoritative
-/// readback could not verify the new presentation.
+/// readback could not verify the new presentation. This is durable, not a
+/// failure: do not show failure, do not repeat the write, and read the name
+/// and picture again after unlock. Surface-local number 11 is INVALID_REQUEST
+/// in settings and CLEANUP_UNCERTAIN in retirement.
 pub const VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED: u32 = 11;
 
 /// Presentation write cancellation reasons.
