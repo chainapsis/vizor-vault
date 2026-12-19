@@ -549,6 +549,9 @@ fn erase_terminal_owned_state() {
     viewing.session_control = std::mem::take(&mut retired_viewing.session_control);
     viewing.privacy_cover = std::mem::take(&mut retired_viewing.privacy_cover);
     viewing.presentation = std::mem::take(&mut retired_viewing.presentation);
+    // A held camera slot survives terminal erase so unhealthy follow paths can
+    // still ask native to close that exact capture.
+    viewing.camera = std::mem::take(&mut retired_viewing.camera);
     viewing.generation = retired_viewing.generation.wrapping_add(1);
     viewing.wallet_epoch = retired_viewing.wallet_epoch;
     // Worker drops release payloads before these counts. Keep them to avoid

@@ -1197,6 +1197,14 @@ fn mark_unhealthy(result: &mut VaultLifecycleResult) {
     result.effects |= LIFECYCLE_EFFECT_CAMERA_CLOSE;
 }
 
+/// Follow entries must leave an unhealthy result untouched when no slot is
+/// held: today's apps only understand bit 17 as closing an existing camera.
+fn mark_unhealthy_if_slot(result: &mut VaultLifecycleResult) {
+    if super::cleanup_lock().camera.slot.is_some() {
+        mark_unhealthy(result);
+    }
+}
+
 /// Merges pending camera effects and the camera's wake into a result produced
 /// by another entry while the viewing owner is locked.
 fn augment_locked(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult) {
@@ -1240,7 +1248,7 @@ pub(super) fn event(event_num: u32, now_ms: u64, facts: u32, arg: u64) -> VaultL
 /// entry, adding pending camera effects and wait so none is lost.
 pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     let Ok(mut owner) = healthy_lock() else {
-        mark_unhealthy(result);
+        mark_unhealthy_if_slot(result);
         return;
     };
     augment_locked(&mut owner, now_ms, result);
@@ -1249,7 +1257,7 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
 /// Same as [`follow`] for direct entries that carry no native clock.
 pub(super) fn follow_clocked(result: &mut VaultLifecycleResult) {
     let Ok(mut owner) = healthy_lock() else {
-        mark_unhealthy(result);
+        mark_unhealthy_if_slot(result);
         return;
     };
     let now_ms = owner.round.now_ms();
