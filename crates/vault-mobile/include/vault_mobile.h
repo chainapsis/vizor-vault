@@ -374,12 +374,11 @@ enum {
 #define VAULT_ADDITION_OUTCOME_CANCELLED 3u
 #define VAULT_ADDITION_OUTCOME_BUSY 4u
 #define VAULT_ADDITION_OUTCOME_INACTIVE 5u
-#define VAULT_ADDITION_OUTCOME_EXPIRED 6u
-#define VAULT_ADDITION_OUTCOME_STALE 7u
-#define VAULT_ADDITION_OUTCOME_STORAGE 8u
-#define VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN 9u
-#define VAULT_ADDITION_OUTCOME_ABSENT 10u
-#define VAULT_ADDITION_OUTCOME_INVALID_REQUEST 11u
+#define VAULT_ADDITION_OUTCOME_STALE 6u
+#define VAULT_ADDITION_OUTCOME_STORAGE 7u
+#define VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN 8u
+#define VAULT_ADDITION_OUTCOME_ABSENT 9u
+#define VAULT_ADDITION_OUTCOME_INVALID_REQUEST 10u
 #define VAULT_ADDITION_FLAG_PAINTED 1u
 #define VAULT_ADDITION_FLAG_CLEANUP_UNCERTAIN 2u
 #define VAULT_ADDITION_FLAG_LOCK_OWED 4u
@@ -1280,10 +1279,32 @@ VaultLifecycleResult vault_setup_work_done(uint64_t ticket, uint32_t work,
 VaultLifecycleResult vault_setup_erased(uint64_t ticket, uint32_t revision,
     uint32_t cause, uint8_t clean, uint64_t now_ms);
 
-/* Additive extra-word input and hidden-context open/close owner. Reuses
- * VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED (bit 31) and its snapshot/ack rule.
- * No capability, context token, passphrase, length, or hidden-existence flag
- * enters the snapshot, effects, errors, or Debug output. */
+/* ---------------------------------------------------------------------------
+ * Extra-word input, hidden-context open/close and Wallet-addition hand-over.
+ *
+ * Both additive owners reuse VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED (bit 31) and
+ * its snapshot/ack rule. Bit 31 is shared with the setup owner: when native
+ * sees bit 31 on main it reads the setup snapshot, the extra-word snapshot and
+ * the addition snapshot, runs each pending action, and then acknowledges each
+ * owner with that owner's ticket and revision. The addition worker actions run
+ * through vault_addition_step on the worker before its retire is acknowledged.
+ * A snapshot or acknowledgement of one owner never hides, clears or advances
+ * another owner's action; bit 31 repeats until every pending owner action is
+ * acknowledged or retired. No capability, context token, passphrase, length,
+ * feedback text or hidden-wallet existence bit enters a snapshot, effect,
+ * error or Debug output.
+ *
+ * Extra-word public outcomes map to the existing Dart failure statuses:
+ *   OPENED -> await "opened"; CANCELLED -> failed "vault_cancelled" (also the
+ *   await cancellation result); ABSENT -> close/cancel "absent";
+ *   BUSY -> "vault_busy"; INACTIVE -> "vault_inactive"; EXPIRED ->
+ *   "vault_expired"; DENIED -> "vault_denied"; UNAVAILABLE ->
+ *   "vault_unavailable"; STORAGE and CLEANUP_UNCERTAIN -> "vault_storage";
+ *   STALE and INVALID_REQUEST -> the same closed "vault_storage"/"invalid"
+ *   request refusal native already returns for a stale owner. Every valid
+ *   passphrase, including one with no previously opened hidden wallet, runs
+ *   the same codes and branches; there is no hidden-wallet registry check.
+ * ------------------------------------------------------------------------- */
 typedef struct VaultExtraWordSnapshot {
   uint64_t ticket;
   uint32_t phase;
@@ -1295,32 +1316,58 @@ typedef struct VaultExtraWordSnapshot {
   uint64_t close_ticket;
   uint64_t reserved;
 } VaultExtraWordSnapshot;
+/* Starts an untimed input flow on a live VAULT_WORK_CREDENTIAL ticket. Facts
+ * include FOREGROUND and UNCOVERED; a covered foreground is UNAVAILABLE. */
 VaultLifecycleResult vault_extra_word_begin(uint64_t ticket, uint64_t now_ms,
     uint32_t facts);
 VaultExtraWordSnapshot vault_extra_word_snapshot(uint64_t ticket);
 /* One-use 32-byte input capability written to out[32]. Refused during retry
  * cleanup until cleanup settles. */
 uint32_t vault_extra_word_token(uint64_t ticket, uint8_t *out);
+/* Borrows the two bounded raw buffers only for this call; native wipes its
+ * source buffers on return. A mismatch/invalid/limit spends the capability,
+ * enters RETRY_CLEANUP with ACTION_CANCEL, and mints the next capability
+ * with feedback only after vault_extra_word_effects_done confirms cleanup. */
 VaultLifecycleResult vault_extra_word_submit(uint64_t ticket,
     const uint8_t *token, size_t token_len,
     const uint8_t *first, size_t first_len,
     const uint8_t *confirmation, size_t confirmation_len,
     uint64_t now_ms, uint32_t facts);
+/* Worker steps for ACTION_PREPARE and ACTION_COMMIT, in that order. The
+ * prepare payload is the 80-byte protected record borrowed for this call. A
+ * commit failure cancels once, latches storage and returns STORAGE. */
 VaultLifecycleResult vault_extra_word_prepare(uint64_t ticket,
     uint32_t revision, const uint8_t *payload, size_t len, uint64_t now_ms);
 VaultLifecycleResult vault_extra_word_commit(uint64_t ticket,
     uint32_t revision, uint64_t now_ms);
+/* Reports an authentication/host failure (CANCELLED, DENIED, UNAVAILABLE or
+ * STORAGE) during prepare or commit; drain result arrives by wake. */
 VaultLifecycleResult vault_extra_word_fail(uint64_t ticket, uint32_t revision,
     uint32_t outcome, uint64_t now_ms);
 VaultLifecycleResult vault_extra_word_cancel(uint64_t ticket, uint64_t now_ms);
+/* Closes the active input first, waits for confirmed input cleanup, then
+ * requests the hidden-context close. When no flow is live this returns the
+ * lifecycle close ticket to await through DRAIN/WAKE. */
 VaultLifecycleResult vault_extra_word_close(uint64_t ticket, uint64_t now_ms);
-VaultLifecycleResult vault_extra_word_ack(uint64_t ticket, uint32_t revision);
+/* Acknowledges the exact snapshot revision; stale revisions are ignored. The
+ * result carries every other owner's pending effect bit and earliest wake. */
+VaultLifecycleResult vault_extra_word_ack(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+/* Confirms native wiped/closes its input editors or retired the owner.
+ * VAULT_FACT_CLEANUP_FAULT latches CLEANUP_UNCERTAIN and a cleanup fault. When
+ * clean it unlocks the retry capability or advances cancel/close/terminal. */
 VaultLifecycleResult vault_extra_word_effects_done(uint64_t ticket,
     uint32_t facts, uint64_t now_ms);
 
-/* Additive wallet-addition hand-over owner (commands 16 and 17). Reuses
- * VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED (bit 31) and runs on a registered
- * VAULT_WORK_CREDENTIAL ticket so Lock waits for it. */
+/* Wallet-addition hand-over owner. Runs on a live VAULT_WORK_CREDENTIAL ticket
+ * so a Lock joins and waits until native retires the ticket after the terminal
+ * snapshot's ACTION_RETIRE is confirmed. BEGIN announces ACTION_CHECK_CAPACITY;
+ * native runs vault_addition_step on the worker for the current snapshot
+ * action/revision: command 16 capacity, command 17 transfer, and the real
+ * command 6 lock after transfer failure, stale state, timeout, user cancel,
+ * detach or background inside a grace period. A session Lock itself locks the
+ * selection; the owner reports inactive terminal and still makes Lock wait.
+ * Pending command 17 or lock replies return a wake instead of polling. */
 typedef struct VaultAdditionSnapshot {
   uint64_t ticket;
   uint32_t phase;
@@ -1336,7 +1383,8 @@ VaultAdditionSnapshot vault_addition_snapshot(uint64_t ticket);
 VaultLifecycleResult vault_addition_step(uint64_t ticket, uint32_t revision,
     uint64_t now_ms);
 VaultLifecycleResult vault_addition_cancel(uint64_t ticket, uint64_t now_ms);
-VaultLifecycleResult vault_addition_ack(uint64_t ticket, uint32_t revision);
+VaultLifecycleResult vault_addition_ack(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
 VaultLifecycleResult vault_addition_effects_done(uint64_t ticket,
     uint32_t facts, uint64_t now_ms);
 

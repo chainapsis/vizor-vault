@@ -419,12 +419,11 @@ internal object AdditionOutcome {
     const val CANCELLED = 3
     const val BUSY = 4
     const val INACTIVE = 5
-    const val EXPIRED = 6
-    const val STALE = 7
-    const val STORAGE = 8
-    const val CLEANUP_UNCERTAIN = 9
-    const val ABSENT = 10
-    const val INVALID_REQUEST = 11
+    const val STALE = 6
+    const val STORAGE = 7
+    const val CLEANUP_UNCERTAIN = 8
+    const val ABSENT = 9
+    const val INVALID_REQUEST = 10
 }
 
 internal object AdditionFlag {
