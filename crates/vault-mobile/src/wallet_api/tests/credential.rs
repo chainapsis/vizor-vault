@@ -416,10 +416,7 @@ fn assert_wrong_pin_then_matching_retry(ticket: u64, root: &[u8]) {
         let issued = token(ticket);
         let submitted = submit(ticket, &issued, NOW);
         assert_eq!(submitted.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-        assert_eq!(
-            snapshot(ticket).action,
-            VAULT_CREDENTIAL_ACTION_ROOT_READ
-        );
+        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ROOT_READ);
         let rooted = work_done(
             ticket,
             VAULT_CREDENTIAL_WORK_ROOT_READ,
@@ -479,12 +476,10 @@ fn assert_wrong_pin_then_matching_retry(ticket: u64, root: &[u8]) {
     let snap = snapshot(ticket);
     assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
     assert_eq!(
-        snap.action,
-        VAULT_CREDENTIAL_ACTION_POLICY_READ,
+        snap.action, VAULT_CREDENTIAL_ACTION_POLICY_READ,
         "the matching retry continues to policy read"
     );
-    let cancelled =
-        crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, retry_at);
+    let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, retry_at);
     assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
     assert!(!crate::wallet_api::gate_entry_present_for_test());
 }
@@ -1006,7 +1001,10 @@ fn lock_before_enrollment_removal_still_hands_out_remove_work_and_reports_comple
         .unwrap()
         .invalidate_for_lock();
     drop(retired);
-    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT);
+    assert_eq!(
+        snapshot(ticket).action,
+        VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT
+    );
     let (work, identity) = work_bytes(ticket);
     assert_eq!(work, VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE);
     assert_eq!(identity.len(), 17);
@@ -1081,10 +1079,7 @@ fn ack_storage_and_timeout_after_changed_settlement_report_completed_changed() {
         let cleared = ack(ticket);
         assert_eq!(cleared.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
         let timed_out = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, 0, 0);
-        assert_ne!(
-            timed_out.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
-            0
-        );
+        assert_ne!(timed_out.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
         assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
         crate::wallet_api::steps::set_next_reply(
             crate::wallet_api::steps::TestStep::Acknowledge,
@@ -1157,7 +1152,8 @@ fn expiry_at_commit_through_wake_sets_cancel_action_and_allows_next_begin() {
     assert_eq!(after.action, VAULT_CREDENTIAL_ACTION_CANCEL);
     assert_ne!(after.revision, before.revision);
     assert_eq!(after.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
-    let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_EXPIRED, DEADLINE);
+    let cancelled =
+        crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_EXPIRED, DEADLINE);
     assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
     let snap = snapshot(ticket);
     assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
@@ -2384,10 +2380,7 @@ fn work_done_cleanup_unknown_before_commit_keeps_the_clean_outcome() {
         probe(ticket, PIN, &[], NOW).reply,
         VAULT_CREDENTIAL_OUTCOME_NONE
     );
-    assert_eq!(
-        snapshot(ticket).action,
-        VAULT_CREDENTIAL_ACTION_POLICY_READ
-    );
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_POLICY_READ);
     crate::wallet_api::steps::set_next_reply(
         crate::wallet_api::steps::TestStep::Cancel,
         crate::wallet_api::steps::STEP_OK,
@@ -2833,7 +2826,9 @@ fn probe_clears_the_unwrapped_root_before_policy_and_biometric_prompt() {
         complete_policy(ticket, &policy(true, 1), NOW).action,
         VAULT_CREDENTIAL_ACTION_BIOMETRIC
     );
-    assert!(!crate::viewing_api::operation::flow_root_present_for_test(ticket));
+    assert!(!crate::viewing_api::operation::flow_root_present_for_test(
+        ticket
+    ));
     let cancelled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW);
     assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
     end_ticket(ticket);
@@ -3583,7 +3578,9 @@ fn user_lock_and_wallet_invalidation_revoke_live_credential_flows() {
         let (root, _session, ticket) = selected_phrase_flow();
         drive_to_prompt(ticket, &root, &[]);
         drive_to_counter_write(ticket, &root, NOW);
-        assert!(crate::viewing_api::operation::flow_root_present_for_test(ticket));
+        assert!(crate::viewing_api::operation::flow_root_present_for_test(
+            ticket
+        ));
         let before = snapshot(ticket);
         assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
         let snap = snapshot(ticket);
@@ -3594,11 +3591,8 @@ fn user_lock_and_wallet_invalidation_revoke_live_credential_flows() {
             crate::viewing_api::operation::flow_revoked_material_cleared_for_test(ticket),
             "wallet invalidation revokes root, challenge, grant, intent and session"
         );
-        let cancelled = crate::vault_credential_cancel(
-            ticket,
-            VAULT_CREDENTIAL_REASON_SELECTION_REPLACED,
-            NOW,
-        );
+        let cancelled =
+            crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_SELECTION_REPLACED, NOW);
         assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
         end_ticket(ticket);
     }
@@ -3658,12 +3652,11 @@ fn cancel_reason_is_checked_in_root_probe_biometric_and_commit() {
         let snap = snapshot(ticket);
         assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_CANCEL);
         assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
-        assert!(!crate::viewing_api::operation::flow_root_present_for_test(ticket));
-        let cancelled = crate::vault_credential_cancel(
-            ticket,
-            VAULT_CREDENTIAL_REASON_SELECTION_REPLACED,
-            NOW,
-        );
+        assert!(!crate::viewing_api::operation::flow_root_present_for_test(
+            ticket
+        ));
+        let cancelled =
+            crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_SELECTION_REPLACED, NOW);
         assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
         end_ticket(ticket);
     }
@@ -3679,11 +3672,8 @@ fn cancel_reason_is_checked_in_root_probe_biometric_and_commit() {
         let late = probe(ticket, PIN, &[], NOW);
         assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
         assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
-        let cancelled = crate::vault_credential_cancel(
-            ticket,
-            VAULT_CREDENTIAL_REASON_SELECTION_REPLACED,
-            NOW,
-        );
+        let cancelled =
+            crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_SELECTION_REPLACED, NOW);
         assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
         end_ticket(ticket);
     }
@@ -3718,11 +3708,8 @@ fn cancel_reason_is_checked_in_root_probe_biometric_and_commit() {
         let snap = snapshot(ticket);
         assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_CANCEL);
         assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
-        let cancelled = crate::vault_credential_cancel(
-            ticket,
-            VAULT_CREDENTIAL_REASON_SELECTION_REPLACED,
-            NOW,
-        );
+        let cancelled =
+            crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_SELECTION_REPLACED, NOW);
         assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
         end_ticket(ticket);
     }
@@ -3780,7 +3767,9 @@ fn generation_change_during_commit_discards_the_late_commit_result() {
     crate::viewing_api::operation::test_hooks::arm_after_commit();
     let worker = std::thread::spawn(move || crate::vault_credential_step(ticket, NOW));
     crate::viewing_api::operation::test_hooks::wait_commit_reached();
-    assert!(crate::viewing_api::operation::bump_generation_for_test(ticket));
+    assert!(crate::viewing_api::operation::bump_generation_for_test(
+        ticket
+    ));
     crate::viewing_api::operation::test_hooks::release_after_commit();
     let late = worker.join().unwrap();
     assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
