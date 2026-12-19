@@ -1357,6 +1357,7 @@ private enum IOSSigningRoundE2E {
   private static var scanBaselines: [[String: Int]] = []
   private static var nativeResults: [[String: Any]] = []
   private static var finalHome: [String: Any]?
+  private static var finalHomeObservationCount = 0
   private static var finalHomeSnapshot: (() -> IOSAppE2ERuntimeSnapshot)?
 
   static func configureFinalHomeSnapshot(_ snapshot: @escaping () -> IOSAppE2ERuntimeSnapshot) {
@@ -1374,9 +1375,11 @@ private enum IOSSigningRoundE2E {
         preconditionFailure("Missing canonical final-Home snapshot")
       }
       lock.lock()
+      finalHomeObservationCount += 1
       finalHome = [
         "source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
-        "canonicalOwnerPresent": snapshot.canonicalSigningOwner, "observations": 1,
+        "canonicalOwnerPresent": snapshot.canonicalSigningOwner,
+        "observations": finalHomeObservationCount,
         "unifiedOwnerPresent": snapshot.unifiedOwner, "unifiedPassivePresent": snapshot.unifiedPassive,
       ]
       lock.unlock()
@@ -1802,12 +1805,10 @@ private enum IOSSigningRoundE2E {
         ? systemSetupProtectedReads.map { $0 as Any } ?? NSNull()
         : setupProtectedReads,
       "selectedAuthorizations": selectedAuthorizations,
-      "syntheticOSAuthenticationPrompts": 0,
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
       "backgroundCompletionVerified": backgroundCompletionVerified,
-      "pairingSha256": usesHiddenContext
-        ? "467764c6187019581b591f2fe2f998fd268b6de857c9edefc92b808cc2f4cb69"
-        : "847dab6b54bf145b236b10b435095878c09ed14508ab2af977909bb7368f8abf",
+      "pairingSha256": digest(pairing(caseName: usesHiddenContext
+        ? "nfkd-hidden-owned-transparent-two-round" : "base-ordinary-ironwood")),
     ]
   }
 
@@ -2180,35 +2181,6 @@ private final class IOSCreationModeRecoveryNative: IOSRecoveryNative {
   func returnQuiz(_ token: VaultNativeToken) -> UInt32 { direct.returnQuiz(token) }
   func abort(_ token: VaultNativeToken) -> UInt32 { correctOption = nil; return direct.abort(token) }
   func reset() -> Bool { correctOption = nil; return direct.reset() }
-}
-
-// Compiled only for the isolated Simulator app. No system Keychain operation
-// is performed; the only stored phrase comes from public test UI input. The
-// focused presentation-preferences lane persists those public fixture bytes
-// across one process restart so it can exercise the actual app reload path.
-// Simulator file protection observations are synthetic; syscalls, backup
-// exclusion and the system protection setter still execute on actual files.
-private final class IOSAppE2EFileProtection: IOSVaultExpectationTestProtection {
-  private struct Identity: Hashable { let device: Int32; let inode: UInt64 }
-  private var protected: Set<Identity> = []
-  init(existing: [URL] = []) {
-    for url in existing where FileManager.default.fileExists(atPath: url.path) {
-      protected.insert(try! identity(url))
-    }
-  }
-  private func identity(_ url: URL) throws -> Identity {
-    var info = stat()
-    guard lstat(url.path, &info) == 0 else { throw IOSVaultFailure.unavailable }
-    return Identity(device: info.st_dev, inode: info.st_ino)
-  }
-  func apply(_ url: URL) throws {
-    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
-    protected.insert(try identity(url))
-  }
-  func verify(_ url: URL) throws {
-    guard protected.contains(try identity(url)) else { throw IOSVaultFailure.corrupt }
-  }
-  func remove(_ url: URL) throws { protected.remove(try identity(url)) }
 }
 
 enum IOSAppE2E {
@@ -3909,14 +3881,6 @@ enum IOSAppE2E {
   private static var ordinaryViewingReviews: [[String: Any]] = []
   private static var ordinaryViewingAfterSign: [String: Any]?
   private static var ordinaryViewingScanResults: [[String: Any]] = []
-  private static var postFaultObservations = 0
-  private static var postFaultCustody: [String: Any] = [:]
-  private struct RetirementSnapshot { let record: Data?; let marker: Data?; let reads: Int; let removals: Int }
-  private static var retirementSnapshots: [String: RetirementSnapshot] = [:]
-  private static var retirementTerminals: [String: IOSVaultRetirementStatus] = [:]
-  private static var retirementReceipts: [[String: Any]] = []
-  private static var retirementEmptyObservations: [[String: Any]] = []
-  private static var activityObserver: NSObjectProtocol?
   private static let evidence = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("vault-app-e2e-evidence.json")
   private static let signedResponse = evidence.deletingLastPathComponent()
@@ -4005,11 +3969,6 @@ enum IOSAppE2E {
       }, "com.keplr.vizor.vault.welcome-keyboard-e2e.public-prefix" as CFString,
       nil, .deliverImmediately)
   }
-  static var usesWalletRoot: Bool {
-    IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled || welcomeFlow ||
-      IOSCanonicalPairedE2E.isEnabled || passphraseE2E
-  }
-
   private static var fixtureNetworkActivation: ((Int, @escaping (Bool) -> Void) -> Void)?
   private static let fixtureNetworkSignal = "com.keplr.vizor.vault.fixture-network"
 
@@ -4073,24 +4032,9 @@ enum IOSAppE2E {
     for file in staleEvidence {
       if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
     }
-    // This excluded test package stores only a public fixture in memory. Reset
-    // its matching installation marker together with that synthetic custody.
     let preservePresentationFixture = (iosPresentationE2EEnabled && iosPresentationE2EResuming)
       || (IOSCreationModeE2E.enabled && IOSCreationModeE2E.resuming)
-    let directory = IOSFileVaultExpectations.forApp().directory
-    if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
-      try! FileManager.default.removeItem(at: directory)
-    }
-    let existing = preservePresentationFixture ? [directory, directory.appendingPathComponent("vault.expected")] : []
-    let expectations = IOSFileVaultExpectations(testDirectory: directory,
-      testProtection: IOSAppE2EFileProtection(existing: existing))
-    func activeExpectations() -> IOSFileVaultExpectations { expectations }
-    IOSSigningFaultE2E.prepare {
-      let marker = IOSFileVaultExpectations.forApp().directory.appendingPathComponent("vault.expected")
-      guard FileManager.default.fileExists(atPath: marker.path) else { return false }
-      do { try FileManager.default.removeItem(at: marker); return true }
-      catch { return false }
-    }
+    IOSSigningFaultE2E.prepare { keychain.deleteRootForFault() }
     captures = []
     addressCaptures = []
     sharedSpendEvents = []
@@ -4113,10 +4057,6 @@ enum IOSAppE2E {
     ordinaryViewingReviews = []
     ordinaryViewingAfterSign = nil
     ordinaryViewingScanResults = []
-    postFaultObservations = 0
-    postFaultCustody = [:]
-    retirementSnapshots = [:]; retirementTerminals = [:]
-    retirementReceipts = []; retirementEmptyObservations = []
     intakeFault?.reset()
     sourcePartBoundary?.reset()
     intakeBudget?.reset()
@@ -4138,19 +4078,6 @@ enum IOSAppE2E {
       installTwoAppObservers(twoApp)
       writeTwoAppResult()
     }
-    if let activityObserver { NotificationCenter.default.removeObserver(activityObserver) }
-    activityObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
-      object: nil, queue: .main) { _ in
-        guard keychain.corruptReads == 1, keychain.removals == 0 else { return }
-        // Reinspect actual fixture storage after each post-fault app return.
-        // The UI test returns once in guidance and again after Back to storage.
-        let inventory = IOSVaultInventory.inspect(keychain: keychain, expectations: activeExpectations())
-        postFaultObservations += 1
-        postFaultCustody = ["inspections": postFaultObservations, "inventory": inventory.rawValue,
-          "expectationPresent": (try? activeExpectations().read()) == true,
-          "recordIsCorruptFixture": keychain.hasCorruptFixture]
-        writeEvidence()
-      }
     let admission = IOSRustAdmission()
     // This excluded signing catalog uses the production root/document/selected-slot
     // transaction. Only its OS Keychain/authentication adapter is synthetic.
@@ -4206,7 +4133,7 @@ enum IOSAppE2E {
           "The previous process must leave a committed real wallet")
       }
       multiWallet = IOSMultiWalletStore(files: files, roots: root)
-    } else if usesWalletRoot {
+    } else {
       let directory = IOSWalletFiles.forApp().directory
       if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
         try! FileManager.default.removeItem(at: directory)
@@ -4221,10 +4148,8 @@ enum IOSAppE2E {
                 .isExcludedFromBackup == true else { throw IOSVaultFailure.corrupt }
       })
       multiWallet = IOSMultiWalletStore(files: files, roots: IOSWalletRootStore(keychain: keychain))
-    } else {
-      multiWallet = IOSMultiWalletStore()
     }
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: activeExpectations(), admission: admission,
+    let coordinator = IOSVaultCoordinator(admission: admission,
       sessions: IOSAppE2ESessions(), testMultiWallet: multiWallet)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testCapabilities: {
@@ -4239,25 +4164,8 @@ enum IOSAppE2E {
                 "profiles": [["id": "ios-keychain-device-passcode", "status": "available",
                               "reason": "Excluded Simulator test adapter."]]]
       }, testInventoryObservation: {
-        if usesWalletRoot {
-          let observation = multiWallet.observation()
-          IOSSystemKeychainE2E.recordInventory(observation)
-          return observation
-        }
-        let observation = IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations())
-        let inventory = observation.state
-        let removals = keychain.removals
-        if inventory == .empty, removals > 0 {
-          let receipt: [String: Any] = ["removals": removals, "protectedReads": keychain.reads,
-            "creations": keychain.creations, "expectationAbsent": markerSnapshot() == nil,
-            "custodyAbsent": keychain.fixtureSnapshot() == nil]
-          DispatchQueue.main.async {
-            if retirementEmptyObservations.count < removals {
-              precondition(retirementEmptyObservations.count + 1 == removals)
-              retirementEmptyObservations.append(receipt); writeEvidence()
-            }
-          }
-        }
+        let observation = multiWallet.observation()
+        IOSSystemKeychainE2E.recordInventory(observation)
         return observation
       }, testMultiWallet: multiWallet)
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
@@ -4268,7 +4176,7 @@ enum IOSAppE2E {
     IOSBasicRecoveryGate.configure(keychain: keychain, runtime: { bridge.appE2ERuntimeSnapshot() },
       addresses: { addressCaptures }, authentication: { authenticationEvents })
     IOSR3RecoveryRelay.configure(snapshot: { bridge.appE2ERuntimeSnapshot() }, inventory: {
-      IOSVaultInventory.observe(keychain: keychain, expectations: activeExpectations()).state
+      multiWallet.observation().state
     })
     return bridge
   }
@@ -4946,37 +4854,6 @@ enum IOSAppE2E {
     IOSAppE2EAuthentication(denialStatus: errSecAuthFailed).authorize()
   }
 
-  private static func markerSnapshot() -> Data? {
-    let path = IOSFileVaultExpectations.forApp().directory.appendingPathComponent("vault.expected")
-    var info = stat()
-    if lstat(path.path, &info) == -1 { precondition(errno == ENOENT); return nil }
-    precondition(info.st_mode & S_IFMT == S_IFREG && info.st_size == 16)
-    return try! Data(contentsOf: path)
-  }
-
-  static func retirementPrepared(id: String) {
-    precondition(!Thread.isMainThread)
-    let snapshot = RetirementSnapshot(record: keychain.fixtureSnapshot(), marker: markerSnapshot(),
-      reads: keychain.reads, removals: keychain.removals)
-    DispatchQueue.main.async {
-      precondition(retirementSnapshots[id] == nil && retirementTerminals[id] == nil && retirementReceipts.count < 4)
-      retirementSnapshots[id] = snapshot
-    }
-  }
-
-  static func retirementReceipt(id: String, status: IOSVaultRetirementStatus) {
-    precondition(Thread.isMainThread)
-    if status == .absent { return }
-    if let terminal = retirementTerminals[id] { precondition(terminal == status); return }
-    let before = retirementSnapshots.removeValue(forKey: id)!
-    let record = keychain.fixtureSnapshot(), marker = markerSnapshot()
-    retirementReceipts.append(["status": status.rawValue, "protectedReadsBefore": before.reads,
-      "protectedReadsAfter": keychain.reads, "removalsBefore": before.removals, "removalsAfter": keychain.removals,
-      "creations": keychain.creations, "preconfirmBytesUnchanged": before.record == record && before.marker == marker,
-      "custodyAbsent": record == nil, "expectationAbsent": marker == nil])
-    retirementTerminals[id] = status; writeEvidence()
-  }
-
   static func record(_ data: Data, index: Int) {
     precondition(Thread.isMainThread && data.count <= 128 * 1024)
     let response = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
@@ -5250,8 +5127,6 @@ enum IOSAppE2E {
       "authenticationEvents": authenticationEvents,
       "nativeCreations": keychain.creations, "protectedReads": keychain.reads,
       "corruptFixtureReads": keychain.corruptReads,
-      "postFaultCustody": postFaultCustody,
-      "retirementReceipts": retirementReceipts, "retirementEmptyObservations": retirementEmptyObservations,
       "cameraAuthorization": AVCaptureDevice.authorizationStatus(for: .video).rawValue,
     ]
     if IOSSigningRoundE2E.enabled {
@@ -5415,19 +5290,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   private let lock = NSLock()
   private var records: [String: Data] = [:]
   private var attributesByAccount: [String: [String: Any]] = [:]
-  private var usesWalletRoot: Bool { IOSAppE2E.usesWalletRoot }
-  private var selectedAccount: String {
-    usesWalletRoot
-      ? IOSWalletRootIdentity.bound.account : IOSVaultIdentity.bound.account
-  }
-  private var queryIdentity: [String: Any] {
-    usesWalletRoot
-      ? IOSWalletRootQueries.identity() : IOSVaultQueries.identity()
-  }
-  private var payloadBytes: Int {
-    usesWalletRoot
-      ? IOSWalletRootQueries.recordBytes : IOSVaultQueries.payloadBytes
-  }
+  private var selectedAccount: String { IOSWalletRootIdentity.bound.account }
+  private var queryIdentity: [String: Any] { IOSWalletRootQueries.identity() }
+  private var payloadBytes: Int { IOSWalletRootQueries.recordBytes }
   private var record: Data? {
     get { records[selectedAccount] }
     set { records[selectedAccount] = newValue }
@@ -5477,22 +5342,14 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     // Only the canonical custody domain is recognized, regardless of the
     // selected transaction fixture. This is public synthetic custody only.
     precondition(bytes.count == payloadBytes)
-    if !usesWalletRoot { precondition(bytes[10] == 1) }
     records[selectedAccount] = bytes
     attributesByAccount[selectedAccount] = fixtureMetadata()
   }
 
   private func fixtureMetadata() -> [String: Any] {
-    if usesWalletRoot {
-      var values = IOSWalletRootQueries.identity()
-      values.removeValue(forKey: kSecUseAuthenticationContext as String)
-      values[kSecAttrGeneric as String] = IOSWalletRootIdentity.bound.marker
-      values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-      return values
-    }
-    let identity = IOSVaultIdentity.bound
-    var values = IOSVaultQueries.identity(identity)
-    values[kSecAttrGeneric as String] = identity.marker
+    var values = IOSWalletRootQueries.identity()
+    values.removeValue(forKey: kSecUseAuthenticationContext as String)
+    values[kSecAttrGeneric as String] = IOSWalletRootIdentity.bound.marker
     values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     return values
   }
@@ -5509,7 +5366,16 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   func fixtureSnapshot() -> Data? { lock.lock(); defer { lock.unlock() }; return record }
   var hasCorruptFixture: Bool {
     lock.lock(); defer { lock.unlock() }
-    return record?.count == 80 && record?.allSatisfy({ $0 == 255 }) == true
+    return record?.count == payloadBytes && record?.allSatisfy({ $0 == 255 }) == true
+  }
+
+  func deleteRootForFault() -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard record != nil else { return false }
+    record = nil
+    metadata = nil
+    persist(nil)
+    return true
   }
 
   func add(_ query: CFDictionary) -> OSStatus {
@@ -5522,12 +5388,8 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let bytes = value as! CFData
     guard CFDataGetLength(bytes) == payloadBytes, let pointer = CFDataGetBytePtr(bytes) else { return errSecParam }
     records[account] = Data(bytes: pointer, count: payloadBytes)
-    if usesWalletRoot {
-      let context = values.removeValue(forKey: kSecUseAuthenticationContext as String)
-      precondition((context as? LAContext)?.interactionNotAllowed == true)
-    } else {
-      precondition(values[kSecUseAuthenticationContext as String] == nil)
-    }
+    let context = values.removeValue(forKey: kSecUseAuthenticationContext as String)
+    precondition((context as? LAContext)?.interactionNotAllowed == true)
     precondition(values[kSecAttrAccessControl as String] == nil)
     values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     attributesByAccount[account] = values
@@ -5541,24 +5403,19 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let attributesRequested = values[kSecReturnAttributes as String] as? Bool == true
     let dataRequested = values[kSecReturnData as String] as? Bool == true
     let inventory = attributesRequested && !dataRequested
-    // Both fixture domains observe inventory through a noninteractive context.
-    if usesWalletRoot || inventory {
-      let context = values[kSecUseAuthenticationContext as String]
-      precondition((context as? LAContext)?.interactionNotAllowed == true)
-    } else {
-      precondition(values[kSecUseAuthenticationContext as String] == nil)
-    }
+    let context = values[kSecUseAuthenticationContext as String]
+    precondition((context as? LAContext)?.interactionNotAllowed == true)
     precondition(values[kSecAttrAccessControl as String] == nil)
     lock.lock()
     let account = values[kSecAttrAccount as String] as? String ?? ""
     let data = records[account]
     let attributes = attributesByAccount[account]
     let identityKeys = queryIdentity.keys.filter {
-      !usesWalletRoot || $0 != kSecUseAuthenticationContext as String
+      $0 != kSecUseAuthenticationContext as String
     }
     let matchesIdentity = attributes.map { attributes in
       identityKeys.allSatisfy { key in
-        (values[key] as? NSObject)?.isEqual(attributes[key]) == true
+        (values[key] as? NSObject)?.isEqual(attributes[key] as? NSObject) == true
       }
     } ?? false
     if matchesIdentity && !inventory { readCount += 1 }
@@ -5569,12 +5426,9 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     }
     precondition(attributesRequested && dataRequested)
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
-    // Legacy protected-record reads required a worker; the current root
-    // observation is explicitly noninteractive and can reconcile on the main queue.
-    if !usesWalletRoot { precondition(!Thread.isMainThread) }
     IOSPhraseLifecycleE2E.protectedReadReturned()
     if IOSSigningFaultE2E.shouldCorruptProtectedRead() {
-      let invalid = Data(repeating: 255, count: 80)
+      let invalid = Data(repeating: 255, count: payloadBytes)
       lock.lock(); records[account] = invalid; corruptReadCount += 1; lock.unlock()
       DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
       var result = attributes
@@ -5591,15 +5445,11 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     let values = query as! [String: Any]
     let expectedKeys = Set(queryIdentity.keys)
     let actualKeys = Set(values.keys)
-    if usesWalletRoot {
-      precondition(actualKeys == expectedKeys ||
-        actualKeys == expectedKeys.subtracting([kSecUseAuthenticationContext as String]))
-    } else {
-      precondition(actualKeys == expectedKeys)
-    }
+    precondition(actualKeys == expectedKeys ||
+      actualKeys == expectedKeys.subtracting([kSecUseAuthenticationContext as String]))
     precondition(queryIdentity.allSatisfy {
-      (usesWalletRoot && $0.key == kSecUseAuthenticationContext as String) ||
-        (values[$0.key] as? NSObject)?.isEqual($0.value) == true
+      $0.key == kSecUseAuthenticationContext as String ||
+        (values[$0.key] as? NSObject)?.isEqual($0.value as? NSObject) == true
     })
     lock.lock(); defer { lock.unlock() }
     removalCount += 1
@@ -5610,7 +5460,6 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     return errSecSuccess
   }
 }
-
 private enum IOSPhraseLifecycleE2E {
   private static let prefix = "com.keplr.vizor.vault.phrase-lifecycle-e2e."
   private static let condition = NSCondition()

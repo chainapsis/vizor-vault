@@ -83,7 +83,9 @@ internal class E2ESharedSpendStops {
     @Synchronized fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
 }
 
-internal class E2EUnifiedCaptures {
+internal class E2EUnifiedCaptures(
+    private val readSelected: (Long, String, String) -> Map<String, Any?> = E2ESelectedMailbox::read,
+) {
     private data class AddressRelease(
         val source: ScanCaptureSource,
         val selectedHandle: String,
@@ -120,7 +122,7 @@ internal class E2EUnifiedCaptures {
                 consumer.viewId == binding.viewId && consumer.generation == binding.captureGeneration &&
                 consumer.purpose == binding.purpose)
             val ticket = checkNotNull(activity.unifiedTicketForObservation(binding.id, binding.handle))
-            val snapshot = E2ESelectedMailbox.read(ticket, binding.id, binding.handle)
+            val snapshot = readSelected(ticket, binding.id, binding.handle)
             check(snapshot["status"] == "snapshot" && snapshot["phase"] == "scanning" &&
                 snapshot["revision"] == 1 && snapshot["consumed"] == false)
             val progress = snapshot["progress"] as Map<*, *>
@@ -317,8 +319,14 @@ internal class E2EUnifiedCaptures {
         var flowObservation: Map<String, Any?>? = null
         if (binding != null) {
             val ticket = checkNotNull(activity.unifiedTicketForObservation(binding.id, binding.handle))
-            val snapshot = E2ESelectedMailbox.read(ticket, binding.id, binding.handle)
-            check(snapshot["status"] == "snapshot" && snapshot["consumed"] == true)
+            val snapshot = readSelected(ticket, binding.id, binding.handle)
+            if (snapshot["status"] != "snapshot" || snapshot["consumed"] != true) {
+                throw AssertionError(
+                    "Selected presentation requires a consumed mailbox: status=${snapshot["status"]} " +
+                        "phase=${snapshot["phase"]} consumed=${snapshot["consumed"]} " +
+                        "revision=${snapshot["revision"]} retired=${snapshot["retired"]}",
+                )
+            }
             selectedSnapshot = snapshot
             flowObservation = snapshot
             item.put("selectedMailboxRead", true)
@@ -338,7 +346,7 @@ internal class E2EUnifiedCaptures {
             check(field("selectedHandle") == selectedHandle && selectedHandle != source.handle)
             check(record.selectedBinding == null && record.consumerEpoch == 1L)
             val ticket = checkNotNull(activity.unifiedTicketForObservation(source.id, selectedHandle))
-            val observation = E2ESelectedMailbox.read(ticket, source.id, selectedHandle)
+            val observation = readSelected(ticket, source.id, selectedHandle)
             check(observation["status"] == "absent")
             flowObservation = observation
             val flowPhase = (observation["flowPhase"] as Number).toInt()
@@ -444,7 +452,7 @@ internal class E2EUnifiedCaptures {
     fun unsupported(activity: E2EMainActivity) {
         val record = checkNotNull(activeRecord)
         val ticket = checkNotNull(activity.unifiedTicketForObservation(record.source.id, record.source.handle))
-        val observation = E2ESelectedMailbox.read(ticket, record.source.id, record.source.handle)
+        val observation = readSelected(ticket, record.source.id, record.source.handle)
         check(observation["flowPhase"] == UnifiedPhase.SCANNING &&
             observation["flowKind"] == FlowKind.NONE && observation["status"] == "absent")
         records.last().put("unsupportedObserved", true)

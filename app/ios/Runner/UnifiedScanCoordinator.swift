@@ -479,11 +479,16 @@ final class IOSUnifiedScanCoordinator {
     }
   }
 
-  func observeSelectedEvent(_ value: [String: Any], progress: IOSSelectedScanProgress? = nil) {
+  /// Returns whether Rust assigned this scanProgress/scanReady event to the
+  /// live, unretired selected request mailbox. Native omits the direct
+  /// sharedSpendEvent only then; every other event takes the direct path.
+  @discardableResult
+  func observeSelectedEvent(_ value: [String: Any],
+                            progress: IOSSelectedScanProgress? = nil) -> Bool {
     precondition(Thread.isMainThread)
     guard let id = value["id"] as? String, let request = selectedRequest,
           request.id == id, JSONSerialization.isValidJSONObject(value),
-          let data = try? JSONSerialization.data(withJSONObject: value) else { return }
+          let data = try? JSONSerialization.data(withJSONObject: value) else { return false }
     let handle = Array(request.handle.utf8)
     let packed = progress.map { (UInt64($0.unique) << 32) | UInt64($0.expected) } ?? UInt64.max
     let result = data.withUnsafeBytes { raw in
@@ -499,6 +504,7 @@ final class IOSUnifiedScanCoordinator {
       record.failCleanup()
       _ = captureCleanupFailed(record)
     }
+    return result.flags & VAULT_LIFECYCLE_FLAG_SELECTED_MAILBOX != 0
   }
 
   // MARK: - Wire helpers

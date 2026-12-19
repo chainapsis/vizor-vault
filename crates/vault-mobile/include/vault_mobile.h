@@ -227,6 +227,7 @@ enum {
 #define VAULT_LIFECYCLE_FLAG_ADMITTED 1u
 #define VAULT_LIFECYCLE_FLAG_DRAIN 2u
 #define VAULT_LIFECYCLE_FLAG_USER_LEAVE_CONSUMED 4u
+#define VAULT_LIFECYCLE_FLAG_SELECTED_MAILBOX 8u
 #define VAULT_CAMERA_OS_NOT_DETERMINED 1u
 #define VAULT_CAMERA_OS_DENIED 2u
 #define VAULT_CAMERA_OS_RESTRICTED 3u
@@ -980,6 +981,11 @@ uint32_t vault_flow_code_named(const uint8_t *name, size_t len);
 uint32_t vault_flow_consume(uint64_t ticket, uint32_t revision);
 VaultMobileBuffer vault_flow_selected_read(uint64_t ticket,
     const uint8_t *id, size_t id_len, const uint8_t *handle, size_t handle_len);
+/* Applies one selected-request event. The reply's flags set
+ * VAULT_LIFECYCLE_FLAG_SELECTED_MAILBOX only for scanProgress or scanReady
+ * while this exact request's selected mailbox is live and not retired;
+ * native may omit the direct sharedSpendEvent only then. error, revoked,
+ * cleanupDelayed and ignored events leave the bit clear. */
 VaultLifecycleResult vault_flow_selected_event(uint64_t ticket,
     const uint8_t *event, size_t len, const uint8_t *handle, size_t handle_len,
     uint64_t progress);

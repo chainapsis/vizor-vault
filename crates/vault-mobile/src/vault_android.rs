@@ -9,7 +9,6 @@ use jni::{
 };
 use vault_store::native_vault::PAYLOAD_BYTES;
 
-mod files;
 mod network;
 mod qr;
 mod session;

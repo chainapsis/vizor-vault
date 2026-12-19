@@ -628,9 +628,6 @@ class E2EMainActivity : MainActivity() {
     }
     private var publicFixtureCreates = 0
     internal val creationMode by lazy { intent.getBooleanExtra("vaultCreationMode", false) }
-    internal val multiWalletStoreMode by lazy {
-        intent.getBooleanExtra("vaultMultiWalletStoreMode", false)
-    }
     internal val actualSystemStoreMode by lazy {
         intent.getBooleanExtra("vaultActualSystemStoreMode", false)
     }
@@ -1423,7 +1420,6 @@ class E2EMainActivity : MainActivity() {
         actualSystemKeys.requireAbsent()
     }
     internal var recoveryResult: Result<Unit>? = null
-    internal var fileFailure: String? = null
     internal val inventoryReads = java.util.concurrent.atomic.AtomicInteger()
     /** Successful command-5 JNI replies that returned the selected 80-byte material. */
     internal val selectedPayloadReads = java.util.concurrent.atomic.AtomicInteger()
@@ -1493,20 +1489,15 @@ class E2EMainActivity : MainActivity() {
 
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
-        if (multiWalletStoreMode) {
-            return MultiWalletInventory.read(
-                AndroidVaultStorageGate.process,
-                AndroidWalletFiles(testRoot.resolve("multi-wallet")),
-                multiWalletKeys,
-                WalletNative,
-            ).also { lastInventoryState = it.state }
-        }
-        val path = testRoot.resolve("vault/vault.bin")
-        return inspectVaultInventory(testKeys, FileVaultExpectations(path.parent), { Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) }, { inspectAndroidVaultHeader(path) }).also { lastInventoryState = it.state }
+        return MultiWalletInventory.read(
+            AndroidVaultStorageGate.process,
+            AndroidWalletFiles(testRoot.resolve("multi-wallet")),
+            multiWalletKeys,
+            WalletNative,
+        ).also { lastInventoryState = it.state }
     }
 
     internal override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory {
-        if (!multiWalletStoreMode) return owner.acquireUse().use { inspectNativeInventory() }
         inventoryReads.incrementAndGet()
         return MultiWalletInventory.readForOwner(
             owner,
@@ -1591,16 +1582,14 @@ class E2EMainActivity : MainActivity() {
                 throw error
             }
             override fun finishAccountExport(token: ByteArray): ByteArray = try {
-                val expectedName = if (multiWalletStoreMode) {
-                    val context = checkNotNull(nativeVault.walletContext())
-                    if (context.kind == AndroidPassphraseContextKind.BASE) {
-                        checkNotNull(WalletPresentation.read().name)
-                    } else {
-                        val session = WalletPresentation.selectionSessionBytes()
-                        try { WalletPresentation.selectedDisplayIdentity(session, context.generation).third }
-                        finally { session.fill(0) }
-                    }
-                } else null
+                val context = checkNotNull(nativeVault.walletContext())
+                val expectedName = if (context.kind == AndroidPassphraseContextKind.BASE) {
+                    checkNotNull(WalletPresentation.read().name)
+                } else {
+                    val session = WalletPresentation.selectionSessionBytes()
+                    try { WalletPresentation.selectedDisplayIdentity(session, context.generation).third }
+                    finally { session.fill(0) }
+                }
                 NativeBridge.vaultExportFinish(token).also { packet ->
                     pairingBoundaryDiagnostic.exportPacket(packet)
                     if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
@@ -1638,8 +1627,7 @@ class E2EMainActivity : MainActivity() {
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun reset() = NativeBridge.resetOwner()
         }
-        if (multiWalletStoreMode) {
-            val observedWallet = object : WalletNativeClient {
+        val observedWallet = object : WalletNativeClient {
                 override fun call(command: Int, vararg supplied: ByteArray): WalletReply {
                     if (publicRecoveryFixtureMode && command == 14) recoveryCommitBarrier?.invoke()
                     when {
@@ -1672,51 +1660,29 @@ class E2EMainActivity : MainActivity() {
                 override fun cancel(token: ByteArray, originalDocument: ByteArray?): Boolean =
                     WalletNative.cancel(token, originalDocument)
 
-                override fun lock(): Boolean = WalletNative.lock()
-            }
-            return AndroidVaultCoordinator(
-                { storageOwner ->
-                    AndroidMultiWalletStore(
-                        applicationContext,
-                        storageOwner,
-                        multiWalletKeys,
-                        AndroidWalletFiles(testRoot.resolve("multi-wallet")),
-                        native = native,
-                        wallet = observedWallet,
-                    )
-                },
-                admission,
-                E2EVaultScheduler(this),
-                sessions,
-                exactOwner,
-                onAdmission,
-                nativeAccess = native,
-                passcodePresenter = if (intent.getBooleanExtra("vaultPasswordCustodyCapture", false))
-                    AndroidWalletPasscodePresenter() else testAuth,
-                credentialOwner = ::credentialForNativeOwner,
-            )
+            override fun lock(): Boolean = WalletNative.lock()
         }
-        return AndroidVaultCoordinator({ storageOwner ->
-            val disk = FileVaultBlobs(testRoot.resolve("vault"), ::publishAndroidVaultFile, ::syncVaultDirectory)
-            val blobs = object : VaultBlobs {
-                override fun contains() = disk.contains()
-                override fun read() = disk.read()
-                override fun commitNew(record: ByteArray) {
-                    try {
-                        disk.commitNew(record)
-                        if (creationMode) creationModeStoreCommits.incrementAndGet()
-                    }
-                    catch (error: Exception) {
-                        val frame = error.stackTrace.firstOrNull { it.className.startsWith("com.keplr.vizor.vault") }
-                        fileFailure = "${error.javaClass.simpleName}/${frame?.methodName}:${frame?.lineNumber}"
-                        throw error
-                    }
-                }
-            }
-            AndroidVaultStore(testKeys, blobs, native, FileVaultExpectations(testRoot.resolve("vault")), storageOwner).coordinatorFixture()
-        }, admission, E2EVaultScheduler(this), sessions, exactOwner, onAdmission,
+        return AndroidVaultCoordinator(
+            { storageOwner ->
+                AndroidMultiWalletStore(
+                    applicationContext,
+                    storageOwner,
+                    multiWalletKeys,
+                    AndroidWalletFiles(testRoot.resolve("multi-wallet")),
+                    native = native,
+                    wallet = observedWallet,
+                )
+            },
+            admission,
+            E2EVaultScheduler(this),
+            sessions,
+            exactOwner,
+            onAdmission,
             nativeAccess = native,
-            passcodePresenter = testAuth, credentialOwner = ::credentialForNativeOwner)
+            passcodePresenter = if (intent.getBooleanExtra("vaultPasswordCustodyCapture", false))
+                AndroidWalletPasscodePresenter() else testAuth,
+            credentialOwner = ::credentialForNativeOwner,
+        )
     }
 
     /** Debug-only entry requests the real Flutter route; actors still choose and ACK through UI. */
@@ -1805,12 +1771,12 @@ class E2EMainActivity : MainActivity() {
                 signingFaultControl.record("custodyKeyMarkerDeleted")
             }
             SigningFaultScenario.CUSTODY_CORRUPT_AT_SIGN -> {
-                val directory = testRoot.resolve("vault")
-                val target = directory.resolve("vault.bin")
+                val directory = testRoot.resolve("multi-wallet")
+                val target = directory.resolve("root.bin")
                 val bytes = Files.readAllBytes(target)
-                check(bytes.size > 64)
+                check(bytes.size == 103)
                 bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
-                val temporary = directory.resolve("vault.bin.signing-fault-${android.os.Process.myPid()}")
+                val temporary = directory.resolve("root.bin.signing-fault-${android.os.Process.myPid()}")
                 try {
                     Files.write(
                         temporary,
@@ -1835,35 +1801,5 @@ class E2EMainActivity : MainActivity() {
             }
             else -> error("Scenario does not mutate custody")
         }
-    }
-}
-
-/** Existing single-record storage fixtures exercise generic coordinator ownership only.
- * This adapter is excluded from the production APK; it cannot provide multi-wallet auth. */
-private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
-    val record=this
-    return object:VaultProtectedStore {
-        override fun prepareCreation(profile: AndroidVaultProfile, passcode: ByteArray): VaultProtectedCreation {
-            val fixture = record.prepareCreation(profile)
-            return object : VaultProtectedCreation by fixture {
-                override fun authorizeSetupPIN(
-                    lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
-                ): ByteArray {
-                    lifetime.requireActive(ticket)
-                    return ByteArray(32) { 1 } // Synthetic ownership lane, never an actual-store result.
-                }
-            }
-        }
-        override fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation {
-            check(authorization.size == 32 && authorization.all { it == 1.toByte() })
-            return record.prepareCreation(AndroidVaultProfile.TEE)
-        }
-
-        override fun preparePhraseReveal(handle:ByteArray)=record.preparePhraseReveal(handle)
-        override fun prepareRoundSigning(lease: ByteArray, beforeFinish: () -> Unit) = record.prepareRoundSigning(lease, beforeFinish)
-        override fun prepareNetworkEntry(token:ByteArray)=record.prepareNetworkEntry(token)
-        override fun preparePassphraseOpen(token:ByteArray)=record.preparePassphraseOpen(token)
-        override fun preparePresentation(name:ByteArray,avatar:Int,session:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
-        override fun prepareWalletAction(kind:Int,passcode:ByteArray,authorization:ByteArray):VaultProtectedRead=error("No multi-wallet operation in single-record fixture")
     }
 }

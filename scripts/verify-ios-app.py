@@ -193,21 +193,17 @@ def verify_basic_recovery_gate(gate):
 def verify_native_evidence(evidence, gate):
     keys = {"schema", "captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops",
             "sharedSpendRenderEvents", "authenticationEvents", "nativeCreations", "protectedReads",
-            "corruptFixtureReads", "postFaultCustody", "cameraAuthorization", "retirementReceipts",
-            "retirementEmptyObservations"}
+            "corruptFixtureReads", "cameraAuthorization"}
     if not isinstance(evidence, dict) or set(evidence) != keys or evidence["schema"] != "vault.ios-app-review.v1":
         raise RuntimeError("Invalid iOS app evidence schema")
     for key in ("captures", "addressCaptures", "sharedSpendEvents", "sharedSpendCameraStops",
-                "sharedSpendRenderEvents", "authenticationEvents", "retirementReceipts",
-                "retirementEmptyObservations"):
+                "sharedSpendRenderEvents", "authenticationEvents"):
         if evidence[key] != []:
             raise RuntimeError("Unexpected legacy/signing evidence in the final cold-fault process")
     for key, value in {"nativeCreations": 1, "protectedReads": 1, "corruptFixtureReads": 0,
                        "cameraAuthorization": 3}.items():
         if type(evidence[key]) is not int or evidence[key] != value:
             raise RuntimeError("Unexpected final-process custody/camera observation")
-    if evidence["postFaultCustody"] != {}:
-        raise RuntimeError("Legacy corrupt-Root fixture must remain unused")
     verify_basic_recovery_gate(gate)
 
 

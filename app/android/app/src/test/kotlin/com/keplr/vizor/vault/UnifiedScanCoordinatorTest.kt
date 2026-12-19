@@ -42,6 +42,10 @@ private class ScriptedUnifiedNative(
     var flags = 0
     var consumed = false
     var retired = false
+    var mailbox = false
+    var hintedRevision = 0
+    var failureCode: String? = null
+    var failureNativeStatus: Int? = null
     var ready = false
     var adoptUnique = 1
     var adoptExpected = 1
@@ -94,6 +98,10 @@ private class ScriptedUnifiedNative(
                 flags = 0
                 consumed = false
                 retired = false
+                mailbox = false
+                hintedRevision = 0
+                failureCode = null
+                failureNativeStatus = null
                 hidden = false
                 cancelPending = false
                 deliver(LifecycleEffect.UNIFIED_CAMERA_REGISTER)
@@ -125,9 +133,13 @@ private class ScriptedUnifiedNative(
                 revision = 1
                 unique = adoptUnique
                 expected = adoptExpected
-                flags = if (ready && facts and AdmissionFact.CAPTURE_CLOSED != 0) {
-                    revision = 2; FlowFlag.MAILBOX_READY
-                } else FlowFlag.MAILBOX_SCANNING
+                flags = FlowFlag.MAILBOX_SCANNING
+                mailbox = true
+                hintedRevision = revision
+                if (ready && facts and AdmissionFact.CAPTURE_CLOSED != 0) {
+                    revision = 2
+                    flags = FlowFlag.MAILBOX_READY
+                }
                 deliver(LifecycleEffect.UNIFIED_CHANGED)
             }
         }
@@ -248,6 +260,7 @@ private class ScriptedUnifiedNative(
         if (revision <= 0 || revision > this.revision) return FlowConsume.ABSENT
         if (revision != this.revision) return FlowConsume.CHANGED
         if (flags and FlowFlag.MAILBOX_SCANNING != 0) return FlowConsume.BUSY
+        if (retired) return FlowConsume.CHANGED
         consumed = true
         flags = flags or FlowFlag.CONSUMED
         return FlowConsume.CONSUMED
@@ -301,13 +314,91 @@ private class ScriptedUnifiedNative(
         "native" -> FlowCode.NATIVE
         else -> -1
     }
-    override fun selectedRead(ticket: Long, id: String, handle: String): String? = null
-    override fun selectedEvent(ticket: Long, event: ByteArray, handle: String, progress: Long) = LifecycleResult()
-    override fun notice(ticket: Long): String? = when {
-        phase == UnifiedPhase.SCANNING && guidance in FlowCode.UNSUPPORTED_QR..FlowCode.ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK ->
-            "{\"event\":{\"phase\":\"unsupported\",\"result\":{\"code\":\"unsupported_qr\",\"detectedNetwork\":null}}}"
-        phase == UnifiedPhase.CANDIDATE -> "{\"event\":{\"phase\":\"candidate\",\"result\":{}}}"
-        else -> "{}"
+    override fun selectedRead(ticket: Long, id: String, handle: String): String? {
+        if (!mailbox) return null
+        val reply = org.json.JSONObject()
+            .put("version", 1).put("id", id).put("handle", handle)
+        if (retired) return reply.put("status", "retired").toString()
+        val mailboxPhase = when {
+            flags and FlowFlag.MAILBOX_REVOKED != 0 -> "revoked"
+            flags and FlowFlag.MAILBOX_ERROR != 0 -> "error"
+            flags and FlowFlag.MAILBOX_READY != 0 -> "scanReady"
+            else -> "scanning"
+        }
+        reply.put("status", "snapshot").put("revision", revision)
+            .put("phase", mailboxPhase).put("consumed", consumed)
+        if (mailboxPhase == "error" || mailboxPhase == "revoked") {
+            if (failureNativeStatus != null) reply.put("nativeStatus", failureNativeStatus)
+            else reply.put("code", failureCode ?: "native")
+        } else {
+            reply.put("progress", org.json.JSONObject()
+                .put("uniqueFragments", unique).put("expectedFragments", expected))
+        }
+        return reply.toString()
+    }
+
+    override fun selectedEvent(
+        ticket: Long, event: ByteArray, handle: String, progress: Long,
+    ): LifecycleResult {
+        if (!mailbox) return LifecycleResult()
+        val value = org.json.JSONObject(event.toString(Charsets.UTF_8))
+        val result = value.optJSONObject("result") ?: return LifecycleResult(status = VaultStatusCode.INVALID_INPUT)
+        val before = revision
+        when (value.optString("phase")) {
+            "scanProgress" -> if (!retired && !consumed &&
+                flags and FlowFlag.MAILBOX_SCANNING != 0 &&
+                result.length() == 2 && result.has("uniqueFragments") && result.has("expectedFragments")) {
+                val nextUnique = result.optInt("uniqueFragments", -1)
+                val nextExpected = result.optInt("expectedFragments", -1)
+                if (nextUnique >= unique && nextExpected == expected && nextUnique != unique) {
+                    revision++
+                    unique = nextUnique
+                    flags = flags and FlowFlag.CONSUMED.inv()
+                }
+            }
+            "scanReady" -> if (result.optString("handle") == selectedAlias && !retired &&
+                flags and FlowFlag.MAILBOX_SCANNING != 0) {
+                val nextUnique = if (progress != -1L) (progress ushr 32).toInt()
+                    else result.optInt("uniqueFragments", unique)
+                val nextExpected = if (progress != -1L) progress.toInt()
+                    else result.optInt("expectedFragments", expected)
+                if (nextUnique >= unique && nextExpected == expected) {
+                    revision++
+                    consumed = false
+                    unique = nextUnique
+                    expected = nextExpected
+                    flags = FlowFlag.MAILBOX_READY
+                }
+            }
+            "error" -> if (!retired && flags and (FlowFlag.MAILBOX_ERROR or FlowFlag.MAILBOX_REVOKED) == 0 &&
+                !(flags and FlowFlag.MAILBOX_READY != 0 && consumed)) {
+                revision++
+                consumed = false
+                failureNativeStatus = result.opt("nativeStatus") as? Int
+                failureCode = result.optString("code", "native").takeIf { it.isNotEmpty() } ?: "native"
+                flags = FlowFlag.MAILBOX_ERROR
+            }
+            "revoked" -> if (!retired && flags and (FlowFlag.MAILBOX_ERROR or FlowFlag.MAILBOX_REVOKED) == 0) {
+                revision++
+                consumed = false
+                flags = FlowFlag.MAILBOX_REVOKED
+            }
+        }
+        return if (revision != before) deliver(LifecycleEffect.UNIFIED_CHANGED) else LifecycleResult()
+    }
+
+    override fun notice(ticket: Long): String? {
+        val notice = when {
+            phase == UnifiedPhase.SCANNING && guidance in FlowCode.UNSUPPORTED_QR..FlowCode.ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK ->
+                org.json.JSONObject("{\"event\":{\"phase\":\"unsupported\",\"result\":{\"code\":\"unsupported_qr\",\"detectedNetwork\":null}}}")
+            phase == UnifiedPhase.CANDIDATE -> org.json.JSONObject("{\"event\":{\"phase\":\"candidate\",\"result\":{}}}")
+            else -> org.json.JSONObject()
+        }
+        if (mailbox && !retired && revision > hintedRevision) {
+            notice.put("hint", revision)
+            hintedRevision = revision
+        }
+        return notice.toString()
     }
 
     private fun deliveredChanged(): LifecycleResult = deliver(LifecycleEffect.UNIFIED_CHANGED)
@@ -697,5 +788,35 @@ class UnifiedScanCoordinatorTest {
         assertFalse(f.coordinator.hasCleanupFault)
         assertEquals(1, f.rootReleases)
         assertFalse(f.cameras.hasOwner)
+    }
+
+    @Test fun selectedReadyEventHintsReadsConsumesAndPresentationRetire() {
+        val f = Fixture(); f.native.adoptExpected = 3; f.start(); assertTrue(f.frame())
+        val adopted = f.adoptNow()
+        assertEquals("scanning", adopted["requestState"])
+        assertTrue(f.selection().isSuccess)
+        assertFalse(f.coordinator.hasOwner)
+        val beforeEvents = f.events.size
+        val ready = mapOf(
+            "version" to 1, "kind" to "sharedSpend", "id" to f.id,
+            "phase" to "scanReady", "result" to mapOf("handle" to f.selectedAlias),
+        )
+        val observed = checkNotNull(f.coordinator.observeSelectedEvent(ready, 3 to 3))
+        assertNotEquals(0, observed.effects and LifecycleEffect.UNIFIED_CHANGED)
+        assertEquals(2, f.selectedHints.single()["revision"])
+        assertEquals("Selected-state hints never emit a direct unified event", beforeEvents, f.events.size)
+        val read = UnifiedScanCommand("readSelectedScanState", f.id, f.selectedAlias)
+        val snapshot = f.coordinator.readSelected(read)
+        assertEquals("snapshot", snapshot["status"])
+        assertEquals(2, snapshot["revision"])
+        assertEquals("scanReady", snapshot["phase"])
+        assertEquals(false, snapshot["consumed"])
+        assertEquals(mapOf("uniqueFragments" to 3, "expectedFragments" to 3), snapshot["progress"])
+        val consumed = f.coordinator.consumeSelected(read.copy(method = "consumeSelectedScanState", revision = 2))
+        assertEquals("consumed", consumed["status"])
+        assertEquals(true, f.coordinator.readSelected(read)["consumed"])
+        // The selected review's rendered-hidden acknowledgement retires the mailbox.
+        f.coordinator.selectedRetired(f.id)
+        assertEquals("retired", f.coordinator.readSelected(read)["status"])
     }
 }

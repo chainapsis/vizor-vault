@@ -128,6 +128,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
     )
 
     private fun deliverSharedSpendEvent(value: Map<String, Any?>) = activity.runOnUiThread {
+        var selectedMailboxOwnsEvent = false
         if (value["kind"] == "sharedSpend") {
             val selectedId = value["id"] as? String
             val selectedHandle = (value["result"] as? Map<*, *>)?.get("handle") as? String
@@ -137,13 +138,15 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             if (outcome?.status == VaultStatusCode.INTERNAL) {
                 currentCapture?.takeIf { it.source.id == selectedId }?.failCleanup()
             }
+            selectedMailboxOwnsEvent = outcome?.let { it.flags and LifecycleFlag.SELECTED_MAILBOX != 0 } == true
         }
 
         val phase = value["phase"] as? String
         val id = value["id"] as? String
-        // A passive selection reports through its selected-state mailbox, but
-        // a close waiting there still owes Flutter its delayed-cleanup notice.
-        if (id != null && phase != "cleanupDelayed" && activity.unifiedScans.passiveSelection(id)) return@runOnUiThread
+        // Rust assigns only a live selected request mailbox's scanProgress or
+        // scanReady to that mailbox; every other event keeps the full direct
+        // path, including scope and display cleanup.
+        if (selectedMailboxOwnsEvent) return@runOnUiThread
         if (phase in setOf("revoked", "error") && id != null) {
             if (host.nativeScope?.let { it.kind == ScopeKind.SHARED_SPEND && it.id == id } != true) {
                 host.accountChannel?.invokeMethod("sharedSpendEvent", value)

@@ -7,10 +7,10 @@ internal object E2ESelectedMailbox {
     fun read(ticket: Long, id: String, handle: String): Map<String, Any?> {
         val raw = JSONObject(NativeBridge.flowSelectedRead(ticket, id, handle) ?: "{}")
         val state = NativeBridge.flowState(ticket)
+        val progress = NativeBridge.flowProgress(ticket)
         val flowPhase = state and 0xff
         val flowKind = (state ushr 8) and 0xff
         val flags = state ushr 16
-        val progress = NativeBridge.flowProgress(ticket)
         val unique = (progress ushr 32).toInt()
         val expected = progress.toInt()
         val status = raw.optString("status").ifEmpty { "absent" }

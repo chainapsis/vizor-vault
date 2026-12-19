@@ -46,6 +46,9 @@ internal object NativeBridge {
     external fun unifiedReport(ticket: Long, report: Int, value: Int, extra: Int): ByteArray?
     external fun flowCodeNamed(name: String): Int
     external fun flowSelectedRead(ticket: Long, id: String, handle: String): String?
+    /** JNI result flags carry LIFECYCLE_FLAG_SELECTED_MAILBOX only for scanProgress/
+     *  scanReady while this exact selected request mailbox is live and not retired;
+     *  error, revoked, cleanupDelayed and ignored events leave it clear. */
     external fun flowSelectedEvent(ticket: Long, event: ByteArray, handle: String, progress: Long): ByteArray?
     external fun flowNotice(ticket: Long): String?
     external fun roundScanBegin(): ByteArray
@@ -100,10 +103,6 @@ internal object NativeBridge {
     // Status, then the display of the account QR with Quantum-Safe keys. The
     // protected record of a fresh purpose-6 read stays in this direct buffer.
     external fun vaultPqAccountQr(authenticated: ByteBuffer): ByteArray
-    external fun publishVaultFile(directory: ByteArray, temporaryName: ByteArray, target: ByteArray): Int
-    external fun beginVaultRemovalFiles(directory: ByteArray): ByteArray
-    external fun stepVaultRemovalFiles(token: ByteArray, stage: Int): Int
-    external fun closeVaultRemovalFiles(token: ByteArray): Int
     external fun viewingInstallBegin(): ByteArray
     external fun vaultViewingInstallPrepare(token: ByteArray, authenticated: ByteBuffer): Int
     external fun viewingInstallCommit(token: ByteArray): Int

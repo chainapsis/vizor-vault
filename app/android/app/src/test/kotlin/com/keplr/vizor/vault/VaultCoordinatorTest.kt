@@ -1,15 +1,12 @@
 package com.keplr.vizor.vault
 
 import java.nio.ByteBuffer
-import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import org.junit.Assert.*
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 
 private fun ByteBuffer.isZeroedDirectBuffer(): Boolean {
     if (!isDirect) return false
@@ -468,21 +465,15 @@ class VaultCoordinatorTest {
         }
     }
 
-    @get:Rule val temporary = TemporaryFolder()
-
     private class Fixture(
-        path: Path,
         decrypt: (Cipher, ByteArray) -> ByteArray = { cipher, ciphertext -> cipher.doFinal(ciphertext) },
     ) {
         val keys = SyntheticVaultKeys()
         val native = SyntheticVaultNative()
-        val blobs = jvmVaultBlobs(path)
-        val expectations = SyntheticVaultExpectations()
         val storageGate = AndroidVaultStorageGate()
         val owner = storageGate.reserveOwner()
-        val store = AndroidVaultStore(
-            keys, blobs, native, expectations, owner, decrypt = decrypt,
-        )
+        val store = InMemoryProtectedVault(keys, native, owner, decrypt)
+        val blobs = store.blobs
         val scheduler = ManualVaultScheduler()
         val sessions = SyntheticVaultSessions().also { it.deliverClose = { body -> scheduler.main(body) } }
         val passcodePresenter = TestWalletPasscodePresenter()
@@ -669,7 +660,7 @@ class VaultCoordinatorTest {
 
     private fun fixture(
         decrypt: (Cipher, ByteArray) -> ByteArray = { cipher, ciphertext -> cipher.doFinal(ciphertext) },
-    ) = Fixture(temporary.newFolder().toPath(), decrypt)
+    ) = Fixture(decrypt)
 
     @Test fun biometricStorageOutcomeBlocksExactCustodyWithoutCommittingPreparedAction() {
         val f = fixture()
@@ -2596,9 +2587,8 @@ class VaultCoordinatorTest {
 
 }
 
-/** Existing single-record storage fixtures exercise generic coordinator ownership only.
- * This adapter is excluded from the production APK; it cannot provide multi-wallet auth. */
-private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
+/** Test-local protected-store adapter exercises generic coordinator ownership only. */
+private fun InMemoryProtectedVault.coordinatorFixture():VaultProtectedStore {
     val record=this
     fun creation(prepared: VaultProtectedCreation) = object : VaultProtectedCreation by prepared {
         override fun confirmAndPersist(

@@ -201,7 +201,8 @@ internal class AndroidUnifiedScanCoordinator(
         try {
             outcome.getOrThrow(); need(operation === current, VaultFailureCode.CANCELLED)
             need(!ready || capture.closedAndDrained && target.cameraStopped(current.key.id, handle), VaultFailureCode.STORAGE)
-            selectedInfo = Selected(current.ticket, current.key.id, handle); current.adoptRunning = false
+            selectedInfo = Selected(current.ticket, current.key.id, handle)
+            current.adoptRunning = false
             val result = send(current, LifecycleEvent.UNIFIED_SELECTED,
                 extra = if (ready && capture.closedAndDrained) AdmissionFact.CAPTURE_CLOSED else 0)
             need(result.status == 0 && result.effects and LifecycleEffect.UNIFIED_RETIRE == 0, VaultFailureCode.CANCELLED)

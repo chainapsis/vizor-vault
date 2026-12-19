@@ -14,7 +14,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class E2EUnifiedAddressReleaseTest {
-    private class Fixture(val observer: E2EUnifiedCaptures = E2EUnifiedCaptures()) {
+    private companion object {
+        // JVM Robolectric has no Android JNI library. Supply the mailbox
+        // observation the fake native flow leaves after selection was seen.
+        fun fakeMailboxRead(ticket: Long, id: String, handle: String): Map<String, Any?> = linkedMapOf(
+            "version" to 1, "id" to id, "handle" to handle,
+            "status" to "absent", "flowPhase" to UnifiedPhase.PASSIVE,
+            "flowKind" to FlowKind.ADDRESS, "revision" to 0,
+            "phase" to "scanning", "consumed" to false, "retired" to false,
+        )
+    }
+    private class Fixture(
+        val observer: E2EUnifiedCaptures = E2EUnifiedCaptures(::fakeMailboxRead),
+    ) {
         val id = "11".repeat(32)
         val sourceHandle = "22".repeat(32)
         val selectedHandle = "33".repeat(32)
@@ -30,20 +42,65 @@ class E2EUnifiedAddressReleaseTest {
             override fun main(body: () -> Unit) = body()
             override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable = error("Untimed fixture")
         }
-        private fun lease(token: Byte) = ByteBuffer.allocate(36).putInt(0)
-            .put(ByteArray(32) { token }).array()
-        private val native = object : UnifiedScanNative {
-            override fun begin() = lease(1)
-            override fun messageType(fragment: ByteArray) = 0
-            override fun selectedNetwork() = 2
-            override fun classifyAddress(address: ByteArray) = addressClassification(category = 1)
-            override fun adoptAddress(neutral: ByteArray, address: ByteArray) = lease(0x33)
-            override fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray? = error("Address only")
-            override fun cancel(neutral: ByteArray) = error("No logical cancellation")
+        private var flowPhase = UnifiedPhase.NONE
+        private var adoptPending = false
+        private val native = object : UnifiedFlowNative {
+            var host: ((Int) -> Unit)? = null
+            fun deliver(effects: Int, status: Int = 0): LifecycleResult {
+                for (bit in 0 until 32) if (effects and (1 shl bit) != 0) host?.invoke(1 shl bit)
+                return LifecycleResult(effects = effects, status = status)
+            }
+            override fun event(event: Int, ticket: Long, facts: Int): LifecycleResult = when (event) {
+                LifecycleEvent.UNIFIED_SCAN_START -> {
+                    flowPhase = UnifiedPhase.SCANNING
+                    adoptPending = false
+                    deliver(LifecycleEffect.UNIFIED_CAMERA_REGISTER)
+                }
+                LifecycleEvent.UNIFIED_CAMERA_CLOSED -> {
+                    if (flowPhase == UnifiedPhase.STOPPING) {
+                        flowPhase = UnifiedPhase.CANDIDATE
+                        deliver(LifecycleEffect.UNIFIED_CHANGED)
+                    } else LifecycleResult(status = VaultStatusCode.PENDING)
+                }
+                LifecycleEvent.UNIFIED_SELECTED -> {
+                    if (flowPhase == UnifiedPhase.TRANSFERRING && adoptPending) {
+                        adoptPending = false
+                        flowPhase = UnifiedPhase.HANDOFF
+                        deliver(LifecycleEffect.UNIFIED_CHANGED)
+                    } else LifecycleResult(status = VaultStatusCode.PENDING)
+                }
+                LifecycleEvent.UNIFIED_SELECTION_SEEN -> {
+                    if (flowPhase == UnifiedPhase.HANDOFF) {
+                        flowPhase = UnifiedPhase.PASSIVE
+                        LifecycleResult()
+                    } else LifecycleResult(status = VaultStatusCode.INVALID_HANDLE)
+                }
+                else -> LifecycleResult(status = VaultStatusCode.PENDING)
+            }
+            override fun fragment(ticket: Long, bytes: ByteArray): LifecycleResult {
+                if (flowPhase != UnifiedPhase.SCANNING) return LifecycleResult(status = VaultStatusCode.INVALID_HANDLE)
+                flowPhase = UnifiedPhase.STOPPING
+                return deliver(LifecycleEffect.UNIFIED_CAMERA_CLOSE)
+            }
+            override fun state(ticket: Long): Int =
+                (flowPhase and 0xff) or ((FlowKind.ADDRESS and 0xff) shl 8)
+            override fun progress(ticket: Long): Long = 0L
+            override fun adoptAddress(ticket: Long): Int {
+                if (flowPhase != UnifiedPhase.CANDIDATE) return VaultStatusCode.INVALID_HANDLE
+                flowPhase = UnifiedPhase.TRANSFERRING
+                adoptPending = true
+                return VaultStatusCode.OK
+            }
+            override fun adoptRound(ticket: Long): ByteArray? = error("Address only")
+            override fun consume(ticket: Long, revision: Int): Int = FlowConsume.ABSENT
+            override fun report(ticket: Long, report: Int, value: Int, extra: Int) = LifecycleResult()
+            override fun flowCodeNamed(name: String): Int = -1
+            override fun selectedRead(ticket: Long, id: String, handle: String): String? = null
+            override fun selectedEvent(ticket: Long, event: ByteArray, handle: String, progress: Long) = LifecycleResult()
+            override fun notice(ticket: Long): String? = "{}"
         }
         private val target = object : UnifiedScanTarget {
-            override fun address(id: String, lease: NativeLease, address: ByteArray,
-                stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = runCatching {
+            override fun address(id: String, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>> = runCatching {
                 stop.claim(selectedHandle); logicalAddressOwned = true
                 mapOf("version" to 1, "id" to id, "handle" to selectedHandle)
             }
@@ -57,26 +114,46 @@ class E2EUnifiedAddressReleaseTest {
             override fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit) =
                 error("No logical address hidden ACK")
         }
-        private val coordinator = AndroidUnifiedScanCoordinator(scheduler, native, target, { true }, {
-            record = ScanCaptureRecord(ScanCaptureSource(7, id, sourceHandle, 1, admission), object : ScanCaptureResources {
-                override fun stop(record: ScanCaptureRecord) {
-                    observer.stopped(record, true, CameraStopEvidence.CLOSED)
-                    record.observeConcealed(record.source); record.observeEndpointRetired(record.source)
-                    record.observeUnbound(record.source); record.observeCameraClosed(record.source)
-                }
-                override fun appWorkDrained(record: ScanCaptureRecord) {
-                    record.observeChannelRetired(record.source); record.observeCaptureUseClosed(record.source)
-                    observer.appWorkDrained(record)
-                }
-                override fun releasePresentation(record: ScanCaptureRecord) = observer.releasePresentation(record)
-            })
-            observer.captureCreated(activity, record); observer.started(record); true
-        }, { handle, reply -> record.close { result -> reply(result.map { UnifiedCaptureStop(handle, admission) }) } },
-            { false }, { _, _ -> }, {}, { _, _ -> }, {}, { _, _ -> error("No logical root release") },
-            { requestedId, handle, generation -> record.takeIf {
+        private val coordinator = AndroidUnifiedScanCoordinator(
+            scheduler = scheduler,
+            native = native,
+            ticket = { 7L },
+            target = target,
+            foreground = { true },
+            registerCamera = {
+                record = ScanCaptureRecord(ScanCaptureSource(7, id, sourceHandle, 1, admission), object : ScanCaptureResources {
+                    override fun stop(record: ScanCaptureRecord) {
+                        observer.stopped(record, true, CameraStopEvidence.CLOSED)
+                        record.observeConcealed(record.source); record.observeEndpointRetired(record.source)
+                        record.observeUnbound(record.source); record.observeCameraClosed(record.source)
+                    }
+                    override fun appWorkDrained(record: ScanCaptureRecord) {
+                        record.observeChannelRetired(record.source); record.observeCaptureUseClosed(record.source)
+                        observer.appWorkDrained(record)
+                    }
+                    override fun releasePresentation(record: ScanCaptureRecord) = observer.releasePresentation(activity, record)
+                })
+                observer.captureCreated(activity, record); observer.started(record); true
+            },
+            stopCamera = { handle, reply ->
+                record.close { result -> reply(result.map { UnifiedCaptureStop(handle, admission) }) }
+            },
+            retireCamera = { false },
+            selected = { _, _ -> },
+            selectedStateChanged = {},
+            event = {},
+            revoke = { _, _ -> },
+            protect = {},
+            releaseRoot = { _, _ -> error("No logical root release") },
+            captureForSource = { requestedId, handle, generation -> record.takeIf {
                 requestedId == id && handle == sourceHandle && generation == 1L
-            } }, { _, _ -> false }, { true }, { sourceHandle })
+            } },
+            installConsumer = { _, _ -> false },
+            releaseCapture = { true },
+            identity = { sourceHandle },
+        )
         init {
+            native.host = coordinator::effect
             shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA)
             MainActivity::class.java.getDeclaredField("unifiedScans\$delegate")
                 .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
@@ -92,7 +169,7 @@ class E2EUnifiedAddressReleaseTest {
             check(activity.unifiedOperationForObservation() == null)
         }
         fun release() = record.acknowledgeHidden(id, selectedHandle, "address")
-        fun replaceNativeField(name: String, value: Any) {
+        fun replaceNativeField(name: String, value: Any?) {
             operation.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(operation, value)
         }
     }
@@ -111,7 +188,7 @@ class E2EUnifiedAddressReleaseTest {
     }
 
     @Test fun consecutiveReleasedCapturesRetainTheirOwnEvidenceBeyondEightOperations() {
-        val observer = E2EUnifiedCaptures()
+        val observer = E2EUnifiedCaptures(::fakeMailboxRead)
         repeat(64) { index ->
             val f = Fixture(observer)
             assertTrue(f.release())
@@ -198,7 +275,7 @@ class E2EUnifiedAddressReleaseTest {
     }
 
     @Test fun retainedNeutralFrameAtActualReleaseStillFailsTheObserver() {
-        val f = Fixture(); f.replaceNativeField("frame", byteArrayOf(1))
+        val f = Fixture(); f.replaceNativeField("capture", null)
         assertFalse(f.release()); assertTrue(f.record.hasCleanupFault)
         assertFalse(f.observer.allReleased())
         assertFalse(f.observer.addressReleaseReady(0))
