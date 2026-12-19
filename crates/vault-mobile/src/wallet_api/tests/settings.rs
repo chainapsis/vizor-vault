@@ -831,8 +831,7 @@ fn expired_late_bind_retirement_finishes_and_never_stays_busy() {
     assert_eq!(after_deadline.status, VaultNativeStatus::Ok);
     let still_retiring = snapshot(ticket);
     assert_eq!(
-        still_retiring.action,
-        VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT,
+        still_retiring.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT,
         "expiry never turns an issued retirement back into cancel"
     );
     let retired = work_done(
@@ -861,7 +860,10 @@ fn expired_late_bind_retirement_finishes_and_never_stays_busy() {
         next_started.reply, VAULT_SETTINGS_OUTCOME_NONE,
         "the finished retirement no longer leaves settings busy"
     );
-    assert_eq!(cancel(next, VAULT_SETTINGS_REASON_USER, NOW).reply, VAULT_SETTINGS_OUTCOME_CANCELLED);
+    assert_eq!(
+        cancel(next, VAULT_SETTINGS_REASON_USER, NOW).reply,
+        VAULT_SETTINGS_OUTCOME_CANCELLED
+    );
     assert_eq!(crate::vault_work_end(next), VaultNativeStatus::Ok);
 }
 
@@ -899,7 +901,12 @@ fn policy_write_and_readback_survive_lock_and_late_failure_blocks_storage() {
     assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED);
     assert_eq!(h.record, Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)));
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
 
+#[test]
+fn late_policy_write_failure_keeps_the_storage_doubt_not_cancellation() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
     // A late failed or uncertain write must keep the storage doubt instead of
     // reporting the remembered cancellation.
     for (status, expected) in [
@@ -1093,14 +1100,31 @@ fn lock_before_policy_write_ends_flow_and_preserves_the_policy() {
         NOW,
     );
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
-    let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_POLICY_WRITE, NOW);
-    assert_eq!(ready.action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+    let _prompt = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT, NOW);
+    let _ = h.perform_action(ticket, NOW);
+    let _commit = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_STEP, NOW);
+    let _ = h.perform_action(ticket, NOW);
+    assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_STEP);
+    let inactive = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_INACTIVE,
+        NOW + 1,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_eq!(inactive.status, VaultNativeStatus::Ok);
+    let _ = h.perform_action(ticket, NOW + 1);
+    let waiting = snapshot(ticket);
+    assert_eq!(
+        waiting.action, 0,
+        "the accepted proof waits for foreground before the policy write"
+    );
+    assert_eq!(waiting.outcome, VAULT_SETTINGS_OUTCOME_NONE);
     assert_eq!(h.policy_writes, 0);
-    let locked = lock_now(NOW + 1);
+    let locked = lock_now(NOW + 2);
     assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
     assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_CANCEL);
     assert_eq!(
-        cancel(ticket, VAULT_SETTINGS_REASON_LOCK, NOW + 2).reply,
+        cancel(ticket, VAULT_SETTINGS_REASON_LOCK, NOW + 3).reply,
         VAULT_SETTINGS_OUTCOME_CANCELLED
     );
     assert_eq!(snapshot(ticket).outcome, VAULT_SETTINGS_OUTCOME_CANCELLED);
@@ -1205,7 +1229,9 @@ fn settings_continuation_release_runs_off_the_viewing_lock() {
     let records = crate::wallet_api::steps::cancel_records_for_test();
     assert_eq!(records.len(), 1, "proof releases its one-use continuation");
     assert!(
-        records.iter().all(|(token, free)| token.iter().any(|byte| *byte != 0) && *free),
+        records
+            .iter()
+            .all(|(token, free)| token.iter().any(|byte| *byte != 0) && *free),
         "command 10 runs outside the Viewing lock"
     );
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
@@ -1232,7 +1258,9 @@ fn cancel_during_ack_releases_the_continuation_grant_off_the_viewing_lock() {
     crate::wallet_api::steps::reset_cancel_records();
     crate::wallet_api::flow_test_hooks::arm(crate::wallet_api::flow_test_hooks::Point::Ack);
     let worker = std::thread::spawn(move || step(ticket, NOW + 1));
-    crate::wallet_api::flow_test_hooks::wait_reached(crate::wallet_api::flow_test_hooks::Point::Ack);
+    crate::wallet_api::flow_test_hooks::wait_reached(
+        crate::wallet_api::flow_test_hooks::Point::Ack,
+    );
     let locked = lock_now(NOW + 2);
     assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
     crate::wallet_api::flow_test_hooks::release(crate::wallet_api::flow_test_hooks::Point::Ack);
@@ -1260,10 +1288,7 @@ fn cancel_unknown_handle_is_clean_only_before_commit_and_missing_byte_is_doubt()
     let _guard = crate::lock_process_owner_for_test();
     for (extra, expected) in [
         (Vec::new(), VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN),
-        (
-            vec![3],
-            VAULT_SETTINGS_OUTCOME_CANCELLED,
-        ),
+        (vec![3], VAULT_SETTINGS_OUTCOME_CANCELLED),
     ] {
         let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
         let ticket = new_ticket();
@@ -1300,7 +1325,7 @@ fn cancel_unknown_handle_is_clean_only_before_commit_and_missing_byte_is_doubt()
 #[test]
 fn settings_require_foreground_admission_and_are_exclusive_with_other_flows() {
     let _guard = crate::lock_process_owner_for_test();
-    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
     let ticket = new_ticket();
     let mut boot = [1u8; 24];
     boot[16..].copy_from_slice(&NOW.to_be_bytes());
@@ -1342,7 +1367,10 @@ fn settings_require_foreground_admission_and_are_exclusive_with_other_flows() {
             24,
         )
     };
-    assert_eq!(presentation.reply, crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_OUTCOME_BUSY);
+    assert_eq!(
+        presentation.reply,
+        crate::wallet_api::presentation::VAULT_PRESENTATION_WRITE_OUTCOME_BUSY
+    );
     let credential = unsafe {
         crate::vault_credential_begin(
             ticket,
@@ -1485,10 +1513,7 @@ fn settings_wait_for_foreground_before_issuing_the_policy_write() {
         0,
         "foreground return publishes the waiting policy write"
     );
-    assert_eq!(
-        snapshot(ticket).action,
-        VAULT_SETTINGS_ACTION_POLICY_WRITE
-    );
+    assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_POLICY_WRITE);
     let terminal = h.drive_to_terminal(ticket, NOW + 4);
     assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED);
     assert_eq!(h.policy_writes, 1);
@@ -1601,6 +1626,39 @@ fn cancel_reports_the_stored_expiry_reason_not_the_later_caller_reason() {
     assert_eq!(snapshot(ticket).outcome, VAULT_SETTINGS_OUTCOME_EXPIRED);
     assert_eq!(snapshot(ticket).action, 0);
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn settings_policy_flow_completes_twice_in_one_process() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    for run in 0..2 {
+        let ticket = new_ticket();
+        let started = begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE, "run {run}");
+        let terminal = h.drive_to_terminal(ticket, NOW);
+        assert_eq!(
+            terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED,
+            "run {run}"
+        );
+        assert_eq!(terminal.action, 0, "run {run}");
+        assert_eq!(
+            h.record,
+            Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)),
+            "run {run}"
+        );
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+    assert_eq!(
+        h.policy_writes, 2,
+        "each completed run performs its policy write"
+    );
 }
 
 #[test]

@@ -331,11 +331,7 @@ impl SettingsFlow {
     }
 
     fn resume_policy_write(&mut self, foreground: bool) -> bool {
-        if self.active()
-            && self.awaiting_foreground
-            && self.cancel_reason.is_none()
-            && foreground
-        {
+        if self.active() && self.awaiting_foreground && self.cancel_reason.is_none() && foreground {
             self.awaiting_foreground = false;
             self.advance(Phase::PolicyWrite, VAULT_SETTINGS_ACTION_POLICY_WRITE);
             true
@@ -644,7 +640,12 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     loop {
         let reply = steps::cancel(token.as_slice());
         if reply.code == steps::STEP_OK {
-            return match reply.extra.first().copied().filter(|_| reply.extra.len() == 1) {
+            return match reply
+                .extra
+                .first()
+                .copied()
+                .filter(|_| reply.extra.len() == 1)
+            {
                 Some(0) => CancelOutcome::Unchanged,
                 Some(1) => CancelOutcome::Changed,
                 Some(2) => CancelOutcome::Uncertain,
@@ -766,10 +767,7 @@ impl BiometricSettings {
         }
     }
 
-    pub(crate) fn ticket_ended(
-        &mut self,
-        ticket: u64,
-    ) -> Option<(Arc<Zeroizing<Vec<u8>>>, bool)> {
+    pub(crate) fn ticket_ended(&mut self, ticket: u64) -> Option<(Arc<Zeroizing<Vec<u8>>>, bool)> {
         let flow = self.flow.as_mut()?;
         if flow.ticket != ticket || !flow.active() {
             return None;
@@ -1469,9 +1467,7 @@ fn work_done_inner(
                 if matches {
                     flow.complete(VAULT_SETTINGS_OUTCOME_COMPLETED);
                     result_for(flow, VAULT_SETTINGS_OUTCOME_COMPLETED, now_ms)
-                } else if flow.readback == Some(ReadbackKind::Enable)
-                    && flow.owns_new_enrollment
-                {
+                } else if flow.readback == Some(ReadbackKind::Enable) && flow.owns_new_enrollment {
                     flow.prepare_retirement(VAULT_SETTINGS_OUTCOME_STORAGE, false);
                     result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
                 } else {
@@ -1552,7 +1548,7 @@ pub extern "C" fn vault_settings_biometric_done(
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
-        let foreground = owner.auto_lock.is_foreground();
+        let foreground = crate::viewing_api::wallet_settings_foreground(&owner);
         let binding_current = owner
             .biometric_settings
             .current(ticket)
@@ -1922,16 +1918,7 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
             }
             return result;
         }
-        let Some(_identity) = identity else {
-            let cleanup = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
-            flow.wallet_token = cleanup.clone();
-            flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
-            let result = result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
-            drop(owner);
-            let _ = cancel_wallet(cleanup);
-            return result;
-        };
-        flow.credential_identity_matched = true;
+        flow.credential_identity_matched = identity.is_some();
         flow.wallet_token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
         flow.advance(Phase::Commit, VAULT_SETTINGS_ACTION_STEP);
         return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
@@ -1978,13 +1965,16 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
-        let binding_current = owner.biometric_settings.current(ticket).is_some_and(|flow| {
-            crate::viewing_api::wallet_settings_binding_current(
-                &owner,
-                &flow.identity,
-                flow.session_epoch,
-            )
-        });
+        let binding_current = owner
+            .biometric_settings
+            .current(ticket)
+            .is_some_and(|flow| {
+                crate::viewing_api::wallet_settings_binding_current(
+                    &owner,
+                    &flow.identity,
+                    flow.session_epoch,
+                )
+            });
         let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
             return refused(
                 VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
@@ -2006,10 +1996,6 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         }
         if flow.phase != Phase::Commit {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_INVALID_REQUEST, now_ms);
-        }
-        if !flow.credential_identity_matched {
-            flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
-            return result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
         }
         if flow.expired(now_ms) || flow.cancel_reason.is_some() {
             flow.revoke(flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED));
@@ -2057,11 +2043,9 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             };
             drop(owner);
             let _ = cancel_wallet(token);
-            return result;
+            result
         }
-        Some(0)
-            if matches!(reply.code, steps::STEP_OK | steps::STEP_PENDING) && !cancelled =>
-        {
+        Some(0) if matches!(reply.code, steps::STEP_OK | steps::STEP_PENDING) && !cancelled => {
             flow.advance(Phase::Ack, VAULT_SETTINGS_ACTION_STEP);
             result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
         }
@@ -2076,9 +2060,7 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             let outcome = if !matches!(settlement, Some(0) | Some(1)) {
                 VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
             } else if cancelled {
-                let reason = flow
-                    .cancel_reason
-                    .unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
+                let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
                 if reason == VAULT_SETTINGS_REASON_EXPIRED {
                     VAULT_SETTINGS_OUTCOME_EXPIRED
                 } else {
@@ -2099,7 +2081,7 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             };
             drop(owner);
             let _ = cancel_wallet(token);
-            return result;
+            result
         }
     }
 }
@@ -2110,13 +2092,16 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
-        let binding_current = owner.biometric_settings.current(ticket).is_some_and(|flow| {
-            crate::viewing_api::wallet_settings_binding_current(
-                &owner,
-                &flow.identity,
-                flow.session_epoch,
-            )
-        });
+        let binding_current = owner
+            .biometric_settings
+            .current(ticket)
+            .is_some_and(|flow| {
+                crate::viewing_api::wallet_settings_binding_current(
+                    &owner,
+                    &flow.identity,
+                    flow.session_epoch,
+                )
+            });
         let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
             return refused(
                 VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
@@ -2138,10 +2123,6 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         }
         if flow.phase != Phase::Ack {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_INVALID_REQUEST, now_ms);
-        }
-        if !flow.credential_identity_matched {
-            flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
-            return result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
         }
         if flow.expired(now_ms) || flow.cancel_reason.is_some() {
             // The reservation token can still be released; do not advance to a
@@ -2186,7 +2167,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
-        let foreground = owner.auto_lock.is_foreground();
+        let foreground = crate::viewing_api::wallet_settings_foreground(&owner);
         let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
             return refused(
                 VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
@@ -2218,10 +2199,12 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             return result_for(flow, outcome, now_ms);
         }
         flow.wallet_token = None;
+        if !flow.credential_identity_matched {
+            flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
+            return result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms);
+        }
         if flow.cancel_reason.is_some() || flow.expired(now_ms) {
-            let reason = flow
-                .cancel_reason
-                .unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
+            let reason = flow.cancel_reason.unwrap_or(VAULT_SETTINGS_REASON_EXPIRED);
             let outcome = if reason == VAULT_SETTINGS_REASON_EXPIRED {
                 VAULT_SETTINGS_OUTCOME_EXPIRED
             } else {
@@ -2307,7 +2290,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             let result = result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
             drop(owner);
             let _ = cancel_wallet(token);
-            return result;
+            result
         }
         steps::STEP_PENDING => {
             flow.repeat(Phase::Ack, VAULT_SETTINGS_ACTION_STEP);
@@ -2326,7 +2309,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             };
             drop(owner);
             let _ = cancel_wallet(token);
-            return result;
+            result
         }
         _ => {
             let token = flow.wallet_token.take();
@@ -2336,7 +2319,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             };
             drop(owner);
             let _ = cancel_wallet(token);
-            return result;
+            result
         }
     }
 }
@@ -2508,7 +2491,7 @@ pub(crate) fn settings_follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     let Ok(mut owner) = healthy_lock() else {
         return;
     };
-    let foreground = owner.auto_lock.is_foreground();
+    let foreground = crate::viewing_api::wallet_settings_foreground(&owner);
     if owner.biometric_settings.follow(now_ms, foreground) {
         result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }

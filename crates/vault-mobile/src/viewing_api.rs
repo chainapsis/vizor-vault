@@ -298,6 +298,10 @@ pub(crate) fn wallet_settings_facts_known(facts: u32) -> bool {
     facts & !admission::KNOWN_FACTS == 0
 }
 
+pub(crate) fn wallet_settings_foreground(owner: &ViewingOwner) -> bool {
+    owner.auto_lock.is_foreground()
+}
+
 pub(crate) fn wallet_settings_start_admission(owner: &ViewingOwner, facts: u32) -> u32 {
     admission::decide_start(owner, facts)
 }

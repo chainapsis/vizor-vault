@@ -15,11 +15,11 @@
 //! both platforms; native never reconstructs them.
 
 use super::steps;
-#[cfg(test)]
-use crate::wallet_api::flow_test_hooks::{self, Point};
 use crate::viewing_api::lifecycle::VaultLifecycleResult;
 use crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
 use crate::viewing_api::{WalletSettingsBinding, healthy_lock};
+#[cfg(test)]
+use crate::wallet_api::flow_test_hooks::{self, Point};
 use crate::{VaultMobileBuffer, VaultNativeStatus};
 use std::sync::Arc;
 use vault_store::multi_wallet::{RootRecord, WALLET_NAME_MAX_BYTES, is_valid_wallet_name};
@@ -523,10 +523,7 @@ impl PresentationWrite {
         }
     }
 
-    pub(crate) fn ticket_ended(
-        &mut self,
-        ticket: u64,
-    ) -> Option<(Arc<Zeroizing<Vec<u8>>>, bool)> {
+    pub(crate) fn ticket_ended(&mut self, ticket: u64) -> Option<(Arc<Zeroizing<Vec<u8>>>, bool)> {
         let flow = self.flow.as_mut()?;
         if flow.ticket != ticket || !flow.active() {
             return None;
@@ -783,7 +780,12 @@ fn release_presentation_token(
     loop {
         let reply = steps::cancel(token.as_slice());
         if reply.code == steps::STEP_OK {
-            return match reply.extra.first().copied().filter(|_| reply.extra.len() == 1) {
+            return match reply
+                .extra
+                .first()
+                .copied()
+                .filter(|_| reply.extra.len() == 1)
+            {
                 Some(0) => CancelOutcome::Unchanged,
                 Some(1) => CancelOutcome::Changed,
                 Some(2) => CancelOutcome::Uncertain,
@@ -1479,9 +1481,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     } else {
                         match reply.code {
                             steps::STEP_STALE => VAULT_PRESENTATION_WRITE_OUTCOME_STALE,
-                            steps::STEP_INVALID => {
-                                VAULT_PRESENTATION_WRITE_OUTCOME_INVALID_REQUEST
-                            }
+                            steps::STEP_INVALID => VAULT_PRESENTATION_WRITE_OUTCOME_INVALID_REQUEST,
                             _ => VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
                         }
                     };
@@ -1493,7 +1493,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                     };
                     drop(owner);
                     let _ = release_presentation_token(token, commit_sent);
-                    return result;
+                    result
                 }
             }
         }
@@ -1543,7 +1543,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 };
                 drop(owner);
                 let _ = release_presentation_token(token, commit_sent);
-                return result;
+                result
             }
         },
         Phase::Readback => {

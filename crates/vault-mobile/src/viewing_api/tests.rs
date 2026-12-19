@@ -1226,9 +1226,6 @@ fn settings_work_live_requires_the_exact_live_credential_kind() {
         "a non-credential ticket cannot drive settings or presentation work"
     );
     drop(owner);
-    assert_eq!(
-        vault_work_end(credential),
-        crate::VaultNativeStatus::Ok
-    );
+    assert_eq!(vault_work_end(credential), crate::VaultNativeStatus::Ok);
     assert_eq!(vault_work_end(setup), crate::VaultNativeStatus::Ok);
 }
