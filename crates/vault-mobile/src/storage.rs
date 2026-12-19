@@ -203,6 +203,20 @@ pub unsafe extern "C" fn vault_policy_setting(
     .unwrap_or(VaultNativeStatus::Internal)
 }
 
+/// XCTest isolation for per-test temporary vault areas. Only the Simulator
+/// Debug testable feature exports this symbol; device and release builds omit it.
+#[cfg(feature = "native-test-isolation")]
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_test_reset_vault_storage() -> VaultNativeStatus {
+    match AREAS.lock() {
+        Ok(mut areas) => {
+            areas.vault = None;
+            VaultNativeStatus::Ok
+        }
+        Err(_) => VaultNativeStatus::Internal,
+    }
+}
+
 #[cfg(test)]
 static TEST_VAULT_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
