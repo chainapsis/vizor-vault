@@ -466,8 +466,8 @@ class MainActivityRecoveryEntryTest {
     private fun assertRefusedSetupAdmission(activity: HeldSetupBeginActivity, reply: Reply) {
         assertEquals("vault_inactive", reply.error)
         assertNull(reply.value)
-        assertEquals(2, activity.admissionChecks,
-            "Admission must be checked before and after the held worker inventory read")
+        assertEquals("Admission must be checked before and after the held worker inventory read",
+            2, activity.admissionChecks)
         assertEquals(0, activity.presentations)
         assertNull(field(activity, "setupFlow"))
         assertNull(field(activity, "setupScope"))
