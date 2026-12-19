@@ -696,13 +696,9 @@ fn lock_after_known_commit_change_reports_changed_not_cleanup_uncertain() {
     let terminal = p_snapshot(ticket);
     assert_eq!(terminal.action, 0);
     assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
-    let records = crate::wallet_api::steps::cancel_records_for_test();
     assert!(
-        !records.is_empty()
-            && records
-                .iter()
-                .all(|(token, free)| token.iter().any(|b| *b != 0) && *free),
-        "the remaining staged token is released outside the Viewing lock"
+        crate::wallet_api::steps::cancel_records_for_test().is_empty(),
+        "a proved change leaves the entry to the user's Lock instead of running command 10"
     );
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
 }
@@ -1279,4 +1275,132 @@ fn presentation_readback_mismatch_is_storage_not_changed() {
         terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
         "a successful command 11 reply with another name or picture is a real mismatch"
     );
+}
+
+#[test]
+fn user_cancel_after_real_commit_finishes_ack_and_readback_without_locking() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = new_ticket();
+    let before = document_bytes();
+    let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+    assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    assert_eq!(
+        p_step(ticket, NOW + 1).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+        "real command 33 commits the rename"
+    );
+    assert_ne!(before, document_bytes(), "the real commit is durable");
+    assert_eq!(
+        p_snapshot(ticket).action,
+        VAULT_PRESENTATION_WRITE_ACTION_STEP
+    );
+    assert!(!crate::viewing_api::wallet_locked_for_test());
+    crate::wallet_api::steps::reset_cancel_records();
+    let cancelled = p_cancel(ticket, VAULT_PRESENTATION_WRITE_REASON_USER, NOW + 2);
+    assert_eq!(cancelled.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    assert!(
+        !crate::viewing_api::wallet_locked_for_test(),
+        "cancel after a proved change must not lock the wallet"
+    );
+    assert_eq!(
+        p_snapshot(ticket).action,
+        VAULT_PRESENTATION_WRITE_ACTION_STEP,
+        "cancel leaves ACK/readback to the worker"
+    );
+    assert_eq!(
+        p_step(ticket, NOW + 3).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE,
+        "command 4 ACK acknowledges the durable change"
+    );
+    assert_eq!(
+        p_step(ticket, NOW + 4).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED,
+        "command 11 readback verifies the durable rename"
+    );
+    let terminal = p_snapshot(ticket);
+    assert_eq!(terminal.action, 0);
+    assert_eq!(terminal.outcome, VAULT_PRESENTATION_WRITE_OUTCOME_COMPLETED);
+    assert!(!crate::viewing_api::wallet_locked_for_test());
+    assert!(
+        crate::wallet_api::steps::cancel_records_for_test().is_empty(),
+        "ACK and readback finish the rename without command 10"
+    );
+    let shown = call(11, [&[]; 8]);
+    assert_eq!(shown.code, OK);
+    let (name, avatar, shown_session) = presentation_name_avatar(&shown.extra);
+    assert_eq!(name.as_bytes(), NAME);
+    assert_eq!(avatar, AVATAR);
+    assert_eq!(shown_session, selected_session().to_vec());
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn user_lock_during_committed_presentation_does_not_issue_a_second_lock() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let ticket = new_ticket();
+    let before = document_bytes();
+    let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
+    assert_eq!(snap.action, VAULT_PRESENTATION_WRITE_ACTION_STEP);
+    assert_eq!(
+        p_step(ticket, NOW + 1).reply,
+        VAULT_PRESENTATION_WRITE_OUTCOME_NONE
+    );
+    assert_ne!(before, document_bytes());
+    crate::wallet_api::steps::reset_cancel_records();
+    let facts = FOREGROUND | VAULT_FACT_DEVICE_SAFE;
+    let locked = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_USER_LOCK,
+        NOW + 2,
+        facts,
+        0,
+    );
+    assert_eq!(locked.status, VaultNativeStatus::Ok);
+    assert_eq!(locked.reply, 0);
+    assert_ne!(locked.ticket, 0);
+    assert!(
+        !crate::viewing_api::wallet_locked_for_test(),
+        "the real Lock executor has not run yet"
+    );
+    let cancelled = p_cancel(ticket, VAULT_PRESENTATION_WRITE_REASON_LOCK, NOW + 3);
+    assert_eq!(cancelled.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
+    let finished = p_step(ticket, NOW + 4);
+    assert_eq!(finished.reply, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED);
+    assert_eq!(
+        p_snapshot(ticket).outcome,
+        VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED
+    );
+    assert!(
+        crate::wallet_api::steps::cancel_records_for_test().is_empty(),
+        "command 10 must not run a second lock beside the user's Lock"
+    );
+    assert!(
+        !crate::viewing_api::wallet_locked_for_test(),
+        "only the user's real Lock executor may run the lock"
+    );
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    let mut settled = None;
+    for now in (NOW + 5)..(NOW + 200) {
+        let _ =
+            crate::vault_lifecycle_event(crate::viewing_api::lifecycle::LIFECYCLE_DRAIN, now, 0, 0);
+        let wake = crate::vault_lifecycle_event(
+            crate::viewing_api::lifecycle::LIFECYCLE_WAKE,
+            now,
+            facts,
+            locked.ticket,
+        );
+        if wake.reply != 0 {
+            settled = Some(wake);
+            break;
+        }
+    }
+    let settled = settled.expect("user lock did not settle");
+    assert_eq!(
+        settled.reply,
+        crate::viewing_api::lifecycle::LIFECYCLE_REPLY_LOCKED
+    );
+    assert!(crate::viewing_api::wallet_locked_for_test());
 }
