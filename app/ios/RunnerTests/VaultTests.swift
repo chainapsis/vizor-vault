@@ -1446,7 +1446,8 @@ final class VaultTests: XCTestCase {
                               "resume": VAULT_ADMIT_RESUME, "camera": VAULT_ADMIT_CAMERA, "owned": VAULT_ADMIT_OWNED])
     XCTAssertEqual(try numbers("facts"), [
       "foreground": VAULT_FACT_FOREGROUND, "cleanupFault": VAULT_FACT_CLEANUP_FAULT, "root": VAULT_FACT_ROOT,
-      "operation": VAULT_FACT_OPERATION, "stale": VAULT_FACT_STALE])
+      "operation": VAULT_FACT_OPERATION, "presentation": VAULT_FACT_PRESENTATION,
+      "stale": VAULT_FACT_STALE])
     XCTAssertEqual(decisions, ["ok": VAULT_ADMISSION_OK, "storage": VAULT_ADMISSION_STORAGE,
                                "inactive": VAULT_ADMISSION_INACTIVE, "busy": VAULT_ADMISSION_BUSY])
     for row in try XCTUnwrap(contract["cases"] as? [[String: Any]]) {
