@@ -3,7 +3,7 @@ import Security
 
 enum IOSVaultFailure: Error, Equatable {
   case rustStatus(UInt32)
-  case inactive, busy, cancelled, expired, denied, unavailable
+  case inactive, busy, cancelled, expired, denied, unavailable, retirementRefused
   case biometricPolicyChangedFaceID, biometricPolicyChangedTouchID
   case biometricPolicyChangedOpticID, biometricPolicyChangedBiometrics
   case recoveryInterrupted, phraseInterrupted, screenCaptureActive, recoveryScreenshotExposure

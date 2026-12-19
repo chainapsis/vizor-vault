@@ -59,6 +59,8 @@ class PlatformRetirementClient implements RetirementClient {
       return switch (value['status']) {
         'removed' => RetirementStatus.removed,
         'cancelled' => RetirementStatus.cancelled,
+        'refused' when method == 'launchVaultRetirement' =>
+          throw const NativeFailure('retirement_refused'),
         'absent' when method == 'cancelVaultRetirement' =>
           RetirementStatus.absent,
         _ => throw const NativeFailure('invalid_retirement_response'),
@@ -72,7 +74,6 @@ class PlatformRetirementClient implements RetirementClient {
               'vault_busy',
               'vault_inactive',
               'vault_cancelled',
-              'vault_unavailable',
             }.contains(error.code)
             ? error.code
             : 'retirement_unconfirmed',

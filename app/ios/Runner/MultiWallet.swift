@@ -674,7 +674,7 @@ enum IOSWalletDraftAdditionError: Error, Equatable {
 }
 
 private enum IOSWalletPrecommitFailure: Error {
-  case noDocumentWrite
+  case noDocumentWrite, retirementRefused
 }
 
 /// Owns the native reserve -> durable counter -> probe -> durable files -> ACK sequence.
@@ -1134,6 +1134,10 @@ final class IOSMultiWalletStore {
     guard !token.isEmpty else { throw failure }
     let settlement = cancelSettlement(token)
     if settlement == .unchanged || (settlement == .unknown && !commitAttempted) {
+      if let precommit = failure as? IOSWalletPrecommitFailure,
+         case .retirementRefused = precommit {
+        throw IOSVaultFailure.retirementRefused
+      }
       if failure is IOSWalletDraftAdditionError || failure is IOSWalletPrecommitFailure {
         throw IOSVaultFailure.unavailable
       }
@@ -1230,7 +1234,7 @@ final class IOSMultiWalletStore {
         }
         if kind == .delete, authenticatedIdentity != nil {
           guard current() else { throw IOSVaultFailure.cancelled }
-          guard ensureSecurityLog() else { throw IOSWalletPrecommitFailure.noDocumentWrite }
+          guard ensureSecurityLog() else { throw IOSWalletPrecommitFailure.retirementRefused }
         }
         commitAttempted = true
         let committed = try commitStaged(token: prepared.token, current: operationCurrent)
@@ -1249,7 +1253,11 @@ final class IOSMultiWalletStore {
             lockAfterUncertainMutation()
             throw IOSVaultFailure.storage
           }
-          if committed.outcome == .storage { throw IOSWalletPrecommitFailure.noDocumentWrite }
+          if committed.outcome == .storage {
+            throw kind == .delete
+              ? IOSWalletPrecommitFailure.retirementRefused
+              : IOSWalletPrecommitFailure.noDocumentWrite
+          }
           throw commitFailure(committed)
         }
         guard settlement == .unchanged || settlement == .committedChanged else {

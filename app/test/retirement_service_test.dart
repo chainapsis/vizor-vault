@@ -39,6 +39,16 @@ void main() {
     },
   );
 
+  test('launch refused status is a distinct proved refusal signal', () async {
+    mockCredentialMethods(
+      messenger,
+      channel,
+      (_) async => {'version': 1, 'id': id, 'status': 'refused'},
+    );
+    await expectLater(service.launch(id), fails('retirement_refused'));
+    await expectLater(service.cancel(id), fails('invalid_retirement_response'));
+  });
+
   test(
     'mismatched, expanded and ambiguous replies cannot authorize clearing',
     () async {
@@ -84,6 +94,7 @@ void main() {
         'vault_storage',
         'vault_busy',
         'vault_inactive',
+        'vault_cancelled',
         'vault_unavailable',
         'private-detail',
       ]) {
@@ -95,7 +106,16 @@ void main() {
         );
         await expectLater(
           service.launch(id),
-          fails(code == 'private-detail' ? 'retirement_unconfirmed' : code),
+          fails(
+            const {
+                  'vault_storage',
+                  'vault_busy',
+                  'vault_inactive',
+                  'vault_cancelled',
+                }.contains(code)
+                ? code
+                : 'retirement_unconfirmed',
+          ),
         );
       }
       mockCredentialMethods(

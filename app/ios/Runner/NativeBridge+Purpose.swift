@@ -467,6 +467,8 @@ extension NativeBridge {
             message: "The selected wallet was not removed."))
         case .failure(.cancelled):
           result(["version": 1, "id": id, "status": "cancelled"])
+        case .failure(.retirementRefused):
+          result(["version": 1, "id": id, "status": "refused"])
         case .failure(let failure):
           result(Self.flutterError(failure: failure,
             message: "The selected wallet was not removed."))

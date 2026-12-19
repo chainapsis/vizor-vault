@@ -1050,7 +1050,7 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
-    fun deleteInstallFailureIsUnavailableWithoutGateFaultAndRetriesInSameOwner() {
+    fun deleteInstallFailureRefusesWithoutGateFaultAndRetriesInSameOwner() {
         val f = coordinatorFixture()
         try {
             var calls = 0
@@ -1059,7 +1059,7 @@ class AndroidMultiWalletStoreTest {
             f.biometric.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
             f.scheduler.drain()
             val failure = checkNotNull(checkNotNull(f.result).exceptionOrNull()) as VaultFailure
-            assertEquals(VaultFailureCode.UNAVAILABLE, failure.code)
+            assertEquals(VaultFailureCode.RETIREMENT_REFUSED, failure.code)
             assertEquals(1, calls)
             assertEquals(0, f.fixture.wallet.commitCalls)
             assertEquals(0, f.fixture.wallet.acknowledgeCalls)
@@ -1067,7 +1067,7 @@ class AndroidMultiWalletStoreTest {
             assertEquals(0, f.fixture.wallet.lockCount)
             assertTrue(f.fixture.owner.isCurrent)
             assertFalse(f.coordinator.hasCleanupFault)
-            assertTrue("Unavailable refusal is a verified terminal result, never a gate fault",
+            assertTrue("Refused removal is a verified terminal result, never a gate fault",
                 verifiedCustodyCleanup(checkNotNull(f.result), f.coordinator.hasCleanupFault))
             f.result = null
             f.start(5)
@@ -1255,7 +1255,7 @@ class AndroidMultiWalletStoreTest {
                 calls++
                 calls > 1
             }
-            expect(VaultFailureCode.UNAVAILABLE) { f.finishAction(kind = 5) }
+            expect(VaultFailureCode.RETIREMENT_REFUSED) { f.finishAction(kind = 5) }
             assertEquals(1, calls)
             assertEquals(0, f.wallet.commitCalls)
             assertEquals(0, f.wallet.acknowledgeCalls)

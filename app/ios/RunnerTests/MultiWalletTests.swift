@@ -4056,7 +4056,7 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
-  func testDeleteAfterFailedLogInstallIsUnavailableKeepsGateAndRetries() throws {
+  func testDeleteAfterFailedLogInstallIsRefusedKeepsGateAndRetries() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
     let directory = makePersistenceDirectory("delete-install-retry")
@@ -4079,7 +4079,7 @@ final class MultiWalletTests: XCTestCase {
     var failure: IOSVaultFailure?
     XCTAssertThrowsError(try store.perform(kind: .delete, pin: walletPIN, current: { true })) {
       failure = $0 as? IOSVaultFailure
-      XCTAssertEqual(failure, .unavailable)
+      XCTAssertEqual(failure, .retirementRefused)
     }
     XCTAssertEqual(installCalls, 1)
     XCTAssertEqual(try walletFiles.snapshot().document, documentBefore,
