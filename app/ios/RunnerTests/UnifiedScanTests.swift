@@ -819,6 +819,11 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testRustCameraAdapterOpensIngressOnlyAtActiveDuringHandoff() throws {
+    let source = try XCTUnwrap(Bundle(for: SharedSpendTests.self).url(
+      forResource: "prepared-round-frames", withExtension: "json"))
+    let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any])
+    let frames = try XCTUnwrap((corpus["frames"] as? [String: [String]])?["ordinary"])
+    XCTAssertGreaterThan(frames.count, 1)
     let fixture = try makeUnifiedBridgeFixture()
     let opened = try startOpenUnifiedScan(fixture, scanId: id)
     defer {
@@ -828,10 +833,10 @@ final class UnifiedScanTests: XCTestCase {
     }
     let bridge = fixture.bridge, messenger = fixture.messenger
     var response: [String: Any] = [:]
-    let replied = expectation(description: "unified address candidate")
+    let replied = expectation(description: "unified partial request candidate")
     onMain {
       bridge.submitScanFrame(cameraId: opened.lease.cameraId, handle: opened.handle,
-        fragment: try! addressFixture()) { data in
+        fragment: frames[0]) { data in
         response = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         replied.fulfill()
       }
@@ -853,7 +858,7 @@ final class UnifiedScanTests: XCTestCase {
     }
     let selected = try XCTUnwrap(channelCall(messenger, "acknowledgeUnifiedScanSelection", [
       "version": 1, "id": id, "handle": opened.handle, "generation": opened.generation,
-      "selection": "address", "selectedHandle": selectedHandle,
+      "selection": "request", "selectedHandle": selectedHandle,
     ]) as? [String: Any])
     XCTAssertEqual(selected["status"] as? String, "adopted", "\(selected)")
     onMain {
@@ -863,15 +868,14 @@ final class UnifiedScanTests: XCTestCase {
       bridge.cameraAdapter.openIngress(ownerTicket: opened.lease.ownerTicket)
       XCTAssertEqual(opened.host.ingressOpened, 1)
     }
-    _ = channelCall(messenger, "verifyVaultAddress", ["version": 1, "id": id])
-    let hidden = channelCall(messenger, "acknowledgeScanPresentation", [
-      "version": 1, "id": id, "handle": selectedHandle, "selection": "address",
+    _ = channelCall(messenger, "acknowledgeScanPresentation", [
+      "version": 1, "id": id, "handle": selectedHandle, "selection": "request",
     ])
-    XCTAssertEqual((hidden as? [String: Any])?["status"] as? String, "hidden", "\(String(describing: hidden))")
-    _ = channelCall(messenger, "cancelVaultAddressScan", ["version": 1, "id": id])
-    let addressHidden = channelCall(messenger, "acknowledgeVaultAddressScanHidden", ["version": 1, "id": id])
-    XCTAssertTrue(["closed", "absent"].contains(
-      (addressHidden as? [String: Any])?["status"] as? String ?? ""), "\(String(describing: addressHidden))")
+    onMain { bridge.signingRounds.interrupt() }
+    let closed = expectation(for: NSPredicate { _, _ in
+      self.onMain { !bridge.signingRounds.hasOwner && vault_work_pending() == 0 }
+    }, evaluatedWith: nil)
+    wait(for: [closed], timeout: 4)
   }
 
   func testFailedPhysicalCloseRetriesOnceWithActiveSigningScan() throws {
@@ -880,8 +884,14 @@ final class UnifiedScanTests: XCTestCase {
     var cameraId: UInt64 = 0
     var downgradedFaults = 0
     var isolatedWorkFaults = 0
+    var isolatedSnapshotFaults = 0
+    let isolatedSnapshot = IOSSessionSnapshot(read: { flag in
+      if armed && flag != 0 { isolatedSnapshotFaults += 1 }
+      return vault_session_snapshot(armed ? 0 : flag)
+    })
     let fixture = try VaultTests.realUnifiedBridgeFixture(
       admission: admission, storageGate: storageGate,
+      sessionSnapshot: isolatedSnapshot,
       lifecycleEvent: { event, now, facts, arg in
         if armed, event == VAULT_LIFECYCLE_CAMERA_WORK_FAILED, arg == cameraId,
            facts & VAULT_FACT_CLEANUP_FAULT != 0 {
@@ -1005,6 +1015,8 @@ final class UnifiedScanTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(host.releaseCount, 1)
       XCTAssertEqual(isolatedWorkFaults, 1,
                      "failed close still reports the work fault to the owner")
+      XCTAssertGreaterThanOrEqual(isolatedSnapshotFaults, 1,
+                                  "failed close still publishes nativeFault to the session snapshot")
       XCTAssertEqual(vault_work_faults(), 0,
                      "isolated test must not latch the process-wide work fault")
     }
