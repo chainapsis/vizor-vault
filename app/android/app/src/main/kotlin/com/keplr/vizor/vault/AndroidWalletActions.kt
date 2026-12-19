@@ -60,10 +60,10 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                         "revealReceiveAddress" -> ProtectedIntent.RECEIVE_ADDRESS_REVEAL
                         else -> ProtectedIntent.QUANTUM_ACCOUNT_REVEAL
                     }
-                    revealAccount(id, intent, result) { onAuthorized, completion ->
+                    revealAccount(id, intent, result) { onAuthorized, roundTripRaw, completion ->
                         when (call.method) {
                             "revealAccount" ->
-                                activity.nativeVault.exportAccount(id, AndroidAccountExportKind.ACCOUNT, onAuthorized, completion)
+                                activity.nativeVault.exportAccount(id, AndroidAccountExportKind.ACCOUNT, onAuthorized, roundTripRaw, completion)
                             "revealReceiveAddress" ->
                                 activity.nativeVault.exportAccount(id, AndroidAccountExportKind.RECEIVE_ADDRESS, completion = completion)
                             // Same owner, id and concealment; a fresh protected read.
@@ -187,19 +187,39 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         id: String,
         intent: Int,
         result: MethodChannel.Result,
-        export: (onAuthorized: () -> Unit, (Result<ByteArray?>) -> Unit) -> Unit,
+        export: (onAuthorized: () -> Unit, roundTripRaw: (ByteArray) -> ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
     ) {
-        val scope = try { reserveScope(ScopeKind.ACCOUNT, id) }
-            catch (error: Exception) {
-                result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Account reveal is unavailable now.", null)
-                return
-            }
         val admission = result as? CredentialOperationAdmission
         val engine = credentialFlutterEngine
         if (admission == null || engine == null) {
-            finishScope(scope, true) { result.error("vault_unavailable", null, null) }
+            result.error("vault_unavailable", null, null)
             return
         }
+        accountObservation?.close()
+        val revealWork = privateWorkEffects.begin(PrivateWorkCode.CREDENTIAL) {
+            if (accountRevealId == id) accountObservation?.cancel(ProtectedReason.BACKGROUND)
+        }
+        lateinit var scope: NativeScope
+        val relay = NativeRevealRelay(
+            id = id,
+            ticket = revealWork?.ticket ?: 0L,
+            engine = engine,
+            nowMs = android.os.SystemClock::elapsedRealtime,
+            apply = { res -> activity.runOnUiThread { activity.lifecycleDriver.applyResult(res) } },
+            current = {
+                nativeScope === scope && scope.owner.isCurrent && scope.owner.privateWork?.live == true &&
+                    accountDisplayId == id && !custodyFault
+            },
+        )
+        // Register the Rust protected reveal BEFORE reserveScope acquires VAULT_FACT_ROOT.
+        if (relay.ticket != 0L) relay.begin(intent, activity.admissionFacts())
+        scope = try { reserveScope(ScopeKind.ACCOUNT, id, existingWork = revealWork) }
+            catch (error: Exception) {
+                relay.close()
+                revealWork?.end(true)
+                result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Account reveal is unavailable now.", null)
+                return
+            }
         scope.credential = try { admission.admit(
             { nativeScope === scope && scope.owner.isCurrent && credentialFlutterEngine === engine },
             {
@@ -214,22 +234,10 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                 }
             })
         } catch (failure: Exception) {
+            relay.close()
             finishScope(scope, true) { result.error(androidVaultChannelCode((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE), null, null) }
             return
         }
-        accountObservation?.close()
-        val relay = NativeRevealRelay(
-            id = id,
-            ticket = scope.owner.privateWork?.ticket ?: 0L,
-            engine = engine,
-            nowMs = android.os.SystemClock::elapsedRealtime,
-            apply = { res -> activity.runOnUiThread { activity.lifecycleDriver.applyResult(res) } },
-            current = {
-                nativeScope === scope && scope.owner.isCurrent && scope.owner.privateWork?.live == true &&
-                    accountDisplayId == id && !custodyFault
-            },
-        )
-        if (relay.ticket != 0L) relay.begin(intent, activity.admissionFacts())
         accountObservation = relay
         scope.committed = true
         accountRevealId = id
@@ -251,7 +259,15 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             failed(VaultFailureCode.CANCELLED)
             return
         }
-        export({ if (relay.ticket != 0L && intent != ProtectedIntent.RECEIVE_ADDRESS_REVEAL) relay.step(RevealStep.AUTHORIZED) }) { completion ->
+        export(
+            { if (relay.ticket != 0L && intent != ProtectedIntent.RECEIVE_ADDRESS_REVEAL) relay.step(RevealStep.AUTHORIZED) },
+            { raw ->
+                if (relay.ticket != 0L && intent == ProtectedIntent.ACCOUNT_REVEAL) {
+                    relay.store(raw.copyOf())
+                    relay.readRaw(engine)
+                } else raw.copyOf()
+            },
+        ) { completion ->
             val failure = completion.exceptionOrNull()
             if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@export }
             if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@export }
@@ -280,7 +296,8 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                     override fun success(value: Any?) {
                         val map = value as? Map<*, *> ?: throw VaultFailure(VaultFailureCode.NATIVE)
                         val bytes = map["display"] as? ByteArray ?: throw VaultFailure(VaultFailureCode.NATIVE)
-                        relay.store(bytes.copyOf())
+                        if (intent == ProtectedIntent.ACCOUNT_REVEAL) relay.stageRendered(bytes.copyOf())
+                        else relay.store(bytes.copyOf())
                         result.success(null)
                     }
                     override fun error(code: String, message: String?, details: Any?) = result.error(code, message, details)

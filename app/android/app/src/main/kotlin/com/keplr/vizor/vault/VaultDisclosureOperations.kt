@@ -26,21 +26,20 @@ internal sealed class VaultDisclosureOperations(
         id: String,
         kind: AndroidAccountExportKind = AndroidAccountExportKind.ACCOUNT,
         onAuthorized: () -> Unit = {},
+        roundTripRaw: (ByteArray) -> ByteArray = { it.copyOf() },
         completion: (Result<ByteArray?>) -> Unit,
     ) {
-        beginAccountExport(id, kind, { result ->
+        beginAccountExport(id, kind, onAuthorized) { result ->
             val failure = result.exceptionOrNull()
             if (failure != null) completion(Result.failure(failure))
-            else {
-                onAuthorized()
-                renderAccount(completion)
-            }
-        })
+            else renderAccount(completion, roundTripRaw)
+        }
     }
 
     private fun beginAccountExport(
         id: String,
         kind: AndroidAccountExportKind,
+        onAuthorized: () -> Unit,
         completion: (Result<ByteArray?>) -> Unit,
     ) {
         scheduler.requireMain()
@@ -80,7 +79,8 @@ internal sealed class VaultDisclosureOperations(
                 lifetime.requireActive(currentReservation.ticket)
                 Intent.AccountExport(kind = kind, id = id,
                     token = begun.lease,
-                    admissionTicket = admission.ticket())
+                    admissionTicket = admission.ticket(),
+                    onAuthorized = onAuthorized)
             }
         } catch (error: Exception) {
             // A known rejection grants no token. An ambiguous JNI result cannot

@@ -141,18 +141,45 @@ internal class NativeRevealRelay(
     private val backend: RevealBackend = RustRevealBackend, onClose: () -> Unit = {},
 ) : ProtectedRelay(ticket, nowMs, apply, RevealFlag.RELEASE_PENDING, onTerminal, onClose) {
     private var lastShownRev = -1
+    private var renderedDisplay: ByteArray? = null
+    private var displayConsumed = false
     fun begin(intent: Int, facts: Int) { apply(backend.begin(ticket, intent, nowMs(), facts)); dispatch() }
     fun step(step: Int) { apply(backend.step(ticket, step, nowMs())); dispatch() }
     fun store(bytes: ByteArray) { try { apply(backend.store(ticket, bytes, nowMs())) } finally { bytes.fill(0) }; dispatch() }
+    /** Reads the raw canonical account QR payload once from Rust so display JSON stays outside the 1,536-byte cap. */
+    fun readRaw(candidate: Any?): ByteArray {
+        if (candidate !== engine || closed) { cancel(ProtectedReason.USER); throw VaultFailure(VaultFailureCode.CANCELLED) }
+        val res = backend.read(ticket, nowMs())
+        if (res.status != VaultStatusCode.OK || res.outcome != ProtectedOutcome.COMPLETED || res.bytes.isEmpty()) {
+            res.erase()
+            throw VaultFailure(if (res.outcome != 0) protectedFailureCode(res.outcome) else VaultFailureCode.CANCELLED)
+        }
+        return res.bytes
+    }
+    fun stageRendered(bytes: ByteArray) {
+        if (closed || displayConsumed || renderedDisplay != null) { bytes.fill(0); throw VaultFailure(VaultFailureCode.CANCELLED) }
+        renderedDisplay = bytes
+    }
     fun cancel(reason: Int) { if (!closed) { apply(backend.cancel(ticket, reason, nowMs())); dispatch() } }
     fun read(candidate: Any?): Map<String, Any> {
         if (candidate !== engine || closed || !current()) { cancel(ProtectedReason.USER); throw VaultFailure(VaultFailureCode.CANCELLED) }
+        val staged = renderedDisplay
+        if (staged != null) {
+            if (displayConsumed) { renderedDisplay?.fill(0); renderedDisplay = null; throw VaultFailure(VaultFailureCode.CANCELLED) }
+            displayConsumed = true
+            renderedDisplay = null
+            return mapOf("version" to 1, "id" to id, "display" to staged)
+        }
         val res = backend.read(ticket, nowMs())
         if (res.status != VaultStatusCode.OK || res.outcome != ProtectedOutcome.COMPLETED || res.bytes.isEmpty()) {
             res.erase()
             throw VaultFailure(if (res.outcome != 0) protectedFailureCode(res.outcome) else VaultFailureCode.CANCELLED)
         }
         return mapOf("version" to 1, "id" to id, "display" to res.bytes)
+    }
+    override fun close() {
+        renderedDisplay?.fill(0); renderedDisplay = null
+        super.close()
     }
     override fun readSnapshot() = backend.snapshot(ticket)
     override fun ackTerminal(revision: Int) = backend.ack(ticket, revision, nowMs())

@@ -104,6 +104,7 @@ internal sealed class VaultOperationExecution(
                         if (hasCleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
                         if (!admission.isCurrent(intent.admissionTicket)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         val maximumBytes = if (intent.kind == AndroidAccountExportKind.ACCOUNT) 1536 else 96 * 1024
+                        if (intent.kind == AndroidAccountExportKind.ACCOUNT) intent.onAuthorized()
                         val output = consumeNativeProductPacket(sessions.finishAccountExport(intent.token), maximumBytes)
                         packet = output
                         if (!admission.isCurrent(intent.admissionTicket)) {

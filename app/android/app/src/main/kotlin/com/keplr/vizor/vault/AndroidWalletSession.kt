@@ -44,7 +44,8 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     private var sessionDeliveryFailed = false
 
     fun reserveScope(kind: ScopeKind, id: String, purpose: Admit = Admit.START,
-        preserveSetupInterruption: Boolean = false): NativeScope {
+        preserveSetupInterruption: Boolean = false,
+        existingWork: PrivateWorkRegistration? = null): NativeScope {
         // Resetting an idle session also runs while the Activity leaves the foreground.
         activity.admissionRefusal(purpose, if (kind == ScopeKind.GENERIC) AdmissionFact.FOREGROUND else 0)
             ?.let { throw VaultFailure(it) }
@@ -65,7 +66,12 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> PrivateWorkCode.CREDENTIAL
                 else -> null
             }
-            if (workKind != null && bindScopeWork(it, workKind) == null) {
+            val bound = if (existingWork != null) {
+                privateWorkEffects.adopt(existingWork, it.owner,
+                    dispatch = { task -> activity.runOnUiThread { task() } },
+                    protect = { appPrivacyCover.protectForOsTransition() })
+            } else workKind == null || bindScopeWork(it, workKind) != null
+            if (!bound) {
                 it.owner.close()
                 if (nativeScope === it) nativeScope = null
                 throw VaultFailure(VaultFailureCode.BUSY)
@@ -237,15 +243,12 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             result.error("vault_unavailable", "Network authorization is unavailable.", null)
             return
         }
-        val scope = try { reserveScope(ScopeKind.NETWORK, credentialAdmission.operation) }
-            catch (error: Exception) {
-                expectedSession.fill(0)
-                result.error(androidVaultChannelCode(AndroidVaultStore.failureCode(error)), "Finish the current step before switching networks.", null)
-                return
-            }
-        val relay = scope.owner.privateWork?.ticket?.takeIf { it != 0L }?.let { ticket ->
+        val switchWork = privateWorkEffects.begin(PrivateWorkCode.CREDENTIAL) {
+            activeSwitch?.cancel(ProtectedReason.BACKGROUND)
+        }
+        val relay = switchWork?.let { work ->
             NativeSwitchRelay(
-                ticket = ticket,
+                ticket = work.ticket,
                 nowMs = android.os.SystemClock::elapsedRealtime,
                 apply = { res -> activity.runOnUiThread { activity.lifecycleDriver.applyResult(res) } },
             ).also {
@@ -253,6 +256,15 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 it.begin(target.wire.toInt(), activity.admissionFacts())
             }
         }
+        val scope = try { reserveScope(ScopeKind.NETWORK, credentialAdmission.operation, existingWork = switchWork) }
+            catch (error: Exception) {
+                relay?.close()
+                if (activeSwitch === relay) activeSwitch = null
+                switchWork?.end(true)
+                expectedSession.fill(0)
+                result.error(androidVaultChannelCode(AndroidVaultStore.failureCode(error)), "Finish the current step before switching networks.", null)
+                return
+            }
         val epoch = runtimeNetworkState()["epoch"] as Long
         val deadline = android.os.SystemClock.elapsedRealtime() + VaultLimits.PROTECTED_ACTION_MS
         var token: ByteArray? = null

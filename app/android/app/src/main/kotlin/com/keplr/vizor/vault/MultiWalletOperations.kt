@@ -538,8 +538,6 @@ internal sealed class MultiWalletOperations(
     }
 
     // Purpose 6: the same, for the account QR with Quantum-Safe keys.
-    final override fun preparePqAccountQr(operation: ByteArray): VaultSelectedAuthorization =
-        preparePqAccountQr(operation) {}
     final override fun preparePqAccountQr(operation: ByteArray, onAuthorized: () -> Unit): VaultSelectedAuthorization =
         selectedAuthorizedRead(AndroidPqReveal.ACCOUNT_QR.purpose, operation) { payload, _ ->
             onAuthorized()
