@@ -524,6 +524,50 @@ enum {
 #define VAULT_ADDITION_FLAG_CLEANUP_UNCERTAIN 2u
 #define VAULT_ADDITION_FLAG_LOCK_OWED 4u
 #define VAULT_ADDITION_FLAG_RETIRED 8u
+#define VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL 1u
+#define VAULT_PROTECTED_INTENT_RECEIVE_ADDRESS_REVEAL 2u
+#define VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL 3u
+#define VAULT_PROTECTED_INTENT_NETWORK_SWITCH 4u
+#define VAULT_PROTECTED_INTENT_INSPECT 5u
+#define VAULT_PROTECTED_INTENT_ROUND_SIGN 6u
+#define VAULT_PROTECTED_PHASE_NONE 0u
+#define VAULT_PROTECTED_PHASE_STARTING 1u
+#define VAULT_PROTECTED_PHASE_RUNNING 2u
+#define VAULT_PROTECTED_PHASE_CANCELLING 3u
+#define VAULT_PROTECTED_PHASE_TERMINAL 4u
+#define VAULT_PROTECTED_ACTION_NONE 0u
+#define VAULT_PROTECTED_ACTION_RUN 1u
+#define VAULT_PROTECTED_ACTION_CANCEL 2u
+#define VAULT_PROTECTED_ACTION_RETIRE 4u
+#define VAULT_PROTECTED_OUTCOME_NONE 0u
+#define VAULT_PROTECTED_OUTCOME_COMPLETED 1u
+#define VAULT_PROTECTED_OUTCOME_FAILED 2u
+#define VAULT_PROTECTED_OUTCOME_CANCELLED 3u
+#define VAULT_PROTECTED_OUTCOME_INACTIVE 4u
+#define VAULT_PROTECTED_OUTCOME_EXPIRED 5u
+#define VAULT_PROTECTED_OUTCOME_LOCKED 6u
+#define VAULT_PROTECTED_OUTCOME_INTERRUPTED 7u
+#define VAULT_PROTECTED_OUTCOME_BUSY 8u
+#define VAULT_PROTECTED_OUTCOME_DENIED 9u
+#define VAULT_PROTECTED_OUTCOME_STORAGE 10u
+#define VAULT_PROTECTED_OUTCOME_ABSENT 11u
+#define VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN 12u
+#define VAULT_PROTECTED_OUTCOME_INVALID_REQUEST 13u
+#define VAULT_PROTECTED_REASON_USER 1u
+#define VAULT_PROTECTED_REASON_BACKGROUND 2u
+#define VAULT_PROTECTED_REASON_LOCK 3u
+#define VAULT_PROTECTED_REASON_EXPIRED 4u
+#define VAULT_PROTECTED_REASON_DETACHED 5u
+#define VAULT_PROTECTED_RESULT_OK_PRE_COMMIT 1u
+#define VAULT_PROTECTED_RESULT_OK_COMMITTED 2u
+#define VAULT_PROTECTED_RESULT_FAILED 3u
+#define VAULT_PROTECTED_RESULT_UNCERTAIN 4u
+#define VAULT_PROTECTED_RESULT_PANIC 5u
+#define VAULT_PROTECTED_FLAG_RELEASE_PENDING 1u
+#define VAULT_PROTECTED_FLAG_CLEANUP_UNCERTAIN 2u
+#define VAULT_PROTECTED_FLAG_HIDDEN_CLOSING 4u
+#define VAULT_PROTECTED_FLAG_RETIRED 8u
+#define VAULT_PROTECTED_FLAG_SLOT_FREE 16u
 #define VAULT_SETUP_FEEDBACK_NONE 0u
 #define VAULT_SETUP_FEEDBACK_INVALID_WORDS 1u
 #define VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED 2u
@@ -1854,6 +1898,34 @@ VaultLifecycleResult vault_addition_ack(uint64_t ticket, uint32_t revision,
     uint64_t now_ms);
 VaultLifecycleResult vault_addition_effects_done(uint64_t ticket, uint32_t revision,
     uint32_t facts, uint64_t now_ms);
+
+/* Single-slot owner keeping protected operations mutually exclusive. Reuses
+ * CREDENTIAL_CHANGED (bit 30). retry_delay_ms == 0 means act now; > 0 means
+ * wait and send WAKE. While VAULT_PROTECTED_FLAG_RELEASE_PENDING is set, an
+ * in-flight worker/release can still change or finalize the outcome. */
+typedef struct VaultProtectedSnapshot {
+  uint64_t ticket;
+  uint32_t intent;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultProtectedSnapshot;
+VaultLifecycleResult vault_protected_begin(uint64_t ticket, uint32_t intent,
+    uint64_t now_ms, uint32_t facts);
+VaultProtectedSnapshot vault_protected_snapshot(uint64_t ticket);
+VaultLifecycleResult vault_protected_begin_work(uint64_t ticket,
+    uint32_t commit_sent, uint64_t now_ms);
+VaultLifecycleResult vault_protected_work_done(uint64_t ticket,
+    uint32_t result, uint64_t now_ms);
+VaultLifecycleResult vault_protected_cancel(uint64_t ticket, uint32_t reason,
+    uint64_t now_ms);
+VaultLifecycleResult vault_protected_ack(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
+uint32_t vault_protected_is_slot_free(void);
 
 #ifdef __cplusplus
 }

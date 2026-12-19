@@ -191,6 +191,20 @@ class AdditionSnapshot(ctypes.Structure):
             "phase", "action", "revision", "outcome", "flags", "reserved")]
 
 
+class ProtectedSnapshot(ctypes.Structure):
+    _fields_ = [
+        ("ticket", ctypes.c_uint64),
+        ("intent", ctypes.c_uint32),
+        ("phase", ctypes.c_uint32),
+        ("action", ctypes.c_uint32),
+        ("revision", ctypes.c_uint32),
+        ("outcome", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("deadline_ms", ctypes.c_uint64),
+        ("retry_delay_ms", ctypes.c_uint64),
+    ]
+
+
 class SettingsSnapshot(ctypes.Structure):
     _fields_ = [("ticket", ctypes.c_uint64)] + [
         (name, ctypes.c_uint32) for name in (
@@ -702,6 +716,48 @@ def check_addition_abi(library):
     assert library.vault_addition_cancel(0xDEAD, 1_000_000).reply == 9
     assert library.vault_addition_ack(0xDEAD, 1, 1_000_000).reply == 9  # ABSENT
     assert library.vault_addition_effects_done(0xDEAD, 1, 0, 1_000_000).reply == 9
+
+
+def check_protected_abi(library):
+    """Check the additive protected-slot ABI's geometry and refusal decoders."""
+    functions = {
+        "vault_protected_begin": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64,
+                                   ctypes.c_uint32], LifecycleResult),
+        "vault_protected_snapshot": ([ctypes.c_uint64], ProtectedSnapshot),
+        "vault_protected_begin_work": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                       LifecycleResult),
+        "vault_protected_work_done": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                      LifecycleResult),
+        "vault_protected_cancel": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                   LifecycleResult),
+        "vault_protected_ack": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
+                                LifecycleResult),
+        "vault_protected_is_slot_free": ([], ctypes.c_uint32),
+    }
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert set(functions) <= declared, sorted(set(functions) - declared)
+    for name, (arguments, result) in functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    assert ctypes.sizeof(ProtectedSnapshot) == 48
+    assert ProtectedSnapshot.intent.offset == 8
+    assert ProtectedSnapshot.phase.offset == 12
+    assert ProtectedSnapshot.action.offset == 16
+    assert ProtectedSnapshot.revision.offset == 20
+    assert ProtectedSnapshot.outcome.offset == 24
+    assert ProtectedSnapshot.flags.offset == 28
+    assert ProtectedSnapshot.deadline_ms.offset == 32
+    assert ProtectedSnapshot.retry_delay_ms.offset == 40
+    unknown = library.vault_protected_snapshot(0xDEAD)
+    assert (unknown.ticket, unknown.intent, unknown.phase, unknown.action,
+            unknown.revision, unknown.outcome) == (0, 0, 0, 0, 0, 0)
+    assert unknown.flags == 16  # SLOT_FREE
+    assert library.vault_protected_is_slot_free() == 1
+    assert library.vault_protected_begin(0, 1, 1_000_000, 1).reply == 13  # INVALID_REQUEST
+    assert library.vault_protected_cancel(0xDEAD, 1, 1_000_000).reply == 11  # ABSENT
+    assert library.vault_protected_ack(0xDEAD, 1, 1_000_000).reply == 11  # ABSENT
 
 
 def check_settings_abi(library):
@@ -1260,6 +1316,7 @@ def main():
     check_presentation_abi(library)
     check_extra_word_abi(library)
     check_addition_abi(library)
+    check_protected_abi(library)
     check_credential_abi(library)
     assert library.vault_network_switch_begin(2, generation, 32, None, 0).status == 6
     switch = library.vault_network_switch_begin(2, generation, 32, authorization.bytes, 32)

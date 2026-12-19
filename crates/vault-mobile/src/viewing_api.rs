@@ -25,6 +25,7 @@ mod passphrase_context;
 pub(super) mod presentation;
 pub(super) mod privacy;
 pub(super) mod private_work;
+pub(super) mod protected;
 pub(super) mod session;
 pub(super) mod setup_flow;
 pub mod unified_flow;
@@ -45,6 +46,11 @@ pub use extra_word::{
     vault_extra_word_submit, vault_extra_word_token,
 };
 pub use operation::*;
+pub use protected::{
+    VaultProtectedSnapshot, vault_protected_ack, vault_protected_begin, vault_protected_begin_work,
+    vault_protected_cancel, vault_protected_is_slot_free, vault_protected_snapshot,
+    vault_protected_work_done,
+};
 pub(crate) use session::pay_retirement_owed;
 pub use setup_flow::{
     VaultSetupSnapshot, VaultSetupWork, vault_setup_ack, vault_setup_action, vault_setup_begin,
@@ -239,6 +245,7 @@ pub(super) struct ViewingOwner {
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,
     pub(super) operation: operation::CredentialOperations,
+    pub(super) protected: protected::ProtectedSlot,
     words: word_borrow::WordBorrows,
     pub(super) setup: setup_flow::SetupFlows,
     pub(super) extra_word: extra_word::ExtraWordFlows,

@@ -622,6 +622,71 @@ internal object AdditionFlag {
     const val RETIRED = 8
 }
 
+internal object ProtectedIntent {
+    const val ACCOUNT_REVEAL = 1
+    const val RECEIVE_ADDRESS_REVEAL = 2
+    const val QUANTUM_ACCOUNT_REVEAL = 3
+    const val NETWORK_SWITCH = 4
+    const val INSPECT = 5
+    const val ROUND_SIGN = 6
+}
+
+internal object ProtectedPhase {
+    const val NONE = 0
+    const val STARTING = 1
+    const val RUNNING = 2
+    const val CANCELLING = 3
+    const val TERMINAL = 4
+}
+
+internal object ProtectedAction {
+    const val NONE = 0
+    const val RUN = 1
+    const val CANCEL = 2
+    const val RETIRE = 4
+}
+
+internal object ProtectedOutcome {
+    const val NONE = 0
+    const val COMPLETED = 1
+    const val FAILED = 2
+    const val CANCELLED = 3
+    const val INACTIVE = 4
+    const val EXPIRED = 5
+    const val LOCKED = 6
+    const val INTERRUPTED = 7
+    const val BUSY = 8
+    const val DENIED = 9
+    const val STORAGE = 10
+    const val ABSENT = 11
+    const val CLEANUP_UNCERTAIN = 12
+    const val INVALID_REQUEST = 13
+}
+
+internal object ProtectedReason {
+    const val USER = 1
+    const val BACKGROUND = 2
+    const val LOCK = 3
+    const val EXPIRED = 4
+    const val DETACHED = 5
+}
+
+internal object ProtectedResult {
+    const val OK_PRE_COMMIT = 1
+    const val OK_COMMITTED = 2
+    const val FAILED = 3
+    const val UNCERTAIN = 4
+    const val PANIC = 5
+}
+
+internal object ProtectedFlag {
+    const val RELEASE_PENDING = 1
+    const val CLEANUP_UNCERTAIN = 2
+    const val HIDDEN_CLOSING = 4
+    const val RETIRED = 8
+    const val SLOT_FREE = 16
+}
+
 internal object SetupFeedback {
     const val NONE = 0
     const val INVALID_WORDS = 1
