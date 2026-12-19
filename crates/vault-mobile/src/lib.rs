@@ -74,7 +74,11 @@ pub use round_abi::{
     vault_round_response_frame, vault_round_rollback, vault_round_scan_frame,
     vault_round_scan_status, vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
-pub use storage::{vault_policy_setting, vault_storage_install};
+pub use storage::{
+    VaultPolicyResult, vault_policy_setting, vault_policy_setting_logged, vault_security_event,
+    vault_security_log_flush, vault_security_log_read, vault_security_signal,
+    vault_storage_install,
+};
 pub use unified_scan_api::{vault_unified_scan_adopt_address, vault_unified_scan_begin};
 pub use vault_api::{
     vault_custody_abort, vault_custody_complete_creation, vault_custody_complete_restore,
