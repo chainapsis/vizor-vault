@@ -340,6 +340,7 @@ internal class NativeCredentialOperation(
     private var lastRepeatableAction = 0
     private var holdAction = 0
     private var holdUntil = 0L
+    @Volatile private var deadlineAt = 0L
     private var terminalAcked = false
     private var cancelInFlight = false
     private var cancelHint: Int? = null
@@ -385,6 +386,8 @@ internal class NativeCredentialOperation(
         started = true
         val intent = value.intent.copyOf()
         var session = if (value.session.isNotEmpty()) value.session.copyOf() else ByteArray(0)
+        val startedAt = effects.now()
+        deadlineAt = saturatingAdd(startedAt, VaultLimits.PROTECTED_ACTION_MS)
         val result = try {
             if (session.isEmpty() && value.kind in setOf(CredentialKind.SIGNING_APPROVAL,
                     CredentialKind.ACCOUNT_REVEAL, CredentialKind.PHRASE_VIEW,
@@ -393,7 +396,7 @@ internal class NativeCredentialOperation(
             }
             backend.begin(
                 ticket, value.kind, value.purpose, value.parent, value.method.wire.toInt(), intent, session,
-                effects.now(), effects.facts(), value.expectedSigningPolicy, effects.clock(),
+                startedAt, effects.facts(), value.expectedSigningPolicy, effects.clock(),
             )
         } catch (_: Exception) {
             LifecycleResult.lost
@@ -957,13 +960,19 @@ internal class NativeCredentialOperation(
             } catch (_: Exception) {
                 if (credentialCompleted(outcome)) releaseFailed = true
             }
+            val effectiveOutcome = if (active.grantUse == NativeCredentialGrantUse.USE &&
+                credentialCompleted(outcome) && grant == null) {
+                if (effects.now() >= deadlineAt || cancelHint == CredentialReason.EXPIRED ||
+                    retireReason == "expired") CredentialOutcome.EXPIRED
+                else CredentialOutcome.CANCELLED
+            } else outcome
             effects.main {
                 terminalScheduled = false
                 if (disposed || terminalDelivered) {
                     releaseUndeliveredGrant(grant)
                     return@main
                 }
-                deliverTerminal(active, if (releaseFailed) CredentialOutcome.CLEANUP_UNCERTAIN else outcome, grant)
+                deliverTerminal(active, if (releaseFailed) CredentialOutcome.CLEANUP_UNCERTAIN else effectiveOutcome, grant)
             }
         }) {
             terminalScheduled = false

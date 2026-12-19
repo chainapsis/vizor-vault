@@ -261,7 +261,8 @@ internal sealed class VaultOperationExecution(
                     return@NativeCredentialRequest
                 }
                 if (grantUse == NativeCredentialGrantUse.USE && grant == null) {
-                    retire(current, VaultFailure(VaultFailureCode.STORAGE))
+                    retire(current, VaultFailure(if (scheduler.now() >= current.ticket.deadline)
+                        VaultFailureCode.EXPIRED else VaultFailureCode.CANCELLED))
                     return@NativeCredentialRequest
                 }
                 val phrase = current.intent is Intent.PhraseReveal

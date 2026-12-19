@@ -144,6 +144,7 @@ class NativeCredentialOperationTest {
         var promptCalls = 0
         var takeGrantCalls = 0
         var grant: ByteArray? = null
+        var grantRefused = false
 
         override fun begin(
             ticket: Long, kind: Int, purpose: Int, parent: Long, method: Int,
@@ -247,7 +248,7 @@ class NativeCredentialOperationTest {
                 CredentialOutcome.COMPLETED, CredentialOutcome.COMPLETED_CHANGED,
                 CredentialOutcome.COMPLETED_RETIRED, CredentialOutcome.COMPLETED_CHANGED_RETIRED,
             )
-            if (snap.ticket != ticket || !completed) return 2 to null
+            if (snap.ticket != ticket || !completed || grantRefused) return 2 to null
             val value = grant ?: ByteArray(32) { 7 }.also { grant = it }
             grant = null
             return VaultStatusCode.OK to value.copyOf()
@@ -806,6 +807,36 @@ class NativeCredentialOperationTest {
         assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
         assertTrue(f.work.pending.isEmpty())
         owner.close()
+    }
+
+    @Test fun completedWithoutGrantMapsBackOrDeadlineDuringStep() {
+        for (expired in listOf(false, true)) {
+            val f = Fixture()
+            val owner = f.owner()
+            var terminalCode = -1
+            f.start(owner, grantUse = NativeCredentialGrantUse.USE, onTerminal = { code, grant ->
+                terminalCode = code
+                grant?.fill(0)
+                owner.settledFailure(if (code == CredentialOutcome.EXPIRED)
+                    CredentialOperationFailure.EXPIRED else CredentialOperationFailure.UNAVAILABLE)
+            })
+            f.backend.grantRefused = true
+            f.backend.submitBehavior = { ticket, _, _ ->
+                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            }
+            f.backend.stepBehavior = { ticket, _ ->
+                f.backend.snap = NativeCredentialSnapshot(ticket, 0, 3, CredentialOutcome.COMPLETED)
+                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            }
+            f.submit(owner) {}
+            if (expired) owner.retire("expired") else owner.revoke {}
+            f.drain()
+            assertEquals(if (expired) CredentialOutcome.EXPIRED else CredentialOutcome.CANCELLED, terminalCode)
+            assertFalse(f.work.faulted)
+            assertTrue(f.work.pending.isEmpty())
+            owner.close()
+        }
     }
 
     @Test fun missingReplacedSnapshotEndsExplicitlyAndDuplicateTerminalSignalsAreIdle() {
