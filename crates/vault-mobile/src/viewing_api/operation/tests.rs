@@ -337,3 +337,179 @@ fn begin_keeps_the_native_clock_boot_identity() {
     let _ = vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, 1_000);
     let _ = crate::vault_work_end(ticket);
 }
+
+fn setup_test_flow(ticket: u64, parent: u64, kind: u32) -> CredentialFlow {
+    let mut flow = CredentialFlow::new(
+        ticket,
+        kind,
+        VAULT_CREDENTIAL_PURPOSE_SET,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &[],
+        &[],
+        1_000,
+        None,
+        None,
+        VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_NONE,
+        [1u8; 16],
+        false,
+    );
+    flow.deadline_ms = 1_000 + 120_000;
+    flow
+}
+
+#[test]
+fn setup_child_accessor_is_exact_and_takes_the_grant_once() {
+    use crate::viewing_api::private_work::{VAULT_WORK_CREDENTIAL, VAULT_WORK_SETUP};
+    let _guard = crate::lock_process_owner_for_test();
+    let parent = crate::vault_work_begin(VAULT_WORK_SETUP);
+    let child = crate::vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let other_parent = crate::vault_work_begin(VAULT_WORK_SETUP);
+    let other_child = crate::vault_work_begin(VAULT_WORK_CREDENTIAL);
+    {
+        let mut owner = crate::viewing_api::healthy_lock().unwrap();
+        let flow = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_SETUP);
+        owner.operation.flow = Some(flow);
+        assert!(matches!(
+            take_setup_child(&mut owner, parent, child, 1_000),
+            SetupChildTaken::Active
+        ));
+        assert!(matches!(
+            take_setup_child(&mut owner, other_parent, child, 1_000),
+            SetupChildTaken::Foreign
+        ));
+        assert!(matches!(
+            take_setup_child(&mut owner, parent, 0xdead, 1_000),
+            SetupChildTaken::Foreign
+        ));
+        let wrong_kind = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_PHRASE_VIEW);
+        owner.operation.flow = Some(wrong_kind);
+        assert!(matches!(
+            take_setup_child(&mut owner, parent, child, 1_000),
+            SetupChildTaken::Foreign
+        ));
+        let mut completed = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_SETUP);
+        completed.complete(VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+        completed.grant = Some(Zeroizing::new(vec![7u8; 32]));
+        owner.operation.flow = Some(completed);
+        match take_setup_child(&mut owner, parent, child, 1_000) {
+            SetupChildTaken::Completed { grant } => {
+                assert_eq!(grant.as_slice(), &[7u8; 32]);
+            }
+            _ => panic!("completed child must return its grant once"),
+        }
+        assert!(matches!(
+            take_setup_child(&mut owner, parent, child, 1_000),
+            SetupChildTaken::CompletedWithoutGrant { expired: false }
+        ));
+        let mut terminal = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_SETUP);
+        terminal.complete(VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        owner.operation.flow = Some(terminal);
+        assert!(matches!(
+            take_setup_child(&mut owner, parent, child, 1_000),
+            SetupChildTaken::Terminal { outcome }
+                if outcome == VAULT_CREDENTIAL_OUTCOME_CANCELLED
+        ));
+    }
+    {
+        let mut owner = crate::viewing_api::healthy_lock().unwrap();
+        let flow = setup_test_flow(other_child, other_parent, VAULT_CREDENTIAL_KIND_SETUP);
+        owner.operation.flow = Some(flow);
+    }
+    let _ = crate::vault_work_end(other_child);
+    {
+        let mut owner = crate::viewing_api::healthy_lock().unwrap();
+        assert!(matches!(
+            take_setup_child(&mut owner, other_parent, other_child, 1_000),
+            SetupChildTaken::Foreign
+        ));
+    }
+    let _ = crate::vault_work_end(child);
+    let _ = crate::vault_work_end(parent);
+    let _ = crate::vault_work_end(other_parent);
+}
+
+#[test]
+fn setup_child_accessor_queues_refused_grant_for_release_after_lock() {
+    use crate::viewing_api::private_work::{VAULT_WORK_CREDENTIAL, VAULT_WORK_SETUP};
+    let _guard = crate::lock_process_owner_for_test();
+    let parent = crate::vault_work_begin(VAULT_WORK_SETUP);
+    let child = crate::vault_work_begin(VAULT_WORK_CREDENTIAL);
+    for (label, expired, cancel_reason, verification_only, expected_expired) in [
+        ("expired", true, None, false, true),
+        (
+            "cancelled",
+            false,
+            Some(VAULT_CREDENTIAL_REASON_USER),
+            false,
+            false,
+        ),
+        ("verification", false, None, true, false),
+    ] {
+        let token = vec![0x5au8; 32];
+        crate::wallet_api::steps::reset_cancel_records();
+        {
+            let mut owner = crate::viewing_api::healthy_lock().unwrap();
+            let mut flow = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_SETUP);
+            flow.complete(VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+            flow.deadline_ms = if expired { 1_000 } else { 1_000 + 120_000 };
+            flow.cancel_reason = cancel_reason;
+            flow.verification_only = verification_only;
+            flow.grant = Some(Zeroizing::new(token.clone()));
+            owner.operation.flow = Some(flow);
+            let result = take_setup_child(&mut owner, parent, child, 1_000);
+            assert!(
+                matches!(
+                    result,
+                    SetupChildTaken::CompletedWithoutGrant { expired }
+                        if expired == expected_expired
+                ),
+                "{label}"
+            );
+            assert!(
+                crate::wallet_api::steps::cancel_records_for_test().is_empty(),
+                "{label}: no wallet command runs under the Viewing lock"
+            );
+            assert_eq!(
+                owner.operation.flow.as_ref().unwrap().dropped_grants.len(),
+                1,
+                "{label}"
+            );
+        }
+        release_pending_grants();
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        assert_eq!(records.len(), 1, "{label}");
+        assert_eq!(records[0].0, token, "{label}: exact token");
+        assert!(records[0].1, "{label}: command 10 runs after lock drop");
+    }
+    let _ = crate::vault_work_end(child);
+    let _ = crate::vault_work_end(parent);
+}
+
+#[test]
+fn consumed_approval_records_are_bounded_and_cleared_with_parent() {
+    let _guard = crate::lock_process_owner_for_test();
+    let parent = 7u64;
+    {
+        let mut owner = crate::viewing_api::healthy_lock().unwrap();
+        for index in 0..70u8 {
+            owner.operation.remember_approval([index; 33], parent);
+        }
+        assert_eq!(owner.operation.consumed_approvals.len(), 64);
+        assert!(!owner.operation.approval_consumed(&[0u8; 33]));
+        assert!(owner.operation.approval_consumed(&[69u8; 33]));
+        let mut flow = setup_test_flow(0, parent, VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL);
+        flow.complete(VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+        owner.operation.flow = Some(flow);
+    }
+    parent_work_ended(parent);
+    let owner = crate::viewing_api::healthy_lock().unwrap();
+    assert!(owner.operation.consumed_approvals.is_empty());
+    assert!(
+        owner
+            .operation
+            .flow
+            .as_ref()
+            .is_some_and(|flow| flow.consumed_approval.is_none())
+    );
+}

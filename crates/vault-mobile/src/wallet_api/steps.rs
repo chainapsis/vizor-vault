@@ -208,7 +208,40 @@ pub(crate) fn set_next_reply(step: TestStep, code: u32, wait: u64, extra: &[u8])
     }
 }
 
+#[cfg(test)]
+struct CancelRecord {
+    token: Zeroizing<Vec<u8>>,
+    viewing_lock_free: bool,
+}
+
+#[cfg(test)]
+fn cancel_records() -> &'static std::sync::Mutex<Vec<CancelRecord>> {
+    static RECORDS: std::sync::OnceLock<std::sync::Mutex<Vec<CancelRecord>>> =
+        std::sync::OnceLock::new();
+    RECORDS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+#[cfg(test)]
+pub(crate) fn reset_cancel_records() {
+    cancel_records().lock().unwrap().clear();
+}
+
+#[cfg(test)]
+pub(crate) fn cancel_records_for_test() -> Vec<(Vec<u8>, bool)> {
+    cancel_records()
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|record| (record.token.to_vec(), record.viewing_lock_free))
+        .collect()
+}
+
 pub(crate) fn cancel(token: &[u8]) -> StepReply {
+    #[cfg(test)]
+    cancel_records().lock().unwrap().push(CancelRecord {
+        token: Zeroizing::new(token.to_vec()),
+        viewing_lock_free: crate::viewing_api::owner_lock_free_for_test(),
+    });
     #[cfg(test)]
     if let Some(reply) = take_override(TestStep::Cancel) {
         return reply;

@@ -182,7 +182,7 @@ pub(super) fn invalidate_viewing(
     if cleanup_if_poisoned() {
         return VaultNativeStatus::Internal;
     }
-    catch_unwind(|| {
+    let status = catch_unwind(|| {
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let retirement = {
             let mut owner = healthy_lock()?;
@@ -198,5 +198,7 @@ pub(super) fn invalidate_viewing(
         finish_invalidation(&mut owner, retirement, switch_epoch)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal))
-    .unwrap_or_else(|status| status)
+    .unwrap_or_else(|status| status);
+    super::operation::release_pending_grants();
+    status
 }

@@ -502,6 +502,11 @@ pub(super) fn is_poisoned() -> bool {
     VIEWING.get().is_some_and(Mutex::is_poisoned)
 }
 
+#[cfg(test)]
+pub(crate) fn owner_lock_free_for_test() -> bool {
+    owner().try_lock().is_ok()
+}
+
 /// Used only by worker destructors after dropping their payload/authorization.
 /// Recovering this guard permits drain accounting, never resuming work.
 /// A signing cleanup failed. New work stays refused for this process.

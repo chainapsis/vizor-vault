@@ -882,6 +882,22 @@ pub(crate) fn gate_entry_present_for_test() -> bool {
     gate().is_ok_and(|gate| gate.entry.is_some())
 }
 
+#[cfg(test)]
+pub(crate) fn read_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.read
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token[..].to_vec()))
+}
+
+#[cfg(test)]
+pub(crate) fn addition_grant_token_for_test() -> Option<Zeroizing<Vec<u8>>> {
+    let gate = gate().ok()?;
+    gate.addition
+        .as_ref()
+        .map(|(token, _)| Zeroizing::new(token.bytes.to_vec()))
+}
+
 fn storage_writer_exclusion() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
     let gate = gate()?;
     if gate.busy || gate.entry.is_some() {
