@@ -805,12 +805,18 @@ extension SharedSpendTests {
         if let lease = camera { bridge.cameraAdapter.reportHidden(ownerTicket: lease.ownerTicket) }
         if bridge.signingRounds.hasOwner { bridge.signingRounds.interrupt() }
         if !active { bridge.didBecomeActive() }
-        vault.stop()
       }
       if !phaseIsNone() {
         let drained = expectation(for: NSPredicate { _, _ in self.phaseIsNone() }, evaluatedWith: nil)
         wait(for: [drained], timeout: 8)
       }
+      if vault_work_pending() != 0 {
+        let workDrained = expectation(for: NSPredicate { _, _ in
+          vault_work_pending() == 0
+        }, evaluatedWith: nil)
+        wait(for: [workDrained], timeout: 8)
+      }
+      onMain { vault.stop() }
       let cleaned = expectation(description: "native cleanup")
       onMain { vault.cancel { _ in cleaned.fulfill() } }
       wait(for: [cleaned], timeout: 8)
