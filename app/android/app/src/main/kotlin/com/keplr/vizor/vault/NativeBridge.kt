@@ -36,6 +36,9 @@ internal object NativeBridge {
     external fun networkSwitchCommit(token: ByteArray): Int
     external fun networkSwitchCancel(token: ByteArray): Int
 
+    // Post-grant bounded authorized read (kinds 4..=7, including phrase borrow seam).
+    external fun credentialAuthorizedRead(ticket: Long, root: ByteArray, intent: ByteArray, nowMs: Long): ByteArray?
+
     fun signerNetworkName(): String = when (signerNetwork()) {
         1 -> "mainnet"
         2 -> "testnet"
