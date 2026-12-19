@@ -704,7 +704,7 @@ impl Slot {
             self.cleanup_fault();
             return VaultNativeStatus::Ok;
         }
-        if self.phase == VAULT_CAMERA_PHASE_HANDOFF {
+        if self.logical_phase() == Some(VAULT_CAMERA_PHASE_HANDOFF) {
             self.handoff_fault();
             return VaultNativeStatus::Ok;
         }

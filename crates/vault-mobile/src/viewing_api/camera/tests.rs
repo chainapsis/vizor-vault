@@ -959,6 +959,43 @@ fn handoff_fault_needs_full_proof_and_handoff_keeps_two_purposes_closed() {
 }
 
 #[test]
+fn work_failed_during_paused_handoff_is_a_handoff_fault() {
+    let _guard = crate::global_c_abi_test_guard();
+    foreground_at(0);
+    let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
+    let camera = streaming(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);
+    let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
+    assert!(with_owner(|owner| fence(owner, work, epoch)));
+    assert_eq!(ack_at(camera, 10).status, VaultNativeStatus::Ok);
+    assert_eq!(
+        at(LIFECYCLE_CAMERA_FENCED, 11, FRONT, camera).status,
+        VaultNativeStatus::Ok
+    );
+    assert!(with_owner(|owner| handoff(
+        owner,
+        work,
+        epoch,
+        VAULT_CAMERA_PURPOSE_REQUEST_REVIEW
+    )));
+    assert_eq!(
+        at(LIFECYCLE_INACTIVE, 12, FRONT, 0).status,
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        crate::vault_camera_snapshot(camera).phase,
+        VAULT_CAMERA_PHASE_PAUSED
+    );
+    let failed = at(LIFECYCLE_CAMERA_WORK_FAILED, 13, FRONT, camera);
+    assert_eq!(failed.status, VaultNativeStatus::Ok);
+    assert_ne!(failed.effects & LIFECYCLE_EFFECT_CAMERA_CLOSE, 0);
+    assert!(failed.wake_ms > 1 && failed.wake_ms <= CAMERA_CLOSE_WAKE_MAX_MS);
+    let snap = crate::vault_camera_snapshot(camera);
+    assert_eq!(snap.phase, VAULT_CAMERA_PHASE_HANDOFF_FAULT);
+    assert_eq!(snap.fault, VAULT_CAMERA_FAULT_HANDOFF);
+    assert_eq!(snap.refusal, VaultNativeStatus::Unavailable as u32);
+}
+
+#[test]
 fn close_cancels_pending_actions_and_disposed_counts_as_hidden() {
     let _guard = crate::global_c_abi_test_guard();
     foreground_at(0);
