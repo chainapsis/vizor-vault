@@ -482,7 +482,14 @@ fn setup_child_accessor_queues_refused_grant_for_release_after_lock() {
             );
         }
         release_pending_grants();
-        let records = crate::wallet_api::steps::cancel_records_for_test();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let records = loop {
+            let records = crate::wallet_api::steps::cancel_records_for_test();
+            if !records.is_empty() || std::time::Instant::now() >= deadline {
+                break records;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
         assert_eq!(records.len(), 1, "{label}");
         assert_eq!(records[0].0, token, "{label}: exact token");
         assert!(records[0].1, "{label}: command 10 runs after lock drop");

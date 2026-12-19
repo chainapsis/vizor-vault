@@ -2275,6 +2275,7 @@ fn save_pending_retries_with_a_new_revision_and_short_backoff_wake() {
     assert_eq!(pending.wake_ms, 10);
     let snap = snapshot(ticket);
     assert_eq!(snap.action, 0);
+    assert_eq!(snap.retry_delay_ms, 10);
     assert!(snap.revision > before.revision);
     assert_eq!(pending.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     // Before the wake nothing is reissued.
@@ -2291,6 +2292,7 @@ fn save_pending_retries_with_a_new_revision_and_short_backoff_wake() {
     assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
     let snap = snapshot(ticket);
     assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+    assert_eq!(snap.retry_delay_ms, 0, "WAKE consumes the retry hold");
     assert!(snap.revision > before.revision);
     let (kind, _, _) = work(ticket);
     assert_eq!(kind, VAULT_SETUP_WORK_SAVE_PREPARE);
@@ -3650,7 +3652,14 @@ fn ended_ticket_releases_grant_and_does_not_block_next_setup() {
         choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
         child_done(ticket, child, 1, Some(AUTH), NOW);
         assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
-        let records = crate::wallet_api::steps::cancel_records_for_test();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let records = loop {
+            let records = crate::wallet_api::steps::cancel_records_for_test();
+            if !records.is_empty() || std::time::Instant::now() >= deadline {
+                break records;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
         assert_eq!(records.len(), 1, "ended ticket releases its grant");
         assert_eq!(records[0].0.as_slice(), &AUTH);
         assert!(records[0].1, "command 10 runs after the Viewing lock drops");
@@ -3680,7 +3689,14 @@ fn ended_ticket_releases_grant_and_does_not_block_next_setup() {
         let _ = crate::vault_setup_ack(ticket, snap.revision);
         assert_eq!(snapshot(ticket).action, 0);
         assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
-        let records = crate::wallet_api::steps::cancel_records_for_test();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let records = loop {
+            let records = crate::wallet_api::steps::cancel_records_for_test();
+            if !records.is_empty() || std::time::Instant::now() >= deadline {
+                break records;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
         assert_eq!(records.len(), 1, "acked release still releases on end");
         assert_eq!(records[0].0.as_slice(), &AUTH);
         assert_eq!(crate::vault_work_end(child), VaultNativeStatus::Ok);
@@ -6206,4 +6222,75 @@ fn setup_steps_fixture_is_recorded_from_the_state_machine() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/app/setup_steps_v1.json");
     crate::adapter_contracts::check_file(&path, &bytes);
+}
+
+#[test]
+fn ending_setup_ticket_with_leftover_grant_never_waits_for_wallet_gate() {
+    let _guard = crate::lock_process_owner_for_test();
+    crate::wallet_api::steps::reset_cancel_records();
+    let ticket = begin_create();
+    let child = credential_ticket();
+    choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    child_done(ticket, child, 1, Some(AUTH), NOW);
+    let gate = crate::wallet_api::transition_gate().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = sender.send(crate::vault_work_end(ticket));
+    });
+    let fast = receiver
+        .recv_timeout(std::time::Duration::from_millis(300))
+        .ok();
+    let record_deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while crate::wallet_api::steps::cancel_records_for_test().is_empty()
+        && std::time::Instant::now() < record_deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let snap_while_held = snapshot(ticket);
+    drop(gate);
+    worker.join().unwrap();
+    assert_eq!(
+        fast,
+        Some(VaultNativeStatus::Ok),
+        "vault_work_end waited on the wallet gate for a setup token"
+    );
+    assert_eq!(snap_while_held.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(
+        crate::viewing_api::setup_flow::retained_secret_lengths_for_test(ticket)
+            .unwrap()
+            .5,
+        0,
+        "the abandoned grant left the setup flow"
+    );
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].0.as_slice(), &AUTH);
+    assert!(records[0].1, "command 10 runs off the Viewing lock");
+    assert_eq!(crate::vault_work_end(child), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn next_save_step_is_due_at_once_while_deadline_is_far_away() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    let child = credential_ticket();
+    choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
+    child_done(ticket, child, 1, Some(AUTH), NOW);
+    let words = words_for_create(ticket, NOW);
+    let packet = release_words(ticket, NOW);
+    answer_all_quiz(ticket, &words, packet, NOW);
+    start_save(ticket, NOW, false);
+    let prepared = work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_PREPARE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        NOW,
+    );
+    assert_eq!(prepared.reply, VAULT_SETUP_OUTCOME_NONE);
+    assert!(prepared.wake_ms > 100_000);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
+    assert_eq!(snap.retry_delay_ms, 0, "the next save step is due at once");
+    let _ = crate::vault_work_end(child);
 }

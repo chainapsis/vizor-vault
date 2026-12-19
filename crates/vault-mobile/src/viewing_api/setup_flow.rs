@@ -866,11 +866,7 @@ impl SetupFlow {
         } else {
             self.terminal_retry_at_ms
         };
-        if target > self.now_ms {
-            target - self.now_ms
-        } else {
-            0
-        }
+        target.saturating_sub(self.now_ms)
     }
 
     fn wake(&self, now_ms: u64) -> Option<u64> {

@@ -1438,8 +1438,13 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
  * is the one credential/candidate borrow. vault_credential_work returns
  * bounded work bytes from the exact live flow; vault_credential_work_done and
  * vault_credential_biometric_done accept only the current action revision.
- * Ending a setup or signing parent with vault_work_end cancels its active
- * credential child inside Rust. Every call replies with an explicit
+ * vault_work_end never waits on the wallet gate: ending a ticket or its
+ * setup/signing parent ends an active credential flow inside Rust except while
+ * an ACK, enrollment removal or in-flight commit must keep its own result
+ * (native must keep driving that remaining flow after the ticket ends). Held
+ * wallet tokens and dropped grants are released by one off-main cleanup
+ * worker that retries command 10 for up to 120 s; a failed worker start or
+ * panic ends as cleanup uncertainty. Every call replies with an explicit
  * VAULT_CREDENTIAL_OUTCOME_* code; native never derives an answer from effect
  * bits or a later phase read.
  *

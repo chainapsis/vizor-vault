@@ -300,7 +300,14 @@ fn assert_next_phrase_probe_works(session: &[u8], root: &[u8], now_ms: u64) {
 }
 
 fn assert_grant_released_with_command_10(expected: &[u8]) {
-    let records = crate::wallet_api::steps::cancel_records_for_test();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let records = loop {
+        let records = crate::wallet_api::steps::cancel_records_for_test();
+        if !records.is_empty() || std::time::Instant::now() >= deadline {
+            break records;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
     assert_eq!(records.len(), 1, "one wallet command 10 per dropped grant");
     let (token, lock_free) = &records[0];
     assert_eq!(
@@ -312,6 +319,12 @@ fn assert_grant_released_with_command_10(expected: &[u8]) {
         *lock_free,
         "wallet command 10 runs after the Viewing lock is dropped"
     );
+    while (crate::wallet_api::read_grant_token_for_test().is_some()
+        || crate::wallet_api::addition_grant_token_for_test().is_some())
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 fn drive_setup_child_to_probe(ticket: u64, root: &[u8], now_ms: u64) {
@@ -1346,6 +1359,10 @@ fn failed_enrollment_removal_after_committed_delete_ends_cleanup_uncertain() {
     let snap = snapshot(ticket);
     assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
     assert_eq!(snap.action, 0);
+    assert!(
+        crate::viewing_api::wallet_locked_for_test(),
+        "a failed enrollment removal after a committed delete locks the wallet"
+    );
     end_ticket(ticket);
 }
 
@@ -3838,6 +3855,12 @@ fn ending_parent_ticket_never_waits_for_the_wallet_gate_and_releases_the_held_ch
     let fast = receiver
         .recv_timeout(std::time::Duration::from_millis(300))
         .ok();
+    let record_deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while crate::wallet_api::steps::cancel_records_for_test().is_empty()
+        && std::time::Instant::now() < record_deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     let ended_while_held = snapshot(child);
     drop(gate);
     worker.join().unwrap();
@@ -4856,4 +4879,312 @@ fn step_event_purpose_matrix_drives_policy_root_prompt_and_cancel_for_every_kind
             end_ticket(parent);
         }
     }
+}
+
+fn start_signing_child_holding_wallet_token() -> (u64, u64) {
+    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let session = selected_session();
+    let parent = signing_parent();
+    let child = credential_ticket();
+    let result = begin_with(
+        child,
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL,
+        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+        parent,
+        VAULT_CREDENTIAL_METHOD_PIN,
+        &signing_intent(),
+        &session,
+        NOW,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    drive_to_prompt(child, &root, &policy(false, 1));
+    drive_to_counter_write(child, &root, NOW);
+    assert_eq!(
+        probe(child, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(child).action, VAULT_CREDENTIAL_ACTION_POLICY_READ);
+    assert!(crate::wallet_api::gate_entry_present_for_test());
+    (parent, child)
+}
+
+fn start_phrase_flow_holding_wallet_token() -> u64 {
+    let (root, _session, ticket) = selected_phrase_flow();
+    drive_to_prompt(ticket, &root, &[]);
+    drive_to_counter_write(ticket, &root, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_POLICY_READ);
+    assert!(crate::wallet_api::gate_entry_present_for_test());
+    ticket
+}
+
+#[test]
+fn ending_own_ticket_never_waits_for_the_wallet_gate_and_releases_the_held_token() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = start_phrase_flow_holding_wallet_token();
+    crate::wallet_api::steps::reset_cancel_records();
+    let gate = crate::wallet_api::transition_gate().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = sender.send(crate::vault_work_end(ticket));
+    });
+    let fast = receiver
+        .recv_timeout(std::time::Duration::from_millis(300))
+        .ok();
+    let record_deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while crate::wallet_api::steps::cancel_records_for_test().is_empty()
+        && std::time::Instant::now() < record_deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let ended_while_held = snapshot(ticket);
+    drop(gate);
+    worker.join().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(fast, Some(VaultNativeStatus::Ok));
+    assert_eq!(ended_while_held.action, 0);
+    assert_eq!(ended_while_held.outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert_eq!(records.len(), 1);
+    assert!(records[0].1);
+}
+
+#[test]
+fn ending_ticket_with_dropped_grant_never_waits_for_the_wallet_gate() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    finish_phrase_credential(ticket, &root, NOW);
+    let expected = crate::wallet_api::read_grant_token_for_test()
+        .expect("completed phrase flow left its read grant in the wallet");
+    crate::wallet_api::steps::reset_cancel_records();
+    let gate = crate::wallet_api::transition_gate().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = sender.send(crate::vault_work_end(ticket));
+    });
+    let fast = receiver
+        .recv_timeout(std::time::Duration::from_millis(300))
+        .ok();
+    let record_deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while crate::wallet_api::steps::cancel_records_for_test().is_empty()
+        && std::time::Instant::now() < record_deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    drop(gate);
+    worker.join().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while crate::wallet_api::read_grant_token_for_test().is_some()
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(fast, Some(VaultNativeStatus::Ok));
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].0.as_slice(), expected.as_slice());
+    assert!(records[0].1);
+    assert!(crate::wallet_api::read_grant_token_for_test().is_none());
+}
+
+#[test]
+fn cleanup_worker_start_failure_and_panic_report_cleanup_uncertain() {
+    for panic in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let (parent, child) = start_signing_child_holding_wallet_token();
+        crate::wallet_api::reset_cleanup_test_hooks();
+        crate::wallet_api::steps::reset_cancel_records();
+        if panic {
+            crate::wallet_api::panic_next_cleanup_worker();
+        } else {
+            crate::wallet_api::fail_next_cleanup_spawn();
+        }
+        assert_eq!(crate::vault_work_end(parent), VaultNativeStatus::Ok);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while snapshot(child).outcome != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let terminal = snapshot(child);
+        assert_eq!(terminal.action, 0, "panic={panic}");
+        assert_eq!(
+            terminal.outcome, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+            "panic={panic}: a failed start or worker panic is cleanup uncertainty"
+        );
+        assert!(
+            crate::wallet_api::steps::cancel_records_for_test().is_empty(),
+            "panic={panic}: no command 10 ran on a failed or panicked worker"
+        );
+        crate::wallet_api::reset_cleanup_test_hooks();
+    }
+}
+
+#[test]
+fn ending_parent_after_commit_retry_does_not_report_clean_cancel_early() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (parent, child) = start_signing_child_holding_wallet_token();
+    assert_eq!(
+        complete_policy(child, &policy(false, 1), NOW).action,
+        VAULT_CREDENTIAL_ACTION_STEP
+    );
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Commit,
+        crate::wallet_api::steps::STEP_STORAGE,
+        0,
+        &[0],
+    );
+    let retried = crate::vault_credential_step(child, NOW);
+    assert_eq!(retried.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(snapshot(child).action, VAULT_CREDENTIAL_ACTION_STEP);
+    crate::wallet_api::steps::reset_cancel_records();
+    let gate = crate::wallet_api::transition_gate().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = sender.send(crate::vault_work_end(parent));
+    });
+    let fast = receiver
+        .recv_timeout(std::time::Duration::from_millis(300))
+        .ok();
+    let record_deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while crate::wallet_api::steps::cancel_records_for_test().is_empty()
+        && std::time::Instant::now() < record_deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let first = snapshot(child);
+    drop(gate);
+    worker.join().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(fast, Some(VaultNativeStatus::Ok));
+    assert_ne!(
+        first.outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+        "a sent commit must not report a clean cancel before the release settles"
+    );
+    assert_eq!(first.outcome, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    let settle_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while snapshot(child).outcome != VAULT_CREDENTIAL_OUTCOME_CANCELLED
+        && std::time::Instant::now() < settle_deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let final_snap = snapshot(child);
+    assert_eq!(final_snap.action, 0);
+    assert_eq!(
+        final_snap.outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+        "the real command 10 Unchanged answer after a sent commit corrects the outcome"
+    );
+}
+
+#[test]
+fn ending_ticket_during_worker_cancel_uses_the_workers_final_answer() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = start_phrase_flow_holding_wallet_token();
+    crate::wallet_api::steps::reset_cancel_records();
+    crate::viewing_api::operation::test_hooks::arm_before_cancel_wallet();
+    let worker = std::thread::spawn(move || {
+        crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW)
+    });
+    crate::viewing_api::operation::test_hooks::wait_before_cancel_wallet_reached();
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    crate::wallet_api::steps::set_next_cleanup_cancel_reply(
+        crate::wallet_api::steps::STEP_OK,
+        0,
+        &[2],
+    );
+    crate::viewing_api::operation::test_hooks::release_before_cancel_wallet();
+    let finished = worker.join().unwrap();
+    assert_eq!(finished.reply, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while snapshot(ticket).outcome != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, 0);
+    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(crate::wallet_api::steps::cancel_records_for_test().len(), 1);
+    crate::wallet_api::reset_cleanup_test_hooks();
+}
+
+#[test]
+fn cleanup_release_pending_with_a_free_gate_retries_off_main_and_succeeds() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (parent, child) = start_signing_child_holding_wallet_token();
+    crate::wallet_api::reset_cleanup_test_hooks();
+    crate::wallet_api::steps::reset_cancel_records();
+    crate::wallet_api::steps::set_next_cleanup_cancel_reply(
+        crate::wallet_api::steps::STEP_PENDING,
+        0,
+        &[],
+    );
+    let started = std::time::Instant::now();
+    assert_eq!(crate::vault_work_end(parent), VaultNativeStatus::Ok);
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(300),
+        "vault_work_end waited for a PENDING cleanup reply"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!crate::wallet_api::gate_entry_present_for_test());
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert_eq!(records.len(), 2, "one PENDING and one real command 10");
+    assert!(records.iter().all(|record| record.1));
+    assert_eq!(snapshot(child).outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    crate::wallet_api::reset_cleanup_test_hooks();
+}
+
+#[test]
+fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_118s_away() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    reach_phrase_commit(ticket, &root);
+    let commit = crate::vault_credential_step(ticket, NOW + 2_000);
+    assert_eq!(commit.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(commit.wake_ms, 118_000);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_STEP);
+    assert_eq!(
+        snap.retry_delay_ms, 0,
+        "the ACK STEP is due at once although the deadline is 118 s away"
+    );
+    let acknowledged = crate::vault_credential_step(ticket, NOW + 2_000);
+    assert_eq!(acknowledged.reply, VAULT_CREDENTIAL_OUTCOME_COMPLETED);
+    end_ticket(ticket);
+
+    let (root, _session, ticket) = selected_phrase_flow();
+    reach_phrase_commit(ticket, &root);
+    crate::wallet_api::steps::set_next_reply(
+        crate::wallet_api::steps::TestStep::Commit,
+        crate::wallet_api::steps::STEP_STORAGE,
+        0,
+        &[0],
+    );
+    let held = crate::vault_credential_step(ticket, NOW + 2_000);
+    assert_eq!(held.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(held.wake_ms, 10);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_STEP);
+    assert_eq!(snap.retry_delay_ms, 10);
+    let _ = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 2_010, 0, 0);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_STEP);
+    assert_eq!(snap.retry_delay_ms, 0, "WAKE consumes the retry hold");
+    let cancelled =
+        crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW + 2_010);
+    assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+    end_ticket(ticket);
 }
