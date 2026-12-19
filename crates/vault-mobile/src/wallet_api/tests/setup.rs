@@ -1639,6 +1639,36 @@ fn save_order_runs_prepare_stage_bind_commit_ack_and_completes_on_settlement_byt
 }
 
 #[test]
+fn commit_without_a_settlement_byte_is_cleanup_uncertain_not_unchanged() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    let commit_revision = drive_save_to_stage(ticket, NOW);
+    let (kind, _, handle) = work(ticket);
+    assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
+    assert_eq!(handle, vec![0x11u8; 32]);
+    let missing = work_done_with_revision(
+        ticket,
+        kind,
+        VAULT_SETUP_WORK_RESULT_OK,
+        commit_revision,
+        &[],
+        NOW + 1,
+    );
+    assert_eq!(missing.reply, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+    let snap = snapshot(ticket);
+    assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
+    assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_eq!(snap.refusal, VAULT_SETUP_REFUSAL_STORAGE);
+    assert_eq!(snap.cleanup, 2);
+    let seen = drive_terminal_releases(ticket, NOW + 2);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, VAULT_SETUP_WORK_SAVE_RELEASE);
+    assert_eq!(seen[0].1, vec![0x11u8; 32]);
+    assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_RETIRE);
+}
+
+#[test]
 fn save_pending_retries_with_a_new_revision_and_short_backoff_wake() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
