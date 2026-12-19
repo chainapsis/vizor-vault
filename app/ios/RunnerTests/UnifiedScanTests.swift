@@ -1458,6 +1458,66 @@ final class CameraHostDeviceTests: XCTestCase {
     assertClean(f)
   }
 
+  func testCameraAcceptedAddressResultDroppedWhenCloseFails() throws {
+    let f = try CameraHostFixture()
+    defer { f.cleanup(assertSuccess: false) }
+    let id = randomId()
+    let started = accountMap(f, "startVaultAddressScan", ["version": 1, "id": id])
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    let h = try reserveHost(f, handle: handle)
+    startHost(f, h)
+    let address = try addressFixture()
+    // Accept the terminal address, then fail the physical close before its
+    // asynchronous main-queue completion can deliver the pending result.
+    cameraOnMain {
+      h.host.testInjectMetadataFragment(address)
+      XCTAssertNotNil(f.bridge.cameraStorageOwner(handle))
+      f.bridge.cameraStorageOwner(handle)?.block()
+    }
+    waitFor("covered cleanup fault") {
+      let snap = f.bridge.cameraAdapter.snapshot(0)
+      return snap.fault == VAULT_CAMERA_FAULT_CLEANUP &&
+        snap.phase == VAULT_CAMERA_PHASE_CLEANUP_FAULT
+    }
+    Thread.sleep(forTimeInterval: 0.2)
+    XCTAssertTrue(cameraCalls(f, h).filter { $0.method == "result" }.isEmpty,
+                  "A failed physical close must not deliver the accepted result")
+  }
+
+  func testCameraAcceptedAddressResultSurvivesCancelDuringClose() throws {
+    let f = try CameraHostFixture()
+    defer { f.cleanup() }
+    let id = randomId()
+    let started = accountMap(f, "startVaultAddressScan", ["version": 1, "id": id])
+    let handle = try XCTUnwrap(started["handle"] as? String)
+    let h = try reserveHost(f, handle: handle)
+    startHost(f, h)
+    let address = try addressFixture()
+    var cancelled: [String: Any] = [:]
+    let reply = expectation(description: "cancel during physical close")
+    cameraOnMain {
+      h.host.testInjectMetadataFragment(address)
+      // The accepted result is waiting for the asynchronous physical close.
+      XCTAssertEqual(cameraCalls(f, h).filter { $0.method == "result" }.count, 0)
+      f.messenger.call("cancelVaultAddressScan", ["version": 1, "id": id]) { value in
+        cancelled = value as? [String: Any] ?? [:]
+        reply.fulfill()
+      }
+    }
+    wait(for: [reply], timeout: 8)
+    XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""),
+                  "\(cancelled)")
+    let accepted = waitForCameraResult(f, h)
+    XCTAssertEqual(accepted["ok"] as? Bool, true, "\(accepted)")
+    XCTAssertEqual(accepted["status"] as? String, "addressAccepted", "\(accepted)")
+    Thread.sleep(forTimeInterval: 0.2)
+    XCTAssertEqual(cameraCalls(f, h).filter { $0.method == "result" }.count, 1)
+    let hidden = accountMap(f, "acknowledgeVaultAddressScanHidden", ["version": 1, "id": id])
+    XCTAssertTrue(["closed", "absent"].contains(hidden["status"] as? String ?? ""), "\(hidden)")
+    waitCameraReleased(f)
+    assertClean(f)
+  }
+
   func testCameraDirectSigningScanHiddenAck() throws {
     let f = try CameraHostFixture()
     defer { f.cleanup() }
