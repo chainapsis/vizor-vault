@@ -434,7 +434,7 @@ open class MainActivity : FlutterActivity() {
     )
     private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     /** Native work that Rust's registry cannot describe on its own. */
-    internal val nativeOperationActive get() = walletFlow != null || biometricConfiguration != null || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null
+    internal val nativeOperationActive get() = walletFlow != null || nativeWalletFlow != null || biometricConfiguration != null || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOwner != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || accountRevealId != null || accountDisplayId != null
     internal val previewPending get() = scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
     internal fun admissionFacts(): Int {
         val gate = AndroidVaultStorageGate.process

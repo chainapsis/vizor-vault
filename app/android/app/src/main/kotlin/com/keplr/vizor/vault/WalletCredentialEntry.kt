@@ -1,6 +1,6 @@
 package com.keplr.vizor.vault
 
-internal enum class WalletPasscodePurpose { UNLOCK, SET, DELETE, OLD_PASSCODE, REAUTHORIZE }
+internal enum class WalletPasscodePurpose { SET, OLD_PASSCODE, REAUTHORIZE }
 
 /** Native input steps only. This owns no view, attempt budget, grant or worker. */
 internal class WalletCredentialEntry(
@@ -72,14 +72,6 @@ internal class WalletCredentialEntry(
     fun backToSet(): Boolean {
         if (closed || pending || firstPin == null) return false
         eraseFirstPin()
-        return true
-    }
-
-    /** Method selection is available only before an ordinary unlock submit. */
-    fun switchTo(next: WalletCredentialMethod): Boolean {
-        if (closed || pending || purpose != WalletPasscodePurpose.UNLOCK || next == method) return false
-        eraseFirstPin()
-        method = next
         return true
     }
 

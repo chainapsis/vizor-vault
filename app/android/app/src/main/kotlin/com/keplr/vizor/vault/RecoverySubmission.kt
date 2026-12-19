@@ -6,7 +6,6 @@ internal class AndroidRecoverySubmission(
     private val session: AndroidRecoverySession,
     private val profile: AndroidVaultProfile,
     private val coordinator: AndroidVaultCoordinator,
-    private val retryHandler: (VaultFailureCode, () -> Boolean) -> Unit,
 ) {
     private var ownsCustody = false
     val hasAcceptedWork get() = ownsCustody
@@ -22,8 +21,7 @@ internal class AndroidRecoverySubmission(
         private set
 
     fun submit(
-        passcode: ByteArray,
-        authorization: ByteArray? = null,
+        authorization: ByteArray,
         setupBiometric: AndroidVaultBiometrics.PendingEnrollment? = null,
         completion: (Result<Unit>) -> Unit,
     ) {
@@ -41,18 +39,13 @@ internal class AndroidRecoverySubmission(
         fun callback(result: Result<ByteArray?>) {
             if (admissionKnown) deliver(result) else early = result
         }
-        val retry: (VaultFailureCode, () -> Boolean) -> Unit = { code, action ->
-            if (!closing && !delivered) retryHandler(code) {
-                if (closing || delivered || !ownsCustody) false else action()
-            }
-        }
         val accepted = try {
             session.commit({ token, answers ->
-                coordinator.createConfirmedDraft(profile, passcode, token, answers, checkNotNull(session.workDeadline),
-                    retry, authorization, setupBiometric, ::callback)
+                coordinator.createConfirmedDraft(profile, token, answers, checkNotNull(session.workDeadline),
+                    authorization, setupBiometric, ::callback)
             }, { token ->
                 coordinator.completeRestoredDraft(
-                    profile, passcode, token, checkNotNull(session.workDeadline), retry, authorization,
+                    profile, token, checkNotNull(session.workDeadline), authorization,
                     setupBiometric, ::callback,
                 )
             })

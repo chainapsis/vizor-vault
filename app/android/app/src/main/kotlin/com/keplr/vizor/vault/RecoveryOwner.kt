@@ -46,7 +46,7 @@ internal class AndroidRecoveryOwner(
     private var inputWork: PrivateWorkRegistration? = null
     private val random = SecureRandom()
     private val submission by lazy {
-        AndroidRecoverySubmission(session, profile, coordinator) { code, _ -> finish(failure(code)) }
+        AndroidRecoverySubmission(session, profile, coordinator)
     }
 
     val isPubliclyDetached get() = !closed && publicDetached && passcode == null &&
@@ -327,7 +327,7 @@ internal class AndroidRecoveryOwner(
         val authorization = setupAuthorization ?: throw VaultFailure(VaultFailureCode.CANCELLED)
         val enrollment = biometricEnrollment
         biometricEnrollment = null
-        try { submission.submit(ByteArray(0), authorization, enrollment) { finish(it) } }
+        try { submission.submit(authorization, enrollment) { finish(it) } }
         catch (error: Exception) {
             if (!closeEnrollment(enrollment)) throw VaultFailure(VaultFailureCode.STORAGE)
             throw error

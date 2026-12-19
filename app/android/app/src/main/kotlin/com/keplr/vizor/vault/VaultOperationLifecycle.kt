@@ -23,7 +23,6 @@ internal sealed class VaultOperationLifecycle(
         PREPARING,
         READY_TO_AUTHENTICATE,
         AUTHENTICATING,
-        AUTH_RETRY_READY,
         WORDS_AUTHORIZED,
         RUNNING,
         RESPONDED,
@@ -34,13 +33,11 @@ internal sealed class VaultOperationLifecycle(
     protected sealed interface Intent {
         class Create(
             val profile: AndroidVaultProfile,
-            var passcode: ByteArray,
             val draft: ByteArray,
             val answers: ByteArray,
             val restored: Boolean,
             viewing: AndroidViewingInstallOwner,
-            val passcodeRetry: (VaultFailureCode, () -> Boolean) -> Unit,
-            val setupAuthorization: ByteArray?,
+            val setupAuthorization: ByteArray,
             val setupBiometric: AndroidVaultBiometrics.PendingEnrollment?,
         ) : Intent {
             private var pendingViewing: AndroidViewingInstallOwner? = viewing
@@ -58,7 +55,6 @@ internal sealed class VaultOperationLifecycle(
             val authorization: ByteArray,
             val concealExpired: () -> Unit,
             val biometricPresented: ((Boolean) -> Unit) -> Unit,
-            val biometricEnrollmentRetired: () -> Unit,
             val biometricRemoval: WalletCredentialBinding? = null,
         ) : Intent
         class NetworkEntry(val token: ByteArray) : Intent
@@ -81,7 +77,7 @@ internal sealed class VaultOperationLifecycle(
         fun erase() {
             when (this) {
                 is Create -> {
-                    passcode.fill(0); draft.fill(0); answers.fill(0); setupAuthorization?.fill(0)
+                    draft.fill(0); answers.fill(0); setupAuthorization.fill(0)
                     try {
                         setupBiometric?.close()
                     } finally {
@@ -128,8 +124,6 @@ internal sealed class VaultOperationLifecycle(
         var phase = Phase.PREPARING
         var timer: AutoCloseable? = null
         var prompt: AutoCloseable? = null
-        var credentialPresentation: WalletCredentialHandle? = null
-        var biometricPrompt: AutoCloseable? = null
         // The native display borrows this exact array. Discard/inactivity also
         // erases bytes already delivered to its completion callback.
         var response: ByteArray? = null
@@ -432,8 +426,6 @@ internal sealed class VaultOperationLifecycle(
         }
         runCatching { current.prompt?.close() }
         current.prompt = null
-        runCatching { current.biometricPrompt?.close() }
-        current.biometricPrompt = null
         if (uncertainCreation || failure != null &&
             (failure.invalidatesViewing || protectedCustodyFault(current.intent, failure.code))) {
             val invalidated = runCatching { admission.transition { nativeAccess.viewingInvalidate() == 0 } }

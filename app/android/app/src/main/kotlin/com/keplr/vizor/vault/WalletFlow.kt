@@ -71,7 +71,6 @@ internal class AndroidWalletFlow(
     private val activity: Activity,
     private val coordinator: AndroidVaultCoordinator,
     private val worker: Executor,
-    private val purpose: Int,
     private val id: String,
     private var credentialOwner: CredentialOperationOwner,
     private val ownerCurrent: () -> Boolean = { !activity.isDestroyed },
@@ -79,7 +78,7 @@ internal class AndroidWalletFlow(
 ) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private var overlay: CredentialSecurityOwner? = null
-    private var step = purpose
+    private var step = 3
     private var authorization = ByteArray(0)
     private var authorizationDeadline: Long? = null
     private val parentDeadline = CredentialParentDeadline(::expireAuthorization)
@@ -92,14 +91,13 @@ internal class AndroidWalletFlow(
         get() = !terminal && !closing && !finalizing && step == 4 && overlay == null &&
             authorization.isNotEmpty() && authorizationDeadline != null && ownerCurrent()
     fun present() {
-        show(purpose)
+        show(3)
     }
 
     private fun show(kind: Int) {
         if (terminal || closing) return
         try {
-            val method = if (kind == 1) WalletCredentialMethod.PIN else selectedCredentialMethod()
-            showCredential(kind, method)
+            showCredential(kind, selectedCredentialMethod())
         } catch (failure: Exception) {
             finish(Result.failure(failure))
         }
@@ -107,12 +105,7 @@ internal class AndroidWalletFlow(
 
     private fun showCredential(kind: Int, method: WalletCredentialMethod) {
         if (terminal || closing) return
-        val screen = when (kind) {
-            3 -> WalletPasscodePurpose.OLD_PASSCODE
-            4 -> WalletPasscodePurpose.SET
-            5 -> WalletPasscodePurpose.DELETE
-            else -> WalletPasscodePurpose.UNLOCK
-        }
+        val screen = if (kind == 3) WalletPasscodePurpose.OLD_PASSCODE else WalletPasscodePurpose.SET
         val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, reply ->
             val submittedStep = step
             val actionDeadline = walletFlowAuthorizationDeadline(
@@ -128,7 +121,6 @@ internal class AndroidWalletFlow(
                     if (!terminal && !closing) overlay?.prepareBiometrics(ready) ?: ready(false)
                     else ready(false)
                 },
-                biometricEnrollmentRetired = credentialOwner::recordBiometricEnrollmentRetired,
             ) { result ->
                 val packet = result.getOrNull()
                 if (packet == null) {
@@ -188,19 +180,19 @@ internal class AndroidWalletFlow(
             current = { !terminal && !closing && !finalizing && ownerCurrent() },
             attempt = attempt, cancel = ::cancelWork,
             currentAccepted = if (kind == 3) { { step = 4 } } else null,
-            rewound = if (purpose == 3) { deadline ->
+            rewound = { deadline ->
                 check(step == 4 && deadline == authorizationDeadline &&
                     walletAuthorizationIsFresh(deadline, android.os.SystemClock.elapsedRealtime()))
                 overlay = null
                 credentialOwner.completed("cancelled", value = mapOf("version" to 1, "id" to id, "status" to "rewound"))
-            } else null,
+            },
             completed = completion,
         ))
     }
 
     /** The retained native Set checkpoint is the only fresh-child resume point. */
     fun resume(owner: CredentialOperationOwner, completed: (Result<Unit>) -> Unit) {
-        if (terminal || closing || finalizing || purpose != 3 || step != 4 || overlay != null ||
+        if (terminal || closing || finalizing || step != 4 || overlay != null ||
             !ownerCurrent() || !walletAuthorizationIsFresh(authorizationDeadline, android.os.SystemClock.elapsedRealtime()))
             throw VaultFailure(VaultFailureCode.EXPIRED)
         parentDeadline.retain(checkNotNull(authorizationDeadline))
@@ -218,7 +210,7 @@ internal class AndroidWalletFlow(
             val owned = authorization
             authorization = ByteArray(0)
             worker.execute {
-                val released = releaseWalletFlowNative(owned, purpose == 1)
+                val released = releaseWalletFlowNative(owned, lockSelectedWallet = false)
                 main.post {
                     done(
                         if (cleanup.isSuccess && released.isSuccess) Result.success(Unit) else Result.failure(

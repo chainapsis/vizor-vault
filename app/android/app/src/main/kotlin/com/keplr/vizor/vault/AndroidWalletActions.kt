@@ -187,7 +187,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             { if (walletFlowId == id && walletFlowKind == kind) walletFlow?.close() })
         } catch (error: Exception) { finishScope(scope, true) { completion(Result.failure(error)) }; return }
         scope.credential = child
-        flow = AndroidWalletFlow(activity, activity.nativeVault, probeExecutor, kind, id, child,
+        flow = AndroidWalletFlow(activity, activity.nativeVault, probeExecutor, id, child,
             ownerCurrent = { nativeScope === scope && scope.owner.isCurrent && !activity.isDestroyed && credentialFlutterEngine === engine }) {
             finish(flow, scope, it)
         }

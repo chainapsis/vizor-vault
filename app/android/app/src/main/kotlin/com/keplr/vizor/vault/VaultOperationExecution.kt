@@ -16,7 +16,6 @@ internal sealed class VaultOperationExecution(
     onCustodyAdmission: () -> Unit,
     nativeAccess: VaultNativeAccess,
     walletAuthorizationCancel: (ByteArray) -> Boolean,
-    private val passcodePresenter: WalletPasscodePresenter,
     private val biometricPresenter: WalletBiometricPresenter,
     credentialOwner: (AndroidVaultStorageGate.Owner) -> CredentialOperationHandle?,
 ) : VaultOperationLifecycle(
@@ -147,8 +146,7 @@ internal sealed class VaultOperationExecution(
                 if (hasCleanupFault) throw VaultFailure(VaultFailureCode.STORAGE)
                 val store = store(reservation.owner)
                 val prepared = when (intent) {
-                    is Intent.Create -> intent.setupAuthorization?.let(store::prepareAuthorizedCreation)
-                        ?: store.prepareCreation(intent.profile, intent.passcode)
+                    is Intent.Create -> store.prepareAuthorizedCreation(intent.setupAuthorization)
                     is Intent.Presentation -> store.preparePresentation(intent.name,intent.avatar,intent.session)
                     is Intent.Wallet -> store.prepareWalletAction(intent.kind,intent.passcode,intent.authorization)
                     is Intent.NetworkEntry -> store.prepareNetworkEntry(intent.token)
@@ -429,11 +427,7 @@ internal sealed class VaultOperationExecution(
                         current.prompt = null
                         if (outcome == AndroidVaultBiometrics.Outcome.STORAGE)
                             latchBiometricStorage(current)
-                        val failure = if (intent.kind == 1 && outcome == AndroidVaultBiometrics.Outcome.LOCKED_OUT)
-                            VaultFailure(VaultFailureCode.BIOMETRICS_LOCKED_OUT)
-                        else biometricOutcomeFailure(outcome)
-                        if (outcome == AndroidVaultBiometrics.Outcome.INVALIDATED && intent.kind == 1)
-                            intent.biometricEnrollmentRetired()
+                        val failure = biometricOutcomeFailure(outcome)
                         if (failure == null) commitCredentialAction(current, attempt)
                         else retire(current, failure)
                         }
@@ -473,65 +467,6 @@ internal sealed class VaultOperationExecution(
             !current.walletAuthorization.compareAndSet(null, authorization)
         ) {
             authorization.fill(0)
-        }
-    }
-
-    private fun creationPasscodeRetry(current:Operation, failure:VaultFailure) {
-        val intent=current.intent as? Intent.Create?:return
-        if(operation!==current || current.phase!=Phase.RUNNING)return
-        current.phase=Phase.AUTH_RETRY_READY
-        val prepared=current.prepared.getAndSet(null)
-        scheduler.worker {
-            val closed=runCatching{prepared?.close()}
-            scheduler.main {
-                if(operation!==current)return@main
-                if(closed.isFailure){retire(current,VaultFailure(VaultFailureCode.STORAGE));return@main}
-                intent.passcode.fill(0)
-                val retry=retry@{
-                    scheduler.requireMain()
-                    if(operation!==current || current.phase!=Phase.AUTH_RETRY_READY || intent.passcode.all{it==0.toByte()})return@retry false
-                    activeFailure(current.ticket)?.let{retire(current,it);return@retry false}
-                    current.phase=Phase.PREPARING
-                    prepare(current);true
-                }
-                // The draft is still in Rust. No confirmed material was returned.
-                try{intent.passcodeRetry(failure.code,retry)}catch(error:Exception){retire(current,stableFailure(error))}
-            }
-        }
-    }
-
-    private fun creationStorageRetry(current: Operation, failure: VaultFailure) {
-        val intent = current.intent as? Intent.Create ?: return
-        if (operation !== current || current.phase != Phase.RUNNING) return
-        current.phase = Phase.AUTH_RETRY_READY
-        val prepared = current.prepared.getAndSet(null)
-        scheduler.worker {
-            val closed = runCatching { prepared?.close() }
-            scheduler.main {
-                if (operation !== current) return@main
-                if (closed.isFailure) {
-                    retire(current, VaultFailure(VaultFailureCode.STORAGE))
-                    return@main
-                }
-                val retry = retry@{
-                    scheduler.requireMain()
-                    if (operation !== current || current.phase != Phase.AUTH_RETRY_READY) {
-                        return@retry false
-                    }
-                    activeFailure(current.ticket)?.let {
-                        retire(current, it)
-                        return@retry false
-                    }
-                    current.phase = Phase.PREPARING
-                    prepare(current)
-                    true
-                }
-                try {
-                    intent.passcodeRetry(failure.code, retry)
-                } catch (error: Exception) {
-                    retire(current, stableFailure(error))
-                }
-            }
         }
     }
 
@@ -595,14 +530,7 @@ internal sealed class VaultOperationExecution(
                 }
                 val failure = result.exceptionOrNull()
                 if (failure != null) {
-                    val stable=stableFailure(failure)
-                    if (current.intent is Intent.Create && current.intent.setupAuthorization == null &&
-                        ownedPrepared is VaultProtectedCreation && stable.code == VaultFailureCode.STORAGE && ownedPrepared.retryableFailure &&
-                        !ownedPrepared.durableMutation
-                    ) creationStorageRetry(current, stable)
-                    else if(current.intent is Intent.Create && current.intent.setupAuthorization == null && stable.code in setOf(VaultFailureCode.PASSCODE_UNAVAILABLE,VaultFailureCode.PASSCODE_DELAYED) &&
-                        ownedPrepared is VaultProtectedCreation && !ownedPrepared.durableMutation)creationPasscodeRetry(current,stable)
-                    else retire(current,stable)
+                    retire(current, stableFailure(failure))
                     return
                 }
                 if (current.intent is Intent.PassphraseOpen) {

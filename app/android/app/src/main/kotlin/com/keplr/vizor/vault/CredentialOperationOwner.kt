@@ -1,7 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.util.concurrent.atomic.AtomicBoolean
-
 /** Main-thread admitted native purpose. Its terminal receipt survives a late revoke observer. */
 internal class CredentialOperationOwner(
     workEffects: PrivateWorkEffects?,
@@ -19,14 +17,9 @@ internal class CredentialOperationOwner(
     private var credential: CredentialSecurityOwner? = null
     private var terminal: CredentialOperationStep? = null
     private var ownedValue: Map<String, Any?>? = null
-    // Only explicit Back competes with the final Rust call. Native retirement
-    // still interrupts a running finish and never relies on this fence.
-    private val roundFinishClaimed = AtomicBoolean(false)
     private var retiring = false
     private var disposed = false
     private var completedFact = false
-    private var enrollmentRetired = false
-    private var nativeRevocationReason: String? = null
 
     init { require(CredentialOperationProtocol.operation(operation)) }
     // A completion-only receipt has no admitted input or pending native work.
@@ -46,8 +39,6 @@ internal class CredentialOperationOwner(
         (terminal as? CredentialOperationStep.Failed)?.code != CredentialOperationFailure.CLEANUP_UNCERTAIN &&
         ownedValue?.get("code") != "vault_storage" &&
         (ownedValue?.get("result") as? Map<*, *>)?.get("code") != "storage"
-    val approvalExpired: Boolean get() = nativeRevocationReason == "expired"
-    val isExplicitRevoke: Boolean get() = retiring && nativeRevocationReason == null
 
     /** Call only with a request captured from this exact admitted parent, never a current route. */
     fun credential(request: CredentialSecurityRequest): CredentialSecurityOwner {
@@ -98,11 +89,6 @@ internal class CredentialOperationOwner(
         }
     }
 
-    /** Called on the signing worker immediately before entering Rust. */
-    fun beginRoundFinish() {
-        if (!roundFinishClaimed.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
-    }
-
     /** Ordinary Back is not an OS privacy transition. The parent supplies the exact rewind receipt. */
     fun revoke(reply: (CredentialOperationStep) -> Unit) {
         terminal?.let { reply(it); return }
@@ -111,8 +97,6 @@ internal class CredentialOperationOwner(
         cancellationReply = reply
         if (retiring) return
         if (credential?.rewindCandidate() == true) return
-        // Once finish has entered Rust, both observers await its real receipt.
-        if (!roundFinishClaimed.compareAndSet(false, true)) return
         retiring = true
         val child = credential
         if (child?.hasPrivateWork == true) child.close() else cancelParent()
@@ -122,7 +106,6 @@ internal class CredentialOperationOwner(
     override fun retire(reason: String, interruptCredential: Boolean) {
         require(reason in CredentialOperationProtocol.revocationReasons)
         if (disposed || terminal != null || retiring) return
-        nativeRevocationReason = reason
         retiring = true
         try { protect() } finally {
             try { revoked(operation, reason) } finally {
@@ -138,18 +121,13 @@ internal class CredentialOperationOwner(
 
     override fun resume() { if (!disposed && !retiring && terminal == null) credential?.resume() }
 
-    fun recordBiometricEnrollmentRetired() {
-        if (!disposed && terminal == null) enrollmentRetired = true
-    }
-
     /** Invoke only after the purpose's real native completion/cleanup callback. */
     fun completed(outcome: String, selectionSession: String? = null,
-        biometricEnrollmentRetired: Boolean = false, value: Map<String, Any?>? = null) {
+        value: Map<String, Any?>? = null) {
         if (disposed || terminal != null) return
         val owned = value?.let(::copyValue)
         val result = try {
-            CredentialOperationStep.Done(operation, outcome, selectionSession,
-                biometricEnrollmentRetired || outcome == "completed" && enrollmentRetired, owned)
+            CredentialOperationStep.Done(operation, outcome, selectionSession, value = owned)
         } catch (error: Exception) {
             CredentialOperationProtocol.erase(owned)
             throw error

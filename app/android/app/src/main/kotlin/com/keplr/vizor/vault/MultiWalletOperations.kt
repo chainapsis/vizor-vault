@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import android.content.Context
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
@@ -23,7 +22,6 @@ internal data class WalletCommit(val outcome: Int, val waitMs: Long, val result:
  * Only the shared root and mutation steps are available to the concrete store.
  */
 internal sealed class MultiWalletOperations(
-    private val context: Context,
     protected val owner: AndroidVaultStorageGate.Owner,
     protected val keys: MultiWalletRootKeys,
     private val native: VaultNativeAccess,
@@ -31,7 +29,6 @@ internal sealed class MultiWalletOperations(
     protected val clock: () -> ByteArray,
     private val ensureStorage: () -> Boolean,
     private val selectionAdmission: SessionSelection,
-    private val retireBiometricEnrollment: (WalletCredentialBinding) -> Unit,
     private val clearedFailures: (Int) -> Unit,
 ) : VaultProtectedStore {
     protected fun acquireUse(): AndroidVaultStorageGate.Use {
@@ -257,7 +254,6 @@ internal sealed class MultiWalletOperations(
     private fun selectedAuthorizedRead(
         purpose: Byte,
         operation: ByteArray,
-        begin: (() -> ByteArray)? = null,
         verificationOnly: Boolean = false,
         deferWords: Boolean = false,
         body: (ByteArray, ByteArray?) -> ByteArray,
@@ -367,158 +363,6 @@ internal sealed class MultiWalletOperations(
                     lifetime: AndroidVaultLifetime,
                     ticket: AndroidVaultLifetime.Ticket,
                 ): ByteArray = throw VaultFailure(VaultFailureCode.INVALID_INPUT)
-
-                override fun finishWithPasscode(
-                    passcode: ByteArray,
-                    lifetime: AndroidVaultLifetime,
-                    ticket: AndroidVaultLifetime.Ticket,
-                ): ByteArray = prepareWithCredential(passcode, lifetime, ticket).use {
-                    it.commit(lifetime, ticket)
-                }
-
-                final override fun prepareWithCredential(
-                    credential: ByteArray,
-                    lifetime: AndroidVaultLifetime,
-                    ticket: AndroidVaultLifetime.Ticket,
-                ): VaultCredentialAttempt {
-                    if (walletCredentialMethod(credential) == null) {
-                        throw VaultFailure(VaultFailureCode.INVALID_INPUT)
-                    }
-                    if (closed.get() || !running.compareAndSet(false, true)) {
-                        throw VaultFailure(VaultFailureCode.CANCELLED)
-                    }
-                    val ownedCredential = credential.copyOf()
-                    var ownedRoot: ByteArray? = null
-                    var transferred = false
-                    try {
-                        val openedRoot = rootAfterKeyAccess(null, rootCipher(envelope), envelope)
-                        ownedRoot = openedRoot
-                        lifetime.requireActive(ticket)
-                        val currentSession = selectedSession()
-                        try {
-                            if (!currentSession.contentEquals(session)) {
-                                throw VaultFailure(VaultFailureCode.CANCELLED)
-                            }
-                        } finally { currentSession.fill(0) }
-                        reconcileAuthenticated(openedRoot)
-                        val empty = ByteArray(0)
-                        val reserved = wallet.call(
-                            2, *WalletPackets.reserveRead(
-                                openedRoot, intent, clock(), session,
-                                if (verificationOnly) purpose else 7,
-                            ),
-                        )
-                        reserved.use {
-                            if (reserved.outcome != 0) throw walletRefusal(reserved)
-                            lifetime.requireActive(ticket)
-                            val prepared = wallet.call(
-                                3, *WalletPackets.probe(openedRoot, ownedCredential, clock(), reserved.token),
-                            )
-                            return settleCredential(prepared, Unit, empty, lifetime, ticket) {
-                                settledCheckpoint, preparedBinding ->
-                                object : VaultCredentialAttempt {
-                                    private val terminal = AtomicBoolean(false)
-                                    override val binding = preparedBinding
-
-                                    override fun commit(
-                                        lifetime: AndroidVaultLifetime,
-                                        ticket: AndroidVaultLifetime.Ticket,
-                                    ): ByteArray {
-                                        if (!terminal.compareAndSet(false, true)) {
-                                            throw VaultFailure(VaultFailureCode.CANCELLED)
-                                        }
-                                        var grant: ByteArray? = null
-                                        var begun: ByteArray? = null
-                                        var acknowledged = false
-                                        var settled: WalletCommit? = null
-                                        try {
-                                            val commit = commitStaged(prepared.token, lifetime, ticket)
-                                            settled = commit
-                                            if (commit.riskedWrite) closed.set(false)
-                                            commit.requireSuccess()
-                                            val authorized = acknowledge(prepared.token, lifetime, ticket)
-                                            authorized.use {
-                                                if (authorized.outcome != 0) throw walletRefusal(authorized)
-                                                acknowledged = true
-                                                if (binding == null) rejectMissingCredentialIdentity()
-                                                if (verificationOnly) {
-                                                    if (authorized.token.any { it != 0.toByte() } || authorized.extra.isNotEmpty() ||
-                                                        authorized.counter.isNotEmpty() || authorized.document.isNotEmpty())
-                                                        throw VaultFailure(VaultFailureCode.NATIVE)
-                                                    lifetime.requireActive(ticket)
-                                                    closed.set(true)
-                                                    return ByteArray(0)
-                                                }
-                                                grant = authorized.token.copyOf()
-                                            }
-                                            lifetime.requireActive(ticket)
-                                            if (deferWords) {
-                                                check(wordGrant.compareAndSet(null, checkNotNull(grant)))
-                                                grant = null
-                                                return ByteArray(0)
-                                            }
-                                            begun = begin?.invoke()
-                                            lifetime.requireActive(ticket)
-                                            return wallet.call(
-                                                5, *WalletPackets.authorizedRead(openedRoot, intent, checkNotNull(grant)),
-                                            ).use { selected ->
-                                                // A Quantum-Safe reveal keeps the read's token until it is
-                                                // done: releasing it below withdraws a reveal that never ran.
-                                                if (purpose != AndroidPqReveal.ACCOUNT_QR.purpose) {
-                                                    grant?.fill(0); grant = null
-                                                }
-                                                if (selected.outcome != 0 || selected.extra.size != 80) {
-                                                    throw walletRefusal(selected)
-                                                }
-                                                if (native.validate(selected.extra) != 0) {
-                                                    throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
-                                                }
-                                                body(selected.extra, begun).also { closed.set(true) }
-                                            }
-                                        } catch (failure: Exception) {
-                                            if (!acknowledged) {
-                                                if (settled?.riskedWrite == true) {
-                                                    wallet.lock()
-                                                    throw VaultFailure(VaultFailureCode.STORAGE)
-                                                }
-                                                if (!cancelPreparedMutation(prepared.token)) {
-                                                    throw VaultFailure(VaultFailureCode.STORAGE)
-                                                }
-                                            }
-                                            throw failure
-                                        } finally {
-                                            grant?.let { value -> runCatching { wallet.release(value) }; value.fill(0) }
-                                            cleanup()
-                                        }
-                                    }
-
-                                    override fun close() {
-                                        if (!terminal.compareAndSet(false, true)) return
-                                        try {
-                                            if (!cancelPreparedMutation(prepared.token))
-                                                throw VaultFailure(VaultFailureCode.STORAGE)
-                                        } finally {
-                                            cleanup()
-                                        }
-                                    }
-
-                                    private fun cleanup() {
-                                        prepared.close()
-                                        binding?.close()
-                                        openedRoot.fill(0)
-                                        running.set(false)
-                                    }
-                                }
-                            }.also { transferred = true }
-                        }
-                    } finally {
-                        ownedCredential.fill(0)
-                        if (!transferred) {
-                            ownedRoot?.fill(0)
-                            running.set(false)
-                        }
-                    }
-                }
 
                 override fun close() {
                     closed.set(true)
@@ -783,13 +627,8 @@ internal sealed class MultiWalletOperations(
         passcode: ByteArray,
         authorization: ByteArray
     ): VaultProtectedRead {
-        if (kind !in setOf(
-                1,
-                3,
-                4,
-                5
-            ) || walletCredentialMethod(passcode) == null
-        ) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        if (kind !in setOf(3, 4) || walletCredentialMethod(passcode) == null)
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         // The action wrapper supplies its active ticket; this method is wired below as a
         // separate read operation rather than routing root bytes into a signing primitive.
         return actionRead(kind, passcode, authorization)
@@ -894,19 +733,10 @@ internal sealed class MultiWalletOperations(
                         if (!terminal.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         var documentChanged = false
                         var missingIdentity = false
-                        var logRetirementStarted = false
                         try {
-                            if (kind == 5 && parsedBinding != null) {
-                                lifetime.requireActive(ticket)
-                                logRetirementStarted = true
-                                WalletSecurityLog.forApp(context).retire(parsedBinding.walletId)
-                            }
                             val settled = commitStaged(prepared.token, lifetime, ticket)
                             documentChanged = settled.riskedWrite
                             if (documentChanged) afterDocumentCommit()
-                            if (kind == 5 && settled.changed) {
-                                retireBiometricEnrollment(parsedBinding ?: throw VaultFailure(VaultFailureCode.BINDING_MISMATCH))
-                            }
                             settled.requireSuccess()
                             val result = acknowledge(prepared.token, lifetime, ticket)
                             result.use {
@@ -927,9 +757,6 @@ internal sealed class MultiWalletOperations(
                             }
                             val uncertain = hasCustodyUncertainty()
                             val unchanged = cancelPreparedMutation(prepared.token)
-                            if (unchanged && logRetirementStarted && !uncertain) {
-                                WalletSecurityLog.forApp(context).releaseRetirement(checkNotNull(parsedBinding).walletId)
-                            }
                             if (unchanged && !uncertain) throw error
                             if (uncertain || hasCustodyUncertainty()) wallet.lock()
                             throw VaultFailure(VaultFailureCode.STORAGE)

@@ -2,47 +2,6 @@ package com.keplr.vizor.vault
 
 import android.app.Activity
 
-internal sealed interface WalletPinAuthorizationDetail {
-    data object Phrase : WalletPinAuthorizationDetail
-    data object Sign : WalletPinAuthorizationDetail
-    data object Account : WalletPinAuthorizationDetail
-    data object Network : WalletPinAuthorizationDetail
-}
-
-internal class WalletPasscodePresentationOwner(
-    val deadline: Long?,
-    val operation: CredentialOperationOwner?,
-    val cancel: ((Result<Unit>) -> Unit) -> Unit,
-    val current: () -> Boolean,
-)
-
-internal interface WalletPasscodePresenter {
-    fun present(
-        authorizationDetail: WalletPinAuthorizationDetail,
-        presentationOwner: WalletPasscodePresentationOwner,
-        attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
-        completed: (Result<ByteArray?>) -> Unit,
-    ): WalletCredentialHandle
-}
-
-internal class AndroidWalletPasscodePresenter : WalletPasscodePresenter {
-    override fun present(
-        authorizationDetail: WalletPinAuthorizationDetail,
-        presentationOwner: WalletPasscodePresentationOwner,
-        attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
-        completed: (Result<ByteArray?>) -> Unit,
-    ): WalletCredentialHandle {
-        val owner = presentationOwner.operation ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-        val binding = readSelectedCredentialBinding()
-        val method = try { binding.method } finally { binding.close() }
-        return owner.credential(CredentialSecurityRequest(
-            owner.operation, WalletPasscodePurpose.REAUTHORIZE, method,
-            deadline = { presentationOwner.deadline }, current = presentationOwner.current,
-            attempt = attempt, cancel = presentationOwner.cancel, completed = completed,
-        ))
-    }
-}
-
 internal class WalletSigningAuthorization(
     val binding: WalletCredentialBinding?,
     val policy: WalletSigningPolicy,
@@ -65,21 +24,6 @@ internal interface WalletBiometricPresenter {
 
 internal fun allowsBiometricRemovalFallback(outcome: AndroidVaultBiometrics.Outcome): Boolean =
     outcome == AndroidVaultBiometrics.Outcome.UNAVAILABLE || outcome == AndroidVaultBiometrics.Outcome.INVALIDATED
-
-internal object MissingWalletPasscodePresenter : WalletPasscodePresenter {
-    override fun present(
-        authorizationDetail: WalletPinAuthorizationDetail,
-        presentationOwner: WalletPasscodePresentationOwner,
-        attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
-        completed: (Result<ByteArray?>) -> Unit,
-    ): WalletCredentialHandle {
-        completed(Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)))
-        return object : WalletCredentialHandle {
-            override fun close() = Unit
-            override fun prepareBiometrics(ready: (Boolean) -> Unit) = ready(false)
-        }
-    }
-}
 
 internal fun biometricOutcomeFailure(outcome: AndroidVaultBiometrics.Outcome): VaultFailure? = when (outcome) {
     AndroidVaultBiometrics.Outcome.SUCCESS,
