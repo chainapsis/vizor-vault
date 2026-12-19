@@ -259,23 +259,26 @@ fn lifecycle_event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecy
         LIFECYCLE_CLOSE_HIDDEN => close_hidden(now_ms),
         LIFECYCLE_SETTLE => settled(now_ms),
         // Native already covered the screen it is replacing.
-        LIFECYCLE_DETACHED => VaultLifecycleResult::new(
-            LIFECYCLE_EFFECT_END_OWNERS
-                | if arg != 0 {
-                    LEAVE_EFFECTS & !LIFECYCLE_EFFECT_COVER
-                } else {
-                    0
-                }
-                | if setup_flow::detached(now_ms, arg != 0)
-                    || extra_word::detached(now_ms)
-                    || addition_flow::detached(now_ms)
-                {
-                    setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED
-                } else {
-                    0
-                },
-            0,
-        ),
+        LIFECYCLE_DETACHED => {
+            // Every owner revokes itself before the shared effect is combined.
+            let setup_changed = setup_flow::detached(now_ms, arg != 0);
+            let extra_changed = extra_word::detached(now_ms);
+            let addition_changed = addition_flow::detached(now_ms);
+            VaultLifecycleResult::new(
+                LIFECYCLE_EFFECT_END_OWNERS
+                    | if arg != 0 {
+                        LEAVE_EFFECTS & !LIFECYCLE_EFFECT_COVER
+                    } else {
+                        0
+                    }
+                    | if setup_changed || extra_changed || addition_changed {
+                        setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED
+                    } else {
+                        0
+                    },
+                0,
+            )
+        }
         _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
     }
 }

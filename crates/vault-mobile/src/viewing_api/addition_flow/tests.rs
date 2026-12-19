@@ -509,6 +509,47 @@ fn lock_in_the_middle_of_a_real_transfer_waits_for_registered_work_and_locks() {
 }
 
 #[test]
+fn detached_revokes_every_pending_owner_without_short_circuit() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = viewing_payload();
+    crate::install_viewing_for_test(&payload);
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    assert_eq!(
+        vault_lifecycle_event(LIFECYCLE_ACTIVE, 1_000, SHARED_FACTS, 0).status,
+        VaultNativeStatus::Ok
+    );
+    let extra_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let addition_ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    assert_eq!(
+        crate::vault_extra_word_begin(extra_ticket, 1_000, SHARED_FACTS).reply,
+        0
+    );
+    assert_eq!(
+        vault_addition_begin(addition_ticket, 0, 1_000, SHARED_FACTS).reply,
+        0
+    );
+    let detached = vault_lifecycle_event(LIFECYCLE_DETACHED, 1_010, SHARED_FACTS, 0);
+    assert_ne!(detached.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    let extra = crate::vault_extra_word_snapshot(extra_ticket);
+    assert_eq!(extra.phase, crate::viewing_api::extra_word::VAULT_EXTRA_WORD_PHASE_CANCELLING);
+    assert_eq!(extra.flags & crate::viewing_api::extra_word::VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY, 0);
+    let addition = vault_addition_snapshot(addition_ticket);
+    assert_eq!(addition.phase, VAULT_ADDITION_PHASE_FAILED);
+    assert_eq!(addition.outcome, VAULT_ADDITION_OUTCOME_INACTIVE);
+    // Both owners clean up through their own confirmations and tickets.
+    assert_eq!(
+        crate::vault_extra_word_effects_done(extra_ticket, 0, 1_011).reply,
+        crate::viewing_api::extra_word::VAULT_EXTRA_WORD_OUTCOME_INACTIVE
+    );
+    assert_eq!(
+        vault_addition_effects_done(addition_ticket, 0, 1_012).reply,
+        VAULT_ADDITION_OUTCOME_INACTIVE
+    );
+    assert_eq!(vault_work_end(addition_ticket), VaultNativeStatus::Ok);
+    assert_eq!(vault_work_end(extra_ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn wrong_work_kind_is_refused() {
     let _global = crate::global_c_abi_test_guard();
     let (_root, _doc) = test_wallet_root_and_doc(1);
