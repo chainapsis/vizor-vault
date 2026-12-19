@@ -311,6 +311,11 @@ fn commit_failure_cancels_once_and_latches_storage_fault() {
     healthy_lock().unwrap().export_worker_claims = 1;
     let failed = vault_extra_word_commit(ticket, commit_rev, 1_003);
     assert_eq!(failed.reply, VAULT_EXTRA_WORD_OUTCOME_STORAGE);
+    assert_ne!(
+        vault_work_faults(),
+        0,
+        "commit failure latches the storage cleanup fault before effects_done"
+    );
     assert!(healthy_lock().unwrap().pending_hidden.is_none());
     assert!(healthy_lock().unwrap().active_hidden.is_none());
     let done = vault_extra_word_effects_done(ticket, 0, 1_004);
