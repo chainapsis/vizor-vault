@@ -816,9 +816,10 @@ pub(crate) fn camera_stopped_locked(
     Result<RoundHiddenResult, VaultNativeStatus>,
     Option<RoundRetirement>,
 ) {
-    let (expired, retirement) = match expire_round_locked(viewing) {
+    let (expired, retirement) = expire_round_locked(viewing);
+    let expired = match expired {
         Ok(value) => value,
-        Err(status) => return (Err(status), None),
+        Err(status) => return (Err(status), retirement),
     };
     if expired {
         return (Err(VaultNativeStatus::Expired), retirement);

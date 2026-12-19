@@ -1320,20 +1320,26 @@ fn map_geometry(value: display::SigningRoundResponseGeometry) -> RoundResponseGe
 /// released.
 fn expire_round_locked(
     viewing: &mut viewing_api::ViewingOwner,
-) -> Result<(bool, Option<RoundRetirement>), VaultNativeStatus> {
+) -> (Result<bool, VaultNativeStatus>, Option<RoundRetirement>) {
     let (retirement, expected) = {
-        let mut session = OWNER
+        let mut session = match OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?;
+        {
+            Ok(session) => session,
+            Err(_) => return (Err(VaultNativeStatus::Internal), None),
+        };
         let expired = match &session.state {
             SessionState::Round(round) => round.is_expired(viewing.round.clock.now()),
             _ => false,
         };
         if !expired {
-            return Ok((false, None));
+            return (Ok(false), None);
         }
-        let retirement = retire_for_request_loss(viewing, &mut session)?;
+        let retirement = match retire_for_request_loss(viewing, &mut session) {
+            Ok(retirement) => retirement,
+            Err(status) => return (Err(status), None),
+        };
         let expected = viewing
             .round
             .closing
@@ -1345,18 +1351,19 @@ fn expire_round_locked(
         && matches!(expected.owner, ClosingRoundOwner::Intake(_))
         && viewing.round.worker_count() == 0
         && !viewing.round.worker_faulted()
+        && let Err(status) = finish_exact_retirement(viewing, expected)
     {
-        let _ = finish_exact_retirement(viewing, expected)?;
+        return (Err(status), retirement);
     }
-    Ok((true, retirement))
+    (Ok(true), retirement)
 }
 
 fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
     let mut viewing = viewing_api::healthy_lock()?;
-    let (expired, retirement) = expire_round_locked(&mut viewing)?;
+    let (expired, retirement) = expire_round_locked(&mut viewing);
     drop(viewing);
     drop(retirement);
-    Ok(expired)
+    expired
 }
 
 fn map_prepare(
