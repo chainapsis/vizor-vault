@@ -2,8 +2,8 @@
 //!
 //! Rust owns the one credential state machine: admission, the one-use token,
 //! prompt/retry/rewind state, the original 120-second deadline on the
-//! sleep-inclusive clock, the durable reservation order (reserve, counter
-//! readback, probe, settlement checkpoint, optional biometric, commit, ACK),
+//! sleep-inclusive clock, the durable reservation order (probe, policy read,
+//! optional biometric, commit, wallet ACK, and any log/enrollment cleanup),
 //! explicit outcomes and the terminal receipt. Native keeps only input buffers,
 //! the OS biometric prompt, the Keychain/Keystore policy read, and the file
 //! work it reports back. A secret never enters a snapshot, effect, reply or
@@ -12,8 +12,9 @@
 //!
 //! The additive ABI uses one effect bit, `CREDENTIAL_CHANGED` (bit 30), and a
 //! `VaultCredentialSnapshot` whose ordered action bits and revision are
-//! acknowledged by `vault_credential_ack`. Until that acknowledgement Rust
-//! repeats the effect. Events are fresh numbers 68..=74; old events 15 and
+//! acknowledged by `vault_credential_ack_action`. Until that acknowledgement
+//! Rust repeats the effect. One worker call, `vault_credential_step`, performs
+//! the commit and wallet ACK steps for the current STEP action. Events 15 and
 //! 35..=40 keep their existing meanings.
 
 use super::{
@@ -23,7 +24,7 @@ use super::{
     },
     auto_lock::AutoLockEvent,
     lifecycle::*,
-    private_work::VAULT_WORK_CREDENTIAL,
+    private_work::{VAULT_WORK_CREDENTIAL, VAULT_WORK_SETUP, VAULT_WORK_SIGNING_ROUND},
     *,
 };
 use crate::wallet_api::steps;
@@ -35,14 +36,6 @@ use zeroize::{Zeroize, Zeroizing};
 /// Native reads the snapshot and executes the ordered action bits.
 pub const LIFECYCLE_EFFECT_CREDENTIAL_CHANGED: u32 = 1 << 30;
 
-pub const LIFECYCLE_CREDENTIAL_BEGIN: u32 = 68;
-pub const LIFECYCLE_CREDENTIAL_SUBMIT: u32 = 69;
-pub const LIFECYCLE_CREDENTIAL_PROMPT_DONE: u32 = 70;
-pub const LIFECYCLE_CREDENTIAL_WORK_DONE: u32 = 71;
-pub const LIFECYCLE_CREDENTIAL_CANCEL: u32 = 72;
-pub const LIFECYCLE_CREDENTIAL_REVOKE: u32 = 73;
-pub const LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE: u32 = 74;
-
 /// Credential flow kind. The native work ticket names one flow; `parent`
 /// names a setup or signing-approval parent when nonzero.
 pub const VAULT_CREDENTIAL_KIND_UNLOCK: u32 = 1;
@@ -51,10 +44,17 @@ pub const VAULT_CREDENTIAL_KIND_SETUP: u32 = 3;
 pub const VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL: u32 = 4;
 pub const VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL: u32 = 5;
 pub const VAULT_CREDENTIAL_KIND_PHRASE_VIEW: u32 = 6;
+pub const VAULT_CREDENTIAL_KIND_NETWORK_SWITCH: u32 = 7;
 
 /// Operation wire purpose values.
 pub const VAULT_CREDENTIAL_PURPOSE_UNLOCK: u32 = 1;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_PURPOSE_CURRENT: u32 = 2;
 pub const VAULT_CREDENTIAL_PURPOSE_SET: u32 = 3;
 pub const VAULT_CREDENTIAL_PURPOSE_CONFIRM: u32 = 4;
@@ -69,13 +69,31 @@ pub const VAULT_CREDENTIAL_FEEDBACK_MISMATCH: u32 = 1;
 pub const VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH: u32 = 2;
 pub const VAULT_CREDENTIAL_FEEDBACK_DUPLICATE: u32 = 3;
 pub const VAULT_CREDENTIAL_FEEDBACK_BIOMETRIC_CANCELLED: u32 = 4;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_FEEDBACK_FACE_ID_UNAVAILABLE: u32 = 5;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_FEEDBACK_TOUCH_ID_UNAVAILABLE: u32 = 6;
 pub const VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE: u32 = 7;
 pub const VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_LOCKED_OUT: u32 = 8;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_FEEDBACK_DELAYED: u32 = 9;
 
 /// Ordered native actions in one snapshot revision. A snapshot names at most
@@ -84,32 +102,26 @@ pub const VAULT_CREDENTIAL_FEEDBACK_DELAYED: u32 = 9;
 pub const VAULT_CREDENTIAL_ACTION_PROMPT: u32 = 1;
 pub const VAULT_CREDENTIAL_ACTION_ROOT_READ: u32 = 1 << 1;
 pub const VAULT_CREDENTIAL_ACTION_POLICY_READ: u32 = 1 << 2;
-pub const VAULT_CREDENTIAL_ACTION_COUNTER_WRITE: u32 = 1 << 3;
 pub const VAULT_CREDENTIAL_ACTION_PROBE: u32 = 1 << 4;
-pub const VAULT_CREDENTIAL_ACTION_SETTLEMENT_CHECKPOINT: u32 = 1 << 5;
 pub const VAULT_CREDENTIAL_ACTION_BIOMETRIC: u32 = 1 << 6;
 pub const VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC: u32 = 1 << 7;
-pub const VAULT_CREDENTIAL_ACTION_COMMIT: u32 = 1 << 8;
-pub const VAULT_CREDENTIAL_ACTION_ACK: u32 = 1 << 9;
+pub const VAULT_CREDENTIAL_ACTION_STEP: u32 = 1 << 8;
 pub const VAULT_CREDENTIAL_ACTION_CANCEL: u32 = 1 << 10;
+pub const VAULT_CREDENTIAL_ACTION_RETIRE_LOG: u32 = 1 << 11;
+pub const VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT: u32 = 1 << 12;
 
 pub const VAULT_CREDENTIAL_WORK_NONE: u32 = 0;
 pub const VAULT_CREDENTIAL_WORK_ROOT_READ: u32 = 1;
 pub const VAULT_CREDENTIAL_WORK_POLICY_READ: u32 = 2;
-pub const VAULT_CREDENTIAL_WORK_COUNTER_WRITE: u32 = 3;
-pub const VAULT_CREDENTIAL_WORK_SETTLEMENT_CHECKPOINT: u32 = 4;
 pub const VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE: u32 = 5;
+pub const VAULT_CREDENTIAL_WORK_LOG_RETIRE: u32 = 6;
+pub const VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE: u32 = 7;
 
 pub const VAULT_CREDENTIAL_WORK_RESULT_OK: u32 = 0;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_WORK_RESULT_FAILED: u32 = 1;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_WORK_RESULT_UNREADABLE: u32 = 2;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_WORK_RESULT_UNCERTAIN: u32 = 3;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_WORK_RESULT_LOST: u32 = 4;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_WORK_RESULT_MISMATCH: u32 = 5;
 
 pub const VAULT_CREDENTIAL_BIOMETRIC_SUCCESS: u32 = 1;
@@ -145,17 +157,34 @@ pub const VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION: u32 = 9;
 pub const VAULT_CREDENTIAL_OUTCOME_BUSY: u32 = 10;
 pub const VAULT_CREDENTIAL_OUTCOME_INACTIVE: u32 = 11;
 pub const VAULT_CREDENTIAL_OUTCOME_EXPIRED: u32 = 12;
-#[allow(dead_code)]
 pub const VAULT_CREDENTIAL_OUTCOME_DENIED: u32 = 13;
 pub const VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE: u32 = 14;
 pub const VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED: u32 = 15;
 pub const VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN: u32 = 16;
 pub const VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST: u32 = 17;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING: u32 = 18;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT: u32 = 19;
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
+    )
+)]
 pub const VAULT_CREDENTIAL_OUTCOME_INVALID_LEASE: u32 = 20;
 pub const VAULT_CREDENTIAL_OUTCOME_CONSUMED: u32 = 21;
 
@@ -175,6 +204,143 @@ pub const VAULT_CREDENTIAL_PROMPT_DONE_CANCEL: u32 = 2;
 const FLOW_TIMEOUT_MS: u64 = SESSION_TIMEOUT.as_millis() as u64;
 const MAX_SECRET_BYTES: usize = 64;
 
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::sync::{Condvar, Mutex, OnceLock};
+
+    #[derive(Default)]
+    struct Pause {
+        armed: bool,
+        reached: bool,
+        released: bool,
+    }
+
+    type PauseCell = (Mutex<Pause>, Condvar);
+
+    static RESERVE_PAUSE: OnceLock<PauseCell> = OnceLock::new();
+    static PROBE_PAUSE: OnceLock<PauseCell> = OnceLock::new();
+    static COMMIT_PAUSE: OnceLock<PauseCell> = OnceLock::new();
+    static ACK_PAUSE: OnceLock<PauseCell> = OnceLock::new();
+
+    fn reserve_pause() -> &'static PauseCell {
+        RESERVE_PAUSE.get_or_init(|| (Mutex::new(Pause::default()), Condvar::new()))
+    }
+
+    fn probe_pause() -> &'static PauseCell {
+        PROBE_PAUSE.get_or_init(|| (Mutex::new(Pause::default()), Condvar::new()))
+    }
+
+    fn commit_pause() -> &'static PauseCell {
+        COMMIT_PAUSE.get_or_init(|| (Mutex::new(Pause::default()), Condvar::new()))
+    }
+
+    fn ack_pause() -> &'static PauseCell {
+        ACK_PAUSE.get_or_init(|| (Mutex::new(Pause::default()), Condvar::new()))
+    }
+
+    fn arm(cell: &'static PauseCell) {
+        let (lock, _) = cell;
+        *lock.lock().unwrap() = Pause {
+            armed: true,
+            reached: false,
+            released: false,
+        };
+    }
+
+    fn wait(cell: &'static PauseCell) {
+        let (lock, ready) = cell;
+        let mut guard = lock.lock().unwrap();
+        while !guard.reached {
+            guard = ready.wait(guard).unwrap();
+        }
+    }
+
+    fn release(cell: &'static PauseCell) {
+        let (lock, ready) = cell;
+        let mut guard = lock.lock().unwrap();
+        guard.released = true;
+        ready.notify_all();
+    }
+
+    fn pause(cell: &'static PauseCell) {
+        let (lock, ready) = cell;
+        let mut guard = lock.lock().unwrap();
+        if !guard.armed {
+            return;
+        }
+        guard.reached = true;
+        ready.notify_all();
+        while !guard.released {
+            guard = ready.wait(guard).unwrap();
+        }
+        *guard = Pause::default();
+    }
+
+    pub(crate) fn arm_after_reserve() {
+        arm(reserve_pause());
+    }
+
+    pub(crate) fn wait_reserve_reached() {
+        wait(reserve_pause());
+    }
+
+    pub(crate) fn release_after_reserve() {
+        release(reserve_pause());
+    }
+
+    pub(super) fn pause_after_reserve() {
+        pause(reserve_pause());
+    }
+
+    pub(crate) fn arm_after_probe() {
+        arm(probe_pause());
+    }
+
+    pub(crate) fn wait_probe_reached() {
+        wait(probe_pause());
+    }
+
+    pub(crate) fn release_after_probe() {
+        release(probe_pause());
+    }
+
+    pub(super) fn pause_after_probe() {
+        pause(probe_pause());
+    }
+
+    pub(crate) fn arm_after_commit() {
+        arm(commit_pause());
+    }
+
+    pub(crate) fn wait_commit_reached() {
+        wait(commit_pause());
+    }
+
+    pub(crate) fn release_after_commit() {
+        release(commit_pause());
+    }
+
+    pub(super) fn pause_after_commit() {
+        pause(commit_pause());
+    }
+
+    pub(crate) fn arm_after_ack() {
+        arm(ack_pause());
+    }
+
+    pub(crate) fn wait_ack_reached() {
+        wait(ack_pause());
+    }
+
+    pub(crate) fn release_after_ack() {
+        release(ack_pause());
+    }
+
+    pub(super) fn pause_after_ack() {
+        pause(ack_pause());
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VaultCredentialSnapshot {
@@ -183,7 +349,7 @@ pub struct VaultCredentialSnapshot {
     /// Ordered `VAULT_CREDENTIAL_ACTION_*` bits. Zero after acknowledgement or
     /// while waiting for the user or a worker result.
     pub action: u32,
-    /// Action revision acknowledged by `vault_credential_ack`. Older
+    /// Action revision acknowledged by `vault_credential_ack_action`. Older
     /// acknowledgements are ignored.
     pub revision: u32,
     /// `VAULT_CREDENTIAL_OUTCOME_*`: zero while active, then one explicit code.
@@ -214,12 +380,12 @@ enum Phase {
     Policy,
     Root,
     Prompt,
-    CounterWrite,
     Probe,
-    Checkpoint,
     Biometric,
     RetireBiometric,
+    RetireLog,
     Commit,
+    RemoveEnrollment,
     Ack,
     Terminal,
 }
@@ -265,20 +431,36 @@ fn reauthorize_kind(kind: u32) -> bool {
         VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
             | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+            | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
     )
 }
 
+fn verification_intent_nonempty(intent: &[u8]) -> bool {
+    intent.len() == 32 && intent.iter().any(|byte| *byte != 0)
+}
+
 /// The factor rule belongs to the protected intent, not to a caller-chosen
-/// kind. A phrase intent can never be reduced to the signing policy.
+/// kind. A phrase intent can never be reduced to the signing policy. The
+/// 32-byte verification intents have no tag, so their kind selects the same
+/// account/signing policy rule.
 fn intent_biometric_purpose(kind: u32, intent: &[u8]) -> Option<u32> {
-    match (kind, *intent.first()?) {
-        (VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL, 1 | 2 | 3) => {
+    match kind {
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+            if intent.len() == 33 && matches!(intent[0], 1..=3) =>
+        {
             Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_SIGNING)
         }
-        (VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL, 6) => {
+        VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
+            if (intent.len() == 33 && intent[0] == 6) || verification_intent_nonempty(intent) =>
+        {
             Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT)
         }
-        (VAULT_CREDENTIAL_KIND_PHRASE_VIEW, 4) => Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE),
+        VAULT_CREDENTIAL_KIND_PHRASE_VIEW if intent.len() == 33 && intent[0] == 4 => {
+            Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_PHRASE)
+        }
+        VAULT_CREDENTIAL_KIND_NETWORK_SWITCH if verification_intent_nonempty(intent) => {
+            Some(VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_ACCOUNT)
+        }
         _ => None,
     }
 }
@@ -327,7 +509,8 @@ fn initial_prompt_purpose(kind: u32, purpose: u32) -> Option<u32> {
         (
             VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
-            | VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
+            | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+            | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH,
             VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
         ) => Some(VAULT_CREDENTIAL_PURPOSE_AUTHORIZE),
         _ => None,
@@ -362,6 +545,7 @@ fn valid_kind(kind: u32) -> bool {
             | VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
             | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+            | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
     )
 }
 
@@ -373,6 +557,7 @@ fn kind_needs_policy(kind: u32) -> bool {
             | VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
             | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
             | VAULT_CREDENTIAL_KIND_PHRASE_VIEW
+            | VAULT_CREDENTIAL_KIND_NETWORK_SWITCH
     )
 }
 
@@ -380,7 +565,9 @@ fn wallet_kind_field(flow: &CredentialFlow) -> Vec<u8> {
     match flow.kind {
         VAULT_CREDENTIAL_KIND_UNLOCK => vec![1],
         VAULT_CREDENTIAL_KIND_DELETE => vec![5],
-        VAULT_CREDENTIAL_KIND_SETUP => vec![6],
+        VAULT_CREDENTIAL_KIND_SETUP => vec![6, 1],
+        VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL if flow.verification_only => vec![8],
+        VAULT_CREDENTIAL_KIND_NETWORK_SWITCH => vec![9],
         VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
         | VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
         | VAULT_CREDENTIAL_KIND_PHRASE_VIEW => vec![7],
@@ -409,18 +596,24 @@ struct CredentialFlow {
     expected_policy: Option<u32>,
     admission_identity: Option<[u8; 17]>,
     identity: Option<[u8; 17]>,
+    clock_boot: [u8; 16],
+    verification_only: bool,
     biometric_purpose: u32,
     biometric_required: bool,
     biometric_retired: bool,
     retire_continue: bool,
     prepared_outcome: Option<u32>,
     settlement_changed: bool,
+    commit_sent: bool,
+    commit_in_flight: bool,
+    retry_delay_ms: u64,
+    ack_timeout_dispatched: bool,
     root: Option<Arc<Zeroizing<Vec<u8>>>>,
     wallet_token: Option<Arc<Zeroizing<Vec<u8>>>>,
-    reservation_counter: Option<Zeroizing<Vec<u8>>>,
-    prepared_counter: Option<Zeroizing<Vec<u8>>>,
     challenge_token: Option<Zeroizing<Vec<u8>>>,
     grant: Option<Zeroizing<Vec<u8>>>,
+    dropped_grants: Vec<Zeroizing<Vec<u8>>>,
+    consumed_approval: Option<[u8; 33]>,
     intent: Zeroizing<Vec<u8>>,
     session: Zeroizing<Vec<u8>>,
     cancel_reason: Option<u32>,
@@ -441,6 +634,8 @@ impl CredentialFlow {
         expected_policy: Option<u32>,
         admission_identity: Option<[u8; 17]>,
         biometric_purpose: u32,
+        clock_boot: [u8; 16],
+        verification_only: bool,
     ) -> Self {
         let mut flow = Self {
             ticket,
@@ -464,25 +659,71 @@ impl CredentialFlow {
             expected_policy,
             admission_identity,
             identity: None,
+            clock_boot,
+            verification_only,
             biometric_purpose,
             biometric_required: false,
             biometric_retired: false,
             retire_continue: false,
             prepared_outcome: None,
             settlement_changed: false,
+            commit_sent: false,
+            commit_in_flight: false,
+            retry_delay_ms: 0,
+            ack_timeout_dispatched: false,
             root: None,
             wallet_token: None,
-            reservation_counter: None,
-            prepared_counter: None,
             challenge_token: None,
             grant: None,
+            dropped_grants: Vec::new(),
+            consumed_approval: None,
             intent: Zeroizing::new(intent.to_vec()),
             session: Zeroizing::new(session.to_vec()),
             cancel_reason: None,
             generation: 0,
         };
-        flow.advance(Phase::Root, VAULT_CREDENTIAL_ACTION_ROOT_READ);
+        let purpose =
+            initial_prompt_purpose(kind, purpose).unwrap_or(VAULT_CREDENTIAL_PURPOSE_UNLOCK);
+        flow.set_prompt(purpose, VAULT_CREDENTIAL_FEEDBACK_NONE);
         flow
+    }
+
+    fn revoke(&mut self, reason: u32) {
+        self.cancel_reason.get_or_insert(reason);
+        self.root = None;
+        if let Some(previous) = self.challenge_token.as_mut() {
+            previous.zeroize();
+        }
+        self.challenge_token = None;
+        self.drop_grant();
+        self.intent.zeroize();
+        self.session.zeroize();
+        if !self.active()
+            || matches!(self.phase, Phase::RemoveEnrollment | Phase::Ack)
+            || (self.phase == Phase::Commit && self.commit_in_flight)
+        {
+            return;
+        }
+        if self.action != VAULT_CREDENTIAL_ACTION_CANCEL {
+            self.action = VAULT_CREDENTIAL_ACTION_CANCEL;
+            self.retry_delay_ms = 0;
+            self.bump();
+        }
+    }
+
+    fn drop_grant(&mut self) {
+        if let Some(token) = self.grant.take()
+            && token.len() == 32
+            && token.iter().any(|byte| *byte != 0)
+        {
+            self.dropped_grants.push(token);
+        }
+    }
+
+    fn note_dropped_grant(&mut self, token: &[u8]) {
+        if token.len() == 32 && token.iter().any(|byte| *byte != 0) {
+            self.dropped_grants.push(Zeroizing::new(token.to_vec()));
+        }
     }
 
     fn active(&self) -> bool {
@@ -494,11 +735,11 @@ impl CredentialFlow {
     }
 
     fn identity_or_expected_mismatch(&self, identity: Option<[u8; 17]>) -> bool {
-        if identity.is_none() {
-            return true;
-        }
+        let Some(identity) = identity else {
+            return false;
+        };
         self.admission_identity
-            .is_some_and(|expected| identity != Some(expected))
+            .is_some_and(|expected| identity != expected)
     }
 
     fn snapshot(&self) -> VaultCredentialSnapshot {
@@ -533,7 +774,45 @@ impl CredentialFlow {
     fn advance(&mut self, phase: Phase, action: u32) {
         self.phase = phase;
         self.action = action;
+        self.retry_delay_ms = 0;
         self.bump();
+    }
+
+    fn repeat_action(&mut self, phase: Phase, action: u32) {
+        self.phase = phase;
+        self.action = action;
+        self.retry_delay_ms = if self.retry_delay_ms == 0 {
+            10
+        } else {
+            (self.retry_delay_ms * 2).min(1_000)
+        };
+        self.bump();
+    }
+
+    fn next_wake(&self, now_ms: u64) -> Option<u64> {
+        if !self.active() {
+            return None;
+        }
+        let deadline = (now_ms < self.deadline_ms).then(|| self.deadline_ms - now_ms);
+        let retry = (self.retry_delay_ms > 0).then_some(self.retry_delay_ms);
+        match (deadline, retry) {
+            (Some(left), Some(retry)) => Some(left.min(retry)),
+            (Some(left), None) => Some(left),
+            (None, Some(retry)) => Some(retry),
+            (None, None) => None,
+        }
+    }
+
+    fn after_pin_proof(&mut self) {
+        if self.kind == VAULT_CREDENTIAL_KIND_DELETE {
+            if self.identity.is_some() {
+                self.advance(Phase::RetireLog, VAULT_CREDENTIAL_ACTION_RETIRE_LOG);
+            } else {
+                self.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+            }
+        } else {
+            self.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
+        }
     }
 
     fn set_prompt(&mut self, purpose: u32, feedback: u32) {
@@ -545,17 +824,31 @@ impl CredentialFlow {
     fn clear_secrets(&mut self) {
         self.root = None;
         self.wallet_token = None;
-        self.reservation_counter = None;
-        self.prepared_counter = None;
         self.challenge_token = None;
         self.intent.zeroize();
         self.session.zeroize();
     }
 
     fn complete(&mut self, outcome: u32) -> u32 {
+        if self.kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+            && matches!(
+                outcome,
+                VAULT_CREDENTIAL_OUTCOME_COMPLETED
+                    | VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+                    | VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED
+                    | VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED
+            )
+            && self.intent.len() == 33
+        {
+            let mut approval = [0u8; 33];
+            approval.copy_from_slice(&self.intent);
+            self.consumed_approval = Some(approval);
+        }
         self.outcome = outcome;
         self.phase = Phase::Terminal;
         self.action = 0;
+        self.retry_delay_ms = 0;
+        self.ack_timeout_dispatched = false;
         self.bump();
         self.clear_secrets();
         outcome
@@ -570,7 +863,7 @@ impl CredentialFlow {
 pub(crate) struct CredentialOperations {
     flow: Option<CredentialFlow>,
     resend: bool,
-    consumed_parents: Vec<u64>,
+    consumed_approvals: Vec<([u8; 33], u64)>,
 }
 
 impl CredentialOperations {
@@ -605,42 +898,82 @@ impl CredentialOperations {
     }
 
     pub(super) fn wake(&self, now_ms: u64) -> Option<u64> {
-        let flow = self.flow.as_ref()?;
-        if !flow.active() || flow.phase == Phase::Terminal {
-            return None;
+        self.flow.as_ref()?.next_wake(now_ms)
+    }
+
+    pub(super) fn revoke(&mut self, reason: u32) {
+        if let Some(flow) = self.flow.as_mut() {
+            flow.revoke(reason);
         }
-        Some(flow.deadline_ms.saturating_sub(now_ms).max(1))
+    }
+
+    fn remember_approval(&mut self, approval: [u8; 33], parent: u64) {
+        const MAX_CONSUMED_APPROVALS: usize = 64;
+        if !self
+            .consumed_approvals
+            .iter()
+            .any(|(existing, _)| existing == &approval)
+        {
+            if self.consumed_approvals.len() >= MAX_CONSUMED_APPROVALS {
+                self.consumed_approvals.remove(0);
+            }
+            self.consumed_approvals.push((approval, parent));
+        }
+    }
+
+    fn approval_consumed(&self, intent: &[u8]) -> bool {
+        let Ok(intent) = <[u8; 33]>::try_from(intent) else {
+            return false;
+        };
+        self.consumed_approvals
+            .iter()
+            .any(|(existing, _)| existing == &intent)
+            || self
+                .flow
+                .as_ref()
+                .and_then(|flow| flow.consumed_approval)
+                .is_some_and(|existing| existing == intent)
     }
 
     pub(super) fn observe(&mut self, event: AutoLockEvent, now_ms: u64, lock: bool) {
         let Some(flow) = self.flow.as_mut() else {
             return;
         };
-        if !flow.active() {
-            return;
-        }
         flow.now_ms = now_ms;
         let revoke = match event {
-            AutoLockEvent::Inactive if lock => Some(VAULT_CREDENTIAL_REASON_LOCK),
-            AutoLockEvent::Background => Some(VAULT_CREDENTIAL_REASON_BACKGROUND),
-            AutoLockEvent::LockNow => Some(VAULT_CREDENTIAL_REASON_LOCK),
-            _ => None,
+            AutoLockEvent::Background => Some(if lock {
+                VAULT_CREDENTIAL_REASON_LOCK
+            } else {
+                VAULT_CREDENTIAL_REASON_BACKGROUND
+            }),
+            AutoLockEvent::Inactive | AutoLockEvent::LockNow => {
+                lock.then_some(VAULT_CREDENTIAL_REASON_LOCK)
+            }
+            AutoLockEvent::Active | AutoLockEvent::Admission | AutoLockEvent::Wake => {
+                lock.then_some(VAULT_CREDENTIAL_REASON_LOCK)
+            }
         };
         if let Some(reason) = revoke {
-            if flow.phase == Phase::Commit || flow.phase == Phase::Ack {
-                flow.cancel_reason = Some(reason);
+            flow.revoke(reason);
+        } else if flow.active() && flow.expired(now_ms) {
+            if flow.phase == Phase::Ack {
+                if !flow.ack_timeout_dispatched {
+                    flow.ack_timeout_dispatched = true;
+                    flow.cancel_reason
+                        .get_or_insert(VAULT_CREDENTIAL_REASON_EXPIRED);
+                    flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
+                } else {
+                    flow.retry_delay_ms = if flow.retry_delay_ms == 0 {
+                        10
+                    } else {
+                        (flow.retry_delay_ms * 2).min(1_000)
+                    };
+                }
             } else {
-                flow.cancel_reason = Some(reason);
-                flow.action = VAULT_CREDENTIAL_ACTION_CANCEL;
-                flow.bump();
+                flow.revoke(VAULT_CREDENTIAL_REASON_EXPIRED);
             }
-        }
-        if flow.expired(now_ms) && flow.active() && flow.phase != Phase::Ack {
-            flow.cancel_reason = Some(VAULT_CREDENTIAL_REASON_EXPIRED);
-            if flow.phase != Phase::Terminal {
-                flow.action = VAULT_CREDENTIAL_ACTION_CANCEL;
-                flow.bump();
-            }
+        } else if flow.deadline_ms <= now_ms {
+            flow.drop_grant();
         }
     }
 
@@ -649,16 +982,20 @@ impl CredentialOperations {
         let Some(flow) = self.flow.as_mut() else {
             return false;
         };
+        if flow.deadline_ms <= now_ms {
+            flow.drop_grant();
+        }
         if flow.active() && flow.expired(now_ms) {
             flow.now_ms = now_ms;
-            if flow.phase != Phase::Ack {
-                if flow.cancel_reason.is_none() {
-                    flow.cancel_reason = Some(VAULT_CREDENTIAL_REASON_EXPIRED);
+            if flow.phase == Phase::Ack {
+                if !flow.ack_timeout_dispatched {
+                    flow.ack_timeout_dispatched = true;
+                    flow.cancel_reason
+                        .get_or_insert(VAULT_CREDENTIAL_REASON_EXPIRED);
+                    flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
                 }
-                if flow.action != VAULT_CREDENTIAL_ACTION_CANCEL {
-                    flow.action = VAULT_CREDENTIAL_ACTION_CANCEL;
-                    flow.bump();
-                }
+            } else {
+                flow.revoke(VAULT_CREDENTIAL_REASON_EXPIRED);
             }
         }
         resend || flow.pending_effect()
@@ -666,7 +1003,9 @@ impl CredentialOperations {
 
     #[cfg(any(test, target_os = "android"))]
     pub(super) fn undelivered(&mut self) {
-        self.resend = true;
+        if self.flow.is_some() {
+            self.resend = true;
+        }
     }
 }
 
@@ -684,11 +1023,7 @@ fn result_for(flow: &CredentialFlow, reply: u32, now_ms: u64) -> VaultLifecycleR
     );
     result.ticket = flow.ticket;
     result.reply = reply;
-    result.wake_ms = if flow.active() {
-        flow.deadline_ms.saturating_sub(now_ms).max(1)
-    } else {
-        0
-    };
+    result.wake_ms = flow.next_wake(now_ms).unwrap_or(0);
     result
 }
 
@@ -701,6 +1036,7 @@ fn refused_result(reply: u32) -> VaultLifecycleResult {
 fn invalid_result() -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
     result.status = VaultNativeStatus::InvalidInput;
+    result.reply = VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST;
     result
 }
 
@@ -719,12 +1055,6 @@ fn copy_bounded(
     // `len` is bounded before any slice is formed.
     let source = unsafe { std::slice::from_raw_parts(bytes, len) };
     Ok(Zeroizing::new(source.to_vec()))
-}
-
-fn valid_reauthorize_intent(intent: &[u8]) -> bool {
-    intent.len() == 33
-        && matches!(intent[0], 1 | 2 | 3 | 4 | 6)
-        && intent[1..].iter().any(|b| *b != 0)
 }
 
 fn valid_session(session: &[u8]) -> bool {
@@ -754,6 +1084,7 @@ fn begin_inner(
     now_ms: u64,
     facts: u32,
     expected_signing_policy: u32,
+    clock_boot: [u8; 16],
 ) -> VaultLifecycleResult {
     if ticket == 0
         || !valid_kind(kind)
@@ -766,12 +1097,17 @@ fn begin_inner(
         return invalid_result();
     }
     let reauthorize = reauthorize_kind(kind);
-    let (biometric_purpose, expected_policy) = if reauthorize {
-        if !valid_reauthorize_intent(intent) || !valid_session(session) {
+    let (biometric_purpose, expected_policy, verification_only) = if reauthorize {
+        if !valid_session(session) {
             return invalid_result();
         }
         let Some(biometric_purpose) = intent_biometric_purpose(kind, intent) else {
             return invalid_result();
+        };
+        let verification_only = match kind {
+            VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL => intent.len() == 32,
+            VAULT_CREDENTIAL_KIND_NETWORK_SWITCH => true,
+            _ => false,
         };
         if !matches!(
             expected_signing_policy,
@@ -780,7 +1116,11 @@ fn begin_inner(
         ) {
             return invalid_input();
         }
-        (biometric_purpose, Some(expected_signing_policy))
+        (
+            biometric_purpose,
+            Some(expected_signing_policy),
+            verification_only,
+        )
     } else {
         if expected_signing_policy != 0 {
             return invalid_input();
@@ -788,10 +1128,24 @@ fn begin_inner(
         if !intent.is_empty() || !session.is_empty() {
             return invalid_input();
         }
-        (simple_biometric_purpose(kind), None)
+        (simple_biometric_purpose(kind), None, false)
     };
     if parent == ticket {
         return invalid_input();
+    }
+    let expected_parent = match kind {
+        VAULT_CREDENTIAL_KIND_SETUP => Some(VAULT_WORK_SETUP),
+        VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL => Some(VAULT_WORK_SIGNING_ROUND),
+        _ => None,
+    };
+    match expected_parent {
+        Some(_) => {
+            if parent == 0 {
+                return invalid_input();
+            }
+        }
+        None if parent != 0 => return invalid_input(),
+        None => {}
     }
     if crate::ensure_custody_healthy().is_err() {
         let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
@@ -803,7 +1157,24 @@ fn begin_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     };
-    let admission = crate::viewing_api::admission::decide_start(&owner, facts);
+    if let Some(parent_kind) = expected_parent {
+        let live = owner.private_work.live(parent);
+        let kinds = owner.private_work.kinds_of(&[parent]);
+        let exact = live && kinds == 1 << parent_kind;
+        let adopted_round = kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
+            && parent_kind == VAULT_WORK_SIGNING_ROUND
+            && live
+            && kinds == 1 << super::private_work::VAULT_WORK_UNIFIED_SCAN
+            && super::unified_flow::owns_adopted_request_round(&owner, parent);
+        if !exact && !adopted_round {
+            return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+        }
+    }
+    let admission = if parent == 0 {
+        crate::viewing_api::admission::decide_start(&owner, facts)
+    } else {
+        crate::viewing_api::admission::decide_child(&owner, facts)
+    };
     if admission != VAULT_ADMISSION_OK {
         let reply = match admission {
             VAULT_ADMISSION_STORAGE => VAULT_CREDENTIAL_OUTCOME_STORAGE,
@@ -820,16 +1191,8 @@ fn begin_inner(
     if owner.extra_word.active() || owner.addition.active() {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_BUSY);
     }
-    if parent != 0 {
-        let old_parent = owner
-            .operation
-            .flow
-            .as_ref()
-            .filter(|flow| flow.parent == parent && !flow.active())
-            .map(|flow| flow.parent);
-        if owner.operation.consumed_parents.contains(&parent) || old_parent == Some(parent) {
-            return refused_result(VAULT_CREDENTIAL_OUTCOME_CONSUMED);
-        }
+    if kind == VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL && owner.operation.approval_consumed(intent) {
+        return refused_result(VAULT_CREDENTIAL_OUTCOME_CONSUMED);
     }
     if owner
         .operation
@@ -839,12 +1202,6 @@ fn begin_inner(
     {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_BUSY);
     }
-    if let Some(old) = owner.operation.flow.take()
-        && old.parent != 0
-        && !owner.operation.consumed_parents.contains(&old.parent)
-    {
-        owner.operation.consumed_parents.push(old.parent);
-    }
     let admission_identity = if reauthorize {
         let Some(identity) = selected_credential_identity(&owner) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE);
@@ -853,6 +1210,19 @@ fn begin_inner(
     } else {
         None
     };
+    let mut dropped_grants = Vec::new();
+    if let Some(mut old) = owner.operation.flow.take() {
+        dropped_grants.append(&mut old.dropped_grants);
+        if let Some(grant) = old.grant.take()
+            && grant.len() == 32
+            && grant.iter().any(|byte| *byte != 0)
+        {
+            dropped_grants.push(grant);
+        }
+        if let Some(approval) = old.consumed_approval {
+            owner.operation.remember_approval(approval, old.parent);
+        }
+    }
     let flow = CredentialFlow::new(
         ticket,
         kind,
@@ -865,9 +1235,13 @@ fn begin_inner(
         expected_policy,
         admission_identity,
         biometric_purpose,
+        clock_boot,
+        verification_only,
     );
     let result = result_for(&flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     owner.operation.flow = Some(flow);
+    drop(owner);
+    release_dropped_grants(dropped_grants);
     result
 }
 
@@ -886,8 +1260,7 @@ fn invalid_input_result() -> VaultLifecycleResult {
 /// `intent` and `session` must be null or readable for their stated lengths
 /// during this call; the lengths are bounded before any slice is formed.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_credential_begin(
+unsafe fn credential_begin_impl(
     ticket: u64,
     kind: u32,
     purpose: u32,
@@ -900,7 +1273,21 @@ pub unsafe extern "C" fn vault_credential_begin(
     now_ms: u64,
     facts: u32,
     expected_signing_policy: u32,
+    clock: *const u8,
+    clock_len: usize,
 ) -> VaultLifecycleResult {
+    if clock_len != 24 {
+        return invalid_input_result();
+    }
+    let clock = match copy_bounded(clock, clock_len, 24) {
+        Ok(value) if value.len() == 24 => value,
+        _ => return invalid_input_result(),
+    };
+    let mut clock_boot = [0u8; 16];
+    clock_boot.copy_from_slice(&clock[..16]);
+    if clock_boot.iter().all(|byte| *byte == 0) {
+        return invalid_input_result();
+    }
     let intent = match copy_bounded(intent, intent_len, 64) {
         Ok(value) => value,
         Err(_) => return invalid_input_result(),
@@ -920,6 +1307,7 @@ pub unsafe extern "C" fn vault_credential_begin(
         now_ms,
         facts,
         expected_signing_policy,
+        clock_boot,
     )
 }
 
@@ -930,36 +1318,50 @@ pub unsafe extern "C" fn vault_credential_begin(
 /// `out` must be writable for 32 bytes during this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_credential_token(ticket: u64, out: *mut u8) -> VaultNativeStatus {
-    if out.is_null() {
-        return VaultNativeStatus::InvalidInput;
-    }
-    if crate::ensure_custody_healthy().is_err() {
-        return VaultNativeStatus::Internal;
-    }
-    let Ok(mut owner) = healthy_lock() else {
-        return VaultNativeStatus::Internal;
-    };
-    let Some(flow) = owner.operation.current_mut(ticket) else {
-        return VaultNativeStatus::InvalidHandle;
-    };
-    if flow.phase != Phase::Prompt || flow.cancel_reason.is_some() || flow.expired(flow.now_ms) {
-        return VaultNativeStatus::InvalidHandle;
-    }
-    let mut token = [0u8; 32];
-    if getrandom::fill(&mut token).is_err() || token.iter().all(|b| *b == 0) {
+    let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if out.is_null() {
+            return VaultNativeStatus::InvalidInput;
+        }
+        if crate::ensure_custody_healthy().is_err() {
+            return VaultNativeStatus::Internal;
+        }
+        let Ok(mut owner) = healthy_lock() else {
+            return VaultNativeStatus::Internal;
+        };
+        let live = owner.private_work.live(ticket);
+        let Some(flow) = owner.operation.current_mut(ticket) else {
+            return VaultNativeStatus::InvalidHandle;
+        };
+        if !live {
+            flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
+            return VaultNativeStatus::InvalidHandle;
+        }
+        if flow.phase != Phase::Prompt || flow.cancel_reason.is_some() || flow.expired(flow.now_ms)
+        {
+            return VaultNativeStatus::InvalidHandle;
+        }
+        let mut token = [0u8; 32];
+        if getrandom::fill(&mut token).is_err() || token.iter().all(|b| *b == 0) {
+            token.zeroize();
+            return VaultNativeStatus::Unavailable;
+        }
+        let mut stored = Zeroizing::new(token.to_vec());
+        if let Some(previous) = flow.challenge_token.as_mut() {
+            previous.zeroize();
+        }
+        flow.challenge_token = Some(stored.clone());
+        let out = unsafe { std::slice::from_raw_parts_mut(out, 32) };
+        out.copy_from_slice(&token);
         token.zeroize();
-        return VaultNativeStatus::Unavailable;
-    }
-    let mut stored = Zeroizing::new(token.to_vec());
-    if let Some(previous) = flow.challenge_token.as_mut() {
-        previous.zeroize();
-    }
-    flow.challenge_token = Some(stored.clone());
-    let out = unsafe { std::slice::from_raw_parts_mut(out, 32) };
-    out.copy_from_slice(&token);
-    token.zeroize();
-    stored.zeroize();
-    VaultNativeStatus::Ok
+        stored.zeroize();
+        VaultNativeStatus::Ok
+    }))
+    .unwrap_or_else(|_| {
+        lock_after_credential_panic();
+        VaultNativeStatus::Internal
+    });
+    release_pending_grants();
+    status
 }
 
 fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
@@ -986,25 +1388,68 @@ fn cancel_wallet(token: Option<Arc<Zeroizing<Vec<u8>>>>) -> CancelOutcome {
     let Some(token) = token else {
         return CancelOutcome::NoToken;
     };
-    let reply = steps::cancel(token.as_slice());
-    if reply.code != steps::STEP_OK {
-        return CancelOutcome::Uncertain;
-    }
-    match reply.extra.first().copied().unwrap_or(3) {
-        0 => CancelOutcome::Unchanged,
-        1 => CancelOutcome::Changed,
-        2 => CancelOutcome::Uncertain,
-        _ => CancelOutcome::Unknown,
+    let started = std::time::Instant::now();
+    let mut delay_ms = 10u64;
+    loop {
+        let reply = steps::cancel(token.as_slice());
+        if reply.code == steps::STEP_OK {
+            return match reply.extra.first().copied().unwrap_or(3) {
+                0 => CancelOutcome::Unchanged,
+                1 => CancelOutcome::Changed,
+                2 => CancelOutcome::Uncertain,
+                _ => CancelOutcome::Unknown,
+            };
+        }
+        if reply.code != steps::STEP_PENDING {
+            return CancelOutcome::Uncertain;
+        }
+        if started.elapsed() >= crate::SESSION_TIMEOUT {
+            return CancelOutcome::Uncertain;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        delay_ms = (delay_ms * 2).min(100);
     }
 }
 
-fn outcome_for_cancel(cancel: CancelOutcome, reason: u32) -> u32 {
+fn reply_grant_token(token: &[u8]) -> Option<Arc<Zeroizing<Vec<u8>>>> {
+    (token.len() == 32 && token.iter().any(|byte| *byte != 0))
+        .then(|| Arc::new(Zeroizing::new(token.to_vec())))
+}
+
+fn release_dropped_grants(grants: Vec<Zeroizing<Vec<u8>>>) {
+    for grant in grants {
+        let _ = cancel_wallet(Some(Arc::new(grant)));
+    }
+}
+
+/// Cancels grants Rust dropped before native could take them. The Viewing
+/// owner is held only long enough to take the tokens; wallet command 10 runs
+/// after it is released.
+pub(super) fn release_pending_grants() {
+    let dropped = {
+        let Ok(mut owner) = healthy_lock() else {
+            return;
+        };
+        owner
+            .operation
+            .flow
+            .as_mut()
+            .map_or_else(Vec::new, |flow| std::mem::take(&mut flow.dropped_grants))
+    };
+    release_dropped_grants(dropped);
+}
+
+fn clean_before_commit(cancel: CancelOutcome, commit_sent: bool) -> bool {
+    matches!(cancel, CancelOutcome::NoToken | CancelOutcome::Unchanged)
+        || !commit_sent && cancel == CancelOutcome::Unknown
+}
+
+fn outcome_for_cancel(cancel: CancelOutcome, reason: u32, commit_sent: bool) -> u32 {
     match cancel {
         CancelOutcome::Changed => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
-        CancelOutcome::Uncertain | CancelOutcome::Unknown => {
-            VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
-        }
-        CancelOutcome::NoToken | CancelOutcome::Unchanged => {
+        CancelOutcome::Uncertain => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+        CancelOutcome::Unknown if commit_sent => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+        CancelOutcome::NoToken | CancelOutcome::Unchanged | CancelOutcome::Unknown => {
             if reason == VAULT_CREDENTIAL_REASON_EXPIRED {
                 VAULT_CREDENTIAL_OUTCOME_EXPIRED
             } else {
@@ -1014,13 +1459,22 @@ fn outcome_for_cancel(cancel: CancelOutcome, reason: u32) -> u32 {
     }
 }
 
+fn completed_outcome(settlement_changed: bool, biometric_retired: bool) -> u32 {
+    match (settlement_changed, biometric_retired) {
+        (true, true) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED,
+        (true, false) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
+        (false, true) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED,
+        (false, false) => VAULT_CREDENTIAL_OUTCOME_COMPLETED,
+    }
+}
+
 fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
     if crate::ensure_custody_healthy().is_err() {
         let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
         return result;
     }
-    let token = {
+    let (token, commit_sent) = {
         let Ok(mut owner) = healthy_lock() else {
             let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             result.status = VaultNativeStatus::Internal;
@@ -1032,17 +1486,22 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
         flow.now_ms = now_ms;
         if !flow.active() {
             let outcome = flow.outcome;
+            flow.drop_grant();
             return result_for(flow, outcome, now_ms);
         }
-        if flow.phase == Phase::Ack {
-            // A durable commit with ACK in flight cannot be undone by a later
-            // cancel. Remember the reason and let the late ACK result win.
-            flow.cancel_reason = Some(reason);
+        if flow.phase == Phase::Ack
+            || flow.phase == Phase::RemoveEnrollment
+            || (flow.phase == Phase::Commit && flow.commit_in_flight)
+        {
+            // A durable commit with ACK or cleanup in flight cannot be undone
+            // here. Remember the reason and let the result win.
+            flow.cancel_reason.get_or_insert(reason);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
+        let commit_sent = flow.commit_sent;
         let token = flow.wallet_token.clone();
         if token.is_none() {
-            let outcome = outcome_for_cancel(CancelOutcome::NoToken, reason);
+            let outcome = outcome_for_cancel(CancelOutcome::NoToken, reason, commit_sent);
             flow.cancel_reason = Some(reason);
             flow.complete(outcome);
             return result_for(flow, outcome, now_ms);
@@ -1050,10 +1509,10 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
         flow.generation = flow.generation.wrapping_add(1);
         flow.action = VAULT_CREDENTIAL_ACTION_CANCEL;
         flow.bump();
-        token
+        (token, commit_sent)
     };
     let canceled = cancel_wallet(token);
-    let outcome = outcome_for_cancel(canceled, reason);
+    let outcome = outcome_for_cancel(canceled, reason, commit_sent);
     let Ok(mut owner) = healthy_lock() else {
         let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
@@ -1064,6 +1523,7 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
     };
     if !flow.active() {
         let outcome = flow.outcome;
+        flow.drop_grant();
         return result_for(flow, outcome, now_ms);
     }
     flow.cancel_reason = Some(reason);
@@ -1072,7 +1532,7 @@ fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleRes
 }
 
 fn finish_storage_with_cleanup(ticket: u64, now_ms: u64, outcome: u32) -> VaultLifecycleResult {
-    let token = {
+    let (token, commit_sent) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
@@ -1084,14 +1544,13 @@ fn finish_storage_with_cleanup(ticket: u64, now_ms: u64, outcome: u32) -> VaultL
             return result_for(flow, outcome, now_ms);
         }
         flow.generation = flow.generation.wrapping_add(1);
-        flow.wallet_token.take()
+        (flow.wallet_token.take(), flow.commit_sent)
     };
     let cancel = cancel_wallet(token);
     let outcome = match cancel {
         CancelOutcome::Changed => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
-        CancelOutcome::Uncertain | CancelOutcome::Unknown => {
-            VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
-        }
+        CancelOutcome::Uncertain => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+        CancelOutcome::Unknown if commit_sent => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
         _ => outcome,
     };
     let Ok(mut owner) = healthy_lock() else {
@@ -1111,8 +1570,7 @@ fn finish_storage_with_cleanup(ticket: u64, now_ms: u64, outcome: u32) -> VaultL
 /// Submits the one-use prompt token. No credential bytes cross this call.
 /// # Safety
 /// `token` must be null or readable for `token_len` bytes during this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_credential_submit(
+unsafe fn credential_submit_impl(
     ticket: u64,
     token: *const u8,
     token_len: usize,
@@ -1125,10 +1583,11 @@ pub unsafe extern "C" fn vault_credential_submit(
         Ok(value) if value.len() == 32 => value,
         _ => return invalid_input_result(),
     };
-    let (root, intent, session, kind_field, generation, action_needed) = {
+    {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let live = owner.private_work.live(ticket);
         let Some(flow) = owner.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
@@ -1138,6 +1597,10 @@ pub unsafe extern "C" fn vault_credential_submit(
         }
         if flow.cancel_reason.is_some() {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
+        }
+        if !live {
+            flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
         if flow.expired(now_ms) {
             drop(owner);
@@ -1176,107 +1639,72 @@ pub unsafe extern "C" fn vault_credential_submit(
             );
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
-        let Some(root) = flow.root.clone() else {
-            flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
-        };
+        // The root is read only after the user submitted the credential. No
+        // unwrapped root outlives the prompt or a Lock.
         flow.generation = flow.generation.wrapping_add(1);
-        let generation = flow.generation;
-        let kind_field = wallet_kind_field(flow);
-        if kind_field.is_empty() {
-            flow.complete(VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST);
-            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
-        }
-        (
-            root,
-            Zeroizing::new(flow.intent.to_vec()),
-            Zeroizing::new(flow.session.to_vec()),
-            kind_field,
-            generation,
-            true,
-        )
-    };
-    let _ = action_needed;
-    let reply = steps::reserve(
-        root.as_slice(),
-        intent.as_slice(),
-        session.as_slice(),
-        &kind_field,
-        now_ms,
-    );
-    let Ok(mut owner) = healthy_lock() else {
-        return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-    };
-    let Some(flow) = owner.operation.current_mut(ticket) else {
-        drop(owner);
-        if reply.code == steps::STEP_OK && reply.token.len() == 32 {
-            let token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
-            let _ = cancel_wallet(token);
-        }
-        return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
-    };
-    if flow.generation != generation || flow.phase != Phase::Prompt || !flow.active() {
-        let late_token = (reply.code == steps::STEP_OK && reply.token.len() == 32)
-            .then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
-        let outcome = flow.outcome;
-        let active = flow.active();
-        let result = result_for(
-            flow,
-            if active {
-                VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION
-            } else {
-                outcome
-            },
-            now_ms,
-        );
-        drop(owner);
-        if late_token.is_some() {
-            let _ = cancel_wallet(late_token);
-        }
-        return result;
-    }
-    match reply.code {
-        steps::STEP_OK
-            if reply.token.len() == 32 && !reply.token_is_empty() && reply.counter.len() == 128 =>
-        {
-            flow.wallet_token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
-            flow.reservation_counter = Some(Zeroizing::new(reply.counter.to_vec()));
-            flow.advance(Phase::CounterWrite, VAULT_CREDENTIAL_ACTION_COUNTER_WRITE);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-        }
-        steps::STEP_OK => {
-            flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms)
-        }
-        steps::STEP_DELAYED => {
-            flow.feedback = VAULT_CREDENTIAL_FEEDBACK_MISMATCH;
-            flow.delay_ms = reply.wait.min(3_600_000);
-            flow.delay_until = now_ms.saturating_add(flow.delay_ms);
-            let purpose = flow.prompt_purpose;
-            flow.set_prompt(purpose, VAULT_CREDENTIAL_FEEDBACK_MISMATCH);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-        }
-        steps::STEP_STALE => {
-            flow.complete(VAULT_CREDENTIAL_OUTCOME_STALE);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE, now_ms)
-        }
-        steps::STEP_INVALID => {
-            flow.complete(VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms)
-        }
-        _ => {
-            flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms)
-        }
+        flow.advance(Phase::Root, VAULT_CREDENTIAL_ACTION_ROOT_READ);
+        result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
     }
 }
 
-/// Borrows the credential and optional setup candidate exactly once.
+fn work_done_root(
+    ticket: u64,
+    status: u32,
+    revision: u32,
+    bytes: &[u8],
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let Ok(mut owner) = healthy_lock() else {
+        return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+    };
+    let live = owner.private_work.live(ticket);
+    let Some(flow) = owner.operation.current_mut(ticket) else {
+        return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    };
+    flow.now_ms = now_ms;
+    if flow.revision != revision {
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
+    }
+    if !flow.active() {
+        let outcome = flow.outcome;
+        return result_for(flow, outcome, now_ms);
+    }
+    if flow.phase != Phase::Root {
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
+    }
+    if flow.cancel_reason.is_some() {
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
+    }
+    if !live {
+        flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+    }
+    if flow.expired(now_ms) {
+        flow.complete(VAULT_CREDENTIAL_OUTCOME_EXPIRED);
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_EXPIRED, now_ms);
+    }
+    if status != VAULT_CREDENTIAL_WORK_RESULT_OK
+        || bytes.len() != vault_store::multi_wallet::ROOT_RECORD_BYTES
+        || RootRecord::from_protected_record(bytes).is_err()
+    {
+        flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
+    }
+    flow.root = Some(Arc::new(Zeroizing::new(bytes.to_vec())));
+    flow.feedback = VAULT_CREDENTIAL_FEEDBACK_NONE;
+    flow.delay_ms = 0;
+    flow.delay_until = 0;
+    flow.advance(Phase::Probe, VAULT_CREDENTIAL_ACTION_PROBE);
+    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+}
+
+/// Borrows the credential and optional setup candidate exactly once. A setup
+/// confirmation mismatch is decided before reserve; the matching call reserves,
+/// probes, and reports the identity from command 3.
 /// # Safety
 /// Both pointers must be null or readable for their stated bounded lengths
 /// during this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_credential_probe(
+unsafe fn credential_probe_impl(
     ticket: u64,
     credential: *const u8,
     credential_len: usize,
@@ -1299,10 +1727,11 @@ pub unsafe extern "C" fn vault_credential_probe(
         Ok(value) => value,
         _ => return invalid_input_result(),
     };
-    let (root, reserved, intent, generation, confirm_mismatch, candidate_invalid) = {
+    let (root, intent, token_for_probe, generation, clock_boot) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let live = owner.private_work.live(ticket);
         let Some(flow) = owner.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
@@ -1313,6 +1742,10 @@ pub unsafe extern "C" fn vault_credential_probe(
         if flow.cancel_reason.is_some() {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
         }
+        if !live {
+            flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        }
         if flow.expired(now_ms) {
             drop(owner);
             return cancel_flow_inner(ticket, VAULT_CREDENTIAL_REASON_EXPIRED, now_ms);
@@ -1321,89 +1754,153 @@ pub unsafe extern "C" fn vault_credential_probe(
             drop(owner);
             return finish_storage_with_cleanup(ticket, now_ms, VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
-        let reserved = flow.wallet_token.clone();
-        let Some(reserved) = reserved else {
-            drop(owner);
-            return finish_storage_with_cleanup(ticket, now_ms, VAULT_CREDENTIAL_OUTCOME_STORAGE);
-        };
         let confirm = flow.kind == VAULT_CREDENTIAL_KIND_SETUP
             && matches!(
                 flow.prompt_purpose,
                 VAULT_CREDENTIAL_PURPOSE_CONFIRM | VAULT_CREDENTIAL_PURPOSE_SET
             );
-        let mismatch = confirm && !constant_time_equal(credential.as_slice(), candidate.as_slice());
         let candidate_invalid = if confirm {
             candidate.is_empty()
         } else {
             !candidate.is_empty()
         };
-        if !mismatch && !candidate_invalid {
-            flow.generation = flow.generation.wrapping_add(1);
+        if candidate_invalid {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
         }
+        if confirm && !constant_time_equal(credential.as_slice(), candidate.as_slice()) {
+            // A typo at Confirm returns to Set without reserving an attempt.
+            flow.root = None;
+            flow.delay_ms = 0;
+            flow.delay_until = 0;
+            flow.feedback = VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH;
+            flow.prompt_purpose = VAULT_CREDENTIAL_PURPOSE_SET;
+            flow.advance(Phase::Prompt, VAULT_CREDENTIAL_ACTION_PROMPT);
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        }
+        let kind_field = wallet_kind_field(flow);
+        if kind_field.is_empty() {
+            flow.complete(VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST);
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
+        }
+        flow.generation = flow.generation.wrapping_add(1);
         let generation = flow.generation;
+        let session = Zeroizing::new(flow.session.to_vec());
         (
             root,
-            reserved,
             Zeroizing::new(flow.intent.to_vec()),
+            (kind_field, session),
             generation,
-            mismatch,
-            candidate_invalid,
+            flow.clock_boot,
         )
     };
-    if candidate_invalid {
-        // A malformed confirmation borrow is refused before any comparison;
-        // the ticket remains at its probe action.
-        return {
-            let Ok(mut owner) = healthy_lock() else {
-                return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-            };
-            let Some(flow) = owner.operation.current_mut(ticket) else {
-                return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
-            };
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms)
-        };
-    }
-    if confirm_mismatch {
-        let cancel = cancel_wallet(Some(reserved));
+    let (kind_field, session) = token_for_probe;
+    let reserved = steps::reserve(
+        root.as_slice(),
+        intent.as_slice(),
+        session.as_slice(),
+        &kind_field,
+        now_ms,
+        &clock_boot,
+    );
+    #[cfg(test)]
+    test_hooks::pause_after_reserve();
+    let reserved_token = {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
         let Some(flow) = owner.operation.current_mut(ticket) else {
+            drop(owner);
+            if reserved.code == steps::STEP_OK
+                && reserved.token.len() == 32
+                && !reserved.token_is_empty()
+            {
+                let token = Some(Arc::new(Zeroizing::new(reserved.token.to_vec())));
+                let _ = cancel_wallet(token);
+            }
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
-        if !flow.active() {
+        if !flow.active() || flow.generation != generation || flow.phase != Phase::Probe {
+            let late = (reserved.code == steps::STEP_OK
+                && reserved.token.len() == 32
+                && !reserved.token_is_empty())
+            .then(|| Arc::new(Zeroizing::new(reserved.token.to_vec())));
             let outcome = flow.outcome;
-            return result_for(flow, outcome, now_ms);
+            let active = flow.active();
+            let result = result_for(
+                flow,
+                if active {
+                    VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION
+                } else {
+                    outcome
+                },
+                now_ms,
+            );
+            drop(owner);
+            if late.is_some() {
+                let _ = cancel_wallet(late);
+            }
+            return result;
         }
-        if flow.generation != generation {
-            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        match reserved.code {
+            steps::STEP_OK
+                if reserved.token.len() == 32
+                    && !reserved.token_is_empty()
+                    && reserved.counter.len() == 128 =>
+            {
+                let token = Arc::new(Zeroizing::new(reserved.token.to_vec()));
+                flow.wallet_token = Some(Arc::clone(&token));
+                flow.root = None;
+                let generation = flow.generation;
+                (token, generation)
+            }
+            steps::STEP_OK => {
+                flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
+            }
+            steps::STEP_DELAYED => {
+                flow.root = None;
+                flow.feedback = VAULT_CREDENTIAL_FEEDBACK_MISMATCH;
+                flow.delay_ms = reserved.wait.min(3_600_000);
+                flow.delay_until = now_ms.saturating_add(flow.delay_ms);
+                let purpose = flow.prompt_purpose;
+                flow.set_prompt(purpose, VAULT_CREDENTIAL_FEEDBACK_MISMATCH);
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+            }
+            steps::STEP_PENDING => {
+                flow.repeat_action(Phase::Probe, VAULT_CREDENTIAL_ACTION_PROBE);
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+            }
+            steps::STEP_STALE => {
+                flow.complete(VAULT_CREDENTIAL_OUTCOME_STALE);
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE, now_ms);
+            }
+            steps::STEP_INVALID => {
+                flow.complete(VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST);
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
+            }
+            _ => {
+                flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
+            }
         }
-        if matches!(cancel, CancelOutcome::Uncertain | CancelOutcome::Unknown) {
-            flow.complete(VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
-            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN, now_ms);
-        }
-        flow.wallet_token = None;
-        flow.reservation_counter = None;
-        flow.prepared_counter = None;
-        flow.identity = None;
-        flow.delay_ms = 0;
-        flow.delay_until = 0;
-        flow.feedback = VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH;
-        flow.prompt_purpose = VAULT_CREDENTIAL_PURPOSE_SET;
-        flow.advance(Phase::Prompt, VAULT_CREDENTIAL_ACTION_PROMPT);
-        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
-    }
+    };
+    let (reserved_handle, generation) = reserved_token;
     let reply = steps::probe(
         root.as_slice(),
         credential.as_slice(),
         intent.as_slice(),
-        reserved.as_slice(),
+        reserved_handle.as_slice(),
         now_ms,
+        &clock_boot,
     );
+    drop(root);
+    #[cfg(test)]
+    test_hooks::pause_after_probe();
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
     let Some(flow) = owner.operation.current_mut(ticket) else {
+        drop(owner);
         if reply.code == steps::STEP_PENDING && reply.token.len() == 32 {
             let token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
             let _ = cancel_wallet(token);
@@ -1476,12 +1973,15 @@ pub unsafe extern "C" fn vault_credential_probe(
             return result;
         }
         flow.wallet_token = Some(Arc::new(Zeroizing::new(reply.token.to_vec())));
-        flow.prepared_counter = Some(Zeroizing::new(reply.counter.to_vec()));
         flow.identity = identity;
-        flow.advance(
-            Phase::Checkpoint,
-            VAULT_CREDENTIAL_ACTION_SETTLEMENT_CHECKPOINT,
-        );
+        if flow.identity.is_some() && kind_needs_policy(flow.kind) {
+            flow.advance(Phase::Policy, VAULT_CREDENTIAL_ACTION_POLICY_READ);
+        } else {
+            // A failed credential probe has no identity. Let commit and ACK
+            // report the mismatch and remaining wait so the user can retry;
+            // policy and biometrics require a matched identity first.
+            flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
+        }
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     }
     let outcome = match reply.code {
@@ -1501,8 +2001,7 @@ pub unsafe extern "C" fn vault_credential_probe(
 /// Reports the result of the current worker step.
 /// # Safety
 /// `bytes` must be null or readable for `len` bytes during this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_credential_work_done(
+unsafe fn credential_work_done_impl(
     ticket: u64,
     work: u32,
     status: u32,
@@ -1522,12 +2021,23 @@ pub unsafe extern "C" fn vault_credential_work_done(
         Ok(value) => value,
         Err(_) => return invalid_input_result(),
     };
+    let root_phase = healthy_lock().ok().is_some_and(|owner| {
+        owner
+            .operation
+            .current(ticket)
+            .is_some_and(|flow| flow.revision == revision && flow.phase == Phase::Root)
+    });
+    if root_phase {
+        return work_done_root(ticket, status, revision, bytes.as_slice(), now_ms);
+    }
     let mut cleanup_requested = false;
     let mut cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
+    let mut lock_after_cleanup = false;
     let result = {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let live = owner.private_work.live(ticket);
         let Some(flow) = owner.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
@@ -1538,6 +2048,13 @@ pub unsafe extern "C" fn vault_credential_work_done(
         if !flow.active() {
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
+        }
+        if flow.cancel_reason.is_some() && flow.phase != Phase::RemoveEnrollment {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
+        }
+        if !live && flow.phase != Phase::RemoveEnrollment {
+            flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
         match flow.phase {
             Phase::Policy => {
@@ -1574,7 +2091,7 @@ pub unsafe extern "C" fn vault_credential_work_done(
                                 result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                             }
                         } else {
-                            flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+                            flow.after_pin_proof();
                             result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                         }
                     }
@@ -1584,44 +2101,11 @@ pub unsafe extern "C" fn vault_credential_work_done(
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 }
             }
-            Phase::Root => {
-                if work != VAULT_CREDENTIAL_WORK_ROOT_READ {
+            Phase::RetireLog => {
+                if work != VAULT_CREDENTIAL_WORK_LOG_RETIRE {
                     return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
                 }
-                if status != VAULT_CREDENTIAL_WORK_RESULT_OK
-                    || bytes.len() != vault_store::multi_wallet::ROOT_RECORD_BYTES
-                    || RootRecord::from_protected_record(bytes.as_slice()).is_err()
-                {
-                    let outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
-                    flow.complete(outcome);
-                    return result_for(flow, outcome, now_ms);
-                }
-                if flow.expired(now_ms) {
-                    let outcome = VAULT_CREDENTIAL_OUTCOME_EXPIRED;
-                    flow.complete(outcome);
-                    return result_for(flow, outcome, now_ms);
-                }
-                flow.root = Some(Arc::new(Zeroizing::new(bytes.as_slice().to_vec())));
-                flow.feedback = VAULT_CREDENTIAL_FEEDBACK_NONE;
-                flow.delay_ms = 0;
-                flow.delay_until = 0;
-                let purpose = initial_prompt_purpose(flow.kind, flow.purpose)
-                    .unwrap_or(VAULT_CREDENTIAL_PURPOSE_UNLOCK);
-                flow.set_prompt(purpose, VAULT_CREDENTIAL_FEEDBACK_NONE);
-                result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-            }
-            Phase::CounterWrite => {
-                if work != VAULT_CREDENTIAL_WORK_COUNTER_WRITE {
-                    return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
-                }
-                let matches = status == VAULT_CREDENTIAL_WORK_RESULT_OK
-                    && flow.reservation_counter.as_ref().is_some_and(|expected| {
-                        constant_time_equal(expected.as_slice(), bytes.as_slice())
-                    });
-                if !matches {
-                    // No compare may follow a failed, mismatched or lost write.
-                    // The reservation stays charged and the wallet entry is
-                    // retired without refunding it.
+                if status != VAULT_CREDENTIAL_WORK_RESULT_OK {
                     cleanup_requested = true;
                     cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
@@ -1630,34 +2114,22 @@ pub unsafe extern "C" fn vault_credential_work_done(
                     cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_EXPIRED;
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 } else {
-                    flow.advance(Phase::Probe, VAULT_CREDENTIAL_ACTION_PROBE);
+                    flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 }
             }
-            Phase::Checkpoint => {
-                if work != VAULT_CREDENTIAL_WORK_SETTLEMENT_CHECKPOINT {
+            Phase::RemoveEnrollment => {
+                if work != VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE {
                     return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
                 }
-                let matches = status == VAULT_CREDENTIAL_WORK_RESULT_OK
-                    && flow.prepared_counter.as_ref().is_some_and(|expected| {
-                        constant_time_equal(expected.as_slice(), bytes.as_slice())
-                    });
-                if !matches {
-                    cleanup_requested = true;
-                    cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
-                    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-                } else if flow.expired(now_ms) {
-                    cleanup_requested = true;
-                    cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_EXPIRED;
-                    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-                } else if kind_needs_policy(flow.kind) {
-                    // Read the policy for the identity the credential just
-                    // matched, never for whichever wallet was selected earlier.
-                    flow.advance(Phase::Policy, VAULT_CREDENTIAL_ACTION_POLICY_READ);
+                if status == VAULT_CREDENTIAL_WORK_RESULT_OK {
+                    flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 } else {
-                    flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
-                    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+                    let outcome = VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN;
+                    flow.complete(outcome);
+                    lock_after_cleanup = true;
+                    result_for(flow, outcome, now_ms)
                 }
             }
             Phase::RetireBiometric => {
@@ -1676,7 +2148,7 @@ pub unsafe extern "C" fn vault_credential_work_done(
                         cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_EXPIRED;
                         result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                     } else {
-                        flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+                        flow.after_pin_proof();
                         result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                     }
                 } else {
@@ -1693,7 +2165,7 @@ pub unsafe extern "C" fn vault_credential_work_done(
     if cleanup_requested {
         // The caller's drive of the wallet entry happens without the Viewing
         // lock, so a cleanup that needs selection cannot deadlock.
-        let token = {
+        let (token, commit_sent) = {
             let Ok(mut owner) = healthy_lock() else {
                 return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             };
@@ -1705,14 +2177,13 @@ pub unsafe extern "C" fn vault_credential_work_done(
                 return result_for(flow, outcome, now_ms);
             }
             flow.generation = flow.generation.wrapping_add(1);
-            flow.wallet_token.take()
+            (flow.wallet_token.take(), flow.commit_sent)
         };
         let canceled = cancel_wallet(token);
         let outcome = match canceled {
             CancelOutcome::Changed => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
-            CancelOutcome::Uncertain | CancelOutcome::Unknown => {
-                VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
-            }
+            CancelOutcome::Uncertain => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+            CancelOutcome::Unknown if commit_sent => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
             _ => cleanup_outcome,
         };
         let Ok(mut owner) = healthy_lock() else {
@@ -1733,6 +2204,9 @@ pub unsafe extern "C" fn vault_credential_work_done(
         flow.complete(outcome);
         result_for(flow, outcome, now_ms)
     } else {
+        if lock_after_cleanup {
+            let _ = lock_wallet();
+        }
         result
     }
 }
@@ -1750,56 +2224,56 @@ pub extern "C" fn vault_credential_work(ticket: u64) -> VaultCredentialWork {
         reserved: 0,
         bytes: VaultMobileBuffer::empty(),
     };
-    let Ok(owner) = healthy_lock() else {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(owner) = healthy_lock() else {
+            let mut value = empty();
+            value.status = VaultNativeStatus::Internal;
+            return value;
+        };
+        let live = owner.private_work.live(ticket);
+        let Some(flow) = owner.operation.current(ticket) else {
+            return empty();
+        };
+        if !flow.active() || (!live && flow.phase != Phase::RemoveEnrollment) {
+            return empty();
+        }
+        let (work, bytes) = match flow.phase {
+            Phase::Root => (VAULT_CREDENTIAL_WORK_ROOT_READ, Vec::new()),
+            Phase::Policy => (
+                VAULT_CREDENTIAL_WORK_POLICY_READ,
+                flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
+            ),
+            Phase::RetireBiometric => (VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE, Vec::new()),
+            Phase::RetireLog => (
+                VAULT_CREDENTIAL_WORK_LOG_RETIRE,
+                flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
+            ),
+            Phase::RemoveEnrollment => (
+                VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE,
+                flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
+            ),
+            _ => (VAULT_CREDENTIAL_WORK_NONE, Vec::new()),
+        };
+        VaultCredentialWork {
+            status: VaultNativeStatus::Ok,
+            work,
+            revision: flow.revision,
+            reserved: 0,
+            bytes: into_buffer(bytes),
+        }
+    }))
+    .unwrap_or_else(|_| {
+        lock_after_credential_panic();
         let mut value = empty();
         value.status = VaultNativeStatus::Internal;
-        return value;
-    };
-    let Some(flow) = owner.operation.current(ticket) else {
-        return empty();
-    };
-    if !flow.active() {
-        return empty();
-    }
-    let (work, bytes) = match flow.phase {
-        Phase::Root => (VAULT_CREDENTIAL_WORK_ROOT_READ, Vec::new()),
-        Phase::Policy => (
-            VAULT_CREDENTIAL_WORK_POLICY_READ,
-            flow.identity.map_or_else(Vec::new, |value| value.to_vec()),
-        ),
-        Phase::CounterWrite => (
-            VAULT_CREDENTIAL_WORK_COUNTER_WRITE,
-            flow.reservation_counter
-                .as_ref()
-                .map_or_else(Vec::new, |value| value.as_slice().to_vec()),
-        ),
-        Phase::Checkpoint => (
-            VAULT_CREDENTIAL_WORK_SETTLEMENT_CHECKPOINT,
-            flow.prepared_counter
-                .as_ref()
-                .map_or_else(Vec::new, |value| value.as_slice().to_vec()),
-        ),
-        Phase::RetireBiometric => (VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE, Vec::new()),
-        _ => (VAULT_CREDENTIAL_WORK_NONE, Vec::new()),
-    };
-    VaultCredentialWork {
-        status: VaultNativeStatus::Ok,
-        work,
-        revision: flow.revision,
-        reserved: 0,
-        bytes: into_buffer(bytes),
-    }
+        value
+    })
 }
 
 /// Reports a prompt closed without a submission. `reason` is one of the
 /// `VAULT_CREDENTIAL_PROMPT_DONE_*` codes. Confirm Back rewinds only setup's
 /// Set/Confirm child and keeps its original parent authority and deadline.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_prompt_done(
-    ticket: u64,
-    reason: u32,
-    now_ms: u64,
-) -> VaultLifecycleResult {
+fn credential_prompt_done_impl(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err()
         || !matches!(
             reason,
@@ -1809,10 +2283,12 @@ pub extern "C" fn vault_credential_prompt_done(
         return invalid_input_result();
     }
     let mut expire_now = false;
+    let mut cancel_reason = VAULT_CREDENTIAL_REASON_USER;
     {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let live = owner.private_work.live(ticket);
         let Some(flow) = owner.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_ABSENT);
         };
@@ -1821,11 +2297,19 @@ pub extern "C" fn vault_credential_prompt_done(
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
         }
-        if flow.phase != Phase::Prompt {
+        if flow.cancel_reason.is_some() {
+            cancel_reason = flow.cancel_reason.unwrap_or(VAULT_CREDENTIAL_REASON_USER);
+            if flow.expired(now_ms) {
+                expire_now = true;
+            }
+        } else if flow.phase != Phase::Prompt {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
-        }
-        if flow.expired(now_ms) {
+        } else if !live {
+            flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        } else if flow.expired(now_ms) {
             expire_now = true;
+            cancel_reason = VAULT_CREDENTIAL_REASON_EXPIRED;
         } else if reason == VAULT_CREDENTIAL_PROMPT_DONE_BACK
             && flow.kind == VAULT_CREDENTIAL_KIND_SETUP
             && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_CONFIRM
@@ -1850,11 +2334,16 @@ pub extern "C" fn vault_credential_prompt_done(
     if expire_now {
         cancel_flow_inner(ticket, VAULT_CREDENTIAL_REASON_EXPIRED, now_ms)
     } else {
-        cancel_flow_inner(ticket, VAULT_CREDENTIAL_REASON_USER, now_ms)
+        cancel_flow_inner(ticket, cancel_reason, now_ms)
     }
 }
 
-fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycleResult {
+fn biometric_done_inner(
+    ticket: u64,
+    revision: u32,
+    outcome: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
     if !matches!(
         outcome,
         VAULT_CREDENTIAL_BIOMETRIC_SUCCESS
@@ -1874,9 +2363,13 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let live = owner.private_work.live(ticket);
         let Some(flow) = owner.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
+        if flow.revision != revision {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
+        }
         flow.now_ms = now_ms;
         if !flow.active() || flow.phase != Phase::Biometric {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
@@ -1884,13 +2377,17 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
         if flow.cancel_reason.is_some() {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CANCELLED, now_ms);
         }
+        if !live {
+            flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        }
         if flow.expired(now_ms) {
             drop(owner);
             return cancel_flow_inner(ticket, VAULT_CREDENTIAL_REASON_EXPIRED, now_ms);
         }
         match outcome {
             VAULT_CREDENTIAL_BIOMETRIC_SUCCESS => {
-                flow.advance(Phase::Commit, VAULT_CREDENTIAL_ACTION_COMMIT);
+                flow.after_pin_proof();
                 result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
             }
             VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED => {
@@ -1955,7 +2452,7 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
         }
     };
     if cleanup_needed {
-        let token = {
+        let (token, commit_sent) = {
             let Ok(mut owner) = healthy_lock() else {
                 return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             };
@@ -1967,19 +2464,17 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
                 return result_for(flow, outcome, now_ms);
             }
             flow.generation = flow.generation.wrapping_add(1);
-            flow.wallet_token.take()
+            (flow.wallet_token.take(), flow.commit_sent)
         };
         let canceled = cancel_wallet(token);
         let outcome = match (cleanup_outcome, canceled) {
-            (VAULT_CREDENTIAL_OUTCOME_NONE, CancelOutcome::Uncertain | CancelOutcome::Unknown) => {
-                VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+            (VAULT_CREDENTIAL_OUTCOME_NONE, c) if clean_before_commit(c, commit_sent) => {
+                VAULT_CREDENTIAL_OUTCOME_NONE
             }
-            (VAULT_CREDENTIAL_OUTCOME_NONE, _) => VAULT_CREDENTIAL_OUTCOME_NONE,
+            (VAULT_CREDENTIAL_OUTCOME_NONE, _) => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
             (_, CancelOutcome::Changed) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
-            (_, CancelOutcome::Uncertain | CancelOutcome::Unknown) => {
-                VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
-            }
-            (outcome, _) => outcome,
+            (_, c) if clean_before_commit(c, commit_sent) => cleanup_outcome,
+            (_, _) => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
         };
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
@@ -1992,8 +2487,6 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
             return result_for(flow, outcome, now_ms);
         }
         flow.wallet_token = None;
-        flow.reservation_counter = None;
-        flow.prepared_counter = None;
         flow.identity = None;
         if !retry_unlock {
             flow.root = None;
@@ -2014,8 +2507,7 @@ fn biometric_done_inner(ticket: u64, outcome: u32, now_ms: u64) -> VaultLifecycl
     result
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_biometric_done(
+fn credential_biometric_done_impl(
     ticket: u64,
     revision: u32,
     outcome: u32,
@@ -2024,18 +2516,65 @@ pub extern "C" fn vault_credential_biometric_done(
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
-    if let Ok(owner) = healthy_lock() {
-        if let Some(flow) = owner.operation.current(ticket)
-            && flow.revision != revision
-        {
-            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
-        }
-    }
-    biometric_done_inner(ticket, outcome, now_ms)
+    biometric_done_inner(ticket, revision, outcome, now_ms)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+fn lock_wallet() -> bool {
+    let started = std::time::Instant::now();
+    let mut delay_ms = 10u64;
+    loop {
+        let reply = steps::lock();
+        if reply.code == steps::STEP_OK {
+            return true;
+        }
+        if reply.code != steps::STEP_PENDING || started.elapsed() >= crate::SESSION_TIMEOUT {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        delay_ms = (delay_ms * 2).min(100);
+    }
+}
+
+fn finish_ack_timeout(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    {
+        let Ok(mut owner) = healthy_lock() else {
+            return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+        };
+        let Some(flow) = owner.operation.current_mut(ticket) else {
+            return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+        };
+        if !flow.active() {
+            let outcome = flow.outcome;
+            return result_for(flow, outcome, now_ms);
+        }
+        if flow.phase != Phase::Ack {
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
+        }
+        flow.generation = flow.generation.wrapping_add(1);
+        flow.wallet_token = None;
+    }
+    let _ = lock_wallet();
+    let Ok(mut owner) = healthy_lock() else {
+        return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+    };
+    let Some(flow) = owner.operation.current_mut(ticket) else {
+        return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+    };
+    if !flow.active() {
+        let outcome = flow.outcome;
+        return result_for(flow, outcome, now_ms);
+    }
+    let outcome = if flow.settlement_changed {
+        completed_outcome(flow.settlement_changed, flow.biometric_retired)
+    } else {
+        VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+    };
+    flow.cancel_reason = Some(VAULT_CREDENTIAL_REASON_EXPIRED);
+    flow.complete(outcome);
+    result_for(flow, outcome, now_ms)
+}
+
+fn credential_commit_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
@@ -2043,6 +2582,7 @@ pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLife
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let live = owner.private_work.live(ticket);
         let Some(flow) = owner.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
@@ -2050,6 +2590,10 @@ pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLife
         if !flow.active() {
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
+        }
+        if !live {
+            flow.revoke(VAULT_CREDENTIAL_REASON_LOCK);
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
         if flow.phase != Phase::Commit {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
@@ -2065,11 +2609,15 @@ pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLife
             flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
         };
+        flow.commit_sent = true;
+        flow.commit_in_flight = true;
         flow.generation = flow.generation.wrapping_add(1);
         let generation = flow.generation;
         (token, generation)
     };
     let reply = steps::commit(token.as_slice());
+    #[cfg(test)]
+    test_hooks::pause_after_commit();
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
@@ -2080,43 +2628,90 @@ pub extern "C" fn vault_credential_commit(ticket: u64, now_ms: u64) -> VaultLife
         let outcome = flow.outcome;
         return result_for(flow, outcome, now_ms);
     }
+    flow.commit_in_flight = false;
     if flow.phase != Phase::Commit || flow.generation != generation {
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     }
-    match reply.code {
-        steps::STEP_OK => {
-            let result_byte = reply.extra.first().copied().unwrap_or(3);
-            flow.settlement_changed = result_byte == 1;
-            flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_ACK);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+    let settlement = if reply.extra.len() == 1 {
+        reply.extra.first().copied()
+    } else {
+        None
+    };
+    // The explicit settlement byte wins over the outcome code. A delete that
+    // reached the document must still be ACKed and reported as completed.
+    if settlement == Some(1) {
+        flow.settlement_changed = true;
+        if flow.kind == VAULT_CREDENTIAL_KIND_DELETE && flow.identity.is_some() {
+            flow.advance(
+                Phase::RemoveEnrollment,
+                VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT,
+            );
+        } else {
+            flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
         }
-        steps::STEP_PENDING => result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms),
-        steps::STEP_STORAGE if reply.extra.first().copied() == Some(0) => {
-            // A retryable counter write failure leaves the staged owner in
-            // place; native repeats the action and no grant is issued.
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-        }
-        steps::STEP_STALE => {
-            flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms)
-        }
-        _ => {
-            let outcome = match reply.extra.first().copied() {
-                Some(2) => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
-                _ => VAULT_CREDENTIAL_OUTCOME_STORAGE,
-            };
-            flow.complete(outcome);
-            result_for(flow, outcome, now_ms)
-        }
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
     }
+    if settlement == Some(0) {
+        match reply.code {
+            steps::STEP_OK => {
+                flow.settlement_changed = false;
+                flow.advance(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+            }
+            steps::STEP_STORAGE | steps::STEP_PENDING => {
+                // Retryable unchanged result: keep the staged owner and let
+                // native repeat the action.
+                if flow.cancel_reason.is_some() {
+                    if flow.action != VAULT_CREDENTIAL_ACTION_CANCEL {
+                        flow.action = VAULT_CREDENTIAL_ACTION_CANCEL;
+                        flow.bump();
+                    }
+                    return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+                }
+                flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+            }
+            steps::STEP_STALE => {
+                let outcome = match flow.cancel_reason {
+                    Some(VAULT_CREDENTIAL_REASON_EXPIRED) => VAULT_CREDENTIAL_OUTCOME_EXPIRED,
+                    Some(_) => VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+                    None => VAULT_CREDENTIAL_OUTCOME_STALE,
+                };
+                flow.complete(outcome);
+                return result_for(flow, outcome, now_ms);
+            }
+            _ => {}
+        }
+    } else if settlement == Some(2) {
+        let outcome = VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN;
+        flow.complete(outcome);
+        return result_for(flow, outcome, now_ms);
+    } else if reply.code == steps::STEP_PENDING {
+        if flow.cancel_reason.is_some() {
+            if flow.action != VAULT_CREDENTIAL_ACTION_CANCEL {
+                flow.action = VAULT_CREDENTIAL_ACTION_CANCEL;
+                flow.bump();
+            }
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        }
+        flow.repeat_action(Phase::Commit, VAULT_CREDENTIAL_ACTION_STEP);
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+    }
+    let outcome = match (reply.code, settlement) {
+        (_, Some(2)) => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+        (steps::STEP_STALE, _) => VAULT_CREDENTIAL_OUTCOME_STALE,
+        (steps::STEP_INVALID, _) => VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST,
+        _ => VAULT_CREDENTIAL_OUTCOME_STORAGE,
+    };
+    flow.complete(outcome);
+    result_for(flow, outcome, now_ms)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
-    let (token, generation) = {
+    let (token, generation, timed_out) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
@@ -2131,45 +2726,78 @@ pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> Vaul
         if flow.phase != Phase::Ack {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
         }
-        // A durable commit may acknowledge after the wall deadline or after a
-        // cancel: the late durable success is still the answer.
+        let timed_out = flow.expired(now_ms) || flow.ack_timeout_dispatched;
         let Some(token) = flow.wallet_token.clone() else {
             flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
         };
         flow.generation = flow.generation.wrapping_add(1);
         let generation = flow.generation;
-        (token, generation)
+        (token, generation, timed_out)
     };
     let reply = steps::acknowledge(token.as_slice());
+    #[cfg(test)]
+    test_hooks::pause_after_ack();
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
     let Some(flow) = owner.operation.current_mut(ticket) else {
-        return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+        let outcome = refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+        drop(owner);
+        if reply.code == steps::STEP_OK {
+            let _ = cancel_wallet(reply_grant_token(reply.token.as_slice()));
+        }
+        return outcome;
     };
     if !flow.active() {
         let outcome = flow.outcome;
-        return result_for(flow, outcome, now_ms);
+        let result = result_for(flow, outcome, now_ms);
+        drop(owner);
+        if reply.code == steps::STEP_OK {
+            let _ = cancel_wallet(reply_grant_token(reply.token.as_slice()));
+        }
+        return result;
     }
     if flow.phase != Phase::Ack || flow.generation != generation {
-        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        let result = result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        drop(owner);
+        if reply.code == steps::STEP_OK {
+            let _ = cancel_wallet(reply_grant_token(reply.token.as_slice()));
+        }
+        return result;
+    }
+    if timed_out && reply.code != steps::STEP_OK {
+        drop(owner);
+        return finish_ack_timeout(ticket, now_ms);
     }
     match reply.code {
         steps::STEP_OK => {
-            let outcome = match (flow.settlement_changed, flow.biometric_retired) {
-                (true, true) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED,
-                (true, false) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
-                (false, true) => VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED,
-                (false, false) => VAULT_CREDENTIAL_OUTCOME_COMPLETED,
-            };
-            if reply.token.len() == 32 && !reply.token_is_empty() {
+            let outcome = completed_outcome(flow.settlement_changed, flow.biometric_retired);
+            if !flow.verification_only
+                && reply.token.len() == 32
+                && !reply.token_is_empty()
+                && flow.cancel_reason.is_none()
+            {
                 flow.grant = Some(Zeroizing::new(reply.token.to_vec()));
+            } else {
+                flow.drop_grant();
+                flow.note_dropped_grant(reply.token.as_slice());
             }
             flow.complete(outcome);
-            result_for(flow, outcome, now_ms)
+            let dropped = std::mem::take(&mut flow.dropped_grants);
+            let result = result_for(flow, outcome, now_ms);
+            drop(owner);
+            release_dropped_grants(dropped);
+            result
         }
-        steps::STEP_PENDING => result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms),
+        steps::STEP_PENDING if timed_out => {
+            drop(owner);
+            finish_ack_timeout(ticket, now_ms)
+        }
+        steps::STEP_PENDING => {
+            flow.repeat_action(Phase::Ack, VAULT_CREDENTIAL_ACTION_STEP);
+            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+        }
         steps::STEP_MISMATCH | steps::STEP_DUPLICATE | steps::STEP_DELAYED => {
             let feedback = if reply.code == steps::STEP_DUPLICATE {
                 VAULT_CREDENTIAL_FEEDBACK_DUPLICATE
@@ -2177,10 +2805,9 @@ pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> Vaul
                 VAULT_CREDENTIAL_FEEDBACK_MISMATCH
             };
             flow.wallet_token = None;
-            flow.reservation_counter = None;
-            flow.prepared_counter = None;
             flow.identity = None;
             flow.settlement_changed = false;
+            flow.commit_sent = false;
             let delay = reply.wait.min(3_600_000);
             flow.delay_ms = delay;
             flow.delay_until = now_ms.saturating_add(delay);
@@ -2192,12 +2819,18 @@ pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> Vaul
             result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
         }
         steps::STEP_STALE => {
-            let outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
+            let outcome = if flow.settlement_changed {
+                completed_outcome(flow.settlement_changed, flow.biometric_retired)
+            } else {
+                VAULT_CREDENTIAL_OUTCOME_STORAGE
+            };
             flow.complete(outcome);
             result_for(flow, outcome, now_ms)
         }
         _ => {
-            let outcome = if reply.extra.first().copied() == Some(2) {
+            let outcome = if flow.settlement_changed {
+                completed_outcome(flow.settlement_changed, flow.biometric_retired)
+            } else if reply.extra.first().copied() == Some(2) {
                 VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
             } else {
                 VAULT_CREDENTIAL_OUTCOME_STORAGE
@@ -2216,50 +2849,141 @@ pub extern "C" fn vault_credential_acknowledge(ticket: u64, now_ms: u64) -> Vaul
 pub unsafe extern "C" fn vault_credential_take_grant(
     ticket: u64,
     out: *mut u8,
+    now_ms: u64,
 ) -> VaultNativeStatus {
-    if out.is_null() {
-        return VaultNativeStatus::InvalidInput;
-    }
-    if crate::ensure_custody_healthy().is_err() {
-        return VaultNativeStatus::Internal;
-    }
-    let Ok(mut owner) = healthy_lock() else {
-        return VaultNativeStatus::Internal;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if out.is_null() {
+            return VaultNativeStatus::InvalidInput;
+        }
+        if crate::ensure_custody_healthy().is_err() {
+            return VaultNativeStatus::Internal;
+        }
+        let Ok(mut owner) = healthy_lock() else {
+            return VaultNativeStatus::Internal;
+        };
+        let (status, dropped) = {
+            let live = owner.private_work.live(ticket);
+            let Some(flow) = owner.operation.current_mut(ticket) else {
+                return VaultNativeStatus::InvalidHandle;
+            };
+            if flow.active() {
+                return VaultNativeStatus::Pending;
+            }
+            let refused = flow.verification_only
+                || flow.cancel_reason.is_some()
+                || now_ms >= flow.deadline_ms
+                || !live
+                || !matches!(
+                    flow.outcome,
+                    VAULT_CREDENTIAL_OUTCOME_COMPLETED
+                        | VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+                        | VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED
+                        | VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED
+                );
+            if refused {
+                flow.drop_grant();
+                (
+                    VaultNativeStatus::InvalidHandle,
+                    std::mem::take(&mut flow.dropped_grants),
+                )
+            } else if let Some(grant) = flow.grant.take() {
+                if grant.len() != 32 || grant.iter().all(|byte| *byte == 0) {
+                    (
+                        VaultNativeStatus::InvalidHandle,
+                        std::mem::take(&mut flow.dropped_grants),
+                    )
+                } else {
+                    // SAFETY: the caller promised 32 writable bytes; the grant copy is moved
+                    // directly into the caller's buffer and zeroized when dropped.
+                    let out = unsafe { std::slice::from_raw_parts_mut(out, 32) };
+                    out.copy_from_slice(grant.as_slice());
+                    (
+                        VaultNativeStatus::Ok,
+                        std::mem::take(&mut flow.dropped_grants),
+                    )
+                }
+            } else {
+                (
+                    VaultNativeStatus::InvalidHandle,
+                    std::mem::take(&mut flow.dropped_grants),
+                )
+            }
+        };
+        drop(owner);
+        release_dropped_grants(dropped);
+        status
+    }))
+    .unwrap_or_else(|_| {
+        lock_after_credential_panic();
+        VaultNativeStatus::Internal
+    })
+}
+
+/// Result of reconciling the setup parent's exact credential child under the
+/// caller's Viewing lock. Any grant that is refused stays queued for
+/// `release_pending_grants` after the caller drops that lock.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "called by the S5a setup parent")
+)]
+pub(super) enum SetupChildTaken {
+    Active,
+    Foreign,
+    Completed { grant: Zeroizing<Vec<u8>> },
+    CompletedWithoutGrant { expired: bool },
+    Terminal { outcome: u32 },
+}
+
+/// Takes a completed setup child's grant exactly once under the caller's
+/// Viewing lock. A refused grant is queued in the child flow and released by
+/// `release_pending_grants` after the lock is dropped; no wallet command runs
+/// here.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "called by the S5a setup parent")
+)]
+pub(super) fn take_setup_child(
+    owner: &mut ViewingOwner,
+    parent: u64,
+    child: u64,
+    now_ms: u64,
+) -> SetupChildTaken {
+    let live = owner.private_work.live(child);
+    let Some(flow) = owner.operation.current_mut(child) else {
+        return SetupChildTaken::Foreign;
     };
-    let Some(flow) = owner.operation.current_mut(ticket) else {
-        return VaultNativeStatus::InvalidHandle;
-    };
+    if !live || flow.kind != VAULT_CREDENTIAL_KIND_SETUP || flow.parent != parent {
+        return SetupChildTaken::Foreign;
+    }
     if flow.active() {
-        return VaultNativeStatus::Pending;
+        return SetupChildTaken::Active;
     }
+    let outcome = flow.outcome;
     if !matches!(
-        flow.outcome,
+        outcome,
         VAULT_CREDENTIAL_OUTCOME_COMPLETED
             | VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
             | VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED
             | VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED
     ) {
-        return VaultNativeStatus::InvalidHandle;
+        flow.drop_grant();
+        return SetupChildTaken::Terminal { outcome };
+    }
+    let expired = now_ms >= flow.deadline_ms;
+    if flow.verification_only || flow.cancel_reason.is_some() || expired {
+        flow.drop_grant();
+        return SetupChildTaken::CompletedWithoutGrant { expired };
     }
     let Some(grant) = flow.grant.take() else {
-        return VaultNativeStatus::InvalidHandle;
+        return SetupChildTaken::CompletedWithoutGrant { expired: false };
     };
     if grant.len() != 32 || grant.iter().all(|byte| *byte == 0) {
-        return VaultNativeStatus::InvalidHandle;
+        return SetupChildTaken::CompletedWithoutGrant { expired: false };
     }
-    // SAFETY: the caller promised 32 writable bytes; the grant copy is moved
-    // directly into the caller's buffer and zeroized when dropped.
-    let out = unsafe { std::slice::from_raw_parts_mut(out, 32) };
-    out.copy_from_slice(grant.as_slice());
-    VaultNativeStatus::Ok
+    SetupChildTaken::Completed { grant }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_cancel(
-    ticket: u64,
-    reason: u32,
-    now_ms: u64,
-) -> VaultLifecycleResult {
+fn credential_cancel_impl(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err()
         || !matches!(
             reason,
@@ -2277,65 +3001,155 @@ pub extern "C" fn vault_credential_cancel(
     cancel_flow_inner(ticket, reason, now_ms)
 }
 
-/// Cancels the child started for the exact parent ticket. Unknown parents are
-/// absent, never proof that a child existed or was unchanged.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_cancel_parent(
-    parent: u64,
-    reason: u32,
-    now_ms: u64,
-) -> VaultLifecycleResult {
-    if parent == 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
-        return invalid_input_result();
-    }
-    if !matches!(
-        reason,
-        VAULT_CREDENTIAL_REASON_USER
-            | VAULT_CREDENTIAL_REASON_BACKGROUND
-            | VAULT_CREDENTIAL_REASON_LOCK
-            | VAULT_CREDENTIAL_REASON_EXPIRED
-            | VAULT_CREDENTIAL_REASON_SELECTION_REPLACED
-            | VAULT_CREDENTIAL_REASON_DETACHED
-            | VAULT_CREDENTIAL_REASON_CAPTURE
-    ) {
-        return invalid_input_result();
-    }
-    let ticket = {
-        let Ok(owner) = healthy_lock() else {
-            return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-        };
-        match owner.operation.flow.as_ref() {
-            Some(flow) if flow.parent == parent && flow.active() => Some(flow.ticket),
-            _ => None,
-        }
-    };
-    match ticket {
-        Some(ticket) => cancel_flow_inner(ticket, reason, now_ms),
-        None => refused_result(VAULT_CREDENTIAL_OUTCOME_ABSENT),
-    }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_credential_snapshot(ticket: u64) -> VaultCredentialSnapshot {
-    let Ok(owner) = healthy_lock() else {
-        return VaultCredentialSnapshot::default();
-    };
-    owner.operation.snapshot(ticket)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(owner) = healthy_lock() else {
+            return VaultCredentialSnapshot::default();
+        };
+        owner.operation.snapshot(ticket)
+    }))
+    .unwrap_or_else(|_| {
+        lock_after_credential_panic();
+        VaultCredentialSnapshot::default()
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_credential_prompt(ticket: u64) -> VaultCredentialPrompt {
-    let Ok(owner) = healthy_lock() else {
-        return VaultCredentialPrompt::default();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(owner) = healthy_lock() else {
+            return VaultCredentialPrompt::default();
+        };
+        owner.operation.prompt(ticket)
+    }))
+    .unwrap_or_else(|_| {
+        lock_after_credential_panic();
+        VaultCredentialPrompt::default()
+    })
+}
+
+fn credential_step_impl(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    if crate::round_api::validate_now_ms(now_ms).is_err() {
+        return invalid_input_result();
+    }
+    let acknowledge = {
+        let Ok(owner) = healthy_lock() else {
+            return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+        };
+        owner
+            .operation
+            .current(ticket)
+            .is_some_and(|flow| flow.active() && flow.phase == Phase::Ack)
     };
-    owner.operation.prompt(ticket)
+    if acknowledge {
+        credential_acknowledge_impl(ticket, now_ms)
+    } else {
+        credential_commit_impl(ticket, now_ms)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn flow_root_present_for_test(ticket: u64) -> bool {
+    healthy_lock().ok().is_some_and(|owner| {
+        owner
+            .operation
+            .current(ticket)
+            .is_some_and(|flow| flow.root.is_some())
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn flow_revoked_material_cleared_for_test(ticket: u64) -> bool {
+    healthy_lock().ok().is_some_and(|owner| {
+        owner.operation.current(ticket).is_some_and(|flow| {
+            flow.root.is_none()
+                && flow.challenge_token.is_none()
+                && flow.grant.is_none()
+                && flow.intent.is_empty()
+                && flow.session.is_empty()
+        })
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn bump_generation_for_test(ticket: u64) -> bool {
+    let Ok(mut owner) = healthy_lock() else {
+        return false;
+    };
+    let Some(flow) = owner.operation.current_mut(ticket) else {
+        return false;
+    };
+    flow.generation = flow.generation.wrapping_add(1);
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn flip_admission_identity_for_test(ticket: u64) -> bool {
+    let Ok(mut owner) = healthy_lock() else {
+        return false;
+    };
+    let Some(flow) = owner.operation.current_mut(ticket) else {
+        return false;
+    };
+    let Some(identity) = flow.admission_identity.as_mut() else {
+        return false;
+    };
+    identity[0] ^= 0xff;
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn flow_secrets_cleared_for_test(ticket: u64) -> bool {
+    healthy_lock().ok().is_some_and(|owner| {
+        owner.operation.current(ticket).is_some_and(|flow| {
+            flow.root.is_none()
+                && flow.wallet_token.is_none()
+                && flow.challenge_token.is_none()
+                && flow.grant.is_none()
+                && flow.intent.is_empty()
+                && flow.session.is_empty()
+        })
+    })
+}
+
+/// Ends the active credential child of a parent work ticket that is finishing.
+pub(super) fn parent_work_ended(parent: u64) {
+    let (child, dropped) = {
+        let Ok(mut owner) = healthy_lock() else {
+            return;
+        };
+        owner
+            .operation
+            .consumed_approvals
+            .retain(|(_, origin)| *origin != parent);
+        if let Some(flow) = owner.operation.flow.as_mut()
+            && flow.parent == parent
+        {
+            flow.consumed_approval = None;
+            flow.drop_grant();
+        }
+        let child = owner.operation.flow.as_ref().and_then(|flow| {
+            (flow.parent == parent && flow.active()).then_some((flow.ticket, flow.now_ms))
+        });
+        let dropped = owner
+            .operation
+            .flow
+            .as_mut()
+            .map_or_else(Vec::new, |flow| std::mem::take(&mut flow.dropped_grants));
+        (child, dropped)
+    };
+    if let Some((ticket, now_ms)) = child {
+        let _ = cancel_flow_inner(ticket, VAULT_CREDENTIAL_REASON_USER, now_ms);
+    }
+    release_pending_grants();
+    release_dropped_grants(dropped);
 }
 
 /// Acknowledges the exact ticket and action revision. An old or foreign
 /// acknowledgement is ignored, never an error. A matching one clears the
 /// current action (and the pending effect) without bumping the revision.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_credential_ack(ticket: u64, revision: u32) -> VaultLifecycleResult {
+fn credential_ack_action_impl(ticket: u64, revision: u32, now_ms: u64) -> VaultLifecycleResult {
     let Ok(mut owner) = healthy_lock() else {
         let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
@@ -2354,146 +3168,211 @@ pub extern "C" fn vault_credential_ack(ticket: u64, revision: u32) -> VaultLifec
     } else {
         flow.outcome
     };
-    result_for(flow, reply, flow.now_ms)
-}
-
-/// One credential lifecycle event (68..=74). The event carries only bounded
-/// status codes; bytes and secrets use the dedicated `vault_credential_*`
-/// function that owns them.
-pub(super) fn credential_event(
-    event: u32,
-    now_ms: u64,
-    facts: u32,
-    arg: u64,
-) -> VaultLifecycleResult {
-    if crate::round_api::validate_now_ms(now_ms).is_err() {
-        return invalid_input_result();
-    }
-    match event {
-        LIFECYCLE_CREDENTIAL_BEGIN => {
-            let encoded = facts & !KNOWN_FACTS;
-            let mask = (0xFF_u32 << 16) | (0x07_u32 << 24) | (0x03_u32 << 27);
-            if encoded & !mask != 0 {
-                return invalid_input_result();
-            }
-            let kind = (facts >> 16) & 0xFF;
-            let purpose = (facts >> 24) & 0x07;
-            let method = (facts >> 27) & 0x03;
-            begin_inner(
-                arg,
-                kind,
-                purpose,
-                0,
-                method,
-                &[],
-                &[],
-                now_ms,
-                facts & KNOWN_FACTS,
-                0,
-            )
-        }
-        LIFECYCLE_CREDENTIAL_SUBMIT => {
-            if facts & !KNOWN_FACTS != 0 {
-                return invalid_input_result();
-            }
-            // The token is a capability and never fits in an event scalar;
-            // callers must use `vault_credential_submit` with the token.
-            let Ok(owner) = healthy_lock() else {
-                return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-            };
-            owner.operation.current(arg).map_or(
-                refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION),
-                |flow| result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms),
-            )
-        }
-        LIFECYCLE_CREDENTIAL_PROMPT_DONE => {
-            if facts & !KNOWN_FACTS != 0 {
-                return invalid_input_result();
-            }
-            vault_credential_prompt_done(arg, VAULT_CREDENTIAL_PROMPT_DONE_CANCEL, now_ms)
-        }
-        LIFECYCLE_CREDENTIAL_WORK_DONE => {
-            let work = facts & 0xFF;
-            let status = (facts >> 8) & 0xFF;
-            if facts & !0xFFFF != 0 {
-                return invalid_input_result();
-            }
-            // No bytes fit an event scalar: byte-bearing work (root, policy,
-            // counter readback/checkpoint) uses `vault_credential_work_done`;
-            // this event carries a status-only failure or biometric retirement.
-            let revision = vault_credential_snapshot(arg).revision;
-            // SAFETY: null with zero length is accepted by the callee.
-            unsafe {
-                vault_credential_work_done(arg, work, status, revision, std::ptr::null(), 0, now_ms)
-            }
-        }
-        LIFECYCLE_CREDENTIAL_CANCEL => cancel_flow_inner(arg, VAULT_CREDENTIAL_REASON_USER, now_ms),
-        LIFECYCLE_CREDENTIAL_REVOKE => {
-            let reason = facts & 0xFF;
-            if facts & !0xFF != 0
-                || !matches!(
-                    reason,
-                    VAULT_CREDENTIAL_REASON_USER
-                        | VAULT_CREDENTIAL_REASON_BACKGROUND
-                        | VAULT_CREDENTIAL_REASON_LOCK
-                        | VAULT_CREDENTIAL_REASON_EXPIRED
-                        | VAULT_CREDENTIAL_REASON_SELECTION_REPLACED
-                        | VAULT_CREDENTIAL_REASON_DETACHED
-                        | VAULT_CREDENTIAL_REASON_CAPTURE
-                )
-            {
-                return invalid_input_result();
-            }
-            let ticket = {
-                let Ok(owner) = healthy_lock() else {
-                    return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-                };
-                owner.operation.flow.as_ref().and_then(|flow| {
-                    (flow.active() && (flow.ticket == arg || flow.parent == arg))
-                        .then_some(flow.ticket)
-                })
-            };
-            match ticket {
-                Some(ticket) => cancel_flow_inner(ticket, reason, now_ms),
-                None => refused_result(VAULT_CREDENTIAL_OUTCOME_ABSENT),
-            }
-        }
-        LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE => {
-            let outcome = facts & 0xFF;
-            if facts & !0xFF != 0 {
-                return invalid_input_result();
-            }
-            let revision = vault_credential_snapshot(arg).revision;
-            if let Ok(owner) = healthy_lock()
-                && let Some(flow) = owner.operation.current(arg)
-                && flow.revision != revision
-            {
-                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION, now_ms);
-            }
-            biometric_done_inner(arg, outcome, now_ms)
-        }
-        _ => invalid_input_result(),
-    }
+    result_for(flow, reply, now_ms.max(flow.now_ms))
 }
 
 /// Repeats the pending credential effect after any ordinary lifecycle event
 /// and adds the credential deadline to the single wake when due.
 pub(super) fn credential_follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        return;
-    };
-    if owner.operation.follow(now_ms) {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
-    }
-    let wake = owner.operation.wake(now_ms);
-    if let Some(wake) = wake {
-        result.wake_ms = if result.wake_ms == 0 {
-            wake
-        } else {
-            result.wake_ms.min(wake)
+    let dropped = {
+        let Ok(mut owner) = healthy_lock() else {
+            return;
         };
-    }
+        if owner.operation.follow(now_ms) {
+            result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+        }
+        let wake = owner.operation.wake(now_ms);
+        if let Some(wake) = wake {
+            result.wake_ms = if result.wake_ms == 0 {
+                wake
+            } else {
+                result.wake_ms.min(wake)
+            };
+        }
+        owner
+            .operation
+            .flow
+            .as_mut()
+            .map_or_else(Vec::new, |flow| std::mem::take(&mut flow.dropped_grants))
+    };
+    release_dropped_grants(dropped);
 }
 
 #[cfg(test)]
 mod tests;
+
+fn lock_after_credential_panic() {
+    crate::wallet_api::invalidate_pending();
+    let _ = crate::wallet_selection::lock();
+}
+
+/// Runs one credential C ABI call under the shared panic wrapper. A panic is
+/// contained, the wallet is invalidated and locked, and the caller receives an
+/// explicit failure instead of aborting the process.
+fn guarded_lifecycle(
+    now_ms: u64,
+    call: impl FnOnce() -> VaultLifecycleResult,
+) -> VaultLifecycleResult {
+    let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut result = call();
+        super::lifecycle::merge_credential_result(now_ms, &mut result);
+        result
+    })) {
+        Ok(result) => result,
+        Err(_) => {
+            lock_after_credential_panic();
+            let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+            result.status = VaultNativeStatus::Internal;
+            result
+        }
+    };
+    release_pending_grants();
+    result
+}
+
+/// Starts a credential flow on the exact registered work ticket.
+/// # Safety
+/// `intent`, `session`, and `clock` must be null or readable for their stated
+/// bounded lengths during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_credential_begin(
+    ticket: u64,
+    kind: u32,
+    purpose: u32,
+    parent: u64,
+    method: u32,
+    intent: *const u8,
+    intent_len: usize,
+    session: *const u8,
+    session_len: usize,
+    now_ms: u64,
+    facts: u32,
+    expected_signing_policy: u32,
+    clock: *const u8,
+    clock_len: usize,
+) -> VaultLifecycleResult {
+    guarded_lifecycle(now_ms, || unsafe {
+        credential_begin_impl(
+            ticket,
+            kind,
+            purpose,
+            parent,
+            method,
+            intent,
+            intent_len,
+            session,
+            session_len,
+            now_ms,
+            facts,
+            expected_signing_policy,
+            clock,
+            clock_len,
+        )
+    })
+}
+
+/// Submits the one-use prompt token without any credential bytes.
+/// # Safety
+/// `token` must be null or readable for `token_len` bytes during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_credential_submit(
+    ticket: u64,
+    token: *const u8,
+    token_len: usize,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    guarded_lifecycle(now_ms, || unsafe {
+        credential_submit_impl(ticket, token, token_len, now_ms)
+    })
+}
+
+/// Borrows the credential and optional setup candidate exactly once.
+/// # Safety
+/// `credential` and `candidate` must be null or readable for their stated
+/// bounded lengths during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_credential_probe(
+    ticket: u64,
+    credential: *const u8,
+    credential_len: usize,
+    candidate: *const u8,
+    candidate_len: usize,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    guarded_lifecycle(now_ms, || unsafe {
+        credential_probe_impl(
+            ticket,
+            credential,
+            credential_len,
+            candidate,
+            candidate_len,
+            now_ms,
+        )
+    })
+}
+
+/// Reports the result of the current native work action.
+/// # Safety
+/// `bytes` must be null or readable for `len` bytes during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_credential_work_done(
+    ticket: u64,
+    work: u32,
+    status: u32,
+    revision: u32,
+    bytes: *const u8,
+    len: usize,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    guarded_lifecycle(now_ms, || unsafe {
+        credential_work_done_impl(ticket, work, status, revision, bytes, len, now_ms)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_prompt_done(
+    ticket: u64,
+    reason: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    guarded_lifecycle(now_ms, || {
+        credential_prompt_done_impl(ticket, reason, now_ms)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_biometric_done(
+    ticket: u64,
+    revision: u32,
+    outcome: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    guarded_lifecycle(now_ms, || {
+        credential_biometric_done_impl(ticket, revision, outcome, now_ms)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_step(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
+    guarded_lifecycle(now_ms, || credential_step_impl(ticket, now_ms))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_cancel(
+    ticket: u64,
+    reason: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    guarded_lifecycle(now_ms, || credential_cancel_impl(ticket, reason, now_ms))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_credential_ack_action(
+    ticket: u64,
+    revision: u32,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    guarded_lifecycle(now_ms, || {
+        credential_ack_action_impl(ticket, revision, now_ms)
+    })
+}

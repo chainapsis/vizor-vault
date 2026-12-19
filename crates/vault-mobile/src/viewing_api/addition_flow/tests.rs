@@ -825,6 +825,7 @@ fn active_credential_flow_and_addition_refuse_each_other() {
     let (_root, _doc) = test_wallet_root_and_doc(1);
     let ticket = setup_active_ticket(1_000);
     let credential = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let clock = [1u8; 24];
     let begun = unsafe {
         crate::vault_credential_begin(
             credential,
@@ -839,6 +840,8 @@ fn active_credential_flow_and_addition_refuse_each_other() {
             1_000,
             FRONT,
             0,
+            clock.as_ptr(),
+            clock.len(),
         )
     };
     assert_eq!(begun.reply, 0);
@@ -859,6 +862,7 @@ fn active_credential_flow_and_addition_refuse_each_other() {
 
     assert_eq!(vault_addition_begin(ticket, 0, 1_010, FRONT).reply, 0);
     let second = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let clock = [1u8; 24];
     let refused = unsafe {
         crate::vault_credential_begin(
             second,
@@ -873,6 +877,8 @@ fn active_credential_flow_and_addition_refuse_each_other() {
             1_010,
             FRONT,
             0,
+            clock.as_ptr(),
+            clock.len(),
         )
     };
     assert_eq!(

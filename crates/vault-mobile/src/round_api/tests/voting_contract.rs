@@ -113,16 +113,8 @@ fn capture_voting_with_authority_faults(
         .collect();
     assert!(fragments.len() > 1);
     // The app's neutral-camera adoption path, then camera-stop and hidden ACK.
-    let neutral = crate::vault_unified_scan_begin();
-    assert_eq!(neutral.status, VaultNativeStatus::Ok);
-    // SAFETY: This public fixture fragment remains readable and immutable for the call.
-    let adopted = unsafe {
-        crate::vault_unified_scan_adopt_round(
-            neutral.lease,
-            fragments[0].as_ptr(),
-            fragments[0].len(),
-        )
-    };
+    let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(&fragments[0]));
+    let adopted = crate::viewing_api::unified_flow::test_adopt_round(ticket);
     assert_eq!(adopted.status, VaultNativeStatus::Pending);
     for (offset, fragment) in fragments[1..].iter().enumerate() {
         // SAFETY: Each public fragment remains readable and immutable for the call.

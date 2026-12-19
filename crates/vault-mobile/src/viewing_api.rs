@@ -12,6 +12,7 @@ pub(super) mod addition_flow;
 pub(super) mod address_flow;
 pub(super) mod admission;
 pub(crate) mod auto_lock;
+pub(super) mod camera;
 pub(super) mod camera_permission;
 mod cleanup_deadline;
 pub(super) mod extra_word;
@@ -26,6 +27,7 @@ pub(super) mod privacy;
 pub(super) mod private_work;
 pub(super) mod session;
 pub(super) mod setup_flow;
+pub mod unified_flow;
 pub(super) mod word_borrow;
 pub use addition_flow::{
     VaultAdditionSnapshot, vault_addition_ack, vault_addition_begin, vault_addition_cancel,
@@ -34,6 +36,7 @@ pub use addition_flow::{
 pub use address_flow::{
     VaultFlowSnapshot, vault_address_verify, vault_flow_fragment, vault_flow_snapshot,
 };
+pub use camera::{VaultCameraSnapshot, vault_camera_reserve, vault_camera_snapshot};
 pub use camera_permission::{VaultPermissionSnapshot, vault_permission_snapshot};
 pub use extra_word::{
     VaultExtraWordSnapshot, vault_extra_word_ack, vault_extra_word_begin, vault_extra_word_cancel,
@@ -230,7 +233,9 @@ pub(super) struct ViewingOwner {
     auto_lock: auto_lock::AutoLock,
     private_work: private_work::Registry,
     address_flows: address_flow::AddressFlows,
+    camera: camera::CameraOwner,
     camera_permission: camera_permission::CameraPermission,
+    pub(super) unified_flows: unified_flow::UnifiedFlows,
     session_control: session::SessionControl,
     privacy_cover: privacy::PrivacyCover,
     pub(super) operation: operation::CredentialOperations,
@@ -526,6 +531,25 @@ pub(super) fn is_poisoned() -> bool {
     VIEWING.get().is_some_and(Mutex::is_poisoned)
 }
 
+#[cfg(test)]
+pub(crate) fn owner_lock_free_for_test() -> bool {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| owner().try_lock().is_ok())
+            .join()
+            .unwrap_or(false)
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn wallet_locked_for_test() -> bool {
+    healthy_lock().ok().is_some_and(|owner| {
+        owner.wallet.is_none()
+            && owner.wallet_identity.is_none()
+            && !owner.session_control.lock_pending()
+    })
+}
+
 /// Used only by worker destructors after dropping their payload/authorization.
 /// Recovering this guard permits drain accounting, never resuming work.
 /// A signing cleanup failed. New work stays refused for this process.
@@ -571,6 +595,9 @@ fn erase_terminal_owned_state() {
     viewing.session_control = std::mem::take(&mut retired_viewing.session_control);
     viewing.privacy_cover = std::mem::take(&mut retired_viewing.privacy_cover);
     viewing.presentation = std::mem::take(&mut retired_viewing.presentation);
+    // A held camera slot survives terminal erase so unhealthy follow paths can
+    // still ask native to close that exact capture.
+    viewing.camera = std::mem::take(&mut retired_viewing.camera);
     viewing.generation = retired_viewing.generation.wrapping_add(1);
     viewing.wallet_epoch = retired_viewing.wallet_epoch;
     // Worker drops release payloads before these counts. Keep them to avoid

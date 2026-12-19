@@ -104,8 +104,21 @@ internal object MultiWalletInventory {
     ): Boolean = owner.acquireUse().use { capacityReached(keys, wallet) }
 
     private fun capacityReached(keys: MultiWalletRootKeys, wallet: WalletNativeClient): Boolean {
-        val (_, flags) = WalletCustody.observe(wallet, keys)
-        if ((flags and WalletObserveFlag.DOCUMENT) == 0) return false
+        val (state, flags) = WalletCustody.observe(wallet, keys)
+        if ((flags and WalletObserveFlag.DOCUMENT) == 0) {
+            // Flags zero is also a read/format failure, never proof of an empty
+            // document. Only definite document-less setup states answer false.
+            when (state) {
+                WalletOrphanCode.ABSENT, WalletOrphanCode.PREPARE_ONLY,
+                WalletOrphanCode.ROOT_ONLY -> return false
+                WalletOrphanCode.CUSTODY_MISSING, WalletOrphanCode.DOCUMENT_ONLY ->
+                    throw VaultFailure(VaultFailureCode.CUSTODY_MISSING)
+                WalletOrphanCode.CORRUPT -> throw VaultFailure(VaultFailureCode.CORRUPT)
+                WalletOrphanCode.INTERRUPTED_SETUP, WalletOrphanCode.UNAVAILABLE,
+                WalletOrphanCode.UNCERTAIN -> throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                else -> throw VaultFailure(VaultFailureCode.CORRUPT)
+            }
+        }
         return wallet.call(16, *WalletPackets.capacity()).use { hint ->
             if (hint.outcome != 0 || hint.extra.size != 1 || hint.extra[0] !in 0.toByte()..1.toByte()) {
                 throw VaultFailure(VaultFailureCode.CORRUPT)

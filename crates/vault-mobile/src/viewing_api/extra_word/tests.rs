@@ -1432,6 +1432,7 @@ fn active_credential_flow_and_extra_word_refuse_each_other() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, _payload) = setup_base(1_000);
     let credential = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let clock = [1u8; 24];
     let begun = unsafe {
         crate::vault_credential_begin(
             credential,
@@ -1446,6 +1447,8 @@ fn active_credential_flow_and_extra_word_refuse_each_other() {
             1_000,
             FRONT,
             0,
+            clock.as_ptr(),
+            clock.len(),
         )
     };
     assert_eq!(begun.reply, 0);
@@ -1472,6 +1475,7 @@ fn active_credential_flow_and_extra_word_refuse_each_other() {
 
     assert_eq!(vault_extra_word_begin(ticket, 1_010, FRONT).reply, 0);
     let second = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let clock = [1u8; 24];
     let refused = unsafe {
         crate::vault_credential_begin(
             second,
@@ -1486,6 +1490,8 @@ fn active_credential_flow_and_extra_word_refuse_each_other() {
             1_010,
             FRONT,
             0,
+            clock.as_ptr(),
+            clock.len(),
         )
     };
     assert_eq!(

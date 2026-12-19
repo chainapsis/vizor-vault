@@ -104,16 +104,27 @@ enum {
 #define VAULT_LIFECYCLE_PERMISSION_DENIED 44u
 #define VAULT_LIFECYCLE_PERMISSION_FAILED 45u
 #define VAULT_LIFECYCLE_USER_LEAVE 46u
-#define VAULT_LIFECYCLE_CREDENTIAL_BEGIN 68u
-#define VAULT_LIFECYCLE_CREDENTIAL_SUBMIT 69u
-#define VAULT_LIFECYCLE_CREDENTIAL_PROMPT_DONE 70u
-#define VAULT_LIFECYCLE_CREDENTIAL_WORK_DONE 71u
-#define VAULT_LIFECYCLE_CREDENTIAL_CANCEL 72u
-#define VAULT_LIFECYCLE_CREDENTIAL_REVOKE 73u
-#define VAULT_LIFECYCLE_CREDENTIAL_BIOMETRIC_DONE 74u
-#define VAULT_LIFECYCLE_SETUP_FLOW_END 81u
-#define VAULT_LIFECYCLE_SETUP_SUSPEND 82u
-#define VAULT_LIFECYCLE_SETUP_RESUME 83u
+#define VAULT_LIFECYCLE_UNIFIED_SCAN_START 47u
+#define VAULT_LIFECYCLE_UNIFIED_CAMERA_QUIET 48u
+#define VAULT_LIFECYCLE_UNIFIED_CAMERA_CLOSED 49u
+#define VAULT_LIFECYCLE_UNIFIED_SELECTED 50u
+#define VAULT_LIFECYCLE_UNIFIED_WORK_FAILED 51u
+#define VAULT_LIFECYCLE_UNIFIED_SELECTION_SEEN 52u
+#define VAULT_LIFECYCLE_UNIFIED_CANCEL 53u
+#define VAULT_LIFECYCLE_UNIFIED_CANCELLED_HIDDEN 54u
+#define VAULT_LIFECYCLE_UNIFIED_SELECTED_RETIRED 55u
+#define VAULT_LIFECYCLE_UNIFIED_EFFECTS_DONE 56u
+#define VAULT_LIFECYCLE_CAMERA_START 57u
+#define VAULT_LIFECYCLE_CAMERA_OPENED 58u
+#define VAULT_LIFECYCLE_CAMERA_STREAMING 59u
+#define VAULT_LIFECYCLE_CAMERA_FENCED 60u
+#define VAULT_LIFECYCLE_CAMERA_REBOUND 61u
+#define VAULT_LIFECYCLE_CAMERA_RELEASED 62u
+#define VAULT_LIFECYCLE_CAMERA_DISPOSED 63u
+#define VAULT_LIFECYCLE_CAMERA_CAPTURE_CLOSED 64u
+#define VAULT_LIFECYCLE_CAMERA_HIDDEN 65u
+#define VAULT_LIFECYCLE_CAMERA_WORK_FAILED 66u
+#define VAULT_LIFECYCLE_CAMERA_EFFECTS_DONE 67u
 #define VAULT_LIFECYCLE_EFFECT_COVER 1u
 #define VAULT_LIFECYCLE_EFFECT_RETIRE 2u
 #define VAULT_LIFECYCLE_EFFECT_END_OWNERS 4u
@@ -137,14 +148,21 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE 1048576u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED 2097152u
 #define VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED 4194304u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_FENCE 8388608u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_CLOSE 16777216u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER 33554432u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE 67108864u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED 134217728u
+#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CAMERA_REGISTER 268435456u
+#define VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED 536870912u
 #define VAULT_LIFECYCLE_EFFECT_CREDENTIAL_CHANGED 1073741824u
-#define VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED 2147483648u
 #define VAULT_CREDENTIAL_KIND_UNLOCK 1u
 #define VAULT_CREDENTIAL_KIND_DELETE 2u
 #define VAULT_CREDENTIAL_KIND_SETUP 3u
 #define VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL 4u
 #define VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL 5u
 #define VAULT_CREDENTIAL_KIND_PHRASE_VIEW 6u
+#define VAULT_CREDENTIAL_KIND_NETWORK_SWITCH 7u
 #define VAULT_CREDENTIAL_PURPOSE_UNLOCK 1u
 #define VAULT_CREDENTIAL_PURPOSE_CURRENT 2u
 #define VAULT_CREDENTIAL_PURPOSE_SET 3u
@@ -166,20 +184,19 @@ enum {
 #define VAULT_CREDENTIAL_ACTION_PROMPT 1u
 #define VAULT_CREDENTIAL_ACTION_ROOT_READ 2u
 #define VAULT_CREDENTIAL_ACTION_POLICY_READ 4u
-#define VAULT_CREDENTIAL_ACTION_COUNTER_WRITE 8u
 #define VAULT_CREDENTIAL_ACTION_PROBE 16u
-#define VAULT_CREDENTIAL_ACTION_SETTLEMENT_CHECKPOINT 32u
 #define VAULT_CREDENTIAL_ACTION_BIOMETRIC 64u
 #define VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC 128u
-#define VAULT_CREDENTIAL_ACTION_COMMIT 256u
-#define VAULT_CREDENTIAL_ACTION_ACK 512u
+#define VAULT_CREDENTIAL_ACTION_STEP 256u
 #define VAULT_CREDENTIAL_ACTION_CANCEL 1024u
+#define VAULT_CREDENTIAL_ACTION_RETIRE_LOG 2048u
+#define VAULT_CREDENTIAL_ACTION_REMOVE_ENROLLMENT 4096u
 #define VAULT_CREDENTIAL_WORK_NONE 0u
 #define VAULT_CREDENTIAL_WORK_ROOT_READ 1u
 #define VAULT_CREDENTIAL_WORK_POLICY_READ 2u
-#define VAULT_CREDENTIAL_WORK_COUNTER_WRITE 3u
-#define VAULT_CREDENTIAL_WORK_SETTLEMENT_CHECKPOINT 4u
 #define VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE 5u
+#define VAULT_CREDENTIAL_WORK_LOG_RETIRE 6u
+#define VAULT_CREDENTIAL_WORK_ENROLLMENT_REMOVE 7u
 #define VAULT_CREDENTIAL_WORK_RESULT_OK 0u
 #define VAULT_CREDENTIAL_WORK_RESULT_FAILED 1u
 #define VAULT_CREDENTIAL_WORK_RESULT_UNREADABLE 2u
@@ -232,166 +249,6 @@ enum {
 #define VAULT_CREDENTIAL_REASON_CAPTURE 7u
 #define VAULT_CREDENTIAL_PROMPT_DONE_BACK 1u
 #define VAULT_CREDENTIAL_PROMPT_DONE_CANCEL 2u
-#define VAULT_SETUP_MODE_CREATE 1u
-#define VAULT_SETUP_MODE_RESTORE 2u
-#define VAULT_SETUP_PHASE_CHOICE 1u
-#define VAULT_SETUP_PHASE_CREDENTIAL 2u
-#define VAULT_SETUP_PHASE_INTRODUCTION 3u
-#define VAULT_SETUP_PHASE_WORDS_READY 4u
-#define VAULT_SETUP_PHASE_QUIZ_READY 5u
-#define VAULT_SETUP_PHASE_EXHAUSTED 6u
-#define VAULT_SETUP_PHASE_CONFIRMED 7u
-#define VAULT_SETUP_PHASE_SAVING 8u
-#define VAULT_SETUP_PHASE_RESTORE_INPUT 9u
-#define VAULT_SETUP_PHASE_COMPLETED 10u
-#define VAULT_SETUP_PHASE_CANCELLED 11u
-#define VAULT_SETUP_PHASE_CANCELLED_AFTER_BACKUP_EXHAUSTION 12u
-#define VAULT_SETUP_PHASE_FAILED 13u
-#define VAULT_SETUP_OUTCOME_NONE 0u
-#define VAULT_SETUP_OUTCOME_COMPLETED 1u
-#define VAULT_SETUP_OUTCOME_CANCELLED 2u
-#define VAULT_SETUP_OUTCOME_BACKUP_EXHAUSTED 3u
-#define VAULT_SETUP_OUTCOME_STORAGE 4u
-#define VAULT_SETUP_OUTCOME_EXPIRED 5u
-#define VAULT_SETUP_OUTCOME_INACTIVE 6u
-#define VAULT_SETUP_OUTCOME_UNAVAILABLE 7u
-#define VAULT_SETUP_OUTCOME_BUSY 8u
-#define VAULT_SETUP_OUTCOME_STALE 9u
-#define VAULT_SETUP_OUTCOME_INVALID_REQUEST 10u
-#define VAULT_SETUP_OUTCOME_REWOUND 11u
-#define VAULT_SETUP_OUTCOME_DENIED 12u
-#define VAULT_SETUP_OUTCOME_INTERRUPTED 13u
-#define VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN 14u
-#define VAULT_SETUP_OUTCOME_INVALID_WORDS 15u
-#define VAULT_SETUP_OUTCOME_ABSENT 16u
-#define VAULT_SETUP_OUTCOME_CLOSED 17u
-#define VAULT_SETUP_REFUSAL_NONE 0u
-#define VAULT_SETUP_REFUSAL_STORAGE 1u
-#define VAULT_SETUP_REFUSAL_EXPIRED 2u
-#define VAULT_SETUP_REFUSAL_INACTIVE 3u
-#define VAULT_SETUP_REFUSAL_UNAVAILABLE 4u
-#define VAULT_SETUP_REFUSAL_DENIED 5u
-#define VAULT_SETUP_ACTION_PROMPT 1u
-#define VAULT_SETUP_ACTION_WORK 2u
-#define VAULT_SETUP_ACTION_SECRET_ERASE 4u
-#define VAULT_SETUP_ACTION_RETIRE 32u
-#define VAULT_SETUP_COMMAND_CHOOSE_METHOD 1u
-#define VAULT_SETUP_COMMAND_REVEAL_WORDS 2u
-#define VAULT_SETUP_COMMAND_SHOW_WORDS_AGAIN 3u
-#define VAULT_SETUP_COMMAND_BEGIN_QUIZ 4u
-#define VAULT_SETUP_COMMAND_SAVE 5u
-#define VAULT_SETUP_COMMAND_RESUME_DISPLAY 6u
-#define VAULT_SETUP_COMMAND_ADVANCE_WORDS 7u
-#define VAULT_SETUP_COMMAND_CHOOSE_QUIZ 8u
-#define VAULT_SETUP_COMMAND_BACK 9u
-#define VAULT_SETUP_COMMAND_CANCEL 10u
-#define VAULT_SETUP_COMMAND_INPUT_CANCEL 11u
-#define VAULT_SETUP_WORK_NONE 0u
-#define VAULT_SETUP_WORK_DRAFT_WORDS 1u
-#define VAULT_SETUP_WORK_QUIZ_CHOICES 2u
-#define VAULT_SETUP_WORK_SAVE_PREPARE 3u
-#define VAULT_SETUP_WORK_SAVE_STAGE 4u
-#define VAULT_SETUP_WORK_BIOMETRIC_BIND 5u
-#define VAULT_SETUP_WORK_SAVE_COMMIT 6u
-#define VAULT_SETUP_WORK_SAVE_ACK 7u
-#define VAULT_SETUP_WORK_RESULT_OK 0u
-#define VAULT_SETUP_WORK_RESULT_FAILED 1u
-#define VAULT_SETUP_WORK_RESULT_STORAGE 2u
-#define VAULT_SETUP_WORK_RESULT_UNCERTAIN 3u
-#define VAULT_SETUP_WORK_RESULT_LOST 4u
-#define VAULT_SETUP_WORK_RESULT_MISMATCH 5u
-#define VAULT_SETUP_WORK_RESULT_SKIPPED 6u
-#define VAULT_SETUP_WORK_RESULT_PENDING 7u
-#define VAULT_SETUP_FLAG_SUSPENDED 1u
-#define VAULT_SETUP_FLAG_QUIZ_PROTECTED 2u
-#define VAULT_SETUP_FLAG_WORDS_RELEASED 4u
-#define VAULT_SETUP_FLAG_INPUT_ACTIVE 8u
-#define VAULT_SETUP_FLAG_BIOMETRICS 16u
-#define VAULT_SETUP_FLAG_CREDENTIAL_ACCEPTED 32u
-#define VAULT_SETUP_FLAG_CREDENTIAL_REWOUND 64u
-#define VAULT_SETUP_FLAG_BORROW_OPEN 128u
-#define VAULT_SETUP_FLAG_SAVE_COMMITTED 256u
-#define VAULT_SETUP_FLAG_RETIRED 512u
-#define VAULT_SETUP_FEEDBACK_NONE 0u
-#define VAULT_SETUP_FEEDBACK_INVALID_WORDS 1u
-#define VAULT_SETUP_FEEDBACK_BIOMETRIC_SKIPPED 2u
-#define VAULT_SETUP_METHOD_PIN 1u
-#define VAULT_SETUP_METHOD_PASSWORD 2u
-#define VAULT_EXTRA_WORD_PHASE_INPUT 1u
-#define VAULT_EXTRA_WORD_PHASE_PREPARING 2u
-#define VAULT_EXTRA_WORD_PHASE_COMMITTING 3u
-#define VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP 4u
-#define VAULT_EXTRA_WORD_PHASE_CANCELLING 5u
-#define VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT 6u
-#define VAULT_EXTRA_WORD_PHASE_OPENED 7u
-#define VAULT_EXTRA_WORD_PHASE_CANCELLED 8u
-#define VAULT_EXTRA_WORD_PHASE_CLOSED 9u
-#define VAULT_EXTRA_WORD_PHASE_FAILED 10u
-#define VAULT_EXTRA_WORD_ACTION_INPUT 1u
-#define VAULT_EXTRA_WORD_ACTION_PREPARE 2u
-#define VAULT_EXTRA_WORD_ACTION_COMMIT 4u
-#define VAULT_EXTRA_WORD_ACTION_CANCEL 8u
-#define VAULT_EXTRA_WORD_ACTION_CLOSE_CONTEXT 16u
-#define VAULT_EXTRA_WORD_ACTION_RETIRE 32u
-#define VAULT_EXTRA_WORD_FEEDBACK_NONE 0u
-#define VAULT_EXTRA_WORD_FEEDBACK_MISMATCH 1u
-#define VAULT_EXTRA_WORD_FEEDBACK_INVALID 2u
-#define VAULT_EXTRA_WORD_FEEDBACK_LIMIT 3u
-#define VAULT_EXTRA_WORD_OUTCOME_NONE 0u
-#define VAULT_EXTRA_WORD_OUTCOME_OPENED 1u
-#define VAULT_EXTRA_WORD_OUTCOME_CANCELLED 2u
-#define VAULT_EXTRA_WORD_OUTCOME_CLOSED 3u
-#define VAULT_EXTRA_WORD_OUTCOME_ABSENT 4u
-#define VAULT_EXTRA_WORD_OUTCOME_BUSY 5u
-#define VAULT_EXTRA_WORD_OUTCOME_INACTIVE 6u
-#define VAULT_EXTRA_WORD_OUTCOME_EXPIRED 7u
-#define VAULT_EXTRA_WORD_OUTCOME_DENIED 8u
-#define VAULT_EXTRA_WORD_OUTCOME_UNAVAILABLE 9u
-#define VAULT_EXTRA_WORD_OUTCOME_STORAGE 10u
-#define VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN 11u
-#define VAULT_EXTRA_WORD_OUTCOME_STALE 12u
-#define VAULT_EXTRA_WORD_OUTCOME_INVALID_REQUEST 13u
-#define VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY 1u
-#define VAULT_EXTRA_WORD_FLAG_CONTEXT_ACTIVE 2u
-#define VAULT_EXTRA_WORD_FLAG_RETRYING 4u
-#define VAULT_EXTRA_WORD_FLAG_CLOSING_AFTER_INPUT 8u
-#define VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN 16u
-#define VAULT_EXTRA_WORD_FLAG_RETIRED 32u
-#define VAULT_ADDITION_PHASE_CAPACITY 1u
-#define VAULT_ADDITION_PHASE_TRANSFERRING 2u
-#define VAULT_ADDITION_PHASE_LOCKING 3u
-#define VAULT_ADDITION_PHASE_LOCKED 4u
-#define VAULT_ADDITION_PHASE_FULL 5u
-#define VAULT_ADDITION_PHASE_CANCELLED 6u
-#define VAULT_ADDITION_PHASE_FAILED 7u
-#define VAULT_ADDITION_ACTION_CHECK_CAPACITY 1u
-#define VAULT_ADDITION_ACTION_TRANSFER 2u
-#define VAULT_ADDITION_ACTION_LOCK 4u
-#define VAULT_ADDITION_ACTION_RETIRE 8u
-#define VAULT_ADDITION_OUTCOME_NONE 0u
-#define VAULT_ADDITION_OUTCOME_LOCKED 1u
-#define VAULT_ADDITION_OUTCOME_FULL 2u
-#define VAULT_ADDITION_OUTCOME_CANCELLED 3u
-#define VAULT_ADDITION_OUTCOME_BUSY 4u
-#define VAULT_ADDITION_OUTCOME_INACTIVE 5u
-#define VAULT_ADDITION_OUTCOME_STALE 6u
-#define VAULT_ADDITION_OUTCOME_STORAGE 7u
-#define VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN 8u
-#define VAULT_ADDITION_OUTCOME_ABSENT 9u
-#define VAULT_ADDITION_OUTCOME_INVALID_REQUEST 10u
-#define VAULT_ADDITION_FLAG_PAINTED 1u
-#define VAULT_ADDITION_FLAG_CLEANUP_UNCERTAIN 2u
-#define VAULT_ADDITION_FLAG_LOCK_OWED 4u
-#define VAULT_ADDITION_FLAG_RETIRED 8u
-#define VAULT_SETUP_CAUSE_NONE 0u
-#define VAULT_SETUP_CAUSE_CANCELLED 1u
-#define VAULT_SETUP_CAUSE_INTERRUPTED 2u
-#define VAULT_SETUP_CAUSE_UNAVAILABLE 3u
-#define VAULT_SETUP_CAUSE_EXPIRED 4u
-#define VAULT_SETUP_CAUSE_CAPTURE 5u
-#define VAULT_SETUP_CAUSE_EXPOSURE 6u
-#define VAULT_SETUP_BORROW_KIND_WORDS 1u
-#define VAULT_SETUP_BORROW_KIND_QUIZ 2u
 #define VAULT_FLOW_SCANNING 1u
 #define VAULT_FLOW_STOPPING 2u
 #define VAULT_FLOW_CANDIDATE 3u
@@ -399,6 +256,43 @@ enum {
 #define VAULT_FLOW_CLOSING 6u
 #define VAULT_FLOW_DRAINED 7u
 #define VAULT_FLOW_CLOSED 8u
+#define VAULT_UNIFIED_PHASE_NONE 0u
+#define VAULT_UNIFIED_PHASE_SCANNING 1u
+#define VAULT_UNIFIED_PHASE_STOPPING 2u
+#define VAULT_UNIFIED_PHASE_CANDIDATE 3u
+#define VAULT_UNIFIED_PHASE_TRANSFERRING 4u
+#define VAULT_UNIFIED_PHASE_HANDOFF 5u
+#define VAULT_UNIFIED_PHASE_PASSIVE 6u
+#define VAULT_UNIFIED_PHASE_CLOSING 7u
+#define VAULT_UNIFIED_PHASE_DRAINED 8u
+#define VAULT_UNIFIED_PHASE_CLOSED 9u
+#define VAULT_UNIFIED_KIND_NONE 0u
+#define VAULT_UNIFIED_KIND_ADDRESS 1u
+#define VAULT_UNIFIED_KIND_REQUEST 2u
+#define VAULT_FLOW_CODE_NONE 0u
+#define VAULT_FLOW_CODE_UNSUPPORTED_QR 1u
+#define VAULT_FLOW_CODE_PAYMENT_LINK 2u
+#define VAULT_FLOW_CODE_ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK 6u
+#define VAULT_FLOW_CODE_CANCELLED 9u
+#define VAULT_FLOW_CODE_UNAVAILABLE 12u
+#define VAULT_FLOW_CODE_STORAGE 14u
+#define VAULT_FLOW_CODE_NATIVE 15u
+#define VAULT_FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED 16u
+#define VAULT_FLOW_FLAG_CONSUMED 1u
+#define VAULT_FLOW_FLAG_MAILBOX_SCANNING 16u
+#define VAULT_FLOW_FLAG_MAILBOX_READY 32u
+#define VAULT_FLOW_FLAG_MAILBOX_ERROR 64u
+#define VAULT_FLOW_FLAG_MAILBOX_REVOKED 128u
+#define VAULT_FLOW_FLAG_MAILBOX_RETIRED 256u
+#define VAULT_FLOW_CONSUME_CONSUMED 1u
+#define VAULT_FLOW_CONSUME_CHANGED 2u
+#define VAULT_FLOW_CONSUME_BUSY 3u
+#define VAULT_FLOW_CONSUME_ABSENT 4u
+#define VAULT_FLOW_REPORT_PROGRESS 1u
+#define VAULT_FLOW_REPORT_READY 2u
+#define VAULT_FLOW_REPORT_FAILURE 3u
+#define VAULT_FLOW_REPORT_REVOKED 4u
+#define VAULT_FLOW_REPORT_FLOW_FAILURE 6u
 #define VAULT_LIFECYCLE_REPLY_LOCKED 1u
 #define VAULT_LIFECYCLE_REPLY_BUSY 2u
 #define VAULT_LIFECYCLE_REPLY_STORAGE 3u
@@ -427,6 +321,7 @@ enum {
 #define VAULT_LIFECYCLE_FLAG_ADMITTED 1u
 #define VAULT_LIFECYCLE_FLAG_DRAIN 2u
 #define VAULT_LIFECYCLE_FLAG_USER_LEAVE_CONSUMED 4u
+#define VAULT_LIFECYCLE_FLAG_SELECTED_MAILBOX 8u
 #define VAULT_CAMERA_OS_NOT_DETERMINED 1u
 #define VAULT_CAMERA_OS_DENIED 2u
 #define VAULT_CAMERA_OS_RESTRICTED 3u
@@ -436,6 +331,36 @@ enum {
 #define VAULT_PERMISSION_PHASE_PROMPT 2u
 #define VAULT_PERMISSION_PHASE_COMPLETE 3u
 #define VAULT_PERMISSION_PHASE_REVOKED 4u
+#define VAULT_CAMERA_PHASE_NONE 0u
+#define VAULT_CAMERA_PHASE_REGISTERED 1u
+#define VAULT_CAMERA_PHASE_RESERVED 2u
+#define VAULT_CAMERA_PHASE_STARTING 3u
+#define VAULT_CAMERA_PHASE_OPENED 4u
+#define VAULT_CAMERA_PHASE_STREAMING 5u
+#define VAULT_CAMERA_PHASE_PAUSED 6u
+#define VAULT_CAMERA_PHASE_FENCING 7u
+#define VAULT_CAMERA_PHASE_FENCED 8u
+#define VAULT_CAMERA_PHASE_HANDOFF 9u
+#define VAULT_CAMERA_PHASE_ACTIVE 10u
+#define VAULT_CAMERA_PHASE_CLOSING 11u
+#define VAULT_CAMERA_PHASE_CLOSED 12u
+#define VAULT_CAMERA_PHASE_RELEASING 13u
+#define VAULT_CAMERA_PHASE_HANDOFF_FAULT 14u
+#define VAULT_CAMERA_PHASE_CLEANUP_FAULT 15u
+#define VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS 1u
+#define VAULT_CAMERA_PURPOSE_UNIFIED 2u
+#define VAULT_CAMERA_PURPOSE_REQUEST_REVIEW 3u
+#define VAULT_CAMERA_ACTION_RUN 1u
+#define VAULT_CAMERA_ACTION_PAUSE 2u
+#define VAULT_CAMERA_ACTION_RESUME 4u
+#define VAULT_CAMERA_ACTION_FENCE 8u
+#define VAULT_CAMERA_ACTION_REBIND 16u
+#define VAULT_CAMERA_ACTION_FIRST_FRAME 32u
+#define VAULT_CAMERA_ACTION_TORCH 64u
+#define VAULT_CAMERA_ACTION_RELEASE_HOST 128u
+#define VAULT_CAMERA_FAULT_NONE 0u
+#define VAULT_CAMERA_FAULT_HANDOFF 1u
+#define VAULT_CAMERA_FAULT_CLEANUP 2u
 #define VAULT_PRIVACY_BIND 1u
 #define VAULT_PRIVACY_PROTECT 2u
 #define VAULT_PRIVACY_OBSERVE 3u
@@ -489,6 +414,9 @@ enum {
 #define VAULT_FACT_DEVICE_SAFE 1024u
 #define VAULT_FACT_STALE 2048u
 #define VAULT_FACT_CAMERA_RETAINED 8192u
+#define VAULT_FACT_ADDRESS_ONLY 16384u
+#define VAULT_FACT_DELIBERATE 32768u
+#define VAULT_FACT_CAPTURE_CLOSED 65536u
 #define VAULT_ADMISSION_OK 0u
 #define VAULT_ADMISSION_STORAGE 1u
 #define VAULT_ADMISSION_INACTIVE 2u
@@ -526,6 +454,7 @@ enum {
 #define VAULT_QUIZ_EXHAUSTED 3u
 #define VAULT_QUIZ_COMPLETE 4u
 #define VAULT_LIMIT_PROTECTED_ACTION_MS 120000u
+#define VAULT_LIMIT_CAMERA_START_MS 10000u
 #define VAULT_LIMIT_SETUP_DRAFT_MS 300000u
 #define VAULT_LIMIT_WALLET_DOCUMENT_BYTES 1652u
 #define VAULT_LIMIT_WALLET_COUNTER_BYTES 128u
@@ -995,18 +924,14 @@ VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle
 uint32_t vault_round_conceal_request(VaultNativeToken request_retire);
 uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);
 
-/* One neutral camera owner transferred exactly once into address verification
- * or round-zero request intake. Adoption invalidates the neutral token. Round
- * adoption returns a fresh selected token. Address adoption returns a status
- * and starts an address check on the unified scan's own live work ticket.
- * Invalid coarse input leaves neutral ownership live. Round adoption replays
- * the supplied first fragment once and returns post-replay frame_state 1, 2 or
- * 3; it does not acknowledge camera stop or hidden presentation. */
-VaultNativeLeaseResult vault_unified_scan_begin(void);
-uint32_t vault_unified_scan_adopt_address(VaultNativeToken neutral,
-    uint64_t ticket, const uint8_t *address, size_t len);
-VaultRoundScanResult vault_unified_scan_adopt_round(
-    VaultNativeToken neutral, const uint8_t *fragment, size_t len);
+/* Exact transfer of the candidate Rust classified for one unified-scan work
+ * ticket into address verification or round-zero request intake. Round
+ * adoption returns a fresh selected token and returns post-replay frame_state
+ * 1, 2 or 3; it does not acknowledge camera stop or hidden presentation.
+ * Address adoption returns a status and starts an address check on the same
+ * live ticket. Native passes no candidate bytes. */
+uint32_t vault_unified_scan_adopt_address(uint64_t ticket);
+VaultRoundScanResult vault_unified_scan_adopt_round(uint64_t ticket);
 
 /* Native recovery UI only. Creation, restoration and backup editing are
  * untimed while pending; reset/background clears the exact draft.
@@ -1153,24 +1078,28 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
 /* Credential operation owner. The additive surface keeps VaultFlowSnapshot
  * unchanged and owns one effect bit, CREDENTIAL_CHANGED (bit 30). Native reads
  * VaultCredentialSnapshot, executes the ordered VAULT_CREDENTIAL_ACTION_* bits,
- * reports the event/work result, and acknowledges the exact ticket and action
- * revision with vault_credential_ack; an old or foreign acknowledgement is
- * ignored. Rust repeats the effect until that acknowledgement. The original
- * 120-second deadline uses now_ms (the sleep-inclusive clock) and is never
- * renewed by a retry or rewind. Secrets (PIN, password, unwrapped root) enter
- * only through one bounded call, live in zeroizing storage, and are consumed
- * once; no secret appears in a snapshot, effect, reply, log or debug output.
+ * reports the work result, and acknowledges the exact ticket and action
+ * revision with vault_credential_ack_action; an old or foreign acknowledgement
+ * is ignored. Rust repeats the effect until that acknowledgement. One worker
+ * call, vault_credential_step, performs the wallet commit and ACK steps for
+ * the current STEP action. The original 120-second deadline uses now_ms (the
+ * sleep-inclusive clock) and is never renewed by a retry or rewind. Secrets
+ * (PIN, password, unwrapped root) enter only through one bounded call, live in
+ * zeroizing storage, and are consumed once; no secret appears in a snapshot,
+ * effect, reply, log or debug output.
  *
- * Events 68..=74 are fresh credential lifecycle events; events 15 and 35..=40
- * keep their existing meanings. vault_credential_submit carries a one-use
- * token only; vault_credential_probe is the one credential/candidate borrow.
- * vault_credential_work returns bounded work bytes from the exact live flow.
- * Every call replies with an explicit VAULT_CREDENTIAL_OUTCOME_* code; native
- * never derives an answer from effect bits or a later phase read. */
+ * vault_credential_submit carries a one-use token only; vault_credential_probe
+ * is the one credential/candidate borrow. vault_credential_work returns
+ * bounded work bytes from the exact live flow; vault_credential_work_done and
+ * vault_credential_biometric_done accept only the current action revision.
+ * Ending a setup or signing parent with vault_work_end cancels its active
+ * credential child inside Rust. Every call replies with an explicit
+ * VAULT_CREDENTIAL_OUTCOME_* code; native never derives an answer from effect
+ * bits or a later phase read. */
 typedef struct VaultCredentialSnapshot {
   uint64_t ticket; /* credential flow ticket; zero for an unknown ticket */
   uint32_t action; /* ordered VAULT_CREDENTIAL_ACTION_* bits */
-  uint32_t revision; /* action revision acknowledged by vault_credential_ack */
+  uint32_t revision; /* action revision acknowledged by vault_credential_ack_action */
   uint32_t outcome; /* VAULT_CREDENTIAL_OUTCOME_*; 0 while active */
 } VaultCredentialSnapshot;
 typedef struct VaultCredentialPrompt {
@@ -1196,7 +1125,8 @@ VaultLifecycleResult vault_credential_begin(uint64_t ticket, uint32_t kind,
     uint32_t purpose, uint64_t parent, uint32_t method,
     const uint8_t *intent, size_t intent_len,
     const uint8_t *session, size_t session_len,
-    uint64_t now_ms, uint32_t facts, uint32_t expected_signing_policy);
+    uint64_t now_ms, uint32_t facts, uint32_t expected_signing_policy,
+    const uint8_t *clock, size_t clock_len);
 VaultLifecycleResult vault_credential_submit(uint64_t ticket,
     const uint8_t *token, size_t token_len, uint64_t now_ms);
 VaultLifecycleResult vault_credential_probe(uint64_t ticket,
@@ -1209,199 +1139,87 @@ VaultLifecycleResult vault_credential_prompt_done(uint64_t ticket,
     uint32_t reason, uint64_t now_ms);
 VaultLifecycleResult vault_credential_biometric_done(uint64_t ticket,
     uint32_t revision, uint32_t outcome, uint64_t now_ms);
-VaultLifecycleResult vault_credential_commit(uint64_t ticket, uint64_t now_ms);
-VaultLifecycleResult vault_credential_acknowledge(uint64_t ticket, uint64_t now_ms);
-VaultLifecycleResult vault_credential_ack(uint64_t ticket, uint32_t revision);
+VaultLifecycleResult vault_credential_step(uint64_t ticket, uint64_t now_ms);
+VaultLifecycleResult vault_credential_ack_action(uint64_t ticket, uint32_t revision,
+    uint64_t now_ms);
 VaultLifecycleResult vault_credential_cancel(uint64_t ticket, uint32_t reason,
     uint64_t now_ms);
-VaultLifecycleResult vault_credential_cancel_parent(uint64_t parent,
-    uint32_t reason, uint64_t now_ms);
-/* Takes the one-use grant/continuation after a completed ACK exactly once. */
-uint32_t vault_credential_take_grant(uint64_t ticket, uint8_t *out);
-
-/* Setup and recovery parent owner. The additive surface keeps
- * VaultFlowSnapshot unchanged and owns one effect bit, SETUP_CHANGED (bit 31).
- * Native reads VaultSetupSnapshot and executes its ordered
- * VAULT_SETUP_ACTION_* bit, calls vault_setup_work for the bounded step bytes,
- * reports the result and acknowledges the exact ticket and action revision
- * with vault_setup_ack; an old or foreign acknowledgement is ignored. Rust
- * repeats the effect until that acknowledgement. Events 80..=84 report setup
- * lifecycle results and carry only scalars; results that need an action
- * revision use the matching vault_setup_* call. Word, quiz and restore-input
- * bytes are borrowed only inside one call and wiped; no token, index, word,
- * quiz choice or credential appears in a snapshot, effect, reply or debug
- * value. The save deadline is 300 seconds on now_ms; a committed settlement
- * byte wins over a late failure code, cancellation or deadline. */
-typedef struct VaultSetupSnapshot {
-  uint64_t ticket; /* setup flow ticket; zero for an unknown ticket */
-  uint32_t phase; /* VAULT_SETUP_PHASE_* */
-  uint32_t action; /* ordered VAULT_SETUP_ACTION_* bit */
-  uint32_t revision; /* action revision acknowledged by vault_setup_ack */
-  uint32_t outcome; /* VAULT_SETUP_OUTCOME_* */
-  uint32_t mode; /* VAULT_SETUP_MODE_* */
-  uint32_t method; /* VAULT_SETUP_METHOD_* */
-  uint32_t feedback; /* VAULT_SETUP_FEEDBACK_* */
-  uint32_t round; /* quiz round 1..=24; zero outside quizReady */
-  uint32_t tries_left; /* quiz tries 1..=3; zero outside quizReady */
-  uint32_t quiz_end; /* 0 or the winning native cause */
-  uint32_t cleanup; /* 0 none, 1 settled, 2 uncertain */
-  uint32_t refusal; /* VAULT_SETUP_REFUSAL_* when failed */
-  uint32_t flags; /* VAULT_SETUP_FLAG_* */
-  uint32_t saving_revision; /* revision that entered saving */
-  uint32_t reserved; /* zero */
-} VaultSetupSnapshot;
-typedef struct VaultSetupWork {
-  uint32_t status; /* VaultNativeStatus value */
-  uint32_t work; /* VAULT_SETUP_WORK_* */
-  uint32_t revision; /* snapshot revision this work belongs to */
-  uint32_t reserved; /* zero */
-  VaultMobileBuffer bytes; /* owned; free with vault_mobile_free */
-} VaultSetupWork;
-VaultSetupSnapshot vault_setup_snapshot(uint64_t ticket);
-VaultSetupWork vault_setup_work(uint64_t ticket);
-VaultLifecycleResult vault_setup_begin(uint64_t ticket, uint32_t mode,
+/* Takes the one-use grant/continuation after a completed step exactly once. */
+uint32_t vault_credential_take_grant(uint64_t ticket, uint8_t *out, uint64_t now_ms);
+/* The process camera slot. One slot exists; native never names a scan alias.
+ * vault_camera_reserve registers a view by live work ticket and view id and
+ * returns the camera id in ticket. CAMERA_CHANGED tells native to read the
+ * current camera with vault_camera_snapshot(0), run actions in the order listed
+ * by VAULT_CAMERA_ACTION_* bits, acknowledge with the revisioned
+ * CAMERA_EFFECTS_DONE event (id in low 32 bits, revision in high 32 bits), and
+ * report CAMERA_CAPTURE_CLOSED/HIDDEN/DISPOSED/RELEASED facts. CAMERA_CLOSE
+ * means close whatever camera this process holds without reading the snapshot;
+ * it repeats until CAMERA_CAPTURE_CLOSED. Every action bit must be safe to run
+ * twice: a repeat can arrive before its acknowledgement, and native executes
+ * the snapshot actions in order then acknowledges the snapshot revision. An
+ * old or unknown acknowledgement is ignored. A cleanup fault is sticky for the
+ * process; an ordinary or handoff fault releases only after closed, hidden and
+ * host release. */
+typedef struct VaultCameraSnapshot {
+  uint64_t ticket; /* camera id; zero without a capture */
+  uint64_t consumer_epoch;
+  uint32_t phase; /* VAULT_CAMERA_PHASE_* */
+  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* */
+  uint32_t actions; /* ordered VAULT_CAMERA_ACTION_* bits */
+  uint32_t refusal; /* VaultNativeStatus value or 0 */
+  uint32_t revision; /* action revision acknowledged by CAMERA_EFFECTS_DONE */
+  uint32_t fault; /* VAULT_CAMERA_FAULT_* */
+} VaultCameraSnapshot;
+VaultCameraSnapshot vault_camera_snapshot(uint64_t camera);
+VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
     uint64_t now_ms, uint32_t facts);
-VaultLifecycleResult vault_setup_action(uint64_t ticket, uint32_t action,
-    uint32_t revision, uint64_t value, uint64_t now_ms, uint32_t facts);
-VaultLifecycleResult vault_setup_ack(uint64_t ticket, uint32_t revision);
-/* Native retired the setup owners; facts carries CLEANUP_FAULT when the
- * retire did not confirm. */
-VaultLifecycleResult vault_setup_effects_done(uint64_t ticket, uint32_t facts,
-    uint64_t now_ms);
-/* One-use recovery input token written to out[32]. */
-uint32_t vault_setup_token(uint64_t ticket, uint8_t *out);
-VaultLifecycleResult vault_setup_submit(uint64_t ticket,
-    const uint8_t *token, size_t token_len,
-    const uint8_t *indices, size_t indices_len, uint64_t now_ms);
-VaultLifecycleResult vault_setup_work_done(uint64_t ticket, uint32_t work,
-    uint32_t status, uint32_t revision, const uint8_t *bytes, size_t len,
-    uint64_t now_ms);
-VaultLifecycleResult vault_setup_erased(uint64_t ticket, uint32_t revision,
-    uint32_t cause, uint8_t clean, uint64_t now_ms);
-
-/* ---------------------------------------------------------------------------
- * Extra-word input, hidden-context open/close and Wallet-addition hand-over.
- *
- * Both additive owners reuse VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED (bit 31) and
- * its snapshot/ack rule. Bit 31 is shared with the setup owner: when native
- * sees bit 31 on main it reads the setup snapshot, the extra-word snapshot and
- * the addition snapshot, runs each pending action, and then acknowledges each
- * owner with that owner's ticket and revision. The addition worker actions run
- * through vault_addition_step on the worker before its retire is acknowledged.
- * A snapshot or acknowledgement of one owner never hides, clears or advances
- * another owner's action; bit 31 repeats until every pending owner action is
- * acknowledged or retired. No capability, context token, passphrase, length,
- * feedback text or hidden-wallet existence bit enters a snapshot, effect,
- * error or Debug output.
- *
- * Extra-word public outcomes map to the existing Dart failure statuses:
- *   OPENED -> await "opened"; CANCELLED -> failed "vault_cancelled" (also the
- *   await cancellation result); ABSENT -> close/cancel "absent";
- *   BUSY -> "vault_busy"; INACTIVE -> "vault_inactive"; EXPIRED ->
- *   "vault_expired"; DENIED -> "vault_denied"; UNAVAILABLE ->
- *   "vault_unavailable"; STORAGE and CLEANUP_UNCERTAIN -> "vault_storage";
- *   STALE and INVALID_REQUEST -> the same closed "vault_storage"/"invalid"
- *   request refusal native already returns for a stale owner. Every valid
- *   passphrase, including one with no previously opened hidden wallet, runs
- *   the same codes and branches; there is no hidden-wallet registry check.
- * ------------------------------------------------------------------------- */
-typedef struct VaultExtraWordSnapshot {
-  uint64_t ticket;
-  uint32_t phase;
-  uint32_t action;
-  uint32_t revision;
-  uint32_t outcome;
-  uint32_t feedback;
-  uint32_t flags;
-  uint64_t close_ticket;
-  uint64_t reserved;
-} VaultExtraWordSnapshot;
-/* Starts an untimed input flow on a live VAULT_WORK_CREDENTIAL ticket. Facts
- * include FOREGROUND and UNCOVERED; a covered foreground is UNAVAILABLE. */
-VaultLifecycleResult vault_extra_word_begin(uint64_t ticket, uint64_t now_ms,
-    uint32_t facts);
-VaultExtraWordSnapshot vault_extra_word_snapshot(uint64_t ticket);
-/* One-use 32-byte input capability written to out[32]. Refused during retry
- * cleanup until cleanup settles. */
-uint32_t vault_extra_word_token(uint64_t ticket, uint8_t *out);
-/* Borrows the two bounded raw buffers only for this call; native wipes its
- * source buffers on return. A mismatch/invalid/limit spends the capability,
- * enters RETRY_CLEANUP with ACTION_CANCEL, and mints the next capability
- * with feedback only after vault_extra_word_effects_done confirms cleanup. */
-VaultLifecycleResult vault_extra_word_submit(uint64_t ticket,
-    const uint8_t *token, size_t token_len,
-    const uint8_t *first, size_t first_len,
-    const uint8_t *confirmation, size_t confirmation_len,
-    uint64_t now_ms, uint32_t facts);
-/* Worker steps for ACTION_PREPARE and ACTION_COMMIT, in that order. The
- * prepare payload is the 80-byte protected record borrowed for this call. A
- * commit failure cancels once, latches storage and returns STORAGE. */
-VaultLifecycleResult vault_extra_word_prepare(uint64_t ticket,
-    uint32_t revision, const uint8_t *payload, size_t len, uint64_t now_ms);
-VaultLifecycleResult vault_extra_word_commit(uint64_t ticket,
-    uint32_t revision, uint64_t now_ms);
-/* Reports an authentication/host failure (CANCELLED, DENIED, UNAVAILABLE or
- * STORAGE) during prepare or commit; drain result arrives by wake. */
-VaultLifecycleResult vault_extra_word_fail(uint64_t ticket, uint32_t revision,
-    uint32_t outcome, uint64_t now_ms);
-VaultLifecycleResult vault_extra_word_cancel(uint64_t ticket, uint64_t now_ms);
-/* Closes the active input first, waits for confirmed input cleanup, then
- * requests the hidden-context close. When no flow is live this returns the
- * lifecycle close ticket to await through DRAIN/WAKE. */
-VaultLifecycleResult vault_extra_word_close(uint64_t ticket, uint64_t now_ms);
-/* Acknowledges the exact snapshot revision; stale revisions are ignored. The
- * result carries every other owner's pending effect bit and earliest wake. */
-VaultLifecycleResult vault_extra_word_ack(uint64_t ticket, uint32_t revision,
-    uint64_t now_ms);
-/* Confirms native wiped/closes its input editors or retired the owner. Only
- * the exact snapshot revision is accepted; stale reports change nothing.
- * VAULT_FACT_CLEANUP_FAULT latches CLEANUP_UNCERTAIN and a cleanup fault. When
- * clean it unlocks the retry capability or advances cancel/close/terminal. */
-VaultLifecycleResult vault_extra_word_effects_done(uint64_t ticket,
-    uint32_t revision, uint32_t facts, uint64_t now_ms);
-
-/* Wallet-addition hand-over owner. Runs on a live VAULT_WORK_CREDENTIAL ticket
- * so a Lock joins and waits until native retires the ticket after the terminal
- * snapshot's ACTION_RETIRE is confirmed. BEGIN announces ACTION_CHECK_CAPACITY;
- * native runs vault_addition_step on the worker for the current snapshot
- * action/revision: command 16 capacity, command 17 transfer, and the real
- * command 6 lock after transfer failure, stale state, timeout, user cancel,
- * detach or background inside a grace period. A session Lock itself locks the
- * selection; the owner reports inactive terminal and still makes Lock wait.
- * Pending command 17 or lock replies return a wake instead of polling. */
-typedef struct VaultAdditionSnapshot {
-  uint64_t ticket;
-  uint32_t phase;
-  uint32_t action;
-  uint32_t revision;
-  uint32_t outcome;
-  uint32_t flags;
-  uint32_t reserved;
-} VaultAdditionSnapshot;
-VaultLifecycleResult vault_addition_begin(uint64_t ticket, uint32_t painted,
-    uint64_t now_ms, uint32_t facts);
-VaultAdditionSnapshot vault_addition_snapshot(uint64_t ticket);
-VaultLifecycleResult vault_addition_step(uint64_t ticket, uint32_t revision,
-    uint64_t now_ms);
-VaultLifecycleResult vault_addition_cancel(uint64_t ticket, uint64_t now_ms);
-VaultLifecycleResult vault_addition_ack(uint64_t ticket, uint32_t revision,
-    uint64_t now_ms);
-VaultLifecycleResult vault_addition_effects_done(uint64_t ticket,
-    uint32_t revision, uint32_t facts, uint64_t now_ms);
 
 /* The receive-address check uses the same entry, from SCAN_START to
  * EFFECTS_DONE. arg is the live work ticket native registered for the check,
  * and the facts read are FOREGROUND and CLEANUP_FAULT. A nonzero status refuses
  * the event and locks nothing. FLOW_CHANGED asks native to read the snapshot;
  * refusal is the status the check closes with, 0 for a plain cancel. Native
- * ends the ticket after the phase reads CLOSED. */
+ * ends the ticket after the phase reads CLOSED.
+ *
+ * The unified scan uses the same entry with UNIFIED_SCAN_START ..=
+ * UNIFIED_EFFECTS_DONE on its own live work ticket. Native relays camera,
+ * capture, selected-handoff and cancellation facts. Rust owns classification,
+ * candidate bytes, selection mailbox and retirement. */
 typedef struct VaultFlowSnapshot {
-  uint32_t phase; /* VAULT_FLOW_* */
-  uint32_t refusal;
+  uint32_t status;
+  uint32_t kind; /* VAULT_UNIFIED_KIND_* */
+  uint32_t phase; /* VAULT_FLOW_* or VAULT_UNIFIED_PHASE_* */
+  uint32_t revision; /* selected mailbox revision, 0 without one */
+  uint32_t unique_fragments;
+  uint32_t expected_fragments;
+  uint32_t guidance; /* VAULT_FLOW_CODE_* */
+  uint32_t detected_network;
+  uint32_t refusal; /* native status, or 0 */
+  uint32_t flags; /* VAULT_FLOW_FLAG_* */
 } VaultFlowSnapshot;
 VaultFlowSnapshot vault_flow_snapshot(uint64_t ticket);
+VaultFlowSnapshot vault_unified_flow_snapshot(uint64_t ticket);
+uint32_t vault_unified_flow_state(uint64_t ticket);
+uint64_t vault_unified_flow_progress(uint64_t ticket);
+/* Static UTF-8 flow code names; never freed by the caller. */
+uint32_t vault_flow_code_named(const uint8_t *name, size_t len);
+uint32_t vault_flow_consume(uint64_t ticket, uint32_t revision);
+VaultMobileBuffer vault_flow_selected_read(uint64_t ticket,
+    const uint8_t *id, size_t id_len, const uint8_t *handle, size_t handle_len);
+/* Applies one selected-request event. The reply's flags set
+ * VAULT_LIFECYCLE_FLAG_SELECTED_MAILBOX only for scanProgress or scanReady
+ * while this exact request's selected mailbox is live and not retired;
+ * native may omit the direct sharedSpendEvent only then. error, revoked,
+ * cleanupDelayed and ignored events leave the bit clear. */
+VaultLifecycleResult vault_flow_selected_event(uint64_t ticket,
+    const uint8_t *event, size_t len, const uint8_t *handle, size_t handle_len,
+    uint64_t progress);
+VaultMobileBuffer vault_flow_notice(uint64_t ticket);
+VaultMobileBuffer vault_flow_notice_ios(uint64_t ticket);
+VaultLifecycleResult vault_unified_report(uint64_t ticket, uint32_t report,
+    uint32_t value, uint32_t extra);
 /* One decoded QR text. Anything but an exact address keeps scanning. Rust
- * copies the first address; native keeps none. */
+ * copies the first candidate; native keeps none. */
 VaultLifecycleResult vault_flow_fragment(uint64_t ticket, const uint8_t *bytes,
     size_t len);
 

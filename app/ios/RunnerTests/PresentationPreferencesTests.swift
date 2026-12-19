@@ -89,7 +89,7 @@ final class PresentationPreferencesTests: XCTestCase {
       .appendingPathComponent("vault-presentation-prefs-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = IOSMultiWalletStore(
-      files: IOSWalletFiles(directory: directory, testProtectionVerification: { _ in }),
+      files: TestWalletFiles(directory: directory),
       roots: IOSWalletRootStore(keychain: PresentationPreferencesEmptyKeychain()))
     let vault = IOSVaultCoordinator(admission: admission, testMultiWallet: store)
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: vault, admission: admission)
@@ -431,6 +431,78 @@ extension PresentationPreferencesTests {
       XCTAssertTrue(idle.endSecret(owner: "restore")); XCTAssertEqual(disabled, initial)
       XCTAssertFalse(idle.endSecret(owner: "restore")); XCTAssertEqual(disabled, initial)
     }
+  }
+}
+
+final class ProtectionCallbackTests: XCTestCase {
+  private func directory() throws -> URL {
+    let value = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: value, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    addTeardownBlock { try? FileManager.default.removeItem(at: value) }
+    return value
+  }
+
+  func testVerifyUsesTwoForConfirmedMismatchAndOneForUnreadable() throws {
+    let dir = try directory()
+    let file = dir.appendingPathComponent("item")
+    try Data([1]).write(to: file)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    var target = file
+    var values = URLResourceValues(); values.isExcludedFromBackup = true
+    try target.setResourceValues(values)
+    XCTAssertEqual(file.path.withCString { iosPolicyProtectionVerify(nil, $0, 0) }, 0)
+    XCTAssertEqual(iosPolicyProtectionVerify(nil, nil, 0), 1)
+    XCTAssertEqual(dir.appendingPathComponent("missing").path.withCString {
+      iosPolicyProtectionVerify(nil, $0, 0)
+    }, 1)
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+    XCTAssertEqual(file.path.withCString { iosPolicyProtectionVerify(nil, $0, 0) }, 2,
+      "a read attribute mismatch is confirmed")
+    XCTAssertEqual(file.path.withCString { iosPolicyProtectionApply(nil, $0, 0) }, 0)
+    XCTAssertEqual(file.path.withCString { iosPolicyProtectionVerify(nil, $0, 0) }, 0)
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: dir.path)
+    XCTAssertEqual(dir.path.withCString { iosPolicyProtectionVerify(nil, $0, 1) }, 2,
+      "directory permissions use the same confirmed mismatch code")
+  }
+
+  func testWalletStorageInstallsOnceOnWorkerAndTreatsPendingAsInstalled() throws {
+    let directory = try directory().appendingPathComponent("vault-root-v1", isDirectory: true)
+    _ = vault_test_reset_vault_storage()
+    IOSWalletStorage.shared.testResetInstalled(path: directory)
+    defer {
+      // Leave the shared installer latched for later test classes; the next
+      // TestWalletFiles fixture resets and installs its own area.
+      IOSWalletStorage.shared.testMarkInstalled()
+    }
+    // Main-thread queries fail closed and never install storage there.
+    XCTAssertFalse(IOSWalletStorage.shared.ensureInstalled())
+    let worker = DispatchQueue(label: "wallet-storage-test-worker")
+    let installed = expectation(description: "worker install")
+    worker.async {
+      XCTAssertTrue(IOSWalletStorage.shared.ensureInstalled())
+      installed.fulfill()
+    }
+    wait(for: [installed], timeout: 5)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: directory.path))
+    XCTAssertTrue(IOSWalletStorage.shared.ensureInstalled(),
+      "installed state is readable from main without file I/O")
+    let reply = try IOSWalletNative.lockReply()
+    defer { reply.close() }
+    XCTAssertEqual(reply.outcome, IOSWalletOutcome.ok.rawValue)
+
+    // Forget only the Swift latch while Rust still owns the area: the second
+    // install reports Pending and must count as installed.
+    IOSWalletStorage.shared.testResetInstalled(path: directory)
+    let pending = expectation(description: "pending install")
+    worker.async {
+      XCTAssertTrue(IOSWalletStorage.shared.ensureInstalled())
+      pending.fulfill()
+    }
+    wait(for: [pending], timeout: 5)
+    let replyAfterPending = try IOSWalletNative.lockReply()
+    defer { replyAfterPending.close() }
+    XCTAssertEqual(replyAfterPending.outcome, IOSWalletOutcome.ok.rawValue)
   }
 }
 

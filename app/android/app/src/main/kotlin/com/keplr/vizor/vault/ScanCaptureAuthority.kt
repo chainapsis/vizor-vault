@@ -50,7 +50,6 @@ internal class ScanCaptureRecord(
     private var selected: String? = null
     private var selection: String? = null
     private var binding: SelectedScanBinding? = null
-    private var mailbox: SelectedScanMailbox? = null
     private val debts = IntArray(ScanCaptureDebt.entries.size)
     private val fences = mutableListOf<() -> Unit>()
     private val waiters = mutableListOf<(Result<Unit>) -> Unit>()
@@ -71,7 +70,6 @@ internal class ScanCaptureRecord(
     val failure get() = synchronized(gate) { firstFailure }
     val consumerEpoch get() = synchronized(gate) { epoch }
     val selectedBinding get() = synchronized(gate) { binding }
-    val selectedMailbox get() = synchronized(gate) { mailbox }
     val selectedAddressHandle get() = synchronized(gate) { selected.takeIf { selection == "address" } }
     val ingressOpen get() = synchronized(gate) { authorized(epoch) }
 
@@ -166,16 +164,17 @@ internal class ScanCaptureRecord(
         progress()
     }
 
-    fun selectRequest(expected: ScanCaptureSource, selectedHandle: String, unique: Int, total: Int): SelectedScanBinding = synchronized(gate) {
+    fun selectRequest(expected: ScanCaptureSource, selectedHandle: String,
+        unique: Int = 0, total: Int = 0): SelectedScanBinding = synchronized(gate) {
+        check(unique >= 0 && total >= 0)
         checkSource(expected)
         if (phase != Phase.QUIESCENT || alias != Alias.ACTIVE || selected != null || unifiedIdentity(selectedHandle) == null || selectedHandle == source.handle || epoch == Long.MAX_VALUE) {
             throw VaultFailure(VaultFailureCode.CANCELLED)
         }
         val key = SelectedScanBinding(source.rootGeneration, source.id, selectedHandle, source.admission.generation, epoch + 1,
             source.admission.token, source.admission.viewId, CameraPurpose.SHARED_SPEND)
-        val state = SelectedScanMailbox(key, unique, total, this)
         selected = selectedHandle; selection = "request"; epoch++
-        binding = key; mailbox = state
+        binding = key
         phase = Phase.SELECTED_PAUSED
         key
     }
@@ -205,7 +204,6 @@ internal class ScanCaptureRecord(
             alias = Alias.CANCEL_CONSUMED
             stop = requestClose(completion)
         }
-        revokePending()
         stop(stop)
         progress()
         return true
@@ -217,7 +215,6 @@ internal class ScanCaptureRecord(
             if (alias == Alias.ACTIVE) alias = Alias.CANCEL_CONSUMED
             stop = requestClose(completion)
         }
-        revokePending()
         stop(stop)
         progress()
     }
@@ -255,11 +252,6 @@ internal class ScanCaptureRecord(
     fun republishTorch() = synchronized(gate) { resources }?.republishTorch()
 
     fun noteFailure(code: VaultFailureCode) = synchronized(gate) { if (firstFailure == null) firstFailure = code }
-    fun revokePending() {
-        val key = selectedBinding ?: return
-        val reason = failure ?: VaultFailureCode.CANCELLED
-        selectedMailbox?.failureIfPending(key, if (reason == VaultFailureCode.CANCELLED) "revoked" else "error", reason)
-    }
     fun failCleanup() {
         var notify: ScanCaptureResources? = null
         val owner = synchronized(gate) {
@@ -267,8 +259,6 @@ internal class ScanCaptureRecord(
             cleanupFault = true; phase = Phase.CLOSING; fences.clear()
             if (stopRequested) null else { stopRequested = true; resources }
         }
-        val key = selectedBinding
-        if (key != null) selectedMailbox?.failureIfPending(key, "error", VaultFailureCode.STORAGE)
         runCatching { notify?.cleanupFailed(this) }
         stop(owner)
         progress()
@@ -301,7 +291,6 @@ internal class ScanCaptureRecord(
             if (cleanupFault || phase != Phase.RELEASING) return false
             phase = Phase.RELEASED; resources = null
         }
-        binding?.let { mailbox?.retire(it) }
         progress()
         return true
     }
@@ -319,7 +308,6 @@ internal class ScanCaptureRecord(
             if (cleanupFault || phase != Phase.RELEASING) return false
             phase = Phase.RELEASED; resources = null
         }
-        binding?.let { mailbox?.retire(it) }
         progress()
         return true
     }

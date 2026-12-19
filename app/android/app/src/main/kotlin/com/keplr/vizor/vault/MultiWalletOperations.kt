@@ -773,7 +773,7 @@ internal sealed class MultiWalletOperations(
                             val settled = commitStaged(prepared.token, lifetime, ticket)
                             documentChanged = settled.riskedWrite
                             if (documentChanged) afterDocumentCommit()
-                            if (kind == 5 && documentChanged) {
+                            if (kind == 5 && settled.changed) {
                                 retireBiometricEnrollment(parsedBinding ?: throw VaultFailure(VaultFailureCode.BINDING_MISMATCH))
                             }
                             settled.requireSuccess()
