@@ -2360,7 +2360,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
@@ -3483,7 +3483,7 @@ final class VaultTests: XCTestCase {
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: sessions, admission: admission)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let peer = NativeBridgeTestMessenger(), successor = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, peer)
@@ -7339,7 +7339,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let peer = NativeBridgeTestMessenger()
     peer.automaticPrivacyReady = false
@@ -7859,7 +7859,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let old = NativeBridgeTestMessenger(), next = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, old)
@@ -7989,7 +7989,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     var now: TimeInterval = 1_000
     var timers: [(TimeInterval, () -> Void)] = []
@@ -8041,7 +8041,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     var now: TimeInterval = 1_000
     var timers: [(TimeInterval, () -> Void)] = []
@@ -8097,7 +8097,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission,
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testMultiWallet: store)
     let old = NativeBridgeTestMessenger(), next = NativeBridgeTestMessenger()
     let context = try privacyWindow(bridge, old)
@@ -8776,7 +8776,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
@@ -8819,7 +8819,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       admission: admission,
       testMultiWallet: store)
-    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     defer { onMain { XCTAssertTrue(bridge.testReleaseTerminalSetupFlow()) } }
     let messenger = NativeBridgeTestMessenger()
     let done = expectation(description: "claimed recovery cancelled after revocation")

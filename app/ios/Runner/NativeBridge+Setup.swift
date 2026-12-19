@@ -26,7 +26,7 @@ extension NativeBridge {
         reply(IOSExtraWordInputOwner.failure(id, .unavailable)); return
       }
       let facts = cameraAdmissionFacts()
-      let root: IOSVaultStorageGate.Owner
+    let root: IOSVaultStorageGate.Owner
       let use: IOSVaultStorageGate.Use
       do {
         root = try storageGate.reserveOwner()
@@ -79,31 +79,9 @@ extension NativeBridge {
     }
   }
 
-  private enum RecoveryEntryAuthorization {
-    case emptyStore
-    case claimedAddition(Data)
-    var additionAttempt: Data? {
-      if case .claimedAddition(let attempt) = self { return attempt }
-      return nil
-    }
-  }
-
-  private func authorizeRecoveryEntry(
-    inventory: IOSVaultInventory
-  ) throws -> RecoveryEntryAuthorization {
-    switch inventory {
-    case .empty:
-      try flowContext.lockMultiWalletForRecoveryEntry()
-      return .emptyStore
-    case .locked:
-      return .claimedAddition(try flowContext.multiWallet.claimAdditionRecovery())
-    default:
-      throw IOSVaultFailure.unavailable
-    }
-  }
-
   private func prepareRecovery(mode: IOSRecoverySession.Mode, from presenter: UIViewController,
                        storageOwner suppliedOwner: IOSVaultStorageGate.Owner? = nil,
+                       preserveLockedAddition: Bool = false,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
     -> (IOSRecoveryOwner, IOSMultiWalletRecoveryCommitter)? {
     precondition(Thread.isMainThread)
@@ -122,14 +100,6 @@ extension NativeBridge {
           presenter.presentedViewController == nil, !presenter.isBeingDismissed, !presenter.isBeingPresented
     else { completion(.failure(.busy)); return nil }
     if let failure = flowContext.recoveryAdmission.reserve() { completion(.failure(failure)); return nil }
-    let entryAuthorization: RecoveryEntryAuthorization
-    do {
-      entryAuthorization = try authorizeRecoveryEntry(inventory: flowContext.inspectVaultInventory())
-    } catch {
-      flowContext.recoveryAdmission.finish(.failure((error as? IOSVaultFailure) ?? .storage))
-      completion(.failure((error as? IOSVaultFailure) ?? .storage))
-      return nil
-    }
     let cleared = rustAdmission.transition {
       NotificationCenter.default.post(name: Self.custodyAdmission, object: nil)
       return root.isCurrent && IOSNativeOwner.reset()
@@ -150,7 +120,7 @@ extension NativeBridge {
     weak var presented: IOSRecoveryOwner?
     let concreteCommitter = IOSMultiWalletRecoveryCommitter(
       store: flowContext.multiWallet, storageOwner: root, worker: rustQueue,
-      preserveLockedAddition: entryAuthorization.additionAttempt != nil,
+      preserveLockedAddition: preserveLockedAddition,
       presentPIN: { purpose, feedback, method, completion in
         guard let recovery = presented, recovery.isCurrent, root.isCurrent,
               presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
@@ -182,35 +152,11 @@ extension NativeBridge {
       },
       cleanupFailure: { [recoveryAdmission = flowContext.recoveryAdmission] in root.block(); recoveryAdmission.latchFault() }) { [weak self] result in
         guard let self else { root.abandon(); completion(.failure(.storage)); return }
-        let finish: (Result<Void, IOSVaultFailure>) -> Void = { settled in
-          if self.flowContext.recoveryPresenter === presented { self.flowContext.recoveryPresenter = nil }
-          self.flowContext.recoveryAdmission.finish(settled)
-          if case .failure(.storage) = settled { root.block() }
-          root.close()
-          completion(settled)
-        }
-        guard case .claimedAddition(let attempt) = entryAuthorization,
-              case .failure = result else {
-          finish(result); return
-        }
-        // Settle the exact claimed permission before releasing its storage
-        // owner. A stale cleanup cannot reach a successor owner.
-        let mayRetry = self.flowContext.setupFlow?.cancellationAllowsAdditionRetry == true
-        self.rustQueue.async {
-          let revoked: Result<Void, IOSVaultFailure>
-          do {
-            if case .failure(.cancelled) = result,
-               root.isCurrent, self.lifecycleGate.ticketIfActive() != nil,
-               mayRetry {
-              try self.flowContext.multiWallet.renewAdditionRecovery(attempt)
-            } else { try self.flowContext.multiWallet.lockUntilSettled() }
-            revoked = result
-          } catch {
-            try? self.flowContext.multiWallet.lockUntilSettled()
-            revoked = .failure(.storage)
-          }
-          DispatchQueue.main.async { finish(revoked) }
-        }
+        if self.flowContext.recoveryPresenter === presented { self.flowContext.recoveryPresenter = nil }
+        self.flowContext.recoveryAdmission.finish(result)
+        if case .failure(.storage) = result { root.block() }
+        root.close()
+        completion(result)
       }
     presented = controller
     flowContext.recoveryPresenter = controller
@@ -251,31 +197,42 @@ extension NativeBridge {
           !parent.isTerminal, parent.snapshot["phase"] as? String == "restoreInput",
           parent.revision == revision else { failure(.cancelled); return }
     if method == "recoveryInput.cancel" {
-      do { reply(response(try owner.cancelInput(operation) ? "closed" : "absent")) }
-      catch { failure((error as? IOSVaultFailure) ?? .storage) }
+      vault.lifecycleDriver.apply(vault_setup_action(parent.ticket, VAULT_SETUP_COMMAND_INPUT_CANCEL,
+        UInt32(revision), 0, IOSMonotonicClock.milliseconds(), cameraAdmissionFacts()))
+      reply(response("closed"))
       return
     }
     guard !flowContext.recoveryAdmission.hasFault, !vault.hasCleanupFault else { failure(.storage); return }
     guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
           !flowContext.privacyCover.requiresCover else { failure(.inactive); return }
-    do {
-      if method == "recoveryInput.begin" {
-        let token = try owner.beginInput(operation)
-        defer { token.erase() }
-        reply(response("input", ["token": FlutterStandardTypedData(bytes: token.transportCopy())]))
-      } else {
-        let outcome: Result<Bool, IOSVaultFailure>? = packet.withInput(fields["token"]) { token in
-          packet.withInput(fields["indices"]) { indices in
-            guard token.count == 32, indices.count == 48,
-                  stride(from: 0, to: indices.count, by: 2).allSatisfy({ indices[$0] < 8 }) else { return nil }
-            do { return .success(try owner.submitInput(operation, token: token, indices: indices)) }
-            catch { return .failure((error as? IOSVaultFailure) ?? .storage) }
+    if method == "recoveryInput.begin" {
+      let token = IOSWalletBytes(count: 32)
+      defer { token.erase() }
+      guard vault_setup_token(parent.ticket, token.pointer) == 0 else { failure(.unavailable); return }
+      reply(response("input", ["token": FlutterStandardTypedData(bytes: token.transportCopy())]))
+    } else {
+      let outcome: Result<Bool, IOSVaultFailure>? = packet.withInput(fields["token"]) { token in
+        packet.withInput(fields["indices"]) { indices in
+          guard token.count == 32, indices.count == 48,
+                stride(from: 0, to: indices.count, by: 2).allSatisfy({ indices[$0] < 8 }) else { return nil }
+          let submitRes = vault_setup_submit(parent.ticket, token.baseAddress, token.count,
+            indices.baseAddress, indices.count, IOSMonotonicClock.milliseconds())
+          vault.lifecycleDriver.apply(submitRes)
+          switch submitRes.reply {
+          case VAULT_SETUP_OUTCOME_COMPLETED, VAULT_SETUP_OUTCOME_NONE: return .success(true)
+          case VAULT_SETUP_OUTCOME_INVALID_WORDS: return .success(false)
+          case VAULT_SETUP_OUTCOME_INVALID_REQUEST: return .failure(.invalidInput)
+          case VAULT_SETUP_OUTCOME_STALE: return .failure(.cancelled)
+          default: return .failure(.storage)
           }
         }
-        guard let outcome else { failure(.storage); return }
-        reply(response(try outcome.get() ? "accepted" : "invalidWords"))
       }
-    } catch { failure((error as? IOSVaultFailure) ?? .storage) }
+      guard let outcome else { failure(.storage); return }
+      switch outcome {
+      case .success(let ok): reply(response(ok ? "accepted" : "invalidWords"))
+      case .failure(let err): failure(err)
+      }
+    }
   }
 
   private func setupCapability() -> IOSVaultBiometrics.SetupCapability {
@@ -303,6 +260,7 @@ extension NativeBridge {
     guard let ticket = lifecycleGate.ticketIfActive(), accountDisplayIsSafe else {
       result(Self.flutterError(code: "vault_inactive", message: "Setup is unavailable now.")); return
     }
+    let initialFacts = cameraAdmissionFacts()
     let root: IOSVaultStorageGate.Owner
     let preflight: IOSVaultStorageGate.Use
     do {
@@ -336,13 +294,15 @@ extension NativeBridge {
         weak var accepted: IOSSetupFlowOwner?
         var preparationFailure: IOSVaultFailure?
         guard let (controller, committer) = self.prepareRecovery(
-          mode: mode, from: presenter, storageOwner: root, completion: { [weak self] outcome in
+          mode: mode, from: presenter, storageOwner: root,
+          preserveLockedAddition: inventory == .locked,
+          completion: { [weak self] outcome in
             guard let owner = accepted else {
               if case .failure(let value) = outcome { preparationFailure = value }
               else { preparationFailure = .native }
               return
             }
-            guard !owner.isTerminal else { return }
+            guard !owner.isSettled else { return }
             if owner.quizScopeActive {
               if case .failure(let failure) = outcome { owner.noteQuizFailure(failure) }
               let confirmed: Bool
@@ -385,6 +345,7 @@ extension NativeBridge {
           result(Self.flutterError(code: "vault_inactive", message: "Setup was interrupted.")); return
         }
         let owner = IOSSetupFlowOwner(work: setupWork, id: request.id, generation: generation, mode: mode,
+          lifecycle: self.vault.lifecycleDriver,
           capability: self.setupCapability(),
           start: { [weak self, weak presenter, weak window, weak scene] method, useBiometrics, returned in
             guard let self, let presenter, let window, let scene, self.flowContext.setupFlow?.generation == generation,
@@ -452,6 +413,25 @@ extension NativeBridge {
             owner.presentBackup(phase)
           })
         Self.setupFlowGeneration = generation
+        let begun = owner.begin(facts: initialFacts)
+        if begun.reply != 0 {
+          controller.close()
+          let code: String
+          switch begun.reply {
+          case VAULT_SETUP_OUTCOME_BUSY: code = "vault_busy"
+          case VAULT_SETUP_OUTCOME_INACTIVE: code = "vault_inactive"
+          case VAULT_SETUP_OUTCOME_UNAVAILABLE: code = "vault_unavailable"
+          case VAULT_SETUP_OUTCOME_CANCELLED: code = "vault_cancelled"
+          case VAULT_SETUP_OUTCOME_EXPIRED: code = "vault_expired"
+          case VAULT_SETUP_OUTCOME_DENIED: code = "vault_denied"
+          case VAULT_SETUP_OUTCOME_SCREEN_CAPTURE: code = "vault_screen_capture_active"
+          case VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE: code = "vault_recovery_screenshot_exposure"
+          default: code = "vault_storage"
+          }
+          result(Self.flutterError(code: code, message: "Setup did not begin."))
+          return
+        }
+        self.flowContext.activeSetupTicket = setupWork.ticket
         self.flowContext.setupFlow = owner
         transferred = true
         result(owner.snapshot)
@@ -731,9 +711,13 @@ extension NativeBridge {
   func handleSetupChanged() {
     precondition(Thread.isMainThread)
     if flowContext.activeSetupTicket != 0 {
-      let s = vault_setup_snapshot(flowContext.activeSetupTicket)
-      if s.ticket == flowContext.activeSetupTicket && s.retry_delay_ms == 0 && s.action != 0 {
-        vault.lifecycleDriver.apply(vault_setup_ack(s.ticket, s.revision))
+      if let flow = flowContext.setupFlow {
+        flow.drain()
+      } else {
+        let s = vault_setup_snapshot(flowContext.activeSetupTicket)
+        if s.ticket == flowContext.activeSetupTicket && s.retry_delay_ms == 0 && s.action != 0 {
+          vault.lifecycleDriver.apply(vault_setup_ack(s.ticket, s.revision))
+        }
       }
     }
     if flowContext.activeExtraWordTicket != 0 {

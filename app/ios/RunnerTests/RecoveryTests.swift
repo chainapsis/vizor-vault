@@ -830,48 +830,6 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(session.phase, .closed)
   }
 
-  func testNativeQuizKeepsVisibleSetupAwakeWithoutCountdownAndRestoresPriorPolicy() throws {
-    // The setup parent owns Q's wake lifetime, including W release and feedback.
-    try onMain {
-      for prior in [false, true] {
-        var disabled = prior
-        let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
-        let id = String(repeating: "e", count: 64)
-        let flow = IOSSetupFlowOwner(work: testSetupPrivateWork(), id: id, generation: 1, mode: .create,
-          capability: .init(presentation: .init(displayName: "Biometrics", systemImageName: "faceid"),
-            availability: .noHardware), idle: idle,
-          start: { _, _, _ in }, continueBackup: { _ in }, cancel: {})
-        func request(_ revision: Int64, action: String? = nil) -> IOSSetupFlowRequest {
-          var fields: [String: Any] = ["version": 1, "id": id, "generation": 1, "revision": revision]
-          if let action { fields["action"] = action }
-          else { fields["method"] = "pin"; fields["useBiometrics"] = false }
-          return IOSSetupFlowRequest.parse("continueSetupFlow", fields)!
-        }
-        try flow.proceed(request(1)) { _ in }
-        flow.presentBackup(.backupIntroduction)
-        try flow.proceed(request(3, action: "revealWords")) { _ in }
-        let words = IOSWordDisplayRequest(id: id, generation: 1, revision: 4)
-        flow.deliveredWords(words)
-        try flow.awaitTermination(IOSSetupFlowRequest.parse("awaitSetupTermination",
-          ["version": 1, "id": id, "generation": 1])!) { _ in }
-        try flow.beginQuizScope(words)
-        XCTAssertTrue(disabled, "Hold begins before W's continued cleanup")
-        flow.continuedWords(words)
-        try flow.proceed(request(4, action: "beginQuiz")) { _ in }
-        try flow.publishQuiz(.ready(round: 1, triesLeft: 3))
-        for round in 1...24 {
-          XCTAssertTrue(disabled, "Same parent scope survives every inter-read/feedback gap")
-          let read = IOSWordDisplayRequest(id: id, generation: 1, revision: flow.revision, round: Int64(round))
-          try flow.reserveQuizAnswer(read)
-          XCTAssertTrue(disabled)
-          try flow.publishQuiz(round == 24 ? .confirmed : .ready(round: round + 1, triesLeft: 3), advancing: true)
-        }
-        XCTAssertFalse(flow.quizScopeActive)
-        XCTAssertEqual(disabled, prior, "Settled final advance restores the captured OS preference")
-      }
-    }
-  }
-
   #if VAULT_NATIVE_POLISH_CAPTURE
 
   #endif
