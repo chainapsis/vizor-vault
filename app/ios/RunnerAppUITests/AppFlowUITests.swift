@@ -6834,8 +6834,6 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func enterRecoveryWord(_ word: String, useSystemKeyboardKeys: Bool = false) {
-    let input = element(identifier: "vault.recovery.input.word")
-    XCTAssertTrue(input.exists || input.waitForExistence(timeout: 10))
     let position = app.descendants(matching: .any).matching(NSPredicate(
       format: "label MATCHES %@", "Word [0-9]+ of 24")).firstMatch
     XCTAssertTrue(position.exists || position.waitForExistence(timeout: 10))
@@ -6844,14 +6842,32 @@ final class AppFlowUITests: XCTestCase {
       XCTFail("Recovery entry must expose only its current public word position")
       return
     }
-    input.tap()
-    if useSystemKeyboardKeys {
-      tapPublicFixtureKeyboardText(word + "\n")
-    } else {
-      let keyboard = app.keyboards.firstMatch
+    let keyboard = app.keyboards.firstMatch
+    if ordinal == 1 || !keyboard.exists {
+      let input = element(identifier: "vault.recovery.input.word")
+      XCTAssertTrue(input.exists || input.waitForExistence(timeout: 10))
+      input.tap()
       XCTAssertTrue(keyboard.exists || keyboard.waitForExistence(timeout: 10),
         "Protected fixture input must use the actual system keyboard")
-      app.typeText(word + "\n")
+    }
+    // Use the real suggestion path for non-final "abandon" words outside the
+    // full key-by-key ordinary gate case; word 24 keeps keys + Next everywhere.
+    if !useSystemKeyboardKeys && word == "abandon" && ordinal < 24 {
+      let suggestion = app.buttons["vault.recovery.input.suggestion.0"]
+      // _accept clears _prefix before advancing, so slot 0 must be absent before "a".
+      XCTAssertFalse(
+        suggestion.exists,
+        "Suggestion slot 0 must clear before typing the next word prefix"
+      )
+      tapPublicFixtureKeyboardText("a")
+      XCTAssertTrue(
+        (suggestion.exists || suggestion.waitForExistence(timeout: 10))
+          && suggestion.isEnabled && suggestion.isHittable,
+        "Suggestion slot 0 for 'a' (abandon) must be enabled and hittable"
+      )
+      suggestion.tap()
+    } else {
+      tapPublicFixtureKeyboardText(word + "\n")
     }
     wait(ordinal == 24 ? "All 24 words entered." : "Word \(ordinal + 1) of 24")
   }
