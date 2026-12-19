@@ -409,9 +409,10 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private fun executeSaveWork(kind: Int, revision: Int, workBytes: ByteArray, biometrics: Boolean): WorkOutcome { fun status(code: Int): Int = when (code) { 0 -> SetupWorkResult.OK
             7 -> SetupWorkResult.PENDING
             5 -> SetupWorkResult.STORAGE else -> SetupWorkResult.FAILED }
+        val wallet = store().setupWallet
         return try { when (kind) { SetupWork.SAVE_PREPARE -> { val root = store().credentialRoot(null)
                     try { val clock = WalletNative.clock(activity.applicationContext)
-                        try { WalletNative.call(8, *WalletPackets.validateRoot(root, clock)).use { reply -> WorkOutcome(kind, revision, status(reply.outcome), ByteArray(0)) }
+                        try { wallet.call(8, *WalletPackets.validateRoot(root, clock)).use { reply -> WorkOutcome(kind, revision, status(reply.outcome), ByteArray(0)) }
                         } finally { clock.fill(0) }
                     } finally { root.fill(0) } }
                 SetupWork.SAVE_STAGE -> { if (workBytes.size < 64) { WorkOutcome(kind, revision, SetupWorkResult.FAILED, ByteArray(0))
@@ -419,7 +420,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                         val grant = workBytes.copyOfRange(32, 64)
                         val root = store().credentialRoot(null)
                         try { val metadata = VaultSetupMonth.setupCommand( if (mode == RecoveryMode.RESTORE) 2 else 1, VaultSetupMonth.local())
-                            WalletNative.call(14, *WalletPackets.setupDraft(root, ByteArray(0), draftToken, grant, metadata)).use { reply -> if (reply.outcome == 7 && reply.token.any { it != 0.toByte() }) { val identity = if (biometrics && reply.extra.size == 17) reply.extra else ByteArray(0)
+                            wallet.call(14, *WalletPackets.setupDraft(root, ByteArray(0), draftToken, grant, metadata)).use { reply -> if (reply.outcome == 7 && reply.token.any { it != 0.toByte() }) { val identity = if (biometrics && reply.extra.size == 17) reply.extra else ByteArray(0)
                                     val bytes = reply.token + identity
                                     WorkOutcome(kind, revision, SetupWorkResult.OK, bytes)
                                 } else { WorkOutcome(kind, revision, status(reply.outcome), ByteArray(0)) } }
@@ -430,11 +431,11 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                         if (binding == null) { WorkOutcome(kind, revision, SetupWorkResult.MISMATCH, ByteArray(0))
                         } else { binding.use { enrollment.bind(it)
                                 WorkOutcome(kind, revision, SetupWorkResult.OK, ByteArray(0), identityBound = true) } } } }
-                SetupWork.SAVE_COMMIT -> { WalletNative.call(33, *WalletPackets.commit(workBytes.copyOf(32))).use { reply -> val settlement = reply.extra.copyOf()
+                SetupWork.SAVE_COMMIT -> { wallet.call(33, *WalletPackets.commit(workBytes.copyOf(32))).use { reply -> val settlement = reply.extra.copyOf()
                         val durable = settlement.firstOrNull()?.toInt()?.and(0xff) == 1
                         WorkOutcome(kind, revision, status(reply.outcome), settlement, commitDurable = durable) } }
-                SetupWork.SAVE_ACK -> { WalletNative.call(4, *WalletPackets.acknowledge(workBytes.copyOf(32))).use { reply -> WorkOutcome(kind, revision, status(reply.outcome), reply.extra.copyOf()) } }
-                SetupWork.SAVE_RELEASE, SetupWork.RELEASE_GRANT -> { WalletNative.call(10, *WalletPackets.cancel(workBytes.copyOf(32))).use { reply -> WorkOutcome(kind, revision, status(reply.outcome), reply.extra.copyOf()) } }
+                SetupWork.SAVE_ACK -> { wallet.call(4, *WalletPackets.acknowledge(workBytes.copyOf(32))).use { reply -> WorkOutcome(kind, revision, status(reply.outcome), reply.extra.copyOf()) } }
+                SetupWork.SAVE_RELEASE, SetupWork.RELEASE_GRANT -> { wallet.call(10, *WalletPackets.cancel(workBytes.copyOf(32))).use { reply -> WorkOutcome(kind, revision, status(reply.outcome), reply.extra.copyOf()) } }
                 SetupWork.BIOMETRIC_RETIRE -> { val enrollment = biometricEnrollment
                     biometricEnrollment = null; biometricBound = false
                     if (enrollment != null) { enrollment.close() }
@@ -442,7 +443,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                 } else -> WorkOutcome(kind, revision, SetupWorkResult.FAILED, ByteArray(0)) }
         } catch (_: Exception) { WorkOutcome(kind, revision, SetupWorkResult.STORAGE, ByteArray(0)) } }
     private fun store(): AndroidMultiWalletStore { saveStore?.let { return it }
-        val created = AndroidMultiWalletStore(activity.applicationContext, scope.owner)
+        val created = activity.createSetupStore(scope.owner)
         saveStore = created
         return created }
     private fun handleErase(snap: NativeSetupSnapshot) { val clean = wipeWordBuffer() && clearDisplayAfterErase(snap)

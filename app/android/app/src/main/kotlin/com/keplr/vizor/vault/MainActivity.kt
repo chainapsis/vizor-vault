@@ -482,9 +482,12 @@ open class MainActivity : FlutterActivity() {
             bit(AdmissionFact.DEVICE_SAFE, screenIsInteractive())
     }
 
+    internal open fun createSetupStore(owner: AndroidVaultStorageGate.Owner): AndroidMultiWalletStore =
+        AndroidMultiWalletStore(applicationContext, owner)
+
     internal fun setupCredentialReadRoot(profile: AndroidVaultProfile?): ByteArray {
         val owner = (setupScope ?: nativeScope)?.owner ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-        return AndroidMultiWalletStore(applicationContext, owner).credentialRoot(profile)
+        return createSetupStore(owner).credentialRoot(profile)
     }
 
     internal fun setupCredentialSchedule(delayMs: Long, block: () -> Unit): AutoCloseable {

@@ -264,7 +264,7 @@ internal class ExtraWordRelay( private val activity: MainActivity, private val h
         pendingBegin = null; pendingSubmit = null
         reply?.invoke(failureMap(outcome)) }
     private fun store(): AndroidMultiWalletStore { store?.let { return it }
-        val created = AndroidMultiWalletStore(activity.applicationContext, scope.owner)
+        val created = activity.createSetupStore(scope.owner)
         store = created
         return created }
     companion object { fun failure(id: String, error: Throwable): Map<String, Any?> { val code = AndroidVaultStore.failureCode(error as? Exception ?: VaultFailure(VaultFailureCode.STORAGE))

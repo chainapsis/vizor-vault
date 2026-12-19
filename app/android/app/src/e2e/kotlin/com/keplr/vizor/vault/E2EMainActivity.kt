@@ -1538,10 +1538,7 @@ class E2EMainActivity : MainActivity() {
     )
 
     internal var componentOwner: AndroidVaultStorageGate.Owner? = null
-    internal override fun createNativeVault(admission: AndroidRustAdmission,
-        owner: () -> AndroidVaultStorageGate.Owner, onAdmission: () -> Unit): AndroidVaultCoordinator {
-        val exactOwner = { componentOwner ?: owner() }
-        val native = object : VaultNativeAccess {
+    private val e2eNativeAccess: VaultNativeAccess by lazy { object : VaultNativeAccess {
             override fun confirm(token: ByteArray, answers: ByteArray) = NativeBridge.vaultCompleteCreation(token).also {
                 if (walkthroughR3 && it.size >= 4 && ByteBuffer.wrap(it).int == 0) generatedWordRelay.clear()
             }
@@ -1570,7 +1567,52 @@ class E2EMainActivity : MainActivity() {
             override fun passphrasePrepare(token: ByteArray, payload: ByteBuffer) =
                 NativeBridge.passphrasePrepare(token, payload)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
-        }
+        } }
+    private val e2eObservedWallet: WalletNativeClient by lazy { object : WalletNativeClient {
+                override fun call(command: Int, vararg supplied: ByteArray): WalletReply {
+                    if (publicRecoveryFixtureMode && command == 14) recoveryCommitBarrier?.invoke()
+                    when {
+                        command == 2 && supplied.getOrNull(7)?.firstOrNull() == 6.toByte() ->
+                            multiWalletCommandEvents.add("duplicate-check-6")
+                        command == 14 -> multiWalletCommandEvents.add("draft-14")
+                        command == 4 -> multiWalletCommandEvents.add("ack-4")
+                    }
+                    // Normalize only the public CREATE fixture to
+                    // its real restored-draft proof at the excluded test seam.
+                    // The product store/keys/PIN transaction remains unchanged.
+                    val fields = if (publicRecoveryFixtureMode && command == 14) supplied.map { it.copyOf() }.toTypedArray()
+                        .also { it[3].fill(0); it[3] = ByteArray(0); it[7][0] = 2 } else supplied
+                    val outcome = try { WalletNative.call(command, *fields) }
+                        finally { if (fields !== supplied) fields.forEach { it.fill(0) } }
+                    return outcome.also { reply ->
+                        if (creationMode && command == 14 && reply.outcome == 7) creationDraftPending.set(true)
+                        if (creationMode && command == 4 && reply.outcome == 0 && creationDraftPending.getAndSet(false)) {
+                            creationModeStoreCommits.incrementAndGet()
+                        }
+                        if (command == 5 && reply.outcome == 0 && reply.extra.size == 80) {
+                            selectedPayloadReads.incrementAndGet()
+                        }
+                    }
+                }
+
+                override fun clock(context: android.content.Context): ByteArray =
+                    WalletNative.clock(context)
+
+                override fun release(token: ByteArray): Boolean =
+                    WalletNative.release(token)
+
+                override fun cancelChange(token: ByteArray): Int? =
+                    WalletNative.cancelChange(token)
+
+                override fun lock(): Boolean = WalletNative.lock()
+            } }
+    internal override fun createSetupStore(owner: AndroidVaultStorageGate.Owner): AndroidMultiWalletStore =
+        AndroidMultiWalletStore(applicationContext, owner, multiWalletKeys, native = e2eNativeAccess,
+            wallet = e2eObservedWallet, ensureStorage = ::ensureE2EWalletStorage)
+    internal override fun createNativeVault(admission: AndroidRustAdmission,
+        owner: () -> AndroidVaultStorageGate.Owner, onAdmission: () -> Unit): AndroidVaultCoordinator {
+        val exactOwner = { componentOwner ?: owner() }
+        val native = e2eNativeAccess
         val sessions = object : VaultNativeSessions {
             override fun closeHidden(reply: (Int) -> Unit) =
                 this@E2EMainActivity.lifecycleDriver.request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
@@ -1611,55 +1653,9 @@ class E2EMainActivity : MainActivity() {
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun reset() = NativeBridge.resetOwner()
         }
-        val observedWallet = object : WalletNativeClient {
-                override fun call(command: Int, vararg supplied: ByteArray): WalletReply {
-                    if (publicRecoveryFixtureMode && command == 14) recoveryCommitBarrier?.invoke()
-                    when {
-                        command == 2 && supplied.getOrNull(7)?.firstOrNull() == 6.toByte() ->
-                            multiWalletCommandEvents.add("duplicate-check-6")
-                        command == 14 -> multiWalletCommandEvents.add("draft-14")
-                        command == 4 -> multiWalletCommandEvents.add("ack-4")
-                    }
-                    // Normalize only the public CREATE fixture to
-                    // its real restored-draft proof at the excluded test seam.
-                    // The product store/keys/PIN transaction remains unchanged.
-                    val fields = if (publicRecoveryFixtureMode && command == 14) supplied.map { it.copyOf() }.toTypedArray()
-                        .also { it[3].fill(0); it[3] = ByteArray(0); it[7][0] = 2 } else supplied
-                    val outcome = try { WalletNative.call(command, *fields) }
-                        finally { if (fields !== supplied) fields.forEach { it.fill(0) } }
-                    return outcome.also { reply ->
-                        if (creationMode && command == 14 && reply.outcome == 7) creationDraftPending.set(true)
-                        if (creationMode && command == 4 && reply.outcome == 0 && creationDraftPending.getAndSet(false)) {
-                            creationModeStoreCommits.incrementAndGet()
-                        }
-                        if (command == 5 && reply.outcome == 0 && reply.extra.size == 80) {
-                            selectedPayloadReads.incrementAndGet()
-                        }
-                    }
-                }
-
-                override fun clock(context: android.content.Context): ByteArray =
-                    WalletNative.clock(context)
-
-                override fun release(token: ByteArray): Boolean =
-                    WalletNative.release(token)
-
-                override fun cancelChange(token: ByteArray): Int? =
-                    WalletNative.cancelChange(token)
-
-                override fun lock(): Boolean = WalletNative.lock()
-            }
+        val observedWallet = e2eObservedWallet
             return AndroidVaultCoordinator(
-                { storageOwner ->
-                    AndroidMultiWalletStore(
-                        applicationContext,
-                        storageOwner,
-                        multiWalletKeys,
-                        native = native,
-                        wallet = observedWallet,
-                        ensureStorage = ::ensureE2EWalletStorage,
-                    )
-                },
+                { storageOwner -> createSetupStore(storageOwner) },
                 admission,
                 E2EVaultScheduler(this),
                 sessions,
