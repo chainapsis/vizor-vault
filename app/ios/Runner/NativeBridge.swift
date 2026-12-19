@@ -672,6 +672,15 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
                                         facts: 0)
         : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
       let answer = storage ? policyAnswer : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
+      if storage {
+        // Replace any unavailable inventory observed before the worker install.
+        // Before privacyAttach binds a cover context, attach performs the first
+        // observation itself; do not bind a window-less context here.
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.privacyCover.nativeContext != nil else { return }
+          self.privacyCover.observeOperationSettlement()
+        }
+      }
       if answer.0 != VAULT_STATUS_OK { DispatchQueue.main.async { self?.lifecycle.lockImmediately() } }
     }
     wordCoverObserver = NotificationCenter.default.addObserver(

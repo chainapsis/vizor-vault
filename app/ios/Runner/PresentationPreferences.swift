@@ -344,10 +344,14 @@ final class IOSWalletStorage {
   private var installed = false
   #if DEBUG
   private var testPath: URL?
+  var testBeforeInstall: (() -> Void)?
   #endif
   private init() {}
 
   func ensureInstalled() -> Bool {
+    #if DEBUG
+    if !Thread.isMainThread { testBeforeInstall?() }
+    #endif
     lock.lock(); defer { lock.unlock() }
     if installed { return true }
     // File I/O and install belong to the Rust worker. A main-thread observation
