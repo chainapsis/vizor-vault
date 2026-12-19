@@ -1433,6 +1433,69 @@ fn settings_require_foreground_admission_and_are_exclusive_with_other_flows() {
 }
 
 #[test]
+fn settings_wait_for_foreground_before_issuing_the_policy_write() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    let started = begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let prompt = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT, NOW);
+    assert_eq!(prompt.action, VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT);
+    let inactive = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_INACTIVE,
+        NOW + 1,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_eq!(inactive.status, VaultNativeStatus::Ok);
+    let passing = biometric_done(
+        ticket,
+        prompt.revision,
+        VAULT_SETTINGS_BIOMETRIC_SUCCESS,
+        NOW + 2,
+    );
+    assert_eq!(passing.reply, VAULT_SETTINGS_OUTCOME_NONE);
+    let waiting = snapshot(ticket);
+    assert_eq!(
+        waiting.action, 0,
+        "foreground loss holds the policy write without issuing it"
+    );
+    assert_eq!(waiting.outcome, VAULT_SETTINGS_OUTCOME_NONE);
+    assert_eq!(h.policy_writes, 0);
+    assert_eq!(
+        crate::vault_settings_work(ticket).status,
+        VaultNativeStatus::InvalidHandle,
+        "no policy write work is exposed while waiting for foreground"
+    );
+    let active = crate::vault_lifecycle_event(
+        crate::viewing_api::lifecycle::LIFECYCLE_ACTIVE,
+        NOW + 3,
+        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+        0,
+    );
+    assert_eq!(active.status, VaultNativeStatus::Ok);
+    assert_ne!(
+        active.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        0,
+        "foreground return publishes the waiting policy write"
+    );
+    assert_eq!(
+        snapshot(ticket).action,
+        VAULT_SETTINGS_ACTION_POLICY_WRITE
+    );
+    let terminal = h.drive_to_terminal(ticket, NOW + 4);
+    assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED);
+    assert_eq!(h.policy_writes, 1);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn settings_exports_are_panic_wrapped_by_behavior_on_invalid_inputs() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = new_ticket();

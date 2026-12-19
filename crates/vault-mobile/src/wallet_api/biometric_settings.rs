@@ -227,6 +227,7 @@ struct SettingsFlow {
     now_ms: u64,
     policy: Option<PolicyRecord>,
     readback: Option<ReadbackKind>,
+    awaiting_foreground: bool,
     expected_enrolled: bool,
     expected_policy: u32,
     owns_new_enrollment: bool,
@@ -275,6 +276,7 @@ impl SettingsFlow {
             now_ms,
             policy: None,
             readback: None,
+            awaiting_foreground: false,
             expected_enrolled: false,
             expected_policy: VAULT_SETTINGS_POLICY_CREDENTIAL,
             owns_new_enrollment: false,
@@ -300,7 +302,8 @@ impl SettingsFlow {
 
     fn durable_wait(&self) -> bool {
         match self.phase {
-            Phase::PolicyWrite | Phase::RetireEnrollment => true,
+            Phase::PolicyWrite => !self.awaiting_foreground,
+            Phase::RetireEnrollment => true,
             Phase::PolicyReadback => matches!(
                 self.readback,
                 Some(ReadbackKind::PolicyWrite | ReadbackKind::Removal)
@@ -311,6 +314,34 @@ impl SettingsFlow {
 
     fn expired(&self, now_ms: u64) -> bool {
         now_ms >= self.deadline_ms
+    }
+
+    fn request_policy_write(&mut self, foreground: bool) {
+        self.readback = None;
+        if foreground {
+            self.awaiting_foreground = false;
+            self.advance(Phase::PolicyWrite, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+        } else {
+            self.awaiting_foreground = true;
+            self.phase = Phase::PolicyWrite;
+            self.action = 0;
+            self.retry_delay_ms = 0;
+            self.bump();
+        }
+    }
+
+    fn resume_policy_write(&mut self, foreground: bool) -> bool {
+        if self.active()
+            && self.awaiting_foreground
+            && self.cancel_reason.is_none()
+            && foreground
+        {
+            self.awaiting_foreground = false;
+            self.advance(Phase::PolicyWrite, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+            true
+        } else {
+            false
+        }
     }
 
     fn bump(&mut self) {
@@ -439,6 +470,7 @@ impl SettingsFlow {
         self.prepared_outcome = None;
         self.bind_action_revision = None;
         self.readback = None;
+        self.awaiting_foreground = false;
         self.commit_in_flight = false;
         self.ack_in_flight = false;
         self.bump();
@@ -451,6 +483,7 @@ impl SettingsFlow {
     /// successful bind after this flow stopped owning the toggle.
     fn prepare_retirement(&mut self, outcome: u32, late_bind: bool) {
         self.readback = None;
+        self.awaiting_foreground = false;
         self.phase = Phase::RetireEnrollment;
         self.action = VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT;
         self.prepared_outcome = Some(outcome);
@@ -672,7 +705,7 @@ impl BiometricSettings {
         self.flow.as_ref()?.next_wake(now_ms)
     }
 
-    pub(crate) fn follow(&mut self, now_ms: u64) -> bool {
+    pub(crate) fn follow(&mut self, now_ms: u64, foreground: bool) -> bool {
         let resend = std::mem::take(&mut self.resend);
         let Some(flow) = self.flow.as_mut() else {
             return false;
@@ -680,6 +713,9 @@ impl BiometricSettings {
         if flow.active() && flow.expired(now_ms) && !flow.durable_wait() {
             flow.now_ms = now_ms;
             flow.revoke(VAULT_SETTINGS_REASON_EXPIRED);
+        } else if flow.active() && flow.awaiting_foreground && foreground {
+            flow.now_ms = now_ms;
+            flow.resume_policy_write(true);
         }
         resend || flow.pending_effect()
     }
@@ -901,7 +937,7 @@ pub extern "C" fn vault_settings_work(ticket: u64) -> VaultSettingsWork {
             return empty();
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
-        if !flow.active() || (!live && !flow.durable_wait()) {
+        if !flow.active() || flow.awaiting_foreground || (!live && !flow.durable_wait()) {
             return empty();
         }
         let (work, bytes) = flow.work();
@@ -1333,6 +1369,9 @@ fn work_done_inner(
                 }
             }
             Phase::PolicyWrite => {
+                if flow.awaiting_foreground {
+                    return result_for(flow, VAULT_SETTINGS_OUTCOME_STALE_OPERATION, now_ms);
+                }
                 if work != VAULT_SETTINGS_WORK_POLICY_WRITE {
                     return result_for(flow, VAULT_SETTINGS_OUTCOME_INVALID_REQUEST, now_ms);
                 }
@@ -1451,6 +1490,7 @@ pub extern "C" fn vault_settings_biometric_done(
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
+        let foreground = owner.auto_lock.is_foreground();
         let binding_current = owner
             .biometric_settings
             .current(ticket)
@@ -1551,8 +1591,7 @@ pub extern "C" fn vault_settings_biometric_done(
             Phase::BiometricCheck => {
                 if outcome == VAULT_SETTINGS_BIOMETRIC_SUCCESS {
                     flow.biometric_verified = true;
-                    flow.readback = None;
-                    flow.advance(Phase::PolicyWrite, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+                    flow.request_policy_write(foreground);
                     result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
                 } else if outcome == VAULT_SETTINGS_BIOMETRIC_INVALIDATED {
                     flow.prepare_retirement(VAULT_SETTINGS_OUTCOME_UNAVAILABLE, false);
@@ -2085,6 +2124,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
+        let foreground = owner.auto_lock.is_foreground();
         let Some(flow) = owner.biometric_settings.current_mut(ticket) else {
             return refused(
                 VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
@@ -2143,8 +2183,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                         VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT,
                     );
                 } else {
-                    flow.readback = None;
-                    flow.advance(Phase::PolicyWrite, VAULT_SETTINGS_ACTION_POLICY_WRITE);
+                    flow.request_policy_write(foreground);
                 }
             }
             _ => {
@@ -2403,7 +2442,8 @@ pub(crate) fn settings_follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     let Ok(mut owner) = healthy_lock() else {
         return;
     };
-    if owner.biometric_settings.follow(now_ms) {
+    let foreground = owner.auto_lock.is_foreground();
+    if owner.biometric_settings.follow(now_ms, foreground) {
         result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }
     if let Some(wake) = owner.biometric_settings.wake(now_ms) {
