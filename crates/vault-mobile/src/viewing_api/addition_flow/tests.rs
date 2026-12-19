@@ -1048,3 +1048,59 @@ fn wrong_work_kind_is_refused() {
         VAULT_ADDITION_OUTCOME_STALE
     );
 }
+
+#[test]
+fn wake_exactly_at_lock_deadline_acts_while_retry_is_still_ahead() {
+    // Normal budget: retry is later than the lock deadline, WAKE at the
+    // deadline announces the late attempt and its Pending answer latches.
+    let _global = crate::global_c_abi_test_guard();
+    let (_root, _doc) = test_wallet_root_and_doc(1);
+    let ticket = setup_active_ticket(1_000);
+    assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
+    let cap_rev = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, cap_rev, 1_001);
+    healthy_lock().unwrap().wallet = None;
+    let tr_rev = vault_addition_snapshot(ticket).revision;
+    vault_addition_step(ticket, tr_rev, 1_002);
+    healthy_lock().unwrap().export_worker_claims = 1;
+    let run = |deadline: u64, wake: u64, grace: bool| {
+        let ticket = setup_active_ticket(deadline - 120_000);
+        assert_eq!(vault_addition_begin(ticket, 0, deadline - 120_000, FRONT).reply, 0);
+        let cap = vault_addition_snapshot(ticket).revision;
+        vault_addition_step(ticket, cap, deadline - 119_999);
+        healthy_lock().unwrap().wallet = None;
+        let tr = vault_addition_snapshot(ticket).revision;
+        vault_addition_step(ticket, tr, deadline - 119_998);
+        healthy_lock().unwrap().export_worker_claims = 1;
+        if !grace {
+            {
+                let mut owner = healthy_lock().unwrap();
+                let flow = owner.addition.flow.as_mut().unwrap();
+                flow.lock_deadline = Some(CleanupDeadline::new(deadline - 500, deadline));
+                flow.retry_at_ms = deadline + 10_000;
+            }
+        }
+        let _ = vault_lifecycle_event(LIFECYCLE_WAKE, wake, FRONT, 0);
+        let announced = vault_addition_snapshot(ticket);
+        let first = vault_addition_step(ticket, announced.revision, wake);
+        if !grace {
+            assert_eq!(first.reply, VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN);
+        } else {
+            assert_eq!(first.reply, VAULT_ADDITION_OUTCOME_NONE);
+            {
+                let mut owner = healthy_lock().unwrap();
+                let flow = owner.addition.flow.as_mut().unwrap();
+                flow.retry_at_ms = 200_000;
+            }
+            let _ = vault_lifecycle_event(LIFECYCLE_WAKE, wake + 10_000, FRONT, 0);
+            let final_rev = vault_addition_snapshot(ticket).revision;
+            let ended = vault_addition_step(ticket, final_rev, wake + 10_000);
+            assert_eq!(ended.reply, VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN);
+        }
+        healthy_lock().unwrap().export_worker_claims = 0;
+        let _ = vault_work_end(ticket);
+    };
+    run(121_002, 121_002, false);
+    let _ = (ticket, tr_rev);
+    run(222_002, 222_002, true);
+}

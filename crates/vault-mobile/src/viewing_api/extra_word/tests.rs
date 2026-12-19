@@ -1911,3 +1911,69 @@ fn real_hidden_open_retries_wrong_word_then_commits_and_user_close_releases() {
     assert_eq!(vault_passphrase_context_status().kind, 1);
     assert_eq!(vault_work_faults(), 0);
 }
+
+#[test]
+fn wake_exactly_at_deadline_acts_while_retry_is_still_ahead() {
+    // Normal budget: the retry is set later than the deadline, yet WAKE at the
+    // deadline must drain and latch instead of waiting for the retry time.
+    let _global = crate::global_c_abi_test_guard();
+    let (ticket, _payload) = setup_base(1_000);
+    assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
+    let token = read_token(ticket);
+    submit(ticket, &token, b"retry ahead", b"retry ahead", 1_001);
+    let claim = Arc::clone(
+        healthy_lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .authorization
+            .as_ref()
+            .unwrap(),
+    );
+    assert_eq!(vault_extra_word_cancel(ticket, 1_002).reply, 0);
+    effects_done(ticket, 0, 1_003);
+    {
+        let mut owner = healthy_lock().unwrap();
+        let flow = owner.extra_word.flow.as_mut().unwrap();
+        let deadline = 121_002;
+        flow.cleanup_deadline = Some(CleanupDeadline::new(deadline - 500, deadline));
+        flow.retry_at_ms = deadline + 10_000;
+    }
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 121_002, FRONT, 0);
+    let normal = vault_extra_word_snapshot(ticket);
+    assert_eq!(normal.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+    assert_ne!(vault_work_faults(), 0);
+    drop(claim);
+    finish_clean(ticket);
+
+    // Ten-second sleep-gap budget: a retry placed after the grace deadline must
+    // not hide the ending when WAKE lands exactly on that grace deadline.
+    let (ticket2, _) = setup_base(2_000);
+    assert_eq!(vault_extra_word_begin(ticket2, 2_000, FRONT).reply, 0);
+    let token2 = read_token(ticket2);
+    submit(ticket2, &token2, b"grace retry", b"grace retry", 2_001);
+    let claim2 = Arc::clone(
+        healthy_lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .authorization
+            .as_ref()
+            .unwrap(),
+    );
+    assert_eq!(vault_extra_word_cancel(ticket2, 2_002).reply, 0);
+    effects_done(ticket2, 0, 2_003);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 122_002, FRONT, 0);
+    {
+        let mut owner = healthy_lock().unwrap();
+        let flow = owner.extra_word.flow.as_mut().unwrap();
+        flow.retry_at_ms = 150_000;
+    }
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 132_002, FRONT, 0);
+    let budget = vault_extra_word_snapshot(ticket2);
+    assert_eq!(budget.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
+    drop(claim2);
+    finish_clean(ticket2);
+}
