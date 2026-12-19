@@ -2,6 +2,7 @@ package com.keplr.vizor.vault
 
 import android.Manifest
 import java.nio.ByteBuffer
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -135,6 +136,14 @@ class E2EUnifiedAddressReleaseTest {
         )
         private fun recordOrNull(): ScanCaptureRecord? = if (::record.isInitialized) record else null
         init {
+            // Production records are created after RustCameraAdapter.reserve
+            // installs the presentation receipt. Model that receipt here so
+            // ScanCaptureRecord reads the Rust epoch instead of its fallback.
+            RustCameraAdapter::class.java.getDeclaredField("presentation").apply {
+                isAccessible = true
+                set(RustCameraAdapter, CameraPresentation(admission.token, admission.viewId,
+                    sourceHandle, 1, CameraPurpose.UNIFIED))
+            }
             native.host = coordinator::effect
             shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA)
             MainActivity::class.java.getDeclaredField("unifiedScans\$delegate")
@@ -168,6 +177,13 @@ class E2EUnifiedAddressReleaseTest {
         fun release() = record.acknowledgeHidden(id, selectedHandle, "address")
         fun replaceNativeField(name: String, value: Any?) {
             operation.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(operation, value)
+        }
+    }
+
+    @After fun clearPresentationReceipt() {
+        RustCameraAdapter::class.java.getDeclaredField("presentation").apply {
+            isAccessible = true
+            set(RustCameraAdapter, null)
         }
     }
 
