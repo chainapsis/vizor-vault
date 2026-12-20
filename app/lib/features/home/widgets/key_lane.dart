@@ -10,7 +10,8 @@ import '../../../core/design/theme/theme.dart';
 /// Its sides are sharp, like a slot; its top and bottom fade into the page.
 /// With Reduce Motion nothing moves, so nothing is drawn.
 class KeyLane extends StatefulWidget {
-  const KeyLane({super.key});
+  const KeyLane({super.key, this.opacity = 1});
+  final double opacity;
 
   /// Wider than the key (about 83pt) by a margin either side.
   static const double width = 128;
@@ -85,7 +86,7 @@ class _KeyLaneState extends State<KeyLane> with SingleTickerProviderStateMixin {
               painter: _LanePainter(
                 rise: _rise,
                 still: _still,
-                glint: c.ink.withValues(alpha: _glint),
+                glint: c.ink.withValues(alpha: _glint * widget.opacity),
               ),
             ),
           ),

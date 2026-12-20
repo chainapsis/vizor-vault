@@ -421,27 +421,16 @@ void main() {
           await tester.pump();
         }
         expect(revealed, findsOneWidget);
-        final qrFade = find
-            .ancestor(
-              of: qr,
-              matching: find.byType(TweenAnimationBuilder<double>),
-            )
-            .first;
-        final addressFade = find
-            .ancestor(
-              of: revealed,
-              matching: find.byType(TweenAnimationBuilder<double>),
-            )
-            .first;
-        expect(tester.element(qrFade), same(tester.element(addressFade)));
-        double addressOpacity() => tester
-            .widget<Opacity>(
-              find.descendant(of: revealed, matching: find.byType(Opacity)),
-            )
-            .opacity;
+        final qrPlayer = tester.widget<QrFramePlayer>(qr);
+        final addressFade = tester.widget<FadeTransition>(
+          find.descendant(of: revealed, matching: find.byType(FadeTransition)),
+        );
+        expect(qrPlayer.frameFade, same(addressFade.opacity));
+        double addressOpacity() => addressFade.opacity.value;
         expect(tester.widget<QrFramePlayer>(qr).frameOpacity, 0);
         expect(addressOpacity(), 0);
         await tester.pump(const Duration(milliseconds: 60));
+        expect(tester.widget<QrFramePlayer>(qr), same(qrPlayer));
         final opacity = tester.widget<QrFramePlayer>(qr).frameOpacity;
         expect(opacity, inExclusiveRange(0, 1));
         expect(addressOpacity(), opacity);

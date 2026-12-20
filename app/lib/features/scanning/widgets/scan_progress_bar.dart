@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/design_tokens.dart';
 
-const _progressDuration = Duration(milliseconds: 120);
+const _progressDuration = VaultMotion.press;
 
 /// The monotonic camera progress follower with a linear, draft-sized surface.
 /// Completion remains post-frame, once per keyed scan, including reduced motion.
@@ -26,10 +26,10 @@ class ScanProgressBar extends StatefulWidget {
 
 class _ScanProgressBarState extends State<ScanProgressBar>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller =
-      AnimationController(vsync: this, duration: _progressDuration)
-        ..addListener(_repaint)
-        ..addStatusListener(_handleAnimationStatus);
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: _progressDuration,
+  )..addStatusListener(_handleAnimationStatus);
   double _from = 0;
   double _target = 0;
   int _targetGeneration = 0;
@@ -101,10 +101,6 @@ class _ScanProgressBarState extends State<ScanProgressBar>
     });
   }
 
-  void _repaint() {
-    if (mounted) setState(() {});
-  }
-
   @override
   void dispose() {
     _controller.dispose();
@@ -120,7 +116,9 @@ class _ScanProgressBarState extends State<ScanProgressBar>
       child: CustomPaint(
         key: const ValueKey('scan-card-progress'),
         painter: ScanProgressBarPainter(
-          progress: _value,
+          progress: _target,
+          from: _from,
+          animation: _controller,
           strokeWidth: widget.strokeWidth,
           trackColor: const Color(0x66FFFFFF),
           progressColor: Colors.white,
@@ -132,12 +130,20 @@ class _ScanProgressBarState extends State<ScanProgressBar>
 
 class ScanProgressBarPainter extends CustomPainter {
   const ScanProgressBarPainter({
-    required this.progress,
+    required double progress,
+    this.from = 0,
+    this.animation,
     required this.strokeWidth,
     required this.trackColor,
     required this.progressColor,
-  });
-  final double progress, strokeWidth;
+  }) : target = progress,
+       super(repaint: animation);
+  final double from, target, strokeWidth;
+  final Animation<double>? animation;
+  double get progress => animation == null
+      ? target
+      : from +
+            (target - from) * Curves.easeOutCubic.transform(animation!.value);
   final Color trackColor, progressColor;
   @override
   void paint(Canvas canvas, Size size) {
@@ -157,7 +163,9 @@ class ScanProgressBarPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(ScanProgressBarPainter oldDelegate) =>
-      progress != oldDelegate.progress ||
+      target != oldDelegate.target ||
+      from != oldDelegate.from ||
+      animation != oldDelegate.animation ||
       strokeWidth != oldDelegate.strokeWidth ||
       trackColor != oldDelegate.trackColor ||
       progressColor != oldDelegate.progressColor;

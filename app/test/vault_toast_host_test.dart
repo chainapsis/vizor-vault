@@ -182,9 +182,9 @@ void main() {
       expect(find.byKey(_cardKey), findsOneWidget);
       final opacity = find.ancestor(
         of: find.byKey(_cardKey),
-        matching: find.byType(Opacity),
+        matching: find.byType(FadeTransition),
       );
-      expect(tester.widget<Opacity>(opacity.first).opacity, 1);
+      expect(tester.widget<FadeTransition>(opacity.first).opacity.value, 1);
       await tester.pump(const Duration(milliseconds: 2));
       await tester.pumpAndSettle();
       expect(find.byKey(_cardKey), findsNothing);
@@ -228,10 +228,10 @@ void main() {
     );
     final opacity = find.ancestor(
       of: find.byKey(_cardKey),
-      matching: find.byType(Opacity),
+      matching: find.byType(FadeTransition),
     );
     expect(
-      tester.widget<Opacity>(opacity.first).opacity,
+      tester.widget<FadeTransition>(opacity.first).opacity.value,
       allOf(greaterThan(0), lessThan(1)),
     );
     await tester.pump(const Duration(milliseconds: 90));

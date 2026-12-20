@@ -15,6 +15,7 @@ import '../../../core/design/motion/shaker.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/pressable.dart';
+import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/secret_text_field.dart';
@@ -399,13 +400,18 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       isScrollControlled: true,
       backgroundColor: context.colors.canvas,
       shape: const RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(VaultSheetTokens.radius),
+        ),
       ),
       showDragHandle: false,
       enableDrag: false,
       sheetAnimationStyle: VaultMotion.reduced(context)
           ? AnimationStyle.noAnimation
-          : null,
+          : const AnimationStyle(
+              duration: VaultSheetTokens.enter,
+              reverseDuration: Duration.zero,
+            ),
       builder: (sheetContext) {
         _enteredRoute = ModalRoute.of<int>(sheetContext);
         return ListenableBuilder(
@@ -415,10 +421,12 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
               _dismissEntered();
               return const SizedBox.shrink();
             }
-            return RecoveryEnteredWordsSheet(
-              draft: _draft,
-              onClose: () => Navigator.of(sheetContext).pop(),
-              onEdit: (position) => Navigator.of(sheetContext).pop(position),
+            return VaultSheetExitRetirement(
+              child: RecoveryEnteredWordsSheet(
+                draft: _draft,
+                onClose: () => Navigator.of(sheetContext).pop(),
+                onEdit: (position) => Navigator.of(sheetContext).pop(position),
+              ),
             );
           },
         );

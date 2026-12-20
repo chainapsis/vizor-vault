@@ -11,6 +11,7 @@ class _ScanRig {
   final key = GlobalKey<RequestScanCompletionState>();
   final identity = Object();
   late ScanCompletionVisual visual;
+  int scanBuilds = 0;
   RequestPhase phase = RequestPhase.scanning;
   String operation = 'selected-operation';
   bool reduced = false;
@@ -27,6 +28,7 @@ class _ScanRig {
           phase: phase,
           reviewIdentity: phase == RequestPhase.reviewing ? identity : null,
           scanBuilder: (value) {
+            scanBuilds++;
             visual = value;
             return const SizedBox(key: ValueKey('scan'));
           },
@@ -82,7 +84,9 @@ void main() {
     await rig.receive(tester);
     await rig.verify(tester);
     expect(haptics, isEmpty, reason: 'Ring completion is not verification.');
+    final builds = rig.scanBuilds;
     await tester.pump(const Duration(milliseconds: 90));
+    expect(rig.scanBuilds, builds);
     expect(rig.visual.strokeWidth, closeTo(7, .01));
     await tester.pump(const Duration(milliseconds: 91));
     expect(haptics, ['HapticFeedbackType.successNotification']);

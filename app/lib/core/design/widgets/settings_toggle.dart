@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
+import '../theme/design_tokens.dart';
 
 /// A committed-value toggle: a temporary input fence keeps its idle paint.
 class VaultSettingsToggle extends StatefulWidget {
@@ -25,7 +26,8 @@ class _VaultSettingsToggleState extends State<VaultSettingsToggle> {
   bool _showFocus = false;
   double? _drag;
 
-  bool get _enabled => widget.available && widget.onChanged != null;
+  bool get _enabled =>
+      !widget.changing && widget.available && widget.onChanged != null;
 
   @override
   void didUpdateWidget(VaultSettingsToggle oldWidget) {
@@ -103,10 +105,16 @@ class _VaultSettingsToggleState extends State<VaultSettingsToggle> {
                   // This wrapper owns gestures, including directional drag.
                   ExcludeFocus(
                     child: IgnorePointer(
-                      child: Switch.adaptive(
-                        value: widget.value,
-                        activeTrackColor: context.colors.ok,
-                        onChanged: widget.available ? (_) {} : null,
+                      child: AnimatedOpacity(
+                        opacity: widget.changing ? .55 : 1,
+                        duration: VaultMotion.reduced(context)
+                            ? Duration.zero
+                            : VaultMotion.feedback,
+                        child: Switch.adaptive(
+                          value: widget.value,
+                          activeTrackColor: context.colors.ok,
+                          onChanged: widget.available ? (_) {} : null,
+                        ),
                       ),
                     ),
                   ),

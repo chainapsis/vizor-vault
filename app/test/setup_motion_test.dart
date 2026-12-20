@@ -152,6 +152,10 @@ void main() {
       await tester.pumpAndSettle();
 
       List<double> opacityAbove(Finder child) => [
+        for (final fade in tester.widgetList<FadeTransition>(
+          find.ancestor(of: child, matching: find.byType(FadeTransition)),
+        ))
+          fade.opacity.value,
         for (final element
             in find
                 .ancestor(of: child, matching: find.byType(Opacity))

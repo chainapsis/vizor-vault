@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/design_tokens.dart';
+
 /// Public presentation only; this clock never admits or retains credential input.
 abstract final class CredentialPageMotion {
-  static const duration = Duration(milliseconds: 200);
-  static const returnDuration = Duration(milliseconds: 220);
+  static const duration = VaultMotion.disclosure;
+  static const returnDuration = VaultMotion.page;
   static const curve = Curves.easeOut;
   static const travel = 24.0;
 }

@@ -830,11 +830,11 @@ void main() {
       find.byKey(const ValueKey('scan-entry-camera-placeholder')),
       findsOneWidget,
     );
-    // The simultaneous entry fade keeps the camera concealed through450ms.
-    await tester.pump(const Duration(milliseconds: 220));
+    // The simultaneous entry fade keeps the camera concealed until the 220 ms boundary.
+    await tester.pump(const Duration(milliseconds: 219));
     await tester.pump();
     expect(_StableCameraProbe.initializations, 0);
-    await tester.pump(const Duration(milliseconds: 231));
+    await tester.pump(const Duration(milliseconds: 2));
     await tester.pump();
     expect(_StableCameraProbe.initializations, 1);
     expect(_StableCameraProbe.disposals, 0);

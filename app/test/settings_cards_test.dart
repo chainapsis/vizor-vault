@@ -926,6 +926,8 @@ void main() {
           tester.element(control).visitAncestorElements((element) {
             if (element.widget case final Opacity fade) {
               opacity *= fade.opacity;
+            } else if (element.widget case final FadeTransition fade) {
+              opacity *= fade.opacity.value;
             }
             return true;
           });

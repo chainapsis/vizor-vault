@@ -340,7 +340,7 @@ class _CredentialPresentationState extends State<_CredentialPresentation> {
       _methodOrigin =
           oldWidget.frame.flow == CredentialFlow.unlock &&
               oldWidget.frame.method != widget.frame.method &&
-              !MediaQuery.disableAnimationsOf(context)
+              !VaultMotion.reduced(context)
           ? _shape?.call()
           : null;
       _shape = null;

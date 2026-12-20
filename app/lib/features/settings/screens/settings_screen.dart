@@ -532,8 +532,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   PageRoute<void> _settingsRoute(Widget screen) => PageRouteBuilder<void>(
     transitionDuration: Duration.zero,
     reverseTransitionDuration: Duration.zero,
-    pageBuilder: (context, _, _) =>
-        VaultPageTransition(identity: screen.runtimeType, child: screen),
+    allowSnapshotting: false,
+    pageBuilder: (context, _, _) => VaultPageTransition(
+      identity: screen.runtimeType,
+      animateInitial: true,
+      fadePage: false,
+      child: screen,
+    ),
   );
 
   Future<void> _showConnectionWarning() async {
