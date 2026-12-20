@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import runpy
 import hashlib
 import os
 from pathlib import Path
@@ -14,7 +15,8 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK_PATH = Path("/private/tmp/vault-ui-test.lock")
+LOCKS = runpy.run_path(str(ROOT / "scripts/device_lock.py"))
+LOCK_DIR = LOCKS["DEFAULT_LOCK_DIR"]
 LOCK_TIMEOUT_SECONDS = 30 * 60
 PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
@@ -47,46 +49,6 @@ def git_head() -> str:
         return head[:9] if head else "unknown"
     except Exception:
         return "unknown"
-
-
-def acquire_lock(name: str, timeout: float) -> bool:
-    """Create the UI device lock exclusively; never modify another owner's file."""
-    LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + max(0.0, timeout)
-    line = f"pid {os.getpid()} {git_head()} {name} {time.strftime('%H:%M:%S')}\n".encode()
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0)
-    while True:
-        try:
-            fd = os.open(str(LOCK_PATH), flags, 0o644)
-        except FileExistsError:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return False
-            time.sleep(min(2.0, max(0.05, remaining)))
-            continue
-        try:
-            os.write(fd, line)
-        finally:
-            os.close(fd)
-        return True
-
-
-def release_lock() -> None:
-    """Delete only the lock file whose pid line belongs to this process."""
-    try:
-        raw = LOCK_PATH.read_bytes()
-    except FileNotFoundError:
-        return
-    except OSError:
-        return
-    fields = raw.decode("utf-8", errors="replace").split()
-    if len(fields) >= 2 and fields[0] == "pid" and fields[1] == str(os.getpid()):
-        try:
-            LOCK_PATH.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError:
-            pass
 
 
 def digest(path: Path) -> str:
@@ -153,16 +115,21 @@ def require_device(adb: Path, serial: str) -> None:
 
 
 def install(adb: Path, serial: str, app: Path, test: Path, output: Path) -> None:
-    for package in (TEST_PACKAGE, PACKAGE):
-        run_adb(adb, serial, ["uninstall", package], timeout=180, check=False)
-    for apk, name in ((app, "app-e2e.apk"), (test, "app-e2e-androidTest.apk")):
-        result = run_adb(adb, serial, ["install", "-r", str(apk)], timeout=300, check=False)
-        if result.returncode or "Success" not in result.stdout:
-            detail = (result.stdout + result.stderr).strip()[:300]
-            raise AdapterError(f"install {name} failed: {detail}")
-        (output / name).write_bytes(apk.read_bytes())
-        if digest(output / name) != digest(apk):
-            raise AdapterError(f"installed copy differs for {name}")
+    signing = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+    target = [adb, "-s", serial]
+    selected = [(app, PACKAGE), (test, TEST_PACKAGE)]
+    if not signing["matches_installation"](target, selected):
+        for package in (TEST_PACKAGE, PACKAGE):
+            signing["remove_existing_e2e_package"](target, package)
+        for apk, package in selected:
+            signing["install_e2e_package"](target, package, apk)
+    for apk, package in selected:
+        signing["installed_apk"](target, package, None, digest(apk))
+        if output is not None:
+            copy = output / apk.name
+            shutil.copyfile(apk, copy)
+            if digest(copy) != digest(apk):
+                raise AdapterError("copied APK differs")
 
 
 def parse_result(case: str, raw: str, returncode: int, timed_out: bool) -> tuple[bool, str]:
@@ -229,9 +196,12 @@ def main() -> int:
     parser.add_argument("--output", type=Path, help="optional output directory (created if missing)")
     parser.add_argument("--app-apk", type=Path, help="prebuilt E2E app APK; skips Gradle when both APKs are given")
     parser.add_argument("--test-apk", type=Path, help="prebuilt E2E test APK")
+    parser.add_argument("--copy-apks", action="store_true")
     args = parser.parse_args()
+    if not re.fullmatch(r"emulator-[0-9]+", args.serial):
+        parser.error("explicit emulator required")
 
-    lock_owned = False
+    lock = None
     lines: list[tuple[str, str]] = []
     try:
         output = (args.output or Path(tempfile.mkdtemp(prefix="vault-camera-android-"))).absolute()
@@ -243,15 +213,18 @@ def main() -> int:
         if not app.is_file() or not test.is_file():
             raise AdapterError(f"missing E2E APKs: {app} / {test}")
         # The lock covers device use only; the build above runs before it.
-        if not acquire_lock("camera-ui-android", LOCK_TIMEOUT_SECONDS):
+        lock = LOCKS["DeviceLock"]("android", args.serial, sha9=git_head(),
+                                   name="camera-ui-android", lock_dir=LOCK_DIR, timeout_s=LOCK_TIMEOUT_SECONDS)
+        try:
+            lock.acquire()
+        except LOCKS["DeviceLockTimeout"]:
             print("camera-ui-android: UI device lock wait timed out", file=sys.stderr)
             for case in CASES:
                 print(f"NOT_RUN {case}")
             return 1
-        lock_owned = True
         adb = find_adb()
         require_device(adb, args.serial)
-        install(adb, args.serial, app, test, output)
+        install(adb, args.serial, app, test, output if args.copy_apks else None)
         for case in CASES:
             ok, reason = run_case(adb, args.serial, case, output)
             lines.append((case, "PASS" if ok else "FAIL"))
@@ -260,7 +233,7 @@ def main() -> int:
         for case, state in lines:
             print(f"{state} {case}")
         return 0 if len(lines) == len(CASES) and all(state == "PASS" for _, state in lines) else 1
-    except (AdapterError, OSError, subprocess.SubprocessError, ValueError) as error:
+    except (LOCKS["DeviceLockError"], AdapterError, OSError, subprocess.SubprocessError, ValueError) as error:
         print(f"camera-ui-android preflight failed: {error}", file=sys.stderr)
         done = {case for case, _ in lines}
         for case, state in lines:
@@ -270,8 +243,8 @@ def main() -> int:
                 print(f"NOT_RUN {case}")
         return 1
     finally:
-        if lock_owned:
-            release_lock()
+        if lock is not None:
+            lock.release()
 
 
 if __name__ == "__main__":

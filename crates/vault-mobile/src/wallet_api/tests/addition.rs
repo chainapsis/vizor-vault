@@ -126,10 +126,7 @@ fn draft_addition_keeps_original_until_exact_durable_ack() {
 fn addition_entry_occupied_store_cannot_reserve_without_a_claimed_permission() {
     let _serial = crate::global_c_abi_test_guard();
     call(6, [&[]; 8]);
-    let root = call(0, [&[]; 8]).extra;
-    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-    assert_eq!(done.code, OK);
+    let (root, added) = install_seeded_single_wallet();
     call(6, [&[]; 8]);
     let now = clock();
     let refused = call(
@@ -147,10 +144,7 @@ fn addition_entry_occupied_store_cannot_reserve_without_a_claimed_permission() {
 fn addition_entry_pending_permission_requires_claim_before_reservation() {
     let _serial = crate::global_c_abi_test_guard();
     call(6, [&[]; 8]);
-    let root = call(0, [&[]; 8]).extra;
-    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-    assert_eq!(done.code, OK);
+    let (root, added) = install_seeded_single_wallet();
     assert_eq!(call(17, [&[]; 8]).code, OK);
     let now = clock();
     let unclaimed = call(
@@ -418,10 +412,7 @@ fn invalid_document_revokes_only_its_exact_addition_retry() {
 fn addition_entry_is_untimed_but_lock_revokes_pending_and_claimed_permission() {
     let _serial = crate::global_c_abi_test_guard();
     call(6, [&[]; 8]);
-    let root = call(0, [&[]; 8]).extra;
-    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-    assert_eq!(done.code, OK);
+    let (root, added) = install_seeded_single_wallet();
     let mut counter = added.counter;
     for claim in [false, true] {
         assert_eq!(call(17, [&[]; 8]).code, OK);

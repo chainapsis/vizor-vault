@@ -881,10 +881,9 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual((hidden as? [String: Any])?["status"] as? String, "hidden")
     XCTAssertFalse(bridge.cameraAdapter.hasCamera)
     XCTAssertFalse(bridge.unifiedScans.hasOwner)
-    let closed = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 4) {
       self.onMain { !bridge.signingRounds.hasOwner && vault_work_pending() == 0 }
-    }, evaluatedWith: nil)
-    wait(for: [closed], timeout: 4)
+    }
   }
 
   func testFailedPhysicalCloseRetriesOnceWithActiveSigningScan() throws {

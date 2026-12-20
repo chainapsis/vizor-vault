@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Required-check results must describe execution, not only a parent exit."""
 import contextlib
+import functools
 import importlib.util
 import os
 from pathlib import Path
@@ -805,6 +806,36 @@ class DisplayCoverage(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # Mutations change source bytes, not just paths. Cache only the pure
+        # lexical passes, keyed by the full input, for this class's lifetime.
+        for name in ("mask", "pairs", "squeeze"):
+            original = getattr(anchor_sources, name)
+            cls.addClassCleanup(setattr, anchor_sources, name, original)
+            setattr(anchor_sources, name, functools.lru_cache(maxsize=512)(original))
+        # Only edited() mutates Rust sources in this isolated tree. Invalidate
+        # every module that transitively read the edited file, including a
+        # producer whose deletion would otherwise disappear from its inventory.
+        original_tests = anchor_sources.rust_tests
+        cache = {}
+        dependencies = []
+
+        def cached_tests(path, modules=(), mod_rs=True):
+            key = (path, modules, mod_rs)
+            if key not in cache:
+                dependencies.append({path})
+                try:
+                    rows = tuple(original_tests(path, modules, mod_rs))
+                    cache[key] = rows, dependencies[-1]
+                finally:
+                    dependencies.pop()
+            rows, files = cache[key]
+            if dependencies:
+                dependencies[-1].update(files)
+            return iter(rows)
+
+        cls.test_cache = cache
+        cls.addClassCleanup(setattr, anchor_sources, "rust_tests", original_tests)
+        anchor_sources.rust_tests = cached_tests
         temporary = tempfile.TemporaryDirectory(prefix="vault-check-coverage-")
         cls.addClassCleanup(temporary.cleanup)
         cls.root = Path(temporary.name)
@@ -819,7 +850,14 @@ class DisplayCoverage(unittest.TestCase):
                         for path in directory.rglob("*") if path.is_file()}
 
     def uncovered(self, rows=None):
-        return set(anchor_sources.uncovered_display_fixtures(self.root, rows or self.rows))
+        # One inventory visits each producer for many fixture/anchor pairs.
+        # Keep parsed files only for the duration of this immutable observation.
+        with contextlib.ExitStack() as stack:
+            for name in ("rust_source", "chain_holds", "string_list"):
+                original = getattr(anchor_sources, name)
+                stack.callback(setattr, anchor_sources, name, original)
+                setattr(anchor_sources, name, functools.cache(original))
+            return set(anchor_sources.uncovered_display_fixtures(self.root, rows or self.rows))
 
     def every(self, side, fixtures=None):
         return {side + " " + name for name in (self.fixtures if fixtures is None else fixtures)}
@@ -832,10 +870,16 @@ class DisplayCoverage(unittest.TestCase):
     def edited(self, name, start, end, replacement):
         path = self.root / name
         original = path.read_text()
+        def invalidate():
+            for key, (_, files) in list(self.test_cache.items()):
+                if path in files:
+                    del self.test_cache[key]
+        invalidate()
         path.write_text(original[:start] + replacement + original[end:])
         try:
             yield
         finally:
+            invalidate()
             path.write_text(original)
 
     def calls(self, name, pattern):
@@ -946,15 +990,23 @@ class WalletEvidence(unittest.TestCase):
     PASSED_LOG = ("external_peer::send ok\n"
                   "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n")
 
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory(prefix="vault-check-template-")
+        cls.addClassCleanup(temporary.cleanup)
+        cls.template = Path(temporary.name) / "vault"
+        cls.older = cls.commit(cls.template, {"source.txt": "older"})
+        cls.head = cls.commit(cls.template, {"source.txt": "head"})
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-wallet-")
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
         self.vault = self.directory / "vault"
-        self.older = self.commit(self.vault, {"source.txt": "older"})
-        self.head = self.commit(self.vault, {"source.txt": "head"})
+        shutil.copytree(self.template, self.vault)
 
-    def commit(self, root, files):
+    @staticmethod
+    def commit(root, files):
         if not (root / ".git").exists():
             subprocess.run(["git", "init", "-q", str(root)], check=True)
         for name, content in files.items():

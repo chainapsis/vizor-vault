@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import runpy
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,8 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK_PATH = Path("/private/tmp/vault-ui-test.lock")
+LOCKS = runpy.run_path(str(ROOT / "scripts/device_lock.py"))
+LOCK_DIR = LOCKS["DEFAULT_LOCK_DIR"]
 LOCK_TIMEOUT_SECONDS = 30 * 60
 PACKAGE = "com.keplr.vizor.vault"
 TEST_CLASS = "RunnerTests/CameraHostDeviceTests"
@@ -45,46 +47,6 @@ def git_head() -> str:
         return "unknown"
 
 
-def acquire_lock(name: str, timeout: float) -> bool:
-    """Create the UI device lock exclusively; never modify another owner's file."""
-    LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + max(0.0, timeout)
-    line = f"pid {os.getpid()} {git_head()} {name} {time.strftime('%H:%M:%S')}\n".encode()
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0)
-    while True:
-        try:
-            fd = os.open(str(LOCK_PATH), flags, 0o644)
-        except FileExistsError:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return False
-            time.sleep(min(2.0, max(0.05, remaining)))
-            continue
-        try:
-            os.write(fd, line)
-        finally:
-            os.close(fd)
-        return True
-
-
-def release_lock() -> None:
-    """Delete only the lock file whose pid line belongs to this process."""
-    try:
-        raw = LOCK_PATH.read_bytes()
-    except FileNotFoundError:
-        return
-    except OSError:
-        return
-    fields = raw.decode("utf-8", errors="replace").split()
-    if len(fields) >= 2 and fields[0] == "pid" and fields[1] == str(os.getpid()):
-        try:
-            LOCK_PATH.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError:
-            pass
-
-
 def build_command(destination: str, derived: Path) -> list[str]:
     return [
         "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "Runner",
@@ -113,7 +75,7 @@ def run_build(destination: str, derived: Path, output: Path) -> Path:
     return manifests[0]
 
 
-def parse_summary(case_dir: Path, result_bundle: Path) -> tuple[bool, str]:
+def parse_summary(case_dir: Path, result_bundle: Path, methods) -> tuple[bool, str]:
     if not result_bundle.is_dir():
         return False, "missing xcresult bundle"
     result = subprocess.run(
@@ -128,13 +90,27 @@ def parse_summary(case_dir: Path, result_bundle: Path) -> tuple[bool, str]:
     except json.JSONDecodeError:
         return False, "invalid xcresult summary"
     passed = (summary.get("result") == "Passed"
-              and summary.get("totalTestCount") == 1
-              and summary.get("passedTests") == 1
+              and summary.get("totalTestCount") == len(methods)
+              and summary.get("passedTests") == len(methods)
               and summary.get("failedTests") == 0
               and summary.get("skippedTests") == 0
               and summary.get("expectedFailures") == 0)
     if not passed:
-        return False, f"not one passed test: {json.dumps(summary, sort_keys=True)[:240]}"
+        return False, f"unexpected test counts: {json.dumps(summary, sort_keys=True)[:240]}"
+    tree = json.loads(subprocess.check_output([
+        "xcrun", "xcresulttool", "get", "test-results", "tests",
+        "--path", str(result_bundle), "--compact"], timeout=60))
+    pending = list(tree["testNodes"])
+    observed = []
+    while pending:
+        node = pending.pop()
+        if node.get("nodeType") == "Test Case":
+            if node.get("result") != "Passed":
+                return False, "camera method did not pass"
+            observed.append(node.get("nodeIdentifier"))
+        pending.extend(node.get("children", []))
+    if sorted(observed) != sorted(f"CameraHostDeviceTests/{name}()" for name in methods):
+        return False, "camera method inventory differs"
     return True, ""
 
 
@@ -142,11 +118,11 @@ def run_case(manifest: Path, destination: str, case: str, method: str, output: P
     case_dir = output / case
     case_dir.mkdir()
     result_bundle = case_dir / "result.xcresult"
-    selector = f"{TEST_CLASS}/{method}"
+    methods = [method] if isinstance(method, str) else method
     command_line = [
         "xcodebuild", "test-without-building", "-xctestrun", str(manifest),
         "-destination", destination, "-parallel-testing-enabled", "NO",
-        "-only-testing:" + selector, "-collect-test-diagnostics", "never",
+        *(f"-only-testing:{TEST_CLASS}/{item}" for item in methods), "-collect-test-diagnostics", "never",
         "-resultBundlePath", str(result_bundle),
     ]
     env = dict(os.environ)
@@ -169,7 +145,7 @@ def run_case(manifest: Path, destination: str, case: str, method: str, output: P
     elif returncode != 0:
         ok, reason = False, f"xcodebuild exited {returncode}"
     else:
-        ok, reason = parse_summary(case_dir, result_bundle)
+        ok, reason = parse_summary(case_dir, result_bundle, methods)
     (case_dir / "result.txt").write_text(
         f"{'PASS' if ok else 'FAIL'} {case}{(': ' + reason) if reason else ''}\n"
     )
@@ -183,9 +159,12 @@ def main() -> int:
     parser.add_argument("--derived-data", type=Path, help="optional DerivedData directory")
     parser.add_argument("--prebuilt", type=Path, help="existing Runner_*.xctestrun; skips the build")
     parser.add_argument("--output", type=Path, help="optional output directory (created if missing)")
+    parser.add_argument("--isolated-per-case", action="store_true")
     args = parser.parse_args()
+    if not re.fullmatch(r"platform=iOS Simulator,id=[0-9A-Fa-f-]{36}", args.destination):
+        parser.error("explicit simulator destination required")
 
-    lock_owned = False
+    lock = None
     lines: list[tuple[str, str]] = []
     try:
         output = (args.output or Path(tempfile.mkdtemp(prefix="vault-camera-ios-"))).absolute()
@@ -198,21 +177,28 @@ def main() -> int:
             derived = (args.derived_data or (output / "DerivedData")).absolute()
             manifest = run_build(args.destination, derived, output)
         # The lock covers simulator use only; the build above runs before it.
-        if not acquire_lock("camera-ui-ios", LOCK_TIMEOUT_SECONDS):
+        lock = LOCKS["DeviceLock"]("ios", args.destination.removeprefix("platform=iOS Simulator,id="), sha9=git_head(),
+                                   name="camera-ui-ios", lock_dir=LOCK_DIR, timeout_s=LOCK_TIMEOUT_SECONDS)
+        try:
+            lock.acquire()
+        except LOCKS["DeviceLockTimeout"]:
             print("camera-ui-ios: UI device lock wait timed out", file=sys.stderr)
             for case, _ in CASES:
                 print(f"NOT_RUN {case}")
             return 1
-        lock_owned = True
-        for case, method in CASES:
+        isolated = "failed_close_without_recursion"
+        groups = [[row] for row in CASES] if args.isolated_per_case else [
+            [row for row in CASES if row[0] != isolated], [row for row in CASES if row[0] == isolated]]
+        for group in groups:
+            case, method = group[0] if len(group) == 1 else ("clean", [row[1] for row in group])
             ok, reason = run_case(manifest, args.destination, case, method, output)
-            lines.append((case, "PASS" if ok else "FAIL"))
+            lines.extend((name, "PASS" if ok else "FAIL") for name, _ in group)
             if reason:
                 print(f"  {case}: {reason}", file=sys.stderr)
         for case, state in lines:
             print(f"{state} {case}")
         return 0 if len(lines) == len(CASES) and all(state == "PASS" for _, state in lines) else 1
-    except (AdapterError, OSError, subprocess.SubprocessError, ValueError) as error:
+    except (LOCKS["DeviceLockError"], AdapterError, OSError, subprocess.SubprocessError, ValueError) as error:
         print(f"camera-ui-ios preflight failed: {error}", file=sys.stderr)
         done = {case for case, _ in lines}
         for case, state in lines:
@@ -222,8 +208,8 @@ def main() -> int:
                 print(f"NOT_RUN {case}")
         return 1
     finally:
-        if lock_owned:
-            release_lock()
+        if lock is not None:
+            lock.release()
 
 
 if __name__ == "__main__":

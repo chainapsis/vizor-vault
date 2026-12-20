@@ -38,6 +38,10 @@ finish_checks() {
 trap finish_checks EXIT
 
 if [[ "$lane" == android || "$lane" == android-e2e || "$lane" == all ]]; then
+  task_gradle_daemon=--no-daemon
+  if [[ "${VAULT_GRADLE_DAEMON:-0}" == 1 ]]; then
+    task_gradle_daemon=--daemon
+  fi
   task_java=java
   if [[ -n "${JAVA_HOME:-}" ]]; then
     task_java="$JAVA_HOME/bin/java"
@@ -98,6 +102,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.check-hash-domains python3 scripts/check-hash-domains.py
   run_check host.test-verify-signing-ui-gate python3 scripts/test-verify-signing-ui-gate.py
   run_check host.test-capture-preflight python3 scripts/test-capture-preflight.py
+  run_check host.test-device-lock python3 scripts/test-device-lock.py
   run_check host.test-native-build-rustc python3 scripts/test-native-build-rustc.py
   run_check host.test-verify-android-creation-mode python3 scripts/test-verify-android-creation-mode.py
   run_check host.test-verify-android-recovery python3 scripts/test-verify-android-recovery.py
@@ -141,17 +146,17 @@ if [[ "$lane" == host || "$lane" == all ]]; then
     run_check host.pub fvm flutter pub get --enforce-lockfile
     run_check host.format fvm dart format --output=none --set-exit-if-changed lib test
     run_check host.analyze fvm flutter analyze --no-pub
-    run_check host.flutter fvm flutter test --no-pub --file-reporter "json:$task_check_run/flutter-events.jsonl"
+    run_check host.flutter fvm flutter test --no-pub --concurrency="${VAULT_FLUTTER_CONCURRENCY:-6}" --file-reporter "json:$task_check_run/flutter-events.jsonl"
   )
 fi
 if [[ "$lane" == android || "$lane" == all ]]; then
   (cd app && run_check android.pub fvm flutter pub get --enforce-lockfile)
   run_check android.native-preflight bash scripts/build-mobile-native.sh android clippy
-  (cd app/android && run_check android.jvm.debug ./gradlew --no-daemon --max-workers=4 :app:assembleInspection testDebugUnitTest)
+  (cd app/android && run_check android.jvm.debug ./gradlew "$task_gradle_daemon" --max-workers=4 :app:assembleInspection testDebugUnitTest)
   run_check android.inspection python3 scripts/inspect-android-artifact.py --profile inspection
 fi
 if [[ "$lane" == android-e2e || "$lane" == all ]]; then
-  (cd app/android && run_check android.jvm.e2e ./gradlew --no-daemon --max-workers=4 -PvaultNativeE2e=true :app:testE2eUnitTest)
+  (cd app/android && run_check android.jvm.e2e ./gradlew "$task_gradle_daemon" --max-workers=4 -PvaultNativeE2e=true :app:testE2eUnitTest)
 fi
 if [[ "$lane" == ios || "$lane" == all ]]; then
   (cd app && run_check ios.simulator-build fvm flutter build ios --simulator --debug)

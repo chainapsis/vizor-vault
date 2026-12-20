@@ -71,7 +71,14 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--setup-retirement", action="store_true",
                         help="Run cancel and OS background separately for each native setup stage.")
+    parser.add_argument("--prebuilt", type=Path)
     args = parser.parse_args()
+    lock = runpy.run_path(str(ROOT / "scripts/device_lock.py"))["adapter_lock"]
+    with lock("android", args.serial, "removal-android"):
+        run(args)
+
+
+def run(args):
     _, resource_sha = ANDROID["load_resources"](
         args.resource_manifest, args.resource_owner, args.serial, args.avd)
     source = ANDROID["source_identity"]()
@@ -82,11 +89,23 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=False)
     command = [str(ANDROID["gradle_wrapper"]()), "-PvaultNativeE2e=true",
                "-PvaultMultiWalletE2e=true", ":app:assembleE2e", ":app:assembleE2eAndroidTest"]
-    with (args.output / "build.log").open("xb") as log:
-        result = subprocess.run(command, cwd=ROOT / "app/android", stdout=log,
-                                stderr=subprocess.STDOUT, timeout=900)
-    if result.returncode:
-        raise RuntimeError("Last-removal test build failed")
+    if args.prebuilt:
+        record, _, _ = ANDROID["load_prebuilt"](args.prebuilt, source)
+        if record["command"] != command:
+            raise RuntimeError("Last removal requires the multi-wallet instrumentation runner")
+    else:
+        with (args.output / "build.log").open("xb") as log:
+            result = subprocess.run(command, cwd=ROOT / "app/android", stdout=log,
+                                    stderr=subprocess.STDOUT, timeout=900)
+        if result.returncode:
+            raise RuntimeError("Last-removal test build failed")
+        ANDROID["command"](["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
+                            "--bin", ANDROID["VERIFIER"].name], timeout=1800)
+        app, test = ANDROID["built_apks"]()
+        ANDROID["atomic_json"](args.output / "build-receipt.json", {"source": source, "build": {
+            "command": command, "exitCode": 0, "appSha256": ANDROID["digest"](app),
+            "testArtifactSha256": ANDROID["digest"](test),
+            "verifierSha256": ANDROID["digest"](ANDROID["VERIFIER"])}})
     build = ROOT / "app/build/app/outputs/apk"
     apks, installed = ANDROID["install_build"](
         target, aapt, build / "e2e/app-e2e.apk",

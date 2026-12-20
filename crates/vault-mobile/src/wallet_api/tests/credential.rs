@@ -306,7 +306,7 @@ fn assert_grant_released_with_command_10(expected: &[u8]) {
         if !records.is_empty() || std::time::Instant::now() >= deadline {
             break records;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     };
     assert_eq!(records.len(), 1, "one wallet command 10 per dropped grant");
     let (token, lock_free) = &records[0];
@@ -323,7 +323,7 @@ fn assert_grant_released_with_command_10(expected: &[u8]) {
         || crate::wallet_api::addition_grant_token_for_test().is_some())
         && std::time::Instant::now() < deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 
@@ -717,7 +717,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
 #[test]
 fn undelivered_result_without_a_credential_flow_never_sets_credential_effect() {
     let _guard = crate::lock_process_owner_for_test();
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let facts = FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
     crate::viewing_api::lifecycle::lifecycle_delivery_failed();
     let active = crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW, facts, 0);
@@ -846,7 +846,7 @@ fn policy_read_unreadable_uncertain_lost_or_invalid_fails_closed_as_storage() {
         ),
     ] {
         let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let intent = phrase_intent();
         let (ticket, result) = begin(
@@ -924,7 +924,7 @@ fn finish_phrase_credential(ticket: u64, root: &[u8], now_ms: u64) {
 #[test]
 fn background_at_prompt_clears_token_and_cancels() {
     let _guard = crate::lock_process_owner_for_test();
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let (ticket, _) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -959,7 +959,7 @@ fn background_at_prompt_clears_token_and_cancels() {
 #[test]
 fn automatic_lock_revokes_prompt_and_token() {
     let _guard = crate::lock_process_owner_for_test();
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let (ticket, _) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -993,7 +993,7 @@ fn automatic_lock_revokes_prompt_and_token() {
 #[test]
 fn background_during_root_read_rejects_late_root_result() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let (ticket, _) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -1032,7 +1032,7 @@ fn background_during_root_read_rejects_late_root_result() {
 #[test]
 fn completed_grant_is_not_takeable_after_background() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let (ticket, _) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -1055,7 +1055,7 @@ fn completed_grant_is_not_takeable_after_background() {
 #[test]
 fn completed_grant_is_not_takeable_after_deadline() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let (ticket, _) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -1261,7 +1261,7 @@ fn replaced_while_comparing_drops_the_viewing_lock_before_cancel() {
 #[test]
 fn cancel_during_commit_keeps_the_durable_byte_and_acks_the_delete() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let (ticket, result) = begin(
         VAULT_CREDENTIAL_KIND_DELETE,
         VAULT_CREDENTIAL_PURPOSE_DELETE,
@@ -1324,7 +1324,7 @@ fn reach_phrase_commit(ticket: u64, root: &[u8]) {
 #[test]
 fn failed_enrollment_removal_after_committed_delete_ends_cleanup_uncertain() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let (ticket, result) = begin(
         VAULT_CREDENTIAL_KIND_DELETE,
         VAULT_CREDENTIAL_PURPOSE_DELETE,
@@ -1370,7 +1370,7 @@ fn failed_enrollment_removal_after_committed_delete_ends_cleanup_uncertain() {
 #[test]
 fn delete_flow_refused_before_step_ends_cancelled_without_retrying_commit() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let (ticket, result) = begin(
         VAULT_CREDENTIAL_KIND_DELETE,
         VAULT_CREDENTIAL_PURPOSE_DELETE,
@@ -1518,7 +1518,7 @@ fn ack_storage_and_timeout_after_changed_settlement_report_completed_changed() {
 #[test]
 fn lock_before_commit_is_sent_sets_cancel_action_and_cancels() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let (ticket, _) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -1552,7 +1552,7 @@ fn lock_before_commit_is_sent_sets_cancel_action_and_cancels() {
 #[test]
 fn expiry_at_commit_through_wake_sets_cancel_action_and_allows_next_begin() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let (ticket, _) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -1598,7 +1598,7 @@ fn expiry_at_commit_through_wake_sets_cancel_action_and_allows_next_begin() {
 #[test]
 fn repeated_commit_and_pending_ack_reissue_with_a_new_revision_and_short_wake() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let (ticket, _) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -1649,7 +1649,7 @@ fn repeated_commit_and_pending_ack_reissue_with_a_new_revision_and_short_wake() 
 #[test]
 fn ack_phase_expires_with_cleanup_uncertain_and_wallet_lock() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let (ticket, _) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -1773,7 +1773,7 @@ fn setup_parent_can_start_another_child_after_cancellation_but_signing_cannot() 
 
     // A cancelled signing approval does not spend the round parent; a fresh
     // approval with a fresh intent may start on the same live round.
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let parent = signing_parent();
     let (first, result) = begin(
@@ -1810,7 +1810,7 @@ fn setup_parent_can_start_another_child_after_cancellation_but_signing_cannot() 
 #[test]
 fn setup_and_signing_children_require_a_live_parent_of_the_right_kind() {
     let _guard = crate::lock_process_owner_for_test();
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let setup = setup_parent();
     // Wrong parent kind for a signing approval child.
@@ -1879,7 +1879,7 @@ fn setup_and_signing_children_require_a_live_parent_of_the_right_kind() {
 #[test]
 fn account_reveal_verification_uses_kind_8_and_issues_no_grant() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let export_intent = [0x61u8; 32];
     // SAFETY: The fixed test intent stays readable during this synchronous call.
     let begun = unsafe {
@@ -1936,7 +1936,7 @@ fn account_reveal_verification_uses_kind_8_and_issues_no_grant() {
 #[test]
 fn network_switch_verification_uses_kind_9_and_issues_no_grant() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let generation = [1u8; 32];
     // SAFETY: The fixture generation remains readable for this synchronous call.
     let challenge =
@@ -2503,7 +2503,7 @@ fn expiry_at_biometric_and_commit_ends_expired_without_advancing() {
     // Commit expiry.
     {
         let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let (ticket, _) = begin(
             VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -2791,7 +2791,7 @@ fn work_done_cleanup_unknown_before_commit_keeps_the_clean_outcome() {
 #[test]
 fn cancel_unknown_before_commit_is_reported_as_the_real_cancel() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let (ticket, _) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -2884,7 +2884,7 @@ fn retry_after_wrong_pin_ack_mismatch_forgets_commit_sent_for_unknown_cancel() {
 #[test]
 fn policy_read_uses_probe_identity_and_refuses_a_changed_signing_policy() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let mut intent = phrase_intent();
     intent[0] = 6;
@@ -2934,7 +2934,7 @@ fn policy_read_uses_probe_identity_and_refuses_a_changed_signing_policy() {
 #[test]
 fn kind_and_protected_intent_must_match_and_the_intent_selects_the_factor_rule() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     // A phrase intent cannot be submitted as a signing approval.
     let ticket = credential_ticket();
@@ -3077,7 +3077,7 @@ fn policy_matrix_reaches_every_biometric_decision() {
         ),
     ] {
         let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         if kind == VAULT_CREDENTIAL_KIND_UNLOCK {
             assert_eq!(call(6, [&[]; 8]).code, OK);
         }
@@ -3375,7 +3375,7 @@ fn stale_ticket_work_done_is_refused_without_changing_a_replacement_flow() {
 #[test]
 fn late_ack_after_cancel_reports_completed_changed_and_cancel_after_ack_keeps_success() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let (ticket, result) = begin(
         VAULT_CREDENTIAL_KIND_DELETE,
         VAULT_CREDENTIAL_PURPOSE_DELETE,
@@ -3686,7 +3686,7 @@ fn signing_approval_child_close_and_expiries_allow_fresh_attempt_on_same_parent(
 #[test]
 fn signing_approval_child_consumed_lease_and_one_use_grant() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let intent = signing_intent();
     let parent = signing_parent();
@@ -3794,7 +3794,7 @@ fn signing_approval_child_consumed_lease_and_one_use_grant() {
 fn signing_approval_accepts_adopted_unified_round_parent_and_ticket_end_cancels_child() {
     let _guard = crate::lock_process_owner_for_test();
     crate::install_viewing_for_test(material().as_slice());
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let fragment = crate::round_api::intake_tests::abi_unified_single_fragment();
     let unified = crate::viewing_api::unified_flow::test_begin_unified(Some(&fragment));
@@ -3824,7 +3824,7 @@ fn signing_approval_accepts_adopted_unified_round_parent_and_ticket_end_cancels_
 #[test]
 fn ending_parent_ticket_never_waits_for_the_wallet_gate_and_releases_the_held_child_token() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let parent = signing_parent();
     let child = credential_ticket();
@@ -3866,14 +3866,14 @@ fn ending_parent_ticket_never_waits_for_the_wallet_gate_and_releases_the_held_ch
     while crate::wallet_api::steps::cancel_records_for_test().is_empty()
         && std::time::Instant::now() < record_deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let ended_while_held = snapshot(child);
     drop(gate);
     worker.join().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(
         fast,
@@ -3898,7 +3898,7 @@ fn ending_parent_ticket_never_waits_for_the_wallet_gate_and_releases_the_held_ch
 fn signing_approval_refuses_a_unified_scan_that_is_still_scanning() {
     let _guard = crate::lock_process_owner_for_test();
     crate::install_viewing_for_test(material().as_slice());
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let unified = crate::viewing_api::unified_flow::test_begin_unified(None);
     let child = credential_ticket();
@@ -3921,7 +3921,7 @@ fn signing_approval_refuses_a_unified_scan_that_is_still_scanning() {
 fn signing_approval_refuses_an_adopted_address_and_a_foreign_unified_ticket() {
     let _guard = crate::lock_process_owner_for_test();
     crate::install_viewing_for_test(material().as_slice());
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let address = crate::public_orchard_address(
         crate::selected_network(),
@@ -3971,7 +3971,7 @@ fn signing_approval_refuses_an_adopted_address_and_a_foreign_unified_ticket() {
 fn signing_approval_refuses_an_adopted_request_whose_unified_ticket_is_closing() {
     let _guard = crate::lock_process_owner_for_test();
     crate::install_viewing_for_test(material().as_slice());
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let fragment = crate::round_api::intake_tests::abi_unified_single_fragment();
     let unified = crate::viewing_api::unified_flow::test_begin_unified(Some(&fragment));
@@ -4017,7 +4017,7 @@ fn signing_approval_refuses_an_adopted_request_whose_unified_ticket_is_closing()
 #[test]
 fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
     let _guard = crate::lock_process_owner_for_test();
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let intent = phrase_intent();
     let (ticket, result) = begin(
@@ -4118,7 +4118,7 @@ fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected
     // only through the explicit native retire action.
     {
         let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let mut intent = vec![0x7c; 33];
         intent[0] = 6;
@@ -4660,7 +4660,7 @@ fn work_done_after_deadline_expires_at_policy_and_biometric_retirement() {
 #[test]
 fn probe_refuses_present_identity_that_differs_from_admission() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let (ticket, result) = begin(
         VAULT_CREDENTIAL_KIND_PHRASE_VIEW,
@@ -4781,7 +4781,7 @@ fn biometric_success_after_lock_with_current_revision_does_not_advance() {
 #[test]
 fn step_event_purpose_matrix_drives_policy_root_prompt_and_cancel_for_every_kind() {
     let _guard = crate::lock_process_owner_for_test();
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     type MatrixCase = (u32, u32, u32, Vec<u8>, Vec<u8>, Vec<u8>);
     let cases: [MatrixCase; 6] = [
@@ -4889,7 +4889,7 @@ fn step_event_purpose_matrix_drives_policy_root_prompt_and_cancel_for_every_kind
 }
 
 fn start_signing_child_holding_wallet_token() -> (u64, u64) {
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let parent = signing_parent();
     let child = credential_ticket();
@@ -4945,7 +4945,7 @@ fn ending_own_ticket_never_waits_for_the_wallet_gate_and_releases_the_held_token
     while crate::wallet_api::steps::cancel_records_for_test().is_empty()
         && std::time::Instant::now() < record_deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let ended_while_held = snapshot(ticket);
     assert_ne!(
@@ -4970,7 +4970,7 @@ fn ending_own_ticket_never_waits_for_the_wallet_gate_and_releases_the_held_token
     worker.join().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(fast, Some(VaultNativeStatus::Ok));
     assert_eq!(ended_while_held.action, 0);
@@ -5001,7 +5001,7 @@ fn ending_ticket_with_dropped_grant_never_waits_for_the_wallet_gate() {
     while crate::wallet_api::steps::cancel_records_for_test().is_empty()
         && std::time::Instant::now() < record_deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     drop(gate);
     worker.join().unwrap();
@@ -5009,7 +5009,7 @@ fn ending_ticket_with_dropped_grant_never_waits_for_the_wallet_gate() {
     while crate::wallet_api::read_grant_token_for_test().is_some()
         && std::time::Instant::now() < deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(fast, Some(VaultNativeStatus::Ok));
     let records = crate::wallet_api::steps::cancel_records_for_test();
@@ -5036,7 +5036,7 @@ fn cleanup_worker_start_failure_and_panic_report_cleanup_uncertain() {
         while snapshot(child).outcome != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
             && std::time::Instant::now() < deadline
         {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let terminal = snapshot(child);
         assert_eq!(terminal.action, 0, "panic={panic}");
@@ -5087,14 +5087,14 @@ fn ending_parent_after_commit_retry_does_not_report_clean_cancel_early() {
     while crate::wallet_api::steps::cancel_records_for_test().is_empty()
         && std::time::Instant::now() < record_deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let first = snapshot(child);
     drop(gate);
     worker.join().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(fast, Some(VaultNativeStatus::Ok));
     assert_ne!(
@@ -5111,7 +5111,7 @@ fn ending_parent_after_commit_retry_does_not_report_clean_cancel_early() {
     while snapshot(child).outcome != VAULT_CREDENTIAL_OUTCOME_CANCELLED
         && std::time::Instant::now() < settle_deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let final_snap = snapshot(child);
     assert_eq!(final_snap.action, 0);
@@ -5145,7 +5145,7 @@ fn ending_ticket_during_worker_cancel_uses_the_workers_final_answer() {
     while snapshot(ticket).outcome != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
         && std::time::Instant::now() < deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let snap = snapshot(ticket);
     assert_eq!(snap.action, 0);
@@ -5174,7 +5174,7 @@ fn cleanup_release_pending_with_a_free_gate_retries_off_main_and_succeeds() {
     );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while crate::wallet_api::gate_entry_present_for_test() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert!(!crate::wallet_api::gate_entry_present_for_test());
     let records = crate::wallet_api::steps::cancel_records_for_test();
@@ -5372,7 +5372,7 @@ fn second_cancel_while_a_release_runs_keeps_the_workers_real_outcome() {
     while snapshot(ticket).outcome != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
         && std::time::Instant::now() < deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let end = snapshot(ticket);
     assert_eq!(end.action, 0);
@@ -5386,7 +5386,7 @@ fn second_cancel_while_a_release_runs_keeps_the_workers_real_outcome() {
 fn ended_unlock_keeps_cancelled_after_a_clean_biometric_retry_release() {
     let _guard = crate::lock_process_owner_for_test();
     crate::wallet_api::reset_cleanup_test_hooks();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(call(6, [&[]; 8]).code, OK);
     let ticket = credential_ticket();
     let began = begin_with_policy(
@@ -5443,7 +5443,7 @@ fn ended_unlock_keeps_cancelled_after_a_clean_biometric_retry_release() {
     while snapshot(ticket).flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING != 0
         && std::time::Instant::now() < deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let end = snapshot(ticket);
     assert_eq!(
@@ -5603,7 +5603,7 @@ fn credential_panic_inside_cancel_release_ends_uncertain_and_clears_flag() {
 fn cancel_during_paused_unlock_retry_release_ends_cancelled_not_prompt() {
     let _guard = crate::lock_process_owner_for_test();
     crate::wallet_api::reset_cleanup_test_hooks();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(call(6, [&[]; 8]).code, OK);
     let ticket = credential_ticket();
     let began = begin_with_policy(

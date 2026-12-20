@@ -42,6 +42,11 @@ internal class CredentialOperationRegistry(
     private var detached = false
     val hasPrivateWork: Boolean
         get() = native?.hasPrivateWork == true || slot?.hasPrivateWork == true || setup?.hasPrivateWork == true
+    // Keep the slot exclusive until the purpose reply has been delivered.
+    fun ownsUnlockInspection(owner: NativeCredentialOperation): Boolean =
+        !detached && native === owner && owner.awaitingUnlockInspection &&
+            slot?.hasPrivateWork != true && setup?.hasPrivateWork != true
+
     /** Rust owns the credential flow; exactly one Rust operation may be live. */
     fun admitNative(operation: String, initialReply: (CredentialOperationStep) -> Unit,
         current: () -> Boolean, cancelParent: () -> Unit,

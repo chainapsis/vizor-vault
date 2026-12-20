@@ -1449,6 +1449,7 @@ private enum IOSSigningRoundE2E {
     }
     return profile
   }()
+  static let preseeded = ProcessInfo.processInfo.arguments.contains("--vault-signing-round-preseeded")
   static let includesSaplingCycle = ProcessInfo.processInfo.arguments.contains("--vault-signing-round-sapling-cycle")
   private static var expectedSigningCycles: Int { includesSaplingCycle ? 3 : (usesSingleReview ? 1 : 2) }
   static var enabled: Bool { profile != nil }
@@ -1470,6 +1471,8 @@ private enum IOSSigningRoundE2E {
       }
       return systemSetupProtectedReads
     }
+    // Cold unlock reads the root once, then the Testnet switch reads it twice.
+    if preseeded { return 3 }
     return usesHiddenContext ? 6 : 4
   }
   private static var usesSingleReview: Bool {
@@ -1546,6 +1549,8 @@ private enum IOSSigningRoundE2E {
     }
     let expected = partialCancelRescan
       ? setupProtectedReads : (scanBaselines.count * 2) + setupProtectedReads
+    NSLog("Signing scan %d: root reads %d expected %d, auth presented %d resolved %d",
+      scans, protectedReads, expected, authenticationPresented, authenticationResolved)
     precondition(protectedReads == expected,
       "Protected read baseline mismatch: actual \(protectedReads), expected \(expected)")
     precondition(authenticationPresented == 0 && authenticationResolved == 0)
@@ -1837,6 +1842,7 @@ private enum IOSSigningRoundE2E {
     lock.lock(); defer { lock.unlock() }
     let expectedSelectedPINPrompts = expectedSigningCycles
     return [
+      "preseededWallet": preseeded,
       "profile": profile!.rawValue, "includesSaplingCycle": includesSaplingCycle, "scanCount": scans, "reviewCalls": reviews,
       "approveCalls": approvals, "finishCalls": finishes, "redisplayCalls": redisplays,
       "finalHome": finalHome.map { $0 as Any } ?? NSNull(),
@@ -4111,6 +4117,11 @@ enum IOSAppE2E {
     precondition(IOSVaultNetwork.selected == .mainnet, "A cold process must start Mainnet")
     IOSPhraseLifecycleE2E.install()
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
+    if IOSSigningRoundE2E.preseeded {
+      guard let profile = IOSSigningRoundE2E.profile else { preconditionFailure("Missing signing profile") }
+      precondition([.twoRound, .pq16, .votingSingle, .votingMulti].contains(profile))
+      precondition(!IOSSystemKeychainE2E.enabled && IOSSigningRoundE2E.lifecycleCase == nil)
+    }
     if IOSSigningRoundE2E.enabled { IOSSigningRoundE2E.validateLaunch() }
     IOSSystemKeychainE2E.validateLaunch()
     precondition([IOSCanonicalPairedE2E.isEnabled,
@@ -4247,6 +4258,10 @@ enum IOSAppE2E {
     }
     installed.wait()
     precondition(IOSWalletStorage.shared.ensureInstalled(), "Vault storage install failed")
+    if IOSSigningRoundE2E.preseeded {
+      try! keychain.installSigningFixture(in: directory)
+      precondition(e2eStartupHint() == true)
+    }
     let multiWallet: IOSMultiWalletStore
     if IOSSystemKeychainE2E.enabled {
       let root = IOSWalletRootStore(keychain: IOSSystemKeychainE2E.keychain)
@@ -5451,6 +5466,28 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     installPersistedPublicRecord(bytes)
     creationCount = 1
     resumedCreations = creationCount
+  }
+
+  fileprivate func installSigningFixture(in directory: URL) throws {
+    precondition(IOSSigningRoundE2E.preseeded && record == nil && !IOSSystemKeychainE2E.enabled)
+    let folder = Bundle.main.bundleURL.appendingPathComponent("vault-app-e2e/preseeded-wallet")
+    let manifest = try JSONDecoder().decode([String: String].self,
+      from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
+    func read(_ name: String, count: Int) throws -> Data {
+      let data = try Data(contentsOf: folder.appendingPathComponent(name))
+      precondition(data.count == count)
+      precondition(manifest[name] == SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+      return data
+    }
+    for (name, size) in [("attempts.bin", 128), ("wallets.bin", 1652)] {
+      var path = directory.appendingPathComponent(name)
+      try read(name, count: size).write(to: path, options: [.withoutOverwriting, .completeFileProtection])
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
+      var attributes = URLResourceValues()
+      attributes.isExcludedFromBackup = true
+      try path.setResourceValues(attributes)
+    }
+    installPersistedPublicRecord(try read("root64.bin", count: payloadBytes))
   }
 
   private func installPersistedPublicRecord(_ bytes: Data) {

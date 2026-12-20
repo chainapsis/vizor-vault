@@ -785,6 +785,7 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
         raw = path.read_bytes()
         for marker in (
             b"qr_bench", b"vaultbench",
+            b"preseeded-wallet", b"--vault-signing-round-preseeded", b"root64.bin",
             b"testProtection", b"testBeforeRemoval", b"Return corrupt fixture", b"corruptFixtureReads",
             b"scanPreviewFixtureRasterRendered", b"IOSBasicRecoveryGate",
             b"iosBasicRecoveryGateCallback", b"injectDocumentFault", b"recordPhraseDisclosure", b"vault-basic-recovery-gate",

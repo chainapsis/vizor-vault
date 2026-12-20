@@ -132,7 +132,7 @@ fn presentation_name_avatar(bytes: &[u8]) -> (String, u8, Vec<u8>) {
 #[test]
 fn presentation_write_real_commands_commit_ack_and_read_back_before_success() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -218,7 +218,7 @@ fn presentation_write_real_commands_commit_ack_and_read_back_before_success() {
 #[test]
 fn presentation_write_missing_root_and_stale_session_never_change_files() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -263,7 +263,7 @@ fn presentation_write_missing_root_and_stale_session_never_change_files() {
 #[test]
 fn presentation_lock_ends_flow_and_cancel_before_prepare_leaves_files_unchanged() {
     let _guard = crate::lock_process_owner_for_test();
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -290,7 +290,7 @@ fn presentation_lock_ends_flow_and_cancel_before_prepare_leaves_files_unchanged(
 #[test]
 fn presentation_write_rejects_invalid_name_avatar_and_non_live_ticket() {
     let _guard = crate::lock_process_owner_for_test();
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let unregistered = 0xDEAD_BEEF;
     let missing = presentation_begin(unregistered, &session, NAME, AVATAR, NOW, FOREGROUND);
@@ -435,7 +435,7 @@ fn retirement_mapping_keeps_late_durable_deletion_and_equalizes_cancel_and_absen
 #[test]
 fn real_delete_commands_change_files_and_map_to_removed() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -491,7 +491,7 @@ fn commit_uncertain_under_lock_or_cancel_reports_cleanup_uncertain_and_releases_
     // Non-lock interruptions first; the final case performs a lifecycle Lock.
     for (extra, use_lock) in [(vec![3], false), (Vec::new(), false), (vec![2], true)] {
         let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let ticket = new_ticket();
         let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
@@ -557,7 +557,7 @@ fn commit_uncertain_under_lock_or_cancel_reports_cleanup_uncertain_and_releases_
 #[test]
 fn cancelled_prepare_releases_its_late_staged_token_off_the_viewing_lock() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -616,7 +616,7 @@ fn cancelled_prepare_releases_its_late_staged_token_off_the_viewing_lock() {
 #[test]
 fn lock_after_known_commit_change_reports_changed_not_cleanup_uncertain() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -675,7 +675,7 @@ fn lock_after_known_commit_change_reports_changed_not_cleanup_uncertain() {
 fn ending_ticket_during_prepare_releases_late_staged_token_for_live_and_replaced_flows() {
     for replaced in [false, true] {
         let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         assert_eq!(
             unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
             VaultNativeStatus::Ok
@@ -784,7 +784,7 @@ fn ending_ticket_during_prepare_releases_late_staged_token_for_live_and_replaced
 #[test]
 fn presentation_begin_without_foreground_fact_is_inactive_not_invalid() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let ticket = new_ticket();
     let mut boot = [1u8; 24];
@@ -816,7 +816,7 @@ fn presentation_begin_without_foreground_fact_is_inactive_not_invalid() {
 #[test]
 fn panic_inside_commit_clears_presentation_in_flight_state_and_token() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -876,7 +876,7 @@ fn panic_inside_commit_clears_presentation_in_flight_state_and_token() {
 #[test]
 fn presentation_cancel_reports_stored_expiry_not_later_caller_reason() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -923,7 +923,7 @@ fn presentation_cancel_reports_stored_expiry_not_later_caller_reason() {
 #[test]
 fn ack_error_after_known_commit_change_continues_to_readback_not_storage() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -1002,7 +1002,7 @@ fn ack_error_after_known_commit_change_continues_to_readback_not_storage() {
 #[test]
 fn presentation_write_completes_twice_in_one_process() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -1213,7 +1213,7 @@ fn wait_presentation_completed(ticket: u64) -> VaultPresentationWriteSnapshot {
                 crate::wallet_api::gate_entry_present_for_test()
             );
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 
@@ -1252,7 +1252,7 @@ fn ending_ticket_reports_cancelled_when_nothing_sent_and_uses_command10_for_comm
         ),
     ] {
         let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let ticket = new_ticket();
         let action = match case {
@@ -1302,7 +1302,7 @@ fn ending_ticket_reports_cancelled_when_nothing_sent_and_uses_command10_for_comm
                 || crate::wallet_api::steps::cancel_records_for_test().is_empty())
                 && std::time::Instant::now() < deadline
             {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
         let ended = p_snapshot(ticket);
@@ -1324,7 +1324,7 @@ fn ending_ticket_reports_cancelled_when_nothing_sent_and_uses_command10_for_comm
 #[test]
 fn presentation_readback_mismatch_is_storage_not_changed() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let ticket = new_ticket();
     let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
@@ -1362,7 +1362,7 @@ fn presentation_readback_mismatch_is_storage_not_changed() {
 #[test]
 fn user_cancel_after_real_commit_finishes_ack_and_readback_without_locking() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let ticket = new_ticket();
     let before = document_bytes();
@@ -1460,7 +1460,7 @@ fn user_cancel_after_real_commit_finishes_ack_and_readback_without_locking() {
 #[test]
 fn user_lock_during_committed_presentation_does_not_issue_a_second_lock() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let ticket = new_ticket();
     let before = document_bytes();
@@ -1549,7 +1549,7 @@ fn cancelled_commit_without_byte_asks_command10_for_unchanged_and_changed() {
         ),
     ] {
         let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let ticket = new_ticket();
         let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
@@ -1604,7 +1604,7 @@ fn cancelled_commit_without_byte_asks_command10_for_unchanged_and_changed() {
 #[test]
 fn ending_ticket_during_real_commit_finishes_proof_and_leaves_wallet_open() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let ticket = new_ticket();
     let before = document_bytes();
@@ -1649,7 +1649,7 @@ fn ending_ticket_during_real_commit_finishes_proof_and_leaves_wallet_open() {
 fn wake_at_or_after_deadline_with_ack_retry_ahead_ends_changed_without_endless_wake() {
     for wake_at in [DEADLINE, DEADLINE + 3, DEADLINE + 10_000] {
         let _guard = crate::lock_process_owner_for_test();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let ticket = new_ticket();
         let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
@@ -1701,7 +1701,7 @@ fn wake_at_or_after_deadline_with_ack_retry_ahead_ends_changed_without_endless_w
 #[test]
 fn real_commit_then_background_with_delay_finishes_proof_and_next_rename_completes() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let ticket = new_ticket();
     let before = document_bytes();
@@ -1748,7 +1748,7 @@ fn real_commit_then_background_with_delay_finishes_proof_and_next_rename_complet
 #[test]
 fn ticket_end_while_idle_after_real_commit_finishes_proof_and_next_rename_completes() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let ticket = new_ticket();
     let before = document_bytes();
@@ -1774,7 +1774,7 @@ fn ticket_end_while_idle_after_real_commit_finishes_proof_and_next_rename_comple
 #[test]
 fn prepare_pending_without_token_retries_instead_of_storage() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -1830,7 +1830,7 @@ fn prepare_pending_without_token_retries_instead_of_storage() {
 #[test]
 fn presentation_write_refuses_active_s5b_owners_and_their_flows_refuse_presentation() {
     let _guard = crate::lock_process_owner_for_test();
-    let (_root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (_root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let facts =
         FOREGROUND | VAULT_FACT_DEVICE_SAFE | crate::viewing_api::admission::VAULT_FACT_UNCOVERED;
@@ -1874,7 +1874,7 @@ fn presentation_cleanup_worker_start_failure_and_panic_report_cleanup_uncertain(
     for proof_worker in [false, true] {
         for panic in [false, true] {
             let _guard = crate::lock_process_owner_for_test();
-            let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+            let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
             let session = selected_session();
             let ticket = new_ticket();
             let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
@@ -1899,7 +1899,7 @@ fn presentation_cleanup_worker_start_failure_and_panic_report_cleanup_uncertain(
                     != VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
                     && std::time::Instant::now() < deadline
                 {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    std::thread::sleep(std::time::Duration::from_millis(1));
                 }
             }
             let terminal = p_snapshot(ticket);
@@ -1919,7 +1919,7 @@ fn presentation_cleanup_worker_start_failure_and_panic_report_cleanup_uncertain(
 #[test]
 fn presentation_ticket_end_never_waits_for_wallet_gate() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let ticket = new_ticket();
     let snap = reach_prepared_presentation(ticket, &root, &session, NOW);
@@ -1961,7 +1961,7 @@ fn presentation_ticket_end_never_waits_for_wallet_gate() {
         || p_snapshot(ticket).flags & VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING != 0)
         && std::time::Instant::now() < deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(
         fast,
@@ -1978,7 +1978,7 @@ fn presentation_ticket_end_never_waits_for_wallet_gate() {
 #[test]
 fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_118s_away() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let ticket = new_ticket();
     let prepared = reach_prepared_presentation(ticket, &root, &session, NOW);
@@ -1996,7 +1996,7 @@ fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_118s_away() {
 #[test]
 fn retry_delay_wake_clears_the_hold_for_presentation_write() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     assert_eq!(
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
@@ -2109,7 +2109,7 @@ fn wait_presentation_controlled_attempt() {
 fn presentation_ended_clean_release_reports_delay_wake_and_clears_with_new_revision() {
     let _guard = crate::lock_process_owner_for_test();
     let _control = crate::wallet_api::release::control::arm();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = selected_session();
     let ticket = new_ticket();
     let prepared = reach_prepared_presentation(ticket, &root, &session, NOW);
@@ -2160,7 +2160,7 @@ fn rename_ended_before_worker_returns_settles_cancel_failed_commit_and_failed_ac
     for branch in ["cancel", "failed_commit", "failed_ack"] {
         let _guard = crate::lock_process_owner_for_test();
         let _control = crate::wallet_api::release::control::arm();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let ticket = new_ticket();
         let prepared = reach_prepared_presentation(ticket, &root, &session, NOW);

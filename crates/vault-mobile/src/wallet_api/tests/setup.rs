@@ -32,7 +32,7 @@ fn wait_for_addition_flag(ticket: u64, flag: u32) -> VaultSetupSnapshot {
         if snap.flags & flag != 0 || std::time::Instant::now() >= deadline {
             return snap;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 
@@ -3669,7 +3669,7 @@ fn ended_ticket_releases_grant_and_does_not_block_next_setup() {
             if !records.is_empty() || std::time::Instant::now() >= deadline {
                 break records;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(std::time::Duration::from_millis(1));
         };
         assert_eq!(records.len(), 1, "ended ticket releases its grant");
         assert_eq!(records[0].0.as_slice(), &AUTH);
@@ -3706,7 +3706,7 @@ fn ended_ticket_releases_grant_and_does_not_block_next_setup() {
             if !records.is_empty() || std::time::Instant::now() >= deadline {
                 break records;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(std::time::Duration::from_millis(1));
         };
         assert_eq!(records.len(), 1, "acked release still releases on end");
         assert_eq!(records[0].0.as_slice(), &AUTH);
@@ -6256,7 +6256,7 @@ fn ending_setup_ticket_with_leftover_grant_never_waits_for_wallet_gate() {
     while crate::wallet_api::steps::cancel_records_for_test().is_empty()
         && std::time::Instant::now() < record_deadline
     {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let snap_while_held = snapshot(ticket);
     drop(gate);
@@ -6532,7 +6532,7 @@ fn addition_decision_retries_busy_renew_with_shared_backoff_instead_of_locking()
             std::time::Instant::now() < deadline,
             "the deferred addition decision did not retry a busy gate"
         );
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(
         snapshot(ticket).flags
