@@ -109,7 +109,7 @@ VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test --locked -p vault-mobile --lib adapte
 - sapling-self-only/orchard is a negative regression: Orchard output exceeds
   Orchard input by 1,980,000 zat, forbidden from NU6.3 onward. Keep its original
   bytes, hashes and consensus-status.json; do not regenerate it as admitted
-  migration. The current refusal is SpendError::SaplingOrchardInflow.
+  migration. The current refusal is SpendError::OrchardInflow.
   Cryptographic extraction alone did not check that pool-flow rule.
 - native-vault/stored-vaults.json is a vault file written by
   fbef5e1ade6797edd576a493a52037a04fa12f75 from public words. Its current-format
