@@ -450,7 +450,15 @@ void main() {
         await tester.pumpWidget(_screen(controller));
         await _reachRoundReviewWidget(tester, controller, service);
         await controller.approve();
-        await _pumpWidgetFrames(tester);
+        // Help can keep the same player. Observe both states before
+        // the half-interval prefetch, then verify every subsequent slot.
+        Future<void> pumpPresentation() async {
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 16));
+          await tester.pump();
+        }
+
+        await pumpPresentation();
         expect(controller.phase, RequestPhase.responded);
         final player = tester.widget<LazyQrFramePlayer>(
           find.byType(LazyQrFramePlayer),
@@ -488,7 +496,7 @@ void main() {
         final fallback = find.text('Scan not working?');
         await tester.ensureVisible(fallback);
         await tester.tap(fallback);
-        await _pumpWidgetFrames(tester);
+        await pumpPresentation();
         final count = coarseCounts.isNotEmpty
             ? coarseCounts.first
             : primaryCount;
