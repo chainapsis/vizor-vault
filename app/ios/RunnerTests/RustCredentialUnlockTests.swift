@@ -882,6 +882,27 @@ final class RustCredentialUnlockTests: XCTestCase {
     XCTAssertEqual((secondResponse as? [String: Any])?["status"] as? String, "opened")
   }
 
+  func testPendingProbeRestoresPINAndAllowsCancellation() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+    let relay = fixture.bridge.testRustCredentialRelay
+    let restored = expectation(description: "worker restored pending probe")
+    let done = expectation(description: "cancel settled")
+    var held: IOSWalletPIN?
+    relay.testRetryProbe = { true }
+    relay.testProbeRestored = { pin in held = pin; restored.fulfill() }
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) { _ in done.fulfill() }
+    }
+    let challenge = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: challenge, in: fixture.messenger)
+    wait(for: [restored], timeout: 5)
+    XCTAssertTrue(held?.isComplete == true)
+    onMain { relay.cancel(reason: VAULT_CREDENTIAL_REASON_USER) }
+    wait(for: [done], timeout: 5)
+    XCTAssertTrue(held?.testBackingBytesAllZero == true)
+  }
+
   func testUnlockProbeTakesSoleOwnershipOfPINBeforeMainCanErase() throws {
     let fixture = try makeFixture()
     defer { tearDownFixture(fixture) }
