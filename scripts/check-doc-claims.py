@@ -157,13 +157,13 @@ def switches(root):
     require(read(root, ARCH), ARCH,
             "On Android, switch reservation precedes the OS root borrow; on iOS, `VaultStore.swift` reserves "
             "`storageGate.reserveOwner()` and binds the base cache before starting `protectedRelay.beginSwitch`.",
-            "Android (`AndroidWalletSession.kt`) begins the credential work ticket and calls `relay.begin` "
+            "Android (`AndroidWalletSession.kt`) begins the credential work ticket and calls `relay.admitBound` "
             "before reserving `ScopeKind.NETWORK`, whereas iOS (`VaultStore.swift`) reserves "
             "`storageGate.reserveOwner()` first, binds the current base cache via `vault_network_bind_current` "
             "on its worker queue, and then begins the credential work ticket and calls `protectedRelay.beginSwitch`.")
     for path, declaration, calls in (
         (ANDROID, "fun switchNetwork(", ("privateWorkEffects.begin(PrivateWorkCode.CREDENTIAL)",
-                                         "relay.begin(", "reserveScope(ScopeKind.NETWORK,")),
+                                         "relay.admitBound(", "reserveScope(ScopeKind.NETWORK,")),
         (IOS, "func switchNetwork(", ("storageGate.reserveOwner()", "vault_network_bind_current(",
                                       "workEffects.begin(VAULT_WORK_CREDENTIAL,", "protectedRelay.beginSwitch(")),
     ):

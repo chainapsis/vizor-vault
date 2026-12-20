@@ -1,22 +1,48 @@
 #!/usr/bin/env python3
-"""Reject brittle source line references in tracked Markdown."""
+"""Reject brittle source line references and broken relative links in tracked Markdown."""
 
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 
+LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+
 
 def check(root):
+    root = Path(root)
+    errors = []
     result = subprocess.run(
         ["git", "grep", "-nE", "#L[0-9]+", "--", ":(icase)*.md", ":(icase)*.markdown"],
         cwd=root, stdout=subprocess.PIPE, text=True,
     )
-    if result.returncode == 1:
-        return ""
-    result.check_returncode()
-    return result.stdout
+    if result.returncode not in (0, 1):
+        result.check_returncode()
+    if result.stdout:
+        errors.append(result.stdout.rstrip("\n"))
+
+    tracked = subprocess.run(
+        ["git", "ls-files", "--", ":(icase)*.md", ":(icase)*.markdown"],
+        cwd=root, stdout=subprocess.PIPE, text=True, check=True,
+    ).stdout.splitlines()
+    for rel in tracked:
+        page = root / rel
+        if not page.is_file():
+            continue
+        text = re.sub(r"```.*?```", "", page.read_text(encoding="utf-8"), flags=re.S)
+        for match in LINK_RE.finditer(text):
+            target = match.group(1).strip()
+            if target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            file_part = target.split("#", 1)[0]
+            if not file_part:
+                continue
+            resolved = (page.parent / file_part).resolve()
+            if not resolved.exists():
+                errors.append(f"{rel}: broken relative link target {target}")
+    return "\n".join(errors)
 
 
 class DocLinks(unittest.TestCase):
@@ -26,12 +52,16 @@ class DocLinks(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             page = root / "docs" / "test.md"
             page.parent.mkdir()
+            (root / "docs" / "spec.md").write_text("# Limits\n")
+            (root / "docs" / "src.rs").write_text("fn f() {}\n")
             page.write_text("[Limits](spec.md#limits) [symbol](src.rs)\n")
             (root / "untracked.md").write_text("src.rs#L5")
             subprocess.run(["git", "add", "docs"], cwd=root, check=True)
             self.assertEqual(check(root), "")
             page.write_text("[symbol](src.rs#L9)\n[range]: src.rs#L12-L34\n")
             self.assertEqual(len(check(root).splitlines()), 2)
+            page.write_text("[missing](does-not-exist.md)\n")
+            self.assertIn("broken relative link target does-not-exist.md", check(root))
 
 
 if __name__ == "__main__":
@@ -39,4 +69,4 @@ if __name__ == "__main__":
         unittest.main(argv=sys.argv[:1])
     matches = check(Path(__file__).resolve().parents[1])
     if matches:
-        sys.exit(matches + "Link to the file and name its symbol or section.")
+        sys.exit(matches + "\nLink to an existing file and name its symbol or section.")
