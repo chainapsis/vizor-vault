@@ -104,13 +104,10 @@ Future<void> loadCaptureFonts() async {
     ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf'));
   final youngSerif = FontLoader('Young Serif')
     ..addFont(rootBundle.load('assets/fonts/YoungSerif-Medium.ttf'));
-  final materialIcons = FontLoader('MaterialIcons')
-    ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
   await Future.wait([
     geist.load(),
     geistMono.load(),
     youngSerif.load(),
-    materialIcons.load(),
     loadIosCaptureFonts(),
     if (_rulesCapture ||
         const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isNotEmpty)

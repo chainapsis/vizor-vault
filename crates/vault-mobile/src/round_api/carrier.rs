@@ -108,35 +108,52 @@ impl RoundOperation {
         };
         let response = completed.into_response();
         Ok(RoundCompleted {
-            response: RoundResponse(response),
+            response: RoundResponse {
+                completed: response,
+                encoder: Mutex::new(None),
+            },
         })
     }
 }
 
-pub(super) struct RoundResponse(pub(super) CompletedSigningRoundResponse);
+pub(super) struct RoundResponse {
+    completed: CompletedSigningRoundResponse,
+    encoder: Mutex<Option<display::ResponseEncoder>>,
+}
 impl RoundResponse {
     pub(super) fn canonical_response(&self) -> &[u8] {
-        self.0.canonical_response()
+        self.completed.canonical_response()
     }
     pub(super) fn geometry(
         &self,
     ) -> Result<display::SigningRoundResponseGeometry, crate::StableError> {
-        display::signing_round_response_geometry(self.0.response())
+        let size = self.canonical_response().len();
+        let encoder = display::ResponseEncoder::new(
+            self.response(),
+            size,
+            display::SPEND_RESPONSE_FRAGMENT_BYTES,
+        )?;
+        let geometry = encoder.geometry(size, self.response().limit())?;
+        *self
+            .encoder
+            .lock()
+            .map_err(|_| crate::StableError::TransportLimit)? = Some(encoder);
+        Ok(geometry)
     }
     pub(super) fn metadata(
         &self,
         geometry: display::SigningRoundResponseGeometry,
     ) -> Result<Zeroizing<Vec<u8>>, crate::StableError> {
-        display::signing_round_response_display(self.0.response(), geometry)
+        display::signing_round_response_display(self.completed.response(), geometry)
     }
     pub(super) fn frame(
         &self,
         expected: display::SigningRoundResponseGeometry,
         index: usize,
     ) -> Result<display::SigningRoundQrFrame, crate::StableError> {
-        display::signing_round_response_frame(self.0.response(), expected, index)
+        display::ResponseEncoder::frame(&self.encoder, self.response(), expected, index)
     }
     pub(super) fn response(&self) -> &vault_protocol::signing_round::SigningRoundResponse {
-        self.0.response()
+        self.completed.response()
     }
 }

@@ -142,6 +142,37 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
     let projected = checked.response_projection(600).unwrap();
     assert_eq!(projected.fragment_count(), 209);
     let signatures = signed.children()[0].signatures().to_vec();
+    let member = || {
+        c.validate_member(p, r.children()[0].request(), SpendScope::Single)
+            .unwrap()
+    };
+    let approval = || {
+        checked
+            .review()
+            .approved_payment_member(checked.review().binding(), 0)
+            .unwrap()
+    };
+    let account = PqAccount {
+        account_index: c.account_context().account_index(),
+        network: c.account_context().network(),
+        commitment: c.account_context().account_commitment(),
+        seed_fingerprint: c.transparent_context().seed_fingerprint(),
+        transparent_account: c.account_context().transparent_account_pubkey(),
+        orchard_viewing_key: c.account_context().orchard_fvk_bytes(),
+    };
+    let absent = bonsai::ProvenPqOwnKeys::prove(w.seed(), account, &[]).unwrap();
+    assert_eq!(
+        absent.sign_coin_member(member(), approval()),
+        Err(PqError::NotOwned)
+    );
+    let validated = member();
+    let proof =
+        bonsai::ProvenPqOwnKeys::prove(w.seed(), account, validated.pq_own_key_claims()).unwrap();
+    // The host fixture signs independently and sequentially. Compare bytes and ordinals.
+    assert_eq!(
+        proof.sign_coin_member(member(), approval()).unwrap(),
+        signatures
+    );
     let response = SigningRoundResponse::new_for_pending(
         &r,
         ReviewHash::new(*checked.review().binding().as_bytes()),
@@ -222,6 +253,7 @@ fn sixteen_shielded_coins_plan_and_sign_and_seventeen_are_refused() {
     assert!(unsigned.pczt.len() <= bound);
     let r = round(&c, &[&unsigned.pczt]);
     let checked = prepare_request(&c, p, r.clone(), l).unwrap();
+    let started = std::time::Instant::now();
     let signatures = bonsai::sign_coin_member(
         c.validate_member(p, r.children()[0].request(), SpendScope::Single)
             .unwrap(),
@@ -232,6 +264,7 @@ fn sixteen_shielded_coins_plan_and_sign_and_seventeen_are_refused() {
         w.seed(),
     )
     .unwrap();
+    eprintln!("pq16_sign_us={}", started.elapsed().as_micros());
     assert_eq!(signatures.len(), most);
     let response = SigningRoundResponse::new_for_pending(
         &r,

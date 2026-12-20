@@ -102,7 +102,7 @@ pub enum PqError {
 }
 
 /// The signing account. Review takes it from viewing data; signing from the seed.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PqAccount {
     pub account_index: vault_protocol::VaultAccountIndex,
     pub network: NetworkId,
@@ -176,16 +176,66 @@ fn sign_pq_coins(
     params: Network,
     coins: &[PqCoin],
 ) -> Result<Vec<ActionSignature>, PqError> {
-    let requests: Vec<_> = coins
-        .iter()
-        .map(|PqCoin { key, message }| PqSignRequest {
+    if coins.is_empty() || coins.len() > vault_protocol::signing_limits::MAX_PQ_INPUTS {
+        return Err(PqError::InputCount);
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4)
+        .min(coins.len());
+    if workers == 1 {
+        return sign_chunk(seed, params, coins, 0);
+    }
+    // Borrow the same secret owner. All workers join before any result
+    // escapes, including on spawn failure or unwind. Each chunk checks its
+    // canonical signatures and keeps the absolute input order.
+    let size = coins.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::with_capacity(workers);
+        for (i, chunk) in coins.chunks(size).enumerate() {
+            jobs.push(
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || sign_chunk(seed, params, chunk, i * size))
+                    .map_err(|_| PqError::Signing)?,
+            );
+        }
+        let mut signatures = Vec::with_capacity(coins.len());
+        for job in jobs {
+            signatures.extend(job.join().map_err(|_| PqError::Signing)??);
+        }
+        Ok(signatures)
+    })
+}
+
+// The upstream request type owns plain Vecs. Erase the message copies on
+// every worker exit, including signer errors and unwinding.
+struct SigningRequests(Vec<PqSignRequest>);
+
+impl Drop for SigningRequests {
+    fn drop(&mut self) {
+        for request in &mut self.0 {
+            request.message.zeroize();
+            request.ctx.zeroize();
+        }
+    }
+}
+
+fn sign_chunk(
+    seed: &SecretVec<u8>,
+    params: Network,
+    coins: &[PqCoin],
+    offset: usize,
+) -> Result<Vec<ActionSignature>, PqError> {
+    let mut requests = SigningRequests(Vec::with_capacity(coins.len()));
+    for PqCoin { key, message } in coins {
+        requests.0.push(PqSignRequest {
             origin: *key,
             message: message.digest.to_vec(),
             ctx: message.context.to_vec(),
-        })
-        .collect();
+        });
+    }
     let signed: Vec<_> = signer(seed, params)?
-        .sign(&requests)
+        .sign(&requests.0)
         .map_err(|_| PqError::Signing)?
         .into_iter()
         .map(|signature| Zeroizing::new(signature.0))
@@ -194,11 +244,11 @@ fn sign_pq_coins(
         return Err(PqError::Signing);
     }
     let mut signatures = Vec::with_capacity(coins.len());
-    for (index, (PqCoin { message, .. }, signature)) in (0..).zip(coins.iter().zip(&signed)) {
+    for (index, (PqCoin { message, .. }, signature)) in (offset..).zip(coins.iter().zip(&signed)) {
         verify_signature_result(message, signature)?;
         signatures.push(ActionSignature {
             pool: PoolId::QuantumSafe,
-            action_index: index,
+            action_index: u32::try_from(index).map_err(|_| PqError::InputCount)?,
             signature: signature.to_vec().into(),
         });
     }
@@ -516,6 +566,29 @@ pub(crate) fn round_pq_outputs(
         })
         .collect();
     Ok((outputs, claims))
+}
+
+/// Evidence tied to the exact borrowed seed and claims for one authorized
+/// round. No seed copy, independent signing authority or cross-round cache.
+pub struct ProvenPqOwnKeys<'a> {
+    seed: &'a [u8],
+    account: PqAccount,
+    claims: &'a [PqOwnKeyClaim],
+}
+
+impl<'a> ProvenPqOwnKeys<'a> {
+    pub fn prove(
+        seed: &'a [u8],
+        account: PqAccount,
+        claims: &'a [PqOwnKeyClaim],
+    ) -> Result<Self, PqError> {
+        prove_own_keys(seed, &account, claims)?;
+        Ok(Self {
+            seed,
+            account,
+            claims,
+        })
+    }
 }
 
 /// Derives every claimed key from the seed and refuses any claim that it does not own.

@@ -444,9 +444,9 @@ Future<void> _prepare(
       );
       await _pump(tester, 16);
       expect(app.stage, AppStage.shell);
-      expect(app.recoveryMessage, AppMessage.accountQrPresentationFailed);
+      expect(app.recoveryMessage, AppMessage.accountDisplayFailed);
       expect(
-        find.text(AppCopy.message(AppMessage.accountQrPresentationFailed)),
+        find.text(AppCopy.message(AppMessage.accountDisplayFailed)),
         findsOneWidget,
       );
       expect(find.byType(HomeScreen), findsOneWidget);

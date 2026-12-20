@@ -869,3 +869,35 @@ fn voting_rounds_fit_every_review_budget() {
     assert!(extrapolated.round_json <= signing_limits::REVIEW_JSON_BYTES);
     within_factors("voting extrapolated", &extrapolated);
 }
+
+#[test]
+fn pq16_round_plays_every_primary_frame() {
+    let _guard = crate::lock_process_owner_for_test();
+    let wallet = PqWallet::public_on(crate::selected_network(), "").unwrap();
+    let selection = install_base_selection();
+    let (request, _) = pack(selection.account_commitment, |n| {
+        quantum_safe_coins(&wallet, 16, n)
+    });
+    let begun = prepare_request(
+        request,
+        SpendPolicy::provisional_exact(crate::selected_network(), SupportedConsensusBranch::Nu8),
+        SigningRoundLimits::for_signing_request().unwrap(),
+    )
+    .unwrap();
+    let binding = review(begun.review()).unwrap().review_binding();
+    let lease = approve(begun.review(), binding, NOW_MS).unwrap().lease;
+    let start = std::time::Instant::now();
+    let signed = finish(lease, &selection.payload, NOW_MS).unwrap();
+    eprintln!("finish_us={}", start.elapsed().as_micros());
+    let metadata = redisplay(&signed.response, NOW_MS).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(metadata.metadata()).unwrap();
+    let count = value["frameCount"].as_u64().unwrap() as usize;
+    assert_eq!(count, 209);
+    drop(metadata);
+    let start = std::time::Instant::now();
+    for i in 0..count {
+        assert_eq!(response_frame(&signed.response, i).unwrap().index(), i);
+    }
+    eprintln!("frames={} cycle_us={}", count, start.elapsed().as_micros());
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+}

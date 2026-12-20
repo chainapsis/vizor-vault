@@ -99,7 +99,7 @@ impl RevalidatedSigningMember {
         }
     }
 
-    fn coin_funded(&self) -> bool {
+    pub(crate) fn coin_funded(&self) -> bool {
         self.validated.as_payment().is_some_and(|p| {
             p.is_v7()
                 && (!p.review().quantum_safe_inputs.is_empty()
@@ -110,7 +110,7 @@ impl RevalidatedSigningMember {
     /// A coin-funded v7 child needs the seed. All other members use prepared keys.
     pub(crate) fn sign_coins(
         self,
-        context: &crate::native_vault::FreshVaultSigningContext,
+        proven: Option<&vault_core::bonsai::ProvenPqOwnKeys<'_>>,
         review: &vault_core::signing_round_verification::SigningRoundReview,
         approved: vault_core::signing_round_verification::SigningRoundReviewBinding,
         ordinal: usize,
@@ -123,7 +123,8 @@ impl RevalidatedSigningMember {
             .into_payment()
             .map_err(|_| vault_core::bonsai::PqError::Unsupported)?;
         let approval = review.approved_payment_member(approved, ordinal)?;
-        context
+        proven
+            .ok_or(vault_core::bonsai::PqError::NotOwned)?
             .sign_coin_member(payment, approval)
             .map(MemberSigningState::Signed)
     }

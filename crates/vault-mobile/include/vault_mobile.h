@@ -1696,6 +1696,10 @@ typedef struct VaultCameraFrameResult {
   uint32_t unique_fragments; /* request-review progress when routed */
   uint32_t expected_fragments; /* request-review progress when routed */
 } VaultCameraFrameResult;
+/* Optional read-only prefilter. Only 1 suppresses a consecutive duplicate;
+ * 0 must take the full admitted frame path. Does not create a delivery claim. */
+uint32_t vault_camera_frame_duplicate(uint64_t camera,
+    uint64_t consumer_epoch, const uint8_t *bytes, size_t len);
 VaultCameraFrameResult vault_camera_frame(uint64_t camera,
     uint64_t consumer_epoch, const uint8_t *bytes, size_t len);
 uint32_t vault_camera_frame_delivered(uint64_t camera, uint64_t claim,

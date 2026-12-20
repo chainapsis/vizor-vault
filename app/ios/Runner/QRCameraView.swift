@@ -122,6 +122,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
   private let viewId: Int64
   private let unifiedCaptureOrigin: Bool
   private var handle: String
+  private var metadataEpoch: UInt64
   private let previewView: IOSQrPreviewView
   private let channelRetirement: IOSQrCameraChannelRetirement
   private var channel: FlutterMethodChannel? { channelRetirement.channel }
@@ -189,6 +190,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     self.ownerTicket = lease.ownerTicket
     self.viewId = lease.viewId
     self.unifiedCaptureOrigin = lease.purpose == VAULT_CAMERA_PURPOSE_UNIFIED
+    self.metadataEpoch = lease.consumerEpoch
     self.handle = lease.handle
     self.previewView = preview
     self.channelRetirement = IOSQrCameraChannelRetirement(FlutterMethodChannel(
@@ -615,6 +617,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
   func cameraIngressOpened() {
     precondition(Thread.isMainThread)
     guard !closed, !captureLifecycle.isClosed() else { return }
+    lockedState { metadataEpoch = adapter?.lease?.consumerEpoch ?? 0 }
     ingressSuspended = false
     fenced = false
     guard !paused else { return }
@@ -774,9 +777,17 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     guard !closed, !fenced, !paused, captureLifecycle.canReceive(),
           frameAdmission.acquire() else { return }
     let admission = frameAdmission
+    // Only Rust may discard a duplicate. Borrow contiguous UTF-8 without
+    // retaining a second copy of the QR or a platform duplicate history.
+    let epoch = lockedState { metadataEpoch }
+    let duplicate = fragment.utf8.withContiguousStorageIfAvailable {
+      vault_camera_frame_duplicate(hostCameraId, epoch, $0.baseAddress, $0.count) == 1
+    }
+    if duplicate == true { admission.release(); return }
     DispatchQueue.main.async { [weak self] in
       guard let self else { admission.release(); return }
-      guard !self.closed, !self.fenced, !self.paused, self.captureLifecycle.canReceive() else {
+      guard !self.closed, !self.fenced, !self.paused, self.captureLifecycle.canReceive(),
+            self.adapter?.lease?.consumerEpoch == epoch else {
         admission.release(); return
       }
       self.coordinator.receive(fragment, release: { admission.release() })

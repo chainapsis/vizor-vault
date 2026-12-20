@@ -265,7 +265,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                             unawaited(
                               controller.closeAccountReveal(
                                 returnHome: false,
-                                message: AppMessage.accountQrPresentationFailed,
+                                message: AppMessage.accountDisplayFailed,
                               ),
                             );
                           }

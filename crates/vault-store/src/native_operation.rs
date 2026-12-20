@@ -301,8 +301,9 @@ impl NativeSigningRoundOperation {
         for member in &fresh {
             member.collect_pq_own_key_claims(&mut pq_claims);
         }
-        context
-            .prove_pq_own_keys(&pq_claims)
+        let proven = (!pq_claims.is_empty() || fresh.iter().any(|member| member.coin_funded()))
+            .then(|| context.prove_pq_own_keys(&pq_claims))
+            .transpose()
             .map_err(|error| match error {
                 vault_core::bonsai::PqError::NotOwned => SigningRoundFinishError::PqKeyNotOwned,
                 _ => SigningRoundFinishError::Signing,
@@ -316,7 +317,7 @@ impl NativeSigningRoundOperation {
         for (ordinal, member) in fresh.into_iter().enumerate() {
             states.push(
                 member
-                    .sign_coins(&context, &review, prepared_review.binding(), ordinal)
+                    .sign_coins(proven.as_ref(), &review, prepared_review.binding(), ordinal)
                     .map_err(|error| match error {
                         vault_core::bonsai::PqError::NotOwned => {
                             SigningRoundFinishError::PqKeyNotOwned

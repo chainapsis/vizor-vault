@@ -37,7 +37,6 @@ void main() {
     for (final (name, path) in [
       ('Geist', 'assets/fonts/Geist-Regular.ttf'),
       ('Geist Mono', 'assets/fonts/GeistMono-Regular.ttf'),
-      ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
     ]) {
       await (FontLoader(name)..addFont(rootBundle.load(path))).load();
     }
