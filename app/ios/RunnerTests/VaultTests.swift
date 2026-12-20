@@ -2201,7 +2201,8 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [terminated], timeout: 8)
     XCTAssertEqual(blocked, 2)
-    XCTAssertEqual(receipt?["phase"] as? String, "cancelled")
+    XCTAssertEqual(receipt?["phase"] as? String, "failed")
+    XCTAssertEqual(receipt?["code"] as? String, "vault_recovery_screenshot_exposure")
   }
 
 
