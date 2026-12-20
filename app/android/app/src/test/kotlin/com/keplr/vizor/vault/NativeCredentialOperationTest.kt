@@ -355,6 +355,69 @@ class NativeCredentialOperationTest {
         fun drain() = scheduler.drain()
     }
 
+    @Test fun onlyTheSuccessfulUnlockCanInspectWhileItsReplyIsPending() {
+        val f = Fixture()
+        val registry = CredentialOperationRegistry(
+            f.workEffects, { true }, {}, { _, _ -> },
+            { it(CredentialOperationReply.Attached) },
+            { CredentialOperationReply.Privacy(AppPrivacyReadyStatus.UNSAFE) },
+            f.effects, f.backend,
+        )
+        val owner = registry.admitNative("a".repeat(64), { f.replies += it }, { true }, {})
+        f.start(owner, onTerminal = { _, _ -> })
+        assertFalse(registry.ownsUnlockInspection(owner))
+        assertNull(f.submit(owner))
+        f.drain()
+        assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+        assertTrue(registry.hasPrivateWork)
+        assertTrue(registry.ownsUnlockInspection(owner))
+        assertThrows(VaultFailure::class.java) {
+            registry.admitNative("b".repeat(64), {}, { true }, {})
+        }
+        val other = Fixture()
+        val foreign = other.owner()
+        other.start(foreign, onTerminal = { _, _ -> })
+        other.submit(foreign)
+        other.drain()
+        assertTrue(foreign.awaitingUnlockInspection)
+        assertFalse(registry.ownsUnlockInspection(foreign))
+        foreign.retire("background")
+        assertFalse(foreign.awaitingUnlockInspection)
+        foreign.settledFailure(CredentialOperationFailure.INACTIVE)
+        owner.completed("completed")
+        assertFalse(registry.ownsUnlockInspection(owner))
+        assertFalse(registry.hasPrivateWork)
+        assertTrue(f.work.pending.isEmpty())
+        assertTrue(other.work.pending.isEmpty())
+    }
+
+    @Test fun anotherSuccessfulCredentialPurposeCannotEnterUnlockInspection() {
+        val f = Fixture()
+        f.backend.prompt = NativeCredentialPrompt(
+            CredentialPurpose.DELETE, CredentialMethod.PIN, CredentialFeedback.NONE, 0,
+        )
+        val owner = f.owner()
+        f.start(owner, kind = CredentialKind.DELETE, purpose = CredentialPurpose.DELETE,
+            onTerminal = { _, _ -> })
+        f.submit(owner)
+        f.drain()
+        assertEquals(listOf(CredentialOutcome.COMPLETED), f.terminals)
+        assertFalse(owner.awaitingUnlockInspection)
+        owner.completed("completed")
+    }
+
+    @Test fun failedGrantCleanupCannotEnterUnlockInspection() {
+        val f = Fixture()
+        f.effects.releaseGrantResult = false
+        val owner = f.owner()
+        f.start(owner, onTerminal = { _, _ -> })
+        f.submit(owner)
+        f.drain()
+        assertEquals(listOf(CredentialOutcome.CLEANUP_UNCERTAIN), f.terminals)
+        assertFalse(owner.awaitingUnlockInspection)
+        owner.settledFailure(CredentialOperationFailure.CLEANUP_UNCERTAIN)
+    }
+
     @Test fun flowCompletesThroughPromptSubmitWorkEndsAndSecondFlowStarts() {
         val f = Fixture()
         val owner = f.owner()

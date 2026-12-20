@@ -410,14 +410,28 @@ open class MainActivity : FlutterActivity() {
     private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     /** Native work that Rust's registry cannot describe on its own. */
-    internal val nativeOperationActive get() = walletFlow != null || credentialOperations?.hasPrivateWork == true || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || phraseStarting || wordDisplay?.isTerminal == false || extraWordInput?.hasWork == true || additionFlow != null || accountRevealId != null || accountDisplayId != null
+    internal val nativeOperationActive get() = credentialOperations?.hasPrivateWork == true || otherNativeOperationActive
+    private val otherNativeOperationActive get() =
+        walletFlow != null || nativeVault.isBusy || recoveryStarting || setupBeginPending ||
+            setupFlow != null || phraseStarting || wordDisplay?.isTerminal == false ||
+            extraWordInput?.hasWork == true || additionFlow != null || accountRevealId != null ||
+            accountDisplayId != null
     internal val previewPending get() = scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
-    internal fun admissionFacts(): Int {
+    internal fun admissionFacts(): Int = admissionFacts(nativeOperationActive)
+
+    // Rust tracks the credential itself. Only this same unlock's final READ
+    // may proceed while its completed credential is waiting for the reply.
+    internal fun unlockInspectionRefusal(owner: NativeCredentialOperation): VaultFailureCode? {
+        if (credentialOperations?.ownsUnlockInspection(owner) != true) return VaultFailureCode.INACTIVE
+        return sessionSelection.refusal(Admit.READ, admissionFacts(nativeScope != null || otherNativeOperationActive))
+    }
+
+    private fun admissionFacts(operationActive: Boolean): Int {
         val gate = AndroidVaultStorageGate.process
         fun bit(fact: Int, set: Boolean) = if (set) fact else 0
         return bit(AdmissionFact.FOREGROUND, isForeground) or bit(AdmissionFact.CLEANUP_FAULT, custodyFault) or
             bit(AdmissionFact.ROOT, gate.currentOwner != null || gate.removalPending) or
-            bit(AdmissionFact.OPERATION, nativeOperationActive || gate.removalPending || gate.hasForeignOwner(nativeScope?.owner)) or
+            bit(AdmissionFact.OPERATION, operationActive || gate.removalPending || gate.hasForeignOwner(nativeScope?.owner)) or
             bit(AdmissionFact.PRESENTATION, previewPending)
     }
     /** Rust decides; null admits. [observed] adds facts this exact caller vouches for. */
