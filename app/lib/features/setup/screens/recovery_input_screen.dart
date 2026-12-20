@@ -15,6 +15,7 @@ import '../../../core/design/motion/shaker.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/pressable.dart';
+import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/secret_text_field.dart';
@@ -394,18 +395,10 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     if (!_interactive || _viewEntered || _draft.count == 0) return;
     _focus.unfocus();
     setState(() => _viewEntered = true);
-    final position = await showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: context.colors.canvas,
-      shape: const RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      showDragHandle: false,
+    final position = await showVaultSheetRoute<int>(
+      context,
+      privateSurface: context.colors.canvas,
       enableDrag: false,
-      sheetAnimationStyle: VaultMotion.reduced(context)
-          ? AnimationStyle.noAnimation
-          : null,
       builder: (sheetContext) {
         _enteredRoute = ModalRoute.of<int>(sheetContext);
         return ListenableBuilder(

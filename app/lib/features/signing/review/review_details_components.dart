@@ -4,7 +4,7 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/widgets/vault_identity.dart';
 import '../../../core/design/widgets/vault_icon.dart';
-import '../../../core/design/theme/tokens.dart';
+import '../../../core/design/theme/theme.dart';
 
 /// Display categories only; native address purposes and policy stay unchanged.
 enum ReviewInputAddressKind { shielded, transparent, oneTime, tex, quantumSafe }
@@ -16,22 +16,22 @@ class ReviewInputAddressBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final dark = scheme.brightness == Brightness.dark;
+    final c = context.colors;
     final (label, icon, tint) = switch (kind) {
       ReviewInputAddressKind.shielded => (
         ScreenCopy.shieldedAddress,
         VaultGlyph.shield,
-        dark ? VaultColors.dark.ink : VaultColors.light.ink,
+        c.ink,
       ),
       ReviewInputAddressKind.transparent => (
         ScreenCopy.transparentAddress,
         VaultGlyph.globe,
-        dark ? VaultColors.dark.warnInk : VaultColors.light.warnInk,
+        c.warnInk,
       ),
       ReviewInputAddressKind.tex => (
         ScreenCopy.texAddress,
         VaultGlyph.arrowOutward,
-        dark ? VaultColors.dark.warnInk : VaultColors.light.warnInk,
+        c.warnInk,
       ),
       ReviewInputAddressKind.oneTime => (
         ScreenCopy.oneTimeAddress,
@@ -42,40 +42,63 @@ class ReviewInputAddressBadge extends StatelessWidget {
       ReviewInputAddressKind.quantumSafe => (
         ScreenCopy.quantumSafeAddress,
         VaultGlyph.poolQuantumSafe,
-        dark ? VaultColors.dark.ink : VaultColors.light.ink,
+        c.ink,
       ),
     };
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: Color.alphaBlend(tint.withValues(alpha: 0.06), scheme.surface),
-        borderRadius: BorderRadius.circular(VaultRadii.pill),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: VaultSpacing.xs,
-          vertical: VaultSpacing.xxs,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ExcludeSemantics(child: VaultIcon(icon, size: 16, color: tint)),
-            const SizedBox(width: VaultSpacing.xxs),
-            Flexible(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.3,
-                  fontWeight: FontWeight.w500,
-                  color: tint,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+    return ReviewAddressBadge(
+      label: label,
+      tint: tint,
+      icon: VaultIcon(icon, size: 16, color: tint),
     );
   }
+}
+
+/// The caller owns address classification and the associated semantics.
+class ReviewAddressBadge extends StatelessWidget {
+  const ReviewAddressBadge({
+    super.key,
+    required this.label,
+    required this.tint,
+    required this.icon,
+  });
+  final String label;
+  final Color tint;
+  final Widget icon;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: Color.alphaBlend(
+        tint.withValues(alpha: 0.06),
+        Theme.of(context).colorScheme.surface,
+      ),
+      borderRadius: BorderRadius.circular(VaultRadii.pill),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: VaultSpacing.xs,
+        vertical: VaultSpacing.xxs,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ExcludeSemantics(child: icon),
+          const SizedBox(width: VaultSpacing.xxs),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.3,
+                fontWeight: FontWeight.w500,
+                color: tint,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class ReviewSigningAccountValue extends StatelessWidget {

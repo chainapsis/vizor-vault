@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'review_details_components.dart';
+
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -203,7 +205,8 @@ class TexPaymentRoute extends StatelessWidget {
               amount: network.amount(temporaryZat),
             ),
             const SizedBox(height: 4),
-            _AddressBadge(
+            _addressBadge(
+              context,
               narrow ? 'Transparent\n(yours)' : 'Transparent · yours',
             ),
             const SizedBox(height: 4),
@@ -223,7 +226,7 @@ class TexPaymentRoute extends StatelessWidget {
           ),
           if (narrow) ...[
             const SizedBox(height: 4),
-            const _AddressBadge(ScreenCopy.texAddress),
+            _addressBadge(context, ScreenCopy.texAddress),
             const SizedBox(height: 4),
             recipient,
           ],
@@ -271,7 +274,7 @@ class _RouteAmount extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(label, style: style),
-                  const _AddressBadge(ScreenCopy.texAddress),
+                  _addressBadge(context, ScreenCopy.texAddress),
                 ],
               )
             else
@@ -290,43 +293,11 @@ class _RouteAmount extends StatelessWidget {
   }
 }
 
-class _AddressBadge extends StatelessWidget {
-  const _AddressBadge(this.label);
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final tint = context.colors.warnInk;
-    // The associated AddressBlock announces the kind and full value together.
-    return ExcludeSemantics(
-      child: Container(
-        decoration: ShapeDecoration(
-          shape: const StadiumBorder(),
-          color: Color.alphaBlend(
-            tint.withValues(alpha: .06),
-            context.colors.surface,
-          ),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const PoolIcon(shielded: false, size: 16),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.3,
-                  fontWeight: FontWeight.w500,
-                  color: tint,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
+// The associated AddressBlock announces the kind and full value together.
+Widget _addressBadge(BuildContext context, String label) => ExcludeSemantics(
+  child: ReviewAddressBadge(
+    label: label,
+    tint: context.colors.warnInk,
+    icon: const PoolIcon(shielded: false, size: 16),
+  ),
+);

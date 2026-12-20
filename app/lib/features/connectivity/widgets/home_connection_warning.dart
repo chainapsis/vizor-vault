@@ -3,8 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'android_connection_facts.dart';
 
 import '../../../core/design/haptics.dart';
-import '../../../core/design/theme/design_tokens.dart'
-    show VaultMotion, VaultSizing, VaultSheetTokens;
+import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
@@ -28,7 +27,7 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/note.dart';
-import '../../../core/design/motion/vault_motion.dart' show VaultIosEdgeBack;
+import '../../../core/design/widgets/task_components.dart' show showVaultSheet;
 
 part 'connection_remediation.dart';
 part 'home_connection_warning_strip.dart';
@@ -98,28 +97,12 @@ Future<void> showHomeConnectionWarning(
     return;
   }
   final walletEpoch = controller.walletPresentationEpoch;
-  final maxHeight = VaultFloatingSheet.maxHeightFor(context);
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    clipBehavior: Clip.none,
-    showDragHandle: false,
-    elevation: 0,
-    barrierColor: VaultSheetTokens.scrim,
-    constraints: const BoxConstraints(maxWidth: VaultSizing.contentWidth),
-    backgroundColor: Colors.transparent,
-    sheetAnimationStyle: VaultMotion.reduced(context)
-        ? AnimationStyle.noAnimation
-        : const AnimationStyle(
-            duration: VaultSheetTokens.enter,
-            reverseDuration: VaultSheetTokens.exit,
-          ),
-    builder: (context) {
+  await showVaultSheet<void>(
+    context,
+    builder: (context, _) {
       presentation.attach(ModalRoute.of(context)!);
       return _ConnectionRemediation(
         connections: connections,
-        maxHeight: maxHeight,
         onCurrentUiChanged: presentation.showCurrentUi,
         onIgnore: () {
           if (!presentation.isCurrent) return false;
