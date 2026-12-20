@@ -4193,6 +4193,14 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     journeyToggle(true)
     journeyPolicy(true)
+    // Exercise the persisted policy on a newly unlocked selection. Consume
+    // the unlock factor before observing the separate disclosure challenge.
+    tap(identifier: "vault.settings.lock_wallet")
+    let unlock = journeySignal("factor")
+    journeyHome()
+    wait(for: [unlock.expectation], timeout: 10)
+    openSettings()
+    journeyReadback("double")
     reveal(identifier: "vault.phrase.entry")
     XCTAssertTrue(waitForStableAction(identifier: "vault.phrase.entry"))
     let factor = journeySignal("factor")
