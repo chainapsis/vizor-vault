@@ -81,7 +81,8 @@ internal class AppAppearanceChannel(
             pinShuffle(call, result)
             return
         }
-        if (call.method != "appAppearanceRead" && call.method != "appAppearanceWrite") {
+        val bootstrap = call.method == "bootstrapPublicState"
+        if (!bootstrap && call.method != "appAppearanceRead" && call.method != "appAppearanceWrite") {
             if (call.method == "passwordKeyboardRead" || call.method == "passwordKeyboardWrite") {
                 passwordKeyboard(call, result)
             } else result.notImplemented()
@@ -114,6 +115,22 @@ internal class AppAppearanceChannel(
             } catch (_: Exception) {
                 workStatus = AppearanceWork.FAILED
             }
+            val preferences = mutableMapOf<String, Any>("version" to 1)
+            if (bootstrap) {
+                // Use the same storage queue and defaults as individual reads.
+                for ((name, key, default) in listOf(
+                    Triple("pinShuffle", "pin_shuffle", true),
+                    Triple("setupComplete", "pin_shuffle_setup_complete", false),
+                    Triple("passwordKeyboard", "password_keyboard", PASSWORD_KEYBOARD_DEFAULT),
+                )) {
+                    try {
+                        preferences[name] = context.getSharedPreferences("vizor_app_appearance", Activity.MODE_PRIVATE)
+                            .getBoolean(key, default)
+                    } catch (_: Exception) {
+                        // An absent field is unreadable, never a confirmed setting.
+                    }
+                }
+            }
             val themeCode = when (observed) {
                 AppTheme.LIGHT -> AppearanceTheme.LIGHT
                 AppTheme.DARK -> AppearanceTheme.DARK
@@ -145,7 +162,8 @@ internal class AppAppearanceChannel(
                 } catch (_: Exception) {
                     return@post unavailable(result)
                 }
-                result.success(mapOf("version" to 1, "theme" to approvedTheme.wire))
+                preferences["theme"] = approvedTheme.wire
+                result.success(preferences)
             }
         }
     }

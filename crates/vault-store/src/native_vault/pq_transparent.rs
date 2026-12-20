@@ -11,10 +11,6 @@ pub enum VaultPqError {
 }
 
 impl VaultProcessViewingIdentity {
-    pub(super) fn pq_receive_address_from_seed(&self, seed: &[u8]) -> Result<String, PqError> {
-        bonsai::receive_address(seed, &self.pq_account()?)
-    }
-
     pub(in crate::native_vault) fn pq_account(&self) -> Result<PqAccount, PqError> {
         // The PQ projection omits Sapling, so it cannot recompute the UFVK
         // commitment itself. Check the full selected context before projecting.
