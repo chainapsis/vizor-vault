@@ -145,7 +145,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
     run_check host.pub fvm flutter pub get --enforce-lockfile
     run_check host.format fvm dart format --output=none --set-exit-if-changed lib test
     run_check host.analyze fvm flutter analyze --no-pub
-    run_check host.flutter fvm flutter test --no-pub --file-reporter "json:$task_check_run/flutter-events.jsonl"
+    run_check host.flutter fvm flutter test --no-pub --concurrency="${VAULT_FLUTTER_CONCURRENCY:-6}" --file-reporter "json:$task_check_run/flutter-events.jsonl"
   )
 fi
 if [[ "$lane" == android || "$lane" == all ]]; then

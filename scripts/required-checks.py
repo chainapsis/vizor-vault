@@ -255,6 +255,9 @@ def match_argv(template, argv, root, directory):
         elif expected == "@target":
             if actual != str(root / "target"):
                 return False
+        elif expected == "@flutter-concurrency":
+            if not re.fullmatch(r"--concurrency=[1-9][0-9]*", actual):
+                return False
         elif expected == "@flutter-reporter":
             if actual != "json:" + str(directory / "flutter-events.jsonl"):
                 return False
