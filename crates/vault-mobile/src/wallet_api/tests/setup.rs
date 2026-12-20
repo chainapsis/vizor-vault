@@ -6856,3 +6856,30 @@ fn c_abi_setup_save_claim_hides_grants_and_rejects_stale_or_duplicate_execution(
     };
     assert_eq!(duplicate.len, 0);
 }
+
+#[test]
+fn android_save_claim_is_discarded_before_jni_conversion_returns_or_unwinds() {
+    for panic in [false, true] {
+        let _guard = crate::lock_process_owner_for_test();
+        let ticket = begin_create();
+        prepare_through_quiz(ticket, NOW);
+        start_save(ticket, NOW, false);
+        work_done(
+            ticket,
+            VAULT_SETUP_WORK_SAVE_PREPARE,
+            VAULT_SETUP_WORK_RESULT_OK,
+            &[],
+            NOW,
+        );
+        let claim = android_work(ticket);
+        let result = std::panic::catch_unwind(|| {
+            let _claim = AndroidSaveClaim(ticket, claim.revision, claim.work);
+            if panic {
+                panic!("input conversion");
+            }
+            None::<()>
+        });
+        assert_eq!(result.is_err(), panic);
+        assert!(execute_save(ticket, claim.revision, claim.work, &[0; 64], b"2026-01").is_none());
+    }
+}

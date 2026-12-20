@@ -526,6 +526,19 @@ use quiz::*;
 
 mod save;
 pub(crate) use save::execute_save;
+
+/// Install before reading any JNI input. Dropping after execute_save is a
+/// no-op once Rust has consumed the exact revision and kind.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) struct AndroidSaveClaim(pub u64, pub u32, pub u32);
+
+#[cfg(any(test, target_os = "android"))]
+impl Drop for AndroidSaveClaim {
+    fn drop(&mut self) {
+        discard_save_claim(self.0, self.1, self.2);
+    }
+}
+
 #[cfg(target_os = "android")]
 pub(crate) fn android_panic_lock() {
     panic_lock();

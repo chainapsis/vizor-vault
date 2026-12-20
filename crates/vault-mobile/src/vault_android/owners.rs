@@ -808,6 +808,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_setupSave<'local>
 ) -> jbyteArray {
     use crate::viewing_api::setup_flow;
     catch_unwind(AssertUnwindSafe(|| {
+        let _claim = setup_flow::AndroidSaveClaim(ticket as u64, revision as u32, work as u32);
         let root = bounded_array(&env, &root, 64).ok()?;
         let os = bounded_array(&env, &os, 24).ok()?;
         let reply =

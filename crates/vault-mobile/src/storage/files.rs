@@ -101,6 +101,7 @@ impl Protection {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FaultStage {
+    BeforeParentSync,
     BeforeWrite,
     BeforeRename,
     AfterRename,
@@ -196,19 +197,35 @@ pub(crate) struct Directory {
     protection: Option<Protection>,
 }
 
+fn sync_parent(path: &Path) -> io::Result<()> {
+    let parent = path.parent().ok_or_else(invalid)?;
+    let fd = File::open(parent)?;
+    fault(FaultStage::BeforeParentSync)?;
+    // SAFETY: fd owns the open parent. Apple directory metadata uses fsync.
+    if unsafe { libc::fsync(fd.as_raw_fd()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 fn create_parent_directories(path: &CStr) -> io::Result<()> {
     let item = Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
-    let Some(parent) = item
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    else {
-        return Ok(());
-    };
-    let mut builder = std::fs::DirBuilder::new();
-    builder.mode(0o700).recursive(true);
-    builder.create(parent)?;
-    if !std::fs::metadata(parent)?.is_dir() {
-        return Err(invalid());
+    let mut missing = Vec::new();
+    for ancestor in item.ancestors().skip(1) {
+        match std::fs::metadata(ancestor) {
+            Ok(meta) if meta.is_dir() => break,
+            Ok(_) => return Err(invalid()),
+            Err(err) if err.kind() == ErrorKind::NotFound => missing.push(ancestor),
+            Err(err) => return Err(err),
+        }
+    }
+    for directory in missing.into_iter().rev() {
+        if let Err(err) = std::fs::DirBuilder::new().mode(0o700).create(directory)
+            && err.kind() != ErrorKind::AlreadyExists
+        {
+            return Err(err);
+        }
+        sync_parent(directory)?;
     }
     Ok(())
 }
@@ -256,6 +273,7 @@ impl Directory {
                 if unsafe { libc::fchmod(fd.as_raw_fd(), 0o700) } != 0 {
                     return Err(io::Error::last_os_error());
                 }
+                sync_parent(Path::new(std::ffi::OsStr::from_bytes(path.as_bytes())))?;
                 fd
             }
             Err(failure) => return Err(failure),
