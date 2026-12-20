@@ -100,8 +100,11 @@ android {
             // Robolectric retains SDK/class-loader state between classes. Bound
             // each worker and recycle it before the full suite exhausts its heap.
             it.maxHeapSize = "2g"
-            it.maxParallelForks = 1
-            it.forkEvery = 10
+            it.maxParallelForks = providers.gradleProperty("vaultTestMaxParallelForks")
+                .map(String::toInt)
+                .orElse((Runtime.getRuntime().availableProcessors() / 3).coerceIn(1, 4))
+                .get()
+            it.forkEvery = 40
             // Verification must execute tests, not adopt stale XML from a hit.
             it.outputs.upToDateWhen { false }
             val contracts = rootProject.file("../../fixtures/hash-domains-v1/adapter-contracts")
@@ -416,6 +419,7 @@ fun Task.usePublishedProtocolInput(family: String, suffix: String = "", destinat
     }?.filter { (it["path"] as? String)?.startsWith("$relative/") == true }
         ?: throw GradleException("Missing published file inventory")
     require(records.isNotEmpty()) { "Published runtime family is empty: $relative" }
+    outputs.upToDateWhen { false }
     inputs.file(manifestFile)
     inputs.dir(source)
     // Replace Exec/doFirst producer actions instead of invoking any generator.
@@ -443,6 +447,33 @@ val e2eNativeCorpusQr = layout.buildDirectory.dir("generated/e2eNativeCorpusQr")
 val e2eNativeImmediateQr = layout.buildDirectory.dir("generated/e2eNativeImmediateQr")
 val e2eAppFaults = layout.buildDirectory.dir("generated/e2eAppFaults")
 val e2eSigningRound = layout.buildDirectory.dir("generated/e2eSigningRound")
+val fixtureTarget = rootProject.file("../../target")
+val fixtureHost = fixtureTarget.resolve("debug/vault-test-host")
+val roundPackager = fixtureTarget.resolve("debug/package_signing_round_app_e2e")
+val buildVaultTestHost by tasks.registering(Exec::class) {
+    workingDir = rootProject.file("../..")
+    commandLine("cargo", "build", "--locked", "-p", "vault-test-host",
+        "--target-dir", fixtureTarget.absolutePath,
+        "--bin", "vault-test-host", "--bin", "package_signing_round_app_e2e")
+}
+
+// Always let Cargo refresh the binaries once. Gradle fingerprints the actual
+// executables as well as the source and fixture inputs used at runtime.
+tasks.withType<Exec>().configureEach {
+    if (name.startsWith("generateE2e") && name != "generateE2eReceiveQr") {
+        if (protocolStagedRoot == null) {
+            dependsOn(buildVaultTestHost)
+            inputs.file(if (name == "generateE2eSigningRound") roundPackager else fixtureHost)
+            inputs.files(rootProject.file("../../Cargo.toml"), rootProject.file("../../Cargo.lock"))
+            inputs.dir(rootProject.file("../../crates"))
+            inputs.dir(rootProject.file("../../fixtures"))
+        }
+        outputs.upToDateWhen {
+            protocolStagedRoot == null && providers.gradleProperty("vaultForceRegenerateFixtures").orNull != "true"
+        }
+    }
+}
+
 val nativeProducerProfiles = listOf(
     "maximum-no-change",
     "ordinary",
@@ -454,7 +485,7 @@ val generateE2eNativeProducerQr = nativeProducerProfiles.map { profile ->
     }) {
         workingDir = rootProject.file("../..")
         commandLine(
-            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            fixtureHost.absolutePath,
             "native-producer-request-qr-fixture", profile,
             e2eNativeProducerQr.get().dir(profile).asFile.absolutePath,
         )
@@ -465,7 +496,6 @@ val generateE2eNativeProducerQr = nativeProducerProfiles.map { profile ->
         )
         usePublishedProtocolInput("nativeProducerQr", profile) { e2eNativeProducerQr.get().dir(profile).asFile }
         outputs.dir(e2eNativeProducerQr.map { it.dir(profile) })
-        outputs.upToDateWhen { false }
     }
 }
 val nativeCorpusCases = listOf(
@@ -485,7 +515,7 @@ val generateE2eNativeCorpusQr = nativeCorpusCases.map { case ->
             project.delete(e2eNativeCorpusQr.get().dir(case))
         }
         commandLine(
-            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            fixtureHost.absolutePath,
             "native-corpus-request-qr-fixture", case,
             e2eNativeCorpusQr.get().dir(case).asFile.absolutePath,
         )
@@ -496,7 +526,6 @@ val generateE2eNativeCorpusQr = nativeCorpusCases.map { case ->
         )
         usePublishedProtocolInput("nativeCorpusQr", case) { e2eNativeCorpusQr.get().dir(case).asFile }
         outputs.dir(e2eNativeCorpusQr.map { it.dir(case) })
-        outputs.upToDateWhen { false }
     }
 }
 val nativeImmediateCases = listOf(
@@ -514,7 +543,7 @@ val generateE2eNativeImmediateQr = nativeImmediateCases.map { case ->
             project.delete(e2eNativeImmediateQr.get().dir(case))
         }
         commandLine(
-            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            fixtureHost.absolutePath,
             "immediate-corpus-request-qr-fixture", case,
             e2eNativeImmediateQr.get().dir(case).asFile.absolutePath,
         )
@@ -531,15 +560,13 @@ val generateE2eNativeImmediateQr = nativeImmediateCases.map { case ->
         )
         usePublishedProtocolInput("nativeImmediateQr", case) { e2eNativeImmediateQr.get().dir(case).asFile }
         outputs.dir(e2eNativeImmediateQr.map { it.dir(case) })
-        outputs.upToDateWhen { false }
     }
 }
 val generateE2eCompiledAccount by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
-    commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
+    commandLine(fixtureHost.absolutePath,
         "vault-compiled-account-fixture", e2eCompiledAccount.get().asFile.absolutePath)
     outputs.file(e2eCompiledAccount.map { it.file("compiled-account-export.cbor") })
-    outputs.upToDateWhen { false }
     usePublishedProtocolInput("compiledAccount") { e2eCompiledAccount.get().asFile }
 }
 
@@ -555,8 +582,7 @@ val generateE2eSigningRound by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
     doFirst { project.delete(e2eSigningRound, e2eAppFaults) }
     commandLine(
-        "cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--bin",
-        "package_signing_round_app_e2e", "--", e2eSigningRound.get().asFile.absolutePath,
+        roundPackager.absolutePath, e2eSigningRound.get().asFile.absolutePath,
         e2eAppFaults.get().asFile.absolutePath,
     )
     if (protocolStagedRoot == null) outputs.dir(e2eAppFaults)
@@ -564,17 +590,15 @@ val generateE2eSigningRound by tasks.registering(Exec::class) {
     inputs.dir(rootProject.file("../../fixtures/governance-bip39-v1"))
     inputs.dir(rootProject.file("../../fixtures/sapling-self-only"))
     outputs.dir(e2eSigningRound)
-    outputs.upToDateWhen { false }
     usePublishedProtocolInput("signingRound") { e2eSigningRound.get().asFile }
 }
 
 val generateE2eRequestQr by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
-    commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
+    commandLine(fixtureHost.absolutePath,
         "vault-request-qr-fixture", e2eRequestQr.get().asFile.absolutePath)
     inputs.file(rootProject.file("../../fixtures/hash-domains-v1/native-vault/request.cbor"))
     outputs.dir(e2eRequestQr)
-    outputs.upToDateWhen { false }
     usePublishedProtocolInput("requestQr") { e2eRequestQr.get().asFile }
 }
 

@@ -38,6 +38,10 @@ finish_checks() {
 trap finish_checks EXIT
 
 if [[ "$lane" == android || "$lane" == android-e2e || "$lane" == all ]]; then
+  task_gradle_daemon=--no-daemon
+  if [[ "${VAULT_GRADLE_DAEMON:-0}" == 1 ]]; then
+    task_gradle_daemon=--daemon
+  fi
   task_java=java
   if [[ -n "${JAVA_HOME:-}" ]]; then
     task_java="$JAVA_HOME/bin/java"
@@ -147,11 +151,11 @@ fi
 if [[ "$lane" == android || "$lane" == all ]]; then
   (cd app && run_check android.pub fvm flutter pub get --enforce-lockfile)
   run_check android.native-preflight bash scripts/build-mobile-native.sh android clippy
-  (cd app/android && run_check android.jvm.debug ./gradlew --no-daemon --max-workers=4 :app:assembleInspection testDebugUnitTest)
+  (cd app/android && run_check android.jvm.debug ./gradlew "$task_gradle_daemon" --max-workers=4 :app:assembleInspection testDebugUnitTest)
   run_check android.inspection python3 scripts/inspect-android-artifact.py --profile inspection
 fi
 if [[ "$lane" == android-e2e || "$lane" == all ]]; then
-  (cd app/android && run_check android.jvm.e2e ./gradlew --no-daemon --max-workers=4 -PvaultNativeE2e=true :app:testE2eUnitTest)
+  (cd app/android && run_check android.jvm.e2e ./gradlew "$task_gradle_daemon" --max-workers=4 -PvaultNativeE2e=true :app:testE2eUnitTest)
 fi
 if [[ "$lane" == ios || "$lane" == all ]]; then
   (cd app && run_check ios.simulator-build fvm flutter build ios --simulator --debug)

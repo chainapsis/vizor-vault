@@ -246,6 +246,8 @@ def match_argv(template, argv, root, directory):
     if len(template) != len(argv):
         return False
     for expected, actual in zip(template, argv):
+        if expected == "--no-daemon" and template[0] == "./gradlew" and actual == "--daemon":
+            continue
         if expected == "@artifact":
             path = Path(actual).resolve()
             if not path.is_relative_to((root / "artifacts").resolve()):

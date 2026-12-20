@@ -189,7 +189,12 @@ private class AdapterFakeHost : RustCameraHost {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [35], shadows = [RustCameraAdapterTestBridge::class])
+// A Kotlin object retains its first Robolectric shadow for the sandbox lifetime.
+// Give the camera bridge its own instrumentation configuration when JVMs are reused.
+@Config(
+    manifest = Config.NONE, sdk = [35], shadows = [RustCameraAdapterTestBridge::class],
+    instrumentedPackages = ["com.keplr.vizor.vault.test.camera"],
+)
 class RustCameraAdapterTest {
     private fun resetAdapter() {
         fun set(name: String, value: Any?) {
