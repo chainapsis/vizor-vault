@@ -4194,12 +4194,13 @@ final class AppFlowUITests: XCTestCase {
     journeyToggle(true)
     journeyPolicy(true)
     let factor = journeySignal("factor")
+    let published = journeySignal("phrase-published")
     tap(identifier: "vault.phrase.entry")
     enterSelectedWalletPIN(expectedPrompt: nil)
-    wait(for: [factor.expectation], timeout: 15)
+    wait(for: [factor.expectation, published.expectation], timeout: 30, enforceOrder: true)
     wait(identifier: "vault.wordDisplay.position.1")
     wait(identifier: "vault.wordDisplay.done", requireEnabled: true)
-    assertFlutterWordDisplay()
+    assertJourneyWordDisplay()
     tap(identifier: "vault.wordDisplay.done")
     wait(identifier: "vault.screen.settings")
     journeyToggle(false)
@@ -4261,11 +4262,37 @@ final class AppFlowUITests: XCTestCase {
     app.activate()
   }
 
+  // Resolve all public position labels from one accessibility snapshot. Do
+  // not spend the finite display window polling 24 separate hierarchy trees.
+  private func assertJourneyWordDisplay() {
+    let prefix = "vault.wordDisplay.position."
+    let positions = app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+    let ready = expectation(for: NSPredicate { _, _ in positions.count == 24 }, evaluatedWith: app)
+    wait(for: [ready], timeout: 10)
+    guard let root = try? app.snapshot() else { XCTFail("Word display unavailable"); return }
+    var seen = Set<Int>()
+    func visit(_ node: XCUIElementSnapshot) {
+      if node.identifier.hasPrefix(prefix) {
+        guard let index = Int(node.identifier.dropFirst(prefix.count)),
+              (1...24).contains(index), node.identifier == prefix + String(index),
+              seen.insert(index).inserted else { XCTFail("Invalid word position"); return }
+        XCTAssertTrue(node.label == "Word \(index)")
+        XCTAssertTrue(node.value == nil || node.value as? String == "")
+        XCTAssertTrue(!node.frame.isEmpty && root.frame.intersects(node.frame))
+      }
+      XCTAssertFalse(node.identifier == "vault.native.recovery.screen")
+      node.children.forEach(visit)
+    }
+    visit(root)
+    XCTAssertEqual(seen.count, 24)
+  }
+
   private func showJourneyPhrase() {
     tap(identifier: "vault.phrase.entry")
     enterSelectedWalletPIN(expectedPrompt: nil)
     wait(identifier: "vault.wordDisplay.done")
-    assertFlutterWordDisplay()
+    assertJourneyWordDisplay()
   }
 
   private func simulateExposure(identifier: String) {
@@ -4290,9 +4317,11 @@ final class AppFlowUITests: XCTestCase {
     launchRecoveryFromWelcome(entryIdentifier: "vault.setup.create", expectedAction: "Create Wallet")
     tap(identifier: "vault.setup.backup.reveal_words")
     wait(identifier: "vault.wordDisplay.continue")
-    assertFlutterWordDisplay()
+    assertJourneyWordDisplay()
     tap(identifier: "vault.wordDisplay.continue")
+    wait(identifier: "vault.quizDisplay.setup")
     wait(identifier: "vault.quizDisplay.ready")
+    wait(identifier: "vault.quizDisplay.option.1", requireEnabled: true)
     simulateExposure(identifier: "vault.quizDisplay.setup")
     XCTAssertFalse(element(identifier: "vault.setup.backup.save").exists)
   }

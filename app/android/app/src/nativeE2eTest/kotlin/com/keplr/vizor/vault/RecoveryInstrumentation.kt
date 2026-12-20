@@ -1846,6 +1846,12 @@ class RecoveryInstrumentation : Instrumentation() {
     ): JSONObject {
         stage = "signing-round authenticated pairing identity"
         scrollFlutterToTop()
+        if (signingRoundProfile == "hidden") {
+            // The newly derived wallet can publish its own introduction after
+            // Home first paints. Do not scroll the action away while it settles.
+            dismissHomeIntroduction()
+            awaitFlutterActions(FlutterControlId.HOME_CONNECT_WALLET)
+        }
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
         startAccountDisclosure(activity)
@@ -3109,11 +3115,13 @@ class RecoveryInstrumentation : Instrumentation() {
         private fun lifecycle() {
             tap("auto_lock")
             tap("auto_lock.immediately")
+            await { AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK) == (VaultStatusCode.OK to 0) }
             back()
             background(0)
             settings()
             tap("auto_lock")
             tap("auto_lock.thirtySeconds")
+            await { AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK) == (VaultStatusCode.OK to 30) }
             back()
             showPhrase()
             background(30)
@@ -4054,6 +4062,7 @@ class RecoveryInstrumentation : Instrumentation() {
         openFlutterSettings()
         clickFlutter(WalletRole("auto_lock"))
         clickFlutter(WalletRole("auto_lock.immediately"))
+        await { AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK) == (VaultStatusCode.OK to 0) }
         clickFlutter(FlutterControlId.ACTION_BACK)
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitSharedSpendHome()

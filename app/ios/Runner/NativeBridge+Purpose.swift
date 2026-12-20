@@ -507,6 +507,9 @@ extension NativeBridge {
       var presented: IOSPhraseDisplayOwner!
       let securityLogTicket = routing.securityLogObserver.beginPhraseView()
       let owner = IOSPhraseDisplayOwner(id: id, coordinator: vault, storageOwner: root, published: { [weak self] in
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+        if CoverageDevice.enabled { CoverageDevice.post("phrase-published") }
+        #endif
         guard let self, !phrasePublished, securityLogTicket != 0 else { return }
         phrasePublished = true
         self.routing.securityLogObserver.endPhraseView(securityLogTicket)
