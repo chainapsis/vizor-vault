@@ -2220,6 +2220,13 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(failed["phase"] as? String, "failed")
       XCTAssertEqual(failed["code"] as? String, "vault_storage")
       XCTAssertEqual(failed["cleanup"] as? String, "uncertain")
+      let overwritten = IOSSetupFlowOwner.failedReceipt(
+        ["phase": phase, "code": "vault_storage"], prior: prior, interruption: .screenshotTaken)
+      XCTAssertEqual(overwritten["code"] as? String, "vault_recovery_screenshot_exposure")
+      XCTAssertEqual(overwritten["cleanup"] as? String, "uncertain")
+      prior.refusal = VAULT_SETUP_REFUSAL_SCREEN_CAPTURE
+      XCTAssertEqual(IOSSetupFlowOwner.failedReceipt(["phase": phase], prior: prior)["code"] as? String,
+                     "vault_screen_capture_active")
       prior.quiz_end = VAULT_SETUP_CAUSE_EXPOSURE
       XCTAssertEqual(IOSSetupFlowOwner.failedReceipt(["phase": phase], prior: prior)["code"] as? String,
                      "vault_recovery_screenshot_exposure")

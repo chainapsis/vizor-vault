@@ -111,6 +111,8 @@ final class IOSSetupFlowOwner {
   private var effectsReported = false
   private var erasePending = false
   private let relay = RustOwnerRelay(.setup)
+  // Cleanup can replace Rust's refusal before the terminal receipt is published.
+  private var disclosureInterruption: IOSVaultFailure?
   private var cleanupFault = false
   private var presentationClosed = false
   private var awaitingRootDrain = false
@@ -515,6 +517,7 @@ final class IOSSetupFlowOwner {
     guard !settledLocal, !beginRefused else { return }
     if failure == .storage { markFault() }
     if !isTerminal && (failure == .screenCaptureActive || failure == .recoveryScreenshotExposure || failure == .screenshotTaken) {
+      if disclosureInterruption == nil { disclosureInterruption = failure }
       let reason = failure == .screenCaptureActive ? "capture" : "exposure"
       eraseDisplay(reason: reason, cause: Self.eraseCause(failure),
                    revision: rawSnapshot.revision)
@@ -554,7 +557,9 @@ final class IOSSetupFlowOwner {
           receipt.cleanup != 1 || !isTerminal || done.reply == VAULT_SETUP_OUTCOME_INVALID_REQUEST ||
           done.reply == VAULT_SETUP_OUTCOME_ABSENT || done.reply == VAULT_SETUP_OUTCOME_STALE { markFault() }
     }
-    let final = cleanupFault ? Self.failedReceipt(snapshot, prior: snap) : snapshot
+    let final = cleanupFault
+      ? Self.failedReceipt(snapshot, prior: snap, interruption: disclosureInterruption)
+      : snapshot
     terminalReceipt = final
     settledLocal = true
     if !beginRefused, isTerminal, rawSnapshot.flags & VAULT_SETUP_FLAG_RETIRED != 0 {
@@ -565,7 +570,8 @@ final class IOSSetupFlowOwner {
     if !waitingForAddition { deliverTerminal(final) }
   }
 
-  static func failedReceipt(_ snapshot: Snapshot, prior: VaultSetupSnapshot) -> Snapshot {
+  static func failedReceipt(_ snapshot: Snapshot, prior: VaultSetupSnapshot,
+                            interruption: IOSVaultFailure? = nil) -> Snapshot {
     var value = snapshot.filter { ["version", "id", "generation", "revision", "quizEnd"].contains($0.key) }
     value["phase"] = "failed"
     if value["quizEnd"] == nil && prior.quiz_end != 0 { value["quizEnd"] = eraseCauseName(prior.quiz_end) }
@@ -574,11 +580,18 @@ final class IOSSetupFlowOwner {
     case "capture": value["code"] = "vault_screen_capture_active"
     case "exposure": value["code"] = "vault_recovery_screenshot_exposure"
     default:
-      if prior.outcome == VAULT_SETUP_OUTCOME_SCREEN_CAPTURE { value["code"] = "vault_screen_capture_active" }
-      else if prior.outcome == VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE { value["code"] = "vault_recovery_screenshot_exposure" }
+      if prior.outcome == VAULT_SETUP_OUTCOME_SCREEN_CAPTURE || prior.refusal == VAULT_SETUP_REFUSAL_SCREEN_CAPTURE {
+        value["code"] = "vault_screen_capture_active"
+      } else if prior.outcome == VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE ||
+                  prior.refusal == VAULT_SETUP_REFUSAL_SCREENSHOT_EXPOSURE {
+        value["code"] = "vault_recovery_screenshot_exposure"
+      }
       else if let code = snapshot["code"] as? String,
               ["vault_screen_capture_active", "vault_recovery_screenshot_exposure"].contains(code) { value["code"] = code }
-      else { value["code"] = "vault_storage" }
+      else if interruption == .screenCaptureActive { value["code"] = "vault_screen_capture_active" }
+      else if interruption == .screenshotTaken || interruption == .recoveryScreenshotExposure {
+        value["code"] = "vault_recovery_screenshot_exposure"
+      } else { value["code"] = "vault_storage" }
     }
     return value
   }
