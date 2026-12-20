@@ -1,3 +1,6 @@
+import 'package:vizor_vault/core/design/widgets/vault_components.dart'
+    show VaultStatusBlock;
+
 import 'support/packed_qr.dart';
 import 'support/synthetic_round_amounts.dart';
 import 'support/independent_adapter_fixtures.dart';
@@ -3870,7 +3873,7 @@ void main() {
         ControllerMessageCode.cameraPermissionRequired,
       );
       expect(find.byType(SharedScanPresentation), findsOneWidget);
-      expect(find.byType(VaultStatusPanel), findsNothing);
+      expect(find.byType(VaultStatusBlock), findsNothing);
       expect(find.byType(ResultBadge), findsNothing);
       expect(find.text(ScreenCopy.allowCameraToScan), findsOneWidget);
       expect(find.text(ScreenCopy.cameraSettingsGuidance), findsOneWidget);
@@ -3980,7 +3983,7 @@ void main() {
           onOpenApplicationSettings: () async {},
         );
         expect(find.byType(SharedScanPresentation), findsOneWidget);
-        expect(find.byType(VaultStatusPanel), findsNothing);
+        expect(find.byType(VaultStatusBlock), findsNothing);
         expect(find.text(ScreenCopy.cameraAccessNeeded), findsOneWidget);
         expect(
           find.text(controllerMessageText(ControllerMessage(code))),

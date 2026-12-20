@@ -11,7 +11,7 @@ import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/design/widgets/task_components.dart';
-import '../../../core/design/widgets/action_dock.dart';
+import '../../../core/design/widgets/step_scaffold.dart' show Dock;
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../app/storage/vault_problem.dart';
@@ -206,17 +206,19 @@ class RecoveryGuide extends StatelessWidget {
           ),
         ),
         bottomNavigationBar: controller.guideFromStorage
-            ? VaultActionDock(
-                child: VaultSupportActions(
-                  details: support,
-                  actions: [
-                    VaultButton(
-                      label: ScreenCopy.backToWalletCheck,
-                      onPressed: controller.closeRecoveryGuide,
-                      identifier: VaultSemanticIds.setupBackToCheck,
-                    ),
-                  ],
-                ),
+            ? Dock(
+                children: [
+                  VaultSupportActions(
+                    details: support,
+                    actions: [
+                      VaultButton(
+                        label: ScreenCopy.backToWalletCheck,
+                        onPressed: controller.closeRecoveryGuide,
+                        identifier: VaultSemanticIds.setupBackToCheck,
+                      ),
+                    ],
+                  ),
+                ],
               )
             : null,
       ),

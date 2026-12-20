@@ -13,8 +13,11 @@ import 'result_badge.dart';
 import 'result_scaffold.dart';
 import 'vault_text_action.dart';
 import 'step_scaffold.dart' show Dock;
-import 'task_components.dart' show VaultSupportActions, VaultSupportDetails;
+import 'task_components.dart'
+    show VaultSupportActions, VaultSupportDetails, VaultShortStatusLayout;
 import 'vault_button.dart';
+import 'vault_components.dart' show VaultStatusBlock;
+import 'vault_icon.dart' show VaultGlyph;
 import 'vault_sheet.dart';
 
 enum VaultResultVariant {
@@ -88,6 +91,48 @@ class VaultResult extends StatelessWidget {
   final bool handlesSystemBack;
   final String? noticeTitleReservation;
   final IconData? noticeIcon;
+
+  /// Embedded outcomes retain their host's navigation and bottom dock.
+  static Widget embedded({
+    required VaultGlyph icon,
+    required String title,
+    String? message,
+    Widget? supplement,
+    Widget? supportDetails,
+    List<Widget> actions = const [],
+  }) => Builder(
+    builder: (context) => VaultShortStatusLayout(
+      centered: actions.isEmpty || MediaQuery.sizeOf(context).height < 640,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: VaultSpace.md),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 310),
+                child: VaultStatusBlock(
+                  icon: icon,
+                  title: title,
+                  body: message,
+                  liveRegion: true,
+                ),
+              ),
+            ),
+            if (supplement != null) ...[
+              const SizedBox(height: VaultSpace.lg),
+              supplement,
+            ],
+            if (supportDetails != null || actions.isNotEmpty) ...[
+              const SizedBox(height: VaultSpace.lg),
+              VaultSupportActions(details: supportDetails, actions: actions),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
 
   ResultTone get _tone => switch (variant) {
     VaultResultVariant.retry => ResultTone.warn,

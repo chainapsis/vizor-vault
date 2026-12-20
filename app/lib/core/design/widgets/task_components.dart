@@ -18,7 +18,6 @@ import '../accessibility/vault_semantic_ids.dart';
 import 'vault_icon.dart';
 import 'vault_focus_ring.dart';
 
-part 'task_status_panel.dart';
 part 'task_support_details.dart';
 part 'task_detail_sheet.dart';
 part 'task_list_row.dart';
@@ -76,5 +75,36 @@ class VaultQrPlate extends StatelessWidget {
         ),
       );
     },
+  );
+}
+
+/// Centers short public task content inside its usable body; long content scrolls.
+class VaultShortStatusLayout extends StatelessWidget {
+  const VaultShortStatusLayout({
+    super.key,
+    required this.child,
+    this.centered = true,
+  });
+  final Widget child;
+  final bool centered;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => ScrollAffordance(
+      builder: (scroll) => SingleChildScrollView(
+        controller: scroll,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: bounds.maxHeight),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: centered
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [child],
+          ),
+        ),
+      ),
+    ),
   );
 }

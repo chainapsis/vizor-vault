@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/core/design/widgets/note.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
@@ -393,7 +394,7 @@ void main() {
             body: Column(
               children: [
                 Note.caution('Keep this offline.'),
-                VaultRequestFactRow(label: 'Account', value: 'Account 0'),
+                VaultFactRow.request(label: 'Account', value: 'Account 0'),
               ],
             ),
           ),
@@ -684,21 +685,23 @@ void main() {
               ),
             ],
           ),
-          'status' => VaultStatusPanel(
+          'status' => VaultResult.embedded(
             icon: VaultGlyph.lock,
             title: 'Your wallet could not be opened',
             message: 'Unlock this phone and try again.',
-            primary: VaultButton(
-              label: 'Unlock wallet',
-              identifier: VaultSemanticIds.settingsRecheck,
-              onPressed: () => approved++,
-            ),
-            secondary: VaultButton(
-              label: 'Trouble unlocking?',
-              kind: VaultButtonKind.secondary,
-              identifier: VaultSemanticIds.recoverySteps,
-              onPressed: () => cancelled++,
-            ),
+            actions: [
+              VaultButton(
+                label: 'Unlock wallet',
+                identifier: VaultSemanticIds.settingsRecheck,
+                onPressed: () => approved++,
+              ),
+              VaultButton(
+                label: 'Trouble unlocking?',
+                kind: VaultButtonKind.secondary,
+                identifier: VaultSemanticIds.recoverySteps,
+                onPressed: () => cancelled++,
+              ),
+            ],
             supportDetails: const Text('Fixed public test diagnostic'),
           ),
           'qr' => Column(
@@ -770,7 +773,7 @@ void main() {
         expect(cancelled, 0);
         if (scene == 'status') {
           final heading = tester.getRect(find.byType(VaultStatusBlock));
-          final panel = tester.getRect(find.byType(VaultStatusPanel));
+          final panel = tester.getRect(find.byType(VaultShortStatusLayout));
           expect(heading.width, closeTo(panel.width.clamp(0, 310), 1));
           expect(heading.center.dx, closeTo(panel.center.dx, 1));
           expect(heading.top, lessThanOrEqualTo(viewport.size.height * 0.2));
@@ -847,11 +850,11 @@ void main() {
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
           body: VaultPage(
-            child: VaultStatusPanel(
+            child: VaultResult.embedded(
               icon: VaultGlyph.lock,
               title: 'Unlock your wallet',
               message: 'Enter this vault’s PIN or password',
-              primary: primary,
+              actions: [primary],
             ),
           ),
         ),

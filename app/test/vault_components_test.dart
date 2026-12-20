@@ -33,11 +33,11 @@ void main() {
                           mainAxisSize: MainAxisSize.min,
                           children: requestFacts
                               ? const [
-                                  VaultRequestFactRow(
+                                  VaultFactRow.request(
                                     label: 'Account',
                                     value: 'Account 0',
                                   ),
-                                  VaultRequestFactRow(
+                                  VaultFactRow.request(
                                     label: 'Network',
                                     value: 'Mainnet',
                                   ),
@@ -78,10 +78,7 @@ void main() {
                 expect(find.bySemanticsIdentifier(id), findsOneWidget);
               }
               final merged = find.descendant(
-                of: find.widgetWithText(
-                  requestFacts ? VaultRequestFactRow : VaultFactRow,
-                  label,
-                ),
+                of: find.widgetWithText(VaultFactRow, label),
                 matching: find.byType(MergeSemantics),
               );
               final node = tester.getSemantics(merged).getSemanticsData();
