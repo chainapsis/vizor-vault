@@ -452,7 +452,9 @@ val e2eNativeCorpusQr = layout.buildDirectory.dir("generated/e2eNativeCorpusQr")
 val e2eNativeImmediateQr = layout.buildDirectory.dir("generated/e2eNativeImmediateQr")
 val e2eAppFaults = layout.buildDirectory.dir("generated/e2eAppFaults")
 val e2eSigningRound = layout.buildDirectory.dir("generated/e2eSigningRound")
-val fixtureTarget = rootProject.file("../../target")
+val fixtureTarget = rootProject.file("../..").resolve(
+    providers.environmentVariable("CARGO_TARGET_DIR").orNull?.takeIf { it.isNotEmpty() } ?: "target"
+)
 val fixtureHost = fixtureTarget.resolve("debug/vault-test-host")
 val roundPackager = fixtureTarget.resolve("debug/package_signing_round_app_e2e")
 val buildVaultTestHost by tasks.registering(Exec::class) {

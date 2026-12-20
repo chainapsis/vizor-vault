@@ -253,7 +253,7 @@ def match_argv(template, argv, root, directory):
             if not path.is_relative_to((root / "artifacts").resolve()):
                 return False
         elif expected == "@target":
-            if actual != str(root / "target"):
+            if actual != (os.environ.get("CARGO_TARGET_DIR") or str(root / "target")):
                 return False
         elif expected == "@flutter-concurrency":
             if not re.fullmatch(r"--concurrency=[1-9][0-9]*", actual):

@@ -5,6 +5,7 @@ unset PYTHONOPTIMIZE
 
 task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$task_root"
+task_target_dir="${CARGO_TARGET_DIR:-$task_root/target}"
 lane="${1:-host}"
 case "$lane" in host|android|android-e2e|ios|ios-tests|signing-ui|all) ;; *) echo "Usage: verify.sh host|android|android-e2e|ios|ios-tests|signing-ui|all" >&2; exit 1 ;; esac
 # A successful lane still requires a complete report for the selected scope.
@@ -125,13 +126,13 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-vault-store cargo test --locked -p vault-store --features test-authorization
   run_check host.clippy-vault-mobile cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
   run_check host.clippy-vault-simulator cargo clippy --locked -p vault-simulator --all-targets -- -D warnings
-  run_check host.mobile-build cargo build --locked -p vault-mobile --target-dir "$task_root/target"
+  run_check host.mobile-build cargo build --locked -p vault-mobile --target-dir "$task_target_dir"
   mkdir -p "$task_root/artifacts"
   abi_fixture_run="$(mktemp -d "$task_root/artifacts/mobile-round-abi.XXXXXX")"
   run_check host.abi-fixtures cargo run --locked -p vault-test-host --bin package_signing_round_app_e2e -- "$abi_fixture_run/fixtures"
-  run_check host.mobile-abi python3 scripts/check-mobile-abi.py --target-dir "$task_root/target" --round-fixtures "$abi_fixture_run/fixtures"
-  run_check host.mobile-address python3 scripts/check-mobile-address.py --target-dir "$task_root/target"
-  run_check host.mobile-phrase python3 scripts/check-mobile-phrase.py --target-dir "$task_root/target"
+  run_check host.mobile-abi python3 scripts/check-mobile-abi.py --target-dir "$task_target_dir" --round-fixtures "$abi_fixture_run/fixtures"
+  run_check host.mobile-address python3 scripts/check-mobile-address.py --target-dir "$task_target_dir"
+  run_check host.mobile-phrase python3 scripts/check-mobile-phrase.py --target-dir "$task_target_dir"
   run_check host.check-mobile-boundary python3 scripts/check-mobile-boundary.py
   run_check host.check-signer-boundary python3 scripts/check-signer-boundary.py
   # The flat response owner is retired. Preserve original-PCZT verification of

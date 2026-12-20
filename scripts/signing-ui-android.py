@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -265,13 +266,14 @@ def built_apks() -> tuple[Path, Path]:
     return app, test
 
 
-VERIFIER = ROOT / "target/debug/verify_signing_round_app_response"
+TARGET = ROOT / (os.environ.get("CARGO_TARGET_DIR") or "target")
+VERIFIER = TARGET / "debug/verify_signing_round_app_response"
 
 
 def prepare_build(output: Path, identity: dict) -> tuple[dict, Path, Path]:
     build, app, test = run_build(output)
     command(["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
-             "--bin", VERIFIER.name, "--target-dir", ROOT / "target"], timeout=1800)
+             "--bin", VERIFIER.name, "--target-dir", TARGET], timeout=1800)
     build["verifierSha256"] = digest(VERIFIER)
     if source_identity() != identity:
         raise AdapterError("source identity changed during Android signing UI build")
