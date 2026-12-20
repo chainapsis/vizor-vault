@@ -23,6 +23,21 @@ class ExportContractTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "example"):
                 QR.mobile_abi.checked_exports(source + guarded)
 
+    def test_only_ordered_switch_token_bytes_can_use_single_byte_fields(self):
+        fields = [{"name": "status", "width": 4, "offset": 0, "value": 1}]
+        fields.extend({"name": f"token[{i}]", "width": 1, "offset": 4 + i, "value": i + 128}
+                      for i in range(32))
+        fields.append({"name": "requires_read", "width": 4, "offset": 36, "value": 2})
+        packet = {"name": "NetworkSwitchResult", "hex": "00000001" + bytes(range(128, 160)).hex() + "00000002",
+                  "c_size": 40, "fields": fields}
+        checks = QR.mobile_abi.packet_assertions(packet)
+        self.assertTrue(any("token.bytes[31]" in check for check in checks))
+        with self.assertRaises(AssertionError):
+            QR.mobile_abi.packet_assertions(dict(packet, name="Example"))
+        fields[1]["name"] = "token[1]"
+        with self.assertRaises(AssertionError):
+            QR.mobile_abi.packet_assertions(packet)
+
     def test_equal_width_field_swap_is_rejected(self):
         packet = {"name": "Example", "hex": "0000000200000001", "c_size": 8,
                   "fields": [{"name": "first", "width": 4, "offset": 0, "value": 1},
