@@ -38,10 +38,16 @@ class LinkedLifecycleTest {
         }
     }
 
-    private fun <T> bridgeCall(block: () -> T): T {
+    private fun <T> onMain(block: () -> T): T {
         var result: Result<T>? = null
         instrumentation.runOnMainSync { result = runCatching(block) }
         return checkNotNull(result).getOrThrow()
+    }
+
+    private fun bridgeCall(event: Int): LifecycleResult = onMain {
+        activity.lifecycleDriver.event(event, 0, AdmissionFact.FOREGROUND).also {
+            assertEquals(VaultStatusCode.OK, it.status)
+        }
     }
 
     private fun apply(result: LifecycleResult) = activity.lifecycleDriver.applyNativeResult(result)
@@ -49,17 +55,20 @@ class LinkedLifecycleTest {
     @Test fun signingRoundTerminatesAfterHiddenAcknowledgement() {
         assertEquals(RoundPhase.NONE, NativeBridge.roundPhase())
         CameraViewDeviceLane(instrumentation, activity).run("direct_signing_scan_hidden_ack")
-        assertEquals(RoundPhase.NONE, bridgeCall { NativeBridge.roundPhase() })
-        val closed = bridgeCall { !activity.sharedSpends.hasCleanupFault && !activity.sharedSpends.hasOwner }
+        assertEquals(RoundPhase.NONE, onMain { NativeBridge.roundPhase() })
+        val closed = onMain { !activity.sharedSpends.hasCleanupFault && !activity.sharedSpends.hasOwner }
         assertTrue(closed)
+        val lateCancel = bridgeCall(LifecycleEvent.ROUND_CANCEL)
+        assertEquals(LifecycleReply.ROUND_ABSENT, lateCancel.reply)
     }
 
     @Test fun cameraHostReleasesAfterSelectionAndClose() {
         assertEquals(0L, CameraSnapshot.decode(NativeBridge.cameraSnapshot(0))?.ticket)
         CameraViewDeviceLane(instrumentation, activity).run("ingress_opens_only_at_active")
-        val closed = bridgeCall { CameraSnapshot.decode(NativeBridge.cameraSnapshot(0)) }
+        val closed = onMain { CameraSnapshot.decode(NativeBridge.cameraSnapshot(0)) }
         assertEquals(0L, closed?.ticket)
         assertEquals(CameraFault.NONE, closed?.fault)
+        assertEquals(0, bridgeCall(LifecycleEvent.WAKE).dirtyOwners and DirtyOwner.CAMERA)
     }
 
     @Test fun setupCancellationDrainsTheExactOwner() {
@@ -68,16 +77,17 @@ class LinkedLifecycleTest {
         try {
             val backend = RustSetupOwnerBackend(::apply)
             val facts = AdmissionFact.FOREGROUND
-            val begin = bridgeCall { backend.begin(ticket, SetupMode.CREATE, SystemClock.elapsedRealtime(), facts) }
+            val begin = onMain { backend.begin(ticket, SetupMode.CREATE, SystemClock.elapsedRealtime(), facts) }
             assertEquals(ticket, begin.ticket)
             val choice = backend.snapshot(ticket)
             assertEquals(SetupPhase.CHOICE, choice.phase)
-            bridgeCall { backend.action(ticket, SetupCommand.CANCEL, choice.revision, 0, SystemClock.elapsedRealtime(), facts) }
+            onMain { backend.action(ticket, SetupCommand.CANCEL, choice.revision, 0, SystemClock.elapsedRealtime(), facts) }
             val retired = backend.snapshot(ticket)
             assertEquals(SetupPhase.CANCELLED, retired.phase)
             assertEquals(SetupOutcome.CANCELLED, retired.outcome)
-            assertEquals(0, bridgeCall { backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime()) }.status)
-            bridgeCall { backend.ack(ticket, backend.snapshot(ticket).revision) }
+            assertEquals(0, onMain { backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime()) }.status)
+            onMain { backend.ack(ticket, backend.snapshot(ticket).revision) }
+            assertEquals(0, bridgeCall(LifecycleEvent.WAKE).dirtyOwners and DirtyOwner.SETUP)
         } finally { assertEquals(0, NativeBridge.workEnd(ticket)) }
     }
 
@@ -87,14 +97,15 @@ class LinkedLifecycleTest {
         try {
             val source = NativeBridge.networkState()
             val relay = NativeSwitchRelay(ticket, SystemClock::elapsedRealtime, { apply(it) })
-            assertTrue(bridgeCall { relay.begin(1, AdmissionFact.FOREGROUND) }.acceptedFor(ticket))
+            assertTrue(onMain { relay.begin(1, AdmissionFact.FOREGROUND) }.acceptedFor(ticket))
             assertEquals(SwitchPhase.STAGING, RustSwitchBackend.snapshot(ticket).phase)
-            bridgeCall { relay.cancel(ProtectedReason.USER) }
+            onMain { relay.cancel(ProtectedReason.USER) }
             val retired = RustSwitchBackend.snapshot(ticket)
             assertEquals(SwitchPhase.TERMINAL, retired.phase)
             assertEquals(SwitchAction.NONE, retired.action)
             assertEquals(ProtectedOutcome.CANCELLED, retired.outcome)
             assertTrue(source.contentEquals(NativeBridge.networkState()))
+            assertEquals(0, bridgeCall(LifecycleEvent.WAKE).dirtyOwners and (DirtyOwner.SWITCH or DirtyOwner.PROTECTED))
         } finally { assertEquals(0, NativeBridge.workEnd(ticket)) }
     }
 
@@ -104,12 +115,13 @@ class LinkedLifecycleTest {
         try {
             val relay = NativeRevealRelay("ab".repeat(32), ticket, activity, SystemClock::elapsedRealtime,
                 { apply(it) }, current = { true })
-            assertTrue(bridgeCall { relay.begin(ProtectedIntent.ACCOUNT_REVEAL, AdmissionFact.FOREGROUND) }.acceptedFor(ticket))
+            assertTrue(onMain { relay.begin(ProtectedIntent.ACCOUNT_REVEAL, AdmissionFact.FOREGROUND) }.acceptedFor(ticket))
             assertEquals(RevealPhase.AUTHORIZING, RustRevealBackend.snapshot(ticket).phase)
-            bridgeCall { relay.cancel(ProtectedReason.USER) }
+            onMain { relay.cancel(ProtectedReason.USER) }
             val retired = RustRevealBackend.snapshot(ticket)
             assertEquals(RevealPhase.TERMINAL, retired.phase)
             assertEquals(RevealAction.NONE, retired.action)
+            assertEquals(0, bridgeCall(LifecycleEvent.WAKE).dirtyOwners and (DirtyOwner.REVEAL or DirtyOwner.PROTECTED))
             val late = RustRevealBackend.read(ticket, SystemClock.elapsedRealtime())
             try { assertTrue(late.bytes.isEmpty()) } finally { late.erase() }
         } finally { assertEquals(0, NativeBridge.workEnd(ticket)) }
