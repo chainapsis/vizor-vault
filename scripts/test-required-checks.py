@@ -277,6 +277,7 @@ class FrameworkEvidence(unittest.TestCase):
                "Summary [ 0.02s] 1 test run: 1 passed, 1 skipped\n")
         parsed = checks.parse_rust(raw)
         self.assertTrue(parsed["complete"])
+        self.assertTrue(checks.parse_rust(raw.replace("1 passed", "1 passed (1 slow)"))["complete"])
         self.assertEqual(parsed["outcomes"][0]["id"], "Running unittests src/lib.rs::owner::required")
         for bad in (raw.split("Summary")[0], raw.replace("SKIP", "missing"),
                     raw.replace("1 passed", "2 passed"), raw + raw):

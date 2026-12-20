@@ -497,7 +497,7 @@ def parse_mobile_nextest(raw):
             seen.add(identity)
             outcomes.append({"id": identity, "status": {"PASS": "PASSED", "FAIL": "FAILED", "SKIP": "SKIPPED"}[state],
                              "cause": raw if state == "FAIL" else ""})
-        end = re.fullmatch(r"Summary \[[^]]*\] (\d+) tests? run: (\d+) passed(?:, (\d+) failed)?, (\d+) skipped", line)
+        end = re.fullmatch(r"Summary \[[^]]*\] (\d+) tests? run: (\d+) passed(?: \(\d+ slow\))?(?:, (\d+) failed)?, (\d+) skipped", line)
         if end:
             if summary is not None:
                 gaps.append("duplicate_summary")
