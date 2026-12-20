@@ -45,7 +45,12 @@ class NativeProtectedOperationsTest {
         var lastSnap = ProtectedSnapshot(0, 0, 0, 0, 0, 0, 0, 0, 0)
         var onAck: () -> LifecycleResult = { LifecycleResult(status = VaultStatusCode.OK) }
 
-        override fun begin(ticket: Long, target: Int, nowMs: Long, facts: Int) = LifecycleResult(status = VaultStatusCode.OK)
+        var admissions = 0
+        var admission = LifecycleResult(ticket = 21L)
+        override fun begin(ticket: Long, target: Int, nowMs: Long, facts: Int): LifecycleResult {
+            admissions++
+            return admission
+        }
         override fun snapshot(ticket: Long): ProtectedSnapshot {
             if (snaps.isNotEmpty()) lastSnap = snaps.removeFirst()
             return lastSnap
@@ -131,6 +136,19 @@ class NativeProtectedOperationsTest {
         ))
         relay.begin(ProtectedIntent.ACCOUNT_REVEAL, 0)
         assertEquals(ProtectedOutcome.CLEANUP_UNCERTAIN, terminal)
+    }
+
+    @Test fun networkSwitchRequiresBoundSourceAndSameCredentialWorkBeforePrompt() {
+        val backend = FakeSwitchBackend()
+        fun fresh() = NativeSwitchRelay(21L, { 100L }, apply = {}, backend = backend)
+        assertEquals(VaultFailureCode.CANCELLED, fresh().admitBound(2, 0, 22L))
+        assertEquals(0, backend.admissions)
+        backend.admission = LifecycleResult(reply = ProtectedOutcome.DENIED)
+        assertEquals(VaultFailureCode.DENIED, fresh().admitBound(2, 0, 21L))
+        backend.admission = LifecycleResult(ticket = 22L)
+        assertEquals(VaultFailureCode.CANCELLED, fresh().admitBound(2, 0, 21L))
+        backend.admission = LifecycleResult(ticket = 21L)
+        assertEquals(null, fresh().admitBound(2, 0, 21L))
     }
 
     @Test fun switchRelayReReadsSnapshotOnBit30DuringTerminalAck() {

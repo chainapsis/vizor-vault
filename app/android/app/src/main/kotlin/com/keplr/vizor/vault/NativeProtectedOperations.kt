@@ -213,6 +213,24 @@ internal class NativeSwitchRelay(
     ticket: Long, nowMs: () -> Long, apply: (LifecycleResult) -> Unit, onTerminal: (Int) -> Unit = {},
     private val backend: SwitchBackend = RustSwitchBackend, onClose: () -> Unit = {},
 ) : ProtectedRelay(ticket, nowMs, apply, SwitchFlag.RELEASE_PENDING, onTerminal, onClose) {
+    /** The credential child must share the ticket whose source binding Rust captured. */
+    fun admitBound(target: Int, facts: Int, credentialTicket: Long): VaultFailureCode? {
+        if (closed || ticket != credentialTicket) return VaultFailureCode.CANCELLED
+        val result = begin(target, facts)
+        return when {
+            result.status != VaultStatusCode.OK -> VaultFailureCode.STORAGE
+            result.reply != ProtectedOutcome.NONE -> protectedFailureCode(result.reply)
+            result.ticket != ticket || closed -> VaultFailureCode.CANCELLED
+            else -> null
+        }
+    }
+
+    fun advance(step: Int): Boolean {
+        val result = this.step(step, SwitchStepStatus.OK)
+        return result.status == VaultStatusCode.OK && result.ticket == ticket &&
+            (result.reply == ProtectedOutcome.NONE || result.reply == ProtectedOutcome.COMPLETED)
+    }
+
     fun begin(target: Int, facts: Int) = backend.begin(ticket, target, nowMs(), facts).also { apply(it); dispatch() }
     fun step(step: Int, status: Int) = backend.step(ticket, step, status, nowMs()).also { apply(it); dispatch() }
     fun cancel(reason: Int) = backend.cancel(ticket, reason, nowMs()).also { apply(it); dispatch() }
