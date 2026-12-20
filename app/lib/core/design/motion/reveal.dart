@@ -29,12 +29,14 @@ class Reveal extends StatefulWidget {
     super.key,
     required this.child,
     this.index = 0,
+    this.duration = VaultMotion.entrance,
     this.offset = 10,
     this.enabled = true,
   });
 
   final Widget child;
   final int index;
+  final Duration duration;
   final double offset;
   final bool enabled;
 
@@ -93,7 +95,7 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
     }
     final reduced = _reduced ?? false;
     _controller
-      ..duration = reduced ? VaultMotion.quick : VaultMotion.entrance
+      ..duration = reduced ? VaultMotion.quick : widget.duration
       ..value = 0;
     final delay = reduced ? Duration.zero : VaultMotion.stagger * widget.index;
     if (delay == Duration.zero) {

@@ -83,7 +83,7 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduced = MediaQuery.disableAnimationsOf(context);
+    _reduced = VaultMotion.reduced(context);
     if (_reduced) _finish();
     _admit();
   }

@@ -822,7 +822,9 @@ masks in the same option geometry, without word labels or option action ids.
 
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.
-Closing a sheet or dialog does not replay it.
+Closing a sheet or dialog does not replay it. The entered-word sheet
+removes word cells immediately on dismissal with no reverse animation.
+Reduce Motion skips scanner card entry and exit and all error shakes.
 Credential pages install opaque ground immediately, then reveal content with a
 24-point upward movement over 200 ms using ease-out. After input retirement,
 return through stationary public ground fading over 220 ms using ease-out;
@@ -831,7 +833,9 @@ mounted while phrase authorization prepares above it.
 Late destination adoption does not restart or cut off the public return fade;
 privacy, concealment and a newly admitted credential still supersede it.
 Keep Settings navigation chrome fully opaque on entry and return, including
-About and update pages. Reveal Settings content only on its first entry;
+About and update pages. Pushed Settings pages install opaque ground immediately
+and reveal incoming content over 220 ms with a 12-point rise. Reduce Motion
+and Back settle immediately. Reveal Settings content only on its first entry;
 returning from a pushed page or switching back does not replay that Reveal.
 Stagger separate header, body and action regions when the screen uses them.
 Keep the setup canvas opaque and the progress value continuous within the

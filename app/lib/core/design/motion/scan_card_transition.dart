@@ -28,8 +28,6 @@ class ScanCardTransitionState extends State<ScanCardTransition>
     vsync: this,
     duration: VaultMotion.settle,
     reverseDuration: VaultMotion.disclosure,
-    // This transition only fades, including with Reduce Motion. Preserve its
-    // visible entry before admitting the native camera surface.
     animationBehavior: AnimationBehavior.preserve,
     value: widget.animate && widget.animateEntry ? 0 : 1,
   );
@@ -49,8 +47,28 @@ class ScanCardTransitionState extends State<ScanCardTransition>
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _active = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
-    if (widget.animate && widget.animateEntry) {
+    _controller.addListener(_admitWhenOpaque);
+  }
+
+  bool _started = false;
+  bool _reduced = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = VaultMotion.reduced(context);
+    if (_reduced) {
+      _controller.value = _closing ? 0 : 1;
+    } else if (!_started && _active && !_closing && !_controller.isCompleted) {
       _controller.forward();
+    }
+    _started = true;
+    _admitWhenOpaque();
+  }
+
+  void _admitWhenOpaque() {
+    if (_active && !_closing && !_cameraEntered && _controller.value == 1) {
+      setState(() => _cameraEntered = true);
     }
   }
 
@@ -72,6 +90,10 @@ class ScanCardTransitionState extends State<ScanCardTransition>
   Future<void> _close() async {
     if (!mounted || !_active || !widget.animate) return;
     setState(() => _closing = true);
+    if (_reduced) {
+      _finishExit();
+      return;
+    }
     try {
       await _controller.reverse().orCancel;
     } on TickerCanceled {
@@ -87,6 +109,7 @@ class ScanCardTransitionState extends State<ScanCardTransition>
         _controller.stop(canceled: true);
       } else if (!_closing) {
         if (!_controller.isCompleted) _controller.forward();
+        _admitWhenOpaque();
       }
     });
   }
@@ -112,20 +135,11 @@ class ScanCardTransitionState extends State<ScanCardTransition>
         opacity: _opacity,
         child: const ColoredBox(color: Color(0x33141818)),
       ),
-      AnimatedBuilder(
-        animation: _controller,
-        builder: (context, _) {
-          _cameraEntered |=
-              _active &&
-              !_closing &&
-              _controller.value == _controller.upperBound;
-          return FadeTransition(
-            key: const ValueKey('scan-card-opacity'),
-            opacity: _opacity,
-            alwaysIncludeSemantics: true,
-            child: widget.card(context, _cameraEntered && !_closing),
-          );
-        },
+      FadeTransition(
+        key: const ValueKey('scan-card-opacity'),
+        opacity: _opacity,
+        alwaysIncludeSemantics: true,
+        child: widget.card(context, _cameraEntered && !_closing),
       ),
     ],
   );

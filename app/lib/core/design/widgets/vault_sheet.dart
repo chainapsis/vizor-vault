@@ -83,7 +83,7 @@ class VaultFloatingSheet extends StatelessWidget {
             builder: (cardContext) => VaultCardPressScope(
               cardContext: cardContext,
               child: VaultSheetScope(
-                child: _SheetExitRetirement(
+                child: VaultSheetExitRetirement(
                   child: Stack(
                     children: [
                       MediaQuery.removePadding(
@@ -125,14 +125,15 @@ class VaultFloatingSheet extends StatelessWidget {
 
 /// The card may exit for 160ms; its dismissed content must leave immediately.
 /// Only dimensions are retained, never a widget snapshot or raster.
-class _SheetExitRetirement extends StatefulWidget {
-  const _SheetExitRetirement({required this.child});
+class VaultSheetExitRetirement extends StatefulWidget {
+  const VaultSheetExitRetirement({super.key, required this.child});
   final Widget child;
   @override
-  State<_SheetExitRetirement> createState() => _SheetExitRetirementState();
+  State<VaultSheetExitRetirement> createState() =>
+      VaultSheetExitRetirementState();
 }
 
-class _SheetExitRetirementState extends State<_SheetExitRetirement> {
+class VaultSheetExitRetirementState extends State<VaultSheetExitRetirement> {
   ModalRoute<dynamic>? _route;
   Size _size = Size.zero;
   bool _retired = false;

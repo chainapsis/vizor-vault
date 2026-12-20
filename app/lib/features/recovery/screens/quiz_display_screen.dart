@@ -150,9 +150,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
         ],
       ],
     );
-    if (!VaultMotion.reduced(context)) {
-      options = Shaker(trigger: _shake, child: options);
-    }
+    options = Shaker(trigger: _shake, child: options);
     final page = Semantics(
       identifier: controller.canChoose
           ? 'vault.quizDisplay.ready'

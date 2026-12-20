@@ -1,4 +1,8 @@
 import 'dart:async';
+
+import 'package:vizor_vault/core/design/motion/vault_motion.dart';
+import 'package:vizor_vault/core/design/motion/reveal.dart';
+
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -91,7 +95,22 @@ void main() {
             );
           }
           final offset = Scrollable.of(tester.element(row)).position.pixels;
+          tester.platformDispatcher.accessibilityFeaturesTestValue =
+              FakeAccessibilityFeatures(disableAnimations: large);
+          addTearDown(
+            tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+          );
           await tester.tap(row);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 60));
+          final pushed = find.byWidgetPredicate(
+            (w) => w is VaultPageTransition && w.animateInitial,
+          );
+          final reveal = tester.widget<Reveal>(
+            find.descendant(of: pushed, matching: find.byType(Reveal)).first,
+          );
+          expect(reveal.enabled, !large);
+          expect(reveal.duration, const Duration(milliseconds: 220));
           await tester.pump(const Duration(milliseconds: 500));
           final immediate = vaultControl(
             'vault.settings.auto_lock.immediately',

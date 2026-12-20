@@ -1512,7 +1512,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
             _visibleFeedback != CredentialFeedback.none &&
-            !MediaQuery.disableAnimationsOf(context)) {
+            !VaultMotion.reduced(context)) {
           _shake.currentState?.shake();
         }
       });

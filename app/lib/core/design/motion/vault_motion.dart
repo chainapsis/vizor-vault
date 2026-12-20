@@ -138,6 +138,7 @@ class VaultPageTransition extends StatefulWidget {
     this.animate = true,
     this.instant = false,
     this.fadePage = true,
+    this.animateInitial = false,
   });
 
   final Object identity;
@@ -147,6 +148,7 @@ class VaultPageTransition extends StatefulWidget {
 
   /// Pages with their own content reveal keep their viewport opaque.
   final bool fadePage;
+  final bool animateInitial;
 
   static bool entryCompleteOf(BuildContext context) =>
       context
@@ -168,6 +170,11 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
     super.initState();
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    _reveal =
+        widget.animateInitial &&
+        widget.animate &&
+        !widget.instant &&
+        _foreground;
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -211,8 +218,14 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
             : Colors.transparent,
         // A fade policy change must not remount an otherwise retained page.
         child: Reveal(
-          enabled: widget.fadePage && _reveal,
-          offset: 0,
+          enabled:
+              widget.fadePage &&
+              _reveal &&
+              !(widget.animateInitial && VaultMotion.reduced(context)),
+          duration: widget.animateInitial
+              ? VaultMotion.page
+              : VaultMotion.entrance,
+          offset: widget.animateInitial ? 12 : 0,
           child: widget.child,
         ),
       ),

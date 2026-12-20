@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/wallet/screens/pending_unlock_screen.dart';
 import 'privacy_cover_controller.dart';
+import '../core/design/theme/design_tokens.dart';
 import '../core/design/motion/credential_page_motion.dart';
 
 /// Private input joins the existing global cover without a new rendering ACK.
@@ -104,7 +105,7 @@ class _AppPrivacyHostState extends State<AppPrivacyHost>
           active &&
           !privacy.covered &&
           !failure &&
-          !MediaQuery.disableAnimationsOf(context);
+          !VaultMotion.reduced(context);
       if (widget.preparingExplicitLock && !_wasPreparingLock) {
         _lockEntryIdentity = Object();
         _lockEntry.value = animate ? 0 : 1;
