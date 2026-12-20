@@ -225,8 +225,8 @@ void main() {
         for (final target in [
           find.text('Have pen and paper'),
           find.text('Have pen and paper'),
-          find.byType(VaultCheckbox),
-          find.byType(VaultCheckbox),
+          find.byKey(const ValueKey('confirm-checkbox')),
+          find.byKey(const ValueKey('confirm-checkbox')),
         ]) {
           impacts.clear();
           final before = checked.value;
@@ -241,7 +241,7 @@ void main() {
         await _frames(tester);
         impacts.clear();
         await tester.tap(find.text('Have pen and paper'));
-        await tester.tap(find.byType(VaultCheckbox));
+        await tester.tap(find.byKey(const ValueKey('confirm-checkbox')));
         await _frames(tester);
         expect(changes, 4);
         expect(impacts, isEmpty);

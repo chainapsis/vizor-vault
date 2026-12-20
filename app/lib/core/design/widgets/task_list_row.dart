@@ -1,17 +1,6 @@
 part of 'task_components.dart';
 
 /// Compact non-secret preferences. Values wrap instead of truncating identity.
-/// Keeps existing row content geometry while card ink paints on its Material.
-class VaultListPressSurface extends StatelessWidget {
-  const VaultListPressSurface({super.key, required this.builder});
-  final Widget Function(BuildContext context, double inset) builder;
-  @override
-  Widget build(BuildContext context) =>
-      VaultCardPressScope.maybeOf(context) == null
-      ? Material(color: Colors.transparent, child: builder(context, 0))
-      : builder(context, 0);
-}
-
 class VaultListRow extends StatelessWidget {
   const VaultListRow({
     super.key,
@@ -56,8 +45,8 @@ class VaultListRow extends StatelessWidget {
     );
   }
 
-  Widget _content(BuildContext context) => VaultListPressSurface(
-    builder: (context, inset) => VaultRowPress(
+  Widget _content(BuildContext context) {
+    final row = VaultRowPress(
       onTap: onTap,
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -65,7 +54,6 @@ class VaultListRow extends StatelessWidget {
         ),
         child: Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: inset,
             vertical: settingsStyle ? 12 : VaultSpacing.sm,
           ),
           child: LayoutBuilder(
@@ -171,8 +159,11 @@ class VaultListRow extends StatelessWidget {
           ),
         ),
       ),
-    ),
-  );
+    );
+    return VaultCardPressScope.maybeOf(context) == null
+        ? Material(color: Colors.transparent, child: row)
+        : row;
+  }
 
   TextStyle? _valueStyle(BuildContext context) =>
       Theme.of(context).textTheme.bodyMedium?.copyWith(
