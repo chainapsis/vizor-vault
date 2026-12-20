@@ -43,7 +43,7 @@ class SigningUiGateTest(unittest.TestCase):
                     "skipped": 0, "notRun": 0, "expectedFailures": 0,
                 },
             },
-            "completion": {"observed": True, "label": self.invocation["completion"],
+            "completion": {"preseededWallet": False, "observed": True, "label": self.invocation["completion"],
                            "evidenceSha256": "6" * 64, "installedArtifactsSha256": "8" * 64,
                            "nativeFinalHome": {
                                "source": "NativeBridge.signingRounds.hasOwner",
@@ -674,7 +674,7 @@ class SigningUiGateTest(unittest.TestCase):
 
         authorization = {"rootRecordReadDelta": 2, "selectedPasscodePromptDelta": 1,
                          "syntheticOsAuthenticationPromptDelta": 0}
-        signing = {"profile": profile, "scanCount": 2, "reviewCalls": 2, "approveCalls": 2,
+        signing = {"profile": profile, "preseededWallet": True, "scanCount": 2, "reviewCalls": 2, "approveCalls": 2,
                    "finishCalls": 2, "finalHome": self.result["completion"]["nativeFinalHome"],
                    "pairingSha256": "a" * 64,
                    "selectedAuthorizations": [authorization, authorization], "unifiedHandoffs": records[:2]}
@@ -694,7 +694,7 @@ class SigningUiGateTest(unittest.TestCase):
         ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
         validate = ios["validate_app_evidence"]
         signing = {
-            "profile": "ordinary", "scanCount": 1, "reviewCalls": 1,
+            "profile": "ordinary", "preseededWallet": False, "scanCount": 1, "reviewCalls": 1,
             "approveCalls": 1, "finishCalls": 1, "pairingSha256": "a" * 64,
             "finalHome": copy.deepcopy(self.result["completion"]["nativeFinalHome"]),
             "selectedAuthorizations": [{
@@ -757,6 +757,16 @@ class SigningUiGateTest(unittest.TestCase):
         ):
             with self.subTest(mutated=mutated), self.assertRaises(android["AdapterError"]):
                 validate(mutated, "ordinary")
+
+    def test_ordinary_requires_cold_restore_and_only_selected_profiles_can_seed(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        for invocation in ("ordinary", "independent", "pq16", "voting-single", "voting-multi"):
+            argv = android["instrumentation_command"](["adb"], invocation)
+            self.assertEqual("preseededWallet" in argv, invocation != "ordinary")
+        result = copy.deepcopy(self.result)
+        result["completion"]["preseededWallet"] = True
+        with self.assertRaises(GateError):
+            GATE["validate_result"](result, self.case, self.invocation, self.identity)
 
     def test_valid_exact_result_passes(self):
         GATE["validate_result"](self.result, self.case, self.invocation, self.identity)

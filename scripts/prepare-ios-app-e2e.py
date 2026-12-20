@@ -145,6 +145,9 @@ if enabled:
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
     if corpus_mode == "signing-round-v1":
+        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+                        "preseeded-e2e-wallet-fixture", str(output / "preseeded-wallet")],
+                       cwd=ROOT, check=True)
         if frozen:
             round_root = runtime_inputs.get("signingRound")
             if round_root != "runtime-inputs/signing-round-v1":

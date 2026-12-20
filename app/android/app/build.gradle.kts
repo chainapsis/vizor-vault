@@ -241,6 +241,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val nativeCorpusQrSource: DirectoryProperty
     @get:InputDirectory abstract val nativeImmediateQrSource: DirectoryProperty
     @get:InputDirectory abstract val appFaultSource: DirectoryProperty
+    @get:InputDirectory abstract val seededWalletSource: DirectoryProperty
     @get:InputDirectory abstract val signingRoundSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
@@ -378,6 +379,10 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 }
                 into(output.dir("app-faults"))
             }
+        }
+        files.sync {
+            from(seededWalletSource)
+            into(output.dir("preseeded-wallet"))
         }
         files.sync {
             from(signingRoundSource)
@@ -614,6 +619,16 @@ val generateE2eReceiveQr by tasks.registering(Exec::class) {
     usePublishedProtocolInput("requestQr") { e2eRequestQr.get().asFile }
 }
 
+val seededWallet = layout.buildDirectory.dir("generated/seededWallet")
+val packagePublicWallet by tasks.registering(Exec::class) {
+    dependsOn(buildVaultTestHost)
+    workingDir = rootProject.file("../..")
+    commandLine(fixtureHost.absolutePath, "preseeded-e2e-wallet-fixture", seededWallet.get().asFile.absolutePath)
+    inputs.file(fixtureHost)
+    outputs.dir(seededWallet)
+    outputs.upToDateWhen { providers.gradleProperty("vaultForceRegenerateFixtures").orNull != "true" }
+}
+
 val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     dependsOn(
         generateE2eReceiveQr,
@@ -632,6 +647,8 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
     nativeImmediateQrSource.set(e2eNativeImmediateQr)
     stageE2eAppFaults?.let { dependsOn(it) }
     appFaultSource.set(e2eAppFaults)
+    dependsOn(packagePublicWallet)
+    seededWalletSource.set(seededWallet)
     signingRoundSource.set(e2eSigningRound)
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))

@@ -210,6 +210,10 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 destination.mkdir(parents=True)
                 if create_request_frames:
                     (destination / "frames.json").write_text("public request frames")
+            elif "preseeded-e2e-wallet-fixture" in arguments:
+                destination = Path(arguments[-1])
+                destination.mkdir(parents=True)
+                (destination / "manifest.json").write_text("public wallet fixture")
             elif "package_signing_round_app_e2e" in arguments:
                 if create_signing_round:
                     destination = Path(arguments[-1])
@@ -287,7 +291,10 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             self.assertEqual(
                 (packaged / "signing-round-v1/case/rounds/000-request.cbor").read_bytes(),
                 b"request")
-            self.assertEqual(commands, [])
+            self.assertEqual(commands, [[
+                "cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+                "preseeded-e2e-wallet-fixture", str(packaged / "preseeded-wallet"),
+            ]])
 
     def test_retired_sign_and_batch_types_are_rejected_before_packaging(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -342,6 +349,8 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             )
             self.assertFalse((packaged / "passphrase-hidden").exists())
             self.assertFalse(any(HIDDEN_ROOT in source.parents for source in copied))
+            self.assertEqual((packaged / "preseeded-wallet/manifest.json").read_text(),
+                             "public wallet fixture")
             signing_commands = [
                 command for command in commands
                 if "package_signing_round_app_e2e" in command

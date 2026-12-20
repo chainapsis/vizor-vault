@@ -452,6 +452,8 @@ def instrumentation_command(target: list[object], invocation: str) -> list[objec
     profile = PROFILES[invocation]
     if profile is not None:
         value += ["-e", "signingRoundProfile", profile]
+        if profile in {"independent", "pq16", "voting-single", "voting-multi"}:
+            value += ["-e", "preseededWallet", "true"]
     return value + [TEST_ID]
 
 
@@ -843,13 +845,14 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
         raise AdapterError("fixture authority differs from selected installed app artifact")
     fixture_contract = apk_fixture_index(app_apk)
     fields = {
-        "schema", "syntheticOnly", "network", "profile",
+        "schema", "syntheticOnly", "network", "profile", "preseededWallet",
         "hiddenOpen", "hiddenPairing", "hiddenBackground", "pairingSha256", "pairing", "cases",
         "secondRequestCancellation", "syntheticLogicalHandoffs", "finalNative",
     }
     profile = PROFILES[invocation] or "all"
     if (set(value) != fields or value.get("schema") != "vault.android-signing-round-app-e2e.v2"
             or value.get("syntheticOnly") != SIGNING_SYNTHETIC_ONLY
+            or value.get("preseededWallet") is not (invocation != "ordinary")
             or value.get("network") != "testnet" or value.get("profile") != profile
             or any(value.get(key) is not None
                    for key in ("hiddenOpen", "hiddenPairing", "hiddenBackground"))):
@@ -1006,7 +1009,7 @@ def run_instrumentation(target: list[object], invocation: str, output: Path,
             "counts": {"total": 1, "executed": 1, "passed": 1, "failed": 0,
                        "skipped": 0, "notRun": 0, "expectedFailures": 0},
         },
-        "completion": {"observed": True, "label": completion,
+        "completion": {"preseededWallet": evidence["preseededWallet"], "observed": True, "label": completion,
                        "evidenceSha256": evidence_sha},
         "originalPczt": {
             "required": True, "verified": True,

@@ -463,6 +463,7 @@ def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, a
             if re.fullmatch(r"classes[0-9]*\.dex", name)
             or (name.startswith("lib/") and name.endswith(".so"))
             for marker in (
+                b"preseeded-wallet", b"vaultPreseededSigningProfile", b"root64.bin",
                 b"E2EMainActivity", b"E2EVaultKeys", b"E2EVaultAuthenticator",
                 b"E2EReviewQrViewFactory", b"E2EReviewQrView", b"E2EReviewCaptures", b"E2EAddressCaptures",
                 b"E2ESelectedMailbox", b"flowSelectedObservation",
@@ -471,7 +472,7 @@ def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, a
                 b"observeAccountDisplay", b"publicAccountDisplay", b"accountQr",
             )
         )
-        test_assets_absent = not any(name.startswith("assets/native-vault/") for name in archive.namelist())
+        test_assets_absent = not any(name.startswith(("assets/native-vault/", "assets/preseeded-wallet/")) for name in archive.namelist())
     abis = sorted({name.split("/")[1] for name in libraries})
 
     legacy_domains, legacy_count = excluded_domains(backup_tree)

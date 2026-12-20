@@ -99,7 +99,7 @@ def load_manifest(path: Path) -> tuple[dict, dict[str, dict]]:
         raise GateError("the signing UI manifest must contain exactly eight semantic cases")
     by_id = {}
     required = {"id", "platform", "flow", "implemented", "buildRequiredArguments",
-                "invocations", "requiresOriginalPcztVerification"}
+                "invocations", "requiresOriginalPcztVerification", "preseededWallet"}
     invocation_keys = {"id", "testId", "requiredArguments", "forbiddenArguments", "completion"}
     for case in cases:
         if not isinstance(case, dict) or set(case) not in (required, required | {"blocker"}):
@@ -108,6 +108,8 @@ def load_manifest(path: Path) -> tuple[dict, dict[str, dict]]:
         if case_id in by_id or case_id not in CASE_IDS:
             raise GateError("missing, duplicate or unknown signing UI case")
         platform, flow, _ = case_id.split("-", 2)
+        if case.get("preseededWallet") is not (flow in {"batch", "pq16", "voting"}):
+            raise GateError(f"incorrect signing wallet setup: {case_id}")
         if case.get("platform") != platform or case.get("flow") != flow:
             raise GateError(f"case identity mismatch: {case_id}")
         if type(case.get("implemented")) is not bool or case.get("requiresOriginalPcztVerification") is not True:
@@ -198,11 +200,13 @@ def validate_result(result: dict, case: dict, invocation: dict, identity: dict) 
     if counts != exact_counts or any(type(value) is not int for value in counts.values()):
         raise GateError("required UI test is missing, skipped, not run or not the only passing case")
     completion = result.get("completion")
-    completion_keys = {"observed", "label", "evidenceSha256"}
+    completion_keys = {"observed", "label", "evidenceSha256", "preseededWallet"}
     if case["platform"] == "ios":
         completion_keys.update({"nativeFinalHome", "installedArtifactsSha256"})
     if not isinstance(completion, dict) or set(completion) != completion_keys:
         raise GateError("missing terminal UI evidence")
+    if completion["preseededWallet"] is not case["preseededWallet"]:
+        raise GateError("wallet preparation does not match the required case")
     if case["platform"] == "ios":
         require_sha(completion.get("installedArtifactsSha256"), "installed artifacts evidence digest")
         final_home = completion.get("nativeFinalHome")

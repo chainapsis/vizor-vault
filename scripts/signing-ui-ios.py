@@ -274,6 +274,7 @@ def validate_manifest_contract(case_id: str) -> None:
     actual_invocations = [(item.get("id"), item.get("testId")) for item in invocations or []
                           if isinstance(item, dict)]
     if (actual.get("platform") != "ios" or actual.get("flow") != expected["flow"]
+            or actual.get("preseededWallet") is not (expected["flow"] != "ordinary")
             or actual.get("implemented") is not True
             or actual.get("requiresOriginalPcztVerification") is not True
             or not isinstance(invocations, list)
@@ -455,11 +456,15 @@ def inject_manifest(source: Path, destination: Path, selector: str,
     bindings = {"VAULT_SIGNING_UI_RUN_ID": run_id, "VAULT_SIGNING_UI_NONCE": nonce}
     if selector.endswith("/testCanonicalSigningRoundOrdinaryDone"):
         bindings["VAULT_SIGNING_UI_SAPLING_CYCLE"] = "1"
+    if selector.split("/")[-1] in {
+            "testCanonicalSigningRoundIndependentRequests", "testCanonicalSigningRoundPq16Done",
+            "testCanonicalSigningRoundVotingSingle", "testCanonicalSigningRoundVotingMulti"}:
+        bindings["VAULT_SIGNING_UI_PRESEEDED"] = "1"
     if voting_reviews is not None:
         if not 0 < len(voting_reviews.encode()) <= 64 * 1024:
             raise AdapterError("invalid bounded voting review input")
         bindings["VAULT_VOTING_REVIEWS_JSON"] = voting_reviews
-    scrub = {"VAULT_SIGNING_UI_RUN_ID", "VAULT_SIGNING_UI_NONCE",
+    scrub = {"VAULT_SIGNING_UI_PRESEEDED", "VAULT_SIGNING_UI_RUN_ID", "VAULT_SIGNING_UI_NONCE",
              "VAULT_VOTING_REVIEWS_JSON", "VAULT_SIGNING_UI_SAPLING_CYCLE"}
     for key in ("EnvironmentVariables", "TestingEnvironmentVariables",
                 "UITargetAppEnvironmentVariables"):
@@ -838,6 +843,7 @@ def validate_app_evidence(value: object, profile: str, request_frame_count: int 
     sapling_cycle = profile == "ordinary" and len(counts) == 3
     expected_count = 3 if sapling_cycle else (2 if profile == "two-round" else 1)
     if (not isinstance(signing, dict) or signing.get("profile") != profile
+            or signing.get("preseededWallet") is not (profile in {"two-round", "pq16", "voting-single", "voting-multi"})
             or signing.get("scanCount") != expected_count
             or signing.get("reviewCalls") != expected_count
             or signing.get("approveCalls") != expected_count
@@ -1103,7 +1109,8 @@ def normalized_result(case_id: str, invocation_id: str, selector: str, source: d
                   "testArtifactSha256": runner_sha},
         "execution": {"phase": "ui-test", "selectedTestId": selector,
                       "result": "Passed", "counts": counts},
-        "completion": {"observed": True, "label": completion_label,
+        "completion": {"preseededWallet": CASES[case_id]["flow"] != "ordinary",
+                       "observed": True, "label": completion_label,
                        "evidenceSha256": completion_sha, "nativeFinalHome": final_home,
                        "installedArtifactsSha256": installed_sha},
         "originalPczt": {"required": True, "verified": True,
