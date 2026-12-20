@@ -49,11 +49,6 @@ final class IOSCredentialWirePacket {
     return (method, arguments)
   }
 
-  func successMap() -> [String: Value]? {
-    guard take() == 0, case .map(let map)? = read(), cursor == length else { return nil }
-    return map
-  }
-
   func string(_ value: Value?, maximum: Int) -> String? {
     guard !finished, case .utf8(let range)? = value, range.count <= maximum else { return nil }
     return String(bytes: UnsafeBufferPointer(

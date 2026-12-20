@@ -136,9 +136,6 @@ final class IOSSigningRoundCoordinator {
       closing: current.privacyRevocationSent || native.phase() == VAULT_ROUND_PHASE_CLOSING,
       rootLost: !current.storageOwner.isCurrent) == true
   }
-  func ownsResponse(id: String, displayId: String) -> Bool {
-    operation?.id == id && operation?.response?.displayId == displayId
-  }
   #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   func e2eRetainsResponse(nativeOperationId: String) -> Bool {
     precondition(Thread.isMainThread)

@@ -89,9 +89,6 @@ extension IOSSigningRoundCoordinator {
     return scan
   }
   func ownsHandle(_ alias: String) -> Bool { scan(alias) != nil }
-  func ownsScanCancellation(id: String, handle alias: String) -> Bool {
-    operation?.scan?.alias == alias && operation?.scan?.id == id
-  }
   func id(for alias: String) -> String? { scan(alias)?.id }
   func token(for alias: String) -> VaultNativeToken? { scan(alias)?.token.value }
   func storageOwner(for alias: String) -> IOSVaultStorageGate.Owner? {
