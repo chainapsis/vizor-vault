@@ -225,8 +225,17 @@ fn exported_binding_verifies_only_for_the_selected_account_and_ordered_keys() {
         assert!(verifies(&keys, &account.commitment, 0));
         assert!(!verifies(&keys, &account.commitment, 1));
         assert!(!verifies(&keys, &COMMITMENT, 0));
-        let mut changed = keys.public_keys().to_vec();
-        changed.reverse();
+        // The account exports only index zero. Reversing a singleton does
+        // not change the signed message. Substitute index one at equal length.
+        let mut pair = wallet.public_keys(0, 2).unwrap();
+        let changed = vec![pair[1]];
+        let ordered = AccountPqKeys::new(pair.clone()).unwrap();
+        pair.reverse();
+        let reversed = AccountPqKeys::new(pair).unwrap();
+        assert!(
+            ordered.binding_digest(&account.commitment).unwrap()
+                != reversed.binding_digest(&account.commitment).unwrap()
+        );
         assert!(!verifies(
             &AccountPqKeys::new(changed).unwrap(),
             &account.commitment,

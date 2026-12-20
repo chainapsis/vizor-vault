@@ -30,6 +30,8 @@ class NativeProtectedOperationsTest {
         override fun read(ticket: Long, nowMs: Long): RevealReadResult {
             readCount++
             val body = stored.also { stored = null }
+            lastSnap = ProtectedSnapshot(ticket, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL,
+                RevealAction.RETIRE, 2, if (body == null) ProtectedOutcome.CANCELLED else ProtectedOutcome.COMPLETED, 0, 0, 0)
             return if (body != null) RevealReadResult(VaultStatusCode.OK, ProtectedOutcome.COMPLETED, 1, body)
             else RevealReadResult(VaultStatusCode.OK, ProtectedOutcome.CANCELLED, 2, ByteArray(0))
         }
@@ -94,7 +96,21 @@ class NativeProtectedOperationsTest {
         } catch (failure: VaultFailure) {
             assertEquals(VaultFailureCode.CANCELLED, failure.code)
         }
-        assertEquals(2, backend.readCount)
+        assertEquals(1, backend.readCount)
+        assertEquals(2, backend.ackCalls)
+    }
+
+    @Test fun failedReadAcknowledgesTerminalWithoutExternalNotification() {
+        for (raw in listOf(false, true)) {
+            val engine = Any()
+            val backend = FakeRevealBackend()
+            var terminal = 0
+            val relay = NativeRevealRelay("01".repeat(32), 11L, engine, { 100L }, {}, { true },
+                onTerminal = { terminal = it }, backend = backend)
+            assertTrue(runCatching { if (raw) relay.readRaw(engine) else relay.read(engine) }.isFailure)
+            assertEquals(ProtectedOutcome.CANCELLED, terminal)
+            assertEquals(1, backend.ackCalls)
+        }
     }
 
     @Test fun completedRawRevealAllowsOnlyOneRenderedReadUntilClose() {
@@ -103,9 +119,6 @@ class NativeProtectedOperationsTest {
         val relay = NativeRevealRelay("01".repeat(32), 11L, engine, { 100L }, {}, { true }, backend = backend)
         relay.store(byteArrayOf(1))
         assertArrayEquals(byteArrayOf(1), relay.readRaw(engine))
-        backend.lastSnap = ProtectedSnapshot(11L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL,
-            RevealAction.RETIRE, 2, ProtectedOutcome.COMPLETED, 0, 0, 0)
-        relay.nativeChanged()
         assertEquals(1, backend.ackCalls)
         relay.stageRendered(byteArrayOf(2))
         assertArrayEquals(byteArrayOf(2), relay.read(engine)["display"] as ByteArray)
@@ -117,19 +130,19 @@ class NativeProtectedOperationsTest {
         assertArrayEquals(byteArrayOf(0), late)
     }
 
-    @Test fun revealRelayReReadsSnapshotOnBit30DuringTerminalAck() {
+    @Test fun revealRelayReReadsSnapshotOnDirtyOwnerDuringTerminalAck() {
         val engine = Any()
         val backend = FakeRevealBackend()
         var terminal: Int? = null
         lateinit var relay: NativeRevealRelay
         relay = NativeRevealRelay(
             "01".repeat(32), 12L, engine, { 100L },
-            apply = { if ((it.effects and LifecycleEffect.CREDENTIAL_CHANGED) != 0) relay.nativeChanged() },
+            apply = { if ((it.dirtyOwners and DirtyOwner.REVEAL) != 0) relay.nativeChanged() },
             current = { true },
             onTerminal = { terminal = it },
             backend = backend,
         )
-        backend.onAck = { LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, status = VaultStatusCode.OK) }
+        backend.onAck = { LifecycleResult(dirtyOwners = DirtyOwner.REVEAL, status = VaultStatusCode.OK) }
         backend.snaps.addAll(listOf(
             ProtectedSnapshot(12L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL, RevealAction.RETIRE, 1, ProtectedOutcome.CANCELLED, 0, 0, 0),
             ProtectedSnapshot(12L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL, RevealAction.NONE, 2, ProtectedOutcome.CLEANUP_UNCERTAIN, 0, 0, 0),
@@ -151,22 +164,27 @@ class NativeProtectedOperationsTest {
         assertEquals(null, fresh().admitBound(2, 0, 21L))
     }
 
-    @Test fun switchRelayReReadsSnapshotOnBit30DuringTerminalAck() {
+    @Test fun switchRelayReReadsSnapshotOnDirtyOwnerDuringTerminalAck() {
         val backend = FakeSwitchBackend()
         var terminal: Int? = null
+        val wakes = mutableListOf<Long>()
         lateinit var relay: NativeSwitchRelay
         relay = NativeSwitchRelay(
             21L, { 100L },
-            apply = { if ((it.effects and LifecycleEffect.CREDENTIAL_CHANGED) != 0) relay.nativeChanged() },
+            apply = {
+                if (it.dirtyOwners and DirtyOwner.SETTINGS != 0) wakes += it.wakeMs
+                if (it.dirtyOwners and DirtyOwner.SWITCH != 0) relay.nativeChanged()
+            },
             onTerminal = { terminal = it },
             backend = backend,
         )
-        backend.onAck = { LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, status = VaultStatusCode.OK) }
+        backend.onAck = { LifecycleResult(dirtyOwners = DirtyOwner.SWITCH or DirtyOwner.SETTINGS, wakeMs = 17, status = VaultStatusCode.OK) }
         backend.snaps.addAll(listOf(
-            ProtectedSnapshot(21L, 2, SwitchPhase.TERMINAL, SwitchAction.NONE, 1, ProtectedOutcome.CANCELLED, 0, 0, 0),
+            ProtectedSnapshot(21L, 2, SwitchPhase.TERMINAL, SwitchAction.RETIRE, 1, ProtectedOutcome.CANCELLED, 0, 0, 0),
             ProtectedSnapshot(21L, 2, SwitchPhase.TERMINAL, SwitchAction.NONE, 2, ProtectedOutcome.CLEANUP_UNCERTAIN, 0, 0, 0),
         ))
         relay.begin(2, 0)
+        assertEquals(listOf(17L), wakes)
         assertEquals(ProtectedOutcome.CLEANUP_UNCERTAIN, terminal)
     }
 }

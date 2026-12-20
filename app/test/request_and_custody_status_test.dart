@@ -1,3 +1,5 @@
+import 'support/packed_qr.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -189,7 +191,7 @@ Future<Widget> _remainingRequestsFrame(
           // Match the bounded canonical-round fixture service. This test
           // exercises retained ownership, not QR wire contents.
           'size': 21,
-          'modules': Uint8List.fromList(('0' * (21 * 21)).codeUnits),
+          'modules': packedQr(('0' * (21 * 21))),
         },
         'concealSharedSpendResponse' => {
           'version': 1,

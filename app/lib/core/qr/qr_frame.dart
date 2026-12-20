@@ -11,7 +11,10 @@ class QrFrame {
   final Uint8List _modules;
   bool _closed = false;
   bool get isClosed => _closed;
-  bool isDark(int x, int y) => !_closed && _modules[y * size + x] == 1;
+  bool isDark(int x, int y) {
+    final bit = y * size + x;
+    return !_closed && (_modules[bit >> 3] & (0x80 >> (bit & 7))) != 0;
+  }
 
   factory QrFrame.fromNative(Object? value) {
     if (value is! Map ||
@@ -30,19 +33,19 @@ class QrFrame {
         modules.length != size * size) {
       throw const NativeFailure('invalid_qr_frame');
     }
-    final owned = Uint8List(modules.length);
+    final owned = Uint8List((modules.length + 7) >> 3);
     for (var index = 0; index < modules.length; index++) {
       final unit = modules.codeUnitAt(index);
       if (unit != 48 && unit != 49) {
         owned.fillRange(0, owned.length, 0);
         throw const NativeFailure('invalid_qr_frame');
       }
-      owned[index] = unit - 48;
+      if (unit == 49) owned[index >> 3] |= 0x80 >> (index & 7);
     }
     return QrFrame._(size, owned);
   }
 
-  /// Takes ownership of one mutable ASCII working buffer. Callers copy unowned
+  /// Takes ownership of one mutable MSB-first working buffer. Callers copy unowned
   /// platform codec views before entry. Close erases this owned buffer, not
   /// platform codec copies.
   factory QrFrame.fromNativeBytes(Object? size, Object? modules) {
@@ -53,17 +56,10 @@ class QrFrame {
         size < 21 ||
         size > ResponseLimits.maximumSide ||
         size % 4 != 1 ||
-        modules.length != size * size) {
+        modules.length != (size * size + 7) >> 3 ||
+        (modules.last & 0x7f) != 0) {
       modules.fillRange(0, modules.length, 0);
       throw const NativeFailure('invalid_qr_frame');
-    }
-    for (var index = 0; index < modules.length; index++) {
-      final unit = modules[index];
-      if (unit != 48 && unit != 49) {
-        modules.fillRange(0, modules.length, 0);
-        throw const NativeFailure('invalid_qr_frame');
-      }
-      modules[index] = unit - 48;
     }
     return QrFrame._(size, modules);
   }

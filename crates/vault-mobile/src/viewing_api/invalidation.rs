@@ -4,8 +4,13 @@ use super::*;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_viewing_invalidate() -> VaultNativeStatus {
-    crate::wallet_api::invalidate_pending();
-    invalidate_viewing(None, false)
+    crate::ffi_guard(
+        || {
+            crate::wallet_api::invalidate_pending();
+            invalidate_viewing(None, false)
+        },
+        || crate::VaultNativeStatus::Internal,
+    )
 }
 
 pub(super) fn begin_invalidation(

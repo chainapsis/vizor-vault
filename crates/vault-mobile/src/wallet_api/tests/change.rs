@@ -765,7 +765,10 @@ fn change_window_starts_at_current_submission_expires_at_every_phase_and_leaves_
                 assert_eq!(tick.status, VaultNativeStatus::Ok);
                 assert_eq!(snap(ticket), before, "window is not yet over");
                 let expired = vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FRONT, 0);
-                assert_ne!(expired.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+                assert_ne!(
+                    expired.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+                    0
+                );
                 assert_eq!(snap(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
                 assert_eq!(snap(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
                 assert!(
@@ -806,7 +809,10 @@ fn change_window_starts_at_current_submission_expires_at_every_phase_and_leaves_
                 assert_eq!(snap(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
                 assert_ne!(snap(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
                 let expired = vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FRONT, 0);
-                assert_ne!(expired.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+                assert_ne!(
+                    expired.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+                    0
+                );
                 assert_eq!(snap(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
                 let cancelled = crate::vault_credential_cancel(
                     ticket,
@@ -856,7 +862,10 @@ fn change_window_starts_at_current_submission_expires_at_every_phase_and_leaves_
                 );
                 assert_eq!(snap(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
                 let wake = vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FRONT, 0);
-                assert_ne!(wake.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+                assert_ne!(
+                    wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+                    0
+                );
                 assert_eq!(snap(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
                 let expired = crate::vault_credential_step(ticket, deadline);
                 assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
@@ -1045,7 +1054,10 @@ fn lock_and_cancel_after_old_proof_clear_continuation_and_leave_old_pin() {
     probe_old_pin_to_new_prompt(background, &root, OLD_PIN, NOW + 30);
     let before_background = cancel_records().len();
     let revoked = vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW + 31, 0, 0);
-    assert_ne!(revoked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        revoked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     assert_eq!(snap(background).action, VAULT_CREDENTIAL_ACTION_CANCEL);
     assert_eq!(
         crate::vault_credential_cancel(background, VAULT_CREDENTIAL_REASON_BACKGROUND, NOW + 32)

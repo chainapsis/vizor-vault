@@ -221,7 +221,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_viewingInvalidate
     _env: JNIEnv<'_>,
     _object: JObject<'_>,
 ) -> jint {
-    vault_viewing_invalidate() as jint
+    crate::ffi_guard(
+        || vault_viewing_invalidate() as jint,
+        || crate::VaultNativeStatus::Internal as jint,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -229,5 +232,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_viewingStatus(
     _env: JNIEnv<'_>,
     _object: JObject<'_>,
 ) -> jint {
-    vault_viewing_status() as jint
+    crate::ffi_guard(
+        || vault_viewing_status() as jint,
+        || crate::VaultNativeStatus::Internal as jint,
+    )
 }

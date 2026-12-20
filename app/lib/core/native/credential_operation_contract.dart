@@ -1,74 +1,12 @@
 import 'dart:typed_data';
 
+import 'generated/credential_contract_enums.dart';
+
+export 'generated/credential_contract_enums.dart';
+
 const credentialChannelName = 'com.keplr.vizor.vault/secret';
 const credentialEnvelopeLimit = 4096;
 const _int64Max = 0x7fffffffffffffff;
-
-enum CredentialMethod { pin, password }
-
-enum CredentialPurpose { unlock, current, set, confirm, delete, authorize }
-
-enum CredentialFlow {
-  unlock,
-  setupCreate,
-  setupRestore,
-  change,
-  signing,
-  phrase,
-  account,
-  removal,
-  biometricRemoval,
-  signingPolicy,
-  networkSwitch,
-}
-
-enum CredentialAction { back, cancel, switchToPin, switchToPassword }
-
-enum CredentialFeedback {
-  none,
-  mismatch,
-  confirmationMismatch,
-  duplicate,
-  biometricCancelled,
-  faceIDUnavailable,
-  touchIDUnavailable,
-  biometricsUnavailable,
-  biometricsLockedOut,
-  delayed,
-}
-
-enum CredentialSigningKind { amount, vote, request }
-
-enum CredentialOutcome { completed, cancelled, absent }
-
-enum CredentialFailureCode {
-  invalidRequest,
-  staleOperation,
-  denied,
-  unavailable,
-  cleanupUncertain,
-  busy,
-  inactive,
-  expired,
-  custodyMissing,
-  custodyCorrupt,
-  transport,
-  invalidPayload,
-  payloadConsumed,
-  disposed,
-}
-
-enum CredentialRevocationReason {
-  background,
-  capture,
-  screenshot,
-  lock,
-  expired,
-  selectionReplaced,
-  detached,
-}
-
-enum PrivacyState { open, locked, empty, lockUnconfirmed, unavailable }
 
 final class CredentialFailure implements Exception {
   const CredentialFailure(this.code);

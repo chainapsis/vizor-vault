@@ -120,12 +120,17 @@ pub(super) fn session_is_idle(owner: &ViewingOwner, facts: u32) -> bool {
 /// unhealthy custody owner read as a storage fault.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_admission(purpose: u32, facts: u32) -> u32 {
-    if facts & !KNOWN_FACTS != 0 || crate::ensure_custody_healthy().is_err() {
-        return VAULT_ADMISSION_STORAGE;
-    }
-    owner().lock().map_or(VAULT_ADMISSION_STORAGE, |owner| {
-        decide(&owner, purpose, facts)
-    })
+    crate::ffi_guard(
+        || {
+            if facts & !KNOWN_FACTS != 0 || crate::ensure_custody_healthy().is_err() {
+                return VAULT_ADMISSION_STORAGE;
+            }
+            owner().lock().map_or(VAULT_ADMISSION_STORAGE, |owner| {
+                decide(&owner, purpose, facts)
+            })
+        },
+        || VAULT_ADMISSION_STORAGE,
+    )
 }
 
 /// The native operation began its own cleanup.
@@ -138,12 +143,19 @@ pub const VAULT_RETAIN_ROOT_LOST: u32 = 2;
 /// against it. Native identifies the object; this decides its eligibility.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_retained(ticket: u64, facts: u32) -> u32 {
-    if facts != 0 || crate::ensure_custody_healthy().is_err() {
-        return 0;
-    }
-    owner().lock().map_or(0, |owner| {
-        u32::from(!owner.session_control.cleanup_faulted() && owner.private_work.live(ticket))
-    })
+    crate::ffi_guard(
+        || {
+            if facts != 0 || crate::ensure_custody_healthy().is_err() {
+                return 0;
+            }
+            owner().lock().map_or(0, |owner| {
+                u32::from(
+                    !owner.session_control.cleanup_faulted() && owner.private_work.live(ticket),
+                )
+            })
+        },
+        || 0,
+    )
 }
 
 /// The id names the account display that is current now.
@@ -162,15 +174,20 @@ pub const VAULT_QR_BRIGHT: u32 = 2;
 /// brightens the screen. Unknown facts show nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_qr_display(facts: u32) -> u32 {
-    let has = |fact| facts & fact != 0;
-    let known = VAULT_QR_ACCOUNT | VAULT_QR_RESPONSE | VAULT_QR_BOOST | VAULT_QR_HELD;
-    if has(!known) || has(VAULT_QR_HELD) || !has(VAULT_QR_ACCOUNT | VAULT_QR_RESPONSE) {
-        0
-    } else if has(VAULT_QR_BOOST) && !has(VAULT_QR_ACCOUNT) {
-        VAULT_QR_SHOW | VAULT_QR_BRIGHT
-    } else {
-        VAULT_QR_SHOW
-    }
+    crate::ffi_guard(
+        || {
+            let has = |fact| facts & fact != 0;
+            let known = VAULT_QR_ACCOUNT | VAULT_QR_RESPONSE | VAULT_QR_BOOST | VAULT_QR_HELD;
+            if has(!known) || has(VAULT_QR_HELD) || !has(VAULT_QR_ACCOUNT | VAULT_QR_RESPONSE) {
+                0
+            } else if has(VAULT_QR_BOOST) && !has(VAULT_QR_ACCOUNT) {
+                VAULT_QR_SHOW | VAULT_QR_BRIGHT
+            } else {
+                VAULT_QR_SHOW
+            }
+        },
+        || 0,
+    )
 }
 
 #[cfg(test)]

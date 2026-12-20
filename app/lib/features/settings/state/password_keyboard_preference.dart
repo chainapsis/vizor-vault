@@ -45,17 +45,18 @@ final class PasswordKeyboardPreference extends ChangeNotifier {
     throw const FormatException('Invalid keyboard preference');
   }
 
-  Future<void> load() => _update(null);
+  Future<void> load({PublicBootstrap? bootstrap}) => _update(null, bootstrap);
   Future<void> set(bool value) => _update(value);
 
-  Future<void> _update(bool? value) async {
+  Future<void> _update(bool? value, [PublicBootstrap? bootstrap]) async {
     if (_disposed || _busy) return;
     _busy = true;
     _reading = value == null;
     notifyListeners();
     try {
       try {
-        _enabled = await _exchange(value);
+        _enabled =
+            await (bootstrap?.flag('passwordKeyboard') ?? _exchange(value));
       } catch (_) {
         if (value == null || _disposed) rethrow;
         // A commit may have succeeded even if the response was lost.

@@ -24,6 +24,7 @@ final class IOSLifecycleDriver {
   var deviceSafe: () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
   var facts: () -> UInt32 = { 0 }
   var effect: (UInt32) -> Void = { _ in }
+  var dirtyOwner: (UInt32) -> Void = { _ in }
   /// Runs on main after each worker `DRAIN` result has been applied.
   var drainApplied: () -> Void = {}
   private var cancelTimer: (() -> Void)?
@@ -75,6 +76,7 @@ final class IOSLifecycleDriver {
       cancelTimer = schedule(Double(result.wake_ms) / 1_000) { [weak self] in self?.wake() }
     }
     for bit in 0..<UInt32.bitWidth where result.effects & 1 << bit != 0 { effect(1 << bit) }
+    for bit in 0..<UInt32.bitWidth where result.dirty_owners & 1 << bit != 0 { dirtyOwner(1 << bit) }
     if result.flags & VAULT_LIFECYCLE_FLAG_DRAIN != 0 {
       #if DEBUG
       if result.effects != 0, let testBeforeLock { worker.async(execute: testBeforeLock) }

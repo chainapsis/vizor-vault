@@ -81,7 +81,8 @@ internal class AppAppearanceChannel(
             pinShuffle(call, result)
             return
         }
-        if (call.method != "appAppearanceRead" && call.method != "appAppearanceWrite") {
+        val bootstrap = call.method == "bootstrapPublicState"
+        if (!bootstrap && call.method != "appAppearanceRead" && call.method != "appAppearanceWrite") {
             if (call.method == "passwordKeyboardRead" || call.method == "passwordKeyboardWrite") {
                 passwordKeyboard(call, result)
             } else result.notImplemented()
@@ -97,10 +98,10 @@ internal class AppAppearanceChannel(
         val context = currentActivity()?.applicationContext ?: return unavailable(result)
         val begun = appearanceTicketBackend.begin(SystemClock.elapsedRealtime())
         if (begun == null || begun.size != 20) return unavailable(result)
-        val b = java.nio.ByteBuffer.wrap(begun).order(java.nio.ByteOrder.BIG_ENDIAN)
-        val beginStatus = b.int
-        val ticket = b.long
-        val deadline = b.long
+        val b = requireNotNull(AppearanceTicketPacket.decode(begun))
+        val beginStatus = b.status
+        val ticket = b.ticket
+        val deadline = b.deadlineMs
         if (beginStatus != VaultStatusCode.OK || ticket == 0L) return unavailable(result)
         storage.execute {
             var workStatus = AppearanceWork.FAILED
@@ -113,6 +114,22 @@ internal class AppAppearanceChannel(
                 }
             } catch (_: Exception) {
                 workStatus = AppearanceWork.FAILED
+            }
+            val preferences = mutableMapOf<String, Any>("version" to 1)
+            if (bootstrap) {
+                // Use the same storage queue and defaults as individual reads.
+                for ((name, key, default) in listOf(
+                    Triple("pinShuffle", "pin_shuffle", true),
+                    Triple("setupComplete", "pin_shuffle_setup_complete", false),
+                    Triple("passwordKeyboard", "password_keyboard", PASSWORD_KEYBOARD_DEFAULT),
+                )) {
+                    try {
+                        preferences[name] = context.getSharedPreferences("vizor_app_appearance", Activity.MODE_PRIVATE)
+                            .getBoolean(key, default)
+                    } catch (_: Exception) {
+                        // An absent field is unreadable, never a confirmed setting.
+                    }
+                }
             }
             val themeCode = when (observed) {
                 AppTheme.LIGHT -> AppearanceTheme.LIGHT
@@ -127,15 +144,15 @@ internal class AppAppearanceChannel(
                 if (activity == null || finished == null || finished.size != 16) {
                     return@post unavailable(result)
                 }
-                val f = java.nio.ByteBuffer.wrap(finished).order(java.nio.ByteOrder.BIG_ENDIAN)
-                val status = f.int
-                val outcome = f.int
-                val approvedTheme = when (f.int) {
+                val f = requireNotNull(AppearanceResultPacket.decode(finished))
+                val status = f.status
+                val outcome = f.outcome
+                val approvedTheme = when (f.theme) {
                     AppearanceTheme.LIGHT -> AppTheme.LIGHT
                     AppearanceTheme.DARK -> AppTheme.DARK
                     else -> AppTheme.SYSTEM
                 }
-                val apply = f.int
+                val apply = f.apply
                 if (status != VaultStatusCode.OK || outcome != AppearanceOutcome.COMPLETED || apply != 1) {
                     return@post unavailable(result)
                 }
@@ -145,7 +162,8 @@ internal class AppAppearanceChannel(
                 } catch (_: Exception) {
                     return@post unavailable(result)
                 }
-                result.success(mapOf("version" to 1, "theme" to approvedTheme.wire))
+                preferences["theme"] = approvedTheme.wire
+                result.success(preferences)
             }
         }
     }

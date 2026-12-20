@@ -291,12 +291,15 @@ class AppController extends ChangeNotifier {
     addListener(_recordHomeConnectionEvents);
     connections?.addListener(_connectionObservationChanged);
     signer.addListener(_forwardSignerChange);
-    unawaited(passwordKeyboard.load());
+    final bootstrap = appearanceService == null
+        ? PublicBootstrap(AppAppearanceController.requestTimeout)
+        : null;
+    unawaited(passwordKeyboard.load(bootstrap: bootstrap));
     autoLock.addListener(_forwardAutoLockChange);
     appearance.addListener(_forwardAppearanceChange);
-    unawaited(appearance.load());
+    unawaited(appearance.load(bootstrap: bootstrap));
     pinShuffle.addListener(_forwardAppearanceChange);
-    unawaited(pinShuffle.load());
+    unawaited(pinShuffle.load(bootstrap: bootstrap));
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);

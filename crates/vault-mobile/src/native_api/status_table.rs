@@ -597,7 +597,7 @@ fn c_header(statuses: &[VaultNativeStatus]) -> String {
     out.push_str(&format!("}};\n{END}{suffix}"));
     let (prefix, rest) = out.split_once(constants::BEGIN).expect("constants start");
     let (_, suffix) = rest.split_once(constants::END).expect("constants end");
-    format!("{prefix}{}{suffix}", constants::c())
+    super::packet_schema::header(&format!("{prefix}{}{suffix}", constants::c()))
 }
 
 fn sources(statuses: &[VaultNativeStatus]) -> [(&'static str, String); 4] {
@@ -814,6 +814,8 @@ fn refusal_failures_are_their_cause_keys() {
 
 #[test]
 fn native_status_tables_match_rust() {
+    super::packet_schema::contracts(&root());
+    enums::credential_contract(&root());
     crate::spend_api::review_codes::check(&root());
     crate::adapter_contracts::check_file(
         &root().join("app/lib/features/address_check/native/address_labels.dart"),

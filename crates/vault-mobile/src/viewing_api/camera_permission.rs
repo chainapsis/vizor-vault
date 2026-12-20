@@ -23,7 +23,7 @@ pub const LIFECYCLE_USER_LEAVE: u32 = 46;
 
 /// Read the permission snapshot and run its current arm, prompt or completion
 /// step. Ack with `EFFECTS_DONE` carrying the snapshot ticket.
-pub const LIFECYCLE_EFFECT_PERMISSION_CHANGED: u32 = 1 << 22;
+pub const SCAN_SIGNAL_PERMISSION_CHANGED: u32 = 1 << 22;
 
 /// Native maps these to its own authorization status. Unknown values fail input.
 pub const VAULT_CAMERA_OS_NOT_DETERMINED: u64 = 1;
@@ -548,7 +548,13 @@ fn request(
     result
 }
 
-pub(super) fn event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
+pub(super) fn event_locked(
+    owner: Option<&mut ViewingOwner>,
+    event: u32,
+    now_ms: u64,
+    facts: u32,
+    arg: u64,
+) -> VaultLifecycleResult {
     if event == LIFECYCLE_PERMISSION_REQUEST
         && !matches!(
             arg,
@@ -562,7 +568,7 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
         result.status = VaultNativeStatus::InvalidInput;
         return result;
     }
-    let Ok(mut owner) = healthy_lock() else {
+    let Some(owner) = owner else {
         let mut result = VaultLifecycleResult::new(0, 0);
         result.status = VaultNativeStatus::Internal;
         if event == LIFECYCLE_PERMISSION_REQUEST {
@@ -571,7 +577,7 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
         return result;
     };
     let mut result = match event {
-        LIFECYCLE_PERMISSION_REQUEST => request(&mut owner, now_ms, facts, arg),
+        LIFECYCLE_PERMISSION_REQUEST => request(owner, now_ms, facts, arg),
         LIFECYCLE_PERMISSION_ARMED => owner.camera_permission.armed(now_ms, arg),
         LIFECYCLE_PERMISSION_GRANTED => {
             owner
@@ -608,33 +614,47 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifec
         }
     };
     if event != LIFECYCLE_EFFECTS_DONE && owner.camera_permission.has_pending_effect() {
-        result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
+        result.merge_scan(SCAN_SIGNAL_PERMISSION_CHANGED);
     }
-    super::lifecycle::wait(&mut owner, now_ms, &mut result);
+    super::lifecycle::wait(owner, now_ms, &mut result);
     result
+}
+
+#[cfg(test)]
+pub(super) fn event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
+    let _network_entry = crate::network_api::entry();
+
+    let mut owner = healthy_lock().ok();
+    event_locked(owner.as_deref_mut(), event, now_ms, facts, arg)
 }
 
 /// Runs after every ordinary lifecycle result. STOP revokes a pending prompt;
 /// an unacknowledged PERMISSION_CHANGED is repeated on the next result.
-pub(super) fn follow(event: u32, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        return;
-    };
+pub(super) fn follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    event: u32,
+    result: &mut VaultLifecycleResult,
+) {
     if result.effects & LIFECYCLE_EFFECT_STOP != 0 {
         let _ = owner.camera_permission.revoke(LIFECYCLE_REPLY_INTERRUPTED);
     }
     if event != LIFECYCLE_EFFECTS_DONE && owner.camera_permission.has_pending_effect() {
-        result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
+        result.merge_scan(SCAN_SIGNAL_PERMISSION_CHANGED);
     }
 }
 
 /// Reads the current permission snapshot, or one exact ticket when nonzero.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_permission_snapshot(ticket: u64) -> VaultPermissionSnapshot {
-    let Ok(owner) = healthy_lock() else {
-        return zero_snapshot();
-    };
-    owner.camera_permission.snapshot(ticket)
+    crate::ffi_guard(
+        || {
+            let Ok(owner) = healthy_lock() else {
+                return zero_snapshot();
+            };
+            owner.camera_permission.snapshot(ticket)
+        },
+        zero_snapshot,
+    )
 }
 
 #[cfg(test)]

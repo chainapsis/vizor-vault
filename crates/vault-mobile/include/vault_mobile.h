@@ -8,6 +8,261 @@
 extern "C" {
 #endif
 
+/* BEGIN generated packets */
+typedef struct VaultCredentialSnapshot {
+  uint64_t ticket; /* credential flow ticket; zero for an unknown ticket */
+  uint32_t action; /* ordered VAULT_CREDENTIAL_ACTION_* bits */
+  uint32_t revision; /* action revision acknowledged by vault_credential_ack_action */
+  uint32_t outcome; /* VAULT_CREDENTIAL_OUTCOME_*; 0 while active */
+  uint32_t flags; /* VAULT_CREDENTIAL_FLAG_* */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
+} VaultCredentialSnapshot;
+
+typedef struct VaultCredentialPrompt {
+  uint32_t purpose; /* VAULT_CREDENTIAL_PURPOSE_* */
+  uint32_t method; /* VAULT_CREDENTIAL_METHOD_* */
+  uint32_t feedback; /* VAULT_CREDENTIAL_FEEDBACK_* */
+  uint32_t reserved; /* zero */
+  uint64_t delay_ms; /* remaining delay */
+} VaultCredentialPrompt;
+
+typedef struct VaultSettingsSnapshot {
+  uint64_t ticket;
+  uint32_t operation; /* VAULT_SETTINGS_OPERATION_* */
+  uint32_t action; /* VAULT_SETTINGS_ACTION_* */
+  uint32_t target; /* VAULT_SETTINGS_POLICY_* for a policy write */
+  uint32_t revision; /* action revision for every result and acknowledgement */
+  uint32_t outcome; /* VAULT_SETTINGS_OUTCOME_*; zero while active */
+  uint32_t flags; /* VAULT_SETTINGS_FLAG_* */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
+} VaultSettingsSnapshot;
+
+typedef struct VaultSettingsPrompt {
+  uint32_t method; /* credential method */
+  uint32_t feedback; /* VAULT_SETTINGS_FEEDBACK_* */
+  uint32_t reserved;
+  uint32_t reserved2;
+  uint64_t delay_ms;
+} VaultSettingsPrompt;
+
+typedef struct VaultPresentationWriteSnapshot {
+  uint64_t ticket;
+  uint32_t action; /* VAULT_PRESENTATION_WRITE_ACTION_* */
+  uint32_t revision;
+  uint32_t outcome; /* VAULT_PRESENTATION_WRITE_OUTCOME_* */
+  uint32_t flags; /* VAULT_PRESENTATION_WRITE_FLAG_* */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
+} VaultPresentationWriteSnapshot;
+
+typedef struct VaultSetupSnapshot {
+  uint64_t ticket; /* setup flow ticket; zero for an unknown ticket */
+  uint32_t phase; /* VAULT_SETUP_PHASE_* */
+  uint32_t action; /* ordered VAULT_SETUP_ACTION_* bit */
+  uint32_t revision; /* action revision acknowledged by vault_setup_ack */
+  uint32_t outcome; /* VAULT_SETUP_OUTCOME_* */
+  uint32_t mode; /* VAULT_SETUP_MODE_* */
+  uint32_t method; /* VAULT_SETUP_METHOD_* */
+  uint32_t feedback; /* VAULT_SETUP_FEEDBACK_* */
+  uint32_t round; /* quiz round 1..=24; zero outside quizReady */
+  uint32_t tries_left; /* quiz tries 1..=3; zero outside quizReady */
+  uint32_t quiz_end; /* 0 or the winning native cause */
+  uint32_t cleanup; /* 0 none, 1 settled, 2 uncertain */
+  uint32_t refusal; /* VAULT_SETUP_REFUSAL_* when failed */
+  uint32_t flags; /* VAULT_SETUP_FLAG_* */
+  uint32_t saving_revision; /* revision that entered saving */
+  uint32_t reserved; /* zero */
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
+} VaultSetupSnapshot;
+
+typedef struct VaultExtraWordSnapshot {
+  uint64_t ticket;
+  uint32_t phase; /* VAULT_EXTRA_WORD_PHASE_* */
+  uint32_t action; /* VAULT_EXTRA_WORD_ACTION_* */
+  uint32_t revision;
+  uint32_t outcome; /* VAULT_EXTRA_WORD_OUTCOME_* */
+  uint32_t feedback; /* VAULT_EXTRA_WORD_FEEDBACK_* */
+  uint32_t flags; /* VAULT_EXTRA_WORD_FLAG_* */
+  uint64_t close_ticket;
+  uint64_t reserved;
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
+} VaultExtraWordSnapshot;
+
+typedef struct VaultAdditionSnapshot {
+  uint64_t ticket;
+  uint32_t phase; /* VAULT_ADDITION_PHASE_* */
+  uint32_t action; /* VAULT_ADDITION_ACTION_* */
+  uint32_t revision;
+  uint32_t outcome; /* VAULT_ADDITION_OUTCOME_* */
+  uint32_t flags; /* VAULT_ADDITION_FLAG_* */
+  uint32_t reserved;
+  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
+} VaultAdditionSnapshot;
+
+typedef struct VaultPermissionSnapshot {
+  uint64_t ticket;
+  uint32_t phase; /* VAULT_PERMISSION_PHASE_* */
+  uint32_t request_code; /* Android requestPermissions code; 0 when unused */
+  uint32_t outcome; /* REPLY_PERMISSION_* or INTERRUPTED; 0 until complete */
+} VaultPermissionSnapshot;
+
+typedef struct VaultSessionSnapshotResult {
+  uint32_t status;
+  uint32_t selection;
+  uint32_t hidden;
+  uint32_t fault;
+  uint64_t revision;
+  uint64_t generation;
+  uint32_t kind;
+  uint32_t flags;
+} VaultSessionSnapshotResult;
+
+typedef struct VaultWalletContextCheckResult {
+  uint32_t status;
+  uint32_t required;
+  uint32_t kind;
+  uint32_t reserved;
+  uint64_t generation;
+} VaultWalletContextCheckResult;
+
+typedef struct VaultPrivacyCoverResult {
+  uint32_t status;
+  uint32_t reply;
+  uint64_t owner;
+  uint64_t cover_epoch;
+  uint64_t selection_epoch;
+  uint32_t state;
+  uint32_t flags;
+} VaultPrivacyCoverResult;
+
+typedef struct VaultSessionTransitionResult {
+  uint32_t status;
+  uint32_t flags;
+  uint64_t ticket;
+  uint64_t revision;
+  uint64_t generation;
+  uint64_t wallet_epoch;
+} VaultSessionTransitionResult;
+
+typedef struct VaultFlowSnapshot {
+  uint32_t status;
+  uint32_t kind; /* VAULT_UNIFIED_KIND_* */
+  uint32_t phase; /* VAULT_FLOW_* or VAULT_UNIFIED_PHASE_* */
+  uint32_t revision; /* selected mailbox revision, 0 without one */
+  uint32_t unique_fragments;
+  uint32_t expected_fragments;
+  uint32_t guidance; /* VAULT_FLOW_CODE_* */
+  uint32_t detected_network;
+  uint32_t refusal; /* native status, or 0 */
+  uint32_t flags; /* VAULT_FLOW_FLAG_* */
+} VaultFlowSnapshot;
+
+typedef struct VaultPolicyResult {
+  uint32_t status;
+  uint32_t value;
+  uint32_t flags; /* VAULT_SECURITY_FLAG_LOG_FLUSH */
+} VaultPolicyResult;
+
+typedef struct VaultAppearanceTicket {
+  uint32_t status;
+  uint64_t ticket;
+  uint64_t deadline_ms;
+} VaultAppearanceTicket;
+
+typedef struct VaultAppearanceResult {
+  uint32_t status;
+  uint32_t outcome; /* VAULT_APPEARANCE_OUTCOME_* */
+  uint32_t theme; /* VAULT_APPEARANCE_THEME_* */
+  uint32_t apply; /* one only for a current, in-budget observed palette */
+} VaultAppearanceResult;
+
+typedef struct VaultRetirementResult {
+  uint32_t status;
+  uint32_t outcome; /* VAULT_RETIREMENT_OUTCOME_* */
+  uint32_t reserved;
+} VaultRetirementResult;
+
+typedef struct VaultNetworkStateResult {
+  uint32_t status;
+  uint32_t network;
+  uint64_t epoch;
+} VaultNetworkStateResult;
+
+typedef struct VaultLifecycleResult {
+  uint32_t status;
+  uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */
+  uint32_t dirty_owners;
+  uint32_t reply; /* VAULT_LIFECYCLE_REPLY_* for the asked ticket, 0 while it waits */
+  uint32_t flags; /* VAULT_LIFECYCLE_FLAG_* */
+  uint64_t ticket; /* a USER_LOCK, CLOSE_HIDDEN or SETTLE that waits; else 0 */
+  uint64_t wake_ms; /* 0: keep the timer; else replace it with WAKE in this many ms */
+} VaultLifecycleResult;
+
+typedef struct VaultProtectedSnapshot {
+  uint64_t ticket;
+  uint32_t intent;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultProtectedSnapshot;
+
+typedef struct VaultSwitchSnapshot {
+  uint64_t ticket;
+  uint32_t target;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultSwitchSnapshot;
+
+typedef struct VaultRevealSnapshot {
+  uint64_t ticket;
+  uint32_t intent;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultRevealSnapshot;
+
+typedef struct VaultCameraSnapshot {
+  uint64_t ticket; /* camera id; zero without a capture */
+  uint64_t consumer_epoch;
+  uint32_t phase; /* VAULT_CAMERA_PHASE_* */
+  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* */
+  uint32_t actions; /* ordered VAULT_CAMERA_ACTION_* bits */
+  uint32_t refusal; /* VaultNativeStatus value or 0 */
+  uint32_t revision; /* action revision acknowledged by CAMERA_EFFECTS_DONE */
+  uint32_t fault; /* VAULT_CAMERA_FAULT_* */
+} VaultCameraSnapshot;
+
+typedef struct VaultCameraFrameResult {
+  uint32_t status; /* VaultNativeStatus value */
+  uint32_t effects; /* lifecycle effects for the routed flow */
+  uint32_t dirty_owners;
+  uint32_t reply; /* lifecycle reply */
+  uint32_t flags; /* lifecycle flags */
+  uint64_t ticket; /* lifecycle ticket, when any */
+  uint64_t wake_ms; /* lifecycle wake */
+  uint32_t outcome; /* VAULT_CAMERA_FRAME_*; 1 ignored, 2 paused, 3 progress, 4 terminal, 5 busy, 6 duplicate, 7 unsupported, 8 fatal, 9 error */
+  uint32_t error; /* VAULT_CAMERA_FRAME_ERROR_* for FATAL */
+  uint32_t error_status; /* VaultNativeStatus for round ERROR */
+  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* admitted purpose or 0 */
+  uint64_t claim; /* nonzero exact in-flight delivery claim */
+  uint32_t unique_fragments; /* request-review progress when routed */
+  uint32_t expected_fragments; /* request-review progress when routed */
+} VaultCameraFrameResult;
+
+/* END generated packets */
+
 typedef struct VaultMobileBuffer {
   uint8_t *data;
   size_t len;
@@ -147,14 +402,25 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY 262144u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_COVER 524288u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE 1048576u
-#define VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED 2097152u
-#define VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED 4194304u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER 33554432u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE 67108864u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED 134217728u
-#define VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED 536870912u
-#define VAULT_LIFECYCLE_EFFECT_CREDENTIAL_CHANGED 1073741824u
-#define VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED 2147483648u
+#define VAULT_SCAN_SIGNAL_FLOW_CHANGED 2097152u
+#define VAULT_SCAN_SIGNAL_PERMISSION_CHANGED 4194304u
+#define VAULT_SCAN_SIGNAL_UNIFIED_CHANGED 134217728u
+#define VAULT_SCAN_SIGNAL_CAMERA_CHANGED 536870912u
+#define VAULT_DIRTY_CREDENTIAL 1u
+#define VAULT_DIRTY_PROTECTED 2u
+#define VAULT_DIRTY_REVEAL 4u
+#define VAULT_DIRTY_SWITCH 8u
+#define VAULT_DIRTY_SETTINGS 16u
+#define VAULT_DIRTY_PRESENTATION 32u
+#define VAULT_DIRTY_SETUP 64u
+#define VAULT_DIRTY_EXTRA_WORD 128u
+#define VAULT_DIRTY_ADDITION 256u
+#define VAULT_DIRTY_CAMERA 512u
+#define VAULT_DIRTY_PERMISSION 1024u
+#define VAULT_DIRTY_ADDRESS_FLOW 2048u
+#define VAULT_DIRTY_UNIFIED_FLOW 4096u
 #define VAULT_CREDENTIAL_KIND_UNLOCK 1u
 #define VAULT_CREDENTIAL_KIND_DELETE 2u
 #define VAULT_CREDENTIAL_KIND_SETUP 3u
@@ -922,11 +1188,6 @@ typedef struct VaultNativeToken {
 } VaultNativeToken;
 
 /* One process defaults to Mainnet. Switching never changes QR NetworkId bytes. */
-typedef struct VaultNetworkStateResult {
-  uint32_t status;
-  uint32_t network;
-  uint64_t epoch;
-} VaultNetworkStateResult;
 typedef struct VaultNetworkSwitchResult {
   uint32_t status;
   VaultNativeToken token;
@@ -1006,11 +1267,6 @@ uint32_t vault_storage_install(uint32_t area, const uint8_t *path, size_t len,
  * it also queues ActivityKind::Settings with local_day and sets
  * VAULT_SECURITY_FLAG_LOG_FLUSH in flags. Invalid local_day skips logging
  * without blocking or failing the setting write. */
-typedef struct VaultPolicyResult {
-  uint32_t status;
-  uint32_t value;
-  uint32_t flags; /* VAULT_SECURITY_FLAG_LOG_FLUSH */
-} VaultPolicyResult;
 VaultPolicyResult vault_policy_setting_logged(uint32_t setting, uint32_t op,
     uint32_t value, uint32_t facts, uint32_t local_day);
 
@@ -1051,14 +1307,6 @@ uint32_t vault_qr_display(uint32_t facts);
  * or custody authorization. Control metadata remains available on errors; it is
  * not a private payload. CLEANUP_FAILED accepts zero for an unattributed
  * failure, and that failure is sticky. */
-typedef struct VaultSessionTransitionResult {
-  uint32_t status;
-  uint32_t flags;
-  uint64_t ticket;
-  uint64_t revision;
-  uint64_t generation;
-  uint64_t wallet_epoch;
-} VaultSessionTransitionResult;
 VaultSessionTransitionResult vault_session_transition(uint32_t event, uint64_t ticket);
 
 /* Value-free presentation, not custody admission. Selection locked1/open2/
@@ -1066,16 +1314,6 @@ VaultSessionTransitionResult vault_session_transition(uint32_t event, uint64_t t
  * context kind unavailable0/base1/passphrase2. Flags lock-failed1/addition2.
  * native_fault is a reported cleanup failure (0/1), latched in the owner.
  * Revision is positive int64 and advances when the published facts change. */
-typedef struct VaultSessionSnapshotResult {
-  uint32_t status;
-  uint32_t selection;
-  uint32_t hidden;
-  uint32_t fault;
-  uint64_t revision;
-  uint64_t generation;
-  uint32_t kind;
-  uint32_t flags;
-} VaultSessionSnapshotResult;
 VaultSessionSnapshotResult vault_session_snapshot(uint32_t native_fault);
 
 /* One bounded metadata-only context check: stage1 admission/stage2 success.
@@ -1084,13 +1322,6 @@ VaultSessionSnapshotResult vault_session_snapshot(uint32_t native_fault);
  * Rust alone classifies methods and binds the current value-producing owner.
  * required0 means no context applies; otherwise kind/generation are the exact
  * checked echo. This observation grants no custody authority. */
-typedef struct VaultWalletContextCheckResult {
-  uint32_t status;
-  uint32_t required;
-  uint32_t kind;
-  uint32_t reserved;
-  uint64_t generation;
-} VaultWalletContextCheckResult;
 VaultWalletContextCheckResult vault_wallet_context_check(uint32_t stage,
     const uint8_t *metadata, size_t length);
 
@@ -1106,15 +1337,6 @@ VaultWalletContextCheckResult vault_wallet_context_check(uint32_t stage,
  * Ready/removed echo the exact positive tuple; other events pass zeros.
  * Only bind uses owner0; all later calls echo that native window's owner.
  */
-typedef struct VaultPrivacyCoverResult {
-  uint32_t status;
-  uint32_t reply;
-  uint64_t owner;
-  uint64_t cover_epoch;
-  uint64_t selection_epoch;
-  uint32_t state;
-  uint32_t flags;
-} VaultPrivacyCoverResult;
 VaultPrivacyCoverResult vault_privacy_transition(uint32_t event, uint64_t owner,
     uint32_t facts, uint64_t cover_epoch, uint64_t selection_epoch, uint32_t state);
 
@@ -1308,7 +1530,7 @@ typedef struct VaultRoundDisplayResult {
 
 typedef struct VaultRoundFrameResult {
   uint32_t status;
-  VaultMobileBuffer modules; /* mutable ASCII bytes, each 0x30 or 0x31 */
+  VaultMobileBuffer modules; /* row-major MSB-first bits, zero padding */
   uint32_t index;
   uint32_t frame_count;
   uint32_t side;
@@ -1466,14 +1688,6 @@ uint32_t vault_viewing_status(void);
  * takes no argument, and the other permission events carry the permission
  * ticket. Call it on the main thread, except ADMISSION, which any thread may ask, and
  * DRAIN, which the native worker runs. Any status but 0 admits nothing. */
-typedef struct VaultLifecycleResult {
-  uint32_t status;
-  uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */
-  uint32_t reply; /* VAULT_LIFECYCLE_REPLY_* for the asked ticket, 0 while it waits */
-  uint32_t flags; /* VAULT_LIFECYCLE_FLAG_* */
-  uint64_t ticket; /* a USER_LOCK, CLOSE_HIDDEN or SETTLE that waits; else 0 */
-  uint64_t wake_ms; /* 0: keep the timer; else replace it with WAKE in this many ms */
-} VaultLifecycleResult;
 VaultLifecycleResult vault_lifecycle_event(uint32_t event, uint64_t now_ms,
     uint32_t facts, uint64_t arg);
 
@@ -1521,17 +1735,11 @@ VaultNativeFinishResult vault_security_log_read(const uint8_t *session,
  * below; Rust repeats the effect until that exact phase is acknowledged.
  * Pending permission blocks storage admissions and Lock until its OS callback
  * ends, and answers interrupted prompts with INTERRUPTED. */
-typedef struct VaultPermissionSnapshot {
-  uint64_t ticket;
-  uint32_t phase; /* VAULT_PERMISSION_PHASE_* */
-  uint32_t request_code; /* Android requestPermissions code; 0 when unused */
-  uint32_t outcome; /* REPLY_PERMISSION_* or INTERRUPTED; 0 until complete */
-} VaultPermissionSnapshot;
 /* Zero selects the current permission; a nonzero value selects that ticket. */
 VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
 
 /* Credential operation owner. The additive surface keeps VaultFlowSnapshot
- * unchanged and owns one effect bit, CREDENTIAL_CHANGED (bit 30). Native reads
+ * unchanged and sets the dirty_owners bit VAULT_DIRTY_CREDENTIAL. Native reads
  * VaultCredentialSnapshot, executes the ordered VAULT_CREDENTIAL_ACTION_* bits,
  * reports the work result, and acknowledges the exact ticket and action
  * revision with vault_credential_ack_action; an old or foreign acknowledgement
@@ -1580,21 +1788,6 @@ VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
  * clears, the revision rises and the effect repeats even when the outcome is
  * unchanged. Native latches a cleanup fault or a durable terminal result from
  * the outcome only when that flag is clear. */
-typedef struct VaultCredentialSnapshot {
-  uint64_t ticket; /* credential flow ticket; zero for an unknown ticket */
-  uint32_t action; /* ordered VAULT_CREDENTIAL_ACTION_* bits */
-  uint32_t revision; /* action revision acknowledged by vault_credential_ack_action */
-  uint32_t outcome; /* VAULT_CREDENTIAL_OUTCOME_*; 0 while active */
-  uint32_t flags; /* VAULT_CREDENTIAL_FLAG_* */
-  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
-} VaultCredentialSnapshot;
-typedef struct VaultCredentialPrompt {
-  uint32_t purpose; /* VAULT_CREDENTIAL_PURPOSE_* */
-  uint32_t method; /* VAULT_CREDENTIAL_METHOD_* */
-  uint32_t feedback; /* VAULT_CREDENTIAL_FEEDBACK_* */
-  uint32_t reserved; /* zero */
-  uint64_t delay_ms; /* remaining delay */
-} VaultCredentialPrompt;
 typedef struct VaultCredentialWork {
   uint32_t status; /* VaultNativeStatus value */
   uint32_t work; /* VAULT_CREDENTIAL_WORK_* */
@@ -1655,16 +1848,6 @@ VaultCredentialWork vault_credential_authorized_read(uint64_t ticket,
  * old or unknown acknowledgement is ignored. A cleanup fault is sticky for the
  * process; an ordinary or handoff fault releases only after closed, hidden and
  * host release. */
-typedef struct VaultCameraSnapshot {
-  uint64_t ticket; /* camera id; zero without a capture */
-  uint64_t consumer_epoch;
-  uint32_t phase; /* VAULT_CAMERA_PHASE_* */
-  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* */
-  uint32_t actions; /* ordered VAULT_CAMERA_ACTION_* bits */
-  uint32_t refusal; /* VaultNativeStatus value or 0 */
-  uint32_t revision; /* action revision acknowledged by CAMERA_EFFECTS_DONE */
-  uint32_t fault; /* VAULT_CAMERA_FAULT_* */
-} VaultCameraSnapshot;
 VaultCameraSnapshot vault_camera_snapshot(uint64_t camera);
 VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
     uint64_t now_ms, uint32_t facts);
@@ -1681,21 +1864,6 @@ VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
  * or emits the result. Delivery failure releases the duplicate hash so the same
  * static QR can be read again. The first 32 bytes match VaultLifecycleResult
  * and feed the same native lifecycle driver. */
-typedef struct VaultCameraFrameResult {
-  uint32_t status; /* VaultNativeStatus value */
-  uint32_t effects; /* lifecycle effects for the routed flow */
-  uint32_t reply; /* lifecycle reply */
-  uint32_t flags; /* lifecycle flags */
-  uint64_t ticket; /* lifecycle ticket, when any */
-  uint64_t wake_ms; /* lifecycle wake */
-  uint32_t outcome; /* VAULT_CAMERA_FRAME_*; 1 ignored, 2 paused, 3 progress, 4 terminal, 5 busy, 6 duplicate, 7 unsupported, 8 fatal, 9 error */
-  uint32_t error; /* VAULT_CAMERA_FRAME_ERROR_* for FATAL */
-  uint32_t error_status; /* VaultNativeStatus for round ERROR */
-  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* admitted purpose or 0 */
-  uint64_t claim; /* nonzero exact in-flight delivery claim */
-  uint32_t unique_fragments; /* request-review progress when routed */
-  uint32_t expected_fragments; /* request-review progress when routed */
-} VaultCameraFrameResult;
 /* Optional read-only prefilter. Only 1 suppresses a consecutive duplicate;
  * 0 must take the full admitted frame path. Does not create a delivery claim. */
 uint32_t vault_camera_frame_duplicate(uint64_t camera,
@@ -1709,23 +1877,6 @@ uint32_t vault_camera_frame_delivered(uint64_t camera, uint64_t claim,
  * additive: they are inert with no live settings flow on the registered
  * credential-kind ticket. Every result carries the action revision and one
  * explicit outcome; native never derives an answer from effect bits. */
-typedef struct VaultSettingsSnapshot {
-  uint64_t ticket;
-  uint32_t operation; /* VAULT_SETTINGS_OPERATION_* */
-  uint32_t action; /* VAULT_SETTINGS_ACTION_* */
-  uint32_t target; /* VAULT_SETTINGS_POLICY_* for a policy write */
-  uint32_t revision; /* action revision for every result and acknowledgement */
-  uint32_t outcome; /* VAULT_SETTINGS_OUTCOME_*; zero while active */
-  uint32_t flags; /* VAULT_SETTINGS_FLAG_* */
-  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
-} VaultSettingsSnapshot;
-typedef struct VaultSettingsPrompt {
-  uint32_t method; /* credential method */
-  uint32_t feedback; /* VAULT_SETTINGS_FEEDBACK_* */
-  uint32_t reserved;
-  uint32_t reserved2;
-  uint64_t delay_ms;
-} VaultSettingsPrompt;
 typedef struct VaultSettingsWork {
   uint32_t status; /* VaultNativeStatus value */
   uint32_t work; /* VAULT_SETTINGS_WORK_* */
@@ -1767,14 +1918,6 @@ VaultLifecycleResult vault_settings_ack_action(uint64_t ticket, uint32_t revisio
  * should read the name and picture again after unlock. Outcome numbers are
  * decoded per surface: 11 is INVALID_REQUEST in settings and
  * CLEANUP_UNCERTAIN in retirement; never share the number between surfaces. */
-typedef struct VaultPresentationWriteSnapshot {
-  uint64_t ticket;
-  uint32_t action; /* VAULT_PRESENTATION_WRITE_ACTION_* */
-  uint32_t revision;
-  uint32_t outcome; /* VAULT_PRESENTATION_WRITE_OUTCOME_* */
-  uint32_t flags; /* VAULT_PRESENTATION_WRITE_FLAG_* */
-  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
-} VaultPresentationWriteSnapshot;
 typedef struct VaultPresentationWriteWork {
   uint32_t status;
   uint32_t work; /* VAULT_PRESENTATION_WRITE_WORK_* */
@@ -1797,30 +1940,14 @@ VaultLifecycleResult vault_presentation_write_cancel(uint64_t ticket,
 VaultLifecycleResult vault_presentation_write_ack_action(uint64_t ticket,
     uint32_t revision, uint64_t now_ms);
 
-typedef struct VaultAppearanceTicket {
-  uint32_t status;
-  uint64_t ticket;
-  uint64_t deadline_ms;
-} VaultAppearanceTicket;
-typedef struct VaultAppearanceResult {
-  uint32_t status;
-  uint32_t outcome; /* VAULT_APPEARANCE_OUTCOME_* */
-  uint32_t theme; /* VAULT_APPEARANCE_THEME_* */
-  uint32_t apply; /* one only for a current, in-budget observed palette */
-} VaultAppearanceResult;
 VaultAppearanceTicket vault_appearance_begin(uint64_t now_ms);
 VaultAppearanceResult vault_appearance_finish(uint64_t ticket, uint32_t work_status,
     uint32_t theme, uint64_t now_ms);
 
-typedef struct VaultRetirementResult {
-  uint32_t status;
-  uint32_t outcome; /* VAULT_RETIREMENT_OUTCOME_* */
-  uint32_t reserved;
-} VaultRetirementResult;
 VaultRetirementResult vault_retirement_result(uint32_t outcome,
     uint32_t target_current);
 /* Setup and recovery parent owner. The additive surface keeps
- * VaultFlowSnapshot unchanged and owns one effect bit, SETUP_CHANGED (bit 31).
+ * VaultFlowSnapshot unchanged and sets the dirty_owners bit VAULT_DIRTY_SETUP.
  * Native reads VaultSetupSnapshot and executes its ordered
  * VAULT_SETUP_ACTION_* bit, calls vault_setup_work for the bounded step bytes,
  * reports the result and acknowledges the exact ticket and action revision
@@ -1836,25 +1963,6 @@ VaultRetirementResult vault_retirement_result(uint32_t outcome,
  * terminal cleanup: while it runs, vault_setup_begin answers BUSY before
  * touching the wallet, retry_delay_ms gives the short wake, and the result
  * always raises a new revision/effect even after native retired the action. */
-typedef struct VaultSetupSnapshot {
-  uint64_t ticket; /* setup flow ticket; zero for an unknown ticket */
-  uint32_t phase; /* VAULT_SETUP_PHASE_* */
-  uint32_t action; /* ordered VAULT_SETUP_ACTION_* bit */
-  uint32_t revision; /* action revision acknowledged by vault_setup_ack */
-  uint32_t outcome; /* VAULT_SETUP_OUTCOME_* */
-  uint32_t mode; /* VAULT_SETUP_MODE_* */
-  uint32_t method; /* VAULT_SETUP_METHOD_* */
-  uint32_t feedback; /* VAULT_SETUP_FEEDBACK_* */
-  uint32_t round; /* quiz round 1..=24; zero outside quizReady */
-  uint32_t tries_left; /* quiz tries 1..=3; zero outside quizReady */
-  uint32_t quiz_end; /* 0 or the winning native cause */
-  uint32_t cleanup; /* 0 none, 1 settled, 2 uncertain */
-  uint32_t refusal; /* VAULT_SETUP_REFUSAL_* when failed */
-  uint32_t flags; /* VAULT_SETUP_FLAG_* */
-  uint32_t saving_revision; /* revision that entered saving */
-  uint32_t reserved; /* zero */
-  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
-} VaultSetupSnapshot;
 typedef struct VaultSetupWork {
   uint32_t status; /* VaultNativeStatus value */
   uint32_t work; /* VAULT_SETUP_WORK_* */
@@ -1895,18 +2003,6 @@ VaultLifecycleResult vault_setup_erased(uint64_t ticket, uint32_t revision,
  * UNIFIED_EFFECTS_DONE on its own live work ticket. Native relays camera,
  * capture, selected-handoff and cancellation facts. Rust owns classification,
  * candidate bytes, selection mailbox and retirement. */
-typedef struct VaultFlowSnapshot {
-  uint32_t status;
-  uint32_t kind; /* VAULT_UNIFIED_KIND_* */
-  uint32_t phase; /* VAULT_FLOW_* or VAULT_UNIFIED_PHASE_* */
-  uint32_t revision; /* selected mailbox revision, 0 without one */
-  uint32_t unique_fragments;
-  uint32_t expected_fragments;
-  uint32_t guidance; /* VAULT_FLOW_CODE_* */
-  uint32_t detected_network;
-  uint32_t refusal; /* native status, or 0 */
-  uint32_t flags; /* VAULT_FLOW_FLAG_* */
-} VaultFlowSnapshot;
 VaultFlowSnapshot vault_flow_snapshot(uint64_t ticket);
 VaultFlowSnapshot vault_unified_flow_snapshot(uint64_t ticket);
 uint32_t vault_unified_flow_state(uint64_t ticket);
@@ -1997,28 +2093,6 @@ VaultAddressVerificationResult vault_address_verify(uint64_t ticket);
  * capability is copied to out[32] only in INPUT on a live ticket; snapshots,
  * effects and replies carry numbers only. All bytes are borrowed for one call
  * and zeroized by native on return. */
-typedef struct VaultExtraWordSnapshot {
-  uint64_t ticket;
-  uint32_t phase; /* VAULT_EXTRA_WORD_PHASE_* */
-  uint32_t action; /* VAULT_EXTRA_WORD_ACTION_* */
-  uint32_t revision;
-  uint32_t outcome; /* VAULT_EXTRA_WORD_OUTCOME_* */
-  uint32_t feedback; /* VAULT_EXTRA_WORD_FEEDBACK_* */
-  uint32_t flags; /* VAULT_EXTRA_WORD_FLAG_* */
-  uint64_t close_ticket;
-  uint64_t reserved;
-  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
-} VaultExtraWordSnapshot;
-typedef struct VaultAdditionSnapshot {
-  uint64_t ticket;
-  uint32_t phase; /* VAULT_ADDITION_PHASE_* */
-  uint32_t action; /* VAULT_ADDITION_ACTION_* */
-  uint32_t revision;
-  uint32_t outcome; /* VAULT_ADDITION_OUTCOME_* */
-  uint32_t flags; /* VAULT_ADDITION_FLAG_* */
-  uint32_t reserved;
-  uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
-} VaultAdditionSnapshot;
 VaultExtraWordSnapshot vault_extra_word_snapshot(uint64_t ticket);
 VaultLifecycleResult vault_extra_word_begin(uint64_t ticket, uint64_t now_ms,
     uint32_t facts);
@@ -2053,8 +2127,8 @@ VaultLifecycleResult vault_addition_ack(uint64_t ticket, uint32_t revision,
 VaultLifecycleResult vault_addition_effects_done(uint64_t ticket, uint32_t revision,
     uint32_t facts, uint64_t now_ms);
 
-/* Single-slot owner keeping protected operations mutually exclusive. Reuses
- * CREDENTIAL_CHANGED (bit 30). retry_delay_ms == 0 means act now; > 0 means
+/* Single-slot owner keeping protected operations mutually exclusive. Sets
+ * VAULT_DIRTY_PROTECTED. retry_delay_ms == 0 means act now; > 0 means
  * wait and send WAKE; a held action is not acknowledged before it runs. While
  * VAULT_PROTECTED_FLAG_RELEASE_PENDING is set, an in-flight worker/release can
  * still change or finalize the outcome. The first cancel/expiry/background/
@@ -2066,17 +2140,6 @@ VaultLifecycleResult vault_addition_effects_done(uint64_t ticket, uint32_t revis
  * or the setup addition decision runs; credential, settings, rename, setup,
  * extra-word and addition refuse while the slot is busy, except the credential
  * belonging to the active slot ticket. */
-typedef struct VaultProtectedSnapshot {
-  uint64_t ticket;
-  uint32_t intent;
-  uint32_t phase;
-  uint32_t action;
-  uint32_t revision;
-  uint32_t outcome;
-  uint32_t flags;
-  uint64_t deadline_ms;
-  uint64_t retry_delay_ms;
-} VaultProtectedSnapshot;
 VaultLifecycleResult vault_protected_begin(uint64_t ticket, uint32_t intent,
     uint64_t now_ms, uint32_t facts);
 VaultProtectedSnapshot vault_protected_snapshot(uint64_t ticket);
@@ -2091,7 +2154,7 @@ VaultLifecycleResult vault_protected_ack(uint64_t ticket, uint32_t revision,
 uint32_t vault_protected_is_slot_free(void);
 
 /* Protected network-switch coordinator over the single protected slot and
- * existing vault_credential_* kind-7 verification-only proof. Reuses bit 30.
+ * existing vault_credential_* kind-7 verification-only proof. Uses its own dirty bit.
  * AUTHORIZED checks the bound fresh proof before staging. BEGIN is held until
  * ACTIVE and has no started worker while held; ACTIVE starts it. A cancel,
  * Lock, background, deadline or ticket end while a worker runs reports
@@ -2099,17 +2162,6 @@ uint32_t vault_protected_is_slot_free(void);
  * post-retirement commit window. First cancel reason wins. Lost native work at
  * the total limit ends CLEANUP_UNCERTAIN with Lock and a free slot; a durable
  * commit settles as COMPLETED. */
-typedef struct VaultSwitchSnapshot {
-  uint64_t ticket;
-  uint32_t target;
-  uint32_t phase;
-  uint32_t action;
-  uint32_t revision;
-  uint32_t outcome;
-  uint32_t flags;
-  uint64_t deadline_ms;
-  uint64_t retry_delay_ms;
-} VaultSwitchSnapshot;
 VaultLifecycleResult vault_protected_switch_begin(uint64_t ticket,
     uint32_t target, uint64_t now_ms, uint32_t facts);
 VaultSwitchSnapshot vault_protected_switch_snapshot(uint64_t ticket);
@@ -2121,7 +2173,7 @@ VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
     uint32_t revision, uint64_t now_ms);
 
 /* Protected account and receive-address reveal coordinator over the single
- * protected slot. Reuses bit 30. One-time read erases the buffer on every exit.
+ * protected slot. Uses its own dirty bit. One-time read erases the buffer on every exit.
  * Step AUTHORIZED checks the reveal proof itself and otherwise refuses DENIED:
  * no proof, no account. A held RENDER while inactive owns no started worker;
  * ACTIVE calls begin_work and marks release pending. Cancel, background, Lock,
@@ -2131,17 +2183,6 @@ VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
  * VAULT_REVEAL_ACTION_CANCEL even when nothing started. Plain account QR output
  * is capped at 1,536 bytes; receive-address and Quantum-Safe display JSON are
  * capped at 96 KiB. */
-typedef struct VaultRevealSnapshot {
-  uint64_t ticket;
-  uint32_t intent;
-  uint32_t phase;
-  uint32_t action;
-  uint32_t revision;
-  uint32_t outcome;
-  uint32_t flags;
-  uint64_t deadline_ms;
-  uint64_t retry_delay_ms;
-} VaultRevealSnapshot;
 typedef struct VaultRevealReadResult {
   uint32_t status;
   uint32_t outcome;

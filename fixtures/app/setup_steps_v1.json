@@ -23,9 +23,9 @@
   ],
   "effectBits": [
     {
-      "bit": 31,
+      "bit": 6,
       "name": "SETUP_CHANGED",
-      "value": 2147483648
+      "value": 64
     }
   ],
   "events": [

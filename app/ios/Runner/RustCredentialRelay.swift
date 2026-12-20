@@ -129,6 +129,8 @@ final class IOSRustCredentialRelay {
     biometricQueue.async { DispatchQueue.main.async(execute: resume) }
   }
 
+  var testRetryProbe: (() -> Bool)?
+  var testProbeRestored: ((IOSWalletPIN?) -> Void)?
   var testBeforeProbeCall: ((IOSWalletPIN) -> Void)?
   private(set) var testLastObservedPIN: IOSWalletPIN?
   #endif
@@ -347,6 +349,21 @@ final class IOSRustCredentialRelay {
       activeCancelReason = reason
     }
     stateLock.unlock()
+  }
+
+  private func finishProbe(ticket: UInt64, pin: IOSWalletPIN, candidate: IOSWalletPIN?,
+                           after: VaultCredentialSnapshot) {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    if after.ticket == ticket, after.outcome == VAULT_CREDENTIAL_OUTCOME_NONE,
+       after.action & VAULT_CREDENTIAL_ACTION_PROBE != 0, pendingPIN == nil,
+       cancelledTicket != ticket || activeCancelReason == nil {
+      pendingPIN = pin
+      if let candidate { candidatePIN = candidate }
+    } else {
+      pin.erase()
+      candidate?.erase()
+    }
   }
 
   private func cancelReason(for ticket: UInt64) -> UInt32? {
@@ -1071,6 +1088,16 @@ final class IOSRustCredentialRelay {
         #if DEBUG
         self.testBeforeProbeCall?(pin)
         #endif
+        #if DEBUG
+        if self.testRetryProbe?() == true {
+          self.finishProbe(ticket: ticket, pin: pin, candidate: candidate, after: self.readSnapshot(ticket))
+          self.stateLock.lock()
+          let restored = self.pendingPIN
+          self.stateLock.unlock()
+          self.testProbeRestored?(restored)
+          return
+        }
+        #endif
         let result = pin.withBytes { bytes in
           if let candidate {
             return candidate.withBytes { candBytes in
@@ -1080,23 +1107,7 @@ final class IOSRustCredentialRelay {
           }
           return vault_credential_probe(ticket, bytes.baseAddress, bytes.count, nil, 0, self.nowMs())
         }
-        let after = self.readSnapshot(ticket)
-        let keepForRetry = after.ticket == ticket &&
-          after.outcome == VAULT_CREDENTIAL_OUTCOME_NONE &&
-          (after.action & VAULT_CREDENTIAL_ACTION_PROBE) != 0 &&
-          self.cancelReason(for: ticket) == nil
-        if keepForRetry {
-          self.stateLock.lock()
-          if self.pendingPIN == nil && self.cancelReason(for: ticket) == nil {
-            self.pendingPIN = pin
-            if let candidate { self.candidatePIN = candidate }
-          } else {
-            pin.erase(); candidate?.erase()
-          }
-          self.stateLock.unlock()
-        } else {
-          pin.erase(); candidate?.erase()
-        }
+        self.finishProbe(ticket: ticket, pin: pin, candidate: candidate, after: self.readSnapshot(ticket))
         self.applyResult(result)
       }
     case VAULT_CREDENTIAL_ACTION_POLICY_READ:

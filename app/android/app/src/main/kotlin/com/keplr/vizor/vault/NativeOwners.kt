@@ -1,36 +1,54 @@
 package com.keplr.vizor.vault
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-internal data class NativeSetupSnapshot( val ticket: Long, val phase: Int, val action: Int, val revision: Int, val outcome: Int, val mode: Int, val method: Int, val feedback: Int, val round: Int, val triesLeft: Int, val quizEnd: Int, val cleanup: Int, val refusal: Int, val flags: Int, val savingRevision: Int, val retryDelayMs: Long, ) { companion object { fun decode(packet: ByteArray?): NativeSetupSnapshot { if (packet == null || packet.size != 80) throw VaultFailure(VaultFailureCode.NATIVE)
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            val ticket = source.long
-            val phase = source.int; val action = source.int; val revision = source.int
-            val outcome = source.int; val mode = source.int; val method = source.int
-            val feedback = source.int; val round = source.int; val triesLeft = source.int
-            val quizEnd = source.int; val cleanup = source.int; val refusal = source.int
-            val flags = source.int; val savingRevision = source.int
-            source.int
-            source.int
-            val retry = source.long
-            return NativeSetupSnapshot(ticket, phase, action, revision, outcome, mode, method, feedback, round, triesLeft, quizEnd, cleanup, refusal, flags, savingRevision, retry) } } }
+internal data class NativeSetupSnapshot( val ticket: Long, val phase: Int, val action: Int, val revision: Int, val outcome: Int, val mode: Int, val method: Int, val feedback: Int, val round: Int, val triesLeft: Int, val quizEnd: Int, val cleanup: Int, val refusal: Int, val flags: Int, val savingRevision: Int, val retryDelayMs: Long, ) { companion object { fun decode(packet: ByteArray?): NativeSetupSnapshot {
+            val b = SetupSnapshotPacket.decode(packet) ?: throw VaultFailure(VaultFailureCode.NATIVE)
+            return NativeSetupSnapshot(
+                ticket = b.ticket,
+                phase = b.phase,
+                action = b.action,
+                revision = b.revision,
+                outcome = b.outcome,
+                mode = b.mode,
+                method = b.method,
+                feedback = b.feedback,
+                round = b.round,
+                triesLeft = b.triesLeft,
+                quizEnd = b.quizEnd,
+                cleanup = b.cleanup,
+                refusal = b.refusal,
+                flags = b.flags,
+                savingRevision = b.savingRevision,
+                retryDelayMs = b.retryDelayMs,
+            )
+        } } }
 internal class NativeSetupWork( val status: Int, val work: Int, val revision: Int, val reserved: Int, val bytes: ByteArray, ) : AutoCloseable { override fun close() = bytes.fill(0) }
-internal data class NativeExtraWordSnapshot( val ticket: Long, val phase: Int, val action: Int, val revision: Int, val outcome: Int, val feedback: Int, val flags: Int, val closeTicket: Long, val retryDelayMs: Long, ) { companion object { fun decode(packet: ByteArray?): NativeExtraWordSnapshot { if (packet == null || packet.size != 56) throw VaultFailure(VaultFailureCode.NATIVE)
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            val ticket = source.long
-            val phase = source.int; val action = source.int; val revision = source.int
-            val outcome = source.int; val feedback = source.int; val flags = source.int
-            val closeTicket = source.long
-            source.long
-            val retry = source.long
-            return NativeExtraWordSnapshot(ticket, phase, action, revision, outcome, feedback, flags, closeTicket, retry) } } }
-internal data class NativeAdditionSnapshot( val ticket: Long, val phase: Int, val action: Int, val revision: Int, val outcome: Int, val flags: Int, val retryDelayMs: Long, ) { companion object { fun decode(packet: ByteArray?): NativeAdditionSnapshot { if (packet == null || packet.size != 40) throw VaultFailure(VaultFailureCode.NATIVE)
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            val ticket = source.long
-            val phase = source.int; val action = source.int; val revision = source.int
-            val outcome = source.int; val flags = source.int
-            source.int
-            val retry = source.long
-            return NativeAdditionSnapshot(ticket, phase, action, revision, outcome, flags, retry) } } }
+internal data class NativeExtraWordSnapshot( val ticket: Long, val phase: Int, val action: Int, val revision: Int, val outcome: Int, val feedback: Int, val flags: Int, val closeTicket: Long, val retryDelayMs: Long, ) { companion object { fun decode(packet: ByteArray?): NativeExtraWordSnapshot {
+            val b = ExtraWordSnapshotPacket.decode(packet) ?: throw VaultFailure(VaultFailureCode.NATIVE)
+            return NativeExtraWordSnapshot(
+                ticket = b.ticket,
+                phase = b.phase,
+                action = b.action,
+                revision = b.revision,
+                outcome = b.outcome,
+                feedback = b.feedback,
+                flags = b.flags,
+                closeTicket = b.closeTicket,
+                retryDelayMs = b.retryDelayMs,
+            )
+        } } }
+internal data class NativeAdditionSnapshot( val ticket: Long, val phase: Int, val action: Int, val revision: Int, val outcome: Int, val flags: Int, val retryDelayMs: Long, ) { companion object { fun decode(packet: ByteArray?): NativeAdditionSnapshot {
+            val b = AdditionSnapshotPacket.decode(packet) ?: throw VaultFailure(VaultFailureCode.NATIVE)
+            return NativeAdditionSnapshot(
+                ticket = b.ticket,
+                phase = b.phase,
+                action = b.action,
+                revision = b.revision,
+                outcome = b.outcome,
+                flags = b.flags,
+                retryDelayMs = b.retryDelayMs,
+            )
+        } } }
 internal fun decodeSnapshotWork(packet: ByteArray?, limit: Int = 128): Pair<ByteArray, ByteBuffer>? { if (packet == null) return null
     return try { if (packet.size < 20) return null
         val packetCopy = packet.copyOf()

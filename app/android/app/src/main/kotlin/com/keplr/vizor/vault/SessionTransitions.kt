@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
 
 /** What native is about to do. [checksExpiry] lets an expired return fence first. */
 internal enum class Admit(val raw: Int, val checksExpiry: Boolean = true) {
@@ -17,10 +16,9 @@ internal data class SessionTransitionResult(
     companion object {
         fun unavailable() = SessionTransitionResult(9, SessionCommand.LOCK_PENDING or SessionCommand.CLEANUP_FAULT)
         fun decode(packet: ByteArray?): SessionTransitionResult? {
-            if (packet?.size != 40) return null
-            val bytes = ByteBuffer.wrap(packet)
-            val status = bytes.int; val flags = bytes.int; val ticket = bytes.long
-            val revision = bytes.long; val generation = bytes.long; val epoch = bytes.long
+            val bytes = SessionTransitionResultPacket.decode(packet) ?: return null
+            val status = bytes.status; val flags = bytes.flags; val ticket = bytes.ticket
+            val revision = bytes.revision; val generation = bytes.generation; val epoch = bytes.walletEpoch
             if (status !in sessionTransitionStatuses || flags and 63.inv() != 0 || ticket < 0) return null
             return SessionTransitionResult(status, flags, ticket, revision, generation, epoch)
         }

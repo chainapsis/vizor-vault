@@ -45,7 +45,7 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
             currentKind = kind; currentPurpose = purpose; expectedPolicy = expectedPolicyArg
             phase = if (purpose == CredentialPurpose.CONFIRM) 1 else 0
             awaitingBiometric = false
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 120_000)
+            return LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 120_000)
         }
         override fun submit(ticket: Long, token: ByteArray, nowMs: Long): LifecycleResult {
             if (snap.ticket != ticket || token.size != 32 || token.all { it == 0.toByte() })
@@ -67,7 +67,7 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
                 phase = 2
                 snap = NativeCredentialSnapshot(ticket, 0, snap.revision + 1, CredentialOutcome.COMPLETED)
             }
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED,
+            return LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL,
                 wakeMs = if (active) 120_000 else 0)
         }
         override fun probe(ticket: Long, credential: ByteBuffer, credentialLength: Int,
@@ -76,7 +76,7 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
                 return LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
             phase = 2
             snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, snap.revision + 1, CredentialOutcome.NONE)
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 120_000)
+            return LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 120_000)
         }
         override fun work(ticket: Long) = NativeCredentialWork(0, 0, 0, 0, ByteArray(0))
         override fun workDone(ticket: Long, work: Int, status: Int, revision: Int,
@@ -95,13 +95,13 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
                     CredentialBiometric.INVALIDATED -> CredentialOutcome.UNAVAILABLE_RETIRED
                     else -> CredentialOutcome.CANCELLED
                 })
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            return LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         override fun step(ticket: Long, nowMs: Long): LifecycleResult {
             if (!stagedCommit || snap.ticket != ticket || snap.action != CredentialAction.STEP)
                 return LifecycleResult(reply = CredentialOutcome.INVALID_REQUEST)
             snap = NativeCredentialSnapshot(ticket, 0, snap.revision + 1, CredentialOutcome.COMPLETED)
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            return LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         override fun ackAction(ticket: Long, revision: Int, nowMs: Long): LifecycleResult {
             if (snap.ticket == ticket && snap.revision == revision)
@@ -114,7 +114,7 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
             snap = snap.copy(action = 0, revision = snap.revision + 1,
                 outcome = if (reason == CredentialReason.EXPIRED) CredentialOutcome.EXPIRED
                 else CredentialOutcome.CANCELLED)
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            return LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         override fun snapshot(ticket: Long): NativeCredentialSnapshot = snap
         override fun prompt(ticket: Long): NativeCredentialPrompt = prompt

@@ -32,8 +32,14 @@ void main() {
       var commit = false;
       Completer<void>? pending;
       messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'appAppearanceRead') {
-          return {'version': 1, 'theme': 'system'};
+        if (call.method == 'bootstrapPublicState') {
+          return {
+            'version': 1,
+            'theme': 'system',
+            'pinShuffle': stored,
+            'setupComplete': false,
+            'passwordKeyboard': stored,
+          };
         }
         calls.add(call.method);
         if (call.method == '${name}Write') {
@@ -195,8 +201,14 @@ void main() {
           final writes = <String>[];
           final messenger = tester.binding.defaultBinaryMessenger;
           messenger.setMockMethodCallHandler(channel, (call) async {
-            if (call.method == 'appAppearanceRead') {
-              return {'version': 1, 'theme': 'system'};
+            if (call.method == 'bootstrapPublicState') {
+              return {
+                'version': 1,
+                'theme': 'system',
+                if (!failRead) 'pinShuffle': saved['pinShuffle'],
+                'setupComplete': true,
+                'passwordKeyboard': saved['passwordKeyboard'],
+              };
             }
             if (call.method == 'pinShuffleSetupRead') {
               return {'version': 1, 'enabled': true};

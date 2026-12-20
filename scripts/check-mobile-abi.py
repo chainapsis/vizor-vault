@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the real host-built mobile C ABI with frozen synthetic bytes."""
 
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 import argparse
 import atexit
 import ctypes
@@ -133,7 +136,7 @@ class Token(ctypes.Structure):
 
 
 class LifecycleResult(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_uint32) for name in ("status", "effects", "reply", "flags")] + [
+    _fields_ = [(name, ctypes.c_uint32) for name in ("status", "effects", "dirty_owners", "reply", "flags")] + [
         ("ticket", ctypes.c_uint64), ("wake_ms", ctypes.c_uint64)]
 
 
@@ -300,7 +303,7 @@ class AddressFlow:
     SCANNING, CANDIDATE, VERIFYING, PRESENTING, CLOSING, CLOSED = 1, 3, 4, 5, 6, 8
 
     def __init__(self, library, kind=1):
-        assert ctypes.sizeof(LifecycleResult) == 32 and ctypes.sizeof(FlowSnapshot) == 40
+        assert ctypes.sizeof(LifecycleResult) == 40 and ctypes.sizeof(FlowSnapshot) == 40
         pointer = ctypes.POINTER(ctypes.c_uint8)
         for name, arguments, result in (
             ("vault_work_begin", [ctypes.c_uint32], ctypes.c_uint64),
@@ -425,7 +428,7 @@ class VaultCameraSnapshot(ctypes.Structure):
 
 
 class VaultCameraFrameResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("effects", ctypes.c_uint32),
+    _fields_ = [("status", ctypes.c_uint32), ("effects", ctypes.c_uint32), ("dirty_owners", ctypes.c_uint32),
                 ("reply", ctypes.c_uint32), ("flags", ctypes.c_uint32),
                 ("ticket", ctypes.c_uint64), ("wake_ms", ctypes.c_uint64),
                 ("outcome", ctypes.c_uint32), ("error", ctypes.c_uint32),
@@ -539,7 +542,79 @@ def ensure_public_testnet_storage(library):
     return wallet_storage
 
 
-def authorize_public_testnet_fixture(library):
+def exercise_settings(library, session, now):
+    """Claim both policy reads and the actual biometric binding before reporting completion."""
+    ticket = library.vault_work_begin(5)
+    assert ticket
+    selected = (ctypes.c_uint8 * len(session)).from_buffer_copy(session)
+    clock = (ctypes.c_uint8 * 24).from_buffer_copy(bytes([0xD1]) * 16 + now.to_bytes(8, "big"))
+    try:
+        begun = library.vault_settings_begin(ticket, 1, 1, selected, len(selected), now, 1, clock, 24)
+        assert begun.status == 0 and begun.dirty_owners == 16, (begun.status, begun.dirty_owners, begun.reply)
+    finally:
+        ctypes.memset(selected, 0, len(selected))
+
+    def complete(action, kind, record):
+        snap = library.vault_settings_snapshot(ticket)
+        assert snap.ticket == ticket and snap.action == action
+        work = library.vault_settings_work(ticket)
+        try:
+            assert (work.status, work.work, work.revision) == (0, kind, snap.revision)
+            assert work.bytes.len == 17
+        finally:
+            library.vault_mobile_free(work.bytes)
+        data = (ctypes.c_uint8 * len(record))(*record) if record else None
+        result = library.vault_settings_work_done(ticket, kind, 0, snap.revision, data, len(record), now)
+        assert result.status == 0 and result.dirty_owners == 16
+
+    complete(1, 1, (0, 1))
+    prompt = library.vault_settings_snapshot(ticket)
+    assert prompt.action == 2
+    assert library.vault_settings_biometric_done(ticket, prompt.revision, 1, now).status == 0
+    complete(4, 3, ())
+    complete(1, 1, (1, 1))
+    done = library.vault_settings_snapshot(ticket)
+    assert done.outcome == 1
+    assert library.vault_settings_ack_action(ticket, done.revision, now).status == 0
+    assert library.vault_settings_snapshot(ticket).action == 0
+    assert library.vault_work_end(ticket) == 0
+
+
+def exercise_reveal(library, authorize, now):
+    """Use a real wallet grant, then consume a synthetic presentation exactly once."""
+    ticket = library.vault_work_begin(5)
+    assert ticket
+    begun = library.vault_protected_reveal_begin(ticket, 1, now, 1025)
+    assert begun.status == 0 and begun.dirty_owners == 6, (begun.status, begun.dirty_owners, begun.reply)
+    intent = (ctypes.c_uint8 * 32)(*([0x5A] * 32))
+    reserved = library.vault_custody_export_begin(1, intent, 32)
+    assert reserved.status == 0
+    authorize(bytes(reserved.lease.bytes))
+    assert library.vault_protected_reveal_step(ticket, 1, now).status == 0
+    finished = library.vault_custody_export_finish(reserved.lease)
+    try:
+        assert finished.status == 0 and finished.response.len > 0
+    finally:
+        library.vault_mobile_free(finished.response)
+    data = (ctypes.c_uint8 * 4)(65, 66, 67, 68)
+    output = (ctypes.c_uint8 * 64)()
+    written = ctypes.c_size_t()
+    try:
+        assert library.vault_protected_reveal_store(ticket, data, len(data), now).status == 0
+        result = library.vault_protected_reveal_read(ticket, output, len(output), ctypes.byref(written), now)
+        assert result.status == 0 and result.bytes_written == written.value == len(data)
+        assert output[:written.value] == [65, 66, 67, 68]
+    finally:
+        ctypes.memset(data, 0, len(data))
+        ctypes.memset(output, 0, len(output))
+    retire = library.vault_protected_reveal_snapshot(ticket)
+    assert retire.action == 16
+    assert library.vault_protected_reveal_ack(ticket, retire.revision, now).status == 0
+    assert library.vault_protected_reveal_snapshot(ticket).action == 0
+    assert library.vault_work_end(ticket) == 0
+
+
+def authorize_public_testnet_fixture(library, *, exercise_owners=False):
     """Create a real selected public vault and ACK its exact Testnet credential proof.
 
     Installs one private temporary vault area for this process; this is C ABI
@@ -607,10 +682,28 @@ def authorize_public_testnet_fixture(library):
         ack(staged)
         generation = (ctypes.c_uint8 * 32).from_buffer_copy(call(13)["extra"])
         assert library.vault_network_bind_current(generation, len(generation)) == 0
+        if exercise_owners:
+            check_setup_abi(library)
+            check_settings_abi(library)
+            check_presentation_abi(library)
+            check_extra_word_abi(library)
+            check_addition_abi(library)
+            check_protected_abi(library)
+            check_switch_abi(library)
+            check_reveal_abi(library)
+            check_credential_abi(library)
+            exercise_settings(library, call(15)["extra"], 1)
+            exercise_reveal(library, lambda lease: ack(prepare(8, lease, call(15)["extra"])), 1)
+            ticket = library.vault_work_begin(5)
+            assert ticket
+            begun = library.vault_protected_switch_begin(ticket, 2, 1, 1025)
+            assert begun.status == 0 and begun.dirty_owners == 10, (begun.status, begun.dirty_owners, begun.reply)
         challenge = library.vault_network_authorization_begin(generation, len(generation))
         assert challenge.status == 0
         verified = ack(prepare(9, bytes(challenge.token.bytes), call(15)["extra"]))
         check_account_verification_reply(verified)
+        if exercise_owners:
+            return generation, challenge.token, ticket
         return generation, challenge.token
     finally:
         for value in (root, document, counter, pin):
@@ -696,20 +789,20 @@ def check_credential_abi(library):
             ticket, 1, 1, 0, 1, None, 0, None, 0, 1_000_000, 1, 0, clock, 24,
         )
         assert begun.status == 0 and begun.reply == 0 and begun.ticket == ticket
-        assert begun.effects & (1 << 30)
+        assert begun.dirty_owners & 1
         first = library.vault_credential_snapshot(ticket)
         assert first.ticket == ticket and first.action == 1  # PROMPT
         assert first.revision > 0 and first.outcome == 0
         assert library.vault_credential_prompt(ticket).purpose == 1  # UNLOCK
         # Old acknowledgement is ignored and the effect is repeated.
         old = library.vault_credential_ack_action(ticket, 9999, 1_000_000)
-        assert old.status == 0 and old.effects & (1 << 30)
+        assert old.status == 0 and old.dirty_owners & 1
         cancelled = library.vault_credential_cancel(ticket, 1, 1_000_000)
         assert cancelled.status == 0 and cancelled.reply == 5  # CANCELLED
         terminal = library.vault_credential_snapshot(ticket)
         assert terminal.outcome == 5 and terminal.action == 0
         acked = library.vault_credential_ack_action(ticket, terminal.revision, 1_000_000)
-        assert acked.status == 0 and acked.effects == 0
+        assert acked.status == 0 and acked.effects == 0 and acked.dirty_owners == 0
         assert library.vault_credential_work(ticket).status == 2
     finally:
         assert library.vault_work_end(ticket) == 0
@@ -1075,6 +1168,73 @@ def check_presentation_abi(library):
     assert library.vault_retirement_result(0, 1).outcome == 6  # STORAGE
 
 
+# Match complete rustfmt-delimited exported bodies, including the JNI module in lib.rs.
+EXPORT = re.compile(
+    r'^([ ]*)pub (?:unsafe )?extern "(C|system)" fn (\w+)[^{]*\{(.*?)^\1\}',
+    re.M | re.S,
+)
+PANIC_BOUNDARY = re.compile(r"\b(catch_unwind|catch_result|ffi_guard|guarded|guarded_lifecycle|guarded_setup_lifecycle)\(")
+
+
+def checked_exports(source):
+    records = list(EXPORT.findall(source))
+    assert len(records) == len(re.findall(r'pub (?:unsafe )?extern "(?:C|system)" fn ', source))
+    for _, _, name, body in records:
+        body = re.sub(r"//[^\n]*|/\*.*?\*/", "", body, flags=re.S)
+        assert PANIC_BOUNDARY.search(body), f"missing panic boundary in {name}"
+    return {name for _, _, name, _ in records}
+
+
+def check_exports(library_path, public_symbols):
+    source = set()
+    for path in (ROOT / "crates/vault-mobile/src").rglob("*.rs"):
+        source.update(checked_exports(path.read_text()))
+    assert public_symbols <= source, sorted(public_symbols - source)
+    flags = ["-gjU"] if sys.platform == "darwin" else ["-D", "--defined-only"]
+    output = subprocess.check_output(["nm", *flags, str(library_path)], text=True)
+    exports = set(re.findall(r"(?:^|\s)_?(vault_\w+)$", output, re.M))
+    assert exports == public_symbols, sorted(exports ^ public_symbols)
+    bridge = next((ROOT / "app/android/app/src/main").rglob("NativeBridge.kt"))
+    methods = set(re.findall(r"\bexternal fun (\w+)\(", bridge.read_text()))
+    prefix = "Java_com_keplr_vizor_vault_NativeBridge_"
+    impl = {name[len(prefix):] for name in source if name.startswith(prefix)}
+    assert methods and methods == impl, sorted(methods ^ impl)
+
+
+def packet_assertions(packet):
+    """Check packed big-endian values independently of native C alignment."""
+    name = "Vault" + packet["name"]
+    data = bytes.fromhex(packet["hex"])
+    checks = [f'_Static_assert(sizeof({name}) == {packet["c_size"]}, "{name}");']
+    native = wire = 0
+    seen = set()
+    for field in packet["fields"]:
+        key, width, offset = field["name"], field["width"], field["offset"]
+        assert width in (4, 8) and offset >= wire and offset + width <= len(data)
+        assert not any(data[wire:offset]) and field["value"] not in seen
+        seen.add(field["value"])
+        wire = offset + width
+        assert int.from_bytes(data[offset:wire], "big") == field["value"], (name, key)
+        native = (native + width - 1) // width * width
+        checks.append(f'_Static_assert(offsetof({name}, {key}) == {native}, "{name}.{key}");')
+        checks.append(f'_Static_assert(sizeof((({name}*)0)->{key}) == {width}, "{name}.{key}");')
+        native += width
+    assert wire == len(data)
+    return checks
+
+
+def check_packet_layouts():
+    path = ROOT / "fixtures/hash-domains-v1/adapter-contracts/packet-sentinels.json"
+    packets = json.loads(path.read_text())["packets"]
+    assert len({p["name"] for p in packets}) == len(packets) >= 25
+    lines = ['#include <stddef.h>', '#include "vault_mobile.h"']
+    for packet in packets:
+        lines.extend(packet_assertions(packet))
+    subprocess.run(["cc", "-std=c11", "-x", "c", "-fsyntax-only", "-I",
+                    str(ROOT / "crates/vault-mobile/include"), "-"],
+                   input="\n".join(lines) + "\n", text=True, check=True)
+
+
 def check_simulator(public_symbols):
     # Rust linkage alone would allow an entry point absent from the platform header.
     sources = ROOT / "crates/vault-simulator"
@@ -1112,6 +1272,8 @@ def main():
     declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
     public_symbols = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
     assert public_symbols
+    check_exports(library_path, public_symbols)
+    check_packet_layouts()
     check_simulator(public_symbols)
     for symbol in sorted(public_symbols):
         assert hasattr(library, symbol), f"declared native ABI missing: {symbol}"
@@ -1158,12 +1320,12 @@ def main():
     assert RoundScanResult.frame_state.offset == 44
     assert RoundScanResult.frame_reply.offset == 48
     assert ctypes.sizeof(VaultCameraSnapshot) == 40
-    assert ctypes.sizeof(VaultCameraFrameResult) == 64
+    assert ctypes.sizeof(VaultCameraFrameResult) == 72
     assert [getattr(VaultCameraFrameResult, name).offset for name in (
-        "status", "effects", "reply", "flags", "ticket", "wake_ms", "outcome",
+        "status", "effects", "dirty_owners", "reply", "flags", "ticket", "wake_ms", "outcome",
         "error", "error_status", "purpose", "claim", "unique_fragments",
         "expected_fragments",
-    )] == [0, 4, 8, 12, 16, 24, 32, 36, 40, 44, 48, 56, 60]
+    )] == [0, 4, 8, 12, 16, 24, 32, 40, 44, 48, 52, 56, 64, 68]
     library.vault_camera_frame.argtypes = [
         ctypes.c_uint64, ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]
@@ -1580,16 +1742,13 @@ def main():
     )
     wallet_storage = ensure_public_testnet_storage(library)
 
-    generation, authorization = authorize_public_testnet_fixture(library)
-    check_setup_abi(library)
-    check_settings_abi(library)
-    check_presentation_abi(library)
-    check_extra_word_abi(library)
-    check_addition_abi(library)
-    check_protected_abi(library)
-    check_switch_abi(library)
-    check_reveal_abi(library)
-    check_credential_abi(library)
+    generation, authorization, ticket = authorize_public_testnet_fixture(library, exercise_owners=True)
+
+    def advance_switch(step):
+        result = library.vault_protected_switch_step(ticket, step, 1, 1)
+        assert result.status == 0
+
+    advance_switch(1)
     assert library.vault_network_switch_begin(2, generation, 32, None, 0).status == 6
     switch = library.vault_network_switch_begin(2, generation, 32, authorization.bytes, 32)
     ctypes.memset(authorization.bytes, 0, 32)
@@ -1597,10 +1756,20 @@ def main():
     assert library.vault_network_switch_commit(switch.token) == 4
     assert library.vault_network_state().network == 1
     assert library.vault_network_state().epoch == initial_network.epoch
+    advance_switch(3)
     assert secret_call(library.vault_network_switch_prepare, payload, switch.token) == 0
+    advance_switch(4)
+    advance_switch(5)
     assert library.vault_network_state().network == 1
     assert library.vault_network_state().epoch == initial_network.epoch
     assert library.vault_network_switch_commit(switch.token) == 0
+    advance_switch(6)
+    advance_switch(7)
+    retire = library.vault_protected_switch_snapshot(ticket)
+    assert retire.action == 64
+    assert library.vault_protected_switch_ack(ticket, retire.revision, 1).status == 0
+    assert library.vault_protected_switch_snapshot(ticket).action == 0
+    assert library.vault_work_end(ticket) == 0
     assert library.vault_network_switch_commit(switch.token) == 6
     selected_network = library.vault_network_state()
     assert selected_network.status == 0 and selected_network.network == 2
@@ -2020,8 +2189,8 @@ def main():
             try:
                 assert frame.status == 0 and frame.index == index and frame.frame_count == count_at
                 assert 21 <= frame.side <= LIMITS["maximumSide"] and frame.side % 4 == 1
-                assert frame.modules.data and frame.modules.len == frame.side ** 2
-                assert set(ctypes.string_at(frame.modules.data, frame.modules.len)) <= {48, 49}
+                assert frame.modules.data and frame.modules.len == (frame.side ** 2 + 7) // 8
+                assert ctypes.string_at(frame.modules.data, frame.modules.len)[-1] & 0x7f == 0
             finally:
                 library.vault_mobile_free(frame.modules)
         index = len(slots)

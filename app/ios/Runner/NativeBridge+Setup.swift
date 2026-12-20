@@ -256,7 +256,7 @@ extension NativeBridge {
 
   private func beginSetupFlow(_ request: IOSSetupFlowRequest, result: @escaping FlutterResult) {
     precondition(Thread.isMainThread)
-    guard flowContext.setupFlow?.isTerminal != false, flowContext.setupFlow?.id != request.id,
+    guard flowContext.setupFlow?.isSettled != false, flowContext.setupFlow?.id != request.id,
           Self.setupFlowGeneration < Int64.max else {
       result(Self.flutterError(code: "vault_busy", message: "Setup already has an owner.")); return
     }
@@ -307,21 +307,11 @@ extension NativeBridge {
               return
             }
             guard !owner.isSettled else { return }
-            if owner.quizScopeActive {
-              if case .failure(let failure) = outcome { owner.noteQuizFailure(failure) }
-              let confirmed: Bool
-              if case .failure(.storage) = outcome { confirmed = false } else { confirmed = true }
-              self?.flowContext.quizCleanupResult = confirmed
-              if self?.flowContext.wordDisplayBorrow?.request.id == owner.id { self?.flowContext.wordDisplayBorrow?.end("interrupted") }
-              let cleanup = self?.flowContext.quizReadCleanup; self?.flowContext.quizReadCleanup = nil
-              cleanup?(confirmed)
-              owner.finishQuizCleanup(confirmed: confirmed)
-              if !confirmed { self?.flowContext.wordDisplayCleanupFault = true }
-              self?.flowContext.quizCleanupResult = nil
-              self?.flowContext.privacyCover.observeOperationSettlement()
-            }
-            if case .success = outcome { self?.flowContext.securityLogObserver.recordCompletedSetup(mode: mode) }
             owner.settle(outcome)
+            if owner.snapshot["phase"] as? String == "completed" {
+              self?.flowContext.securityLogObserver.recordCompletedSetup(mode: mode)
+            }
+            self?.flowContext.privacyCover.observeOperationSettlement()
           }) else {
             // prepareRecovery has relinquished its root; release the preflight
             // use before replying.
@@ -339,6 +329,9 @@ extension NativeBridge {
           retire: { [weak controller] reason in
             if let owner = registeredSetup { owner.interrupt(reason == .unknown ? .storage : .recoveryInterrupted) }
             else { controller?.interrupt() }
+          }, ended: { [weak self] in
+            registeredSetup?.rootDrained(confirmed: self?.storageGate.hasCleanupFault == false &&
+              self?.flowContext.recoveryAdmission.hasFault == false)
           }) else {
           controller.interrupt()
           result(Self.flutterError(code: "vault_busy", message: "Setup did not begin.")); return
@@ -381,7 +374,7 @@ extension NativeBridge {
             }
             try controller.resumeCredentialAdvance()
           },
-          continueBackup: { [weak self, weak presenter, weak window, weak scene] action in
+          continueBackup: { [weak self, weak presenter, weak window, weak scene] _ in
             guard let self, let presenter, let window, let scene, root.isCurrent,
                   self.flowContext.setupFlow?.id == request.id, self.flowContext.setupFlow?.generation == generation,
                   presenter.viewIfLoaded?.window === window, window.windowScene === scene,
@@ -390,13 +383,26 @@ extension NativeBridge {
                   self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe else {
               throw IOSVaultFailure.inactive
             }
-            try controller.continuePublicBackup(action)
-            if action == .beginQuiz { try self.flowContext.setupFlow?.publishQuiz(controller.quizState()) }
           },
           workExecutor: { kind, rev, input, done in
-            committer.executeRustSetupWork(work: kind, input: input, answers: nil, completion: done)
+            committer.executeRustSetupWork(work: kind, input: input, mode: mode, completion: done)
           },
           cancel: { controller.close() })
+        owner.requireRootDrain()
+        owner.blockStorage = { [weak self] in
+          root.block()
+          self?.storageGate.block()
+          self?.flowContext.recoveryAdmission.latchFault()
+        }
+        owner.endDisplay = { [weak self] reason, complete in
+          guard let self else { complete(false); return }
+          guard let borrow = self.flowContext.wordDisplayBorrow, borrow.request.id == request.id,
+                borrow.request.generation == generation else {
+            complete(!self.flowContext.wordDisplayCleanupFault)
+            return
+          }
+          borrow.end(reason, complete: complete)
+        }
         accepted = owner
         registeredSetup = owner
         controller.configurePublicBackup(
@@ -422,7 +428,7 @@ extension NativeBridge {
           })
         Self.setupFlowGeneration = generation
         let begun = owner.begin(facts: initialFacts)
-        if begun.reply != 0 {
+        if begun.status != 0 || begun.reply != 0 {
           controller.close()
           let code: String
           switch begun.reply {
@@ -483,9 +489,7 @@ extension NativeBridge {
         reply(request.failed(IOSWordDisplayBorrow.code(failure))); flowContext.interruptWordDisplay(IOSWordDisplayBorrow.reason(failure)); return
       }
       do {
-        try flow.reserveQuizAnswer(request)
-        guard let controller = flowContext.recoveryPresenter else { throw IOSVaultFailure.cancelled }
-        let answer = try controller.chooseQuiz(slot: Int(slot))
+        let answer = try flow.chooseQuiz(request, slot: slot)
         var value = request.fields; value["status"] = "answered"
         value["feedback"] = answer.correct ? "correct" : "wrong"; value["triesLeft"] = answer.triesLeft
         reply(value)
@@ -509,7 +513,12 @@ extension NativeBridge {
       flowContext.quizAdvancePending = true
       borrow.end("continued") { [weak self] confirmed in
         self?.flowContext.quizAdvancePending = false
-        if confirmed { flow.continuedWords(request) }
+        guard confirmed else { reply(request.failed("cleanupUncertain")); flow.interrupt(.storage); return }
+        do { try flow.advanceDisplay(request) }
+        catch {
+          let failure = (error as? IOSVaultFailure) ?? .native
+          reply(request.failed(IOSWordDisplayBorrow.code(failure))); flow.interrupt(failure); return
+        }
         var value = request.fields; value["status"] = "retired"; value["cleanup"] = confirmed ? "settled" : "uncertain"
         reply(value)
       }
@@ -533,8 +542,7 @@ extension NativeBridge {
       self.flowContext.quizAdvancePending = false
       guard confirmed else { reply(request.failed("cleanupUncertain")); flow.interrupt(.storage); return }
       do {
-        guard let controller = self.flowContext.recoveryPresenter else { throw IOSVaultFailure.cancelled }
-        try flow.publishQuiz(controller.quizState(), advancing: true)
+        try flow.advanceDisplay(request)
         if flow.isQuizReady {
           var next = IOSWordDisplayRequest(id: flow.id, generation: flow.generation, revision: flow.revision)
           next.round = Int64((flow.snapshot["round"] as? Int) ?? 0)
@@ -606,17 +614,27 @@ extension NativeBridge {
                 throw IOSVaultFailure.cancelled
               }
               self.flowContext.setupFlow?.displayReadStarted(request)
-              var item = vault_setup_work(flow.ticket)
+              let item = vault_setup_work(flow.ticket)
+              var reported = false
+              defer {
+                if !reported && item.status == 0 && item.work != VAULT_SETUP_WORK_NONE {
+                  try? flow.completeDisplayWork(item, success: false)
+                }
+              }
               defer {
                 if let p = item.bytes.data, item.bytes.len > 0 { _ = memset_s(p, item.bytes.len, 0, item.bytes.len) }
                 vault_mobile_free(item.bytes)
               }
-              if item.status == 0, let ptr = item.bytes.data {
+              guard item.status == 0 else { throw IOSVaultFailure.storage }
+              if item.revision == UInt32(flow.revision), let ptr = item.bytes.data {
                 let dict = try IOSRecoveryDictionary.load(IOSDirectRecoveryNative().dictionary())
                 if request.round == nil && item.work == VAULT_SETUP_WORK_DRAFT_WORDS && item.bytes.len == 48 {
                   let packet = try IOSWordDisplayPacket(request: request, dictionary: dict) { pos in
                     (Int(ptr[pos * 2]) << 8) | Int(ptr[pos * 2 + 1])
                   }
+                  reported = true
+                  do { try flow.completeDisplayWork(item, success: true) }
+                  catch { packet.close(); throw error }
                   completion(.success(packet))
                   return
                 }
@@ -626,6 +644,9 @@ extension NativeBridge {
                     let off = 12 + pos * 2
                     return (Int(ptr[off]) << 8) | Int(ptr[off + 1])
                   }
+                  reported = true
+                  do { try flow.completeDisplayWork(item, success: true) }
+                  catch { packet.close(); throw error }
                   completion(.success(packet))
                   return
                 }
@@ -633,7 +654,6 @@ extension NativeBridge {
               throw IOSVaultFailure.cancelled
             } catch {
               let failure = (error as? IOSVaultFailure) ?? .native
-              if request.round != nil { self.flowContext.setupFlow?.noteQuizFailure(failure) }
               completion(.failure(failure))
             }
           } else if let owner = self.flowContext.phrasePresenter, owner.id == request.id { owner.consume(completion) }
@@ -653,14 +673,9 @@ extension NativeBridge {
               return
             }
             let failure = Self.wordDisplayFailure(reason)
-            if flow.quizScopeActive {
-              flow.noteQuizFailure(failure)
-              if let confirmed = self.flowContext.quizCleanupResult { complete(confirmed) }
-              else { self.flowContext.quizReadCleanup = complete; flow.interrupt(failure) }
-              return
-            }
-            flow.interrupt(failure)
-            flow.cancel { value in complete(value["code"] as? String != "vault_storage") }
+            // The display registration settles independently of the parent receipt.
+            complete(!self.flowContext.wordDisplayCleanupFault && !self.storageGate.hasCleanupFault)
+            if !flow.isTerminal { flow.interrupt(failure) }
           } else if let owner = self.flowContext.phrasePresenter, owner.id == request.id {
             owner.close { outcome in if case .success = outcome { complete(true) } else { complete(false) } }
           } else { complete(!self.flowContext.phraseAdmission.hasFault && !self.vault.hasCleanupFault) }
@@ -689,7 +704,7 @@ extension NativeBridge {
     }
     switch call.method {
     case "readSetupFlow":
-      if flow.quizScopeActive, flowContext.wordDisplayBorrow?.isOpen == true {
+      if (flow.isTerminal && !flow.isSettled) || (flow.quizScopeActive && flowContext.wordDisplayBorrow?.isOpen == true) {
         result(Self.flutterError(code: "vault_busy", message: "Backup read is pending."))
       } else { result(flow.snapshot) }
     case "cancelSetupFlow":
@@ -707,10 +722,10 @@ extension NativeBridge {
       if request.action == .resumeDisplay {
         guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
               flowContext.wordDisplayBorrow?.isOpen != true, !flowContext.quizAdvancePending,
-              !flowContext.wordDisplayCleanupFault, let controller = flowContext.recoveryPresenter else {
+              !flowContext.wordDisplayCleanupFault, flowContext.recoveryPresenter != nil else {
           result(Self.flutterError(code: "vault_inactive", message: "Setup display is not ready to resume.")); return
         }
-        do { try flow.resumeDisplay(request, refresh: controller.resumeDisplay) { result($0) } }
+        do { try flow.resumeDisplay(request) { result($0) } }
         catch { result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .native,
           message: "Setup display did not resume.")) }
         return
@@ -735,16 +750,17 @@ extension NativeBridge {
       do {
         try flow.proceed(request, admitted: {}) { result($0) }
       }
-      catch { result(Self.flutterError(code: "invalid_argument", message: "Setup step was not admitted.")) }
+      catch { result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .native,
+        message: "Setup step was not admitted.")) }
     }
   }
 
-  /// Shared bit-31 (`VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED`) dispatcher.
+  /// Dispatch the exact setup-family owner.
   /// Reads each active owner snapshot independently and routes every direct
   /// result through `vault.lifecycleDriver.apply(_:)`.
-  func handleSetupChanged() {
+  func handleSetupChanged(_ owner: UInt32) {
     precondition(Thread.isMainThread)
-    if flowContext.activeSetupTicket != 0 {
+    if owner == VAULT_DIRTY_SETUP, flowContext.activeSetupTicket != 0 {
       if let flow = flowContext.setupFlow {
         flow.drain()
       } else {
@@ -754,7 +770,7 @@ extension NativeBridge {
         }
       }
     }
-    if flowContext.activeExtraWordTicket != 0 {
+    if owner == VAULT_DIRTY_EXTRA_WORD, flowContext.activeExtraWordTicket != 0 {
       if let owner = flowContext.extraWordInput {
         owner.drain()
       } else {
@@ -764,7 +780,7 @@ extension NativeBridge {
         }
       }
     }
-    drainAdditionSnapshot()
+    if owner == VAULT_DIRTY_ADDITION { drainAdditionSnapshot() }
   }
 
   private func drainAdditionSnapshot() {

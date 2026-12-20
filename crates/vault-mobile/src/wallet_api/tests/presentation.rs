@@ -4,8 +4,7 @@ use crate::viewing_api::lifecycle::{
     LIFECYCLE_ACTIVE, LIFECYCLE_BACKGROUND, LIFECYCLE_LOCK_NOW, LIFECYCLE_WAKE,
 };
 use crate::viewing_api::operation::{
-    LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, VAULT_CREDENTIAL_OUTCOME_CANCELLED,
-    VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
+    VAULT_CREDENTIAL_OUTCOME_CANCELLED, VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED,
 };
 use crate::wallet_api::presentation::*;
 use crate::wallet_api::tests::{call, clock, open_account_wallet};
@@ -143,7 +142,10 @@ fn presentation_write_real_commands_commit_ack_and_read_back_before_success() {
     let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
     assert_eq!(started.status, VaultNativeStatus::Ok);
     assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
-    assert_ne!(started.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        started.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PRESENTATION,
+        0
+    );
     let root_snap = p_snapshot(ticket);
     assert_eq!(root_snap.action, VAULT_PRESENTATION_WRITE_ACTION_ROOT_READ);
     let (work, revision, bytes) = p_work(ticket);
@@ -274,7 +276,10 @@ fn presentation_lock_ends_flow_and_cancel_before_prepare_leaves_files_unchanged(
     let started = presentation_begin(ticket, &session, NAME, AVATAR, NOW, FOREGROUND);
     assert_eq!(started.reply, VAULT_PRESENTATION_WRITE_OUTCOME_NONE);
     let locked = lock_now(NOW);
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PRESENTATION,
+        0
+    );
     let after_lock = p_snapshot(ticket);
     assert_eq!(after_lock.action, VAULT_PRESENTATION_WRITE_ACTION_CANCEL);
     let cancelled = p_cancel(ticket, VAULT_PRESENTATION_WRITE_REASON_LOCK, NOW + 1);
@@ -521,7 +526,10 @@ fn commit_uncertain_under_lock_or_cancel_reports_cleanup_uncertain_and_releases_
         );
         if use_lock {
             let locked = lock_now(NOW + 2);
-            assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+            assert_ne!(
+                locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PRESENTATION,
+                0
+            );
         } else {
             let interrupted = if extra.is_empty() {
                 p_cancel(ticket, VAULT_PRESENTATION_WRITE_REASON_LOCK, NOW + 2)
@@ -655,7 +663,10 @@ fn lock_after_known_commit_change_reports_changed_not_cleanup_uncertain() {
     assert_ne!(before, document_bytes(), "the commit is durable");
     crate::wallet_api::steps::reset_cancel_records();
     let locked = lock_now(NOW + 2);
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PRESENTATION,
+        0
+    );
     let finished = p_step(ticket, NOW + 3);
     assert_eq!(
         finished.reply, VAULT_PRESENTATION_WRITE_OUTCOME_CHANGED,
@@ -907,7 +918,10 @@ fn presentation_cancel_reports_stored_expiry_not_later_caller_reason() {
         FOREGROUND | VAULT_FACT_DEVICE_SAFE,
         0,
     );
-    assert_ne!(expired.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        expired.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PRESENTATION,
+        0
+    );
     let canceled = p_cancel(
         ticket,
         VAULT_PRESENTATION_WRITE_REASON_USER,
@@ -1103,7 +1117,10 @@ fn presentation_exports_are_neutral_without_a_flow_and_null_inputs_fail_closed()
     let neutral =
         crate::vault_lifecycle_event(crate::viewing_api::lifecycle::LIFECYCLE_DETACHED, NOW, 0, 0);
     assert_eq!(neutral.status, VaultNativeStatus::Ok);
-    assert_eq!(neutral.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_eq!(
+        neutral.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PRESENTATION,
+        0
+    );
     let invalid_run = p_work_done(
         0xDEAD_BEEF,
         VAULT_PRESENTATION_WRITE_WORK_ROOT_READ,
@@ -2155,7 +2172,10 @@ fn presentation_ended_clean_release_reports_delay_wake_and_clears_with_new_revis
         FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
         0,
     );
-    assert_ne!(effect.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        effect.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PRESENTATION,
+        0
+    );
     assert!(!crate::wallet_api::gate_entry_present_for_test());
 }
 

@@ -284,6 +284,21 @@ fn ur_qr_code(fragment: &str) -> Result<QrCode, StableError> {
         .map_err(|_| StableError::TransportLimit)
 }
 
+// Use exactly the version selection used by QrCode::with_error_correction_level.
+// This accounts for mixed numeric/alphanumeric segments without constructing
+// error correction blocks, masking candidates or any module matrix.
+fn response_side(fragment: &str) -> Result<usize, StableError> {
+    let text = Zeroizing::new(fragment.to_ascii_uppercase());
+    let bits = qrcode::bits::encode_auto(text.as_bytes(), EcLevel::M)
+        .map_err(|_| StableError::TransportLimit)?;
+    let width = bits.version().width();
+    drop(Zeroizing::new(bits.into_bytes()));
+    usize::try_from(width)
+        .ok()
+        .filter(|side| (21..=MAX_SIDE).contains(side))
+        .ok_or(StableError::TransportLimit)
+}
+
 fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableError> {
     let qr = ur_qr_code(fragment)?;
     let side = qr.width();
@@ -291,15 +306,13 @@ fn signing_round_qr_frame(fragment: &str) -> Result<SigningRoundQrFrame, StableE
     if side > MAX_SIDE {
         return Err(StableError::TransportLimit);
     }
-    let modules = colors
-        .0
-        .iter()
-        .map(|color| if *color == Color::Dark { b'1' } else { b'0' })
-        .collect();
-    Ok(SigningRoundQrFrame {
-        side,
-        modules: Zeroizing::new(modules),
-    })
+    let mut modules = Zeroizing::new(vec![0; (side * side).div_ceil(8)]);
+    for (index, color) in colors.0.iter().enumerate() {
+        if *color == Color::Dark {
+            modules[index / 8] |= 0x80 >> (index % 8);
+        }
+    }
+    Ok(SigningRoundQrFrame { side, modules })
 }
 
 /// Scoped to one immutable response. The encoder owns a zeroizing CBOR
@@ -353,14 +366,12 @@ impl ResponseEncoder {
                     .fragment_with_sequence(sequence as u32)
                     .map_err(|_| StableError::TransportLimit)?,
             );
-            let frame = signing_round_qr_frame(&fragment)?;
-            max_side = max_side.max(frame.side);
+            let side = response_side(&fragment)?;
+            max_side = max_side.max(side);
             qr_payload_bytes = qr_payload_bytes
-                .checked_add(frame.modules.len())
+                .checked_add((side * side).div_ceil(8))
                 .and_then(|value| value.checked_add(std::mem::size_of::<QrFrame>()))
                 .ok_or(StableError::TransportLimit)?;
-            drop(frame);
-            drop(fragment);
         }
         // A repair frame's text grows only with its sequence number, so the one with the largest
         // is the widest that playback shows.
@@ -376,7 +387,7 @@ impl ResponseEncoder {
                     .fragment_with_sequence(sequence)
                     .map_err(|_| StableError::TransportLimit)?,
             );
-            max_side = max_side.max(signing_round_qr_frame(&fragment)?.side);
+            max_side = max_side.max(response_side(&fragment)?);
         }
         // Diagnostic sum only. Round presentation retains one derived frame at a
         // time, unlike eager response families.

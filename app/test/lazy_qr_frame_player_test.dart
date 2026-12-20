@@ -1,3 +1,4 @@
+import 'support/packed_qr.dart';
 import 'support/wallet_context_fixture.dart';
 import 'support/credential_terminal_fixture.dart';
 
@@ -1012,7 +1013,7 @@ void main() {
           'index': index,
           'count': 3,
           'size': size,
-          'modules': Uint8List.fromList(modules.join().codeUnits),
+          'modules': packedQr(modules.join()),
         };
       }
 

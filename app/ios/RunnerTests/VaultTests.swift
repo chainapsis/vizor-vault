@@ -290,9 +290,9 @@ private func scriptedClose(_ reply: UInt32) -> IOSLifecycleDriver.Report {
   { event, now, facts, arg in
     switch (event, arg) {
     case (VAULT_LIFECYCLE_CLOSE_HIDDEN, _):
-      return VaultLifecycleResult(status: 0, effects: 0, reply: 0, flags: 0, ticket: 77, wake_ms: 1)
+      return VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 0, flags: 0, ticket: 77, wake_ms: 1)
     case (VAULT_LIFECYCLE_WAKE, 77):
-      return VaultLifecycleResult(status: 0, effects: 0, reply: reply, flags: 0, ticket: 0, wake_ms: 0)
+      return VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: reply, flags: 0, ticket: 0, wake_ms: 0)
     default: return vault_lifecycle_event(event, now, facts, arg)
     }
   }
@@ -503,7 +503,7 @@ final class TestAddressCameraRelay {
 
   func effect(_ effect: UInt32) {
     if effect == VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE { closeWithoutSnapshot() }
-    else if effect == VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED { sync() }
+    else if effect == VAULT_SCAN_SIGNAL_CAMERA_CHANGED { sync() }
   }
 
   func closeWithoutSnapshot() {
@@ -2132,6 +2132,73 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(coordinator.hasCleanupFault)
   }
 
+  func testSetupResumeRejectsUncertainStorageAndPreservesTypedFailures() {
+    XCTAssertEqual(IOSSetupFlowOwner.actionFailure(status: 1, reply: 0), .storage)
+    XCTAssertEqual(IOSSetupFlowOwner.actionFailure(status: 0, reply: VAULT_SETUP_OUTCOME_STORAGE), .storage)
+    XCTAssertEqual(IOSSetupFlowOwner.actionFailure(status: 0, reply: VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN), .storage)
+    XCTAssertEqual(IOSSetupFlowOwner.actionFailure(status: 0, reply: VAULT_SETUP_OUTCOME_BUSY), .busy)
+    XCTAssertEqual(IOSSetupFlowOwner.actionFailure(status: 0, reply: VAULT_SETUP_OUTCOME_INACTIVE), .inactive)
+    XCTAssertNil(IOSSetupFlowOwner.actionFailure(status: 0, reply: 0))
+  }
+
+  func testSetupFaultWaitsForRootAndKeepsAdmissionBlocked() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      let admission = IOSRecoveryAdmission()
+      var closed = false
+      let owner = IOSSetupFlowOwner(work: testSetupPrivateWork(), id: String(repeating: "b", count: 64),
+        generation: 1, mode: .create, capability: IOSVaultBiometrics.setupCapability(),
+        start: { _, _, _ in }, continueBackup: { _ in }, cancel: { closed = true })
+      owner.requireRootDrain()
+      owner.blockStorage = { gate.block(); admission.latchFault() }
+      var result = VaultLifecycleResult()
+      result.reply = VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN
+      do { try owner.applySetupResult(result); XCTFail("Storage refusal was accepted") }
+      catch { XCTAssertEqual(error as? IOSVaultFailure, .storage) }
+      XCTAssertTrue(closed)
+      XCTAssertTrue(gate.hasCleanupFault)
+      XCTAssertTrue(admission.hasFault)
+      owner.settle(.failure(.storage))
+      XCTAssertFalse(owner.isSettled)
+      owner.rootDrained(confirmed: false)
+      XCTAssertTrue(owner.isSettled)
+      XCTAssertEqual(owner.snapshot["code"] as? String, "vault_storage")
+    }
+  }
+
+  func testCaptureDuringSetupCredentialRetiresParent() throws {
+    for mode in ["create", "restore"] {
+      let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
+      defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+      let admission = IOSRustAdmission()
+      let coordinator = IOSVaultCoordinator(admission: admission, testMultiWallet: store)
+      var safe = true
+      let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+        testVault: coordinator, admission: admission, testPresentationSafe: { safe }, testMultiWallet: store)
+      let messenger = NativeBridgeTestMessenger()
+      let context = try privacyWindow(bridge, messenger)
+      defer { onMain { context.close() } }
+      let id = String(repeating: "f", count: 64)
+      let begun = try XCTUnwrap(bridgeCall(messenger, "beginSetupFlow", [
+        "version": 1, "id": id, "mode": mode, "profile": "ios-keychain-device-passcode",
+      ]) as? [String: Any])
+      let owner: [String: Any] = ["version": 1, "id": id, "generation": try XCTUnwrap(begun["generation"])]
+      let ended = expectation(description: "capture ends parent")
+      onMain {
+        messenger.call("awaitSetupTermination", arguments: owner) {
+          XCTAssertEqual(($0 as? [String: Any])?["code"] as? String, "vault_screen_capture_active")
+          ended.fulfill()
+        }
+        messenger.call("continueSetupFlow", arguments: owner.merging([
+          "revision": 1, "method": "pin", "useBiometrics": false,
+        ]) { _, n in n }) { _ in }
+      }
+      waitForWalletPIN(in: context.root)
+      onMain { safe = false; bridge.captureProtectionChanged() }
+      wait(for: [ended], timeout: 8)
+    }
+  }
+
   func testSetupFlowSetBackRetainsAdmissionUntilExactCancellation() throws {
     try checkSetupFlowPublicOwner(background: false)
   }
@@ -2771,7 +2838,7 @@ final class VaultTests: XCTestCase {
                           (VAULT_LIFECYCLE_REPLY_INTERRUPTED, "vault_inactive")] as [(UInt32, String?)] {
       sessions.lifecycleEventOverride = { event, now, facts, arg in
         guard event == VAULT_LIFECYCLE_USER_LOCK else { return vault_lifecycle_event(event, now, facts, arg) }
-        return VaultLifecycleResult(status: 0, effects: 0, reply: reply, flags: 0, ticket: 0, wake_ms: 0)
+        return VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: reply, flags: 0, ticket: 0, wake_ms: 0)
       }
       let value = bridgeCall(messenger, "lockVaultWallet", ["version": 1])
       XCTAssertEqual((value as? FlutterError)?.code, code)
@@ -3489,8 +3556,14 @@ final class VaultTests: XCTestCase {
     lifecycle.effect = { [weak owner] effect in
       switch effect {
       case VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE: relay.effect(effect)
-      case VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED: relay.effect(effect)
       default: owner?.effect(effect)
+      }
+    }
+    lifecycle.dirtyOwner = { [weak owner] bit in
+      switch bit {
+      case VAULT_DIRTY_CAMERA: relay.effect(VAULT_SCAN_SIGNAL_CAMERA_CHANGED)
+      case VAULT_DIRTY_ADDRESS_FLOW: owner?.effect(VAULT_SCAN_SIGNAL_FLOW_CHANGED)
+      default: break
       }
     }
     onMain { _ = lifecycle.send(VAULT_LIFECYCLE_ACTIVE) }
@@ -4712,6 +4785,22 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(called)
     let current = admission.ticket()
     XCTAssertEqual(admission.dispatch(current) { 2 }, 2)
+  }
+
+  func testPlainRevealRefusalsPreserveStorageFaults() {
+    for outcome in [VAULT_PROTECTED_OUTCOME_STORAGE, VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN] {
+      let gate = IOSVaultStorageGate()
+      let native = IOSTestPrivateWork()
+      let effects = IOSPrivateWorkEffects { _ in native }
+      let work = effects.begin(VAULT_WORK_CREDENTIAL) { _ in }!
+      let failure = IOSRustProtectedRelay.revealFailure(status: 0, outcome: outcome)
+      XCTAssertEqual(IOSRustProtectedRelay.endFailedReveal(failure, gate: gate, work: work).channelCode, "vault_storage")
+      XCTAssertTrue(gate.hasCleanupFault)
+      XCTAssertTrue(native.faulted)
+      XCTAssertTrue(native.pending.isEmpty)
+    }
+    XCTAssertEqual(IOSRustProtectedRelay.revealFailure(status: 1, outcome: 0), .storage)
+    XCTAssertEqual(IOSRustProtectedRelay.revealFailure(status: 0, outcome: VAULT_PROTECTED_OUTCOME_CANCELLED), .cancelled)
   }
 
   func testAccountRevealAcceptsOnlyExactVersionAndOpaqueLowercaseIdentity() {
@@ -7453,17 +7542,66 @@ final class VaultTests: XCTestCase {
     wait(for: [wordsReady], timeout: 8)
     XCTAssertEqual(snapshot?["phase"] as? String, "wordsReady")
     let read = expectation(description: "setup words consume succeeds")
+    var words: [String] = []
+    defer { words.removeAll() }
     onMain {
       messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: wordFields) { _ in }
       messenger.wordCall("wordDisplay.setup.consume", arguments: wordFields) { value in
         var result = value as? [String: Any]
         XCTAssertEqual(result?["status"] as? String, "words")
-        XCTAssertEqual((result?["words"] as? [String])?.count, 24)
+        words = result?["words"] as? [String] ?? []
+        XCTAssertEqual(words.count, 24)
         result?.removeAll(); read.fulfill()
       }
     }
     wait(for: [read], timeout: 8)
-    _ = bridgeCall(messenger, "cancelSetupFlow", owner)
+    func display(_ method: String, _ args: [String: Any]) throws -> [String: Any] {
+      let received = expectation(description: method)
+      var value: [String: Any]?
+      onMain {
+        messenger.wordCall(method, arguments: args) { response in
+          value = response as? [String: Any]
+          received.fulfill()
+        }
+      }
+      wait(for: [received], timeout: 5)
+      return try XCTUnwrap(value)
+    }
+    let terminal = expectation(description: "setup waits for native cleanup")
+    var receipt: [String: Any]?
+    onMain {
+      messenger.call("awaitSetupTermination", arguments: owner) {
+        receipt = $0 as? [String: Any]
+        terminal.fulfill()
+      }
+    }
+    defer { _ = bridgeCall(messenger, "cancelSetupFlow", owner) }
+    let released = try display("wordDisplay.setup.advance", wordFields)
+    XCTAssertEqual(released["cleanup"] as? String, "settled")
+    let quiz = try XCTUnwrap(bridgeCall(messenger, "continueSetupFlow",
+      wordFields.merging(["action": "beginQuiz"]) { _, n in n }) as? [String: Any])
+    XCTAssertEqual(quiz["phase"] as? String, "quizReady")
+    let quizFields = owner.merging(["revision": try XCTUnwrap(quiz["revision"]), "round": 1]) { _, n in n }
+    var frame = try display("wordDisplay.setup.advance", quizFields)
+    for index in 0..<24 {
+      guard words.indices.contains(index), let options = frame["choices"] as? [String],
+            let slot = options.firstIndex(of: words[index]) else { XCTFail("Missing quiz choice"); return }
+      let fields = owner.merging(["revision": try XCTUnwrap(frame["revision"]), "round": index + 1]) { _, n in n }
+      let answer = try display("quizDisplay.setup.choose", fields.merging(["slot": slot + 1]) { _, n in n })
+      XCTAssertEqual(answer["status"] as? String, "answered")
+      XCTAssertEqual(answer["feedback"] as? String, "correct")
+      frame = try display("wordDisplay.setup.advance", fields)
+    }
+    words.removeAll()
+    XCTAssertEqual(frame["phase"] as? String, "backupConfirmed")
+    let saving = try XCTUnwrap(bridgeCall(messenger, "continueSetupFlow", owner.merging([
+      "revision": try XCTUnwrap(frame["revision"]), "action": "save",
+    ]) { _, n in n }) as? [String: Any])
+    XCTAssertEqual(saving["phase"] as? String, "saving")
+    wait(for: [terminal], timeout: 12)
+    XCTAssertEqual(receipt?["phase"] as? String, "completed")
+    XCTAssertNil(coordinator.storageGate.currentOwner)
+    XCTAssertFalse(coordinator.storageGate.hasCleanupFault)
   }
 
   func testSetupContinueUnderTransientCoverRefusesInactiveAndKeepsTheParent() throws {

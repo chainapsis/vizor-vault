@@ -32,7 +32,7 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
     companion object {
         const val METHOD_CHANNEL = "com.keplr.vizor.vault/home_presentation"
         const val MOTION_CHANNEL = "com.keplr.vizor.vault/home_motion"
-        private const val SOUND_ASSET = "assets/home3d/sounds/unlock1.wav"
+        private const val SOUND_ASSET = "assets/home3d/sounds/unlock1.flac"
         private const val UNAVAILABLE = "home_presentation_unavailable"
         private const val UNAVAILABLE_MESSAGE = "Home presentation is unavailable."
     }

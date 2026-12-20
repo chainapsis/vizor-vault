@@ -9,10 +9,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkState(
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let value = vault_network_state();
-        let mut bytes = [0u8; 12];
-        bytes[..4].copy_from_slice(&value.network.to_be_bytes());
-        bytes[4..].copy_from_slice(&value.epoch.to_be_bytes());
-        native_packet(&env, value.status, &bytes).unwrap_or(ptr::null_mut())
+        native_packet(&env, value.status, &value.android_packet()[4..]).unwrap_or(ptr::null_mut())
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -166,5 +163,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkWalletRemo
     _env: JNIEnv<'_>,
     _object: JObject<'_>,
 ) -> jint {
-    vault_network_wallet_removed() as jint
+    crate::ffi_guard(
+        || vault_network_wallet_removed() as jint,
+        || crate::VaultNativeStatus::Internal as jint,
+    )
 }

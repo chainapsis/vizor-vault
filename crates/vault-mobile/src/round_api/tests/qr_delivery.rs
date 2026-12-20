@@ -374,9 +374,9 @@ fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response
                 }
                 assert_eq!(
                     modules.bytes().len(),
-                    result.side as usize * result.side as usize
+                    (result.side as usize * result.side as usize).div_ceil(8)
                 );
-                assert!(modules.bytes().iter().all(|v| matches!(*v, b'0' | b'1')));
+                assert_eq!(modules.bytes().last().unwrap() & 0x7f, 0);
                 if index == 0 {
                     if let Some(first) = first.as_ref() {
                         assert_eq!(modules.bytes(), first);

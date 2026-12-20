@@ -313,7 +313,7 @@ final class LifecycleDriverTests: XCTestCase {
     let owner = driver()
     var effects: [UInt32] = []
     owner.effect = { effects.append($0) }
-    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult(status: 0, effects: 8191, reply: 0, flags: 0, ticket: 0, wake_ms: 1_500)
+    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult(status: 0, effects: 8191, dirty_owners: 0, reply: 0, flags: 0, ticket: 0, wake_ms: 1_500)
     owner.lockImmediately(); owner.lockImmediately()
     let order = (0..<13).map { UInt32(1) << $0 }
     XCTAssertEqual(effects, order + order)
@@ -324,19 +324,40 @@ final class LifecycleDriverTests: XCTestCase {
     XCTAssertEqual(cancelled, 1, "Zero leaves the timer alone")
   }
 
+  func testOnlyDirtyOwnersRunAfterEffectsAndAfterSchedulingWake() {
+    let owner = driver()
+    var events: [UInt32] = []
+    owner.effect = { events.append($0) }
+    owner.dirtyOwner = { bit in
+      XCTAssertEqual(self.timers.last?.0, 0.017)
+      events.append(bit)
+    }
+    var result = VaultLifecycleResult()
+    result.wake_ms = 17
+    result.effects = VAULT_LIFECYCLE_EFFECT_COVER
+    result.dirty_owners = VAULT_DIRTY_SETTINGS
+    owner.apply(result)
+    XCTAssertEqual(events, [VAULT_LIFECYCLE_EFFECT_COVER, VAULT_DIRTY_SETTINGS])
+    events.removeAll()
+    result.effects = 0
+    result.dirty_owners = VAULT_DIRTY_SWITCH | VAULT_DIRTY_REVEAL
+    owner.apply(result)
+    XCTAssertEqual(events, [VAULT_DIRTY_REVEAL, VAULT_DIRTY_SWITCH])
+  }
+
   func testEveryWaitingCallerGetsTheOneAnswerForItsTicket() {
     let owner = driver()
     var replies: [String] = []
-    let waiting = VaultLifecycleResult(status: 0, effects: 0, reply: 0, flags: 0, ticket: 9, wake_ms: 10)
+    let waiting = VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 0, flags: 0, ticket: 9, wake_ms: 10)
     owner.answer(waiting) { replies.append("a\($0)") }
     owner.answer(waiting) { replies.append("b\($0)") }
-    owner.answer(VaultLifecycleResult(status: 0, effects: 0, reply: 2, flags: 0, ticket: 0, wake_ms: 0)) { replies.append("c\($0)") }
+    owner.answer(VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 2, flags: 0, ticket: 0, wake_ms: 0)) { replies.append("c\($0)") }
     XCTAssertEqual(replies, ["c2"], "A refusal answers at once")
     // A reply on another event is never for a ticket, even if its argument matches.
-    script[VAULT_LIFECYCLE_BACKGROUND] = VaultLifecycleResult(status: 9, effects: 0, reply: 3, flags: 0, ticket: 0, wake_ms: 10)
+    script[VAULT_LIFECYCLE_BACKGROUND] = VaultLifecycleResult(status: 9, effects: 0, dirty_owners: 0, reply: 3, flags: 0, ticket: 0, wake_ms: 10)
     owner.didEnterBackground()
     XCTAssertEqual(replies, ["c2"])
-    script[VAULT_LIFECYCLE_WAKE] = VaultLifecycleResult(status: 0, effects: 0, reply: 1, flags: 0, ticket: 0, wake_ms: 0)
+    script[VAULT_LIFECYCLE_WAKE] = VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 1, flags: 0, ticket: 0, wake_ms: 0)
     timers.last?.1(); timers.last?.1()
     XCTAssertEqual(replies, ["c2", "a1", "b1"])
     XCTAssertEqual(sent.filter { $0.event == VAULT_LIFECYCLE_WAKE }.map(\.arg), [9, 0])
@@ -344,9 +365,9 @@ final class LifecycleDriverTests: XCTestCase {
 
   func testTheWorkerStepRunsOnceAndItsResultSchedulesTheNextWake() {
     let owner = driver()
-    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult(status: 0, effects: 0, reply: 0,
+    script[VAULT_LIFECYCLE_LOCK_NOW] = VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 0,
       flags: VAULT_LIFECYCLE_FLAG_DRAIN, ticket: 0, wake_ms: 0)
-    script[VAULT_LIFECYCLE_DRAIN] = VaultLifecycleResult(status: 0, effects: 0, reply: 0, flags: 0, ticket: 0, wake_ms: 1)
+    script[VAULT_LIFECYCLE_DRAIN] = VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 0, flags: 0, ticket: 0, wake_ms: 1)
     owner.lockImmediately()
     XCTAssertTrue(owner.draining)
     let stepped = expectation(for: NSPredicate { _, _ in self.timers.count == 1 }, evaluatedWith: nil)
@@ -361,7 +382,7 @@ final class LifecycleDriverTests: XCTestCase {
     let owner = driver()
     let applied = expectation(description: "effect ran on main")
     owner.effect = { _ in XCTAssertTrue(Thread.isMainThread); applied.fulfill() }
-    script[VAULT_LIFECYCLE_ADMISSION] = VaultLifecycleResult(status: 0, effects: 1, reply: 0, flags: 0, ticket: 0, wake_ms: 0)
+    script[VAULT_LIFECYCLE_ADMISSION] = VaultLifecycleResult(status: 0, effects: 1, dirty_owners: 0, reply: 0, flags: 0, ticket: 0, wake_ms: 0)
     let checked = expectation(description: "worker got its answer")
     DispatchQueue.global().async { XCTAssertFalse(owner.admitsProtectedWork()); checked.fulfill() }
     wait(for: [checked, applied], timeout: 2)
@@ -507,7 +528,7 @@ final class ProtectionCallbackTests: XCTestCase {
 
 private func securityLifecycle(_ status: UInt32 = 0, flags: UInt32 = 0,
                                ticket: UInt64 = 0) -> VaultLifecycleResult {
-  VaultLifecycleResult(status: status, effects: 0, reply: 0, flags: flags,
+  VaultLifecycleResult(status: status, effects: 0, dirty_owners: 0, reply: 0, flags: flags,
                        ticket: ticket, wake_ms: 0)
 }
 

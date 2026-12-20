@@ -113,26 +113,7 @@ fn snapshot_packet(env: &JNIEnv<'_>, payload: &[u8]) -> jbyteArray {
 // ---------------------------------------------------------------------------
 
 fn setup_snapshot_bytes(value: crate::VaultSetupSnapshot) -> [u8; 80] {
-    let mut packet = [0u8; 80];
-    packet[0..8].copy_from_slice(&value.ticket.to_be_bytes());
-    packet[8..12].copy_from_slice(&value.phase.to_be_bytes());
-    packet[12..16].copy_from_slice(&value.action.to_be_bytes());
-    packet[16..20].copy_from_slice(&value.revision.to_be_bytes());
-    packet[20..24].copy_from_slice(&value.outcome.to_be_bytes());
-    packet[24..28].copy_from_slice(&value.mode.to_be_bytes());
-    packet[28..32].copy_from_slice(&value.method.to_be_bytes());
-    packet[32..36].copy_from_slice(&value.feedback.to_be_bytes());
-    packet[36..40].copy_from_slice(&value.round.to_be_bytes());
-    packet[40..44].copy_from_slice(&value.tries_left.to_be_bytes());
-    packet[44..48].copy_from_slice(&value.quiz_end.to_be_bytes());
-    packet[48..52].copy_from_slice(&value.cleanup.to_be_bytes());
-    packet[52..56].copy_from_slice(&value.refusal.to_be_bytes());
-    packet[56..60].copy_from_slice(&value.flags.to_be_bytes());
-    packet[60..64].copy_from_slice(&value.saving_revision.to_be_bytes());
-    packet[64..68].copy_from_slice(&value.reserved.to_be_bytes());
-    // bytes 68..72 are struct padding in the C ABI.
-    packet[72..80].copy_from_slice(&value.retry_delay_ms.to_be_bytes());
-    packet
+    value.android_packet()
 }
 
 #[unsafe(no_mangle)]
@@ -400,18 +381,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_setupErased<'loca
 // ---------------------------------------------------------------------------
 
 fn extra_snapshot_bytes(value: crate::VaultExtraWordSnapshot) -> [u8; 56] {
-    let mut packet = [0u8; 56];
-    packet[0..8].copy_from_slice(&value.ticket.to_be_bytes());
-    packet[8..12].copy_from_slice(&value.phase.to_be_bytes());
-    packet[12..16].copy_from_slice(&value.action.to_be_bytes());
-    packet[16..20].copy_from_slice(&value.revision.to_be_bytes());
-    packet[20..24].copy_from_slice(&value.outcome.to_be_bytes());
-    packet[24..28].copy_from_slice(&value.feedback.to_be_bytes());
-    packet[28..32].copy_from_slice(&value.flags.to_be_bytes());
-    packet[32..40].copy_from_slice(&value.close_ticket.to_be_bytes());
-    packet[40..48].copy_from_slice(&value.reserved.to_be_bytes());
-    packet[48..56].copy_from_slice(&value.retry_delay_ms.to_be_bytes());
-    packet
+    value.android_packet()
 }
 
 #[unsafe(no_mangle)]
@@ -697,16 +667,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_extraWordEffectsD
 // ---------------------------------------------------------------------------
 
 fn addition_snapshot_bytes(value: crate::VaultAdditionSnapshot) -> [u8; 40] {
-    let mut packet = [0u8; 40];
-    packet[0..8].copy_from_slice(&value.ticket.to_be_bytes());
-    packet[8..12].copy_from_slice(&value.phase.to_be_bytes());
-    packet[12..16].copy_from_slice(&value.action.to_be_bytes());
-    packet[16..20].copy_from_slice(&value.revision.to_be_bytes());
-    packet[20..24].copy_from_slice(&value.outcome.to_be_bytes());
-    packet[24..28].copy_from_slice(&value.flags.to_be_bytes());
-    packet[28..32].copy_from_slice(&value.reserved.to_be_bytes());
-    packet[32..40].copy_from_slice(&value.retry_delay_ms.to_be_bytes());
-    packet
+    value.android_packet()
 }
 
 #[unsafe(no_mangle)]

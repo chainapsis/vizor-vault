@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run independent host checks with separate logs, outside the evidence gate."""
 import argparse
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
@@ -27,8 +28,10 @@ def run(directory, task):
     name, args = task
     log = directory / (name + ".log")
     start = time.monotonic()
+    environment = dict(os.environ)
+    environment.pop("PYTHONOPTIMIZE", None)
     with log.open("wb") as output:
-        result = subprocess.run([sys.executable, "-B", *args], cwd=ROOT,
+        result = subprocess.run([sys.executable, "-E", "-B", *args], cwd=ROOT, env=environment,
                                 stdout=output, stderr=subprocess.STDOUT)
     ok = result.returncode == 0
     # The native status script uses explicit expectations instead of unittest.

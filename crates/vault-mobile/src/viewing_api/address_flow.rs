@@ -37,7 +37,7 @@ pub const LIFECYCLE_EFFECT_FLOW_COVER: u32 = 1 << 19;
 /// `EFFECTS_DONE`.
 pub const LIFECYCLE_EFFECT_FLOW_RETIRE: u32 = 1 << 20;
 /// Read the snapshot and answer whoever it settles.
-pub const LIFECYCLE_EFFECT_FLOW_CHANGED: u32 = 1 << 21;
+pub const SCAN_SIGNAL_FLOW_CHANGED: u32 = 1 << 21;
 
 /// No such flow.
 pub const FLOW_NONE: u32 = 0;
@@ -265,32 +265,45 @@ fn start(owner: &mut ViewingOwner, facts: u32, ticket: u64) -> Result<(), VaultN
 }
 
 /// One flow event. A stale or foreign ticket changes nothing and locks nothing.
-pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLifecycleResult {
-    let _network_entry = crate::network_api::entry();
+pub(super) fn event_locked(
+    owner: Option<&mut ViewingOwner>,
+    post: &mut super::lifecycle::PostLockActions,
+    event: u32,
+    now_ms: u64,
+    facts: u32,
+    ticket: u64,
+) -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
-    let Ok(mut owner) = healthy_lock() else {
+    let Some(owner) = owner else {
         // Native must still conceal what it shows. Its report asks for no more.
         result.status = VaultNativeStatus::Internal;
-        result.effects = LIFECYCLE_EFFECT_FLOW_CHANGED;
+        result.merge_scan(SCAN_SIGNAL_FLOW_CHANGED);
         if event != LIFECYCLE_EFFECTS_DONE {
-            result.effects |= CLOSE_EFFECTS;
+            result.merge_scan(CLOSE_EFFECTS);
         }
         return result;
     };
     if event == LIFECYCLE_SCAN_START {
-        match start(&mut owner, facts, ticket) {
+        match start(owner, facts, ticket) {
             Ok(()) => {}
             Err(status) => result.status = status,
         }
         return result;
     }
-    let session = step(&mut owner, event, now_ms, facts, ticket, &mut result);
+    let session = step(owner, event, now_ms, facts, ticket, &mut result);
     if result.effects & LIFECYCLE_EFFECT_ADDRESS_VERIFY != 0 {
-        wait(&mut owner, now_ms, &mut result);
+        wait(owner, now_ms, &mut result);
     }
-    drop(owner);
-    drop(session);
+    post.session = Some(session);
     result
+}
+
+#[cfg(test)]
+pub(super) fn event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
+    let _network_entry = crate::network_api::entry();
+    let mut post = super::lifecycle::PostLockActions::default();
+    let mut owner = healthy_lock().ok();
+    event_locked(owner.as_deref_mut(), &mut post, event, now_ms, facts, arg)
 }
 
 fn step(
@@ -320,7 +333,7 @@ fn step(
                 flow.phase = FLOW_VERIFYING;
                 flow.expires = now_ms.saturating_add(crate::SESSION_TIMEOUT.as_millis() as u64);
                 flow.worker = true;
-                result.effects |= LIFECYCLE_EFFECT_ADDRESS_VERIFY;
+                result.merge_scan(LIFECYCLE_EFFECT_ADDRESS_VERIFY);
             }
         },
         LIFECYCLE_SCAN_CANCEL if flow.open() => {
@@ -329,7 +342,7 @@ fn step(
         LIFECYCLE_FLOW_END if flow.open() => ends = Some((VaultNativeStatus::Ok, true)),
         LIFECYCLE_FLOW_END if !flow.covered => {
             flow.covered = true;
-            result.effects |= LIFECYCLE_EFFECT_FLOW_COVER;
+            result.merge_scan(LIFECYCLE_EFFECT_FLOW_COVER);
         }
         LIFECYCLE_WORK_FAILED if flow.open() => {
             ends = Some((VaultNativeStatus::InvalidHandle, true));
@@ -355,7 +368,7 @@ fn step(
                     Some(refusal) => ends = Some((refusal, true)),
                     None => {
                         flow.phase = FLOW_PRESENTING;
-                        result.effects |= LIFECYCLE_EFFECT_FLOW_CHANGED;
+                        result.merge_scan(SCAN_SIGNAL_FLOW_CHANGED);
                     }
                 }
             }
@@ -368,7 +381,7 @@ fn step(
     let session = match ends {
         Some((refusal, cover)) => {
             let (effects, session) = close(owner, refusal, cover);
-            result.effects |= effects;
+            result.merge_scan(effects);
             session
         }
         None => SessionState::Idle,
@@ -392,7 +405,7 @@ fn settle(owner: &mut ViewingOwner, fault: bool, result: &mut VaultLifecycleResu
     if fault {
         flow.refusal = VaultNativeStatus::Internal;
         if !std::mem::replace(&mut flow.covered, true) {
-            result.effects |= LIFECYCLE_EFFECT_FLOW_COVER;
+            result.merge_scan(LIFECYCLE_EFFECT_FLOW_COVER);
         }
         owner
             .session_control
@@ -400,26 +413,25 @@ fn settle(owner: &mut ViewingOwner, fault: bool, result: &mut VaultLifecycleResu
     }
     if flow.phase == FLOW_CLOSING && flow.retired && !flow.worker {
         flow.phase = FLOW_DRAINED;
-        result.effects |= LIFECYCLE_EFFECT_FLOW_CHANGED;
+        result.merge_scan(SCAN_SIGNAL_FLOW_CHANGED);
     }
     if flow.phase == FLOW_DRAINED && flow.hidden {
         flow.phase = FLOW_CLOSED;
-        result.effects |= LIFECYCLE_EFFECT_FLOW_CHANGED;
+        result.merge_scan(SCAN_SIGNAL_FLOW_CHANGED);
     }
 }
 
 /// Every other lifecycle event ends with this. It closes a flow whose ticket
 /// that event retired or whose deadline passed, and repeats lost effects.
-pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        if result.effects != 0 {
-            result.effects |= CLOSE_EFFECTS | LIFECYCLE_EFFECT_FLOW_CHANGED;
-        }
-        return;
-    };
+pub(super) fn follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    post: &mut super::lifecycle::PostLockActions,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
     let resend = std::mem::take(&mut owner.address_flows.resend);
     if resend {
-        result.effects |= LIFECYCLE_EFFECT_FLOW_CHANGED;
+        result.merge_scan(SCAN_SIGNAL_FLOW_CHANGED);
     }
     let Some(flow) = owner.address_flows.current.as_ref() else {
         return;
@@ -433,14 +445,13 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     };
     let session = match refusal {
         // Lost effects leave native in an unknown place, so start over.
-        _ if resend && flow.open() => close(&mut owner, VaultNativeStatus::Internal, true),
+        _ if resend && flow.open() => close(owner, VaultNativeStatus::Internal, true),
         _ if resend => (CLOSE_EFFECTS, SessionState::Idle),
-        Some(refusal) if flow.open() => close(&mut owner, refusal, true),
+        Some(refusal) if flow.open() => close(owner, refusal, true),
         _ => return,
     };
-    result.effects |= session.0;
-    drop(owner);
-    drop(session);
+    result.merge_scan(session.0);
+    post.session = Some(session.1);
 }
 
 /// The ticket's every resource drained, so no flow can outlive it.
@@ -506,20 +517,25 @@ fn empty_snapshot(phase: u32, refusal: u32) -> VaultFlowSnapshot {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_flow_snapshot(ticket: u64) -> VaultFlowSnapshot {
-    let Ok(mut owner) = healthy_lock() else {
-        return empty_snapshot(FLOW_DRAINED, VaultNativeStatus::Internal as u32);
-    };
-    if let Some(flow) = owner.address_flows.exact(ticket) {
-        return VaultFlowSnapshot {
-            phase: flow.phase,
-            refusal: flow.refusal as u32,
-            ..empty_snapshot(0, 0)
-        };
-    }
-    if let Some(snapshot) = owner.unified_flows.snapshot(ticket) {
-        return snapshot;
-    }
-    empty_snapshot(FLOW_NONE, 0)
+    crate::ffi_guard(
+        || {
+            let Ok(mut owner) = healthy_lock() else {
+                return empty_snapshot(FLOW_DRAINED, VaultNativeStatus::Internal as u32);
+            };
+            if let Some(flow) = owner.address_flows.exact(ticket) {
+                return VaultFlowSnapshot {
+                    phase: flow.phase,
+                    refusal: flow.refusal as u32,
+                    ..empty_snapshot(0, 0)
+                };
+            }
+            if let Some(snapshot) = owner.unified_flows.snapshot(ticket) {
+                return snapshot;
+            }
+            empty_snapshot(FLOW_NONE, 0)
+        },
+        || empty_snapshot(FLOW_DRAINED, VaultNativeStatus::Internal as u32),
+    )
 }
 
 #[cfg(test)]
@@ -539,13 +555,18 @@ pub unsafe extern "C" fn vault_flow_fragment(
     bytes: *const u8,
     len: usize,
 ) -> VaultLifecycleResult {
-    // SAFETY: This entry forwards the caller's pointer and length contract.
-    let mut result = unsafe { flow_fragment(ticket, bytes, len) };
-    super::camera::follow_clocked(&mut result);
-    if result.reply == 0 {
-        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
-    }
-    result
+    crate::ffi_guard(
+        || {
+            // SAFETY: This entry forwards the caller's pointer and length contract.
+            let mut result = unsafe { flow_fragment(ticket, bytes, len) };
+            super::camera::follow_clocked(&mut result);
+            if result.reply == 0 {
+                result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
+            }
+            result
+        },
+        || VaultLifecycleResult::fail_closed(crate::VaultNativeStatus::Internal),
+    )
 }
 
 /// # Safety
@@ -619,7 +640,7 @@ pub(super) fn fragment_bytes(
             return result;
         }
         result.status = VaultNativeStatus::Internal;
-        result.effects = CLOSE_EFFECTS | LIFECYCLE_EFFECT_FLOW_CHANGED;
+        result.merge_scan(CLOSE_EFFECTS | SCAN_SIGNAL_FLOW_CHANGED);
         return result;
     };
     // The camera admission this frame passed already read the foreground.
@@ -679,7 +700,7 @@ pub(super) fn fragment_bytes(
         }
         Err(refusal) => {
             let (effects, session) = close(&mut owner, refusal, true);
-            result.effects = effects;
+            result.merge_scan(effects);
             result.reply = super::camera::VAULT_CAMERA_FRAME_PROGRESS;
             session
         }
@@ -694,38 +715,44 @@ pub(super) fn fragment_bytes(
 /// refuses its late result.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_address_verify(ticket: u64) -> address_api::VaultAddressVerificationResult {
-    let claimed = healthy_lock().and_then(|mut owner| {
-        let flow = owner
-            .address_flows
-            .exact(ticket)
-            .filter(|flow| flow.phase == FLOW_VERIFYING && !flow.claimed)
-            .ok_or(VaultNativeStatus::InvalidHandle)?;
-        flow.claimed = true;
-        let candidate =
-            native_api::with_owner(|session| session.address_take_candidate(&flow.handle))??;
-        Ok((flow.handle.clone(), flow.network, candidate))
-    });
-    let (handle, network, candidate) = match claimed {
-        Ok(claimed) => claimed,
-        Err(status) => return address_api::VaultAddressVerificationResult::failure(status),
-    };
-    let mut result = address_api::verify(&handle, &candidate);
-    drop(candidate);
-    let expected = match network {
-        NetworkId::Mainnet => 1,
-        NetworkId::Testnet => 2,
-    };
-    if result.status == VaultNativeStatus::Ok && result.active_network != expected {
-        result = address_api::VaultAddressVerificationResult::failure(
-            VaultNativeStatus::NetworkMismatch,
-        );
-    }
-    if let Ok(mut owner) = healthy_lock()
-        && let Some(flow) = owner.address_flows.exact(ticket)
-    {
-        flow.outcome = Some(result.status);
-    }
-    result
+    crate::ffi_guard(
+        || {
+            let claimed = healthy_lock().and_then(|mut owner| {
+                let flow = owner
+                    .address_flows
+                    .exact(ticket)
+                    .filter(|flow| flow.phase == FLOW_VERIFYING && !flow.claimed)
+                    .ok_or(VaultNativeStatus::InvalidHandle)?;
+                flow.claimed = true;
+                let candidate = native_api::with_owner(|session| {
+                    session.address_take_candidate(&flow.handle)
+                })??;
+                Ok((flow.handle.clone(), flow.network, candidate))
+            });
+            let (handle, network, candidate) = match claimed {
+                Ok(claimed) => claimed,
+                Err(status) => return address_api::VaultAddressVerificationResult::failure(status),
+            };
+            let mut result = address_api::verify(&handle, &candidate);
+            drop(candidate);
+            let expected = match network {
+                NetworkId::Mainnet => 1,
+                NetworkId::Testnet => 2,
+            };
+            if result.status == VaultNativeStatus::Ok && result.active_network != expected {
+                result = address_api::VaultAddressVerificationResult::failure(
+                    VaultNativeStatus::NetworkMismatch,
+                );
+            }
+            if let Ok(mut owner) = healthy_lock()
+                && let Some(flow) = owner.address_flows.exact(ticket)
+            {
+                flow.outcome = Some(result.status);
+            }
+            result
+        },
+        || address_api::VaultAddressVerificationResult::failure(crate::VaultNativeStatus::Internal),
+    )
 }
 
 #[cfg(test)]

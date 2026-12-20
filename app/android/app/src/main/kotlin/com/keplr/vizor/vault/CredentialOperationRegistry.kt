@@ -181,8 +181,15 @@ internal class CredentialOperationRegistry(
     fun nativeChanged() {
         if (detached) return
         native?.nativeChanged()
-        slot?.nativeChanged()
         setup?.nativeChanged()
+    }
+    fun slotChanged(owner: Int) {
+        if (detached) return
+        val active = slot
+        when (owner) {
+            DirtyOwner.SETTINGS -> (active as? NativeSettingsOperation)?.nativeChanged()
+            DirtyOwner.PRESENTATION -> (active as? NativePresentationWriteOperation)?.nativeChanged()
+        }
     }
     override fun engineDetached() {
         if (detached) return

@@ -20,6 +20,19 @@ internal class CoveragePromptDevice(private val activity: E2EMainActivity) : Bio
             generateKey()
         }
 
+    // Only the emulator prompt is simulated. The challenge key must still
+    // be the generated, non-exportable AndroidKeyStore key for this record.
+    override fun verifyKey(alias: String, key: SecretKey) {
+        val factory = javax.crypto.SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
+        val info = factory.getKeySpec(key, android.security.keystore.KeyInfo::class.java)
+            as android.security.keystore.KeyInfo
+        check(info.keystoreAlias == alias && info.origin == KeyProperties.ORIGIN_GENERATED)
+        check(key.encoded == null && key.algorithm == KeyProperties.KEY_ALGORITHM_AES && info.keySize == 256)
+        check(info.purposes == (KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT))
+        check(info.blockModes.singleOrNull() == KeyProperties.BLOCK_MODE_GCM)
+        check(info.encryptionPaddings.singleOrNull() == KeyProperties.ENCRYPTION_PADDING_NONE)
+    }
+
     override fun prompt(signal: CancellationSignal, respond: (Boolean) -> Unit) {
         activity.mainExecutor.execute {
             prompts++

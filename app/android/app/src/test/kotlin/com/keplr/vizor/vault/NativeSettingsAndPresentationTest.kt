@@ -583,12 +583,12 @@ class NativeSettingsAndPresentationTest {
                     return backend.snapshot(ticket)
                 }
                 override fun ackAction(ticket: Long, revision: Int, nowMs: Long): LifecycleResult =
-                    LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, status = VaultStatusCode.OK)
+                    LifecycleResult(dirtyOwners = DirtyOwner.SETTINGS, status = VaultStatusCode.OK)
             },
             onTerminal = { terminal = it },
         )
         effects.onApply = { result ->
-            if ((result.effects and LifecycleEffect.CREDENTIAL_CHANGED) != 0) op.nativeChanged()
+            if ((result.dirtyOwners and DirtyOwner.SETTINGS) != 0) op.nativeChanged()
         }
         backend.enqueue(
             NativePresentationWriteSnapshot(15, 0, 1, PresentationWriteOutcome.CANCELLED, 0, 0L),

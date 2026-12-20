@@ -290,7 +290,7 @@ review and action budgets. The actual encoder frame count is authoritative.
 
 Before review, project exact canonical byte count and `UrFragmentEncoder` frame
 count. Finish encodes real signatures, requires those two counts to match,
-generates real frames serially and rejects any side above 117. Projected maximum
+selects the exact QR version for every primary fragment and rejects any side above 117. Projected maximum
 side is informational and may differ from real maximum side. Response metadata
 is at most 4 KiB of JSON and has no frame list. No eager flat/batch/linked
 response is a product fallback.
@@ -322,8 +322,8 @@ including repeats in 512 total slots across all cycles so that two passes
 fit the attempt budget. Restart playback after the last group.
 The `repairFrameCount` includes primary repeats. For example, the 40- and
 120-frame cycles leave 352 slots. With m = 6, 58 complete groups use 290
-repairs and 58 repeats for 348 slots. Finish also renders the
-widest tail frame, the one with the largest sequence number, into the maximum
+repairs and 58 repeats for 348 slots. Finish also includes the
+widest tail frame, the one with the largest sequence number, in the maximum
 side. **Scan not working?** cycles stay pure. Rust sends the schedule in the
 response metadata, as `coarserFrameCounts` and `repairFrameCount`. Kotlin and
 Swift pass it on unchanged, and Rust refuses a slot outside it. Dart looks slots
@@ -342,6 +342,7 @@ cycles are 40/118, with no 100-byte cycle. The primary player goes directly
 from its primary frames to the repair tail; coarser slots are selected only
 through the density action, not inserted into primary playback.
 
+Response matrices use row-major MSB-first packed bits with zero padding in the last byte.
 Flutter strictly parses native matrices for the immutable response. Deliberate
 scan acknowledgement/discard clears modules before exact revoke, rendered-hidden
 frame and matching ACK; only successful cleanup permits another request.

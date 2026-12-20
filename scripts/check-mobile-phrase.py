@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Exercise native-only recovery viewing using the public confirmed vault."""
 
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 import argparse
 import ctypes
 import hashlib

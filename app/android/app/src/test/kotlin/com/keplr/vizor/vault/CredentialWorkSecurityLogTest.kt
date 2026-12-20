@@ -47,7 +47,7 @@ internal class StrictFakeSecurityLogOwner {
     private fun validDay(day: Int) = day in 0..VaultLimits.SECURITY_LOG_MAX_DAY
 
     private fun packet(status: Int, flags: Int = 0, ticket: Long = 0): ByteArray =
-        ByteBuffer.allocate(32).putInt(status).putInt(0).putInt(0).putInt(flags).putLong(ticket).putLong(0).array()
+        ByteBuffer.allocate(36).putInt(status).putInt(0).putInt(0).putInt(0).putInt(flags).putLong(ticket).putLong(0).array()
 
     private fun kindForSource(source: Int): Int? = when (source) {
         SecuritySource.SETUP_CREATED -> SecurityEventKind.CREATED.tag

@@ -783,7 +783,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "python3 \"$SRCROOT/../../scripts/prepare-ios-app-e2e.py\"";
+			shellScript = "env -u PYTHONOPTIMIZE python3 -I \"$SRCROOT/../../scripts/prepare-ios-app-e2e.py\"";
 		};
 		7D5345414C00000300000001 /* Build Vault Mobile Native */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -816,7 +816,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "/bin/sh \"$FLUTTER_ROOT/packages/flutter_tools/bin/xcode_backend.sh\" build";
+			shellScript = "/bin/sh \"$FLUTTER_ROOT/packages/flutter_tools/bin/xcode_backend.sh\" build || exit 1\n\"$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart\" \"--packages=$FLUTTER_ROOT/packages/flutter_tools/.dart_tool/package_config.json\" \"$SRCROOT/../../scripts/filter-scene-assets.dart\" ios \"$BUILT_PRODUCTS_DIR/App.framework/flutter_assets\"";
 		};
 /* End PBXShellScriptBuildPhase section */
 

@@ -369,7 +369,14 @@ pub struct SignatureLocation {
     pub action_index: u32,
 }
 
+/// Resolved transaction produced during exact revalidation only.
+pub enum RevalidatedTransaction {
+    Legacy(Box<Pczt>),
+    V7(Box<pczt::v3::Pczt>),
+}
+
 pub struct ValidatedSpend {
+    resolved: Option<RevalidatedTransaction>,
     exact_pczt: Zeroizing<Vec<u8>>,
     policy: SpendPolicy,
     request_id: RequestId,
@@ -417,6 +424,11 @@ pub(crate) fn spend_preflight_error(error: crate::Error) -> SpendError {
 }
 
 impl ValidatedSpend {
+    /// Transfers the revalidated transaction once, without retaining it during review.
+    pub fn take_revalidated_transaction(&mut self) -> Result<RevalidatedTransaction, SpendError> {
+        self.resolved.take().ok_or(SpendError::ReviewBinding)
+    }
+
     pub fn pczt(&self) -> &[u8] {
         &self.exact_pczt
     }
@@ -695,7 +707,14 @@ pub(crate) fn validate_spend_with_transparent_context(
     transparent: &TransparentAccountContext,
     scope: SpendScope,
 ) -> Result<ValidatedSpend, SpendError> {
-    validate_spend_request_with_transparent(policy, request, account, scope, Some(transparent))
+    validate_spend_request_with_transparent(
+        policy,
+        request,
+        account,
+        scope,
+        Some(transparent),
+        false,
+    )
 }
 
 fn validate_spend_request_with_transparent<R: SpendRequestView>(
@@ -704,6 +723,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     account: &AccountContext,
     scope: SpendScope,
     transparent_context: Option<&TransparentAccountContext>,
+    retain_resolved: bool,
 ) -> Result<ValidatedSpend, SpendError> {
     policy.validate()?;
     if request.network() != policy.network || account.network != policy.network {
@@ -719,6 +739,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
             return Err(SpendError::AccountMismatch);
         }
         let v7::V7Analysis {
+            pczt,
             mut review,
             facts,
             pq_claims,
@@ -726,6 +747,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         stabilize_review_size(&mut review, policy.max_review_cbor_bytes)?;
         let review_hash = ReviewHash::new(hash_review(&review)?);
         return Ok(ValidatedSpend {
+            resolved: retain_resolved.then(|| RevalidatedTransaction::V7(Box::new(pczt))),
             exact_pczt: Zeroizing::new(request.pczt().to_vec()),
             policy,
             request_id: request.request_id(),
@@ -1023,6 +1045,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     };
 
     Ok(ValidatedSpend {
+        resolved: retain_resolved.then(|| RevalidatedTransaction::Legacy(Box::new(pczt))),
         exact_pczt: Zeroizing::new(request.pczt().to_vec()),
         policy,
         request_id: request.request_id(),
@@ -1055,6 +1078,7 @@ fn revalidate_validated_spend(validated: &ValidatedSpend) -> Result<ValidatedSpe
         &validated.account,
         validated.review.scope.clone(),
         validated.transparent_context.as_ref(),
+        true,
     )?;
     if RevalidationBinding::from(&fresh) != expected {
         return Err(SpendError::ReviewBinding);

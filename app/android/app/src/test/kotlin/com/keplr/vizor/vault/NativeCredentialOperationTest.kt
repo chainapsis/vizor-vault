@@ -175,7 +175,7 @@ class NativeCredentialOperationTest {
             beginExpectedPolicies += expectedPolicy; beginFacts += facts; beginClocks += clock.copyOf()
             snap = NativeCredentialSnapshot(ticket, beginAction, beginRevision, beginOutcome)
             beginBehavior?.let { return it(ticket, kind, purpose, method) }
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = beginWakeMs)
+            return LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = beginWakeMs)
         }
 
         override fun submit(ticket: Long, token: ByteArray, nowMs: Long): LifecycleResult {
@@ -183,7 +183,7 @@ class NativeCredentialOperationTest {
             submittedTokens += token.any { it != 0.toByte() }
             submitBehavior?.let { return it(ticket, token, nowMs) }
             snap = snap.copy(action = 0, revision = snap.revision + 1, outcome = CredentialOutcome.COMPLETED)
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 60_000)
+            return LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 60_000)
         }
 
         override fun probe(
@@ -215,7 +215,7 @@ class NativeCredentialOperationTest {
         override fun promptDone(ticket: Long, reason: Int, nowMs: Long): LifecycleResult {
             promptDoneReasons += reason
             return promptDoneBehavior?.invoke(ticket, reason, nowMs)
-                ?: LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 120_000)
+                ?: LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 120_000)
         }
 
         override fun biometricDone(ticket: Long, revision: Int, outcome: Int, nowMs: Long): LifecycleResult {
@@ -242,7 +242,7 @@ class NativeCredentialOperationTest {
             snap = snap.copy(action = 0, revision = snap.revision + 1,
                 outcome = if (reason == CredentialReason.EXPIRED) CredentialOutcome.EXPIRED
                 else CredentialOutcome.CANCELLED)
-            return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            return LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
 
         override fun snapshot(ticket: Long): NativeCredentialSnapshot {
@@ -528,11 +528,11 @@ class NativeCredentialOperationTest {
             f.start(owner, kind = CredentialKind.DELETE, purpose = CredentialPurpose.DELETE)
             f.backend.submitBehavior = { ticket, _, _ ->
                 f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
             }
             f.backend.stepBehavior = { ticket, _ ->
                 f.backend.snap = NativeCredentialSnapshot(ticket, 0, 3, CredentialOutcome.COMPLETED)
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
             }
             f.effects.ensureStorageResult = storageAvailable
             f.submit(owner) {}
@@ -563,7 +563,7 @@ class NativeCredentialOperationTest {
         f.start(owner, kind = CredentialKind.DELETE, purpose = CredentialPurpose.DELETE)
         f.backend.submitBehavior = { ticket, _, _ ->
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         f.effects.ensureSecurityLogResult = false
         f.submit(owner) {}
@@ -591,12 +591,12 @@ class NativeCredentialOperationTest {
             expectedPolicy = CredentialSigningPolicy.THEN_BIOMETRICS)
         f.backend.submitBehavior = { ticket, _, _ ->
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.BIOMETRIC, 2, CredentialOutcome.NONE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         f.backend.biometricDoneBehavior = { ticket, revision, outcome, _ ->
             assertEquals(CredentialBiometric.INVALIDATED, outcome)
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.RETIRE_BIOMETRIC, 3, CredentialOutcome.NONE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         f.backend.workBehavior = { NativeCredentialWork(
             VaultStatusCode.OK, CredentialWork.BIOMETRIC_RETIRE, 3, 0, ByteArray(0),
@@ -608,7 +608,7 @@ class NativeCredentialOperationTest {
             f.backend.snap = NativeCredentialSnapshot(
                 ticket, 0, 4, CredentialOutcome.UNAVAILABLE_RETIRED,
             )
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         f.submit(owner) {}
         assertEquals(1, f.effects.biometricPrompts)
@@ -631,7 +631,7 @@ class NativeCredentialOperationTest {
         f.start(owner)
         f.backend.submitBehavior = { ticket, _, _ ->
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.ROOT_READ, 2, CredentialOutcome.NONE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         val identity = ByteArray(17) { if (it == 0) 1 else 3 }
         f.backend.workBehavior = {
@@ -659,7 +659,7 @@ class NativeCredentialOperationTest {
                 assertArrayEquals(byteArrayOf(0, 1), bytes)
                 f.backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
             }
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         f.submit(owner) {}
         f.drain()
@@ -683,7 +683,7 @@ class NativeCredentialOperationTest {
         f.start(owner)
         f.backend.submitBehavior = { ticket, _, _ ->
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.ROOT_READ, 2, CredentialOutcome.NONE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         f.backend.workBehavior = {
             // Late worker read reported an older revision.
@@ -694,7 +694,7 @@ class NativeCredentialOperationTest {
             assertEquals(CredentialWorkResult.FAILED, status)
             assertEquals(2, revision)
             f.backend.snap = NativeCredentialSnapshot(ticket, 0, 3, CredentialOutcome.STORAGE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         f.submit(owner) {}
         f.drain()
@@ -731,7 +731,7 @@ class NativeCredentialOperationTest {
                 CredentialPurpose.CONFIRM, CredentialMethod.PIN, CredentialFeedback.NONE, 0,
             )
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.PROMPT, 2, CredentialOutcome.NONE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 60_000)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 60_000)
         }
         val confirmReplies = mutableListOf<CredentialOperationStep>()
         assertNull(f.submit(owner, commit = true) { confirmReplies += it })
@@ -896,7 +896,7 @@ class NativeCredentialOperationTest {
         var probes = 0
         f.backend.submitBehavior = { ticket, _, _ ->
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.PROBE, 2, CredentialOutcome.NONE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         f.backend.probeBehavior = { ticket, _, _, _ ->
             probes++
@@ -904,10 +904,10 @@ class NativeCredentialOperationTest {
                 f.backend.snap = NativeCredentialSnapshot(
                     ticket, CredentialAction.PROBE, 3, CredentialOutcome.NONE, 35,
                 )
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 35)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 35)
             } else {
                 f.backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
             }
         }
         f.submit(owner) {}
@@ -935,17 +935,17 @@ class NativeCredentialOperationTest {
         f.start(owner)
         f.backend.submitBehavior = { ticket, _, _ ->
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         f.backend.stepBehavior = { ticket, _ ->
             if (f.backend.stepCalls == 1) {
                 f.backend.snap = NativeCredentialSnapshot(
                     ticket, CredentialAction.STEP, 3, CredentialOutcome.NONE, 10,
                 )
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 10)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 10)
             } else {
                 f.backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
             }
         }
         f.submit(owner) {}
@@ -974,15 +974,15 @@ class NativeCredentialOperationTest {
         f.start(owner)
         f.backend.submitBehavior = { ticket, _, _ ->
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 118_000)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 118_000)
         }
         f.backend.stepBehavior = { ticket, _ ->
             if (f.backend.stepCalls == 1) {
                 f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 3, CredentialOutcome.NONE)
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 118_000)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 118_000)
             } else {
                 f.backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
             }
         }
         f.submit(owner) {}
@@ -1023,22 +1023,22 @@ class NativeCredentialOperationTest {
         val token = (needs.single() as CredentialOperationStep.Need).fields()["token"] as ByteArray
         backend.submitBehavior = { ticket, _, _ ->
             backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 118_000)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 118_000)
         }
         backend.stepBehavior = { ticket, _ ->
             if (backend.stepCalls == 1) {
                 backend.snap = NativeCredentialSnapshot(
                     ticket, CredentialAction.STEP, 3, CredentialOutcome.NONE, 10,
                 )
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 10)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 10)
             } else {
                 backend.snap = NativeCredentialSnapshot(ticket, 0, 4, CredentialOutcome.COMPLETED)
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
             }
         }
         backend.cancelBehavior = { _, _, _ ->
             // ACK in flight keeps the pending STEP action; the wake timer must run it.
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 10)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 10)
         }
         owner.submit(CredentialOperationCommand.Submit(
             operation, token, WalletCredentialMethod.PIN,
@@ -1091,7 +1091,7 @@ class NativeCredentialOperationTest {
                 ticket, 0, 1, CredentialOutcome.CLEANUP_UNCERTAIN,
                 flags = NativeCredentialSnapshot.FLAG_RELEASE_PENDING,
             )
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 120_000)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 120_000)
         }
         var terminal = -1
         f.start(owner, onTerminal = { code, grant ->
@@ -1125,7 +1125,7 @@ class NativeCredentialOperationTest {
             latched.backend.snap = NativeCredentialSnapshot(
                 ticket, 0, 1, CredentialOutcome.CLEANUP_UNCERTAIN,
             )
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, wakeMs = 120_000)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL, wakeMs = 120_000)
         }
         var latchedTerminal = -1
         latched.start(latchedOwner, onTerminal = { code, grant ->
@@ -1154,11 +1154,11 @@ class NativeCredentialOperationTest {
             f.backend.grantRefused = true
             f.backend.submitBehavior = { ticket, _, _ ->
                 f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.STEP, 2, CredentialOutcome.NONE)
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
             }
             f.backend.stepBehavior = { ticket, _ ->
                 f.backend.snap = NativeCredentialSnapshot(ticket, 0, 3, CredentialOutcome.COMPLETED)
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
             }
             f.submit(owner) {}
             if (expired) owner.retire("expired") else owner.revoke {}
@@ -1271,7 +1271,7 @@ class NativeCredentialOperationTest {
             f.backend.snap = NativeCredentialSnapshot(
                 ticket, 0, 2, CredentialOutcome.COMPLETED_CHANGED_RETIRED,
             )
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         assertNull(f.submit(owner) { submitReplies += it })
         f.drain()
@@ -1355,7 +1355,7 @@ class NativeCredentialOperationTest {
                 CredentialPurpose.UNLOCK, CredentialMethod.PIN, CredentialFeedback.MISMATCH, 0,
             )
             f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.PROMPT, 2, CredentialOutcome.NONE)
-            LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
         }
         val replies = mutableListOf<CredentialOperationStep>()
         assertNull(f.submit(owner) { replies += it })
@@ -1386,7 +1386,7 @@ class NativeCredentialOperationTest {
             f.start(owner)
             f.backend.submitBehavior = { ticket, _, _ ->
                 f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.BIOMETRIC, 2, CredentialOutcome.NONE)
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
             }
             val retries = mutableListOf<CredentialOperationStep>()
             assertNull(f.submit(owner) { retries += it })
@@ -1397,7 +1397,7 @@ class NativeCredentialOperationTest {
                     CredentialPurpose.UNLOCK, CredentialMethod.PIN, expected.first, 0,
                 )
                 f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.PROMPT, 3, CredentialOutcome.NONE)
-                LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
             }
             f.effects.biometricCallback!!(outcome)
             f.drain()

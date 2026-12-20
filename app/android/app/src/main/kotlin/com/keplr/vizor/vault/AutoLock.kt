@@ -5,7 +5,6 @@ import android.content.Context
 import android.os.PowerManager
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.nio.ByteBuffer
 
 internal object AutoLockDelay {
     const val DEFAULT = 30
@@ -20,23 +19,22 @@ internal class PermissionSnapshot(
 ) {
     companion object {
         fun decode(packet: ByteArray?): PermissionSnapshot {
-            if (packet == null || packet.size != 20) return PermissionSnapshot()
-            val fields = ByteBuffer.wrap(packet).order(java.nio.ByteOrder.BIG_ENDIAN)
-            return PermissionSnapshot(fields.long, fields.int, fields.int, fields.int)
+            val fields = PermissionSnapshotPacket.decode(packet) ?: return PermissionSnapshot()
+            return PermissionSnapshot(fields.ticket, fields.phase, fields.requestCode, fields.outcome)
         }
     }
 }
 
 internal class LifecycleResult(val effects: Int = 0, val reply: Int = 0, val flags: Int = 0,
-    val ticket: Long = 0, val wakeMs: Long = 0, val status: Int = 0) {
+    val ticket: Long = 0, val wakeMs: Long = 0, val status: Int = 0, val dirtyOwners: Int = 0) {
     companion object {
         /** A lost result admits nothing, covers, and asks again. */
         val lost = LifecycleResult(LifecycleEffect.COVER or LifecycleEffect.RETIRE or LifecycleEffect.STOP or
             LifecycleEffect.PUBLISH, LifecycleReply.STORAGE, wakeMs = 1_000,
             status = VaultStatusCode.INTERNAL)
-        /** Packet: status, effects, reply, flags, ticket, wake milliseconds. */
-        fun decode(packet: ByteArray?) = packet?.takeIf { it.size == 32 }?.let(ByteBuffer::wrap)
-            ?.let { val status = it.int; LifecycleResult(it.int, it.int, it.int, it.long, it.long, status) } ?: lost
+        fun decode(packet: ByteArray?) = LifecycleResultPacket.decode(packet)?.let {
+            LifecycleResult(it.effects, it.reply, it.flags, it.ticket, it.wakeMs, it.status, it.dirtyOwners)
+        } ?: lost
     }
 }
 
@@ -54,6 +52,7 @@ internal class AndroidLifecycleDriver(
     interface Host {
         fun lifecycleFacts(): Int
         fun lifecycleEffect(effect: Int)
+        fun lifecycleOwner(owner: Int) {}
         fun lifecycleDrainApplied() {}
     }
     private val hosts = linkedSetOf<Host>()
@@ -159,9 +158,14 @@ internal class AndroidLifecycleDriver(
         }
         for (bit in 0 until Int.SIZE_BITS) if (result.effects and (1 shl bit) != 0) {
             val effect = 1 shl bit
-            if (effect == LifecycleEffect.CAMERA_CLOSE || effect == LifecycleEffect.CAMERA_CHANGED) {
+            if (effect == LifecycleEffect.CAMERA_CLOSE) {
                 RustCameraAdapter.effect(effect)
             } else (host?.let(::listOf) ?: hosts.toList()).forEach { it.lifecycleEffect(effect) }
+        }
+        for (bit in 0 until Int.SIZE_BITS) if (result.dirtyOwners and (1 shl bit) != 0) {
+            val owner = 1 shl bit
+            if (owner == DirtyOwner.CAMERA) RustCameraAdapter.sync()
+            else (host?.let(::listOf) ?: hosts.toList()).forEach { it.lifecycleOwner(owner) }
         }
         if (result.flags and LifecycleFlag.DRAIN != 0) scheduler.worker {
             val step = report(LifecycleEvent.DRAIN, 0, 0)

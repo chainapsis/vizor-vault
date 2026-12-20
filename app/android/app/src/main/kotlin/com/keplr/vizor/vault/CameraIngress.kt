@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
 import java.util.Locale
 import org.json.JSONObject
 
@@ -18,11 +17,9 @@ internal class CameraFrameResult(
     val expectedFragments: Int,
 ) {
     companion object {
-        fun decode(packet: ByteArray?): CameraFrameResult? {
-            if (packet == null || packet.size != 64) return null
-            val fields = ByteBuffer.wrap(packet); val status = fields.int
-            return CameraFrameResult(LifecycleResult(fields.int, fields.int, fields.int, fields.long, fields.long, status),
-                fields.int, fields.int, fields.int, fields.int, fields.long, fields.int, fields.int)
+        fun decode(packet: ByteArray?): CameraFrameResult? = CameraFrameResultPacket.decode(packet)?.let {
+            CameraFrameResult(LifecycleResult(it.effects, it.reply, it.flags, it.ticket, it.wakeMs, it.status, it.dirtyOwners),
+                it.outcome, it.error, it.errorStatus, it.purpose, it.claim, it.uniqueFragments, it.expectedFragments)
         }
     }
 }

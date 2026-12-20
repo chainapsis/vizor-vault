@@ -2,7 +2,7 @@ import Foundation
 
 /// Thin Swift relay over S6d `vault_protected_*`, `vault_protected_switch_*`,
 /// and `vault_protected_reveal_*`. Begins the slot before acquiring VAULT_FACT_ROOT,
-/// stores/reads plain ACCOUNT_REVEAL (intent=1, <=1536B) once, and syncs on bit 30.
+/// stores/reads plain ACCOUNT_REVEAL (intent=1, <=1536B) once, and syncs on the dirty bit.
 final class IOSRustProtectedRelay {
   struct Effects {
     let acquireRoot: () throws -> (owner: IOSVaultStorageGate.Owner, use: IOSVaultStorageGate.Use)
@@ -36,7 +36,7 @@ final class IOSRustProtectedRelay {
   private var cancelRetryTimer: (() -> Void)?
   private var scheduledRetryRevision: UInt32?
   private var syncing = false
-  private var syncAgain = false
+  private var pendingOwners: UInt32 = 0
 
   init(
     worker: DispatchQueue,
@@ -125,6 +125,23 @@ final class IOSRustProtectedRelay {
   func revealStep(ticket: UInt64, step: UInt32) -> VaultLifecycleResult {
     let res = vault_protected_reveal_step(ticket, step, nowMs()); applyResult(res); return res
   }
+  static func revealFailure(status: UInt32, outcome: UInt32) -> IOSVaultFailure {
+    if status != 0 || outcome == VAULT_PROTECTED_OUTCOME_STORAGE ||
+        outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN { return .storage }
+    return .cancelled
+  }
+
+  static func endFailedReveal(_ failure: IOSVaultFailure, gate: IOSVaultStorageGate,
+                              work: IOSPrivateWorkRegistration) -> IOSVaultFailure {
+    let confirmed = failure != .storage && !gate.hasCleanupFault
+    if !confirmed { gate.block() }
+    guard work.end(confirmed: confirmed), confirmed else {
+      gate.block()
+      return .storage
+    }
+    return failure
+  }
+
   func storeReveal(ticket: UInt64, bytes: UnsafeBufferPointer<UInt8>) -> VaultLifecycleResult {
     let res = vault_protected_reveal_store(ticket, bytes.baseAddress, bytes.count, nowMs())
     applyResult(res); return res
@@ -157,18 +174,20 @@ final class IOSRustProtectedRelay {
     return res
   }
 
-  // MARK: - Effect bit 30 sync (re-read snapshots including during terminal ack)
+  // MARK: - Snapshot and ACK delivery, including reentrant notifications
 
-  func sync() {
+  func sync(_ owners: UInt32 = VAULT_DIRTY_PROTECTED | VAULT_DIRTY_SWITCH | VAULT_DIRTY_REVEAL) {
     precondition(Thread.isMainThread)
-    if syncing { syncAgain = true; return }
+    pendingOwners |= owners & (VAULT_DIRTY_PROTECTED | VAULT_DIRTY_SWITCH | VAULT_DIRTY_REVEAL)
+    if syncing { return }
     syncing = true; defer { syncing = false }
-    repeat {
-      syncAgain = false
-      syncSlot()
-      syncSwitch()
-      syncReveal()
-    } while syncAgain
+    while pendingOwners != 0 {
+      let current = pendingOwners
+      pendingOwners = 0
+      if current & VAULT_DIRTY_PROTECTED != 0 { syncSlot() }
+      if current & VAULT_DIRTY_REVEAL != 0 { syncReveal() }
+      if current & VAULT_DIRTY_SWITCH != 0 { syncSwitch() }
+    }
   }
 
   private func scheduleWake(revision: UInt32, delayMs: UInt64) {
@@ -233,13 +252,13 @@ final class IOSRustProtectedRelay {
         applyResultOnMain(ack)
         #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
         if CoverageDevice.enabled && snap.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED &&
-            ack.status == 0 && ack.effects & (1 << 30) == 0 {
+            ack.status == 0 && ack.dirty_owners & VAULT_DIRTY_SWITCH == 0 {
           CoverageDevice.post("switch-acked")
         }
         #endif
       }
     }
-    if snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
+    if snap.action == VAULT_SWITCH_ACTION_RETIRE || snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
       activeSwitchTicket = 0; onSwitchSnapshot = nil
     }
   }
@@ -266,13 +285,13 @@ final class IOSRustProtectedRelay {
         applyResultOnMain(ack)
         #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
         if CoverageDevice.enabled && snap.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED &&
-            ack.status == 0 && ack.effects & (1 << 30) == 0 {
+            ack.status == 0 && ack.dirty_owners & VAULT_DIRTY_REVEAL == 0 {
           CoverageDevice.post("reveal-acked")
         }
         #endif
       }
     }
-    if snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
+    if snap.action == VAULT_REVEAL_ACTION_RETIRE || snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
       activeRevealTicket = 0; onRevealSnapshot = nil
     }
   }
@@ -284,6 +303,6 @@ final class IOSRustProtectedRelay {
 
   private func applyResultOnMain(_ result: VaultLifecycleResult) {
     effects.applyResult(result)
-    sync()
+    sync(result.dirty_owners)
   }
 }

@@ -15,6 +15,22 @@ QR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(QR)
 
 
+class ExportContractTests(unittest.TestCase):
+    def test_unguarded_c_and_jni_bodies_cannot_borrow_a_neighboring_guard(self):
+        for abi in ("C", "system"):
+            source = f'pub extern "{abi}" fn example() {{\n    // catch_unwind()\n}}\n'
+            guarded = 'pub extern "C" fn other() {\n    crate::ffi_guard(|| 1, || 0)\n}\n'
+            with self.assertRaisesRegex(AssertionError, "example"):
+                QR.mobile_abi.checked_exports(source + guarded)
+
+    def test_equal_width_field_swap_is_rejected(self):
+        packet = {"name": "Example", "hex": "0000000200000001", "c_size": 8,
+                  "fields": [{"name": "first", "width": 4, "offset": 0, "value": 1},
+                             {"name": "second", "width": 4, "offset": 4, "value": 2}]}
+        with self.assertRaises(AssertionError):
+            QR.mobile_abi.packet_assertions(packet)
+
+
 class ResponseScheduleTests(unittest.TestCase):
     def test_round_slots_allow_single_dense_cycle_and_bound_pairs(self):
         def slots(count, cycles, repair=0):

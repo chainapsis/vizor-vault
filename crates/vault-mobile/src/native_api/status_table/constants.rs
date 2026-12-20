@@ -128,11 +128,10 @@ fn groups() -> Vec<Group> {
             LIFECYCLE_EFFECT_LOCK_FAILED LIFECYCLE_EFFECT_EXPIRE_APPROVAL
             LIFECYCLE_EFFECT_CANCEL_APPROVAL LIFECYCLE_EFFECT_CLEANUP_DELAYED
             LIFECYCLE_EFFECT_CAMERA_CLOSE LIFECYCLE_EFFECT_ADDRESS_VERIFY
-            LIFECYCLE_EFFECT_FLOW_COVER LIFECYCLE_EFFECT_FLOW_RETIRE LIFECYCLE_EFFECT_FLOW_CHANGED
-            LIFECYCLE_EFFECT_PERMISSION_CHANGED
-            LIFECYCLE_EFFECT_UNIFIED_COVER LIFECYCLE_EFFECT_UNIFIED_RETIRE
-            LIFECYCLE_EFFECT_UNIFIED_CHANGED LIFECYCLE_EFFECT_CAMERA_CHANGED
-            LIFECYCLE_EFFECT_CREDENTIAL_CHANGED LIFECYCLE_EFFECT_SETUP_CHANGED),
+            LIFECYCLE_EFFECT_FLOW_COVER LIFECYCLE_EFFECT_FLOW_RETIRE
+            LIFECYCLE_EFFECT_UNIFIED_COVER LIFECYCLE_EFFECT_UNIFIED_RETIRE),
+        group!("ScanSignal","SCAN_SIGNAL_",SCAN_SIGNAL_FLOW_CHANGED SCAN_SIGNAL_PERMISSION_CHANGED SCAN_SIGNAL_UNIFIED_CHANGED SCAN_SIGNAL_CAMERA_CHANGED),
+        group!("DirtyOwner","DIRTY_",VAULT_DIRTY_CREDENTIAL VAULT_DIRTY_PROTECTED VAULT_DIRTY_REVEAL VAULT_DIRTY_SWITCH VAULT_DIRTY_SETTINGS VAULT_DIRTY_PRESENTATION VAULT_DIRTY_SETUP VAULT_DIRTY_EXTRA_WORD VAULT_DIRTY_ADDITION VAULT_DIRTY_CAMERA VAULT_DIRTY_PERMISSION VAULT_DIRTY_ADDRESS_FLOW VAULT_DIRTY_UNIFIED_FLOW),
         group!("CredentialKind", "CREDENTIAL_KIND_",
             VAULT_CREDENTIAL_KIND_UNLOCK VAULT_CREDENTIAL_KIND_DELETE
             VAULT_CREDENTIAL_KIND_SETUP VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
@@ -726,13 +725,7 @@ pub(super) fn kotlin(header: &str) -> String {
     for group in groups() {
         out.push_str(&format!("\ninternal object {} {{\n", group.kotlin));
         for (name, value) in group.rows {
-            // Kotlin clocks are Long. A u32 bit above Int.MAX_VALUE is emitted
-            // as the same signed Int bit so it matches `1 shl bit` switches.
-            let rendered = if value > i64::from(i32::MAX) as u64 && value <= u64::from(u32::MAX) {
-                format!("{}", value as u32 as i32)
-            } else {
-                value.to_string()
-            };
+            let rendered = value.to_string();
             let long = if name.ends_with("_MS") { "L" } else { "" };
             out.push_str(&format!("    const val {name} = {rendered}{long}\n"));
         }
@@ -754,13 +747,19 @@ pub(super) fn c() -> String {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn kotlin_effect_bit_31_is_a_signed_int() {
-        let text = super::kotlin("");
-        assert!(
-            text.contains("    const val SETUP_CHANGED = -2147483648\n"),
-            "{text}"
-        );
-        assert!(!text.contains("const val SETUP_CHANGED = 2147483648"));
+    fn dirty_owners_are_distinct_and_non_negative() {
+        let group = super::groups()
+            .into_iter()
+            .find(|g| g.kotlin == "DirtyOwner")
+            .unwrap();
+        let mut seen = 0;
+        for (_, bit) in group.rows {
+            assert!(bit.is_power_of_two() && bit <= i32::MAX as u64);
+            assert_eq!(seen & bit, 0);
+            seen |= bit;
+        }
+        assert_eq!(seen, (1 << 13) - 1);
+        assert!(!super::kotlin("").contains(" = -"));
     }
 
     #[test]

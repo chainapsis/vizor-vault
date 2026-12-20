@@ -345,6 +345,7 @@ fn result(status: VaultNativeStatus, flags: u32, ticket: u64) -> VaultLifecycleR
     VaultLifecycleResult {
         status,
         effects: 0,
+        dirty_owners: 0,
         reply: 0,
         flags,
         ticket,

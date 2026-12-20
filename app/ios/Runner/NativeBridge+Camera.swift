@@ -35,7 +35,7 @@ extension NativeBridge {
         }
         let claim = frame.claim
         self.cameraApplyResult(VaultLifecycleResult(
-          status: frame.status, effects: frame.effects, reply: frame.reply,
+          status: frame.status, effects: frame.effects, dirty_owners: frame.dirty_owners, reply: frame.reply,
           flags: frame.flags, ticket: frame.ticket, wake_ms: frame.wake_ms))
         switch frame.outcome {
         case VAULT_CAMERA_FRAME_IGNORED, VAULT_CAMERA_FRAME_DUPLICATE, VAULT_CAMERA_FRAME_BUSY:

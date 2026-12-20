@@ -182,7 +182,7 @@ fn public_header_matches_all_round_result_fields_and_prototypes() {
         "typedef struct VaultRoundResponseHandle { VaultNativeToken display; VaultNativeToken acknowledgement; } VaultRoundResponseHandle;",
         "typedef struct VaultRoundResponseResult { uint32_t status; VaultRoundResponseHandle response; } VaultRoundResponseResult;",
         "typedef struct VaultRoundDisplayResult { uint32_t status; VaultMobileBuffer metadata_json; } VaultRoundDisplayResult;",
-        "typedef struct VaultRoundFrameResult { uint32_t status; VaultMobileBuffer modules; /* mutable ASCII bytes, each 0x30 or 0x31 */ uint32_t index; uint32_t frame_count; uint32_t side; } VaultRoundFrameResult;",
+        "typedef struct VaultRoundFrameResult { uint32_t status; VaultMobileBuffer modules; /* row-major MSB-first bits, zero padding */ uint32_t index; uint32_t frame_count; uint32_t side; } VaultRoundFrameResult;",
         "typedef struct VaultRoundDeliveryResult { uint32_t status; uint32_t delivery_state; /* 4 lost */ } VaultRoundDeliveryResult;",
         "VaultRoundScanResult vault_custody_round_scan_begin(void);",
         "VaultRoundScanResult vault_round_scan_frame(VaultNativeToken scan, const uint8_t *fragment, size_t len);",
@@ -904,7 +904,10 @@ fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
         assert_eq!(frame.status, VaultNativeStatus::Ok, "slot {slot}");
         assert_eq!(frame.index, slot);
         assert_eq!(frame.frame_count, count);
-        assert_eq!(frame.side as usize * frame.side as usize, frame.modules.len);
+        assert_eq!(
+            (frame.side as usize * frame.side as usize).div_ceil(8),
+            frame.modules.len
+        );
         // SAFETY: This result owns the exact Rust allocation.
         unsafe { crate::vault_mobile_free(frame.modules) };
         slot += 1;
@@ -927,31 +930,29 @@ fn c_round_approval_finish_redisplay_and_final_ack_are_exact_and_retryable() {
     assert_eq!(first.status, VaultNativeStatus::Ok);
     assert_eq!(first.index, 0);
     assert_eq!(first.frame_count, frame_count);
-    assert_eq!(first.side as usize * first.side as usize, first.modules.len);
+    assert_eq!(
+        (first.side as usize * first.side as usize).div_ceil(8),
+        first.modules.len
+    );
     // SAFETY: this result owns a readable allocation until it is freed below.
     let first_modules =
         unsafe { std::slice::from_raw_parts(first.modules.data, first.modules.len).to_vec() };
-    assert!(
-        first_modules
-            .iter()
-            .all(|module| *module == b'0' || *module == b'1')
-    );
+    assert_eq!(first_modules.last().unwrap() & 0x7f, 0);
     unsafe { crate::vault_mobile_free(first.modules) };
 
     let last = vault_round_response_frame(finished.response.clone(), frame_count - 1);
     assert_eq!(last.status, VaultNativeStatus::Ok);
     assert_eq!(last.index, frame_count - 1);
     assert_eq!(last.frame_count, frame_count);
-    assert_eq!(last.side as usize * last.side as usize, last.modules.len);
+    assert_eq!(
+        (last.side as usize * last.side as usize).div_ceil(8),
+        last.modules.len
+    );
     assert!(last.side <= metadata["maxSide"].as_u64().unwrap() as u32);
     // SAFETY: this result owns a readable allocation until it is freed below.
     let last_modules =
         unsafe { std::slice::from_raw_parts(last.modules.data, last.modules.len).to_vec() };
-    assert!(
-        last_modules
-            .iter()
-            .all(|module| *module == b'0' || *module == b'1')
-    );
+    assert_eq!(last_modules.last().unwrap() & 0x7f, 0);
     unsafe { crate::vault_mobile_free(last.modules) };
 
     let repeated = vault_round_response_frame(finished.response, frame_count - 1);

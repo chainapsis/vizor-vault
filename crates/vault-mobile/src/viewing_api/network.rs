@@ -210,12 +210,21 @@ impl VaultNetworkSwitchResult {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_network_state() -> VaultNetworkStateResult {
-    let _entry = entry();
-    VaultNetworkStateResult {
-        status: VaultNativeStatus::Ok,
-        network: selected_network() as u32,
-        epoch: ACTIVATION_EPOCH.load(Ordering::Acquire),
-    }
+    crate::ffi_guard(
+        || {
+            let _entry = entry();
+            VaultNetworkStateResult {
+                status: VaultNativeStatus::Ok,
+                network: selected_network() as u32,
+                epoch: ACTIVATION_EPOCH.load(Ordering::Acquire),
+            }
+        },
+        || VaultNetworkStateResult {
+            status: crate::VaultNativeStatus::Internal,
+            network: 0,
+            epoch: 0,
+        },
+    )
 }
 
 /// Binds a native-read presentation generation to the current viewing cache.
@@ -449,7 +458,10 @@ pub(super) fn permits_selected_read(owner: &ViewingOwner, token: &VaultNativeTok
 /// or uncertain cleanup. This operation carries no wire or signing authority.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_network_wallet_removed() -> VaultNativeStatus {
-    complete_wallet_removal(None)
+    crate::ffi_guard(
+        || complete_wallet_removal(None),
+        || crate::VaultNativeStatus::Internal,
+    )
 }
 
 /// Check the exact removal ticket and release its transition under the same
