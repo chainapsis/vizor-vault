@@ -52,10 +52,13 @@ internal class WindowActivity {
         resumed = false
         if (active) { active = false; deactivate() }
     }
-    fun focus(value: Boolean, activate: () -> Unit, deactivate: () -> Unit) {
+    fun focus(value: Boolean, activate: () -> Unit, deactivate: () -> Unit,
+              coverInactive: () -> Unit = {}) {
         focused = value
         if (value && resumed) resume(activate)
-        if (!value && active) { active = false; deactivate() }
+        if (!value) {
+            if (active) { active = false; deactivate() } else coverInactive()
+        }
     }
 }
 

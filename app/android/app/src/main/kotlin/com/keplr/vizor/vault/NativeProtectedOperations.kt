@@ -108,11 +108,28 @@ internal abstract class ProtectedRelay(
     protected open fun isTerminal(snap: ProtectedSnapshot) = snap.outcome != ProtectedOutcome.NONE
     protected open fun afterDispatch() = Unit
 
-    fun nativeChanged() = dispatch()
-    protected fun dispatch() {
+    private fun fault() {
+        relay.observe(ProtectedOutcome.STORAGE)
+        val notify = onFailure
+        onFailure = null
+        notify?.invoke(ticket, VaultFailureCode.STORAGE)
+    }
+
+    protected fun checkedSnapshot(notification: Boolean = false): ProtectedSnapshot? {
+        val snap = try { readSnapshot() } catch (_: Exception) { null }
+        if (snap?.ticket == ticket) return snap
+        // A broadcast for another live ticket grants no access to this one.
+        if (notification && snap != null && snap.ticket != 0L) return null
+        fault()
+        close()
+        return null
+    }
+
+    fun nativeChanged() = dispatch(notification = true)
+    protected fun dispatch(notification: Boolean = false) {
         val drained = relay.drain(
             active = { !closed },
-            snapshot = { runCatching(::readSnapshot).getOrNull()?.takeIf { it.ticket == ticket } },
+            snapshot = { checkedSnapshot(notification) },
         ) { snap ->
             relay.observe(snap.outcome)
             if (snap.outcome == ProtectedOutcome.EXPIRED || relay.storageFault) {
@@ -137,7 +154,8 @@ internal abstract class ProtectedRelay(
                 onTerminal(relay.terminal(snap.outcome))
             } else if (snap.action != 0 && snap.revision != lastActionRevision) {
                 lastActionRevision = snap.revision
-                apply(ackTerminal(snap.revision))
+                apply(try { ackTerminal(snap.revision) } catch (_: Exception) { LifecycleResult.lost })
+                if (relay.storageFault) { fault(); close() }
             }
         }
         if (drained && !relay.needsRefresh) afterDispatch()
@@ -145,8 +163,8 @@ internal abstract class ProtectedRelay(
 
     protected fun cancelAndRetire(cancel: () -> LifecycleResult, terminalPhase: Int) {
         // Reads and SHOW are fenced before cancel can reenter lifecycle delivery.
-        apply(cancel())
-        val snap = readSnapshot()
+        apply(try { cancel() } catch (_: Exception) { LifecycleResult.lost })
+        val snap = checkedSnapshot() ?: return
         if (snap.ticket == ticket && snap.phase == terminalPhase && snap.action == retireAction &&
             snap.outcome != ProtectedOutcome.NONE && snap.flags and releasePendingFlag == 0 && snap.retryDelayMs == 0L) {
             relay.observe(snap.outcome)
@@ -157,8 +175,11 @@ internal abstract class ProtectedRelay(
     override fun close() {
         if (closed) return
         closed = true
-        runCatching { cancelForClose() }
-        runCatching { onClose() }
+        try { cancelForClose() } catch (_: Exception) { fault() }
+        finally {
+            if (relay.storageFault) fault()
+            try { onClose() } catch (_: Exception) { fault() }
+        }
     }
 }
 
@@ -173,7 +194,10 @@ internal class NativeRevealRelay(
     // Rust retires its raw buffer before Flutter reads the separately rendered image.
     private var rawConsumed = false
     private var displayConsumed = false
-    fun begin(intent: Int, facts: Int) = backend.begin(ticket, intent, nowMs(), facts).also { apply(it); dispatch() }
+    fun begin(intent: Int, facts: Int) = backend.begin(ticket, intent, nowMs(), facts).also {
+        apply(it)
+        if (it.status == VaultStatusCode.OK && it.reply == ProtectedOutcome.NONE) dispatch()
+    }
     private fun accept(result: LifecycleResult) {
         apply(result)
         dispatch()
@@ -181,7 +205,7 @@ internal class NativeRevealRelay(
         if (!result.acceptedFor(ticket)) throw VaultFailure(protectedFailureCode(result.reply))
     }
     fun renderFailed(uncertain: Boolean) {
-        val snap = readSnapshot()
+        val snap = checkedSnapshot() ?: return
         if (snap.ticket == ticket && (snap.phase == RevealPhase.RENDERING || snap.phase == RevealPhase.CANCELLING)) {
             val step = if (uncertain) RevealStep.RENDER_UNCERTAIN else RevealStep.RENDER_FAILED
             apply(backend.step(ticket, step, nowMs()))
@@ -295,7 +319,7 @@ internal class NativeSwitchRelay(
         }
         val result = step(SwitchStep.SETTLED, SwitchStepStatus.OK)
         if (result.acceptedFor(ticket)) {
-            val held = runCatching { readSnapshot() }.getOrNull()
+            val held = checkedSnapshot()
             if (held?.ticket == ticket && held.phase == SwitchPhase.SETTLING &&
                 held.action == SwitchAction.SETTLE && held.retryDelayMs > 0 && result.wakeMs > 0) {
                 retry = { settleCommitted(lifecycleReply, finish) }
@@ -310,7 +334,10 @@ internal class NativeSwitchRelay(
         if (backend.bindCurrent(generation) != VaultStatusCode.OK) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
     }
 
-    fun begin(target: Int, facts: Int) = backend.begin(ticket, target, nowMs(), facts).also { apply(it); dispatch() }
+    fun begin(target: Int, facts: Int) = backend.begin(ticket, target, nowMs(), facts).also {
+        apply(it)
+        if (it.acceptedFor(ticket)) dispatch()
+    }
     fun step(step: Int, status: Int) = backend.step(ticket, step, status, nowMs()).also { apply(it); dispatch() }
     fun cancel(reason: Int) = backend.cancel(ticket, reason, nowMs()).also { apply(it); dispatch() }
     override fun readSnapshot() = backend.snapshot(ticket)

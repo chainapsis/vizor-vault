@@ -1,5 +1,9 @@
 package com.keplr.vizor.vault
 
+// A failed bridge call carries a lifecycle reply, not an owner outcome.
+internal fun LifecycleResult.ownerReply(storage: Int) =
+    if (status == VaultStatusCode.OK) reply else storage
+
 /** Main-thread pump. A dirty notification requests a fresh Rust snapshot, never a replay
  * of the last action. Each instance belongs to one ticket and one outcome namespace. */
 internal class RustOwnerRelay<S>(
@@ -19,8 +23,11 @@ internal class RustOwnerRelay<S>(
         private set
 
     fun observe(outcome: Int, status: Int = VaultStatusCode.OK) {
-        if (outcome == storage || outcome == uncertain) faultOutcome = outcome
-        if (!storageFault && (status == VaultStatusCode.INTERNAL || faultOutcome != null)) {
+        if (faultOutcome != uncertain) {
+            if (status != VaultStatusCode.OK) faultOutcome = storage
+            else if (outcome == storage || outcome == uncertain) faultOutcome = outcome
+        }
+        if (!storageFault && faultOutcome != null) {
             storageFault = true
             latch()
         }
