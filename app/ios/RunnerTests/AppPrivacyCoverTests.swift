@@ -4,6 +4,14 @@ import XCTest
 
 @MainActor
 final class AppPrivacyCoverTests: XCTestCase {
+  func testSafeActivationProtectsOnceIncludingDeferredCustody() {
+    for resumed in [true, false] {
+      var publications = resumed ? 1 : 0
+      SceneDelegate.ensureProtection(resumed) { publications += 1 }
+      XCTAssertEqual(publications, 1)
+    }
+  }
+
   func testActivityFlagsAgreeWithSessionSnapshot() {
     let mask = VAULT_SNAPSHOT_PRIVATE_PRESENTATION | VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE
     XCTAssertEqual(vault_activity_flags(), vault_session_snapshot(0).flags & mask)

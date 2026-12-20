@@ -655,10 +655,10 @@ final class IOSRustCredentialRelay {
       return callWithIntent(nil, 0)
     }
     guard result.status == 0, result.reply == VAULT_CREDENTIAL_OUTCOME_NONE else {
-      let confirmed = !relay.outcomes.failed(result.reply)
+      let confirmed = result.status == 0 && !relay.outcomes.failed(result.reply)
       if !confirmed { storageGate.block() }
       if ownsWork { work.end(confirmed: confirmed) }
-      let outcome = result.status == 0 || !confirmed ? result.reply : VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE
+      let outcome = result.ownerReply(storage: relay.outcomes.storage)
       failStart(confirmed ? Self.outcomeWireCode(outcome) : "cleanupUncertain", outcome); return
     }
     let storageOwner: IOSVaultStorageGate.Owner?
@@ -675,16 +675,22 @@ final class IOSRustCredentialRelay {
         let outcome = failure == .busy ? VAULT_CREDENTIAL_OUTCOME_BUSY
           : (storageGate.hasCleanupFault ? VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
             : VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE)
-        worker.async { [weak self] in
-          guard let self else { return }
-          _ = vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, self.nowMs())
+        worker.async {
+          let cancelled = vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, self.nowMs())
           let snap = self.readSnapshot(ticket)
-          if snap.ticket == ticket, snap.revision != 0 {
-            _ = vault_credential_ack_action(ticket, snap.revision, self.nowMs())
-          }
+          let ack = RustOwnerRelay.canRetireCredential(snap, ticket: ticket)
+            ? vault_credential_ack_action(ticket, snap.revision, self.nowMs()) : nil
           DispatchQueue.main.async {
-            if ownsWork { work.end(confirmed: true) }
-            failStart(code, outcome)
+            let clean = self.relay.apply(cancelled, block: self.storageGate.block, publish: self.applyResultOnMain)
+            let acknowledged = ack.map {
+              self.relay.apply($0, block: self.storageGate.block, publish: self.applyResultOnMain)
+            } ?? false
+            let confirmed = clean && acknowledged && !self.relay.outcomes.failed(snap.outcome)
+            if !confirmed { self.storageGate.block() }
+            let ended = !ownsWork || work.end(confirmed: confirmed)
+            if !ended { self.storageGate.block() }
+            if confirmed && ended { failStart(code, outcome) }
+            else { failStart("cleanupUncertain", VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN) }
           }
         }
         return
@@ -954,9 +960,9 @@ final class IOSRustCredentialRelay {
       active: { active }, read: readSnapshot, releasePending: VAULT_CREDENTIAL_FLAG_RELEASE_PENDING,
       schedule: schedule, wake: { [weak self] in self?.effects.wake(); self?.sync() },
       clear: { setPendingPIN(nil) },
-      missing: { flow in
+      missing: { flow, fault in
         markCancelled(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_SELECTION_REPLACED)
-        finishOnWorker(flow, outcome: VAULT_CREDENTIAL_OUTCOME_ABSENT, revision: 0)
+        finishOnWorker(flow, outcome: fault, revision: 0)
       },
       terminal: { flow, snap in
         if !Self.isCompleted(snap.outcome) {

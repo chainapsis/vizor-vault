@@ -113,11 +113,13 @@ final class IOSExtraWordInputOwner {
     precondition(Thread.isMainThread)
     beginReply = reply
     let res = vault_extra_word_begin(ticket, IOSMonotonicClock.milliseconds(), facts)
+    let outcome = res.ownerReply(storage: VAULT_EXTRA_WORD_OUTCOME_STORAGE)
+    if outcome != 0 && Self.outcomeFailure(outcome) == .storage { storageOwner.block() }
     lifecycle.apply(res)
-    if res.reply != 0 {
+    if outcome != 0 {
       let cb = beginReply; beginReply = nil
-      finishLocal(.failure(Self.outcomeFailure(res.reply)))
-      cb?(Self.failure(id, Self.outcomeFailure(res.reply)))
+      finishLocal(.failure(Self.outcomeFailure(outcome)))
+      cb?(Self.failure(id, Self.outcomeFailure(outcome)))
       return
     }
     drain()

@@ -1,5 +1,10 @@
 import Foundation
 
+extension VaultLifecycleResult {
+  // A nonzero transport status carries lifecycle replies, not owner outcomes.
+  func ownerReply(storage: UInt32) -> UInt32 { status == 0 ? reply : storage }
+}
+
 protocol RustSlotSnapshot {
   var ticket: UInt64 { get }
   var action: UInt32 { get }
@@ -63,6 +68,11 @@ final class RustOwnerRelay {
     return true
   }
 
+  static func canRetireCredential(_ snapshot: VaultCredentialSnapshot, ticket: UInt64) -> Bool {
+    snapshot.ticket == ticket && snapshot.revision != 0 && snapshot.outcome != 0
+      && snapshot.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING == 0
+  }
+
   func clearRetry() {
     cancelRetry?()
     cancelRetry = nil
@@ -91,13 +101,13 @@ final class RustOwnerRelay {
   func drive<F: RustSlotFlow, S: RustSlotSnapshot>(
     active: () -> F?, read: (UInt64) -> S, releasePending: UInt32,
     schedule: Schedule = RustOwnerRelay.schedule, wake: @escaping () -> Void,
-    clear: () -> Void = {}, missing: (F) -> Void, terminal: (F, S) -> Void,
+    clear: () -> Void = {}, missing: (F, UInt32) -> Void, terminal: (F, S) -> Void,
     ready: (F, S) -> Bool = { _, _ in true }, work: (F, S) -> Void
   ) {
     drain { _ in
       guard let flow = active(), !flow.settling else { return }
       let snap = read(flow.ticket)
-      guard snap.ticket == flow.ticket else { clear(); clearRetry(); missing(flow); return }
+      guard snap.ticket == flow.ticket else { clear(); clearRetry(); missing(flow, outcomes.failed(snap.outcome) ? snap.outcome : outcomes.storage); return }
       guard snap.flags & releasePending == 0 else { clear(); clearRetry(); return }
       guard snap.outcome == 0 else { clear(); clearRetry(); terminal(flow, snap); return }
       guard snap.action != 0 else { return }

@@ -230,8 +230,8 @@ final class IOSRustSettingsRelay {
       }
     }
     guard result.status == 0, result.reply == VAULT_SETTINGS_OUTCOME_NONE else {
-      let confirmed = !relay.outcomes.failed(result.reply)
-      let outcome = result.status == 0 || !confirmed ? result.reply : VAULT_SETTINGS_OUTCOME_UNAVAILABLE
+      let confirmed = result.status == 0 && !relay.outcomes.failed(result.reply)
+      let outcome = result.ownerReply(storage: relay.outcomes.storage)
       if !confirmed { use.block() }
       use.close(); owner.close()
       work.end(confirmed: confirmed)
@@ -344,9 +344,9 @@ final class IOSRustSettingsRelay {
       active: { active }, read: vault_settings_snapshot, releasePending: VAULT_SETTINGS_FLAG_RELEASE_PENDING,
       schedule: schedule, wake: { [weak self] in self?.effects.wake(); self?.sync() },
       clear: { setPendingPIN(nil) },
-      missing: { flow in
+      missing: { flow, fault in
         markCancelled(ticket: flow.ticket, reason: VAULT_SETTINGS_REASON_SELECTION_REPLACED)
-        finalizeOnMain(flow, outcome: VAULT_SETTINGS_OUTCOME_ABSENT, revision: 0)
+        finalizeOnMain(flow, outcome: fault, revision: 0)
       },
       terminal: { flow, snap in
         finalizeOnMain(flow, outcome: snap.outcome, revision: snap.revision)
@@ -745,7 +745,7 @@ final class IOSRustPresentationRelay {
     relay.drive(
       active: { active }, read: vault_presentation_write_snapshot, releasePending: VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING,
       wake: { [weak self] in self?.effects.wake(); self?.sync() },
-      missing: { finalizeOnMain($0, outcome: VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT, revision: 0) },
+      missing: { finalizeOnMain($0, outcome: $1, revision: 0) },
       terminal: { finalizeOnMain($0, outcome: $1.outcome, revision: $1.revision) }
     ) { flow, snap in
       let ticket = snap.ticket, revision = snap.revision

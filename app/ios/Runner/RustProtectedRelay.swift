@@ -40,8 +40,9 @@ final class IOSRustProtectedRelay {
     let res = vault_protected_switch_begin(ticket, target, nowMs(), facts)
     if res.status == 0 && res.ticket == ticket && res.reply == VAULT_PROTECTED_OUTCOME_NONE {
       activeSwitchTicket = ticket; switchDispatchedRevision = 0
-      onSwitchSnapshot = onSnapshot; applyResultOnMain(res)
+      onSwitchSnapshot = onSnapshot
     }
+    applyResult(res)
     return res
   }
   func switchStep(ticket: UInt64, step: UInt32, status: UInt32) -> VaultLifecycleResult {
@@ -84,8 +85,9 @@ final class IOSRustProtectedRelay {
     let res = vault_protected_reveal_begin(ticket, intent, nowMs(), facts)
     if res.status == 0 && res.reply == VAULT_PROTECTED_OUTCOME_NONE {
       activeRevealTicket = ticket; revealDispatchedRevision = 0
-      onRevealSnapshot = onSnapshot; applyResultOnMain(res)
+      onRevealSnapshot = onSnapshot
     }
+    applyResult(res)
     return res
   }
   #if DEBUG && targetEnvironment(simulator)
@@ -154,6 +156,9 @@ final class IOSRustProtectedRelay {
     guard res.status == 0, res.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED,
           written > 0, written <= cap else {
       buffer.erase()
+      if Self.revealFailure(status: res.status, outcome: res.outcome) == .storage {
+        effects.blockStorage()
+      }
       return (res.status, res.outcome, nil)
     }
     if written == cap {
@@ -197,9 +202,7 @@ final class IOSRustProtectedRelay {
     let ticket = activeSwitchTicket
     guard ticket != 0 else { return }
     let snap = vault_protected_switch_snapshot(ticket)
-    guard snap.ticket == ticket else {
-      activeSwitchTicket = 0; onSwitchSnapshot = nil; return
-    }
+    guard matches(snap, ticket: ticket) else { return }
     effects.observeOutcome(ticket, snap.outcome)
     guard relay.released(snap, pendingFlag: VAULT_SWITCH_FLAG_RELEASE_PENDING,
                          lifecycleWake: snap.phase == VAULT_SWITCH_PHASE_SETTLING,
@@ -231,9 +234,7 @@ final class IOSRustProtectedRelay {
     let ticket = activeRevealTicket
     guard ticket != 0 else { return }
     let snap = vault_protected_reveal_snapshot(ticket)
-    guard snap.ticket == ticket else {
-      activeRevealTicket = 0; onRevealSnapshot = nil; return
-    }
+    guard matches(snap, ticket: ticket) else { return }
     effects.observeOutcome(ticket, snap.outcome)
     guard relay.released(snap, pendingFlag: VAULT_REVEAL_FLAG_RELEASE_PENDING,
                          wake: { [weak self] in self?.wake() }) else { return }
@@ -256,8 +257,26 @@ final class IOSRustProtectedRelay {
     }
   }
 
-  private func applyResult(_ result: VaultLifecycleResult) {
-    RustOwnerRelay.deliver(result, to: self) { $0.applyResultOnMain($1) }
+  func applyResult(_ result: VaultLifecycleResult) {
+    relay.apply(result, block: effects.blockStorage) { receipt in
+      RustOwnerRelay.deliver(receipt, to: self) { owner, value in
+        owner.applyResultOnMain(value)
+        if value.status != 0 || owner.relay.outcomes.failed(value.reply) {
+          owner.reportFault(value.ticket == 0 ? owner.activeTicket : value.ticket)
+          owner.sync()
+        }
+      }
+    }
+  }
+
+  func matches<S: RustSlotSnapshot>(_ snapshot: S, ticket: UInt64) -> Bool {
+    guard snapshot.ticket == ticket else { reportFault(ticket); return false }
+    return true
+  }
+
+  private func reportFault(_ ticket: UInt64) {
+    effects.blockStorage()
+    if ticket != 0 { effects.observeOutcome(ticket, VAULT_PROTECTED_OUTCOME_STORAGE) }
   }
 
   private func applyResultOnMain(_ result: VaultLifecycleResult) {

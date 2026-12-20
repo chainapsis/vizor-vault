@@ -195,9 +195,15 @@ final class IOSSetupFlowOwner {
   func begin(facts: UInt32) -> VaultLifecycleResult {
     let m = mode == .create ? VAULT_SETUP_MODE_CREATE : VAULT_SETUP_MODE_RESTORE
     let res = vault_setup_begin(ticket, m, IOSMonotonicClock.milliseconds(), facts)
-    lifecycle?.apply(res)
     if res.status != 0 || res.reply != 0 { beginRefused = true }
+    relay.apply(res, block: markFault) { lifecycle?.apply($0) }
     return res
+  }
+
+  private func checkedEffect(_ result: VaultLifecycleResult) -> Bool {
+    let confirmed = relay.apply(result, block: markFault) { lifecycle?.apply($0) }
+    if !confirmed { closePresentation(); finishIfReady() }
+    return confirmed
   }
 
   func drain(workHandler: ((VaultSetupWork) -> Void)? = nil) {
@@ -209,13 +215,13 @@ final class IOSSetupFlowOwner {
     guard snap.ticket == ticket, snap.retry_delay_ms == 0 else { return }
     if waitingForAddition {
       waitingForAddition = false
-      lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+      guard checkedEffect(vault_setup_ack(ticket, snap.revision)) else { return }
       deliverTerminal(snapshot)
       return
     }
     guard !settledLocal, !erasePending, snap.action != 0 else { return }
     if (snap.action & VAULT_SETUP_ACTION_PROMPT) != 0 {
-      lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+      guard checkedEffect(vault_setup_ack(ticket, snap.revision)) else { return }
       if snap.phase == VAULT_SETUP_PHASE_CHOICE
           || snap.phase == VAULT_SETUP_PHASE_INTRODUCTION
           || snap.phase == VAULT_SETUP_PHASE_RESTORE_INPUT {
@@ -225,7 +231,7 @@ final class IOSSetupFlowOwner {
       }
     } else if (snap.action & VAULT_SETUP_ACTION_WORK) != 0 {
       if snap.phase == VAULT_SETUP_PHASE_WORDS_READY || snap.phase == VAULT_SETUP_PHASE_QUIZ_READY {
-        lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+        guard checkedEffect(vault_setup_ack(ticket, snap.revision)) else { return }
         return
       }
       let item = vault_setup_work_native(ticket)
@@ -237,9 +243,9 @@ final class IOSSetupFlowOwner {
       }
       if let workHandler {
         workHandler(item)
-        lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+        guard checkedEffect(vault_setup_ack(ticket, snap.revision)) else { return }
       } else if let workExecutor, kind != VAULT_SETUP_WORK_NONE {
-        lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+        guard checkedEffect(vault_setup_ack(ticket, snap.revision)) else { return }
         let input = IOSWalletBytes(count: item.bytes.len)
         if let bytes = item.bytes.data { input.pointer.update(from: bytes, count: item.bytes.len) }
         workExecutor(ticket, kind, rev, input) { [weak self] status, out in
@@ -252,7 +258,7 @@ final class IOSSetupFlowOwner {
           self.relay.apply(doneRes, block: self.markFault) { self.lifecycle?.apply($0) }
         }
       } else {
-        lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+        guard checkedEffect(vault_setup_ack(ticket, snap.revision)) else { return }
       }
     } else if (snap.action & VAULT_SETUP_ACTION_SECRET_ERASE) != 0 {
       let reason: String
@@ -328,7 +334,8 @@ final class IOSSetupFlowOwner {
     guard !isTerminal,
           s.phase == VAULT_SETUP_PHASE_WORDS_READY || s.phase == VAULT_SETUP_PHASE_QUIZ_READY
             || (s.flags & VAULT_SETUP_FLAG_BORROW_OPEN) != 0 else { return }
-    lifecycle?.send(VAULT_LIFECYCLE_SETUP_SUSPEND, ticket)
+    if let result = lifecycle?.send(VAULT_LIFECYCLE_SETUP_SUSPEND, ticket),
+       Self.actionFailure(status: result.status, reply: result.reply) == .storage { interrupt(.storage) }
     idle.endSecret(owner: quizWakeOwner)
   }
 
@@ -460,7 +467,7 @@ final class IOSSetupFlowOwner {
       }
       let childTicket = credentialChildTicket()
       if childTicket != 0 {
-        lifecycle?.apply(vault_setup_action(ticket, VAULT_SETUP_COMMAND_CHOOSE_METHOD,
+        try applySetupResult(vault_setup_action(ticket, VAULT_SETUP_COMMAND_CHOOSE_METHOD,
           UInt32(rev), childTicket, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND | methodBits | bioBit))
       }
     } catch { interrupt((error as? IOSVaultFailure) ?? .native) }
@@ -469,8 +476,10 @@ final class IOSSetupFlowOwner {
   func completeCredentialRewind() {
     precondition(Thread.isMainThread)
     guard canRewindCredentialChild else { return }
-    lifecycle?.apply(vault_setup_action(ticket, VAULT_SETUP_COMMAND_BACK,
-      rawSnapshot.revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
+    do {
+      try applySetupResult(vault_setup_action(ticket, VAULT_SETUP_COMMAND_BACK,
+        rawSnapshot.revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
+    } catch { interrupt((error as? IOSVaultFailure) ?? .storage); return }
     let reply = pendingContinue; pendingContinue = nil
     reply?(["version": 1, "id": id, "generation": generation, "revision": revision, "status": "rewound"])
   }
@@ -503,8 +512,8 @@ final class IOSSetupFlowOwner {
     cancellationWaiters.append(reply)
     if waitingForAddition { return }
     if !isTerminal {
-      lifecycle?.apply(vault_setup_action(ticket, VAULT_SETUP_COMMAND_CANCEL,
-        rawSnapshot.revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
+      guard checkedEffect(vault_setup_action(ticket, VAULT_SETUP_COMMAND_CANCEL,
+        rawSnapshot.revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND)) else { return }
     }
     drain()
     if !erasePending && (isTerminal || cleanupFault || rawSnapshot.phase != VAULT_SETUP_PHASE_SAVING) {

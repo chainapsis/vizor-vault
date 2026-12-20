@@ -268,7 +268,7 @@ extension NativeBridge {
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
   }
 
-  func didBecomeActive() {
+  @discardableResult func didBecomeActive() -> Bool {
     bindPrivacyWindow(self.session.call)
     lifecycleGate.didBecomeActive()
     session.lifecycle.send(VAULT_LIFECYCLE_ACTIVE)
@@ -279,6 +279,7 @@ extension NativeBridge {
     session.recoveryPresenter?.resume()
     session.multiWalletForegroundResumePending = true
     resumeCustodyIfReady(self.session.call)
+    return !session.multiWalletForegroundResumePending
   }
 
   func resumeCustodyIfReady(_: SessionCall) {

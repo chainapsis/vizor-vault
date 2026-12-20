@@ -3,6 +3,80 @@ import XCTest
 @testable import Runner
 
 final class VaultStorageGateTests: XCTestCase {
+  func testFailedBeginIgnoresReplyThreeAcrossOwnerFamilies() {
+    var result = VaultLifecycleResult()
+    result.reply = 3
+    for storage in [VAULT_PROTECTED_OUTCOME_STORAGE, VAULT_ADDITION_OUTCOME_STORAGE,
+                    VAULT_EXTRA_WORD_OUTCOME_STORAGE, VAULT_SETUP_OUTCOME_STORAGE] {
+      result.status = 0
+      XCTAssertEqual(result.ownerReply(storage: storage), 3)
+      result.status = 1
+      XCTAssertEqual(result.ownerReply(storage: storage), storage)
+    }
+    XCTAssertEqual(IOSSetupFlowOwner.actionFailure(status: result.status, reply: 3), .storage)
+    let gate = IOSVaultStorageGate()
+    XCTAssertFalse(RustOwnerRelay(.setup).apply(result, block: gate.block) { _ in
+      XCTAssertTrue(gate.hasCleanupFault)
+    })
+  }
+
+  func testCredentialReservationCleanupRequiresReleasedTerminalAndAck() {
+    var snap = VaultCredentialSnapshot()
+    snap.ticket = 7
+    snap.revision = 3
+    snap.outcome = VAULT_CREDENTIAL_OUTCOME_CANCELLED
+    snap.flags = VAULT_CREDENTIAL_FLAG_RELEASE_PENDING
+    XCTAssertFalse(RustOwnerRelay.canRetireCredential(snap, ticket: 7))
+    snap.flags = 0
+    XCTAssertTrue(RustOwnerRelay.canRetireCredential(snap, ticket: 7))
+    XCTAssertFalse(RustOwnerRelay.canRetireCredential(snap, ticket: 8))
+    var lost = VaultLifecycleResult()
+    lost.status = 1
+    let gate = IOSVaultStorageGate()
+    XCTAssertFalse(RustOwnerRelay(.credential).retire(snap.outcome, revision: 3,
+      gate: gate, ack: { lost }, apply: { _ in }))
+    XCTAssertTrue(gate.hasCleanupFault)
+  }
+
+  @MainActor func testAdmittedSlotMissingReceiptNeverReportsAbsent() {
+    final class Flow: RustSlotFlow {
+      let ticket: UInt64 = 8
+      let settling = false
+      var dispatchedRevision: UInt32 = 0
+    }
+    let flow = Flow()
+    for outcome in [VAULT_SETTINGS_OUTCOME_STORAGE, VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN] {
+      var snap = VaultSettingsSnapshot()
+      snap.outcome = outcome
+      var observed: UInt32?
+      RustOwnerRelay(.settings).drive(active: { flow }, read: { _ in snap }, releasePending: 0, wake: {},
+        missing: { _, fault in observed = fault }, terminal: { _, _ in XCTFail() }, work: { _, _ in XCTFail() })
+      XCTAssertEqual(observed, outcome)
+    }
+  }
+
+  @MainActor func testProtectedRawErrorsAndMissingSnapshotsFaultTheAdmittedTicket() {
+    let gate = IOSVaultStorageGate()
+    var failures = [UInt64]()
+    let relay = IOSRustProtectedRelay(effects: .init(applyResult: { _ in XCTAssertTrue(gate.hasCleanupFault) },
+      wake: {}, blockStorage: gate.block, observeOutcome: { ticket, outcome in
+        XCTAssertEqual(outcome, VAULT_PROTECTED_OUTCOME_STORAGE)
+        failures.append(ticket)
+      }))
+    var result = VaultLifecycleResult()
+    result.ticket = 7
+    result.status = 1
+    result.reply = 3
+    relay.applyResult(result)
+    var reveal = VaultRevealSnapshot()
+    reveal.outcome = VAULT_PROTECTED_OUTCOME_STORAGE
+    var change = VaultSwitchSnapshot()
+    change.outcome = VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+    XCTAssertFalse(relay.matches(reveal, ticket: 8))
+    XCTAssertFalse(relay.matches(change, ticket: 9))
+    XCTAssertEqual(failures, [7, 8, 9])
+  }
+
   func testOwnerRelayReportsBorrowedRootOnlyOnceEvenIfCleanupThrows() {
     var reports = 0
     RustOwnerRelay.withRoot({ consume in
