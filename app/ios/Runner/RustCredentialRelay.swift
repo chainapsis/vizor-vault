@@ -124,6 +124,11 @@ final class IOSRustCredentialRelay {
   private var syncAgain = false
 
   #if DEBUG
+  // Queue behind the current biometric evaluation and its Rust completion.
+  func testAfterBiometricEvaluation(_ resume: @escaping () -> Void) {
+    biometricQueue.async { DispatchQueue.main.async(execute: resume) }
+  }
+
   var testBeforeProbeCall: ((IOSWalletPIN) -> Void)?
   private(set) var testLastObservedPIN: IOSWalletPIN?
   #endif

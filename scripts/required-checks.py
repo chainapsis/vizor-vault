@@ -252,6 +252,9 @@ def match_argv(template, argv, root, directory):
             path = Path(actual).resolve()
             if not path.is_relative_to((root / "artifacts").resolve()):
                 return False
+        elif expected == "@derived-data":
+            if actual != (os.environ.get("VAULT_IOS_DERIVED_DATA") or str(root / "artifacts/DerivedData-ios")):
+                return False
         elif expected == "@target":
             if actual != (os.environ.get("CARGO_TARGET_DIR") or str(root / "target")):
                 return False

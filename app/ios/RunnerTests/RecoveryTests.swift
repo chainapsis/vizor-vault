@@ -77,12 +77,12 @@ enum NativePolishCapture {
     let ready = test.expectation(description: "public native entry endpoint")
     DispatchQueue.main.asyncAfter(deadline: .now() + IOSNativeEntryAppearance.duration + 0.05) { ready.fulfill() }
     test.wait(for: [ready], timeout: 2)
-    let opaque = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+    let opaque = vaultConditionMet(timeout: 2) {
       controller.view.subviews.filter { !$0.isHidden }.allSatisfy {
         $0.alpha >= 0.99 && ($0.layer.presentation()?.opacity ?? $0.layer.opacity) >= 0.99
       }
-    }, object: nil)
-    XCTAssertEqual(XCTWaiter.wait(for: [opaque], timeout: 2), .completed,
+    }
+    XCTAssertTrue(opaque,
       "Initial-state captures wait for the existing entry's actual opacity endpoint")
   }
   static func main<T>(_ body: () throws -> T) throws -> T {
@@ -92,13 +92,12 @@ enum NativePolishCapture {
     return try result.get()
   }
   static func keyboardVisible(_ controller: UIViewController, _ expected: Bool) -> Bool {
-    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+    return vaultConditionMet(timeout: 4) {
       (try? main {
         controller.view.layoutIfNeeded()
         return (controller.view.keyboardLayoutGuide.layoutFrame.height > controller.view.safeAreaInsets.bottom + 1) == expected
       }) ?? false
-    }, object: nil)
-    return XCTWaiter.wait(for: [ready], timeout: 4) == .completed
+    }
   }
   static func keyboardCheckpoint(_ name: String, test: XCTestCase, metadata: [String: Any] = [:]) throws {
     let run = ProcessInfo.processInfo.environment["VAULT_POLISH_CAPTURE_RUN"] ?? ""
@@ -109,10 +108,9 @@ enum NativePolishCapture {
     var packet = metadata; packet["name"] = name; packet["run"] = run
     try JSONSerialization.data(withJSONObject: packet, options: [.sortedKeys])
       .write(to: directory.appendingPathComponent("checkpoint.json"), options: .atomic)
-    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 45) {
       FileManager.default.fileExists(atPath: directory.appendingPathComponent(name + "-" + run + ".ack").path)
-    }, object: nil)
-    test.wait(for: [ready], timeout: 45)
+    }
   }
 }
 

@@ -177,7 +177,7 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   task_test_result="$task_test_directory/RunnerTests.xcresult"
   run_check ios.runner-tests xcodebuild -workspace app/ios/Runner.xcworkspace -scheme Runner \
     -configuration Debug -sdk iphonesimulator -destination "$VAULT_IOS_TEST_DESTINATION" \
-    -derivedDataPath "$task_check_run/DerivedData" -jobs 4 \
+    -derivedDataPath "${VAULT_IOS_DERIVED_DATA:-$task_root/artifacts/DerivedData-ios}" -jobs 12 \
     CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     -parallel-testing-enabled NO -collect-test-diagnostics never -only-testing:RunnerTests \
     -resultBundlePath "$task_test_result" test
