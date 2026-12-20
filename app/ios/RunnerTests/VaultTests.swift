@@ -7461,6 +7461,14 @@ final class VaultTests: XCTestCase {
 
 
   func testSetupCreateAfterLaunchInstallFinishesKeepsCoverInventoryAndWords() throws {
+    try exerciseSetupCreate(resumeDisplays: false)
+  }
+
+  func testSetupResumesWordsAndQuizUnderTransientCover() throws {
+    try exerciseSetupCreate(resumeDisplays: true)
+  }
+
+  private func exerciseSetupCreate(resumeDisplays: Bool) throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer {
       try? store.lockUntilSettled()
@@ -7535,7 +7543,7 @@ final class VaultTests: XCTestCase {
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
     wait(for: [introduction], timeout: 12)
     XCTAssertEqual(snapshot?["phase"] as? String, "backupIntroduction")
-    let wordFields = owner.merging(["revision": 4]) { _, new in new }
+    var wordFields = owner.merging(["revision": 4]) { _, new in new }
     let wordsReady = expectation(description: "revealWords returns wordsReady")
     onMain {
       messenger.call("continueSetupFlow", arguments: owner.merging(["revision": 3, "action": "revealWords"]) { _, new in new }) {
@@ -7545,10 +7553,13 @@ final class VaultTests: XCTestCase {
     wait(for: [wordsReady], timeout: 8)
     XCTAssertEqual(snapshot?["phase"] as? String, "wordsReady")
     let read = expectation(description: "setup words consume succeeds")
+    var wordCleanup: [String: Any]?
     var words: [String] = []
     defer { words.removeAll() }
     onMain {
-      messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: wordFields) { _ in }
+      messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: wordFields) {
+        wordCleanup = $0 as? [String: Any]
+      }
       messenger.wordCall("wordDisplay.setup.consume", arguments: wordFields) { value in
         var result = value as? [String: Any]
         XCTAssertEqual(result?["status"] as? String, "words")
@@ -7571,6 +7582,7 @@ final class VaultTests: XCTestCase {
       return try XCTUnwrap(value)
     }
     let terminal = expectation(description: "setup waits for native cleanup")
+    terminal.assertForOverFulfill = true
     var receipt: [String: Any]?
     onMain {
       messenger.call("awaitSetupTermination", arguments: owner) {
@@ -7579,6 +7591,33 @@ final class VaultTests: XCTestCase {
       }
     }
     defer { _ = bridgeCall(messenger, "cancelSetupFlow", owner) }
+    func resume(_ fields: [String: Any], phase: String) throws -> [String: Any] {
+      let old = try XCTUnwrap(fields["revision"] as? Int)
+      let args = owner.merging(["revision": old, "action": "resumeDisplay"]) { _, n in n }
+      onMain { bridge.willResignActive() }
+      XCTAssertEqual((bridgeCall(messenger, "continueSetupFlow", args) as? FlutterError)?.code, "vault_inactive")
+      onMain {
+        bridge.didBecomeActive()
+        NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+        XCTAssertFalse(bridge.requiresPrivacyCover)
+      }
+      let fresh = try XCTUnwrap(bridgeCall(messenger, "continueSetupFlow", args) as? [String: Any])
+      XCTAssertEqual(fresh["phase"] as? String, phase)
+      XCTAssertEqual(fresh["generation"] as? Int, owner["generation"] as? Int)
+      XCTAssertGreaterThan(try XCTUnwrap(fresh["revision"] as? Int), old)
+      XCTAssertTrue(bridgeCall(messenger, "continueSetupFlow", args) is FlutterError)
+      return fresh
+    }
+    if resumeDisplays {
+      let fresh = try resume(wordFields, phase: "wordsReady")
+      XCTAssertEqual(wordCleanup?["reason"] as? String, "suspended")
+      XCTAssertEqual(wordCleanup?["cleanup"] as? String, "settled")
+      XCTAssertEqual(try display("wordDisplay.setup.advance", wordFields)["code"] as? String, "staleRead")
+      wordFields["revision"] = fresh["revision"]
+      onMain { messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: wordFields) { _ in } }
+      let reread = try display("wordDisplay.setup.consume", wordFields)
+      XCTAssertTrue(reread["words"] as? [String] == words)
+    }
     let released = try display("wordDisplay.setup.advance", wordFields)
     XCTAssertEqual(released["cleanup"] as? String, "settled")
     let quiz = try XCTUnwrap(bridgeCall(messenger, "continueSetupFlow",
@@ -7586,6 +7625,16 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(quiz["phase"] as? String, "quizReady")
     let quizFields = owner.merging(["revision": try XCTUnwrap(quiz["revision"]), "round": 1]) { _, n in n }
     var frame = try display("wordDisplay.setup.advance", quizFields)
+    if resumeDisplays {
+      let fresh = try resume(quizFields, phase: "quizReady")
+      XCTAssertEqual(fresh["round"] as? Int, 1)
+      XCTAssertEqual(fresh["triesLeft"] as? Int, quiz["triesLeft"] as? Int)
+      let stale = try display("quizDisplay.setup.choose", quizFields.merging(["slot": 1]) { _, n in n })
+      XCTAssertEqual(stale["code"] as? String, "staleRead")
+      var next = quizFields
+      next["revision"] = fresh["revision"]
+      frame = try display("wordDisplay.setup.advance", next)
+    }
     for index in 0..<24 {
       guard words.indices.contains(index), let options = frame["choices"] as? [String],
             let slot = options.firstIndex(of: words[index]) else { XCTFail("Missing quiz choice"); return }
