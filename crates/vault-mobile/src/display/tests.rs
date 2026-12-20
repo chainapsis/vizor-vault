@@ -358,6 +358,10 @@ fn the_schedule_fixture_is_what_rust_shows() {
 }
 
 fn one_signature_response() -> SigningRoundResponse {
+    signature_response(1, true)
+}
+
+fn signature_response(count: u32, bonsai: bool) -> SigningRoundResponse {
     use vault_protocol::{
         ActionSignature, PoolId, ReviewHash,
         signing_round::{SigningRoundRequest, SigningRoundResponseItem},
@@ -366,16 +370,28 @@ fn one_signature_response() -> SigningRoundResponse {
         "../../../../fixtures/hash-domains-v1/adapter-contracts/coin-round-inputs/shielding.cbor"
     ))
     .unwrap();
+    let (pool, length) = if bonsai {
+        (
+            PoolId::QuantumSafe,
+            vault_protocol::signing_limits::PQ_SIGNATURE_BYTES,
+        )
+    } else {
+        (PoolId::Orchard, 64)
+    };
     SigningRoundResponse::new_for_pending(
         &request,
         ReviewHash::new([0x42; 32]),
-        vec![SigningRoundResponseItem::new(vec![ActionSignature {
-            pool: PoolId::QuantumSafe,
-            action_index: 0,
-            signature: vec![0x3c; vault_protocol::signing_limits::PQ_SIGNATURE_BYTES].into(),
-        }])],
+        vec![SigningRoundResponseItem::new(
+            (0..count)
+                .map(|index| ActionSignature {
+                    pool,
+                    action_index: index,
+                    signature: vec![0x3c; length].into(),
+                })
+                .collect(),
+        )],
         Vec::new(),
-        true,
+        bonsai,
     )
     .unwrap()
 }
@@ -1219,4 +1235,38 @@ fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
         account_display(&hex::encode(encoded)),
         Err(StableError::InvalidAccount) | Err(StableError::WrongNetwork)
     ));
+}
+
+#[test]
+fn response_geometry_matches_rendered_primary_and_widest_repair() {
+    for (count, bonsai) in [(1, false), (1, true), (8, true), (16, true)] {
+        let response = signature_response(count, bonsai);
+        let bytes = response.encode_sensitive().unwrap().len();
+        let owner = ResponseEncoder::new(&response, bytes, SPEND_RESPONSE_FRAGMENT_BYTES).unwrap();
+        let actual = owner.geometry(bytes, response.limit()).unwrap();
+        let frames = owner.encoder.fragment_count();
+        let render = |sequence| {
+            let text = Zeroizing::new(owner.encoder.fragment_with_sequence(sequence).unwrap());
+            signing_round_qr_frame(&text).unwrap()
+        };
+        let mut widest = 0;
+        let mut payload = 0;
+        for sequence in 1..=frames {
+            let frame = render(sequence as u32);
+            widest = widest.max(frame.side);
+            payload += frame.modules.len() + std::mem::size_of::<QrFrame>();
+        }
+        if let Some(sequence) = owner.repair.iter().max() {
+            widest = widest.max(render(*sequence).side);
+        }
+        assert_eq!(
+            (
+                actual.canonical_bytes,
+                actual.fragment_count,
+                actual.max_side,
+                actual.qr_payload_bytes
+            ),
+            (bytes, frames, widest, payload)
+        );
+    }
 }
