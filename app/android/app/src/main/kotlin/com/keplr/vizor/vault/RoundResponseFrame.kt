@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
 import io.flutter.plugin.common.MethodChannel
 
 /** One mutable matrix, erased after the original Main channel acknowledgement. */
@@ -12,7 +11,7 @@ internal class RoundResponseFrame(
 
 internal fun parseRoundResponseFrame(packet: ByteArray): RoundResponseFrame {
     if (packet.size < 16) throw VaultFailure(VaultFailureCode.NATIVE)
-    val value = ByteBuffer.wrap(packet)
+    val value = packet.packetReader()
     val status = value.int
     if (status != 0) throw VaultFailure(roundPacketFailure(status))
     val index = value.int; val count = value.int; val side = value.int

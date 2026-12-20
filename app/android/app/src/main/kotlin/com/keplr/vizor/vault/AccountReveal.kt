@@ -11,7 +11,7 @@ internal object AccountReveal {
     /** The display Rust serialized, after its status. */
     fun consumeDisplay(packet: ByteArray, failure: (Int) -> VaultFailureCode): ByteArray = try {
         if (packet.size < 4) throw VaultFailure(VaultFailureCode.NATIVE)
-        val status = java.nio.ByteBuffer.wrap(packet).int
+        val status = packet.packetReader().int
         if (status != 0) throw VaultFailure(failure(status))
         packet.copyOfRange(4, packet.size)
     } finally { packet.fill(0) }

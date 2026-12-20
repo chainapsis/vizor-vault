@@ -1,7 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 internal data class AuthorizedReadResult(
     val status: Int,
@@ -18,7 +16,7 @@ internal data class AuthorizedReadResult(
             val raw = packet ?: throw VaultFailure(VaultFailureCode.NATIVE)
             try {
                 if (raw.size < 16) throw VaultFailure(VaultFailureCode.NATIVE)
-                val b = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN)
+                val b = raw.packetReader()
                 val status = b.int
                 val work = b.int
                 val revision = b.int

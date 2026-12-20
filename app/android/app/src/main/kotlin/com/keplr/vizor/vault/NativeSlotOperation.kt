@@ -1,7 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 internal data class SlotSnapshot(
     val ticket: Long,
@@ -25,7 +23,7 @@ internal class NativeSlotWork(
             val p = packet ?: throw VaultFailure(VaultFailureCode.NATIVE)
             try {
                 if (p.size < 20) throw VaultFailure(VaultFailureCode.NATIVE)
-                val b = ByteBuffer.wrap(p).order(ByteOrder.BIG_ENDIAN)
+                val b = p.packetReader()
                 val status = b.int; val work = b.int; val rev = b.int; b.int
                 val len = b.int
                 if (len < 0 || len != b.remaining() || len > 128) throw VaultFailure(VaultFailureCode.NATIVE)

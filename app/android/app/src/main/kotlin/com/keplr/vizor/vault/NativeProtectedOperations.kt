@@ -1,7 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 internal data class ProtectedSnapshot(
     val ticket: Long, val kind: Int, val phase: Int, val action: Int, val revision: Int,
@@ -15,7 +13,7 @@ internal data class RevealReadResult(val status: Int, val outcome: Int, val revi
             val p = packet ?: throw VaultFailure(VaultFailureCode.NATIVE)
             try {
                 if (p.size < 12) throw VaultFailure(VaultFailureCode.NATIVE)
-                val b = ByteBuffer.wrap(p).order(ByteOrder.BIG_ENDIAN)
+                val b = p.packetReader()
                 val s = b.int; val o = b.int; val r = b.int
                 return RevealReadResult(s, o, r, ByteArray(b.remaining()).also(b::get))
             } finally { p.fill(0) }

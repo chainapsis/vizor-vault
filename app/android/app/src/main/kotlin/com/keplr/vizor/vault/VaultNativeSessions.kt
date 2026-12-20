@@ -45,7 +45,7 @@ internal class ActivityVaultNativeSessions(private val activity: Activity) : Vau
 internal fun consumeNativeBeginPacket(packet: ByteArray): ByteArray {
     try {
         if (packet.size != 36) throw VaultFailure(VaultFailureCode.NATIVE)
-        val status = ByteBuffer.wrap(packet).int
+        val status = packet.packetReader().int
         if (status != 0) {
             if ((4 until packet.size).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
             throw VaultBeginRejection(status)
@@ -95,7 +95,7 @@ internal fun decodeAccountExportIntent(id: String): ByteArray {
 internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): ByteArray {
     try {
         if (packet.size !in 4..(4 + maximumSize)) throw VaultFailure(VaultFailureCode.NATIVE)
-        val status = ByteBuffer.wrap(packet).int
+        val status = packet.packetReader().int
         if (status != 0) {
             if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
             throw VaultFailure(vaultProductPacketFailure(status))
