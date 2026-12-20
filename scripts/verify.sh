@@ -135,6 +135,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.mobile-address python3 scripts/check-mobile-address.py --target-dir "$task_target_dir"
   run_check host.mobile-phrase python3 scripts/check-mobile-phrase.py --target-dir "$task_target_dir"
   run_check host.check-mobile-boundary python3 scripts/check-mobile-boundary.py
+  run_check host.check-channel-contracts python3 -I -B scripts/check-channel-contracts.py
   run_check host.check-signer-boundary python3 scripts/check-signer-boundary.py
   # The flat response owner is retired. Preserve original-PCZT verification of
   # the frozen canonical round response, alongside the live round C ABI above
