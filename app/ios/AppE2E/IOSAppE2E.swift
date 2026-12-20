@@ -4147,7 +4147,7 @@ enum IOSAppE2E {
     for file in staleEvidence {
       if FileManager.default.fileExists(atPath: file.path) { try! FileManager.default.removeItem(at: file) }
     }
-    let preservePresentationFixture = (iosPresentationE2EEnabled && iosPresentationE2EResuming)
+    let preservePresentationFixture = CoverageDevice.reopening || (iosPresentationE2EEnabled && iosPresentationE2EResuming)
       || (IOSCreationModeE2E.enabled && IOSCreationModeE2E.resuming)
     IOSSigningFaultE2E.prepare { keychain.deleteRootForFault() }
     captures = []
@@ -4258,7 +4258,7 @@ enum IOSAppE2E {
     }
     installed.wait()
     precondition(IOSWalletStorage.shared.ensureInstalled(), "Vault storage install failed")
-    if IOSSigningRoundE2E.preseeded || CoverageDevice.fresh {
+    if IOSSigningRoundE2E.preseeded || CoverageDevice.fresh || CoverageDevice.reopening {
       try! keychain.installSigningFixture(in: directory)
       precondition(e2eStartupHint() == true)
     }
@@ -5470,7 +5470,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
   }
 
   fileprivate func installSigningFixture(in directory: URL) throws {
-    precondition((IOSSigningRoundE2E.preseeded || CoverageDevice.fresh) && record == nil && !IOSSystemKeychainE2E.enabled)
+    precondition((IOSSigningRoundE2E.preseeded || CoverageDevice.fresh || CoverageDevice.reopening) && record == nil && !IOSSystemKeychainE2E.enabled)
     let folder = Bundle.main.bundleURL.appendingPathComponent("vault-app-e2e/preseeded-wallet")
     let manifest = try JSONDecoder().decode([String: String].self,
       from: Data(contentsOf: folder.appendingPathComponent("manifest.json")))
@@ -5481,6 +5481,10 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
       return data
     }
     for (name, size) in [("attempts.bin", 128), ("wallets.bin", 1652)] {
+      if CoverageDevice.reopening {
+        precondition(FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path))
+        continue
+      }
       var path = directory.appendingPathComponent(name)
       try read(name, count: size).write(to: path, options: [.withoutOverwriting, .completeFileProtection])
       try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
@@ -6470,6 +6474,8 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
 enum CoverageDevice {
   static let enabled = ProcessInfo.processInfo.arguments.contains("--wallet-journey")
   static let fresh = enabled && ProcessInfo.processInfo.arguments.contains("--wallet-fresh")
+  static let reopening = enabled && ProcessInfo.processInfo.arguments.contains("--wallet-reopen")
+  static let interruptChange = enabled && ProcessInfo.processInfo.arguments.contains("--interrupt-change")
   static let interruptPolicy = enabled && ProcessInfo.processInfo.arguments.contains("--interrupt-policy")
   static let domain = Data("simulator enrollment".utf8)
   static let prefix = "com.keplr.vizor.vault.coverage."

@@ -2798,10 +2798,11 @@ class RecoveryInstrumentation : Instrumentation() {
         private lateinit var activity: E2EMainActivity
         private val device get() = checkNotNull(activity.biometricPromptDevice)
 
-        private fun launch(fresh: Boolean) {
+        private fun launch(fresh: Boolean, empty: Boolean = false) {
             activity = startActivitySync(fixtureIntent().putExtra("coverageCase", name)
                 .putExtra("coverageFresh", fresh).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
             currentActivity = activity
+            if (empty) return
             ui.awaitPrompt("Vizor Vault")
             await { activity.hasWindowFocus() && ui.isPin() }
         }
@@ -2881,6 +2882,139 @@ class RecoveryInstrumentation : Instrumentation() {
             else check(failure == null)
         }
 
+        private fun changeCredential() {
+            val password = name.startsWith("password-")
+            val verify = name.endsWith("-reopen")
+            val initial = listOf("alpha", "pass", "1").joinToString("-")
+            val replacement = listOf("beta", "pass", "2").joinToString("-")
+            val changed = publicTestWalletPasscode.reversed().toIntArray()
+            launch(!password && !verify, empty = password && !verify)
+            if (verify) {
+                if (password) {
+                    ui.switchMethod(true)
+                    ui.enterPassword(initial)
+                    await { ui.hasLabel("That password didn’t open a vault.") }
+                    check(NativeBridge.viewingStatus() != 0)
+                    ui.enterPassword(replacement)
+                } else {
+                    ui.enterPin()
+                    await { ui.hasLabel("That PIN didn’t open a vault.") }
+                    check(NativeBridge.viewingStatus() != 0)
+                    ui.enterPin(changed)
+                }
+                home()
+                return
+            }
+            if (password) {
+                clickFlutter(FlutterControlId.SETUP_RESTORE)
+                continueFlutterPreparation(FlutterControlId.SETUP_RESTORE)
+                clickFlutter(FlutterControlId.SETUP_RESTORE)
+                await { SetupLockUi(this@RecoveryInstrumentation).isVisible() }
+                selectWalletCredential(activity.window.decorView, "Password")
+                ui.awaitPrompt("Set a password")
+                ui.enterPassword(initial, initial)
+                enterAndRestore(activity)
+            } else ui.enterPin()
+            home()
+            settings()
+            clickFlutter(FlutterControlId.SETTINGS_UNLOCK_METHOD)
+            tap("change_passcode")
+            val session = WalletPresentation.selectionSessionBytes()
+            try {
+                if (password) {
+                    ui.awaitPrompt("Enter your current password")
+                    ui.enterPassword(initial)
+                    ui.awaitPrompt("Set a password")
+                    ui.enterPassword(replacement, replacement)
+                } else {
+                    ui.awaitPrompt("Enter your current PIN")
+                    ui.enterPin()
+                    ui.awaitPrompt("Set a PIN")
+                    ui.enterPin(changed)
+                    ui.awaitPrompt("Confirm PIN")
+                    ui.enterPin(changed)
+                }
+                await { !activity.nativeOperationActive && !ui.isVisible() }
+                val after = WalletPresentation.selectionSessionBytes()
+                try { check(!session.contentEquals(after)) } finally { after.fill(0) }
+                check(activity.changeInterrupted == (name == "passcode-change-durable-lock"))
+                await { flutterNode(WalletRole("change_passcode"), action = true) != null }
+            } finally { session.fill(0); changed.fill(0) }
+        }
+
+        private fun decodedQr(node: AccessibilityNodeInfo): String {
+            val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+            val frame = mainNowResult { checkNotNull(activity.flutterEngineForCoverage().renderer.bitmap) }
+            try { return decodeQrCropText(frame, bounds) } finally { frame.recycle() }
+        }
+
+        private fun disclosures() {
+            toggle(true)
+            signing(true)
+            val before = device.prompts
+            clickFlutter(FlutterControlId.PHRASE_ENTRY)
+            ui.awaitPrompt("Enter your PIN")
+            ui.enterPin()
+            val words = WordDisplayUi(this@RecoveryInstrumentation)
+            words.awaitVisible()
+            check(words.assertPositionsOnly() == 24 && device.prompts == before + 1)
+            words.hide()
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            toggle(false)
+            back()
+            home()
+            for (network in 1..2) {
+                if (network == 2) {
+                    settings()
+                    tap("testnet")
+                    ui.awaitPrompt("Enter your PIN")
+                    ui.enterPin()
+                    await { NativeBridge.signerNetwork() == network && !ui.isVisible() }
+                    back()
+                    home()
+                }
+                check(NativeBridge.signerNetwork() == network)
+                dismissHomeIntroduction()
+                clickFlutter(FlutterControlId.HOME_SHOW_MY_ADDRESS)
+                await { flutterNode(FlutterControlId.RECEIVE_ADDRESS_QR) != null }
+                val reads = E2EVaultKeys.protectedReads.get()
+                tap("vault.receive.address.kind.quantum_safe")
+                await { flutterNode(FlutterControlId.RECEIVE_ADDRESS_QR) != null }
+                await { flutterNode(WalletRole("vault.receive.address.kind.quantum_safe"))?.isSelected == true }
+                check(!ui.isVisible() && E2EVaultKeys.protectedReads.get() == reads)
+                waitForIdleSync()
+                val address = decodedQr(checkNotNull(flutterNode(FlutterControlId.RECEIVE_ADDRESS_QR)))
+                check(address.isNotEmpty() && flutterNode(FlutterControlId.RECEIVE_ADDRESS_VALUE)?.contentDescription?.toString()?.contains(address) == true)
+                clickFlutterLabel("Done")
+                home()
+                clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
+                awaitAccountExportReady()
+                tap("vault.account_export.quantum_safe")
+                clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+                ui.awaitPrompt("Enter your PIN")
+                check(flutterScreenNode(FlutterScreenId.ACCOUNT_QR) == null)
+                ui.enterPin()
+                awaitFlutterScreen(FlutterScreenId.ACCOUNT_QR)
+                val pattern = Regex("Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor Wallet\\.")
+                await { currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern) != null }
+                val count = checkNotNull(currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern)).second
+                check(count in 1..12)
+                val frames = mutableSetOf<String>()
+                val deadline = SystemClock.elapsedRealtime() + 30_000
+                while (frames.size < count && SystemClock.elapsedRealtime() < deadline) {
+                    val qr = checkNotNull(currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern))
+                    val payload = decodedQr(qr.third)
+                    check(payload.startsWith("ur:", ignoreCase = true))
+                    frames.add(payload)
+                    Thread.sleep(100)
+                }
+                check(frames.size == count)
+                clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
+                home()
+            }
+        }
+
+
         private fun alias() {
             fun editable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
                 if (node.isEditable) return node
@@ -2914,6 +3048,11 @@ class RecoveryInstrumentation : Instrumentation() {
         }
 
         fun run() {
+            if (name.startsWith("passcode-") || name.startsWith("password-")) {
+                changeCredential()
+                check(!activity.nativeVault.hasCleanupFault)
+                return
+            }
             launch(true)
             ui.enterPin()
             home()
@@ -2941,6 +3080,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     toggle(false)
                     check(policy() == (WalletSigningPolicy.CREDENTIAL to false))
                 }
+                "phrase-biometric-and-pq-reveal" -> disclosures()
                 "account-alias" -> alias()
                 else -> error("Unknown wallet journey")
             }
@@ -2949,7 +3089,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private class WalletRole(path: String) : FlutterControlRole {
-        override val value = "vault.settings.$path"
+        override val value = if (path.startsWith("vault.")) path else "vault.settings.$path"
     }
 
     private fun runSigningRoundPath(report: Bundle) {

@@ -584,6 +584,16 @@ internal class E2EPublicBackupQuiz {
 }
 
 class E2EMainActivity : MainActivity() {
+    internal fun flutterEngineForCoverage() = checkNotNull(flutterEngine)
+
+    @Volatile internal var changeInterrupted = false
+    internal override fun onDurableCredentialChange(cancel: () -> Unit) {
+        if (intent.getStringExtra("coverageCase") == "passcode-change-durable-lock") {
+            cancel()
+            changeInterrupted = true
+        }
+    }
+
     internal override val biometricPromptDevice by lazy {
         if (intent.hasExtra("coverageCase")) CoveragePromptDevice(this) else null
     }
@@ -1689,6 +1699,7 @@ class E2EMainActivity : MainActivity() {
                 exactOwner,
                 onAdmission,
                 nativeAccess = native,
+                biometricPresenter = if (biometricPromptDevice != null) AndroidWalletBiometricPresenter(this) else MissingWalletBiometricPresenter,
                 credentialOwner = ::credentialForNativeOwner,
             )
     }

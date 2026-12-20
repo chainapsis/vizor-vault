@@ -55,6 +55,9 @@ internal class NativeWalletAction(
             onTerminal = { code, grant ->
                 grant?.fill(0)
                 if (terminal || finalizing) return@NativeCredentialRequest
+                if (BuildConfig.BUILD_TYPE == "e2e" && kind == 3 &&
+                    (code == CredentialOutcome.COMPLETED_CHANGED || code == CredentialOutcome.COMPLETED_CHANGED_RETIRED)
+                ) activity.onDurableCredentialChange { close() }
                 val completed = credentialCompleted(code)
                 val result = if (completed) Result.success(Unit) else Result.failure(
                     nativeWalletActionFailure(owner, code,

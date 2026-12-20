@@ -21,6 +21,22 @@ SETTINGS = {
 }
 
 
+CREDENTIALS = {
+    "passcode-change": "testWalletJourneyPasscodeChange",
+    "password-change": "testWalletJourneyPasswordChange",
+    "passcode-change-durable-lock": "testWalletJourneyDurableLock",
+    "phrase-biometric-and-pq-reveal": "testWalletJourneyPhraseAndPQ",
+}
+
+
+def phases(case):
+    if case in ("passcode-change", "passcode-change-durable-lock"):
+        return case, "passcode-change-reopen"
+    if case == "password-change":
+        return case, "password-change-reopen"
+    return (case,)
+
+
 def check_android(case, raw):
     lines = raw.splitlines()
     if ([line for line in lines if line.startswith("INSTRUMENTATION_CODE:")] != ["INSTRUMENTATION_CODE: -1"]
@@ -54,9 +70,12 @@ def android(args, cases, output):
         if run(adb, serial, ["shell", "pm", "clear", package]).stdout.strip() != "Success":
             raise RuntimeError("Unable to clear isolated test data")
         run(adb, serial, ["shell", "pm", "grant", package, "android.permission.CAMERA"])
-        result = run(adb, serial, ["shell", "am", "instrument", "-r", "-w", "-e", "lane",
-                     "wallet-coverage", "-e", "case", case, ANDROID["INSTRUMENTATION"]], timeout=900)
-        check_android(case, result.stdout)
+        for phase in phases(case):
+            # A separate instrumentation process must reopen the unchanged document.
+            run(adb, serial, ["shell", "am", "force-stop", package])
+            result = run(adb, serial, ["shell", "am", "instrument", "-r", "-w", "-e", "lane",
+                         "wallet-coverage", "-e", "case", phase, ANDROID["INSTRUMENTATION"]], timeout=900)
+            check_android(phase, result.stdout)
         yield case, artifacts
 
 
