@@ -2,7 +2,7 @@ use super::*;
 
 impl RoundIntakeContext {
     pub(super) fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
-        self.generation == viewing.generation
+        self.generation == viewing.selection.generation
             && viewing_api::selected_origin(viewing) == Some(self.origin)
             && viewing_api::selected_identity(viewing)
                 .is_some_and(|current| Arc::ptr_eq(&current, &self.identity))
@@ -165,7 +165,7 @@ impl IntakeReceiveWorker {
         viewing: &viewing_api::ViewingOwner,
     ) -> bool {
         self.generation == predecessor.value.generation
-            && viewing.generation == self.generation
+            && viewing.selection.generation == self.generation
             && viewing_api::selected_origin(viewing) == Some(self.origin)
             && self.claim.as_ref().is_some_and(|claim| {
                 viewing_api::selected_identity(viewing)
@@ -254,6 +254,7 @@ impl Drop for IntakeReceiveWorker {
                             .flatten()
                             .and_then(|retirement| {
                                 let expected = viewing
+                                    .scans
                                     .round
                                     .closing
                                     .as_ref()
@@ -339,27 +340,27 @@ fn scan_begin_admission(
     let fresh_terminal = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let opened_at = Instant::now();
     let mut viewing = viewing_api::healthy_lock()?;
-    if viewing.round.closing.is_some()
+    if viewing.scans.round.closing.is_some()
         || !flow::admits(&viewing)
         || viewing_api::selection_mutation_pending(&viewing)
     {
         return Err(VaultNativeStatus::Pending);
     }
-    if viewing.round.worker_faulted() {
+    if viewing.scans.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
     viewing_api::camera::register_round_scan(&mut viewing)?;
     let identity =
         viewing_api::selected_identity(&viewing).ok_or(VaultNativeStatus::ViewingUnavailable)?;
     let origin = viewing_api::selected_origin(&viewing).ok_or(VaultNativeStatus::ViewingStale)?;
-    let generation = viewing.generation;
+    let generation = viewing.selection.generation;
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?;
     let has_predecessor = match &session.state {
         SessionState::Idle => {
-            if viewing.round.accepted.is_some() {
+            if viewing.scans.round.accepted.is_some() {
                 return Err(VaultNativeStatus::Pending);
             }
             false
@@ -369,6 +370,7 @@ fn scan_begin_admission(
                 return Err(VaultNativeStatus::Pending);
             };
             let accepted = viewing
+                .scans
                 .round
                 .accepted
                 .as_ref()
@@ -409,8 +411,8 @@ fn scan_begin_admission(
     });
     // A later scan supersedes the earlier handoff association permanently,
     // including when this new scan subsequently rolls back to its predecessor.
-    viewing.round.commit_receipt = None;
-    viewing.round.abort_receipt = None;
+    viewing.scans.round.commit_receipt = None;
+    viewing.scans.round.abort_receipt = None;
     if has_predecessor {
         let state = std::mem::replace(&mut session.state, SessionState::Idle);
         let SessionState::Round(round) = state else {
@@ -448,7 +450,7 @@ pub(crate) fn adopt_unified_ticket_supported_locked(
     if !flow::admits(viewing) {
         return Err(VaultNativeStatus::Pending);
     }
-    if viewing.round.worker_faulted() {
+    if viewing.scans.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
     let neutral =
@@ -458,8 +460,8 @@ pub(crate) fn adopt_unified_ticket_supported_locked(
     let terminal_cancel =
         unified_scan_api::fresh_handle_distinct_from(&[&neutral, &scan, &request_retire])?;
     let unified = unified_scan_api::take_ticket_transfer_locked(session, ticket);
-    viewing.round.commit_receipt = None;
-    viewing.round.abort_receipt = None;
+    viewing.scans.round.commit_receipt = None;
+    viewing.scans.round.abort_receipt = None;
     let reassembler = RoundReassembler::new();
     let selection = unified.selection;
     let collecting = RoundIntakePhase::Collecting(RoundIntakeCollecting {
@@ -706,7 +708,7 @@ fn scan_frame_inner(
             return Err(VaultNativeStatus::ViewingStale);
         };
         if receiving.scan != scan.0
-            || receiving.generation != viewing.generation
+            || receiving.generation != viewing.selection.generation
             || !next_phase
                 .retained_context()
                 .is_some_and(|context| context.is_current(&viewing))
@@ -1151,20 +1153,20 @@ fn select_intake_cleanup(
     scan: &RoundScanHandle,
 ) -> Result<IntakeCleanup, VaultNativeStatus> {
     if prepared::committed_scan_terminal(viewing, session, &scan.0).is_some() {
-        let retirement = if viewing.round.closing.is_some() {
+        let retirement = if viewing.scans.round.closing.is_some() {
             None
         } else {
             retire_for_lifecycle(viewing, session)?
         };
         return Ok(IntakeCleanup::Retirement(
-            RoundRetirementTransaction::exact(&viewing.round, retirement)?,
+            RoundRetirementTransaction::exact(&viewing.scans.round, retirement)?,
         ));
     }
     let exact_stage = matches!(&session.state, SessionState::Round(round)
         if matches!(round.as_ref(), RoundSession::Staging(stage)
             if stage_phase_scan(&stage.phase) == Some(&scan.0)));
     if exact_stage {
-        let workers_pending = viewing.round.worker_count() != 0;
+        let workers_pending = viewing.scans.round.worker_count() != 0;
         let cleanup = begin_stage_rollback_locked(viewing, session, scan.0.clone())?;
         return Ok(IntakeCleanup::Staged(cleanup, workers_pending));
     }
@@ -1196,6 +1198,7 @@ fn select_intake_cleanup(
         },
         SessionState::Idle => {
             let closing = viewing
+                .scans
                 .round
                 .closing
                 .as_ref()
@@ -1209,7 +1212,7 @@ fn select_intake_cleanup(
         }
         _ => return Err(VaultNativeStatus::InvalidHandle),
     };
-    let retirement = match viewing.round.closing.as_ref() {
+    let retirement = match viewing.scans.round.closing.as_ref() {
         Some(closing)
             if matches!(&closing.owner, ClosingRoundOwner::Intake(current) if current == &scan.0)
                 && &closing.request_retire == request_retire
@@ -1221,7 +1224,7 @@ fn select_intake_cleanup(
         None => retire_for_request_loss(viewing, session)?,
     };
     Ok(IntakeCleanup::Retirement(
-        RoundRetirementTransaction::exact(&viewing.round, retirement)?,
+        RoundRetirementTransaction::exact(&viewing.scans.round, retirement)?,
     ))
 }
 

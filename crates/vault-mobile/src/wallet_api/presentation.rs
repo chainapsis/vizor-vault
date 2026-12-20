@@ -702,7 +702,7 @@ fn settle_ended_cancel_result(
     let Ok(mut owner) = healthy_lock() else {
         return None;
     };
-    let flow = owner.presentation_write.current_mut(ticket)?;
+    let flow = owner.settings.presentation_write.current_mut(ticket)?;
     if flow.active() {
         return None;
     }
@@ -789,7 +789,7 @@ fn settle_ended_proof_result(
     let Ok(mut owner) = healthy_lock() else {
         return None;
     };
-    let flow = owner.presentation_write.current_mut(ticket)?;
+    let flow = owner.settings.presentation_write.current_mut(ticket)?;
     if flow.active() {
         return None;
     }
@@ -806,6 +806,7 @@ pub(crate) struct EndedPresentationRelease {
 fn resolve_ended_cancel(ticket: u64, cancel: CancelOutcome) {
     if let Ok(mut owner) = healthy_lock() {
         owner
+            .settings
             .presentation_write
             .resolve_ended_after_cancel(ticket, cancel);
     }
@@ -814,6 +815,7 @@ fn resolve_ended_cancel(ticket: u64, cancel: CancelOutcome) {
 fn resolve_ended_proof_outcome(ticket: u64, outcome: u32) {
     if let Ok(mut owner) = healthy_lock() {
         owner
+            .settings
             .presentation_write
             .resolve_ended_proof(ticket, outcome);
     }
@@ -876,7 +878,7 @@ fn abort_active_on_panic() {
         let Ok(mut owner) = healthy_lock() else {
             return;
         };
-        let Some(flow) = owner.presentation_write.flow.as_mut() else {
+        let Some(flow) = owner.settings.presentation_write.flow.as_mut() else {
             return;
         };
         let running = flow.release.running();
@@ -1110,7 +1112,7 @@ fn finish_presentation_with_cancel(
             VaultNativeStatus::Internal,
         );
     };
-    let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+    let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
         return refused(
             VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
             VaultNativeStatus::Ok,
@@ -1233,12 +1235,12 @@ fn begin_inner(
             VaultNativeStatus::Internal,
         );
     };
-    if owner.presentation_write.active()
-        || owner.operation.active()
-        || owner.biometric_settings.active()
-        || owner.extra_word.active()
-        || owner.addition.active()
-        || owner.protected.slot_busy()
+    if owner.settings.presentation_write.active()
+        || owner.flows.operation.active()
+        || owner.settings.biometric_settings.active()
+        || owner.flows.extra_word.active()
+        || owner.flows.addition.active()
+        || owner.flows.protected.slot_busy()
     {
         return refused(VAULT_PRESENTATION_WRITE_OUTCOME_BUSY, VaultNativeStatus::Ok);
     }
@@ -1274,7 +1276,7 @@ fn begin_inner(
         now_ms,
     );
     let result = result_for(&flow, VAULT_PRESENTATION_WRITE_OUTCOME_NONE, now_ms);
-    owner.presentation_write.flow = Some(flow);
+    owner.settings.presentation_write.flow = Some(flow);
     result
 }
 
@@ -1330,7 +1332,7 @@ pub unsafe extern "C" fn vault_presentation_write_begin(
 pub extern "C" fn vault_presentation_write_snapshot(ticket: u64) -> VaultPresentationWriteSnapshot {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         healthy_lock()
-            .map(|owner| owner.presentation_write.snapshot(ticket))
+            .map(|owner| owner.settings.presentation_write.snapshot(ticket))
             .unwrap_or_default()
     }))
     .unwrap_or_else(|_| {
@@ -1354,7 +1356,7 @@ pub extern "C" fn vault_presentation_write_work(ticket: u64) -> VaultPresentatio
             value.status = VaultNativeStatus::Internal;
             return value;
         };
-        let Some(flow) = owner.presentation_write.current(ticket) else {
+        let Some(flow) = owner.settings.presentation_write.current(ticket) else {
             return empty();
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
@@ -1411,6 +1413,7 @@ pub unsafe extern "C" fn vault_presentation_write_work_done(
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let binding_current = owner
+            .settings
             .presentation_write
             .current(ticket)
             .is_some_and(|flow| {
@@ -1420,7 +1423,7 @@ pub unsafe extern "C" fn vault_presentation_write_work_done(
                     flow.session_epoch,
                 )
             });
-        let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+        let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
             return refused(
                 VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
                 VaultNativeStatus::Ok,
@@ -1479,6 +1482,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let binding_current = owner
+            .settings
             .presentation_write
             .current(ticket)
             .is_some_and(|flow| {
@@ -1493,7 +1497,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 }
             });
         let current_session = crate::viewing_api::wallet_settings_current_session(&owner);
-        let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+        let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
             return refused(
                 VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
                 VaultNativeStatus::Ok,
@@ -1714,7 +1718,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             VaultNativeStatus::Internal,
         );
     };
-    let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+    let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
         let result = refused(
             VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
             VaultNativeStatus::Ok,
@@ -1976,7 +1980,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                             VaultNativeStatus::Internal,
                         );
                     };
-                    let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+                    let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
                         return refused(
                             VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
                             VaultNativeStatus::Ok,
@@ -2087,7 +2091,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                             VaultNativeStatus::Internal,
                         );
                     };
-                    let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+                    let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
                         return refused(
                             VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
                             VaultNativeStatus::Ok,
@@ -2148,7 +2152,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                         VaultNativeStatus::Internal,
                     );
                 };
-                let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+                let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
                     return result;
                 };
                 flow.step_in_flight = false;
@@ -2217,7 +2221,7 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
                 VaultNativeStatus::Internal,
             );
         };
-        let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+        let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
             return refused(
                 VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
                 VaultNativeStatus::Ok,
@@ -2293,7 +2297,7 @@ pub extern "C" fn vault_presentation_write_ack_action(
                 VaultNativeStatus::Internal,
             );
         };
-        let Some(flow) = owner.presentation_write.current_mut(ticket) else {
+        let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
             return refused(
                 VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
                 VaultNativeStatus::Ok,
@@ -2317,10 +2321,10 @@ pub(crate) fn presentation_follow_locked(
     now_ms: u64,
     result: &mut VaultLifecycleResult,
 ) {
-    if owner.presentation_write.follow(now_ms) {
+    if owner.settings.presentation_write.follow(now_ms) {
         result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_PRESENTATION;
     }
-    if let Some(wake) = owner.presentation_write.wake(now_ms) {
+    if let Some(wake) = owner.settings.presentation_write.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
             wake
         } else {
@@ -2339,7 +2343,7 @@ pub extern "C" fn vault_appearance_begin(now_ms: u64) -> VaultAppearanceTicket {
                 ticket: 0,
                 deadline_ms: 0,
             },
-            |mut owner| owner.appearance_tickets.begin(now_ms),
+            |mut owner| owner.settings.appearance_tickets.begin(now_ms),
         )
     }))
     .unwrap_or_else(|_| {
@@ -2370,6 +2374,7 @@ pub extern "C" fn vault_appearance_finish(
             },
             |mut owner| {
                 owner
+                    .settings
                     .appearance_tickets
                     .finish(ticket, now_ms, work_status, theme)
             },

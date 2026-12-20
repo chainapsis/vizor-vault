@@ -59,8 +59,8 @@ fn commit(value: &RoundPreparedBegin) -> RoundBegin {
 fn assert_gone() {
     assert_eq!(phase(), ROUND_PHASE_NONE);
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.accepted.is_none() && viewing.round.closing.is_none());
-    assert_eq!(viewing.round.worker_count(), 0);
+    assert!(viewing.scans.round.accepted.is_none() && viewing.scans.round.closing.is_none());
+    assert_eq!(viewing.scans.round.worker_count(), 0);
 }
 
 /// An answered response, with the next scan waiting behind it.
@@ -451,6 +451,7 @@ fn a_failed_cleanup_answers_storage_once_and_latches_the_fault() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .set_worker_fault_for_test(fault)
     };
@@ -540,6 +541,7 @@ fn a_failure_after_the_cleanup_notice_answers_storage_without_another_notice() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .set_worker_fault_for_test(true);
     release_pause(&PREPARE_FINAL_FENCE_PAUSE);

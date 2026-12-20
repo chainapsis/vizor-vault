@@ -151,9 +151,12 @@ fn cancellable_scan(viewing: &viewing_api::ViewingOwner, session: &SessionOwner)
         RoundSession::Staging(value) => stage_phase_scan(&value.phase).cloned().map(Scope::Scan),
         RoundSession::Active(value) => match &value.phase {
             ActiveRoundPhase::Preparing(value) => value.intake_scan.clone().map(Scope::Scan),
-            ActiveRoundPhase::Reviewing(_) => {
-                viewing.round.commit_receipt.as_ref().map(|_| Scope::Round)
-            }
+            ActiveRoundPhase::Reviewing(_) => viewing
+                .scans
+                .round
+                .commit_receipt
+                .as_ref()
+                .map(|_| Scope::Round),
             _ => None,
         },
         RoundSession::Responded(_) => None,
@@ -162,8 +165,8 @@ fn cancellable_scan(viewing: &viewing_api::ViewingOwner, session: &SessionOwner)
 
 fn live(viewing: &viewing_api::ViewingOwner, session: &SessionOwner) -> bool {
     matches!(session.state, SessionState::Round(_))
-        || viewing.round.accepted.is_some()
-        || viewing.round.closing.is_some()
+        || viewing.scans.round.accepted.is_some()
+        || viewing.scans.round.closing.is_some()
 }
 
 /// `vault_round_phase`: what the one round is doing now.
@@ -171,7 +174,7 @@ pub(crate) fn phase() -> u32 {
     let Ok(viewing) = viewing_api::healthy_lock() else {
         return ROUND_PHASE_CLOSING;
     };
-    if viewing.round.flow.close.is_some() || viewing.round.closing.is_some() {
+    if viewing.scans.round.flow.close.is_some() || viewing.scans.round.closing.is_some() {
         return ROUND_PHASE_CLOSING;
     }
     session().map_or(ROUND_PHASE_CLOSING, |session| session_phase(&session))
@@ -179,12 +182,12 @@ pub(crate) fn phase() -> u32 {
 
 /// A new scan waits until the last close has been answered.
 pub(super) fn admits(viewing: &viewing_api::ViewingOwner) -> bool {
-    viewing.round.flow.close.is_none()
+    viewing.scans.round.flow.close.is_none()
 }
 
 /// Called by `approve` once its lease exists.
 pub(super) fn approval_started(viewing: &mut viewing_api::ViewingOwner) {
-    viewing.round.flow.approval = true;
+    viewing.scans.round.flow.approval = true;
 }
 
 /// Applies one native report. `arg` is one when credential work ended in a way
@@ -195,7 +198,7 @@ pub(crate) fn report(
     now_ms: u64,
     arg: u64,
 ) -> FlowReport {
-    viewing.round.observe_clock(now_ms);
+    viewing.scans.round.observe_clock(now_ms);
     match event {
         LIFECYCLE_ROUND_HIDE => hide(viewing, now_ms),
         LIFECYCLE_ROUND_SETTLED => settled(viewing, now_ms, arg != 0),
@@ -213,7 +216,7 @@ fn close(viewing: &mut viewing_api::ViewingOwner, now_ms: u64, whole: bool) -> F
         cancellable_scan(viewing, &session)
     };
     drop(session);
-    let flow = &mut viewing.round.flow;
+    let flow = &mut viewing.scans.round.flow;
     let scope = match (&mut flow.close, scope) {
         (Some(close), _) => {
             if whole && !matches!(close.scope, Scope::Round) {
@@ -257,10 +260,10 @@ fn stop_approval(flow: &RoundFlow) -> u32 {
 /// Native already hid the response. The answer waits for the worker that may
 /// still hold its frame.
 fn hide(viewing: &mut viewing_api::ViewingOwner, now_ms: u64) -> FlowReport {
-    if !viewing.round.workers_pending() {
+    if !viewing.scans.round.workers_pending() {
         return FlowReport::reply(LIFECYCLE_REPLY_ROUND_HIDDEN);
     }
-    let flow = &mut viewing.round.flow;
+    let flow = &mut viewing.scans.round.flow;
     let ticket = match flow.hide {
         Some(ticket) => ticket,
         None => flow.ticket(),
@@ -276,8 +279,8 @@ fn hide(viewing: &mut viewing_api::ViewingOwner, now_ms: u64) -> FlowReport {
 /// The credential work drained. An unused lease rolls back to the same review;
 /// a signature stays; anything else ends the round.
 fn settled(viewing: &mut viewing_api::ViewingOwner, now_ms: u64, keeps: bool) -> FlowReport {
-    viewing.round.flow.approval = false;
-    if viewing.round.flow.close.is_some() {
+    viewing.scans.round.flow.approval = false;
+    if viewing.scans.round.flow.close.is_some() {
         return close(viewing, now_ms, true);
     }
     let lease = session().and_then(|session| match &session.state {
@@ -310,7 +313,7 @@ fn settled(viewing: &mut viewing_api::ViewingOwner, now_ms: u64, keeps: bool) ->
 
 /// Whether native must run one worker step now.
 pub(crate) fn queue_step(viewing: &mut viewing_api::ViewingOwner) -> bool {
-    let flow = &mut viewing.round.flow;
+    let flow = &mut viewing.scans.round.flow;
     let due = flow
         .close
         .as_ref()
@@ -323,11 +326,11 @@ pub(crate) fn queue_step(viewing: &mut viewing_api::ViewingOwner) -> bool {
 /// A step whose result was lost is asked for again.
 #[cfg(any(test, target_os = "android"))]
 pub(crate) fn step_undelivered(viewing: &mut viewing_api::ViewingOwner) {
-    viewing.round.flow.queued = false;
+    viewing.scans.round.flow.queued = false;
 }
 
 pub(crate) fn next_wake(viewing: &viewing_api::ViewingOwner, now_ms: u64) -> Option<u64> {
-    let flow = &viewing.round.flow;
+    let flow = &viewing.scans.round.flow;
     let waits = flow.close.is_some() || flow.hide.is_some();
     waits.then(|| {
         let notice = match flow.notice {
@@ -345,7 +348,7 @@ pub(crate) fn next_wake(viewing: &viewing_api::ViewingOwner, now_ms: u64) -> Opt
 /// One bounded worker step of the running close.
 pub(crate) fn step() {
     let Some(scope) = viewing_api::healthy_lock().ok().and_then(|viewing| {
-        let close = viewing.round.flow.close.as_ref()?;
+        let close = viewing.scans.round.flow.close.as_ref()?;
         (!close.released && !close.failed).then(|| close.scope.clone())
     }) else {
         return;
@@ -365,7 +368,7 @@ pub(crate) fn step() {
         return;
     };
     let finished = {
-        let flow = &mut viewing.round.flow;
+        let flow = &mut viewing.scans.round.flow;
         flow.queued = false;
         if let Some(close) = flow.close.as_mut()
             && matches!(close.scope, Scope::Round) == round
@@ -393,7 +396,7 @@ fn end_step() -> Result<bool, ()> {
     let token = {
         let viewing = viewing_api::healthy_lock().map_err(|_| ())?;
         let session = session().ok_or(())?;
-        let round = &viewing.round;
+        let round = &viewing.scans.round;
         round
             .closing
             .as_ref()
@@ -415,10 +418,10 @@ fn end_step() -> Result<bool, ()> {
 
 fn ended(whole: bool) -> Result<bool, ()> {
     let viewing = viewing_api::healthy_lock().map_err(|_| ())?;
-    if viewing.round.worker_faulted() {
+    if viewing.scans.round.worker_faulted() {
         return Err(());
     }
-    if viewing.round.workers_pending() {
+    if viewing.scans.round.workers_pending() {
         return Ok(false);
     }
     let session = session().ok_or(())?;
@@ -432,25 +435,27 @@ pub(crate) fn wake(
     ticket: u64,
 ) -> FlowReport {
     let mut report = FlowReport::default();
-    let idle = !viewing.round.workers_pending();
-    if idle && let Some(ticket) = viewing.round.flow.hide.take() {
+    let idle = !viewing.scans.round.workers_pending();
+    if idle && let Some(ticket) = viewing.scans.round.flow.hide.take() {
         viewing
+            .scans
             .round
             .flow
             .answer(ticket, LIFECYCLE_REPLY_ROUND_HIDDEN);
     }
     let done = viewing
+        .scans
         .round
         .flow
         .close
         .as_ref()
-        .filter(|close| close.failed || close.released && !viewing.round.flow.approval)
+        .filter(|close| close.failed || close.released && !viewing.scans.round.flow.approval)
         .map(|close| (close.ticket, close.failed));
     if let Some((ticket, failed)) = done {
         let kept = session().is_some_and(|session| session_phase(&session) == ROUND_PHASE_RESPONSE);
         settle_close(viewing, ticket, failed, kept);
     }
-    let flow = &mut viewing.round.flow;
+    let flow = &mut viewing.scans.round.flow;
     if let Some((at, told @ false)) = flow.notice.as_mut()
         && now_ms >= *at
     {
@@ -473,8 +478,8 @@ fn settle_close(viewing: &mut viewing_api::ViewingOwner, ticket: u64, failed: bo
     } else {
         LIFECYCLE_REPLY_ROUND_CLOSED
     };
-    viewing.round.flow.close = None;
-    viewing.round.flow.answer(ticket, reply);
+    viewing.scans.round.flow.close = None;
+    viewing.scans.round.flow.answer(ticket, reply);
 }
 
 /// Whether `ticket` belongs to this owner, answered or not.

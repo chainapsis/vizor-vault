@@ -21,8 +21,12 @@ pub(crate) fn session_command(event: u32, now: u64, ticket: u64) -> VaultSession
     let action = match event {
         SESSION_LOCK_RECEIPT => {
             return healthy_lock().map_or_else(VaultSessionTransitionResult::failure, |owner| {
-                let current = owner.session_control.lock_receipt
-                    == Some((ticket, owner.generation, owner.wallet_epoch));
+                let current = owner.lifecycle.session_control.lock_receipt
+                    == Some((
+                        ticket,
+                        owner.selection.generation,
+                        owner.selection.wallet_epoch,
+                    ));
                 let status = if current {
                     VaultNativeStatus::Ok
                 } else {
@@ -39,12 +43,14 @@ pub(crate) fn session_command(event: u32, now: u64, ticket: u64) -> VaultSession
             let mut owner = healthy_lock()?;
             if event == SESSION_LOCK_CLAIM {
                 owner
+                    .lifecycle
                     .private_work
                     .retire_all(private_work::VAULT_WORK_RETIRE_LOCK);
-                return owner.session_control.claim(Some(now));
+                return owner.lifecycle.session_control.claim(Some(now));
             }
-            let (generation, wallet_epoch) = (owner.generation, owner.wallet_epoch);
-            let control = &mut owner.session_control;
+            let (generation, wallet_epoch) =
+                (owner.selection.generation, owner.selection.wallet_epoch);
+            let control = &mut owner.lifecycle.session_control;
             let failed = event == SESSION_LOCK_FAILED;
             if !control.release_executor(ticket, failed) {
                 return Err(VaultNativeStatus::ViewingStale);

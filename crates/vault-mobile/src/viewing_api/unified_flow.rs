@@ -512,17 +512,21 @@ impl UnifiedFlows {
 }
 
 pub(crate) fn owns_ticket(owner: &ViewingOwner, ticket: u64) -> bool {
-    owner.unified_flows.exact_ref(ticket).is_some()
+    owner.scans.unified_flows.exact_ref(ticket).is_some()
 }
 
 /// Whether this exact unified-scan ticket handed its request candidate to the
 /// live signing round and has not started closing.
 pub(crate) fn owns_adopted_request_round(owner: &ViewingOwner, ticket: u64) -> bool {
-    owner.unified_flows.exact_ref(ticket).is_some_and(|flow| {
-        flow.selected_transfer
-            && flow.kind == UNIFIED_KIND_REQUEST
-            && flow.phase < UNIFIED_PHASE_CLOSING
-    })
+    owner
+        .scans
+        .unified_flows
+        .exact_ref(ticket)
+        .is_some_and(|flow| {
+            flow.selected_transfer
+                && flow.kind == UNIFIED_KIND_REQUEST
+                && flow.phase < UNIFIED_PHASE_CLOSING
+        })
 }
 
 fn release_neutral(ticket: u64) -> bool {
@@ -561,12 +565,13 @@ fn close_flow(
     user: bool,
     failure_code: u32,
 ) -> u32 {
-    let ticket = match owner.unified_flows.current.as_ref() {
+    let ticket = match owner.scans.unified_flows.current.as_ref() {
         Some(flow) if flow.open() => flow.ticket,
         _ => return 0,
     };
     let covered = {
         let flow = owner
+            .scans
             .unified_flows
             .current
             .as_mut()
@@ -585,6 +590,7 @@ fn close_flow(
     let fault = faults(refusal) || refusal == VaultNativeStatus::Internal;
     if fault {
         owner
+            .lifecycle
             .session_control
             .report_work_fault(1 << VAULT_WORK_UNIFIED_SCAN);
     }
@@ -600,9 +606,9 @@ fn close_flow(
 }
 
 fn interruption(owner: &ViewingOwner, ticket: u64, facts: u32) -> Option<VaultNativeStatus> {
-    if owner.session_control.cleanup_faulted() {
+    if owner.lifecycle.session_control.cleanup_faulted() {
         Some(VaultNativeStatus::Internal)
-    } else if !owner.private_work.live(ticket) || facts & VAULT_FACT_FOREGROUND == 0 {
+    } else if !owner.lifecycle.private_work.live(ticket) || facts & VAULT_FACT_FOREGROUND == 0 {
         Some(VaultNativeStatus::Ok)
     } else {
         None
@@ -615,9 +621,9 @@ fn start(owner: &mut ViewingOwner, facts: u32, ticket: u64) -> Result<(), VaultN
         Some(status) => return Err(status),
         None => {}
     }
-    if owner.unified_flows.current.is_some()
-        || !owner.private_work.live(ticket)
-        || owner.private_work.kinds_of(&[ticket]) != 1 << VAULT_WORK_UNIFIED_SCAN
+    if owner.scans.unified_flows.current.is_some()
+        || !owner.lifecycle.private_work.live(ticket)
+        || owner.lifecycle.private_work.kinds_of(&[ticket]) != 1 << VAULT_WORK_UNIFIED_SCAN
     {
         return Err(VaultNativeStatus::Pending);
     }
@@ -628,7 +634,7 @@ fn start(owner: &mut ViewingOwner, facts: u32, ticket: u64) -> Result<(), VaultN
         }
         return Err(status);
     }
-    owner.unified_flows.current = Some(UnifiedFlow::new(
+    owner.scans.unified_flows.current = Some(UnifiedFlow::new(
         ticket,
         facts & VAULT_FACT_ADDRESS_ONLY != 0,
     ));
@@ -706,14 +712,15 @@ fn step(
     let fault = facts & VAULT_FACT_CLEANUP_FAULT != 0;
     // A fenced or closed capture keeps its accepted candidate through transient
     // inactivity; only a real cleanup fault or lost ticket ends the flow.
-    let camera_refusal = if fault || owner.session_control.cleanup_faulted() {
+    let camera_refusal = if fault || owner.lifecycle.session_control.cleanup_faulted() {
         Some(VaultNativeStatus::Internal)
-    } else if !owner.private_work.live(ticket) {
+    } else if !owner.lifecycle.private_work.live(ticket) {
         Some(VaultNativeStatus::ViewingStale)
     } else {
         None
     };
     let Some(flow_phase) = owner
+        .scans
         .unified_flows
         .exact_ref(ticket)
         .map(|flow| (flow.phase, flow.kind))
@@ -732,7 +739,7 @@ fn step(
                     result.merge_scan(close_flow(owner, refusal, false, FLOW_CODE_NONE));
                 }
                 None => {
-                    if let Some(flow) = owner.unified_flows.exact(ticket) {
+                    if let Some(flow) = owner.scans.unified_flows.exact(ticket) {
                         flow.phase = UNIFIED_PHASE_CANDIDATE;
                         flow.guidance = FLOW_CODE_NONE;
                         flow.detected_network = 0;
@@ -751,7 +758,7 @@ fn step(
                     result.merge_scan(close_flow(owner, refusal, false, FLOW_CODE_NONE));
                 }
                 None => {
-                    if let Some(flow) = owner.unified_flows.exact(ticket) {
+                    if let Some(flow) = owner.scans.unified_flows.exact(ticket) {
                         flow.phase = UNIFIED_PHASE_CANDIDATE;
                         flow.guidance = FLOW_CODE_NONE;
                         flow.detected_network = 0;
@@ -761,7 +768,7 @@ fn step(
             }
         }
         LIFECYCLE_UNIFIED_SELECTED => {
-            let Some(flow) = owner.unified_flows.exact(ticket) else {
+            let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
                 result.status = VaultNativeStatus::InvalidHandle;
                 return;
             };
@@ -811,7 +818,7 @@ fn step(
             result.merge_scan(SCAN_SIGNAL_UNIFIED_CHANGED);
         }
         LIFECYCLE_UNIFIED_WORK_FAILED => {
-            let Some(flow) = owner.unified_flows.exact(ticket) else {
+            let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
                 result.status = VaultNativeStatus::InvalidHandle;
                 return;
             };
@@ -831,7 +838,7 @@ fn step(
             result.merge_scan(close_flow(owner, status, false, FLOW_CODE_NONE));
         }
         LIFECYCLE_UNIFIED_CANCEL => {
-            let Some(flow) = owner.unified_flows.exact(ticket) else {
+            let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
                 result.status = VaultNativeStatus::InvalidHandle;
                 return;
             };
@@ -862,10 +869,10 @@ fn step(
 }
 
 fn selection_seen(owner: &mut ViewingOwner, facts: u32, ticket: u64) -> VaultNativeStatus {
-    if owner.session_control.cleanup_faulted() || facts & VAULT_FACT_CLEANUP_FAULT != 0 {
+    if owner.lifecycle.session_control.cleanup_faulted() || facts & VAULT_FACT_CLEANUP_FAULT != 0 {
         return VaultNativeStatus::Internal;
     }
-    let Some(flow) = owner.unified_flows.exact(ticket) else {
+    let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
         return VaultNativeStatus::InvalidHandle;
     };
     if flow.phase != UNIFIED_PHASE_HANDOFF {
@@ -884,7 +891,7 @@ fn cancelled_hidden(
     ticket: u64,
     result: &mut VaultLifecycleResult,
 ) -> u32 {
-    let Some(flow) = owner.unified_flows.exact(ticket) else {
+    let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
         result.status = VaultNativeStatus::InvalidHandle;
         return 0;
     };
@@ -904,7 +911,7 @@ fn cancelled_hidden(
 }
 
 fn selected_retired(owner: &mut ViewingOwner, _facts: u32, ticket: u64) -> VaultNativeStatus {
-    let Some(flow) = owner.unified_flows.exact(ticket) else {
+    let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
         return VaultNativeStatus::InvalidHandle;
     };
     flow.selected_retired = true;
@@ -921,7 +928,7 @@ fn effects_done(
     result: &mut VaultLifecycleResult,
 ) -> u32 {
     let fault = facts & VAULT_FACT_CLEANUP_FAULT != 0;
-    let Some(flow) = owner.unified_flows.exact(ticket) else {
+    let Some(flow) = owner.scans.unified_flows.exact(ticket) else {
         result.status = VaultNativeStatus::InvalidHandle;
         return 0;
     };
@@ -935,6 +942,7 @@ fn effects_done(
         flow.failure_code = FLOW_CODE_STORAGE;
         flow.adopt_failure = None;
         owner
+            .lifecycle
             .session_control
             .report_work_fault(1 << VAULT_WORK_UNIFIED_SCAN);
         if !flow.covered {
@@ -981,10 +989,10 @@ pub(crate) fn follow_locked(
 ) {
     #[cfg(test)]
     if CLOSE_CAMERA_AFTER_FOLLOW_FOR_TEST.with(|flag| flag.replace(false)) {
-        owner.camera.close_for_test();
+        owner.scans.camera.close_for_test();
     }
-    let resend = std::mem::take(&mut owner.unified_flows.resend);
-    let Some(flow) = owner.unified_flows.current.as_ref() else {
+    let resend = std::mem::take(&mut owner.scans.unified_flows.resend);
+    let Some(flow) = owner.scans.unified_flows.current.as_ref() else {
         return;
     };
     let ticket = flow.ticket;
@@ -1009,8 +1017,8 @@ pub(crate) fn follow_locked(
         }
         return;
     }
-    let refusal = if !owner.private_work.live(ticket) {
-        if owner.session_control.cleanup_faulted() {
+    let refusal = if !owner.lifecycle.private_work.live(ticket) {
+        if owner.lifecycle.session_control.cleanup_faulted() {
             Some(VaultNativeStatus::Internal)
         } else {
             Some(VaultNativeStatus::Ok)
@@ -1027,13 +1035,13 @@ pub(crate) fn follow_locked(
 }
 
 pub(crate) fn ended(owner: &mut ViewingOwner, ticket: u64) -> SessionState {
-    let Some(flow) = owner.unified_flows.current.as_ref() else {
+    let Some(flow) = owner.scans.unified_flows.current.as_ref() else {
         return SessionState::Idle;
     };
     if flow.ticket != ticket {
         return SessionState::Idle;
     }
-    let _ = owner.unified_flows.current.take();
+    let _ = owner.scans.unified_flows.current.take();
     native_api::with_owner(|session| {
         if unified_scan_api::cancel_ticket_transfer_locked(session, ticket) {
             std::mem::take(&mut session.state)
@@ -1046,1106 +1054,8 @@ pub(crate) fn ended(owner: &mut ViewingOwner, ticket: u64) -> SessionState {
 
 #[cfg(any(test, target_os = "android"))]
 pub(crate) fn undelivered(owner: &mut ViewingOwner) {
-    owner.unified_flows.resend = true;
+    owner.scans.unified_flows.resend = true;
 }
-
-pub(crate) fn fragment_too_large(ticket: u64) -> VaultLifecycleResult {
-    let _network_entry = crate::network_api::entry();
-    let mut result = VaultLifecycleResult::new(0, 0);
-    let Ok(mut owner) = healthy_lock() else {
-        result.status = VaultNativeStatus::Internal;
-        result.merge_scan(
-            LIFECYCLE_EFFECT_UNIFIED_COVER
-                | LIFECYCLE_EFFECT_UNIFIED_RETIRE
-                | SCAN_SIGNAL_UNIFIED_CHANGED,
-        );
-        return result;
-    };
-    let ok = owner
-        .unified_flows
-        .exact_ref(ticket)
-        .is_some_and(|flow| flow.phase == UNIFIED_PHASE_SCANNING && flow.open());
-    if !ok {
-        result.status = VaultNativeStatus::InvalidHandle;
-        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
-        return result;
-    }
-    let reply = super::camera::frame_reply(
-        &owner,
-        ticket,
-        super::camera::VAULT_CAMERA_PURPOSE_UNIFIED,
-        None,
-        true,
-    );
-    if reply != super::camera::VAULT_CAMERA_FRAME_PROGRESS
-        && reply != super::camera::VAULT_CAMERA_FRAME_TERMINAL
-    {
-        result.reply = reply;
-        return result;
-    }
-    result.merge_scan(close_flow(
-        &mut owner,
-        VaultNativeStatus::ResourceLimit,
-        false,
-        FLOW_CODE_NONE,
-    ));
-    result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
-    result
-}
-
-pub(crate) fn fragment_for_epoch(
-    ticket: u64,
-    bytes: &[u8],
-    epoch: Option<u64>,
-) -> VaultLifecycleResult {
-    let _network_entry = crate::network_api::entry();
-    if bytes.len() > MAX_FRAGMENT_BYTES {
-        return fragment_too_large(ticket);
-    }
-    let mut result = VaultLifecycleResult::new(0, 0);
-    if bytes.is_empty() {
-        let Ok(owner) = healthy_lock() else {
-            result.status = VaultNativeStatus::Internal;
-            return result;
-        };
-        result.status = if owner.unified_flows.exact_ref(ticket).is_some() {
-            VaultNativeStatus::Ok
-        } else {
-            VaultNativeStatus::InvalidHandle
-        };
-        result.reply = if result.status == VaultNativeStatus::Ok {
-            super::camera::frame_reply(
-                &owner,
-                ticket,
-                super::camera::VAULT_CAMERA_PURPOSE_UNIFIED,
-                epoch,
-                false,
-            )
-        } else {
-            super::camera::VAULT_CAMERA_FRAME_IGNORED
-        };
-        return result;
-    }
-    let Ok(mut owner) = healthy_lock() else {
-        result.status = VaultNativeStatus::Internal;
-        result.merge_scan(
-            LIFECYCLE_EFFECT_UNIFIED_COVER
-                | LIFECYCLE_EFFECT_UNIFIED_RETIRE
-                | SCAN_SIGNAL_UNIFIED_CHANGED,
-        );
-        return result;
-    };
-    let Some((phase, address_only)) = owner
-        .unified_flows
-        .exact_ref(ticket)
-        .map(|flow| (flow.phase, flow.address_only))
-    else {
-        result.status = VaultNativeStatus::InvalidHandle;
-        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
-        return result;
-    };
-    if phase != UNIFIED_PHASE_SCANNING || phase >= UNIFIED_PHASE_CLOSING {
-        result.status = VaultNativeStatus::InvalidHandle;
-        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
-        return result;
-    }
-    if let Some(refusal) = interruption(&owner, ticket, VAULT_FACT_FOREGROUND) {
-        result.merge_scan(close_flow(&mut owner, refusal, false, FLOW_CODE_NONE));
-        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
-        return result;
-    }
-    let reply = super::camera::frame_reply(
-        &owner,
-        ticket,
-        super::camera::VAULT_CAMERA_PURPOSE_UNIFIED,
-        epoch,
-        true,
-    );
-    if reply != super::camera::VAULT_CAMERA_FRAME_PROGRESS
-        && reply != super::camera::VAULT_CAMERA_FRAME_TERMINAL
-    {
-        result.reply = reply;
-        return result;
-    }
-    result.reply = super::camera::VAULT_CAMERA_FRAME_PROGRESS;
-    let ascii = bytes.iter().all(u8::is_ascii);
-    let bounded = bytes.len() <= MAX_FRAGMENT_BYTES;
-    let message_type = crate::native_ur_message_type(bytes);
-    if message_type == crate::UR_RETIRED_PROTOCOL {
-        result.merge_scan(close_flow(
-            &mut owner,
-            VaultNativeStatus::RetiredRequest,
-            false,
-            FLOW_CODE_NONE,
-        ));
-        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
-        return result;
-    }
-    if message_type == crate::UR_UNSUPPORTED_PROTOCOL {
-        result.merge_scan(close_flow(
-            &mut owner,
-            VaultNativeStatus::UnsupportedVersion,
-            false,
-            FLOW_CODE_NONE,
-        ));
-        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
-        return result;
-    }
-    let round_request = vault_protocol::UrMessageType::RoundRequest as u32;
-    let is_request = ascii
-        && bounded
-        && message_type == round_request
-        && !bytes.iter().any(u8::is_ascii_uppercase);
-    if ascii && bounded && message_type == round_request && address_only {
-        result.merge_scan(close_flow(
-            &mut owner,
-            VaultNativeStatus::Ok,
-            false,
-            FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
-        ));
-        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
-        return result;
-    }
-    if ascii
-        && bounded
-        && message_type != round_request
-        && message_type != vault_protocol::UrMessageType::Unknown as u32
-    {
-        result.merge_scan(close_flow(
-            &mut owner,
-            VaultNativeStatus::UnsupportedRequest,
-            false,
-            FLOW_CODE_NONE,
-        ));
-        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
-        return result;
-    }
-    if ascii
-        && bounded
-        && message_type == vault_protocol::UrMessageType::Unknown as u32
-        && bytes.starts_with(b"ur:")
-    {
-        result.merge_scan(close_flow(
-            &mut owner,
-            VaultNativeStatus::UnsupportedRequest,
-            false,
-            FLOW_CODE_NONE,
-        ));
-        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
-        return result;
-    }
-    if is_request {
-        if let Some(flow) = owner.unified_flows.exact(ticket) {
-            flow.candidate = Some(Zeroizing::new(bytes.to_vec()));
-            flow.kind = UNIFIED_KIND_REQUEST;
-            flow.phase = UNIFIED_PHASE_STOPPING;
-            flow.guidance = FLOW_CODE_NONE;
-            flow.detected_network = 0;
-        }
-        if let Some(epoch) = super::camera::epoch(&owner, ticket) {
-            let _ = super::camera::fence(&mut owner, ticket, epoch);
-        }
-        result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
-        return result;
-    }
-    // Address classification for every other ASCII input.
-    if ascii {
-        let classified = address_api::classify_bytes(bytes);
-        if classified.status != VaultNativeStatus::Ok {
-            result.merge_scan(close_flow(
-                &mut owner,
-                classified.status,
-                false,
-                FLOW_CODE_NONE,
-            ));
-            return result;
-        }
-        match classified.category {
-            1 => {
-                if let Some(flow) = owner.unified_flows.exact(ticket) {
-                    flow.candidate = Some(Zeroizing::new(bytes.to_vec()));
-                    flow.kind = UNIFIED_KIND_ADDRESS;
-                    flow.phase = UNIFIED_PHASE_STOPPING;
-                    flow.guidance = FLOW_CODE_NONE;
-                    flow.detected_network = 0;
-                }
-                if let Some(epoch) = super::camera::epoch(&owner, ticket) {
-                    super::camera::close_owned(&mut owner, ticket, epoch, VaultNativeStatus::Ok);
-                }
-                result.reply = super::camera::VAULT_CAMERA_FRAME_TERMINAL;
-                return result;
-            }
-            2 => {
-                let selected = selected_network() as u32;
-                let detected = classified.detected_network;
-                let (code, network) = match detected {
-                    3 => (FLOW_CODE_ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK, 3),
-                    1 | 2 => {
-                        if detected == selected {
-                            (FLOW_CODE_ADDRESS_TOO_LONG, detected)
-                        } else {
-                            (FLOW_CODE_ADDRESS_TOO_LONG_WRONG_NETWORK, detected)
-                        }
-                    }
-                    _ => {
-                        result.merge_scan(close_flow(
-                            &mut owner,
-                            VaultNativeStatus::Internal,
-                            false,
-                            FLOW_CODE_NONE,
-                        ));
-                        return result;
-                    }
-                };
-                result.merge_scan(set_guidance(&mut owner, ticket, code, network));
-            }
-            3 => {
-                result.merge_scan(set_guidance(
-                    &mut owner,
-                    ticket,
-                    FLOW_CODE_ADDRESS_MALFORMED,
-                    0,
-                ));
-            }
-            4 => {
-                let payment_link = bytes.len() > 6
-                    && bytes.starts_with(b"zcash:")
-                    && bytes.iter().all(|byte| (0x21..=0x7e).contains(byte));
-                let code = if payment_link {
-                    FLOW_CODE_PAYMENT_LINK
-                } else {
-                    FLOW_CODE_UNSUPPORTED_QR
-                };
-                result.merge_scan(set_guidance(&mut owner, ticket, code, 0));
-            }
-            _ => {
-                result.merge_scan(close_flow(
-                    &mut owner,
-                    VaultNativeStatus::Internal,
-                    false,
-                    FLOW_CODE_NONE,
-                ));
-            }
-        }
-        return result;
-    }
-    // Non-ASCII text never selects; printable-invalid input may guide.
-    if bounded && bytes.iter().any(|byte| !(0x21..=0x7e).contains(byte)) {
-        result.merge_scan(set_guidance(
-            &mut owner,
-            ticket,
-            FLOW_CODE_UNSUPPORTED_QR,
-            0,
-        ));
-    }
-    result
-}
-
-fn set_guidance(owner: &mut ViewingOwner, ticket: u64, code: u32, detected_network: u32) -> u32 {
-    let Some(flow) = owner.unified_flows.exact(ticket) else {
-        return 0;
-    };
-    if flow.phase != UNIFIED_PHASE_SCANNING {
-        return 0;
-    }
-    if flow.guidance == code && flow.detected_network == detected_network {
-        return 0;
-    }
-    flow.guidance = code;
-    flow.detected_network = detected_network;
-    SCAN_SIGNAL_UNIFIED_CHANGED
-}
-
-/// Extracts the accepted request candidate for round adoption and enters the
-/// transfer phase. The candidate bytes stay zeroizing and native keeps none.
-pub(crate) fn begin_round_adopt(ticket: u64) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
-    let mut owner = healthy_lock()?;
-    if owner.session_control.cleanup_faulted() {
-        return Err(VaultNativeStatus::Internal);
-    }
-    if !owner.private_work.live(ticket) {
-        return Err(VaultNativeStatus::Pending);
-    }
-    let Some(flow) = owner.unified_flows.exact(ticket) else {
-        return Err(VaultNativeStatus::InvalidHandle);
-    };
-    if flow.phase != UNIFIED_PHASE_CANDIDATE
-        || flow.kind != UNIFIED_KIND_REQUEST
-        || flow.refusal != 0
-    {
-        return Err(VaultNativeStatus::InvalidHandle);
-    }
-    let candidate = flow
-        .candidate
-        .take()
-        .ok_or(VaultNativeStatus::InvalidHandle)?;
-    flow.phase = UNIFIED_PHASE_TRANSFERRING;
-    flow.adopt_failure = None;
-    Ok(candidate)
-}
-
-pub(crate) fn round_adopt_failed(ticket: u64, status: VaultNativeStatus) {
-    if let Ok(mut owner) = healthy_lock()
-        && let Some(flow) = owner.unified_flows.exact(ticket)
-    {
-        flow.adopt_failure = Some(status);
-    }
-}
-
-pub(crate) fn round_adopt_succeeded(ticket: u64, ready: bool, unique: u32, expected: u32) {
-    if let Ok(mut owner) = healthy_lock()
-        && let Some(flow) = owner.unified_flows.exact(ticket)
-        && flow.phase == UNIFIED_PHASE_TRANSFERRING
-    {
-        flow.selected_transfer = true;
-        flow.kind = UNIFIED_KIND_REQUEST;
-        flow.selected_ready = ready;
-        flow.selected_initial_unique = unique;
-        flow.selected_initial_expected = expected;
-        flow.mailbox = Some(Mailbox::new(unique, expected));
-        flow.adopt_failure = None;
-    }
-}
-
-/// Records the physical capture close for an owning unified flow. A ready
-/// selected request mailbox becomes ready exactly once from this fact whether
-/// the close arrives before or after `UNIFIED_SELECTED`.
-pub(super) fn capture_closed_locked(owner: &mut ViewingOwner, ticket: u64) -> u32 {
-    let Some(flow) = owner.unified_flows.exact(ticket) else {
-        return 0;
-    };
-    flow.capture_closed = true;
-    if flow.phase == UNIFIED_PHASE_HANDOFF
-        && flow.kind == UNIFIED_KIND_REQUEST
-        && flow.selected_ready
-    {
-        let unique = flow.selected_initial_unique;
-        let expected = flow.selected_initial_expected;
-        if let Some(mailbox) = flow.mailbox.as_mut()
-            && mailbox.phase == FLOW_FLAG_MAILBOX_SCANNING
-        {
-            let before = mailbox.revision;
-            if mailbox.ready(unique, expected) && mailbox.revision != before {
-                return SCAN_SIGNAL_UNIFIED_CHANGED;
-            }
-        }
-    }
-    0
-}
-
-/// Transfers the neutral owner into the address flow on this same ticket.
-/// Native keeps no copy of the address bytes.
-pub(crate) fn adopt_address(ticket: u64) -> Result<(), VaultNativeStatus> {
-    let _network_entry = crate::network_api::entry();
-    let mut owner = healthy_lock()?;
-    let result = (|| -> Result<(), VaultNativeStatus> {
-        if owner.session_control.cleanup_faulted() {
-            return Err(VaultNativeStatus::Internal);
-        }
-        if !owner.private_work.live(ticket) {
-            return Err(VaultNativeStatus::Pending);
-        }
-        let candidate = {
-            let Some(flow) = owner.unified_flows.exact(ticket) else {
-                return Err(VaultNativeStatus::InvalidHandle);
-            };
-            if flow.phase != UNIFIED_PHASE_CANDIDATE || flow.kind != UNIFIED_KIND_ADDRESS {
-                return Err(VaultNativeStatus::InvalidHandle);
-            }
-            flow.candidate
-                .take()
-                .ok_or(VaultNativeStatus::InvalidHandle)?
-        };
-        if candidate.len() > MAX_SCANNED_ADDRESS_BYTES {
-            return Err(VaultNativeStatus::ResourceLimit);
-        }
-        address_api::candidate(&candidate)?;
-        if !address_flow::admits(&owner, ticket, VAULT_WORK_UNIFIED_SCAN) {
-            return Err(VaultNativeStatus::Pending);
-        }
-        let handle = unified_scan_api::adopt_address_ticket_locked(&mut owner, ticket, candidate)?;
-        address_flow::install(&mut owner, ticket, handle, address_flow::FLOW_CANDIDATE);
-        if let Some(flow) = owner.unified_flows.exact(ticket) {
-            flow.phase = UNIFIED_PHASE_TRANSFERRING;
-            flow.selected_transfer = true;
-            flow.kind = UNIFIED_KIND_ADDRESS;
-            flow.adopt_failure = None;
-        }
-        Ok(())
-    })();
-    if let Err(status) = result
-        && let Some(flow) = owner.unified_flows.exact(ticket)
-    {
-        flow.adopt_failure = Some(status);
-    }
-    result
-}
-
-/// Reads the unified snapshot, even while an address flow shares the ticket.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_unified_flow_snapshot(ticket: u64) -> VaultFlowSnapshot {
-    crate::ffi_guard(
-        || {
-            let Ok(owner) = healthy_lock() else {
-                return closed_snapshot();
-            };
-            owner.unified_flows.exact_ref(ticket).map_or(
-                VaultFlowSnapshot {
-                    status: 0,
-                    kind: 0,
-                    phase: UNIFIED_PHASE_NONE,
-                    revision: 0,
-                    unique_fragments: 0,
-                    expected_fragments: 0,
-                    guidance: 0,
-                    detected_network: 0,
-                    refusal: 0,
-                    flags: 0,
-                },
-                UnifiedFlow::snapshot,
-            )
-        },
-        closed_snapshot,
-    )
-}
-
-fn closed_snapshot() -> VaultFlowSnapshot {
-    VaultFlowSnapshot {
-        status: VaultNativeStatus::Internal as u32,
-        kind: 0,
-        phase: UNIFIED_PHASE_CLOSED,
-        revision: 0,
-        unique_fragments: 0,
-        expected_fragments: 0,
-        guidance: 0,
-        detected_network: 0,
-        refusal: VaultNativeStatus::Internal as u32,
-        flags: 0,
-    }
-}
-
-/// Packed phase/kind/flags snapshot for one native relay call.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_unified_flow_state(ticket: u64) -> u32 {
-    crate::ffi_guard(
-        || {
-            let state = vault_unified_flow_snapshot(ticket);
-            (state.phase & 0xff) | ((state.kind & 0xff) << 8) | ((state.flags & 0xffff) << 16)
-        },
-        || UNIFIED_PHASE_CLOSED,
-    )
-}
-
-/// Packed unique/expected mailbox counts for one native adoption reply.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_unified_flow_progress(ticket: u64) -> u64 {
-    crate::ffi_guard(
-        || {
-            let state = vault_unified_flow_snapshot(ticket);
-            (u64::from(state.unique_fragments) << 32) | u64::from(state.expected_fragments)
-        },
-        || 0,
-    )
-}
-
-/// Consumes the exact selected mailbox revision. Returns one of `FLOW_CONSUME_*`.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_flow_consume(ticket: u64, requested: u32) -> u32 {
-    crate::ffi_guard(
-        || {
-            let _network_entry = crate::network_api::entry();
-            let Ok(mut owner) = healthy_lock() else {
-                return FLOW_CONSUME_ABSENT;
-            };
-            let Some(flow) = owner.unified_flows.exact(ticket) else {
-                return FLOW_CONSUME_ABSENT;
-            };
-            let Some(mailbox) = flow.mailbox.as_mut() else {
-                return FLOW_CONSUME_ABSENT;
-            };
-            if requested == 0 || requested > mailbox.revision {
-                return FLOW_CONSUME_ABSENT;
-            }
-            if requested < mailbox.revision {
-                return FLOW_CONSUME_CHANGED;
-            }
-            if mailbox.phase == FLOW_FLAG_MAILBOX_SCANNING {
-                return FLOW_CONSUME_BUSY;
-            }
-            if mailbox.retired {
-                return FLOW_CONSUME_CHANGED;
-            }
-            mailbox.consumed = true;
-            FLOW_CONSUME_CONSUMED
-        },
-        || FLOW_CONSUME_ABSENT,
-    )
-}
-
-/// Value-carrying reports for the selected mailbox and native-side flow
-/// failures. Returned effects follow the ordinary lifecycle rules.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_unified_report(
-    ticket: u64,
-    report: u32,
-    value: u32,
-    extra: u32,
-) -> VaultLifecycleResult {
-    crate::ffi_guard(
-        || {
-            let mut result = unified_report(ticket, report, value, extra);
-            super::camera::follow_clocked(&mut result);
-            result
-        },
-        || VaultLifecycleResult::fail_closed(crate::VaultNativeStatus::Internal),
-    )
-}
-
-fn unified_report(ticket: u64, report: u32, value: u32, extra: u32) -> VaultLifecycleResult {
-    let _network_entry = crate::network_api::entry();
-    let mut result = VaultLifecycleResult::new(0, 0);
-    let Ok(mut owner) = healthy_lock() else {
-        result.status = VaultNativeStatus::Internal;
-        result.merge_scan(SCAN_SIGNAL_UNIFIED_CHANGED);
-        return result;
-    };
-    report_locked(&mut owner, ticket, report, value, extra, &mut result);
-    result
-}
-
-fn report_locked(
-    owner: &mut ViewingOwner,
-    ticket: u64,
-    report: u32,
-    value: u32,
-    extra: u32,
-    result: &mut VaultLifecycleResult,
-) {
-    let Some(flow) = owner.unified_flows.exact(ticket) else {
-        result.status = VaultNativeStatus::InvalidHandle;
-        return;
-    };
-    match report {
-        FLOW_REPORT_PROGRESS => {
-            let Some(mailbox) = flow.mailbox.as_mut() else {
-                result.status = VaultNativeStatus::InvalidHandle;
-                return;
-            };
-            let before = mailbox.revision;
-            if mailbox.progress(value, extra) && mailbox.revision != before {
-                result.merge_scan(SCAN_SIGNAL_UNIFIED_CHANGED);
-            }
-            if mailbox.contract_fault {
-                result.status = VaultNativeStatus::Internal;
-            }
-        }
-        FLOW_REPORT_READY => {
-            let Some(mailbox) = flow.mailbox.as_mut() else {
-                result.status = VaultNativeStatus::InvalidHandle;
-                return;
-            };
-            let before = mailbox.revision;
-            if mailbox.ready(value, extra) && mailbox.revision != before {
-                result.merge_scan(SCAN_SIGNAL_UNIFIED_CHANGED);
-            }
-            if mailbox.contract_fault {
-                result.status = VaultNativeStatus::Internal;
-            }
-        }
-        FLOW_REPORT_FAILURE | FLOW_REPORT_REVOKED => {
-            let Some(mailbox) = flow.mailbox.as_mut() else {
-                result.status = VaultNativeStatus::InvalidHandle;
-                return;
-            };
-            if extra != 0 && !unified_refusal_status(extra) {
-                mailbox.contract_fault = true;
-                result.status = VaultNativeStatus::Internal;
-                return;
-            }
-            let phase = if report == FLOW_REPORT_FAILURE {
-                FLOW_FLAG_MAILBOX_ERROR
-            } else {
-                FLOW_FLAG_MAILBOX_REVOKED
-            };
-            let before = (mailbox.revision, mailbox.phase);
-            if mailbox.failure(phase, value, extra) && (mailbox.revision, mailbox.phase) != before {
-                result.merge_scan(SCAN_SIGNAL_UNIFIED_CHANGED);
-            }
-            if mailbox.contract_fault {
-                result.status = VaultNativeStatus::Internal;
-            }
-        }
-        FLOW_REPORT_FLOW_FAILURE => {
-            if flow.open() {
-                flow.failure_code = value;
-                flow.failure_native = extra;
-                result.merge_scan(close_flow_with_code(owner, ticket, value, extra));
-            }
-        }
-        _ => result.status = VaultNativeStatus::InvalidInput,
-    }
-}
-
-fn selected_absent_json(id: &str, handle: &str, status: &str) -> serde_json::Value {
-    serde_json::json!({
-        "version": 1,
-        "id": id,
-        "handle": handle,
-        "status": status,
-    })
-}
-
-/// Complete selected-scan read reply serialized as JSON for the channel.
-/// The caller already matched the selected channel id and handle.
-///
-/// # Safety
-/// `id` and `handle` must remain readable for their lengths during this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_flow_selected_read(
-    ticket: u64,
-    id: *const u8,
-    id_len: usize,
-    handle: *const u8,
-    handle_len: usize,
-) -> crate::VaultMobileBuffer {
-    crate::ffi_guard(
-        || {
-            let _network_entry = crate::network_api::entry();
-            let Some(id) = (unsafe { bounded_utf8(id, id_len, 128) }) else {
-                return crate::into_buffer(Vec::new());
-            };
-            let Some(handle) = (unsafe { bounded_utf8(handle, handle_len, 128) }) else {
-                return crate::into_buffer(Vec::new());
-            };
-            let reply = (|| -> serde_json::Value {
-                let Ok(owner) = healthy_lock() else {
-                    return selected_absent_json(id, handle, "absent");
-                };
-                let Some(flow) = owner.unified_flows.exact_ref(ticket) else {
-                    return selected_absent_json(id, handle, "absent");
-                };
-                let state = flow.snapshot();
-                if state.status != 0 {
-                    return selected_absent_json(id, handle, "absent");
-                }
-                if state.flags & FLOW_FLAG_MAILBOX_RETIRED != 0 {
-                    return selected_absent_json(id, handle, "retired");
-                }
-                if state.phase == UNIFIED_PHASE_NONE || state.revision == 0 {
-                    return selected_absent_json(id, handle, "absent");
-                }
-                let phase = if state.flags & FLOW_FLAG_MAILBOX_REVOKED != 0 {
-                    "revoked"
-                } else if state.flags & FLOW_FLAG_MAILBOX_ERROR != 0 {
-                    "error"
-                } else if state.flags & FLOW_FLAG_MAILBOX_READY != 0 {
-                    "scanReady"
-                } else {
-                    "scanning"
-                };
-                let mut reply = serde_json::Map::new();
-                reply.insert("version".into(), serde_json::json!(1));
-                reply.insert("id".into(), serde_json::json!(id));
-                reply.insert("handle".into(), serde_json::json!(handle));
-                reply.insert("status".into(), serde_json::json!("snapshot"));
-                reply.insert("revision".into(), serde_json::json!(state.revision));
-                reply.insert("phase".into(), serde_json::json!(phase));
-                reply.insert(
-                    "consumed".into(),
-                    serde_json::json!(state.flags & FLOW_FLAG_CONSUMED != 0),
-                );
-                if phase == "error" || phase == "revoked" {
-                    if phase == "error"
-                        && state.refusal != 0
-                        && unified_refusal_status(state.refusal)
-                    {
-                        reply.insert("nativeStatus".into(), serde_json::json!(state.refusal));
-                    } else {
-                        reply.insert(
-                            "code".into(),
-                            serde_json::json!(flow_code_name_text(state.guidance)),
-                        );
-                    }
-                } else {
-                    reply.insert(
-                        "progress".into(),
-                        serde_json::json!({
-                            "uniqueFragments": state.unique_fragments,
-                            "expectedFragments": state.expected_fragments,
-                        }),
-                    );
-                }
-                serde_json::Value::Object(reply)
-            })();
-            crate::into_buffer(serde_json::to_vec(&reply).unwrap_or_default())
-        },
-        || crate::into_buffer(Vec::new()),
-    )
-}
-
-fn event_u32(value: Option<&serde_json::Value>) -> Option<u32> {
-    match value? {
-        serde_json::Value::Number(number) => {
-            number.as_u64().and_then(|value| u32::try_from(value).ok())
-        }
-        _ => None,
-    }
-}
-
-fn mailbox_error_report(result: &serde_json::Map<String, serde_json::Value>) -> (u32, u32) {
-    if result.len() == 1 && result.contains_key("nativeStatus") {
-        if let Some(status) = event_u32(result.get("nativeStatus"))
-            && unified_refusal_status(status)
-        {
-            return (FLOW_CODE_NATIVE, status);
-        }
-        return (FLOW_CODE_NATIVE, 0);
-    }
-    let code = result
-        .get("code")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("native");
-    if let Some(flow) = flow_code_for_name(code) {
-        return (flow, 0);
-    }
-    (FLOW_CODE_NATIVE, unified_refusal_status_for_name(code))
-}
-
-/// Applies one selected-owner event map serialized as JSON to the Rust mailbox.
-/// The caller already matched the event id to the selected channel identity.
-///
-/// `progress` packs `unique << 32 | expected`, or `u64::MAX` when native has
-/// no final ready count to relay.
-///
-/// The returned `flags` sets `LIFECYCLE_FLAG_SELECTED_MAILBOX` only for a
-/// `scanProgress` or `scanReady` event while this exact request's selected
-/// mailbox is live and not retired. Native may omit the direct
-/// `sharedSpendEvent` only when that bit is set; other phases, including
-/// `error`, `revoked` and `cleanupDelayed`, leave it clear.
-///
-/// # Safety
-/// `bytes` and `handle` must remain readable for their lengths during this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_flow_selected_event(
-    ticket: u64,
-    bytes: *const u8,
-    len: usize,
-    handle: *const u8,
-    handle_len: usize,
-    progress: u64,
-) -> VaultLifecycleResult {
-    crate::ffi_guard(
-        || {
-            // SAFETY: This entry forwards the caller's pointer and length contract.
-            let mut result =
-                unsafe { flow_selected_event(ticket, bytes, len, handle, handle_len, progress) };
-            super::camera::follow_clocked(&mut result);
-            result
-        },
-        || VaultLifecycleResult::fail_closed(crate::VaultNativeStatus::Internal),
-    )
-}
-
-/// # Safety
-/// `bytes` and `handle` must remain readable for their lengths during this call.
-unsafe fn flow_selected_event(
-    ticket: u64,
-    bytes: *const u8,
-    len: usize,
-    handle: *const u8,
-    handle_len: usize,
-    progress: u64,
-) -> VaultLifecycleResult {
-    let _network_entry = crate::network_api::entry();
-    let mut result = VaultLifecycleResult::new(0, 0);
-    let Some(raw) = (unsafe { bounded_utf8(bytes, len, 16 * 1024) }) else {
-        result.status = VaultNativeStatus::InvalidInput;
-        return result;
-    };
-    let Some(selected_handle) = (unsafe { bounded_utf8(handle, handle_len, 128) }) else {
-        result.status = VaultNativeStatus::InvalidInput;
-        return result;
-    };
-    let Ok(mut event) = serde_json::from_str::<serde_json::Value>(raw) else {
-        result.status = VaultNativeStatus::InvalidInput;
-        return result;
-    };
-    let Some(object) = event.as_object() else {
-        result.status = VaultNativeStatus::InvalidInput;
-        return result;
-    };
-    if event_u32(object.get("version")) != Some(1)
-        || object.get("kind").and_then(serde_json::Value::as_str) != Some("sharedSpend")
-        || object
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .is_none()
-        || object
-            .get("phase")
-            .and_then(serde_json::Value::as_str)
-            .is_none()
-    {
-        result.status = VaultNativeStatus::InvalidInput;
-        return result;
-    }
-    let phase = object
-        .get("phase")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    if phase == "scanReady" && progress != u64::MAX {
-        let Some(result_value) = event
-            .as_object_mut()
-            .and_then(|value| value.get_mut("result"))
-            .and_then(serde_json::Value::as_object_mut)
-        else {
-            result.status = VaultNativeStatus::InvalidInput;
-            return result;
-        };
-        result_value.insert("uniqueFragments".into(), serde_json::json!(progress >> 32));
-        result_value.insert(
-            "expectedFragments".into(),
-            serde_json::json!(progress as u32),
-        );
-    }
-    let Some(object) = event.as_object() else {
-        result.status = VaultNativeStatus::InvalidInput;
-        return result;
-    };
-    let Some(result_object) = object.get("result").and_then(serde_json::Value::as_object) else {
-        result.status = VaultNativeStatus::InvalidInput;
-        return result;
-    };
-    let (report, value, extra) = match phase.as_str() {
-        "scanProgress" => {
-            if result_object.len() != 2 {
-                (FLOW_REPORT_FAILURE, FLOW_CODE_NATIVE, 0)
-            } else {
-                match (
-                    event_u32(result_object.get("uniqueFragments")),
-                    event_u32(result_object.get("expectedFragments")),
-                ) {
-                    (Some(unique), Some(expected)) => (FLOW_REPORT_PROGRESS, unique, expected),
-                    _ => (FLOW_REPORT_FAILURE, FLOW_CODE_NATIVE, 0),
-                }
-            }
-        }
-        "scanReady" => {
-            if result_object
-                .get("handle")
-                .and_then(serde_json::Value::as_str)
-                != Some(selected_handle)
-            {
-                return result;
-            }
-            let Ok(owner) = healthy_lock() else {
-                result.status = VaultNativeStatus::Internal;
-                return result;
-            };
-            let Some(flow) = owner.unified_flows.exact_ref(ticket) else {
-                result.status = VaultNativeStatus::InvalidHandle;
-                return result;
-            };
-            let state = flow.snapshot();
-            let unique =
-                event_u32(result_object.get("uniqueFragments")).unwrap_or(state.unique_fragments);
-            let expected = event_u32(result_object.get("expectedFragments"))
-                .unwrap_or(state.expected_fragments);
-            (FLOW_REPORT_READY, unique, expected)
-        }
-        "error" => {
-            let (code, status) = mailbox_error_report(result_object);
-            (FLOW_REPORT_FAILURE, code, status)
-        }
-        "revoked" => (FLOW_REPORT_REVOKED, FLOW_CODE_CANCELLED, 0),
-        _ => return result,
-    };
-    let Ok(mut owner) = healthy_lock() else {
-        result.status = VaultNativeStatus::Internal;
-        result.merge_scan(SCAN_SIGNAL_UNIFIED_CHANGED);
-        return result;
-    };
-    if owner.unified_flows.exact_ref(ticket).is_none() {
-        result.status = VaultNativeStatus::InvalidHandle;
-        return result;
-    }
-    report_locked(&mut owner, ticket, report, value, extra, &mut result);
-    if matches!(phase.as_str(), "scanProgress" | "scanReady")
-        && owner
-            .unified_flows
-            .exact_ref(ticket)
-            .and_then(|flow| flow.mailbox.as_ref())
-            .is_some_and(Mailbox::live)
-    {
-        result.flags |= LIFECYCLE_FLAG_SELECTED_MAILBOX;
-    }
-    result
-}
-
-fn close_flow_with_code(
-    owner: &mut ViewingOwner,
-    ticket: u64,
-    code: u32,
-    native_status: u32,
-) -> u32 {
-    let refusal =
-        if code == FLOW_CODE_STORAGE || native_status == VaultNativeStatus::Internal as u32 {
-            VaultNativeStatus::Internal
-        } else {
-            VaultNativeStatus::Ok
-        };
-    let effects = close_flow(owner, refusal, false, code);
-    if let Some(flow) = owner.unified_flows.exact(ticket) {
-        flow.failure_code = code;
-        flow.failure_native = native_status;
-        if native_status != 0 {
-            flow.refusal = native_status;
-        }
-    }
-    effects
-}
-
-fn unified_failure_name(status: u32) -> &'static str {
-    match status {
-        1 => "invalid_input",
-        2 | 6 => "cancelled",
-        3 => "binding_mismatch",
-        4 => "busy",
-        5 => "expired",
-        7 | 14 | 15 => "unavailable",
-        8 => "signing_failed",
-        9 => "storage",
-        11 => "network_mismatch",
-        13 => "resource_limit",
-        19 => "unsupported_address",
-        20 => "consensus_branch_expiry",
-        21 => "one_time_address_verification_disabled",
-        22 => "unsupported_request",
-        23 => "unsupported_version",
-        26 => "round_continuation_unavailable",
-        27 => "external_sapling_recipient",
-        28 => "orchard_inflow",
-        29 => "sapling_new_funds",
-        30 => "mixed_purpose",
-        31 => "expiry_out_of_range",
-        34 => "multiple_external_recipients",
-        35 => "retired_request",
-        _ => "native",
-    }
-}
-
-fn ios_failure_result(refusal: u32) -> serde_json::Value {
-    if unified_refusal_status(refusal) {
-        return serde_json::json!({"nativeStatus": refusal});
-    }
-    let code = match refusal {
-        2 | 6 => "cancelled",
-        4 => "busy",
-        5 => "expired",
-        7 | 14 | 15 => "unavailable",
-        9 => "storage",
-        _ => "native",
-    };
-    serde_json::json!({"code": code})
-}
-
-/// One flow change notification serialized as JSON: the event map to publish
-/// and/or the new selected-mailbox hint revision. A repeated read returns none.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_flow_notice(ticket: u64) -> crate::VaultMobileBuffer {
-    crate::ffi_guard(
-        || notice_buffer(ticket, false),
-        || crate::into_buffer(Vec::new()),
-    )
-}
-
-/// iOS-formatted notification; refusals keep the native status form.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_flow_notice_ios(ticket: u64) -> crate::VaultMobileBuffer {
-    crate::ffi_guard(
-        || notice_buffer(ticket, true),
-        || crate::into_buffer(Vec::new()),
-    )
-}
-
-fn notice_buffer(ticket: u64, ios: bool) -> crate::VaultMobileBuffer {
-    let _network_entry = crate::network_api::entry();
-    let Ok(mut owner) = healthy_lock() else {
-        return crate::into_buffer(Vec::new());
-    };
-    let Some(flow) = owner.unified_flows.exact(ticket) else {
-        return crate::into_buffer(Vec::new());
-    };
-    let snapshot = flow.snapshot();
-    let mut notice = serde_json::Map::new();
-    if snapshot.phase == UNIFIED_PHASE_SCANNING
-        && (FLOW_CODE_UNSUPPORTED_QR..=FLOW_CODE_ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK)
-            .contains(&snapshot.guidance)
-        && flow.notice_guidance != Some((snapshot.guidance, snapshot.detected_network))
-    {
-        flow.notice_guidance = Some((snapshot.guidance, snapshot.detected_network));
-        notice.insert(
-            "event".into(),
-            serde_json::json!({
-                "phase": "unsupported",
-                "result": {
-                    "code": flow_code_name_text(snapshot.guidance),
-                    "detectedNetwork": if snapshot.detected_network == 0 {
-                        serde_json::Value::Null
-                    } else {
-                        serde_json::json!(match snapshot.detected_network {
-                            1 => "mainnet",
-                            2 => "testnet",
-                            3 => "regtest",
-                            _ => "",
-                        })
-                    },
-                },
-            }),
-        );
-    } else if snapshot.phase == UNIFIED_PHASE_CANDIDATE && !flow.notice_candidate {
-        flow.notice_candidate = true;
-        notice.insert(
-            "event".into(),
-            serde_json::json!({"phase": "candidate", "result": {}}),
-        );
-    } else if (snapshot.phase == UNIFIED_PHASE_CLOSING || snapshot.phase == UNIFIED_PHASE_DRAINED)
-        && (snapshot.refusal != 0 || snapshot.guidance != FLOW_CODE_NONE)
-        && !(snapshot.refusal == 0 && snapshot.guidance == FLOW_CODE_CANCELLED)
-        && !flow.notice_error
-    {
-        flow.notice_error = true;
-        let result = if ios {
-            if snapshot.refusal != 0 {
-                ios_failure_result(snapshot.refusal)
-            } else {
-                serde_json::json!({"code": flow_code_name_text(snapshot.guidance)})
-            }
-        } else if snapshot.refusal != 0 && snapshot.refusal != 24 {
-            serde_json::json!({"code": unified_failure_name(snapshot.refusal)})
-        } else {
-            serde_json::json!({"code": flow_code_name_text(snapshot.guidance)})
-        };
-        notice.insert(
-            "event".into(),
-            serde_json::json!({"phase": "error", "result": result}),
-        );
-    }
-    let hinted = flow.mailbox.as_ref().and_then(|mailbox| {
-        (mailbox.flags() & FLOW_FLAG_MAILBOX_RETIRED == 0
-            && snapshot.phase != UNIFIED_PHASE_NONE
-            && mailbox.revision > flow.hinted_revision)
-            .then_some(mailbox.revision)
-    });
-    if let Some(revision) = hinted {
-        flow.hinted_revision = revision;
-        notice.insert("hint".into(), serde_json::json!(revision));
-    }
-    crate::into_buffer(serde_json::to_vec(&serde_json::Value::Object(notice)).unwrap_or_default())
-}
-
-#[cfg(test)]
-pub(crate) const TEST_FRONT: u32 = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
 
 /// Test-only: starts a unified flow and feeds one fragment through the same
 /// classification and camera-fenced events native uses. Returns the ticket in
@@ -2240,3 +1150,9 @@ pub(crate) fn test_fresh_flow_available() {
 
 #[cfg(test)]
 mod tests;
+
+mod intake;
+pub(crate) use intake::*;
+
+mod mailbox_abi;
+pub use mailbox_abi::*;

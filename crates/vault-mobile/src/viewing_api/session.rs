@@ -310,7 +310,7 @@ fn result(
     status: VaultNativeStatus,
     ticket: u64,
 ) -> VaultSessionTransitionResult {
-    let control = &owner.session_control;
+    let control = &owner.lifecycle.session_control;
     let mut flags = 0;
     if control.lock_pending {
         flags |= SESSION_LOCK_PENDING;
@@ -324,7 +324,7 @@ fn result(
     if control.close.is_some() {
         flags |= SESSION_CLOSE_PENDING;
     }
-    if owner.wallet_transition {
+    if owner.selection.wallet_transition {
         flags |= SESSION_SWITCH_PENDING;
     }
     if control.cleanup_faulted() {
@@ -335,8 +335,8 @@ fn result(
         flags,
         ticket,
         revision: control.revision,
-        generation: owner.generation,
-        wallet_epoch: owner.wallet_epoch,
+        generation: owner.selection.generation,
+        wallet_epoch: owner.selection.wallet_epoch,
     }
 }
 
@@ -370,9 +370,9 @@ pub extern "C" fn vault_session_transition(
         let action = (|| {
             let _gate = crate::wallet_api::transition_gate()?;
             let mut owner = healthy_lock()?;
-            let switching = owner.wallet_transition;
-            let generation = owner.generation;
-            let control = &mut owner.session_control;
+            let switching = owner.selection.wallet_transition;
+            let generation = owner.selection.generation;
+            let control = &mut owner.lifecycle.session_control;
             match event {
                 SESSION_ADMISSION_BEGIN => {
                     if control.cleanup_faulted() {

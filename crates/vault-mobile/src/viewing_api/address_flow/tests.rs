@@ -349,7 +349,7 @@ fn a_flow_that_closes_during_derivation_refuses_the_result() {
     // Stand where the worker does between its claim and its publication.
     let (handle, candidate) = {
         let mut owner = owner().lock().unwrap();
-        let flow = owner.address_flows.exact(ticket).unwrap();
+        let flow = owner.scans.address_flows.exact(ticket).unwrap();
         flow.claimed = true;
         let candidate =
             native_api::with_owner(|session| session.address_take_candidate(&flow.handle))

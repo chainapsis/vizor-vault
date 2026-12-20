@@ -93,7 +93,10 @@ fn testnet_staging_preserves_the_authorization_start_with_and_without_cache() {
         let result = begin_with_verified_fixture_at(NetworkId::Testnet as u32, &[1; 32], opened_at);
         assert_eq!(result.status, VaultNativeStatus::Ok);
         let owner = healthy_lock().unwrap();
-        assert_eq!(owner.network.pending.as_ref().unwrap().opened_at, opened_at);
+        assert_eq!(
+            owner.flows.network.pending.as_ref().unwrap().opened_at,
+            opened_at
+        );
         result
     };
     let fresh = stage(INSTALL_TIMEOUT / 2);
@@ -124,7 +127,7 @@ fn testnet_staging_preserves_the_authorization_start_with_and_without_cache() {
         Instant::now() - INSTALL_TIMEOUT,
     );
     assert_eq!(expired.status, VaultNativeStatus::InvalidLease);
-    assert!(healthy_lock().unwrap().network.pending.is_none());
+    assert!(healthy_lock().unwrap().flows.network.pending.is_none());
     assert_eq!(selected_network(), NetworkId::Mainnet);
 }
 
@@ -222,7 +225,7 @@ fn pending_network_binding_rejects_a_replaced_wallet_session() {
     let target = begin(NetworkId::Testnet, &[1; 32]);
     {
         let mut owner = owner().lock().unwrap();
-        owner.wallet_epoch += 1;
+        owner.selection.wallet_epoch += 1;
     }
     let owner = healthy_lock().unwrap();
     assert_eq!(
@@ -245,6 +248,7 @@ fn expired_cleanup_cannot_cancel_a_successor_switch() {
     owner()
         .lock()
         .unwrap()
+        .flows
         .network
         .pending
         .as_mut()
@@ -272,6 +276,7 @@ fn network_expired_staging_does_not_change_the_prior_context() {
     owner()
         .lock()
         .unwrap()
+        .flows
         .network
         .pending
         .as_mut()
@@ -287,7 +292,7 @@ fn network_expired_staging_does_not_change_the_prior_context() {
     );
     assert_eq!(vault_network_state().epoch, epoch);
     assert_eq!(vault_viewing_status(), VaultNativeStatus::Ok);
-    assert!(owner().lock().unwrap().network.pending.is_none());
+    assert!(owner().lock().unwrap().flows.network.pending.is_none());
     let fresh = begin(NetworkId::Testnet, &[1; 32]);
     assert_eq!(fresh.status, VaultNativeStatus::Ok);
     assert_eq!(
@@ -415,6 +420,7 @@ fn hidden_open_derives_only_the_current_network() {
         owner()
             .lock()
             .unwrap()
+            .flows
             .network
             .caches
             .iter()
@@ -432,6 +438,7 @@ fn hidden_open_derives_only_the_current_network() {
     let network = owner()
         .lock()
         .unwrap()
+        .selection
         .active_hidden
         .as_ref()
         .unwrap()
@@ -450,9 +457,9 @@ fn switch_prepare_and_commit_refuse_an_injected_hidden_vault() {
     let epoch = vault_network_state().epoch;
     let inject = || {
         let mut owner = owner().lock().unwrap();
-        let identity = Arc::clone(owner.base_ready.as_ref().unwrap());
+        let identity = Arc::clone(owner.selection.base_ready.as_ref().unwrap());
         let passphrase = NativePassphrase::from_utf8(Zeroizing::new(b"x".to_vec())).unwrap();
-        owner.active_hidden = Some(ActiveHiddenContext {
+        owner.selection.active_hidden = Some(ActiveHiddenContext {
             token: Zeroizing::new([7; HANDLE_BYTES]),
             identity,
             authorization: Arc::new(HiddenAuthorization { passphrase }),
@@ -469,7 +476,7 @@ fn switch_prepare_and_commit_refuse_an_injected_hidden_vault() {
         vault_network_switch_commit(staged.token.clone()),
         VaultNativeStatus::BindingMismatch
     );
-    owner().lock().unwrap().active_hidden = None;
+    owner().lock().unwrap().selection.active_hidden = None;
     assert_eq!(
         vault_network_switch_cancel(staged.token),
         VaultNativeStatus::Ok
@@ -480,7 +487,7 @@ fn switch_prepare_and_commit_refuse_an_injected_hidden_vault() {
         prepare(unstaged.token.clone(), bytes.as_slice()),
         VaultNativeStatus::BindingMismatch
     );
-    owner().lock().unwrap().active_hidden = None;
+    owner().lock().unwrap().selection.active_hidden = None;
     assert_eq!(
         vault_network_switch_cancel(unstaged.token),
         VaultNativeStatus::Ok
@@ -555,6 +562,7 @@ fn confirmed_removal_resets_only_a_drained_empty_wallet_and_next_setup_does_not_
         owner()
             .lock()
             .unwrap()
+            .flows
             .network
             .caches
             .iter()
@@ -645,7 +653,7 @@ fn hidden_open_with_both_networks_cached_close_drops_its_only_view() {
     );
     let (authorization, identity) = {
         let guard = owner().lock().unwrap();
-        let hidden = guard.active_hidden.as_ref().unwrap();
+        let hidden = guard.selection.active_hidden.as_ref().unwrap();
         (
             Arc::downgrade(&hidden.authorization),
             Arc::downgrade(&hidden.identity),

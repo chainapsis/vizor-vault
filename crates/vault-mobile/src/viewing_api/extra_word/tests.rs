@@ -146,6 +146,7 @@ fn stale_fault_report_changes_nothing() {
     let claim = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -159,7 +160,7 @@ fn stale_fault_report_changes_nothing() {
         vault_extra_word_effects_done(ticket, snap.revision, VAULT_FACT_CLEANUP_FAULT, 1_003);
     assert_eq!(stale.reply, VAULT_EXTRA_WORD_OUTCOME_STALE);
     assert_eq!(vault_work_faults(), 0);
-    assert!(healthy_lock().unwrap().closing_hidden.is_some());
+    assert!(healthy_lock().unwrap().selection.closing_hidden.is_some());
     assert_eq!(
         vault_extra_word_snapshot(ticket).phase,
         VAULT_EXTRA_WORD_PHASE_CANCELLING
@@ -274,7 +275,7 @@ fn retry_after_mismatch_invalid_and_limit_mints_new_capability_only_after_cleanu
         assert_eq!(snap.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
         assert_ne!(snap.flags & VAULT_EXTRA_WORD_FLAG_RETRYING, 0);
         // No pending_hidden was left behind.
-        assert!(healthy_lock().unwrap().pending_hidden.is_none());
+        assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
         // Cannot read a fresh capability before cleanup completes.
         let mut blocked = [0u8; 32];
         assert_eq!(
@@ -324,7 +325,7 @@ fn input_is_untimed_and_120s_attempt_expires_on_sleep_inclusive_clock() {
         expired.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
         0
     );
-    assert!(healthy_lock().unwrap().pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
     let done = effects_done(ticket, 0, 36_120_001);
     assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_EXPIRED);
     assert_eq!(
@@ -353,8 +354,8 @@ fn input_is_untimed_and_120s_attempt_expires_on_sleep_inclusive_clock() {
     let commit_rev = vault_extra_word_snapshot(ticket2).revision;
     let commit_exp = vault_extra_word_commit(ticket2, commit_rev, 50_120_000);
     assert_eq!(commit_exp.reply, VAULT_EXTRA_WORD_OUTCOME_EXPIRED);
-    assert!(healthy_lock().unwrap().pending_hidden.is_none());
-    assert!(healthy_lock().unwrap().active_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.active_hidden.is_none());
     assert_eq!(
         effects_done(ticket2, 0, 50_120_001).reply,
         VAULT_EXTRA_WORD_OUTCOME_EXPIRED
@@ -415,7 +416,7 @@ fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     );
     let commit_rev = prepared_snap.revision;
     // A live export worker makes commit_inner answer Pending, not a failure.
-    healthy_lock().unwrap().export_worker_claims = 1;
+    healthy_lock().unwrap().selection.export_worker_claims = 1;
     let pending = vault_extra_word_commit(ticket, commit_rev, 1_003);
     assert_eq!(pending.reply, VAULT_EXTRA_WORD_OUTCOME_NONE);
     assert_eq!(pending.wake_ms, 10);
@@ -425,12 +426,12 @@ fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     assert_eq!(waiting.action, VAULT_EXTRA_WORD_ACTION_COMMIT);
     assert_eq!(waiting.retry_delay_ms, 10);
     assert_ne!(waiting.revision, commit_rev);
-    assert!(healthy_lock().unwrap().pending_hidden.is_some());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_some());
     // A repeat before the back-off wake does not call commit again.
     let early = vault_extra_word_commit(ticket, waiting.revision, 1_004);
     assert_eq!(early.reply, VAULT_EXTRA_WORD_OUTCOME_NONE);
     assert_eq!(early.wake_ms, 9);
-    healthy_lock().unwrap().export_worker_claims = 0;
+    healthy_lock().unwrap().selection.export_worker_claims = 0;
     let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 1_013, FRONT, 0);
     assert_ne!(
         woke.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
@@ -462,8 +463,8 @@ fn failed_commit_with_proved_cleanup_does_not_block_a_new_flow() {
     let commit_rev = vault_extra_word_snapshot(ticket).revision;
     // Move the viewing generation so commit_inner refuses the stale staged
     // record and drops the pending context before returning an error.
-    let generation = healthy_lock().unwrap().generation;
-    healthy_lock().unwrap().generation = generation.wrapping_add(1);
+    let generation = healthy_lock().unwrap().selection.generation;
+    healthy_lock().unwrap().selection.generation = generation.wrapping_add(1);
     let failed = vault_extra_word_commit(ticket, commit_rev, 1_003);
     assert_eq!(failed.reply, VAULT_EXTRA_WORD_OUTCOME_STORAGE);
     assert_eq!(
@@ -471,8 +472,8 @@ fn failed_commit_with_proved_cleanup_does_not_block_a_new_flow() {
         0,
         "cleanup of the uncommitted context is proved"
     );
-    assert!(healthy_lock().unwrap().pending_hidden.is_none());
-    assert!(healthy_lock().unwrap().active_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.active_hidden.is_none());
     let done = effects_done(ticket, 0, 1_004);
     assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_STORAGE);
     assert_eq!(
@@ -504,6 +505,7 @@ fn long_sleep_before_cancel_drain_tries_cleanup_once_without_a_fault() {
     let claim = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -525,8 +527,8 @@ fn long_sleep_before_cancel_drain_tries_cleanup_once_without_a_fault() {
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLED);
     assert_eq!(snap.outcome, VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
     assert_eq!(vault_work_faults(), 0);
-    assert!(healthy_lock().unwrap().pending_hidden.is_none());
-    assert!(healthy_lock().unwrap().closing_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.closing_hidden.is_none());
     finish_clean(ticket);
 }
 
@@ -540,6 +542,7 @@ fn long_sleep_with_claimed_context_cleans_up_inside_one_new_budget() {
     let claim = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -564,8 +567,8 @@ fn long_sleep_with_claimed_context_cleans_up_inside_one_new_budget() {
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLED);
     assert_eq!(snap.outcome, VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
     assert_eq!(vault_work_faults(), 0);
-    assert!(healthy_lock().unwrap().pending_hidden.is_none());
-    assert!(healthy_lock().unwrap().closing_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.closing_hidden.is_none());
     finish_clean(ticket);
     let next = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_ne!(next, 0);
@@ -585,6 +588,7 @@ fn long_sleep_budget_is_not_renewed_by_a_second_gap_and_latches_at_its_end() {
     let claim = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -613,7 +617,7 @@ fn long_sleep_budget_is_not_renewed_by_a_second_gap_and_latches_at_its_end() {
         final_snap.outcome,
         VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN
     );
-    assert!(healthy_lock().unwrap().closing_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.closing_hidden.is_none());
     finish_clean(ticket);
 }
 
@@ -628,6 +632,7 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
     let claim = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -672,6 +677,7 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
     let stuck = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -698,8 +704,8 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
     assert_eq!(snap2.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
     assert_eq!(snap2.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
     assert_ne!(snap2.flags & VAULT_EXTRA_WORD_FLAG_CLEANUP_UNCERTAIN, 0);
-    assert!(healthy_lock().unwrap().pending_hidden.is_none());
-    assert!(healthy_lock().unwrap().closing_hidden.is_some());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.closing_hidden.is_some());
     assert_ne!(vault_work_faults(), 0);
     drop(stuck);
     assert_eq!(timed_out.wake_ms, 1_000);
@@ -710,7 +716,7 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
         final_snap.outcome,
         VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN
     );
-    assert!(healthy_lock().unwrap().closing_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.closing_hidden.is_none());
     finish_clean(ticket2);
 }
 
@@ -729,15 +735,15 @@ fn cleanup_fault_in_prepare_and_commit_cancels_pending_context_first() {
             let rev = vault_extra_word_snapshot(ticket).revision;
             assert_eq!(prepare(ticket, rev, &payload, 1_002).reply, 0);
         }
-        assert!(healthy_lock().unwrap().pending_hidden.is_some());
+        assert!(healthy_lock().unwrap().selection.pending_hidden.is_some());
         let failed = effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_003);
         assert_eq!(failed.reply, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
         let owner = healthy_lock().unwrap();
         assert!(
-            owner.pending_hidden.is_none(),
+            owner.selection.pending_hidden.is_none(),
             "pending words must leave the owner before the token is wiped"
         );
-        assert!(owner.closing_hidden.is_none());
+        assert!(owner.selection.closing_hidden.is_none());
         drop(owner);
         let snap = vault_extra_word_snapshot(ticket);
         assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
@@ -761,6 +767,7 @@ fn cleanup_fault_with_a_claimed_context_keeps_draining_until_gone() {
     let claim = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -771,8 +778,8 @@ fn cleanup_fault_with_a_claimed_context_keeps_draining_until_gone() {
     let failed = effects_done(ticket, VAULT_FACT_CLEANUP_FAULT, 1_002);
     assert_eq!(failed.reply, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
     let owner = healthy_lock().unwrap();
-    assert!(owner.pending_hidden.is_none());
-    assert!(owner.closing_hidden.is_some());
+    assert!(owner.selection.pending_hidden.is_none());
+    assert!(owner.selection.closing_hidden.is_some());
     drop(owner);
     assert_eq!(
         vault_extra_word_snapshot(ticket).phase,
@@ -784,7 +791,7 @@ fn cleanup_fault_with_a_claimed_context_keeps_draining_until_gone() {
     let snap = vault_extra_word_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_EXTRA_WORD_OUTCOME_CLEANUP_UNCERTAIN);
-    assert!(healthy_lock().unwrap().closing_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.closing_hidden.is_none());
     finish_clean(ticket);
 }
 
@@ -807,7 +814,7 @@ fn cleanup_fault_after_opened_keeps_the_open_hidden_wallet() {
     let snap = vault_extra_word_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_OPENED);
     assert_eq!(snap.outcome, VAULT_EXTRA_WORD_OUTCOME_OPENED);
-    assert!(healthy_lock().unwrap().active_hidden.is_some());
+    assert!(healthy_lock().unwrap().selection.active_hidden.is_some());
     assert_ne!(vault_work_faults(), 0);
     finish_clean(ticket);
 }
@@ -866,6 +873,7 @@ fn auth_failures_drain_pending_context_before_terminal() {
         let claim = Arc::clone(
             healthy_lock()
                 .unwrap()
+                .selection
                 .pending_hidden
                 .as_ref()
                 .unwrap()
@@ -1048,17 +1056,17 @@ fn native_work_end_while_active_drains_context_and_finishes_terminal() {
         submit(ticket, &token, b"work ended", b"work ended", 1_001).reply,
         0
     );
-    assert!(healthy_lock().unwrap().pending_hidden.is_some());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_some());
     // Native ends its registered extra-word input work before the effects
     // confirmation; Rust makes the words and owner absent at once, with no
     // wake or later lifecycle event required.
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
     assert_eq!(vault_extra_word_snapshot(ticket).ticket, 0);
     let owner = healthy_lock().unwrap();
-    assert!(owner.pending_hidden.is_none());
-    assert!(owner.active_hidden.is_none());
-    assert!(owner.closing_hidden.is_none());
-    assert!(owner.extra_word.flow.is_none());
+    assert!(owner.selection.pending_hidden.is_none());
+    assert!(owner.selection.active_hidden.is_none());
+    assert!(owner.selection.closing_hidden.is_none());
+    assert!(owner.flows.extra_word.flow.is_none());
     drop(owner);
     assert_eq!(vault_work_faults(), 0);
 }
@@ -1076,6 +1084,7 @@ fn ending_a_ticket_keeps_a_claimed_context_draining_before_lock_answers() {
     let claim = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -1085,9 +1094,10 @@ fn ending_a_ticket_keeps_a_claimed_context_draining_before_lock_answers() {
     );
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
     let owner = healthy_lock().unwrap();
-    assert!(owner.extra_word.flow.is_none());
-    assert!(owner.pending_hidden.is_none());
+    assert!(owner.flows.extra_word.flow.is_none());
+    assert!(owner.selection.pending_hidden.is_none());
     let closing = owner
+        .selection
         .closing_hidden
         .as_ref()
         .expect("a claimed context stays until its claim drains");
@@ -1105,7 +1115,7 @@ fn ending_a_ticket_keeps_a_claimed_context_draining_before_lock_answers() {
             woke.reply, LIFECYCLE_REPLY_LOCKED,
             "Lock must not answer before the claim drops"
         );
-        assert!(healthy_lock().unwrap().closing_hidden.is_some());
+        assert!(healthy_lock().unwrap().selection.closing_hidden.is_some());
         now += 20;
     }
     drop(claim);
@@ -1119,7 +1129,7 @@ fn ending_a_ticket_keeps_a_claimed_context_draining_before_lock_answers() {
         now += 20;
     }
     assert_eq!(reply, LIFECYCLE_REPLY_LOCKED);
-    assert!(healthy_lock().unwrap().closing_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.closing_hidden.is_none());
     assert_eq!(vault_work_faults(), 0);
 
     // Without a Lock, the ownerless closing slot still drains once the claim
@@ -1134,6 +1144,7 @@ fn ending_a_ticket_keeps_a_claimed_context_draining_before_lock_answers() {
     let claim2 = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -1142,11 +1153,11 @@ fn ending_a_ticket_keeps_a_claimed_context_draining_before_lock_answers() {
             .unwrap(),
     );
     assert_eq!(vault_work_end(ticket2), VaultNativeStatus::Ok);
-    assert!(healthy_lock().unwrap().closing_hidden.is_some());
+    assert!(healthy_lock().unwrap().selection.closing_hidden.is_some());
     drop(claim2);
     let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 2_020, FRONT, 0);
     let owner = healthy_lock().unwrap();
-    assert!(owner.closing_hidden.is_none());
+    assert!(owner.selection.closing_hidden.is_none());
     drop(owner);
     let next = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_ne!(next, 0);
@@ -1165,8 +1176,8 @@ fn ending_a_ticket_in_input_wipes_its_capability_immediately() {
     let _token = read_token(ticket);
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
     let owner = healthy_lock().unwrap();
-    assert!(owner.extra_word.flow.is_none());
-    assert!(owner.pending_hidden.is_none());
+    assert!(owner.flows.extra_word.flow.is_none());
+    assert!(owner.selection.pending_hidden.is_none());
     drop(owner);
     let mut out = [0u8; 32];
     assert_eq!(
@@ -1184,6 +1195,7 @@ fn retired_ticket_ends_the_flow_in_submit_and_failed_commit() {
     let token = read_token(ticket);
     healthy_lock()
         .unwrap()
+        .lifecycle
         .private_work
         .retire_all(VAULT_WORK_RETIRE_LOCK);
     let refused = submit(ticket, &token, b"retired input", b"retired input", 1_002);
@@ -1204,6 +1216,7 @@ fn retired_ticket_ends_the_flow_in_submit_and_failed_commit() {
         *hook.borrow_mut() = Some(Box::new(move || {
             healthy_lock()
                 .unwrap()
+                .lifecycle
                 .private_work
                 .retire_all(VAULT_WORK_RETIRE_LOCK);
         }));
@@ -1212,9 +1225,9 @@ fn retired_ticket_ends_the_flow_in_submit_and_failed_commit() {
     assert_eq!(refused.reply, VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
     assert_eq!(vault_extra_word_snapshot(ticket2).ticket, 0);
     let owner = healthy_lock().unwrap();
-    assert!(owner.pending_hidden.is_none());
-    assert!(owner.active_hidden.is_none());
-    assert!(owner.closing_hidden.is_none());
+    assert!(owner.selection.pending_hidden.is_none());
+    assert!(owner.selection.active_hidden.is_none());
+    assert!(owner.selection.closing_hidden.is_none());
     drop(owner);
     assert_eq!(vault_work_faults(), 0);
     assert_eq!(vault_work_end(ticket2), VaultNativeStatus::Ok);
@@ -1227,12 +1240,13 @@ fn retired_ticket_ends_the_flow_in_submit_and_failed_commit() {
     let prep_rev = vault_extra_word_snapshot(ticket3).revision;
     assert_eq!(prepare(ticket3, prep_rev, &payload3, 3_002).reply, 0);
     let commit_rev = vault_extra_word_snapshot(ticket3).revision;
-    let generation = healthy_lock().unwrap().generation;
-    healthy_lock().unwrap().generation = generation.wrapping_add(1);
+    let generation = healthy_lock().unwrap().selection.generation;
+    healthy_lock().unwrap().selection.generation = generation.wrapping_add(1);
     AFTER_COMMIT_INNER.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
             healthy_lock()
                 .unwrap()
+                .lifecycle
                 .private_work
                 .retire_all(VAULT_WORK_RETIRE_LOCK);
         }));
@@ -1240,7 +1254,7 @@ fn retired_ticket_ends_the_flow_in_submit_and_failed_commit() {
     let committed = vault_extra_word_commit(ticket3, commit_rev, 3_003);
     assert_eq!(committed.reply, VAULT_EXTRA_WORD_OUTCOME_INACTIVE);
     assert_eq!(vault_extra_word_snapshot(ticket3).ticket, 0);
-    assert!(healthy_lock().unwrap().pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
     assert_eq!(vault_work_faults(), 0);
     assert_eq!(vault_work_end(ticket3), VaultNativeStatus::Ok);
     let _ = payload;
@@ -1254,15 +1268,15 @@ fn submit_cancels_the_just_installed_context_when_its_flow_disappears() {
     let token = read_token(ticket);
     AFTER_SUBMIT_INSTALL.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(|| {
-            healthy_lock().unwrap().extra_word.flow = None;
+            healthy_lock().unwrap().flows.extra_word.flow = None;
         }));
     });
     let result = submit(ticket, &token, b"orphan", b"orphan", 1_001);
     assert_eq!(result.reply, VAULT_EXTRA_WORD_OUTCOME_ABSENT);
     let owner = healthy_lock().unwrap();
-    assert!(owner.pending_hidden.is_none());
-    assert!(owner.active_hidden.is_none());
-    assert!(owner.closing_hidden.is_none());
+    assert!(owner.selection.pending_hidden.is_none());
+    assert!(owner.selection.active_hidden.is_none());
+    assert!(owner.selection.closing_hidden.is_none());
     drop(owner);
     finish_clean(ticket);
 }
@@ -1281,6 +1295,7 @@ fn commit_with_a_late_retired_ticket_closes_the_new_context() {
         *hook.borrow_mut() = Some(Box::new(|| {
             healthy_lock()
                 .unwrap()
+                .lifecycle
                 .private_work
                 .retire_all(VAULT_WORK_RETIRE_LOCK);
         }));
@@ -1290,7 +1305,7 @@ fn commit_with_a_late_retired_ticket_closes_the_new_context() {
     let after = vault_extra_word_snapshot(ticket);
     assert_eq!(after.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
     assert_eq!(after.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
-    assert!(healthy_lock().unwrap().active_hidden.is_some());
+    assert!(healthy_lock().unwrap().selection.active_hidden.is_some());
     assert_eq!(effects_done(ticket, 0, 1_004).reply, 0);
     let closing = vault_extra_word_snapshot(ticket);
     assert_eq!(closing.phase, VAULT_EXTRA_WORD_PHASE_CLOSING_CONTEXT);
@@ -1308,8 +1323,8 @@ fn commit_with_a_late_retired_ticket_closes_the_new_context() {
     assert_eq!(final_snap.phase, VAULT_EXTRA_WORD_PHASE_FAILED);
     assert_eq!(final_snap.outcome, VAULT_EXTRA_WORD_OUTCOME_INACTIVE);
     let owner = healthy_lock().unwrap();
-    assert!(owner.active_hidden.is_none());
-    assert!(owner.closing_hidden.is_none());
+    assert!(owner.selection.active_hidden.is_none());
+    assert!(owner.selection.closing_hidden.is_none());
     drop(owner);
     assert_eq!(vault_work_faults(), 0);
     finish_clean(ticket);
@@ -1320,7 +1335,7 @@ fn drive_until_hidden_closed(mut now_ms: u64) {
         let _ = vault_lifecycle_event(LIFECYCLE_DRAIN, now_ms, FRONT, 0);
         let _ = vault_lifecycle_event(LIFECYCLE_WAKE, now_ms + 5, FRONT, 0);
         let owner = healthy_lock().unwrap();
-        if owner.active_hidden.is_none() && owner.closing_hidden.is_none() {
+        if owner.selection.active_hidden.is_none() && owner.selection.closing_hidden.is_none() {
             return;
         }
         now_ms += 20;
@@ -1349,7 +1364,7 @@ fn ending_a_ticket_with_a_cancelled_active_validates_starts_session_close() {
         vault_extra_word_snapshot(ticket).flags & VAULT_EXTRA_WORD_FLAG_CONTEXT_ACTIVE,
         0
     );
-    assert!(healthy_lock().unwrap().active_hidden.is_some());
+    assert!(healthy_lock().unwrap().selection.active_hidden.is_some());
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
     drive_until_hidden_closed(1_010);
     assert_eq!(vault_passphrase_context_status().kind, 1);
@@ -1373,7 +1388,7 @@ fn ending_a_ticket_right_after_commit_inner_still_closes_the_active_context() {
     });
     let committed = vault_extra_word_commit(ticket, commit_rev, 1_003);
     assert_eq!(committed.reply, VAULT_EXTRA_WORD_OUTCOME_ABSENT);
-    assert!(healthy_lock().unwrap().active_hidden.is_some());
+    assert!(healthy_lock().unwrap().selection.active_hidden.is_some());
     drive_until_hidden_closed(1_010);
     assert_eq!(vault_passphrase_context_status().kind, 1);
     assert_eq!(vault_work_faults(), 0);
@@ -1405,8 +1420,8 @@ fn ending_a_ticket_while_closing_clears_the_owed_close_for_settle() {
         now += 20;
     }
     let owner = healthy_lock().unwrap();
-    assert!(owner.active_hidden.is_none());
-    assert!(owner.closing_hidden.is_none());
+    assert!(owner.selection.active_hidden.is_none());
+    assert!(owner.selection.closing_hidden.is_none());
     drop(owner);
     let settled = vault_lifecycle_event(LIFECYCLE_SETTLE, now, FRONT, 0);
     assert_eq!(settled.reply, LIFECYCLE_REPLY_SETTLED);
@@ -1423,6 +1438,7 @@ fn viewing_stale_when_a_lock_took_the_context_is_external_draining_not_a_fault()
     let claim = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -1435,8 +1451,8 @@ fn viewing_stale_when_a_lock_took_the_context_is_external_draining_not_a_fault()
     BEFORE_CANCEL_INNER.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(|| {
             let mut owner = healthy_lock().unwrap();
-            let pending = owner.pending_hidden.take().unwrap();
-            owner.closing_hidden = Some(ClosingHiddenContext {
+            let pending = owner.selection.pending_hidden.take().unwrap();
+            owner.selection.closing_hidden = Some(ClosingHiddenContext {
                 token: pending.token,
                 authorization: pending.authorization,
                 identity: pending.staged,
@@ -1454,7 +1470,7 @@ fn viewing_stale_when_a_lock_took_the_context_is_external_draining_not_a_fault()
     // The Lock finishes the close; the next retry sees the context gone and
     // the flow ends cleanly.
     drop(claim);
-    healthy_lock().unwrap().closing_hidden = None;
+    healthy_lock().unwrap().selection.closing_hidden = None;
     let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 1_016, FRONT, 0);
     let done = vault_extra_word_snapshot(ticket);
     assert_eq!(done.phase, VAULT_EXTRA_WORD_PHASE_CANCELLED);
@@ -1650,7 +1666,7 @@ fn panic_in_ack_erases_the_pending_hidden_context_and_latches_a_fault() {
     assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
     let token = read_token(ticket);
     submit(ticket, &token, b"ack panic", b"ack panic", 1_001);
-    assert!(healthy_lock().unwrap().pending_hidden.is_some());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_some());
     AFTER_ACK_LOCK.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(|| panic!("ack panic hook")));
     });
@@ -1658,8 +1674,8 @@ fn panic_in_ack_erases_the_pending_hidden_context_and_latches_a_fault() {
     let result = vault_extra_word_ack(ticket, revision, 1_002);
     assert_eq!(result.status, VaultNativeStatus::Internal);
     let owner = healthy_lock().unwrap();
-    assert!(owner.extra_word.flow.is_none());
-    assert!(owner.pending_hidden.is_none());
+    assert!(owner.flows.extra_word.flow.is_none());
+    assert!(owner.selection.pending_hidden.is_none());
     drop(owner);
     assert_ne!(vault_work_faults(), 0);
     // The work ticket still ends cleanly without a second fault.
@@ -1689,10 +1705,10 @@ fn poisoned_owner_fails_closed_without_aborting() {
     // Terminal erasure drops the capability, the flow token and the pending
     // hidden authorization as soon as the poisoned owner is contacted.
     let erased = cleanup_lock();
-    assert!(erased.extra_word.flow.is_none());
-    assert!(erased.pending_hidden.is_none());
-    assert!(erased.active_hidden.is_none());
-    assert!(erased.closing_hidden.is_none());
+    assert!(erased.flows.extra_word.flow.is_none());
+    assert!(erased.selection.pending_hidden.is_none());
+    assert!(erased.selection.active_hidden.is_none());
+    assert!(erased.selection.closing_hidden.is_none());
 }
 
 #[test]
@@ -1733,7 +1749,7 @@ fn lock_during_prepare_wipes_pending_authorization_and_ends_inactive() {
         submit(ticket, &token, b"lock context", b"lock context", 1_001).reply,
         VAULT_EXTRA_WORD_OUTCOME_NONE
     );
-    assert!(healthy_lock().unwrap().pending_hidden.is_some());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_some());
     let locked = vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 1_010, FRONT, 0);
     assert_ne!(
         locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
@@ -1747,8 +1763,8 @@ fn lock_during_prepare_wipes_pending_authorization_and_ends_inactive() {
             & (VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY | VAULT_EXTRA_WORD_FLAG_CONTEXT_ACTIVE),
         0
     );
-    assert!(healthy_lock().unwrap().pending_hidden.is_none());
-    assert!(healthy_lock().unwrap().active_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.active_hidden.is_none());
     let done = effects_done(ticket, 0, 1_011);
     assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_INACTIVE);
     assert_eq!(
@@ -1779,8 +1795,8 @@ fn lock_between_prepare_and_commit_ends_without_publishing_a_context() {
     let _ = vault_lifecycle_event(LIFECYCLE_BACKGROUND, 2_010, VAULT_FACT_DEVICE_SAFE, 0);
     let snap = vault_extra_word_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
-    assert!(healthy_lock().unwrap().pending_hidden.is_none());
-    assert!(healthy_lock().unwrap().active_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
+    assert!(healthy_lock().unwrap().selection.active_hidden.is_none());
     assert_eq!(
         effects_done(ticket, 0, 2_011).reply,
         VAULT_EXTRA_WORD_OUTCOME_INACTIVE
@@ -2012,6 +2028,7 @@ fn wake_exactly_at_deadline_acts_while_retry_is_still_ahead() {
     let claim = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -2023,7 +2040,7 @@ fn wake_exactly_at_deadline_acts_while_retry_is_still_ahead() {
     effects_done(ticket, 0, 1_003);
     {
         let mut owner = healthy_lock().unwrap();
-        let flow = owner.extra_word.flow.as_mut().unwrap();
+        let flow = owner.flows.extra_word.flow.as_mut().unwrap();
         let deadline = 121_002;
         flow.cleanup_deadline = Some(CleanupDeadline::new(deadline - 500, deadline));
         flow.retry_at_ms = deadline + 10_000;
@@ -2049,6 +2066,7 @@ fn wake_at_sleep_budget_deadline_acts_while_retry_is_still_ahead() {
     let claim2 = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -2061,7 +2079,7 @@ fn wake_at_sleep_budget_deadline_acts_while_retry_is_still_ahead() {
     let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 122_002, FRONT, 0);
     {
         let mut owner = healthy_lock().unwrap();
-        let flow = owner.extra_word.flow.as_mut().unwrap();
+        let flow = owner.flows.extra_word.flow.as_mut().unwrap();
         flow.retry_at_ms = 150_000;
     }
     let _ = vault_lifecycle_event(LIFECYCLE_WAKE, 132_002, FRONT, 0);
@@ -2080,6 +2098,7 @@ fn retired_ticket_submit_with_wrong_token_still_ends_the_flow() {
     let _token = read_token(ticket);
     healthy_lock()
         .unwrap()
+        .lifecycle
         .private_work
         .retire_all(VAULT_WORK_RETIRE_LOCK);
     let wrong = [0u8; 32];
@@ -2104,6 +2123,7 @@ fn cancel_action_is_not_held_while_rust_drains_a_claimed_context() {
     let claim = Arc::clone(
         healthy_lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -2143,12 +2163,12 @@ fn wake_only_driver_past_commit_deadline_ends_the_extra_word_flow() {
     assert_eq!(prepare(ticket, prep_rev, &payload, 1_002).reply, 0);
     let commit_rev = vault_extra_word_snapshot(ticket).revision;
     let deadline = 1_001 + 120_000;
-    healthy_lock().unwrap().export_worker_claims = 1;
+    healthy_lock().unwrap().selection.export_worker_claims = 1;
     let pending = vault_extra_word_commit(ticket, commit_rev, deadline - 5);
     assert_eq!(pending.reply, VAULT_EXTRA_WORD_OUTCOME_NONE);
     assert_eq!(pending.wake_ms, 5);
     assert_eq!(vault_extra_word_snapshot(ticket).retry_delay_ms, 10);
-    healthy_lock().unwrap().export_worker_claims = 0;
+    healthy_lock().unwrap().selection.export_worker_claims = 0;
     let mut now = deadline - 5;
     let mut ended = false;
     for _ in 0..16 {

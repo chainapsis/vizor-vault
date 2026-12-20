@@ -66,7 +66,7 @@ impl Drop for ExactPhaseGuard {
             let retirement = retire_for_request_loss(&mut viewing, &mut session)
                 .ok()
                 .flatten()?;
-            let marker = ClosingRoundIdentity::from(viewing.round.closing.as_ref()?);
+            let marker = ClosingRoundIdentity::from(viewing.scans.round.closing.as_ref()?);
             Some((retirement, marker))
         })();
         let marker = retirement.map(|(retirement, marker)| {
@@ -105,7 +105,7 @@ fn prepare_round(
     let opened_at = Instant::now();
     let (generation, origin, terminal_cancel, claim) = {
         let mut viewing = viewing_api::healthy_lock()?;
-        if viewing.round.closing.is_some() {
+        if viewing.scans.round.closing.is_some() {
             return Err(VaultNativeStatus::Pending);
         }
         if viewing_api::selection_mutation_pending(&viewing) {
@@ -113,7 +113,7 @@ fn prepare_round(
         }
         let identity = viewing_api::selected_identity(&viewing)
             .ok_or(VaultNativeStatus::ViewingUnavailable)?;
-        let generation = viewing.generation;
+        let generation = viewing.selection.generation;
         let origin =
             viewing_api::selected_origin(&viewing).ok_or(VaultNativeStatus::ViewingStale)?;
         let mut session = OWNER
@@ -123,7 +123,7 @@ fn prepare_round(
         if !session.is_idle() {
             return Err(VaultNativeStatus::Pending);
         }
-        if viewing.round.accepted.is_some() {
+        if viewing.scans.round.accepted.is_some() {
             return Err(VaultNativeStatus::Pending);
         }
         let account = identity.signing_account().account_context();
@@ -135,8 +135,8 @@ fn prepare_round(
         }
         let terminal_cancel = fresh_terminal;
         let claim = arm_worker(&mut viewing, Arc::clone(&identity), None)?;
-        viewing.round.commit_receipt = None;
-        viewing.round.abort_receipt = None;
+        viewing.scans.round.commit_receipt = None;
+        viewing.scans.round.abort_receipt = None;
         session.state = SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
             phase: ActiveRoundPhase::Preparing(RoundPreparing {
                 handle: handle.clone(),
@@ -305,7 +305,7 @@ fn preparation_identity(
 ) -> Result<Arc<VaultProcessViewingIdentity>, VaultNativeStatus> {
     let selected =
         viewing_api::selected_identity(viewing).ok_or(VaultNativeStatus::ViewingUnavailable)?;
-    if viewing.generation != generation
+    if viewing.selection.generation != generation
         || viewing_api::selected_origin(viewing) != Some(origin)
         || !Arc::ptr_eq(&selected, identity)
     {
@@ -452,6 +452,7 @@ pub(super) fn complete_staged_preparation(
             return Err(VaultNativeStatus::ViewingStale);
         }
         let accepted = viewing
+            .scans
             .round
             .accepted
             .as_ref()
@@ -479,7 +480,7 @@ pub(super) fn complete_staged_preparation(
             unreachable!()
         };
         let predecessor = staging.predecessor;
-        let retired_accepted = viewing.round.accepted.take();
+        let retired_accepted = viewing.scans.round.accepted.take();
         session.state = SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
             phase: ActiveRoundPhase::Reviewing(Box::new(RoundReviewing {
                 handle: handle.clone(),
@@ -650,7 +651,9 @@ pub(super) fn complete_deferred_preparation(
         let viewing = viewing_api::healthy_lock()?;
         let selected =
             preparation_identity(&viewing, generation, origin, worker.claim().identity())?;
-        if viewing.round.closing.is_some() || viewing_api::selection_mutation_pending(&viewing) {
+        if viewing.scans.round.closing.is_some()
+            || viewing_api::selection_mutation_pending(&viewing)
+        {
             return Err(VaultNativeStatus::ViewingStale);
         }
         binding.experimental.check()?;
@@ -738,7 +741,7 @@ pub fn review(handle: &RoundReviewHandle) -> Result<RoundReviewSnapshot, VaultNa
     if value.handle != handle.0 {
         return Err(VaultNativeStatus::InvalidHandle);
     }
-    if value.generation != viewing.generation {
+    if value.generation != viewing.selection.generation {
         return Err(VaultNativeStatus::ViewingStale);
     }
     value.binding.experimental.check()?;
@@ -787,10 +790,10 @@ pub fn approve(
             return Err(VaultNativeStatus::BindingMismatch);
         }
         value.binding.experimental.check()?;
-        if value.generation != viewing.generation {
+        if value.generation != viewing.selection.generation {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        let action_deadline = viewing.round.clock.window(now_ms)?;
+        let action_deadline = viewing.scans.round.clock.window(now_ms)?;
         let claim = arm_worker(&mut viewing, identity, None)?;
         let replacement = RoundApproving {
             reservation: reservation.clone(),
@@ -829,10 +832,10 @@ pub fn approve(
     pause_cleanup_once_for_test(&APPROVE_FINAL_FENCE_PAUSE);
     {
         let mut viewing = viewing_api::healthy_lock()?;
-        if viewing.generation != marker.5 {
+        if viewing.selection.generation != marker.5 {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        viewing.round.clock.check(marker.4)?;
+        viewing.scans.round.clock.check(marker.4)?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
@@ -916,7 +919,7 @@ pub(super) fn rollback_locked(
     if value.lease != lease.0 {
         return Err(VaultNativeStatus::InvalidLease);
     }
-    if value.generation != viewing.generation {
+    if value.generation != viewing.selection.generation {
         return Err(VaultNativeStatus::ViewingStale);
     }
     let placeholder = RoundApproving {
@@ -971,9 +974,9 @@ pub fn finish(
     let acknowledgement = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let (operation, marker, claim) = {
         let mut viewing = viewing_api::healthy_lock()?;
-        viewing.round.clock.observe(now_ms);
+        viewing.scans.round.clock.observe(now_ms);
         let authorization =
-            viewing_api::selected_authorization_claim(&viewing, viewing.generation)?;
+            viewing_api::selected_authorization_claim(&viewing, viewing.selection.generation)?;
         let identity = authorization.identity_arc();
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -995,9 +998,9 @@ pub fn finish(
             return Err(VaultNativeStatus::InvalidLease);
         }
         // Leave an expired, unusable lease available only for exact rollback.
-        viewing.round.clock.check(value.deadline)?;
+        viewing.scans.round.clock.check(value.deadline)?;
         value.binding.experimental.check()?;
-        if value.generation != viewing.generation {
+        if value.generation != viewing.selection.generation {
             return Err(VaultNativeStatus::ViewingStale);
         }
         let claim = arm_worker(&mut viewing, identity, Some(authorization))?;
@@ -1082,11 +1085,11 @@ pub fn finish(
     pause_before_publication_for_test();
     {
         let mut viewing = viewing_api::healthy_lock()?;
-        if !authorization.is_current(&viewing) || viewing.generation != marker.4 {
+        if !authorization.is_current(&viewing) || viewing.selection.generation != marker.4 {
             return Err(VaultNativeStatus::ViewingStale);
         }
         marker.5.experimental.check()?;
-        viewing.round.clock.check(marker.3)?;
+        viewing.scans.round.clock.check(marker.3)?;
         let selected_identity = authorization.identity_arc();
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -1113,7 +1116,7 @@ pub fn finish(
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        RoundRetirement::preflight(&viewing.round)?;
+        RoundRetirement::preflight(&viewing.scans.round)?;
         let origin = authorization.origin();
         let responded = RoundSession::Responded(RoundRespondedSession {
             published: Arc::clone(&accepted),
@@ -1139,9 +1142,13 @@ pub fn finish(
         };
         let retired_session =
             std::mem::replace(&mut session.state, SessionState::Round(Box::new(responded)));
-        let retired_accepted = viewing.round.accepted.replace(Box::new(accepted_owner));
+        let retired_accepted = viewing
+            .scans
+            .round
+            .accepted
+            .replace(Box::new(accepted_owner));
         let retirement = RoundRetirement::new_preflighted(
-            &mut viewing.round,
+            &mut viewing.scans.round,
             Some(retired_session),
             retired_accepted,
             None,

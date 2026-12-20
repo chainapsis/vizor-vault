@@ -348,7 +348,12 @@ fn plain_account_reveal_enforces_1536_byte_cap() {
 fn cancel_inactive_background_lock_and_expiry_erase_payload_and_show_no_account() {
     let _guard = crate::global_c_abi_test_guard();
     let _root = setup_real_wallet();
-    owner().lock().unwrap().auto_lock.set_delay_seconds(30);
+    owner()
+        .lock()
+        .unwrap()
+        .lifecycle
+        .auto_lock
+        .set_delay_seconds(30);
 
     for ev in [
         LIFECYCLE_INACTIVE,
@@ -502,7 +507,12 @@ fn r1_reveal_cancelled_while_render_held_ends_without_worker() {
     ] {
         let root = setup_real_wallet();
         if background_grace {
-            owner().lock().unwrap().auto_lock.set_delay_seconds(30);
+            owner()
+                .lock()
+                .unwrap()
+                .lifecycle
+                .auto_lock
+                .set_delay_seconds(30);
         }
         let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
         assert_eq!(

@@ -66,7 +66,7 @@ fn install(phase: StartPhase, now: u64) {
     flow.release
         .set_token(Some(Arc::new(Zeroizing::new(vec![0x5c; 32]))));
     let mut owner = crate::viewing_api::healthy_lock().unwrap();
-    owner.presentation_write.flow = Some(flow);
+    owner.settings.presentation_write.flow = Some(flow);
 }
 
 fn guarded_cancel(reason: u32, now: u64) -> VaultLifecycleResult {
@@ -95,6 +95,7 @@ impl Sim {
     fn check_pending_invariant(&self) {
         let owner = crate::viewing_api::healthy_lock().unwrap();
         let flow = owner
+            .settings
             .presentation_write
             .current(TICKET)
             .expect("installed flow");
@@ -121,9 +122,10 @@ impl Sim {
     fn wake(&mut self) {
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
         owner
+            .settings
             .presentation_write
             .observe(AutoLockEvent::Wake, self.now, false);
-        let _ = owner.presentation_write.follow(self.now);
+        let _ = owner.settings.presentation_write.follow(self.now);
         drop(owner);
         self.check_pending_invariant();
     }
@@ -200,33 +202,38 @@ impl Sim {
             EV_LOCK => {
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
                 owner
+                    .settings
                     .presentation_write
                     .observe(AutoLockEvent::LockNow, self.now, true);
             }
             EV_BACKGROUND => {
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
-                owner
-                    .presentation_write
-                    .observe(AutoLockEvent::Background, self.now, false);
+                owner.settings.presentation_write.observe(
+                    AutoLockEvent::Background,
+                    self.now,
+                    false,
+                );
             }
             EV_TICKET_END => {
                 let ended = {
                     let mut owner = crate::viewing_api::healthy_lock().unwrap();
-                    owner.presentation_write.ticket_ended(TICKET, true)
+                    owner.settings.presentation_write.ticket_ended(TICKET, true)
                 };
                 release_ended_token(ended);
             }
             EV_WAKE => {
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
                 owner
+                    .settings
                     .presentation_write
                     .observe(AutoLockEvent::Wake, self.now, false);
-                let _ = owner.presentation_write.follow(self.now);
+                let _ = owner.settings.presentation_write.follow(self.now);
             }
             EV_DEADLINE => {
                 let deadline = {
                     let owner = crate::viewing_api::healthy_lock().unwrap();
                     owner
+                        .settings
                         .presentation_write
                         .current(TICKET)
                         .map_or(self.now, |flow| flow.deadline_ms)
@@ -234,9 +241,10 @@ impl Sim {
                 self.now = self.now.max(deadline);
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
                 owner
+                    .settings
                     .presentation_write
                     .observe(AutoLockEvent::Wake, self.now, false);
-                let _ = owner.presentation_write.follow(self.now);
+                let _ = owner.settings.presentation_write.follow(self.now);
             }
             EV_RELEASE_OK
             | EV_RELEASE_PENDING
@@ -256,6 +264,7 @@ impl Sim {
             let state = {
                 let owner = crate::viewing_api::healthy_lock().unwrap();
                 let flow = owner
+                    .settings
                     .presentation_write
                     .current(TICKET)
                     .expect("installed flow");
@@ -273,9 +282,10 @@ impl Sim {
                 self.complete_pending();
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
                 owner
+                    .settings
                     .presentation_write
                     .observe(AutoLockEvent::Wake, self.now, false);
-                let _ = owner.presentation_write.follow(self.now);
+                let _ = owner.settings.presentation_write.follow(self.now);
                 drop(owner);
                 self.check_pending_invariant();
                 continue;
@@ -308,6 +318,7 @@ impl Sim {
         assert!(!control::job_pending());
         let owner = crate::viewing_api::healthy_lock().unwrap();
         let flow = owner
+            .settings
             .presentation_write
             .current(TICKET)
             .expect("installed flow");
@@ -338,9 +349,9 @@ impl Sim {
         assert!(flow.unacked, "release end must raise revision/effect");
         drop(owner);
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
-        assert!(owner.presentation_write.follow(self.now));
-        assert!(!owner.presentation_write.active());
-        owner.presentation_write.flow = None;
+        assert!(owner.settings.presentation_write.follow(self.now));
+        assert!(!owner.settings.presentation_write.active());
+        owner.settings.presentation_write.flow = None;
     }
 }
 

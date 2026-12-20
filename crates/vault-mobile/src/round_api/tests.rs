@@ -930,8 +930,8 @@ fn closed_policy_bounds_review_reservation_before_publication() {
         SessionState::Idle
     ));
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.closing.is_none());
-    assert_eq!(viewing.round.worker_count(), 0);
+    assert!(viewing.scans.round.closing.is_none());
+    assert_eq!(viewing.scans.round.worker_count(), 0);
 }
 
 #[test]
@@ -1016,8 +1016,8 @@ fn direct_pre_review_response_limit_retires_before_a_fresh_prepare() {
             SessionState::Idle
         ));
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.closing.is_none());
-        assert_eq!(viewing.round.worker_count(), 0);
+        assert!(viewing.scans.round.closing.is_none());
+        assert_eq!(viewing.scans.round.worker_count(), 0);
     }
 
     let fresh = prepare_request(
@@ -1470,7 +1470,7 @@ fn run_owned_dependent_positive(
     );
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let successor = viewing.round.accepted.as_ref().unwrap();
+        let successor = viewing.scans.round.accepted.as_ref().unwrap();
         assert_eq!(
             successor.accepted.binding.request.request_digest,
             second_request.round_digest()
@@ -1481,8 +1481,8 @@ fn run_owned_dependent_positive(
     assert!(redisplay(&second_response, NOW_MS).is_ok());
     terminal_cancel(second.terminal_cancel()).unwrap();
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.accepted.is_none());
-    assert!(viewing.round.closing.is_none());
+    assert!(viewing.scans.round.accepted.is_none());
+    assert!(viewing.scans.round.closing.is_none());
     drop(viewing);
     if let Some(path) = export_path {
         // Keep funding provenance separate from the independent payment request.
@@ -1532,7 +1532,7 @@ struct ExactPredecessorSnapshot {
 
 fn exact_predecessor_snapshot() -> ExactPredecessorSnapshot {
     let viewing = viewing_api::owner().lock().unwrap();
-    let accepted = viewing.round.accepted.as_ref().unwrap();
+    let accepted = viewing.scans.round.accepted.as_ref().unwrap();
     let selected_identity = accepted.selected_identity.as_ref().unwrap();
     let session = crate::OWNER.get().unwrap().lock().unwrap();
     let SessionState::Round(round) = &session.state else {
@@ -1558,7 +1558,7 @@ fn exact_predecessor_snapshot() -> ExactPredecessorSnapshot {
 
 fn assert_exact_accepted_owner(snapshot: &ExactPredecessorSnapshot) {
     let viewing = viewing_api::owner().lock().unwrap();
-    let accepted = viewing.round.accepted.as_ref().unwrap();
+    let accepted = viewing.scans.round.accepted.as_ref().unwrap();
     assert!(Arc::ptr_eq(&accepted.accepted, &snapshot.accepted));
     assert!(
         accepted
@@ -1571,7 +1571,7 @@ fn assert_exact_accepted_owner(snapshot: &ExactPredecessorSnapshot) {
     assert_eq!(accepted.generation, snapshot.generation);
     assert_eq!(accepted.origin, snapshot.origin);
     assert_eq!(accepted.delivery, snapshot.delivery);
-    assert!(viewing.round.closing.is_none());
+    assert!(viewing.scans.round.closing.is_none());
 }
 
 fn assert_exact_predecessor(snapshot: &ExactPredecessorSnapshot) {
@@ -1807,7 +1807,7 @@ fn next_request_final_response_is_retained_until_terminal_cancel() {
     assert!(!redisplay(&response, NOW_MS).unwrap().metadata().is_empty());
     assert_eq!(terminal_cancel(begun.terminal_cancel()), Ok(()));
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.accepted.is_none());
+    assert!(viewing.scans.round.accepted.is_none());
     drop(viewing);
     assert!(matches!(
         crate::OWNER.get().unwrap().lock().unwrap().state,
@@ -1934,7 +1934,7 @@ fn delivery_loss_fault_precedes_pending_or_detached_owner_mutation() {
         let snapshot = worker_pending.then(|| redisplay(&response, NOW_MS).unwrap());
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            viewing.round.set_worker_fault_for_test(true);
+            viewing.scans.round.set_worker_fault_for_test(true);
         }
         let mut wrong = response.clone();
         wrong.acknowledgement.bytes[0] ^= 1;
@@ -1949,10 +1949,10 @@ fn delivery_loss_fault_precedes_pending_or_detached_owner_mutation() {
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
             assert_eq!(
-                viewing.round.accepted.as_ref().unwrap().delivery,
+                viewing.scans.round.accepted.as_ref().unwrap().delivery,
                 RoundDeliveryState::AwaitingExplicitAcknowledgement
             );
-            viewing.round.set_worker_fault_for_test(false);
+            viewing.scans.round.set_worker_fault_for_test(false);
         }
         if worker_pending {
             assert_eq!(
@@ -1963,6 +1963,7 @@ fn delivery_loss_fault_precedes_pending_or_detached_owner_mutation() {
                 viewing_api::owner()
                     .lock()
                     .unwrap()
+                    .scans
                     .round
                     .accepted
                     .as_ref()
@@ -2167,6 +2168,7 @@ fn terminal_cancel_escalates_request_retirement_after_response_snapshot_drains()
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_some()
@@ -2179,8 +2181,8 @@ fn terminal_cancel_escalates_request_retirement_after_response_snapshot_drains()
     terminal_cancel(begun.terminal_cancel()).unwrap();
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.accepted.is_none());
-        assert!(viewing.round.closing.is_none());
+        assert!(viewing.scans.round.accepted.is_none());
+        assert!(viewing.scans.round.closing.is_none());
     }
     assert!(matches!(
         crate::OWNER.get().unwrap().lock().unwrap().state,
@@ -2349,6 +2351,7 @@ fn independent_preparation_checks_identity_and_needs_no_predecessor() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_none()
@@ -2385,8 +2388,8 @@ fn prepare_resource_limit_is_typed_and_releases_its_exact_owner() {
         SessionState::Idle
     ));
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.closing.is_none());
-    assert_eq!(viewing.round.worker_count(), 0);
+    assert!(viewing.scans.round.closing.is_none());
+    assert_eq!(viewing.scans.round.worker_count(), 0);
     drop(viewing);
     assert_worker_payloads_drained_before_claim();
 
@@ -2491,8 +2494,8 @@ fn one_time_policy_off_rejects_receive_refund_and_mixed_before_round_review() {
             SessionState::Idle
         ));
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.accepted.is_none());
-        assert_eq!(viewing.round.worker_count(), 0);
+        assert!(viewing.scans.round.accepted.is_none());
+        assert_eq!(viewing.scans.round.worker_count(), 0);
     }
 }
 
@@ -2585,8 +2588,8 @@ fn one_time_typed_round_hidden_ack_preserves_disabled_status_without_review_or_q
                 (0, 0, 0)
             );
             let viewing = viewing_api::owner().lock().unwrap();
-            assert!(viewing.round.accepted.is_none());
-            assert_eq!(viewing.round.worker_count(), 0);
+            assert!(viewing.scans.round.accepted.is_none());
+            assert_eq!(viewing.scans.round.worker_count(), 0);
             drop(viewing);
             for enabled in [1, 0] {
                 assert_eq!(
@@ -2664,7 +2667,15 @@ fn committed_review_rechecks_one_time_policy_before_snapshot() {
         review(begun.review()),
         Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
     ));
-    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
+    assert_eq!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .worker_count(),
+        0
+    );
     terminal_cancel(begun.terminal_cancel()).unwrap();
 }
 
@@ -2690,7 +2701,15 @@ fn preparation_rechecks_one_time_policy_before_publication() {
         OWNER.get().unwrap().lock().unwrap().state,
         SessionState::Idle
     ));
-    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
+    assert_eq!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .worker_count(),
+        0
+    );
 }
 
 #[test]
@@ -2725,13 +2744,21 @@ fn preparation_rechecks_live_generation_before_publication() {
         )
         .map(|_| ())
     });
-    viewing_api::owner().lock().unwrap().generation += 1;
+    viewing_api::owner().lock().unwrap().selection.generation += 1;
     assert_eq!(worker.resume(), Err(VaultNativeStatus::ViewingStale));
     assert!(matches!(
         OWNER.get().unwrap().lock().unwrap().state,
         SessionState::Idle
     ));
-    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
+    assert_eq!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .worker_count(),
+        0
+    );
 }
 
 #[test]
@@ -2748,8 +2775,8 @@ fn one_time_policy_mutation_rejected_during_first_round_review() {
     .unwrap();
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.accepted.is_none());
-        assert_eq!(viewing.round.worker_count(), 0);
+        assert!(viewing.scans.round.accepted.is_none());
+        assert_eq!(viewing.scans.round.worker_count(), 0);
     }
     assert_eq!(
         crate::one_time_policy::POLICY.set(0),
@@ -3002,10 +3029,26 @@ fn terminal_cancel_revokes_before_review_worker_drains() {
         review(begun.review()),
         Err(VaultNativeStatus::InvalidHandle)
     ));
-    assert!(viewing_api::owner().lock().unwrap().round.closing.is_some());
+    assert!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .closing
+            .is_some()
+    );
     drop(snapshot);
     terminal_cancel(begun.terminal_cancel()).unwrap();
-    assert!(viewing_api::owner().lock().unwrap().round.closing.is_none());
+    assert!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .closing
+            .is_none()
+    );
 }
 
 #[test]
@@ -3243,7 +3286,7 @@ fn conceal_revokes_inflight_review_and_preserves_published_prefix_as_lost() {
             Err(VaultNativeStatus::ViewingStale)
         ));
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         assert_eq!(accepted.delivery, RoundDeliveryState::DeliveryLost);
         assert!(accepted.selected_identity.is_none());
         drop(viewing);
@@ -3328,6 +3371,7 @@ fn signing_cancel_wins_before_publication_and_duplicate_lease_cannot_publish() {
             viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .accepted
                 .is_none()
@@ -3376,7 +3420,7 @@ fn next_request_hidden_close_drains_the_retained_response_and_prefix() {
     assert!(redisplay(&response, NOW_MS).is_ok());
     let (prefix, identity) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         (
             Arc::downgrade(&accepted.accepted),
             Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
@@ -3403,6 +3447,7 @@ fn next_request_hidden_close_drains_the_retained_response_and_prefix() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_none()
@@ -3436,7 +3481,7 @@ fn next_request_hidden_close_retires_replacement_after_publication() {
     .response;
     let (prefix, identity) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         (
             Arc::downgrade(&accepted.accepted),
             Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
@@ -3510,7 +3555,7 @@ fn next_request_full_invalidation_drains_retained_response_and_prefix() {
     assert!(redisplay(&response, NOW_MS).is_ok());
     let (prefix, identity) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         (
             Arc::downgrade(&accepted.accepted),
             Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
@@ -3529,8 +3574,8 @@ fn next_request_full_invalidation_drains_retained_response_and_prefix() {
     assert_eq!(invalidation.join().unwrap(), VaultNativeStatus::Pending);
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.accepted.is_none());
-    assert!(viewing.round.closing.is_none());
+    assert!(viewing.scans.round.accepted.is_none());
+    assert!(viewing.scans.round.closing.is_none());
     drop(viewing);
     assert!(prefix.upgrade().is_none());
     assert!(identity.upgrade().is_none());
@@ -3597,12 +3642,12 @@ fn assert_failed_lock_retires_published_prefix(faulted: bool, fail_lock: impl Fn
     assert!(redisplay(&response, NOW_MS).is_ok());
     let (prefix, identity) = {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         let roots = (
             Arc::downgrade(&accepted.accepted),
             Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
         );
-        viewing.round.set_worker_fault_for_test(faulted);
+        viewing.scans.round.set_worker_fault_for_test(faulted);
         roots
     };
     fail_lock();
@@ -3610,9 +3655,9 @@ fn assert_failed_lock_retires_published_prefix(faulted: bool, fail_lock: impl Fn
     assert!(identity.upgrade().is_none());
     assert!(redisplay(&response, NOW_MS).is_err());
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.accepted.is_none());
-    assert!(viewing.round.closing.is_none());
-    assert_eq!(viewing.round.worker_faulted(), faulted);
+    assert!(viewing.scans.round.accepted.is_none());
+    assert!(viewing.scans.round.closing.is_none());
+    assert_eq!(viewing.scans.round.worker_faulted(), faulted);
     assert!(matches!(
         OWNER.get().unwrap().lock().unwrap().state,
         SessionState::Idle
@@ -3625,8 +3670,8 @@ fn lifecycle_fault_preflight_preserves_base_and_hidden_selection() {
     let base = install_base_selection();
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        assert_eq!(viewing.generation, base.generation);
-        viewing.round.set_worker_fault_for_test(true);
+        assert_eq!(viewing.selection.generation, base.generation);
+        viewing.scans.round.set_worker_fault_for_test(true);
     }
     assert_eq!(
         crate::vault_viewing_invalidate(),
@@ -3634,22 +3679,22 @@ fn lifecycle_fault_preflight_preserves_base_and_hidden_selection() {
     );
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        assert_eq!(viewing.generation, base.generation);
+        assert_eq!(viewing.selection.generation, base.generation);
         assert_eq!(
             viewing_api::selected_origin(&viewing),
             Some(viewing_api::SelectedOrigin::Base)
         );
         assert!(!viewing_api::selection_mutation_pending(&viewing));
-        assert!(viewing.round.closing.is_none());
-        viewing.round.set_worker_fault_for_test(false);
+        assert!(viewing.scans.round.closing.is_none());
+        viewing.scans.round.set_worker_fault_for_test(false);
     }
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
 
     let hidden = install_empty_hidden_selection();
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        assert_eq!(viewing.generation, hidden.generation);
-        viewing.round.set_worker_fault_for_test(true);
+        assert_eq!(viewing.selection.generation, hidden.generation);
+        viewing.scans.round.set_worker_fault_for_test(true);
     }
     assert_eq!(
         crate::vault_passphrase_context_close_begin().status,
@@ -3657,14 +3702,14 @@ fn lifecycle_fault_preflight_preserves_base_and_hidden_selection() {
     );
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        assert_eq!(viewing.generation, hidden.generation);
+        assert_eq!(viewing.selection.generation, hidden.generation);
         assert_eq!(
             viewing_api::selected_origin(&viewing),
             Some(viewing_api::SelectedOrigin::Passphrase)
         );
         assert!(!viewing_api::selection_mutation_pending(&viewing));
-        assert!(viewing.round.closing.is_none());
-        viewing.round.set_worker_fault_for_test(false);
+        assert!(viewing.scans.round.closing.is_none());
+        viewing.scans.round.set_worker_fault_for_test(false);
     }
     let close = crate::vault_passphrase_context_close_begin();
     assert_eq!(close.status, VaultNativeStatus::Ok);
@@ -3688,7 +3733,7 @@ fn full_invalidation_cannot_clear_a_marker_installed_after_payload_drop() {
         terminal_cancel: VaultNativeToken {
             bytes: [0x32; HANDLE_BYTES],
         },
-        generation: viewing_api::owner().lock().unwrap().generation,
+        generation: viewing_api::owner().lock().unwrap().selection.generation,
         owner: ClosingRoundOwner::Operation(
             vault_protocol::logical_manifest::LogicalOperationId::new([0x33; 32]),
         ),
@@ -3696,7 +3741,7 @@ fn full_invalidation_cannot_clear_a_marker_installed_after_payload_drop() {
     };
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        viewing.round.closing = Some(ClosingRoundMarker {
+        viewing.scans.round.closing = Some(ClosingRoundMarker {
             request_retire: replacement.request_retire.clone(),
             terminal_cancel: replacement.terminal_cancel.clone(),
             generation: replacement.generation,
@@ -3711,7 +3756,15 @@ fn full_invalidation_cannot_clear_a_marker_installed_after_payload_drop() {
         Some(replacement)
     );
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
-    assert!(viewing_api::owner().lock().unwrap().round.closing.is_none());
+    assert!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .closing
+            .is_none()
+    );
 }
 
 #[test]
@@ -3753,9 +3806,9 @@ fn external_transparent_parent_is_independent_but_must_precede_a_local_child() {
         SessionState::Idle
     ));
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.accepted.is_none());
-    assert!(viewing.round.closing.is_none());
-    assert_eq!(viewing.round.worker_count(), 0);
+    assert!(viewing.scans.round.accepted.is_none());
+    assert!(viewing.scans.round.closing.is_none());
+    assert_eq!(viewing.scans.round.worker_count(), 0);
 }
 
 #[test]
@@ -3804,8 +3857,8 @@ fn owned_requests_reject_foreign_selection_and_review_stripped_parent_independen
     );
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.accepted.is_none());
-        assert!(viewing.round.closing.is_none());
+        assert!(viewing.scans.round.accepted.is_none());
+        assert!(viewing.scans.round.closing.is_none());
     }
 
     let mut stripped_parent =
@@ -3826,8 +3879,8 @@ fn owned_requests_reject_foreign_selection_and_review_stripped_parent_independen
     drop(snapshot);
     terminal_cancel(independent.terminal_cancel()).unwrap();
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.accepted.is_none());
-    assert!(viewing.round.closing.is_none());
+    assert!(viewing.scans.round.accepted.is_none());
+    assert!(viewing.scans.round.closing.is_none());
 }
 
 #[test]
@@ -3948,7 +4001,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             publish_round_zero_predecessor(&selection, requests.round_zero.clone());
         let (old_wrapper, old_response) = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_ref().unwrap();
+            let accepted = viewing.scans.round.accepted.as_ref().unwrap();
             let session = crate::OWNER.get().unwrap().lock().unwrap();
             let SessionState::Round(round) = &session.state else {
                 panic!("round predecessor")
@@ -3976,7 +4029,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
                 panic!("staged predecessor")
             };
             let request_retire = stage_phase_request_retire(&staging.phase);
-            let accepted = viewing.round.accepted.as_mut().unwrap();
+            let accepted = viewing.scans.round.accepted.as_mut().unwrap();
             let replacement = Arc::new(PublishedRequest {
                 binding: accepted.accepted.binding,
             });
@@ -3998,8 +4051,24 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
                 });
                 assert!(old_wrapper.upgrade().is_some());
                 assert!(old_response.upgrade().is_some());
-                assert!(viewing_api::owner().lock().unwrap().round.worker_count() > 0);
-                assert!(viewing_api::owner().lock().unwrap().round.closing.is_none());
+                assert!(
+                    viewing_api::owner()
+                        .lock()
+                        .unwrap()
+                        .scans
+                        .round
+                        .worker_count()
+                        > 0
+                );
+                assert!(
+                    viewing_api::owner()
+                        .lock()
+                        .unwrap()
+                        .scans
+                        .round
+                        .closing
+                        .is_none()
+                );
                 assert!(matches!(
                     crate::OWNER.get().unwrap().lock().unwrap().state,
                     SessionState::Idle
@@ -4025,7 +4094,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
         assert!(old_response.upgrade().is_none());
         {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_ref().unwrap();
+            let accepted = viewing.scans.round.accepted.as_ref().unwrap();
             assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
             assert!(
                 accepted
@@ -4038,8 +4107,8 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             assert_eq!(accepted.request_retire, first.request_retire().0);
             assert_eq!(accepted.terminal_cancel, terminal);
             assert_eq!(accepted.delivery, delivery);
-            assert!(viewing.round.closing.is_none());
-            assert_eq!(viewing.round.worker_count(), 0);
+            assert!(viewing.scans.round.closing.is_none());
+            assert_eq!(viewing.scans.round.worker_count(), 0);
         }
         assert!(matches!(
             crate::OWNER.get().unwrap().lock().unwrap().state,
@@ -4070,7 +4139,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             publish_round_zero_predecessor(&selection, requests.round_zero.clone());
         let (old_wrapper, old_response) = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_ref().unwrap();
+            let accepted = viewing.scans.round.accepted.as_ref().unwrap();
             let session = crate::OWNER.get().unwrap().lock().unwrap();
             let SessionState::Round(round) = &session.state else {
                 panic!("round predecessor")
@@ -4127,7 +4196,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
         };
         let (replacement, identity, generation, origin, terminal, delivery) = {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_mut().unwrap();
+            let accepted = viewing.scans.round.accepted.as_mut().unwrap();
             let replacement = Arc::new(PublishedRequest {
                 binding: accepted.accepted.binding,
             });
@@ -4141,7 +4210,15 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
                 accepted.delivery,
             )
         };
-        assert!(viewing_api::owner().lock().unwrap().round.worker_count() > 0);
+        assert!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .scans
+                .round
+                .worker_count()
+                > 0
+        );
         assert!(old_wrapper.upgrade().is_some());
         assert!(old_response.upgrade().is_some());
         assert_eq!(
@@ -4155,13 +4232,21 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
         // Only preparation holds an ExactStageGuard over both predecessor objects.
         assert_eq!(old_wrapper.upgrade().is_some(), preparing);
         assert_eq!(old_response.upgrade().is_some(), preparing);
-        assert!(viewing_api::owner().lock().unwrap().round.worker_count() > 0);
+        assert!(
+            viewing_api::owner()
+                .lock()
+                .unwrap()
+                .scans
+                .round
+                .worker_count()
+                > 0
+        );
         assert_eq!(worker.resume(), Err(VaultNativeStatus::ViewingStale));
         assert!(old_wrapper.upgrade().is_none());
         assert!(old_response.upgrade().is_none());
         {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_ref().unwrap();
+            let accepted = viewing.scans.round.accepted.as_ref().unwrap();
             assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
             assert!(
                 accepted
@@ -4174,8 +4259,8 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             assert_eq!(accepted.request_retire, first.request_retire().0);
             assert_eq!(accepted.terminal_cancel, terminal);
             assert_eq!(accepted.delivery, delivery);
-            assert!(viewing.round.closing.is_none());
-            assert_eq!(viewing.round.worker_count(), 0);
+            assert!(viewing.scans.round.closing.is_none());
+            assert_eq!(viewing.scans.round.worker_count(), 0);
         }
         assert!(matches!(
             crate::OWNER.get().unwrap().lock().unwrap().state,
@@ -4192,7 +4277,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             publish_round_zero_predecessor(&selection, requests.round_zero.clone());
         let (old_wrapper, old_response, delivery) = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_ref().unwrap();
+            let accepted = viewing.scans.round.accepted.as_ref().unwrap();
             let session = crate::OWNER.get().unwrap().lock().unwrap();
             let SessionState::Round(round) = &session.state else {
                 panic!("round predecessor")
@@ -4219,7 +4304,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
         wait_for_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
         let replacement = {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_mut().unwrap();
+            let accepted = viewing.scans.round.accepted.as_mut().unwrap();
             let replacement = Arc::new(PublishedRequest {
                 binding: accepted.accepted.binding,
             });
@@ -4238,13 +4323,13 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
         assert!(old_response.upgrade().is_none());
         {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_ref().unwrap();
+            let accepted = viewing.scans.round.accepted.as_ref().unwrap();
             assert!(Arc::ptr_eq(
                 &accepted.accepted,
                 &replacement_weak.upgrade().unwrap()
             ));
             assert_eq!(accepted.delivery, delivery);
-            assert!(viewing.round.closing.is_none());
+            assert!(viewing.scans.round.closing.is_none());
         }
         terminal_cancel(first.terminal_cancel()).unwrap();
         assert!(replacement_weak.upgrade().is_none());
@@ -4265,7 +4350,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             publish_round_zero_predecessor(&selection, requests.round_zero.clone());
         let (old_wrapper, old_response) = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_ref().unwrap();
+            let accepted = viewing.scans.round.accepted.as_ref().unwrap();
             let session = crate::OWNER.get().unwrap().lock().unwrap();
             let SessionState::Round(round) = &session.state else {
                 panic!("round predecessor")
@@ -4305,7 +4390,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             replacement_delivery,
         ) = {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_mut().unwrap();
+            let accepted = viewing.scans.round.accepted.as_mut().unwrap();
             let replacement = Arc::new(PublishedRequest {
                 binding: accepted.accepted.binding,
             });
@@ -4329,7 +4414,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
         assert!(old_response.upgrade().is_none());
         {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.round.accepted.as_ref().unwrap();
+            let accepted = viewing.scans.round.accepted.as_ref().unwrap();
             assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
             assert!(
                 accepted
@@ -4342,8 +4427,8 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             assert_eq!(accepted.request_retire, replacement_request_retire);
             assert_eq!(accepted.terminal_cancel, replacement_terminal_cancel);
             assert_eq!(accepted.delivery, replacement_delivery);
-            assert!(viewing.round.closing.is_none());
-            assert_eq!(viewing.round.worker_count(), 0);
+            assert!(viewing.scans.round.closing.is_none());
+            assert_eq!(viewing.scans.round.worker_count(), 0);
         }
         assert!(matches!(
             crate::OWNER.get().unwrap().lock().unwrap().state,
@@ -4367,6 +4452,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .accepted
                 .is_none()
@@ -4384,8 +4470,8 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
         wait_for_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
         let generation = {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            let generation = viewing.generation;
-            viewing.generation = generation.wrapping_add(1);
+            let generation = viewing.selection.generation;
+            viewing.selection.generation = generation.wrapping_add(1);
             generation
         };
         release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
@@ -4393,11 +4479,12 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             worker.join().unwrap().err(),
             Some(VaultNativeStatus::ViewingStale)
         );
-        viewing_api::owner().lock().unwrap().generation = generation;
+        viewing_api::owner().lock().unwrap().selection.generation = generation;
         assert!(
             viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .accepted
                 .is_none()
@@ -4426,6 +4513,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .accepted
                 .is_none()
@@ -4436,21 +4524,22 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
         );
         let generation = {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            let generation = viewing.generation;
-            viewing.generation = generation.wrapping_add(1);
+            let generation = viewing.selection.generation;
+            viewing.selection.generation = generation.wrapping_add(1);
             generation
         };
         assert_eq!(
             review(second.review()).err(),
             Some(VaultNativeStatus::ViewingStale)
         );
-        viewing_api::owner().lock().unwrap().generation = generation;
+        viewing_api::owner().lock().unwrap().selection.generation = generation;
         assert!(review(second.review()).is_ok());
         conceal_request(second.request_retire()).unwrap();
         assert!(
             viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .accepted
                 .is_none()
@@ -4475,6 +4564,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .accepted
                 .is_none()
@@ -4493,8 +4583,8 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
         wait_for_signing_pause();
         let generation = {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            let generation = viewing.generation;
-            viewing.generation = generation.wrapping_add(1);
+            let generation = viewing.selection.generation;
+            viewing.selection.generation = generation.wrapping_add(1);
             generation
         };
         release_signing_pause();
@@ -4502,11 +4592,12 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
             worker.join().unwrap().err(),
             Some(VaultNativeStatus::ViewingStale)
         );
-        viewing_api::owner().lock().unwrap().generation = generation;
+        viewing_api::owner().lock().unwrap().selection.generation = generation;
         assert!(
             viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .accepted
                 .is_none()
@@ -4547,7 +4638,7 @@ fn next_request_independent_requests_complete_as_two_native_rounds() {
     .response;
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         assert_eq!(
             accepted.accepted.binding.request.request_digest,
             requests.round_zero.round_digest()
@@ -4593,6 +4684,7 @@ fn next_request_independent_requests_complete_as_two_native_rounds() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_none()
@@ -4633,6 +4725,7 @@ fn next_request_three_distinct_requests_advance_through_two_continuations() {
                 viewing_api::owner()
                     .lock()
                     .unwrap()
+                    .scans
                     .round
                     .accepted
                     .is_none()
@@ -4640,7 +4733,7 @@ fn next_request_three_distinct_requests_advance_through_two_continuations() {
         } else {
             {
                 let viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.round.accepted.as_ref().unwrap();
+                let accepted = viewing.scans.round.accepted.as_ref().unwrap();
                 assert_eq!(
                     accepted.accepted.binding.request.request_digest,
                     request.round_digest()
@@ -4677,7 +4770,7 @@ fn next_request_nfkd_hidden_selection_completes_distinct_rounds() {
     .response;
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         assert_eq!(accepted.origin, viewing_api::SelectedOrigin::Passphrase);
         assert_eq!(accepted.generation, selection.generation);
     }
@@ -4703,6 +4796,7 @@ fn next_request_nfkd_hidden_selection_completes_distinct_rounds() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_none()
@@ -4731,7 +4825,7 @@ fn published_successor_remains_counted_until_finish_releases_its_worker() {
 
     let prefix = {
         let viewing = viewing_api::owner().lock().unwrap();
-        Arc::downgrade(&viewing.round.accepted.as_ref().unwrap().accepted)
+        Arc::downgrade(&viewing.scans.round.accepted.as_ref().unwrap().accepted)
     };
     assert!(prefix.upgrade().is_some());
     assert_eq!(
@@ -4767,7 +4861,7 @@ fn response_publication_counts_active_identity_after_predecessor_retirement() {
     .response;
     let (old_prefix, selected_identity) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         (
             Arc::downgrade(&accepted.accepted),
             Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
@@ -4826,7 +4920,15 @@ fn stale_request_loss_finalizer_cannot_clear_zero_count_terminal_escalation() {
     let request_token = begun.request_retire().clone();
     let stale = std::thread::spawn(move || conceal_request(&request_token));
     wait_for_cleanup_pause(&RETIREMENT_FINAL_FENCE_PAUSE);
-    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
+    assert_eq!(
+        viewing_api::owner()
+            .lock()
+            .unwrap()
+            .scans
+            .round
+            .worker_count(),
+        0
+    );
 
     arm_cleanup_pause(&RETIREMENT_DROP_PAUSE);
     let terminal_token = begun.terminal_cancel().clone();
@@ -4867,7 +4969,7 @@ fn next_request_failed_successor_guard_preserves_selection_and_escalation() {
     .response;
     let (prior, identity) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         (
             Arc::downgrade(&accepted.accepted),
             Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
@@ -4875,7 +4977,7 @@ fn next_request_failed_successor_guard_preserves_selection_and_escalation() {
     };
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         assert_eq!(
             accepted.delivery,
             RoundDeliveryState::AwaitingExplicitAcknowledgement
@@ -4905,14 +5007,14 @@ fn next_request_failed_successor_guard_preserves_selection_and_escalation() {
     });
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.accepted.is_none());
+        assert!(viewing.scans.round.accepted.is_none());
         assert!(prior.upgrade().is_none());
         assert!(Arc::ptr_eq(
             &viewing_api::selected_identity(&viewing).unwrap(),
             &identity.upgrade().unwrap()
         ));
         assert_eq!(
-            viewing.round.closing.as_ref().unwrap().intent,
+            viewing.scans.round.closing.as_ref().unwrap().intent,
             ClosingIntent::RequestLoss
         );
     }
@@ -4937,14 +5039,14 @@ fn faulted_worker_ledger_rejects_direct_scan_before_installing_an_owner() {
     let _selection = install_base_selection();
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        viewing.round.set_worker_fault_for_test(true);
+        viewing.scans.round.set_worker_fault_for_test(true);
     }
 
     let result = crate::vault_custody_round_scan_begin();
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.worker_faulted());
-        viewing.round.set_worker_fault_for_test(false);
+        assert!(viewing.scans.round.worker_faulted());
+        viewing.scans.round.set_worker_fault_for_test(false);
     }
     assert_eq!(result.status, VaultNativeStatus::Internal);
     assert!(result.scan.bytes.iter().all(|byte| *byte == 0));
@@ -4960,7 +5062,7 @@ fn faulted_worker_ledger_rejects_direct_scan_without_replacing_response() {
     let (begun, response, _) = publish_base_response(false);
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        viewing.round.set_worker_fault_for_test(true);
+        viewing.scans.round.set_worker_fault_for_test(true);
     }
 
     let result = scan_begin(
@@ -4969,8 +5071,8 @@ fn faulted_worker_ledger_rejects_direct_scan_without_replacing_response() {
     );
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.worker_faulted());
-        viewing.round.set_worker_fault_for_test(false);
+        assert!(viewing.scans.round.worker_faulted());
+        viewing.scans.round.set_worker_fault_for_test(false);
     }
     assert!(matches!(result, Err(VaultNativeStatus::Internal)));
     assert!(redisplay(&response, NOW_MS).is_ok());
@@ -4990,7 +5092,7 @@ fn cleanup_preflight_failures_leave_exact_owner_and_intent_unchanged() {
     .unwrap();
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        viewing.round.set_worker_fault_for_test(true);
+        viewing.scans.round.set_worker_fault_for_test(true);
     }
     assert_eq!(
         conceal_request(begun.request_retire()),
@@ -5002,13 +5104,13 @@ fn cleanup_preflight_failures_leave_exact_owner_and_intent_unchanged() {
     );
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.closing.is_none());
+        assert!(viewing.scans.round.closing.is_none());
         assert!(matches!(
             OWNER.get().unwrap().lock().unwrap().state,
             SessionState::Round(_)
         ));
-        viewing.round.set_worker_fault_for_test(false);
-        viewing.round.set_worker_count_for_test(usize::MAX);
+        viewing.scans.round.set_worker_fault_for_test(false);
+        viewing.scans.round.set_worker_count_for_test(usize::MAX);
     }
     assert_eq!(
         conceal_request(begun.request_retire()),
@@ -5020,12 +5122,12 @@ fn cleanup_preflight_failures_leave_exact_owner_and_intent_unchanged() {
     );
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.round.closing.is_none());
+        assert!(viewing.scans.round.closing.is_none());
         assert!(matches!(
             OWNER.get().unwrap().lock().unwrap().state,
             SessionState::Round(_)
         ));
-        viewing.round.set_worker_count_for_test(0);
+        viewing.scans.round.set_worker_count_for_test(0);
     }
 
     let detached = {
@@ -5039,10 +5141,10 @@ fn cleanup_preflight_failures_leave_exact_owner_and_intent_unchanged() {
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
         assert_eq!(
-            viewing.round.closing.as_ref().unwrap().intent,
+            viewing.scans.round.closing.as_ref().unwrap().intent,
             ClosingIntent::RequestLoss
         );
-        viewing.round.set_worker_fault_for_test(true);
+        viewing.scans.round.set_worker_fault_for_test(true);
     }
     assert_eq!(
         terminal_cancel(begun.terminal_cancel()),
@@ -5051,10 +5153,10 @@ fn cleanup_preflight_failures_leave_exact_owner_and_intent_unchanged() {
     {
         let mut viewing = viewing_api::owner().lock().unwrap();
         assert_eq!(
-            viewing.round.closing.as_ref().unwrap().intent,
+            viewing.scans.round.closing.as_ref().unwrap().intent,
             ClosingIntent::RequestLoss
         );
-        viewing.round.set_worker_fault_for_test(false);
+        viewing.scans.round.set_worker_fault_for_test(false);
     }
     terminal_cancel(begun.terminal_cancel()).unwrap();
 }
@@ -5082,9 +5184,9 @@ fn publication_preflight_faults_leave_the_signing_owner_unpublished() {
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
             if fault {
-                viewing.round.set_worker_fault_for_test(true);
+                viewing.scans.round.set_worker_fault_for_test(true);
             } else {
-                viewing.round.set_worker_count_for_test(usize::MAX);
+                viewing.scans.round.set_worker_count_for_test(usize::MAX);
             }
         }
         release_signing_pause();
@@ -5098,8 +5200,8 @@ fn publication_preflight_faults_leave_the_signing_owner_unpublished() {
         );
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            assert!(viewing.round.accepted.is_none());
-            assert!(viewing.round.closing.is_none());
+            assert!(viewing.scans.round.accepted.is_none());
+            assert!(viewing.scans.round.closing.is_none());
             assert!(matches!(
                 OWNER.get().unwrap().lock().unwrap().state,
                 SessionState::Round(ref round)
@@ -5108,8 +5210,8 @@ fn publication_preflight_faults_leave_the_signing_owner_unpublished() {
                         ..
                     }))
             ));
-            viewing.round.set_worker_fault_for_test(false);
-            viewing.round.set_worker_count_for_test(0);
+            viewing.scans.round.set_worker_fault_for_test(false);
+            viewing.scans.round.set_worker_count_for_test(0);
         }
         conceal_request(begun.request_retire()).unwrap();
     }
@@ -5321,8 +5423,8 @@ fn an_approve_whose_window_overflows_returns_without_deadlock() {
     assert_eq!(error, Some(VaultNativeStatus::Internal));
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        assert_eq!(viewing.round.worker_count(), 0);
-        assert!(viewing.round.closing.is_none());
+        assert_eq!(viewing.scans.round.worker_count(), 0);
+        assert!(viewing.scans.round.closing.is_none());
     }
     let lease = approve(begun.review(), binding, NOW_MS).unwrap().lease;
     rollback_authorization(lease).unwrap();
@@ -5348,6 +5450,7 @@ fn first_display_rechecks_approval_at_the_publication_fence() {
     wait_for_redisplay_pause();
     viewing_api::healthy_lock()
         .unwrap()
+        .scans
         .round
         .observe_clock(NOW_MS + 3_600_000);
     release_redisplay_pause();
@@ -5526,6 +5629,7 @@ fn atomic_time_approval_expiry_exports_no_lease() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .observe_clock(NOW_MS + 120_000);
     release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
@@ -5542,6 +5646,7 @@ fn atomic_time_approval_expiry_exports_no_lease() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_none()
@@ -5578,6 +5683,7 @@ fn atomic_time_finish_expiry_exports_no_response() {
     viewing_api::owner()
         .lock()
         .unwrap()
+        .scans
         .round
         .observe_clock(NOW_MS + 120_000);
     release_signing_pause();
@@ -5589,6 +5695,7 @@ fn atomic_time_finish_expiry_exports_no_response() {
         viewing_api::owner()
             .lock()
             .unwrap()
+            .scans
             .round
             .accepted
             .is_none()

@@ -97,8 +97,8 @@ pub(in crate::round_api) fn assert_retired() {
         SessionState::Idle
     ));
     let viewing = viewing_api::owner().lock().unwrap();
-    assert!(viewing.round.accepted.is_none() && viewing.round.closing.is_none());
-    assert_eq!(viewing.round.worker_count(), 0);
+    assert!(viewing.scans.round.accepted.is_none() && viewing.scans.round.closing.is_none());
+    assert_eq!(viewing.scans.round.worker_count(), 0);
     drop(viewing);
     crate::viewing_api::unified_flow::test_fresh_flow_available();
 }

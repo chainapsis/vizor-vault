@@ -113,7 +113,7 @@ fn prepared_quantum_safe_receive_qr_requires_the_current_selection() {
     }
 
     let stale = adopt_address(address).expect("fresh address adopts");
-    viewing_api::owner().lock().unwrap().generation += 1;
+    viewing_api::owner().lock().unwrap().selection.generation += 1;
     assert_eq!(
         address_api::verify(&stale, address.as_bytes()).status,
         VaultNativeStatus::ViewingStale
@@ -250,7 +250,7 @@ fn transfer_preserves_selection_and_retires_cancelled_or_stale_neutral() {
 
     // Stale viewing selection refuses transfer and releases the neutral owner.
     let stale = unified_flow::test_begin_unified(Some(&address));
-    viewing_api::owner().lock().unwrap().generation += 1;
+    viewing_api::owner().lock().unwrap().selection.generation += 1;
     let result = crate::vault_unified_scan_adopt_address(stale);
     assert_eq!(result, VaultNativeStatus::ViewingStale);
     assert!(matches!(

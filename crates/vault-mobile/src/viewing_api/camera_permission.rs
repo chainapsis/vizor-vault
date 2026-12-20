@@ -514,9 +514,10 @@ fn request(
                 result.reply = LIFECYCLE_REPLY_PERMISSION_DENIED;
             }
             VAULT_CAMERA_OS_NOT_DETERMINED => {
-                if let Some((ticket, request_code)) = owner.camera_permission.next_ticket_and_code()
+                if let Some((ticket, request_code)) =
+                    owner.scans.camera_permission.next_ticket_and_code()
                 {
-                    let platform = owner.camera_permission.platform;
+                    let platform = owner.scans.camera_permission.platform;
                     let (phase, deadline) = match platform {
                         Platform::Android => (
                             VAULT_PERMISSION_PHASE_ARM,
@@ -524,7 +525,7 @@ fn request(
                         ),
                         Platform::Ios => (VAULT_PERMISSION_PHASE_PROMPT, 0),
                     };
-                    owner.camera_permission.current = Some(PermissionRequest {
+                    owner.scans.camera_permission.current = Some(PermissionRequest {
                         ticket,
                         request_code,
                         platform,
@@ -537,7 +538,7 @@ fn request(
                         os_outcome: None,
                         user_leave_consumed: false,
                     });
-                    owner.camera_permission.require_effect(ticket);
+                    owner.scans.camera_permission.require_effect(ticket);
                 } else {
                     result.reply = LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE;
                 }
@@ -576,44 +577,46 @@ pub(super) fn event_locked(
         }
         return result;
     };
-    let mut result = match event {
-        LIFECYCLE_PERMISSION_REQUEST => request(owner, now_ms, facts, arg),
-        LIFECYCLE_PERMISSION_ARMED => owner.camera_permission.armed(now_ms, arg),
-        LIFECYCLE_PERMISSION_GRANTED => {
-            owner
-                .camera_permission
-                .os_result(now_ms, arg, LIFECYCLE_REPLY_PERMISSION_GRANTED)
-        }
-        LIFECYCLE_PERMISSION_DENIED => {
-            owner
-                .camera_permission
-                .os_result(now_ms, arg, LIFECYCLE_REPLY_PERMISSION_DENIED)
-        }
-        LIFECYCLE_PERMISSION_FAILED => owner.camera_permission.failed(arg),
-        LIFECYCLE_USER_LEAVE => {
-            let mut value = VaultLifecycleResult::new(0, 0);
-            owner.camera_permission.user_leave(now_ms, &mut value);
-            value
-        }
-        LIFECYCLE_EFFECTS_DONE => {
-            let phase = ((arg & ACK_PHASE_MASK) >> ACK_SHIFT) as u32;
-            if phase == 0 {
+    let mut result =
+        match event {
+            LIFECYCLE_PERMISSION_REQUEST => request(owner, now_ms, facts, arg),
+            LIFECYCLE_PERMISSION_ARMED => owner.scans.camera_permission.armed(now_ms, arg),
+            LIFECYCLE_PERMISSION_GRANTED => owner.scans.camera_permission.os_result(
+                now_ms,
+                arg,
+                LIFECYCLE_REPLY_PERMISSION_GRANTED,
+            ),
+            LIFECYCLE_PERMISSION_DENIED => owner.scans.camera_permission.os_result(
+                now_ms,
+                arg,
+                LIFECYCLE_REPLY_PERMISSION_DENIED,
+            ),
+            LIFECYCLE_PERMISSION_FAILED => owner.scans.camera_permission.failed(arg),
+            LIFECYCLE_USER_LEAVE => {
+                let mut value = VaultLifecycleResult::new(0, 0);
+                owner.scans.camera_permission.user_leave(now_ms, &mut value);
+                value
+            }
+            LIFECYCLE_EFFECTS_DONE => {
+                let phase = ((arg & ACK_PHASE_MASK) >> ACK_SHIFT) as u32;
+                if phase == 0 {
+                    let mut value = VaultLifecycleResult::new(0, 0);
+                    value.status = VaultNativeStatus::InvalidInput;
+                    value
+                } else {
+                    owner
+                        .scans
+                        .camera_permission
+                        .effects_done(arg & (TICKET_LIMIT - 1), phase)
+                }
+            }
+            _ => {
                 let mut value = VaultLifecycleResult::new(0, 0);
                 value.status = VaultNativeStatus::InvalidInput;
                 value
-            } else {
-                owner
-                    .camera_permission
-                    .effects_done(arg & (TICKET_LIMIT - 1), phase)
             }
-        }
-        _ => {
-            let mut value = VaultLifecycleResult::new(0, 0);
-            value.status = VaultNativeStatus::InvalidInput;
-            value
-        }
-    };
-    if event != LIFECYCLE_EFFECTS_DONE && owner.camera_permission.has_pending_effect() {
+        };
+    if event != LIFECYCLE_EFFECTS_DONE && owner.scans.camera_permission.has_pending_effect() {
         result.merge_scan(SCAN_SIGNAL_PERMISSION_CHANGED);
     }
     super::lifecycle::wait(owner, now_ms, &mut result);
@@ -636,9 +639,12 @@ pub(super) fn follow_locked(
     result: &mut VaultLifecycleResult,
 ) {
     if result.effects & LIFECYCLE_EFFECT_STOP != 0 {
-        let _ = owner.camera_permission.revoke(LIFECYCLE_REPLY_INTERRUPTED);
+        let _ = owner
+            .scans
+            .camera_permission
+            .revoke(LIFECYCLE_REPLY_INTERRUPTED);
     }
-    if event != LIFECYCLE_EFFECTS_DONE && owner.camera_permission.has_pending_effect() {
+    if event != LIFECYCLE_EFFECTS_DONE && owner.scans.camera_permission.has_pending_effect() {
         result.merge_scan(SCAN_SIGNAL_PERMISSION_CHANGED);
     }
 }
@@ -651,7 +657,7 @@ pub extern "C" fn vault_permission_snapshot(ticket: u64) -> VaultPermissionSnaps
             let Ok(owner) = healthy_lock() else {
                 return zero_snapshot();
             };
-            owner.camera_permission.snapshot(ticket)
+            owner.scans.camera_permission.snapshot(ticket)
         },
         zero_snapshot,
     )

@@ -34,9 +34,9 @@ fn poisoned_viewing_cleanup_releases_hidden_and_base_owners_and_keeps_poison() {
         );
         let (base, identity, authorization) = {
             let viewing = owner().lock().unwrap();
-            let hidden = viewing.active_hidden.as_ref().unwrap();
+            let hidden = viewing.selection.active_hidden.as_ref().unwrap();
             (
-                Arc::downgrade(viewing.base_ready.as_ref().unwrap()),
+                Arc::downgrade(viewing.selection.base_ready.as_ref().unwrap()),
                 Arc::downgrade(&hidden.identity),
                 Arc::downgrade(&hidden.authorization),
             )
@@ -93,10 +93,10 @@ fn poisoned_worker_drops_release_claims_before_drain_accounting() {
     );
     let (claim, authorization, identity) = {
         let mut viewing = owner().lock().unwrap();
-        let hidden = viewing.active_hidden.as_ref().unwrap();
+        let hidden = viewing.selection.active_hidden.as_ref().unwrap();
         let weak_auth = Arc::downgrade(&hidden.authorization);
         let weak_identity = Arc::downgrade(&hidden.identity);
-        let claim = selected_authorization_claim(&viewing, viewing.generation).unwrap();
+        let claim = selected_authorization_claim(&viewing, viewing.selection.generation).unwrap();
         let worker =
             round_api::arm_worker_for_test(&mut viewing, claim.identity_arc(), Some(claim));
         (worker, weak_auth, weak_identity)
@@ -109,10 +109,10 @@ fn poisoned_worker_drops_release_claims_before_drain_accounting() {
         .is_err()
     );
     assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Internal);
-    assert_eq!(cleanup_lock().round.worker_count(), 1);
+    assert_eq!(cleanup_lock().scans.round.worker_count(), 1);
     assert!(authorization.strong_count() > 0);
     drop(claim);
-    assert_eq!(cleanup_lock().round.worker_count(), 0);
+    assert_eq!(cleanup_lock().scans.round.worker_count(), 0);
     assert_eq!(authorization.strong_count(), 0);
     assert_eq!(identity.strong_count(), 0);
     assert!(is_poisoned());
@@ -131,7 +131,7 @@ fn poisoned_export_drop_releases_identity_before_accounting() {
             activation_epoch: network::activation_epoch(),
         }),
     };
-    owner().lock().unwrap().export_worker_claims = 1;
+    owner().lock().unwrap().selection.export_worker_claims = 1;
     assert!(
         catch_unwind(|| {
             let _owner = owner().lock().unwrap();
@@ -140,10 +140,10 @@ fn poisoned_export_drop_releases_identity_before_accounting() {
         .is_err()
     );
     assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Internal);
-    assert_eq!(cleanup_lock().export_worker_claims, 1);
+    assert_eq!(cleanup_lock().selection.export_worker_claims, 1);
     assert_eq!(identity.strong_count(), 1);
     drop(claim);
-    assert_eq!(cleanup_lock().export_worker_claims, 0);
+    assert_eq!(cleanup_lock().selection.export_worker_claims, 0);
     assert_eq!(identity.strong_count(), 0);
     assert!(is_poisoned());
 }
@@ -186,7 +186,7 @@ fn poisoned_common_cancel_erases_attached_hidden_identity_and_draft() {
     );
     let (identity, authorization) = {
         let viewing = owner().lock().unwrap();
-        let hidden = viewing.active_hidden.as_ref().unwrap();
+        let hidden = viewing.selection.active_hidden.as_ref().unwrap();
         (
             Arc::downgrade(&hidden.identity),
             Arc::downgrade(&hidden.authorization),
@@ -244,11 +244,12 @@ fn expired_passphrase_scope_retires_authorization_before_a_protected_read() {
     );
     {
         let mut owner = healthy_lock().unwrap();
-        owner.pending_hidden.as_mut().unwrap().opened_at = Instant::now() - INSTALL_TIMEOUT;
+        owner.selection.pending_hidden.as_mut().unwrap().opened_at =
+            Instant::now() - INSTALL_TIMEOUT;
     }
     let owner = healthy_lock().unwrap();
-    assert!(owner.pending_hidden.is_none());
-    assert!(owner.base_ready.is_some());
+    assert!(owner.selection.pending_hidden.is_none());
+    assert!(owner.selection.base_ready.is_some());
     drop(owner);
     assert_eq!(
         submit(begun.context, b"a", b"a"),
@@ -318,7 +319,7 @@ fn install_public_selected_slot(payload: &[u8]) -> [u8; 16] {
         .0;
     budget.complete(attempt, now).unwrap();
     let id = selected.selection().wallet_id();
-    healthy_lock().unwrap().wallet = Some(Arc::new(selected));
+    healthy_lock().unwrap().selection.wallet = Some(Arc::new(selected));
     id
 }
 
@@ -327,7 +328,7 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     let _serial = crate::global_c_abi_test_guard();
     let payload = payload();
     let id = install_public_selected_slot(&payload);
-    healthy_lock().unwrap().wallet_epoch = 1;
+    healthy_lock().unwrap().selection.wallet_epoch = 1;
     let session = wallet_selection::session().unwrap();
     let current_binding = || match wallet_selection::current_activity_target(None) {
         Some(wallet_selection::ActivityTarget::Hidden { generation, .. }) => {
@@ -335,7 +336,7 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
         }
         _ => None,
     };
-    let base_generation = healthy_lock().unwrap().generation.to_le_bytes();
+    let base_generation = healthy_lock().unwrap().selection.generation.to_le_bytes();
     let base_display =
         wallet_selection::selected_display_identity(&session, &base_generation).unwrap();
     let day = 20_000;
@@ -360,7 +361,7 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     );
     open_hidden(&payload, b"public extra word", b"public extra word");
     assert!(wallet_selection::selected_display_identity(&session, &base_generation).is_err());
-    let extra_generation = healthy_lock().unwrap().generation.to_le_bytes();
+    let extra_generation = healthy_lock().unwrap().selection.generation.to_le_bytes();
     let binding = current_binding().unwrap();
     assert_eq!(binding, extra_generation);
     let extra_display =
@@ -379,11 +380,11 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     assert_eq!(&base_display[10..], b"public fixture");
     let expected_hidden_name = {
         let viewing = healthy_lock().unwrap();
-        let identity = &viewing.active_hidden.as_ref().unwrap().identity;
+        let identity = &viewing.selection.active_hidden.as_ref().unwrap().identity;
         account_name_for_origin(
             identity,
             SelectedOrigin::Passphrase,
-            viewing.wallet.as_deref(),
+            viewing.selection.wallet.as_deref(),
         )
         .unwrap()
     };
@@ -421,7 +422,7 @@ fn extra_word_activity_stays_in_memory_and_never_reaches_the_standard_log() {
     );
     assert!(wallet_selection::hidden_activity_read_foreground(&session, &binding, day).is_err());
     assert!(wallet_selection::selected_display_identity(&session, &extra_generation).is_err());
-    let restored_generation = healthy_lock().unwrap().generation.to_le_bytes();
+    let restored_generation = healthy_lock().unwrap().selection.generation.to_le_bytes();
     assert_eq!(
         wallet_selection::selected_display_identity(&session, &restored_generation).unwrap(),
         base_display
@@ -463,8 +464,15 @@ fn assert_pending_base_selection(base: &ViewingSnapshot) -> u64 {
     assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
     let owner = owner().lock().unwrap();
     assert_eq!(selected_origin(&owner), Some(SelectedOrigin::Base));
-    assert!(owner.base_ready.as_deref().unwrap().matches(&base.identity));
-    owner.generation
+    assert!(
+        owner
+            .selection
+            .base_ready
+            .as_deref()
+            .unwrap()
+            .matches(&base.identity)
+    );
+    owner.selection.generation
 }
 
 #[test]
@@ -476,8 +484,8 @@ fn base_prepare_cancel_commit_and_invalidate_never_publish_stale_data() {
     assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
     {
         let owner = owner().lock().unwrap();
-        assert!(owner.base_ready.is_none());
-        assert!(owner.active_hidden.is_none());
+        assert!(owner.selection.base_ready.is_none());
+        assert!(owner.selection.active_hidden.is_none());
     }
     assert_eq!(
         unsafe {
@@ -492,8 +500,8 @@ fn base_prepare_cancel_commit_and_invalidate_never_publish_stale_data() {
     assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
     {
         let owner = owner().lock().unwrap();
-        assert!(owner.base_ready.is_none());
-        assert!(owner.active_hidden.is_none());
+        assert!(owner.selection.base_ready.is_none());
+        assert!(owner.selection.active_hidden.is_none());
     }
     assert_eq!(
         vault_viewing_install_cancel(first.install.clone()),
@@ -539,7 +547,7 @@ fn late_base_prepare_cannot_clear_or_stage_a_replacement_install() {
     );
     {
         let owner = owner().lock().unwrap();
-        let pending = owner.pending.as_ref().unwrap();
+        let pending = owner.selection.pending.as_ref().unwrap();
         assert_eq!(*pending.token, replacement.install.bytes);
         assert!(pending.staged.is_none());
     }
@@ -567,7 +575,14 @@ fn account_disclosure_does_not_borrow_hidden_spending_authorization() {
     open_hidden(&payload, b"hidden", b"hidden");
     let owners = || {
         let viewing = owner().lock().unwrap();
-        Arc::strong_count(&viewing.active_hidden.as_ref().unwrap().authorization)
+        Arc::strong_count(
+            &viewing
+                .selection
+                .active_hidden
+                .as_ref()
+                .unwrap()
+                .authorization,
+        )
     };
     assert_eq!(owners(), 1);
     let intent = [0x79; 32];
@@ -589,7 +604,14 @@ fn bare_hidden_identity_cannot_disclose_without_a_selected_slot() {
     open_hidden(&payload, b"hidden", b"hidden");
     let owners = || {
         let viewing = owner().lock().unwrap();
-        Arc::strong_count(&viewing.active_hidden.as_ref().unwrap().authorization)
+        Arc::strong_count(
+            &viewing
+                .selection
+                .active_hidden
+                .as_ref()
+                .unwrap()
+                .authorization,
+        )
     };
     assert_eq!(owners(), 1);
     let intent = [0x79; 32];
@@ -681,7 +703,13 @@ fn wallet_lock_confirms_a_later_close_only_for_its_retired_hidden_generation() {
         );
         crate::install_viewing_for_test(&payload);
         open_hidden(&payload, b"public lock fixture", b"public lock fixture");
-        assert!(healthy_lock().unwrap().locked_hidden_close.is_none());
+        assert!(
+            healthy_lock()
+                .unwrap()
+                .selection
+                .locked_hidden_close
+                .is_none()
+        );
         assert_eq!(
             vault_passphrase_context_close_commit(closing.close),
             VaultNativeStatus::ViewingStale
@@ -762,6 +790,7 @@ fn hidden_normalizes_retries_and_publishes_only_after_commit() {
         *owner()
             .lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -776,6 +805,7 @@ fn hidden_normalizes_retries_and_publishes_only_after_commit() {
         *owner()
             .lock()
             .unwrap()
+            .selection
             .pending_hidden
             .as_ref()
             .unwrap()
@@ -906,6 +936,7 @@ fn hidden_ready_waits_for_every_prepare_claim_to_retire() {
         let owner = owner().lock().unwrap();
         Arc::clone(
             owner
+                .selection
                 .pending_hidden
                 .as_ref()
                 .unwrap()
@@ -931,7 +962,7 @@ fn hidden_ready_waits_for_every_prepare_claim_to_retire() {
     assert_eq!(assert_pending_base_selection(&base), base.generation);
     {
         let owner = owner().lock().unwrap();
-        let pending = owner.pending_hidden.as_ref().unwrap();
+        let pending = owner.selection.pending_hidden.as_ref().unwrap();
         assert_eq!(*pending.token, begun.context.bytes);
         assert!(pending.staged.is_some());
     }
@@ -1074,6 +1105,7 @@ fn pending_prepare_claim_must_drain_before_explicit_cancel_or_invalidation_compl
         let owner = owner().lock().unwrap();
         Arc::clone(
             owner
+                .selection
                 .pending_hidden
                 .as_ref()
                 .unwrap()
@@ -1109,7 +1141,7 @@ fn pending_prepare_claim_must_drain_before_explicit_cancel_or_invalidation_compl
     );
     let prepare_claim = {
         let owner = owner().lock().unwrap();
-        let pending = owner.pending_hidden.as_ref().unwrap();
+        let pending = owner.selection.pending_hidden.as_ref().unwrap();
         Arc::clone(pending.authorization.as_ref().unwrap())
     };
     assert_eq!(
@@ -1143,6 +1175,7 @@ fn pending_prepare_claim_must_drain_before_explicit_cancel_or_invalidation_compl
         let owner = owner().lock().unwrap();
         Arc::clone(
             owner
+                .selection
                 .pending_hidden
                 .as_ref()
                 .unwrap()

@@ -311,14 +311,14 @@ fn activity_flags_deny_on_fault_and_follow_the_selected_transition() {
     let _guard = crate::lock_process_owner_for_test();
     foreground();
     assert_eq!(vault_activity_flags(), 0);
-    owner().lock().unwrap().wallet_transition = true;
+    owner().lock().unwrap().selection.wallet_transition = true;
     let both = SNAPSHOT_PRIVATE_PRESENTATION | SNAPSHOT_RUST_OPERATION_ACTIVE;
     assert_eq!(vault_activity_flags(), both);
     assert_eq!(
         vault_admission(VAULT_ADMIT_START, VAULT_FACT_FOREGROUND),
         VAULT_ADMISSION_BUSY
     );
-    owner().lock().unwrap().wallet_transition = false;
+    owner().lock().unwrap().selection.wallet_transition = false;
     assert_eq!(vault_activity_flags(), 0);
     vault_work_fault(VAULT_WORK_CREDENTIAL);
     assert_eq!(vault_activity_flags(), both);

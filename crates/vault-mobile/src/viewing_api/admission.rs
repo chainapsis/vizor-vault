@@ -102,26 +102,26 @@ impl ViewingOwner {
         // A registered ticket alone may be the caller's own START or camera
         // resume. Keep registration separate until the purpose is known.
         ActivitySummary {
-            operation: self.operation.busy()
-                || self.protected.slot_busy_except(credential_ticket)
-                || self.biometric_settings.active()
-                || self.presentation_write.active()
-                || self.setup.busy()
-                || self.extra_word.active()
-                || self.addition.active()
-                || self.words.view().is_some()
-                || self.wallet_transition,
+            operation: self.flows.operation.busy()
+                || self.flows.protected.slot_busy_except(credential_ticket)
+                || self.settings.biometric_settings.active()
+                || self.settings.presentation_write.active()
+                || self.flows.setup.busy()
+                || self.flows.extra_word.active()
+                || self.flows.addition.active()
+                || self.flows.words.view().is_some()
+                || self.selection.wallet_transition,
             // An ended settings ticket can drain its own late grant while a
             // successor runs. Keep the presentation private during that drain.
-            presentation: self.biometric_settings.busy()
-                || self.presentation_write.busy()
-                || self.camera.occupied()
-                || self.camera_permission.busy()
-                || self.address_flows.occupied()
-                || self.unified_flows.occupied()
-                || self.round.worker_count() != 0,
-            registered: self.private_work.kinds(),
-            fault: self.session_control.cleanup_faulted(),
+            presentation: self.settings.biometric_settings.busy()
+                || self.settings.presentation_write.busy()
+                || self.scans.camera.occupied()
+                || self.scans.camera_permission.busy()
+                || self.scans.address_flows.occupied()
+                || self.scans.unified_flows.occupied()
+                || self.scans.round.worker_count() != 0,
+            registered: self.lifecycle.private_work.kinds(),
+            fault: self.lifecycle.session_control.cleanup_faulted(),
         }
     }
 }
@@ -162,17 +162,17 @@ fn decide_except(owner: &ViewingOwner, purpose: u32, facts: u32, ticket: u64) ->
         _ => return VAULT_ADMISSION_STORAGE,
     };
     let activity = owner.activity_except(ticket);
-    let session = &owner.session_control;
+    let session = &owner.lifecycle.session_control;
     if facts & VAULT_FACT_CLEANUP_FAULT != 0 || activity.fault {
         VAULT_ADMISSION_STORAGE
     } else if facts & VAULT_FACT_FOREGROUND == 0
         || facts & VAULT_FACT_STALE != 0
-        || !owner.auto_lock.admitted()
+        || !owner.lifecycle.auto_lock.admitted()
     {
         VAULT_ADMISSION_INACTIVE
     } else if session.admission_blocked()
-        || owner.wallet_transition
-        || owner.camera_permission.busy()
+        || owner.selection.wallet_transition
+        || owner.scans.camera_permission.busy()
         || facts & blocking != 0
         || (activity.operation && blocking & OPERATION != 0)
         || activity.registered & !(CREDENTIAL | allowed) != 0
@@ -223,7 +223,8 @@ pub extern "C" fn vault_work_retained(ticket: u64, facts: u32) -> u32 {
             }
             owner().lock().map_or(0, |owner| {
                 u32::from(
-                    !owner.session_control.cleanup_faulted() && owner.private_work.live(ticket),
+                    !owner.lifecycle.session_control.cleanup_faulted()
+                        && owner.lifecycle.private_work.live(ticket),
                 )
             })
         },

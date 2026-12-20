@@ -309,7 +309,14 @@ fn end_to_end_testnet_uncached_mainnet_return_and_cached_testnet_consume_proof()
     };
     assert_eq!(staged_cached.status, VaultNativeStatus::Ok);
     assert_eq!(staged_cached.requires_read, 0);
-    assert!(healthy_lock().unwrap().network.authorization.is_none());
+    assert!(
+        healthy_lock()
+            .unwrap()
+            .flows
+            .network
+            .authorization
+            .is_none()
+    );
     assert_eq!(
         vault_protected_switch_step(
             t4,
@@ -378,7 +385,12 @@ fn hidden_wallet_and_network_switch_refuse_each_other_both_ways() {
 fn inactive_waits_background_cancels_and_sleep_skipping_deadline_expires() {
     let _guard = crate::global_c_abi_test_guard();
     let (root_bytes, custody_gen) = setup_real_wallet();
-    owner().lock().unwrap().auto_lock.set_delay_seconds(30);
+    owner()
+        .lock()
+        .unwrap()
+        .lifecycle
+        .auto_lock
+        .set_delay_seconds(30);
 
     let t1 = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
@@ -416,7 +428,14 @@ fn inactive_waits_background_cancels_and_sleep_skipping_deadline_expires() {
         vault_protected_switch_snapshot(t2).outcome,
         VAULT_PROTECTED_OUTCOME_EXPIRED
     );
-    assert!(healthy_lock().unwrap().network.authorization.is_none());
+    assert!(
+        healthy_lock()
+            .unwrap()
+            .flows
+            .network
+            .authorization
+            .is_none()
+    );
     assert_eq!(vault_network_state().network, NetworkId::Mainnet as u32);
     let _ = vault_work_end(t2);
 }
@@ -1159,7 +1178,12 @@ fn apply_switch_order_event(event: OrderEvent, ticket: u64, now_ms: u64) -> bool
 
 fn run_switch_order_case(phase: SwitchOrderPhase, event: OrderEvent) {
     let (root_bytes, custody_gen) = setup_real_wallet();
-    owner().lock().unwrap().auto_lock.set_delay_seconds(30);
+    owner()
+        .lock()
+        .unwrap()
+        .lifecycle
+        .auto_lock
+        .set_delay_seconds(30);
     let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     assert_eq!(
         vault_protected_switch_begin(ticket, NetworkId::Testnet as u32, NOW, FOREGROUND).reply,
@@ -1408,7 +1432,12 @@ fn apply_reveal_order_event(event: OrderEvent, ticket: u64, now_ms: u64) -> bool
 
 fn run_reveal_order_case(phase: RevealOrderPhase, event: OrderEvent) {
     let (root, _gen) = setup_real_wallet();
-    owner().lock().unwrap().auto_lock.set_delay_seconds(30);
+    owner()
+        .lock()
+        .unwrap()
+        .lifecycle
+        .auto_lock
+        .set_delay_seconds(30);
     let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     let intent = if matches!(phase, RevealOrderPhase::Ready) {
         crate::viewing_api::protected::VAULT_PROTECTED_INTENT_RECEIVE_ADDRESS_REVEAL

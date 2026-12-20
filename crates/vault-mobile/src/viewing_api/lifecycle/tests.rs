@@ -35,7 +35,12 @@ fn drains(result: &VaultLifecycleResult) -> bool {
 }
 
 fn lock_fence() -> bool {
-    owner().lock().unwrap().session_control.lock_pending()
+    owner()
+        .lock()
+        .unwrap()
+        .lifecycle
+        .session_control
+        .lock_pending()
 }
 
 /// A short admission keeps every Lock step waiting until it ends.
@@ -151,7 +156,14 @@ fn expiry_fences_work_before_native_delivery_and_only_the_receipt_reopens_it() {
     for event in [LIFECYCLE_ACTIVE, LIFECYCLE_ADMISSION] {
         let repeated = auto_lock_event(event, 31_001, 1, 0);
         assert_eq!((repeated.lock, repeated.admitted), (0, 0));
-        assert!(owner().lock().unwrap().session_control.lock_pending());
+        assert!(
+            owner()
+                .lock()
+                .unwrap()
+                .lifecycle
+                .session_control
+                .lock_pending()
+        );
         assert_eq!(vault_work_begin(VAULT_WORK_SIGNING_ROUND), 0);
         assert_eq!(
             session_command(SESSION_ADMISSION_BEGIN, 31_001, 0).status,
@@ -281,7 +293,14 @@ fn a_completed_user_lock_never_hides_the_next_auto_lock_request() {
     // Native clears the user Lock's retry policy on exactly this request.
     let next = auto_lock_event(LIFECYCLE_LOCK_NOW, 5, 1, 0);
     assert_eq!((next.lock, next.admitted), (1, 0));
-    assert!(owner().lock().unwrap().session_control.lock_pending());
+    assert!(
+        owner()
+            .lock()
+            .unwrap()
+            .lifecycle
+            .session_control
+            .lock_pending()
+    );
 }
 
 #[test]
@@ -1288,7 +1307,9 @@ fn background_closes_the_extra_word_vault_during_grace() {
         drain_at(1);
         if wake_at(1, 0).effects & LIFECYCLE_EFFECT_RELEASE != 0 {
             let owner = owner().lock().unwrap();
-            assert!(owner.active_hidden.is_none() && owner.closing_hidden.is_none());
+            assert!(
+                owner.selection.active_hidden.is_none() && owner.selection.closing_hidden.is_none()
+            );
             return;
         }
     }
@@ -1355,6 +1376,7 @@ fn a_waiting_close_always_has_a_next_wake_and_ends_behind_a_lock() {
         !owner()
             .lock()
             .unwrap()
+            .lifecycle
             .session_control
             .presentation_flags()
             .1
@@ -1705,10 +1727,10 @@ fn timeout_request_is_consumed_after_unlock_on_early_exit() {
     let _global = crate::global_c_abi_test_guard();
     {
         let mut guard = transition_lock().unwrap();
-        guard.protected.lock_requested = true;
+        guard.flows.protected.lock_requested = true;
         assert!(owner().try_lock().is_err());
     }
-    assert!(!owner().try_lock().unwrap().protected.lock_requested);
+    assert!(!owner().try_lock().unwrap().flows.protected.lock_requested);
     PostLockActions {
         session: Some(crate::SessionState::Idle),
         ..Default::default()

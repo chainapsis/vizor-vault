@@ -338,7 +338,7 @@ fn begin_keeps_the_native_clock_boot_identity() {
     assert_eq!(began.status, VaultNativeStatus::Ok);
     {
         let owner = crate::viewing_api::healthy_lock().unwrap();
-        let flow = owner.operation.flow.as_ref().expect("flow");
+        let flow = owner.flows.operation.flow.as_ref().expect("flow");
         assert_eq!(&flow.clock_boot, &clock[..16]);
     }
     let _ = vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, 1_000);
@@ -376,7 +376,7 @@ fn setup_child_accessor_is_exact_and_takes_the_grant_once() {
     {
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
         let flow = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_SETUP);
-        owner.operation.flow = Some(flow);
+        owner.flows.operation.flow = Some(flow);
         assert!(matches!(
             take_setup_child(&mut owner, parent, child, 1_000),
             SetupChildTaken::Active
@@ -390,7 +390,7 @@ fn setup_child_accessor_is_exact_and_takes_the_grant_once() {
             SetupChildTaken::Foreign
         ));
         let wrong_kind = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_PHRASE_VIEW);
-        owner.operation.flow = Some(wrong_kind);
+        owner.flows.operation.flow = Some(wrong_kind);
         assert!(matches!(
             take_setup_child(&mut owner, parent, child, 1_000),
             SetupChildTaken::Foreign
@@ -398,7 +398,7 @@ fn setup_child_accessor_is_exact_and_takes_the_grant_once() {
         let mut completed = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_SETUP);
         completed.complete(VAULT_CREDENTIAL_OUTCOME_COMPLETED);
         completed.grant = Some(Zeroizing::new(vec![7u8; 32]));
-        owner.operation.flow = Some(completed);
+        owner.flows.operation.flow = Some(completed);
         match take_setup_child(&mut owner, parent, child, 1_000) {
             SetupChildTaken::Completed { grant } => {
                 assert_eq!(grant.as_slice(), &[7u8; 32]);
@@ -411,7 +411,7 @@ fn setup_child_accessor_is_exact_and_takes_the_grant_once() {
         ));
         let mut terminal = setup_test_flow(child, parent, VAULT_CREDENTIAL_KIND_SETUP);
         terminal.complete(VAULT_CREDENTIAL_OUTCOME_CANCELLED);
-        owner.operation.flow = Some(terminal);
+        owner.flows.operation.flow = Some(terminal);
         assert!(matches!(
             take_setup_child(&mut owner, parent, child, 1_000),
             SetupChildTaken::Terminal { outcome }
@@ -421,7 +421,7 @@ fn setup_child_accessor_is_exact_and_takes_the_grant_once() {
     {
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
         let flow = setup_test_flow(other_child, other_parent, VAULT_CREDENTIAL_KIND_SETUP);
-        owner.operation.flow = Some(flow);
+        owner.flows.operation.flow = Some(flow);
     }
     let _ = crate::vault_work_end(other_child);
     {
@@ -465,7 +465,7 @@ fn setup_child_accessor_queues_refused_grant_for_release_after_lock() {
             }
             flow.verification_only = verification_only;
             flow.grant = Some(Zeroizing::new(token.clone()));
-            owner.operation.flow = Some(flow);
+            owner.flows.operation.flow = Some(flow);
             let result = take_setup_child(&mut owner, parent, child, 1_000);
             assert!(
                 matches!(
@@ -480,7 +480,14 @@ fn setup_child_accessor_queues_refused_grant_for_release_after_lock() {
                 "{label}: no wallet command runs under the Viewing lock"
             );
             assert_eq!(
-                owner.operation.flow.as_ref().unwrap().release.grant_count(),
+                owner
+                    .flows
+                    .operation
+                    .flow
+                    .as_ref()
+                    .unwrap()
+                    .release
+                    .grant_count(),
                 1,
                 "{label}"
             );
@@ -509,20 +516,21 @@ fn consumed_approval_records_are_bounded_and_cleared_with_parent() {
     {
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
         for index in 0..70u8 {
-            owner.operation.remember_approval([index; 33], parent);
+            owner.flows.operation.remember_approval([index; 33], parent);
         }
-        assert_eq!(owner.operation.consumed_approvals.len(), 64);
-        assert!(!owner.operation.approval_consumed(&[0u8; 33]));
-        assert!(owner.operation.approval_consumed(&[69u8; 33]));
+        assert_eq!(owner.flows.operation.consumed_approvals.len(), 64);
+        assert!(!owner.flows.operation.approval_consumed(&[0u8; 33]));
+        assert!(owner.flows.operation.approval_consumed(&[69u8; 33]));
         let mut flow = setup_test_flow(0, parent, VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL);
         flow.complete(VAULT_CREDENTIAL_OUTCOME_COMPLETED);
-        owner.operation.flow = Some(flow);
+        owner.flows.operation.flow = Some(flow);
     }
     parent_work_ended(parent);
     let owner = crate::viewing_api::healthy_lock().unwrap();
-    assert!(owner.operation.consumed_approvals.is_empty());
+    assert!(owner.flows.operation.consumed_approvals.is_empty());
     assert!(
         owner
+            .flows
             .operation
             .flow
             .as_ref()
@@ -537,12 +545,12 @@ fn user_lock_claim_revokes_active_credential_flow_before_lifecycle() {
         | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
     {
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
-        owner.operation.flow = Some(setup_test_flow(77, 88, VAULT_CREDENTIAL_KIND_SETUP));
+        owner.flows.operation.flow = Some(setup_test_flow(77, 88, VAULT_CREDENTIAL_KIND_SETUP));
     }
     let id = crate::viewing_api::session::user_lock(2, facts, false).unwrap();
     assert_ne!(id, 0);
     let owner = crate::viewing_api::healthy_lock().unwrap();
-    let flow = owner.operation.flow.as_ref().expect("flow");
+    let flow = owner.flows.operation.flow.as_ref().expect("flow");
     assert_eq!(flow.action, VAULT_CREDENTIAL_ACTION_CANCEL);
 }
 
@@ -555,7 +563,7 @@ fn lifecycle_user_lock_revoke_runs_when_the_lock_joins_an_existing_attempt() {
     assert_ne!(first, 0);
     {
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
-        owner.operation.flow = Some(setup_test_flow(77, 88, VAULT_CREDENTIAL_KIND_SETUP));
+        owner.flows.operation.flow = Some(setup_test_flow(77, 88, VAULT_CREDENTIAL_KIND_SETUP));
     }
     let locked = crate::vault_lifecycle_event(
         crate::viewing_api::lifecycle::LIFECYCLE_USER_LOCK,
@@ -566,7 +574,7 @@ fn lifecycle_user_lock_revoke_runs_when_the_lock_joins_an_existing_attempt() {
     assert_eq!(locked.status, VaultNativeStatus::Ok);
     assert_eq!(locked.ticket, first);
     let owner = crate::viewing_api::healthy_lock().unwrap();
-    let flow = owner.operation.flow.as_ref().expect("flow");
+    let flow = owner.flows.operation.flow.as_ref().expect("flow");
     assert_eq!(flow.action, VAULT_CREDENTIAL_ACTION_CANCEL);
 }
 
@@ -667,7 +675,7 @@ mod exhaustive_release_orders {
 
     fn install(phase: StartPhase, now: u64) {
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
-        owner.operation.flow = Some(make_flow(phase, now));
+        owner.flows.operation.flow = Some(make_flow(phase, now));
     }
 
     fn guarded_cancel(reason: u32, now: u64) -> VaultLifecycleResult {
@@ -692,7 +700,11 @@ mod exhaustive_release_orders {
     impl Sim {
         fn check_pending_invariant(&self) {
             let owner = crate::viewing_api::healthy_lock().unwrap();
-            let flow = owner.operation.current(TICKET).expect("installed flow");
+            let flow = owner
+                .flows
+                .operation
+                .current(TICKET)
+                .expect("installed flow");
             let snap = flow.snapshot();
             if snap.flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING != 0 {
                 assert!(
@@ -723,9 +735,10 @@ mod exhaustive_release_orders {
         fn wake(&mut self) {
             let mut owner = crate::viewing_api::healthy_lock().unwrap();
             owner
+                .flows
                 .operation
                 .observe(AutoLockEvent::Wake, self.now, false);
-            let _ = owner.operation.follow(self.now);
+            let _ = owner.flows.operation.follow(self.now);
             drop(owner);
             self.check_pending_invariant();
         }
@@ -804,12 +817,14 @@ mod exhaustive_release_orders {
                 EV_LOCK => {
                     let mut owner = crate::viewing_api::healthy_lock().unwrap();
                     owner
+                        .flows
                         .operation
                         .observe(AutoLockEvent::LockNow, self.now, true);
                 }
                 EV_BACKGROUND => {
                     let mut owner = crate::viewing_api::healthy_lock().unwrap();
                     owner
+                        .flows
                         .operation
                         .observe(AutoLockEvent::Background, self.now, false);
                 }
@@ -819,14 +834,16 @@ mod exhaustive_release_orders {
                 EV_WAKE => {
                     let mut owner = crate::viewing_api::healthy_lock().unwrap();
                     owner
+                        .flows
                         .operation
                         .observe(AutoLockEvent::Wake, self.now, false);
-                    let _ = owner.operation.follow(self.now);
+                    let _ = owner.flows.operation.follow(self.now);
                 }
                 EV_DEADLINE => {
                     let deadline = {
                         let owner = crate::viewing_api::healthy_lock().unwrap();
                         owner
+                            .flows
                             .operation
                             .current(TICKET)
                             .map_or(self.now, |flow| flow.deadline_ms)
@@ -834,9 +851,10 @@ mod exhaustive_release_orders {
                     self.now = self.now.max(deadline);
                     let mut owner = crate::viewing_api::healthy_lock().unwrap();
                     owner
+                        .flows
                         .operation
                         .observe(AutoLockEvent::Wake, self.now, false);
-                    let _ = owner.operation.follow(self.now);
+                    let _ = owner.flows.operation.follow(self.now);
                 }
                 EV_RELEASE_OK
                 | EV_RELEASE_PENDING
@@ -855,7 +873,11 @@ mod exhaustive_release_orders {
                 assert!(iterations < 64, "drive did not settle");
                 let state = {
                     let owner = crate::viewing_api::healthy_lock().unwrap();
-                    let flow = owner.operation.current(TICKET).expect("installed flow");
+                    let flow = owner
+                        .flows
+                        .operation
+                        .current(TICKET)
+                        .expect("installed flow");
                     let snap = flow.snapshot();
                     (
                         !flow.active(),
@@ -875,9 +897,10 @@ mod exhaustive_release_orders {
                     // observes the cleared flag / raised effect.
                     let mut owner = crate::viewing_api::healthy_lock().unwrap();
                     owner
+                        .flows
                         .operation
                         .observe(AutoLockEvent::Wake, self.now, false);
-                    let _ = owner.operation.follow(self.now);
+                    let _ = owner.flows.operation.follow(self.now);
                     drop(owner);
                     self.check_pending_invariant();
                     continue;
@@ -922,7 +945,7 @@ mod exhaustive_release_orders {
                     Phase::RemoveEnrollment => {
                         let revision = {
                             let owner = crate::viewing_api::healthy_lock().unwrap();
-                            owner.operation.snapshot(TICKET).revision
+                            owner.flows.operation.snapshot(TICKET).revision
                         };
                         let _ = unsafe {
                             credential_work_done_impl(
@@ -960,7 +983,11 @@ mod exhaustive_release_orders {
             assert!(self.pending.is_none(), "synchronous event thread left");
             assert!(!control::job_pending(), "cleanup job left pending");
             let owner = crate::viewing_api::healthy_lock().unwrap();
-            let flow = owner.operation.current(TICKET).expect("installed flow");
+            let flow = owner
+                .flows
+                .operation
+                .current(TICKET)
+                .expect("installed flow");
             assert!(!flow.active(), "flow must end");
             assert_ne!(flow.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
             assert!(
@@ -999,14 +1026,14 @@ mod exhaustive_release_orders {
             drop(owner);
             let mut owner = crate::viewing_api::healthy_lock().unwrap();
             assert!(
-                owner.operation.follow(self.now),
+                owner.flows.operation.follow(self.now),
                 "revision effect must repeat after release settlement"
             );
             drop(owner);
             // A fresh flow may start: no active flow, mark, token or gate claim.
             let mut owner = crate::viewing_api::healthy_lock().unwrap();
-            assert!(!owner.operation.active());
-            owner.operation.flow = None;
+            assert!(!owner.flows.operation.active());
+            owner.flows.operation.flow = None;
         }
     }
 
