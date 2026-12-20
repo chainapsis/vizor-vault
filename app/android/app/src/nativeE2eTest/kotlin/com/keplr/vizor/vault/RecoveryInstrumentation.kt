@@ -237,7 +237,7 @@ class RecoveryInstrumentation : Instrumentation() {
         canonicalPairedPath = lane == "canonical-paired"
         signingRoundProfile = arguments?.getString("signingRoundProfile")
         preseededWallet = arguments?.getString("preseededWallet")?.toBooleanStrict() ?: false
-        check(!preseededWallet || (signingRoundPath &&
+        check(!preseededWallet || cameraViewPath || (signingRoundPath &&
             signingRoundProfile in setOf("independent", "pq16", "voting-single", "voting-multi")))
         check(signingRoundProfile == null ||
             (signingRoundPath && signingRoundProfile in setOf("independent", "hidden", "pq16", "voting-single", "voting-multi")))
@@ -2772,6 +2772,24 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
+    private fun preparePublicWallet(activity: E2EMainActivity) {
+        if (preseededWallet) {
+            stage = "cold public wallet unlock"
+            val credential = CredentialUi(this)
+            credential.awaitPrompt("Vizor Vault")
+            await { activity.hasWindowFocus() && credential.isPin() }
+            val reads = E2EVaultKeys.protectedReads.get()
+            check(NativeBridge.viewingStatus() != 0)
+            credential.enterPin(publicTestWalletPasscode.toIntArray())
+            await { !credential.isVisible() && E2EVaultKeys.protectedReads.get() > reads }
+            await { NativeBridge.viewingStatus() == 0 }
+            check(activity.testAuth.snapshot().length() == 0)
+        } else {
+            verifyAppNavigation(activity)
+            enterAndRestore(activity)
+        }
+    }
+
     private fun runSigningRoundPath(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
@@ -2786,21 +2804,7 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
 
         stage = "signing-round public fixture restoration"
-        if (preseededWallet) {
-            stage = "cold signing wallet unlock"
-            val credential = CredentialUi(this)
-            credential.awaitPrompt("Vizor Vault")
-            await { activity.hasWindowFocus() && credential.isPin() }
-            val reads = E2EVaultKeys.protectedReads.get()
-            check(NativeBridge.viewingStatus() != 0)
-            credential.enterPin(publicTestWalletPasscode.toIntArray())
-            await { !credential.isVisible() && E2EVaultKeys.protectedReads.get() > reads }
-            await { NativeBridge.viewingStatus() == 0 }
-            check(activity.testAuth.snapshot().length() == 0)
-        } else {
-            verifyAppNavigation(activity)
-            enterAndRestore(activity)
-        }
+        preparePublicWallet(activity)
         awaitSharedSpendHome()
         val hiddenOnly = signingRoundProfile == "hidden"
         val hiddenOpenEvidence = if (hiddenOnly) {
@@ -5652,7 +5656,9 @@ class RecoveryInstrumentation : Instrumentation() {
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
         clearSyntheticVault(root)
         val activity = startActivitySync(
-            fixtureIntent()
+            fixtureIntent().apply {
+                if (preseededWallet) putExtra("vaultPreseededSigningProfile", "camera-view")
+            }
                 .putExtra("vaultPublicRecoveryFixture", true)
                 .putExtra("vaultE2ERootNamespace", "camera-view-${java.util.UUID.randomUUID()}")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -5660,8 +5666,7 @@ class RecoveryInstrumentation : Instrumentation() {
         currentActivity = activity
         waitForIdleSync()
         stage = "camera-view public fixture restoration"
-        verifyAppNavigation(activity)
-        enterAndRestore(activity)
+        preparePublicWallet(activity)
         awaitLockedHome()
         report.putString("cameraViewCase", checkNotNull(cameraViewCase))
         stage = "camera-view ${cameraViewCase}"

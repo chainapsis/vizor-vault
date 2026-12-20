@@ -118,13 +118,15 @@ def install(adb: Path, serial: str, app: Path, test: Path, output: Path) -> None
     signing = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
     target = [adb, "-s", serial]
     selected = [(app, PACKAGE), (test, TEST_PACKAGE)]
-    if not signing["matches_installation"](target, selected):
+    reuse = signing["matches_installation"](target, selected)
+    if not reuse:
         for package in (TEST_PACKAGE, PACKAGE):
             signing["remove_existing_e2e_package"](target, package)
         for apk, package in selected:
             signing["install_e2e_package"](target, package, apk)
     for apk, package in selected:
-        signing["installed_apk"](target, package, None, digest(apk))
+        if not reuse:
+            signing["installed_apk"](target, package, None, digest(apk))
         if output is not None:
             copy = output / apk.name
             shutil.copyfile(apk, copy)
@@ -155,16 +157,10 @@ def parse_result(case: str, raw: str, returncode: int, timed_out: bool) -> tuple
 def run_case(adb: Path, serial: str, case: str, output: Path) -> tuple[bool, str]:
     case_dir = output / case
     case_dir.mkdir()
-    # Every case gets a fresh app process and clean fixture data. Clearing the
-    # isolated app removes its runtime grant, so grant only camera afterwards.
-    try:
-        run_adb(adb, serial, ["shell", "pm", "clear", PACKAGE], timeout=60)
-        run_adb(adb, serial, ["shell", "pm", "grant", PACKAGE, "android.permission.CAMERA"], timeout=60)
-    except (AdapterError, subprocess.SubprocessError) as error:
-        return False, str(error)
     command_line = [
         str(adb), "-s", serial, "shell", "am", "instrument", "-r", "-w",
-        "-e", "lane", "camera-view", "-e", "cameraCase", case, INSTRUMENTATION,
+        "-e", "lane", "camera-view", "-e", "cameraCase", case,
+        "-e", "preseededWallet", "true", INSTRUMENTATION,
     ]
     log = case_dir / "instrumentation.log"
     started = time.time()
@@ -225,6 +221,10 @@ def main() -> int:
         adb = find_adb()
         require_device(adb, args.serial)
         install(adb, args.serial, app, test, output if args.copy_apks else None)
+        # Each instrumentation launch uses a fresh process and a unique wallet namespace.
+        if run_adb(adb, args.serial, ["shell", "pm", "clear", PACKAGE], timeout=60).stdout.strip() != "Success":
+            raise AdapterError("failed to clear camera fixture data")
+        run_adb(adb, args.serial, ["shell", "pm", "grant", PACKAGE, "android.permission.CAMERA"], timeout=60)
         for case in CASES:
             ok, reason = run_case(adb, args.serial, case, output)
             lines.append((case, "PASS" if ok else "FAIL"))
