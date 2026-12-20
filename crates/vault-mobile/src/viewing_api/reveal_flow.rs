@@ -354,9 +354,11 @@ impl RevealFlowState {
     }
 
     pub(super) fn keeps_on_inactive(&self, ticket: u64) -> bool {
-        self.entry
-            .as_ref()
-            .is_some_and(|e| e.ticket == ticket && e.phase == RevealPhase::Authorizing)
+        self.entry.as_ref().is_some_and(|e| {
+            e.ticket == ticket
+                && (e.phase == RevealPhase::Authorizing
+                    || (e.phase == RevealPhase::Rendering && e.awaiting_active))
+        })
     }
 
     pub(super) fn wake(&self, now_ms: u64) -> Option<u64> {

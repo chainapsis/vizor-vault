@@ -338,8 +338,10 @@ final class IOSQrFrameCoordinator {
 
   func resumeTransferred() -> Bool {
     dispatchPrecondition(condition: .onQueue(.main))
-    guard !inFlight, currentRelease == nil, !addressStopPending else { return false }
+    guard !addressStopPending else { return false }
+    // Ordinary foreground resume preserves the pending Flutter receipt.
     if active { return true }
+    guard !inFlight, currentRelease == nil else { return false }
     generation &+= 1; active = true
     return true
   }

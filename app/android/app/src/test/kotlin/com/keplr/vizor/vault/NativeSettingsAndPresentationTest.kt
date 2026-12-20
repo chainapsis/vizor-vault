@@ -97,7 +97,7 @@ class NativeSettingsAndPresentationTest {
             snaps.addAll(list)
         }
 
-        private fun ok(wakeMs: Long = 119_000L) = LifecycleResult(VaultStatusCode.OK, 0, 0, 0, 0L, wakeMs.toInt())
+        private fun ok(wakeMs: Long = 119_000L) = LifecycleResult(status = VaultStatusCode.OK, wakeMs = wakeMs)
 
         override fun begin(ticket: Long, operation: Int, target: Int, session: ByteArray, nowMs: Long, facts: Int, clock: ByteArray): LifecycleResult = ok()
         override fun snapshot(ticket: Long): NativeSettingsSnapshot {
@@ -148,9 +148,10 @@ class NativeSettingsAndPresentationTest {
             snaps.addAll(list)
         }
 
-        private fun ok(wakeMs: Long = 119_000L) = LifecycleResult(VaultStatusCode.OK, 0, 0, 0, 0L, wakeMs.toInt())
+        private fun ok(wakeMs: Long = 119_000L) = LifecycleResult(status = VaultStatusCode.OK, wakeMs = wakeMs)
 
-        override fun begin(ticket: Long, session: ByteArray, name: ByteArray, avatar: Int, nowMs: Long, facts: Int, clock: ByteArray): LifecycleResult = ok()
+        var beginResult = ok()
+        override fun begin(ticket: Long, session: ByteArray, name: ByteArray, avatar: Int, nowMs: Long, facts: Int, clock: ByteArray): LifecycleResult = beginResult
         override fun snapshot(ticket: Long): NativePresentationWriteSnapshot {
             if (snaps.isNotEmpty()) lastSnap = snaps.removeFirst()
             return lastSnap
@@ -591,5 +592,15 @@ class NativeSettingsAndPresentationTest {
         effects.drain()
         assertEquals(2, snapshotReads)
         assertEquals(PresentationWriteOutcome.CLEANUP_UNCERTAIN, terminal)
+    }
+
+    @Test fun refusedBeginDoesNotReadAnotherTicketOrReportStorage() {
+        val backend = FakePresentationBackend()
+        backend.beginResult = LifecycleResult(reply = PresentationWriteOutcome.BUSY)
+        var terminal: Int? = null
+        val op = NativePresentationWriteOperation(workEffects = fakeWork(15), effects = FakeEffects(),
+            backend = backend, onTerminal = { terminal = it })
+        op.start(ByteArray(8), ByteArray(0), 0)
+        assertEquals(PresentationWriteOutcome.BUSY, terminal)
     }
 }

@@ -106,7 +106,10 @@ final class IOSSigningRoundCoordinator {
   let workEffects: IOSPrivateWorkEffects
   let retireRoot: (IOSVaultStorageGate.Owner) -> Void
   // Only this type and its handoff extension change the operation.
-  var operation: Operation?
+  private var interruptedID: String?
+  var operation: Operation? {
+    didSet { if operation != nil { interruptedID = nil } }
+  }
   var hasCleanupFault = false
 
   init(native: Native, workEffects: IOSPrivateWorkEffects,
@@ -311,7 +314,14 @@ final class IOSSigningRoundCoordinator {
   func terminate(id: String, completion: @escaping Completion) {
     precondition(Thread.isMainThread)
     guard let current = operation, current.id == id else {
-      completion(.success(["version": 1, "id": id, "status": "absent"])); return
+      // A replacement engine may join after END_OWNERS already drained the round.
+      if interruptedID == id {
+        interruptedID = nil
+        completion(hasCleanupFault ? .failure(.storage) : .success(["version": 1, "id": id, "status": "closed"]))
+      } else {
+        completion(.success(["version": 1, "id": id, "status": "absent"]))
+      }
+      return
     }
     end(current) { reply in
       completion(reply == VAULT_LIFECYCLE_REPLY_STORAGE ? .failure(.storage) :
@@ -319,9 +329,12 @@ final class IOSSigningRoundCoordinator {
     }
   }
 
-  func interrupt() {
+  func interrupt(endingOwner: Bool = false) {
     precondition(Thread.isMainThread)
-    if let current = operation { close(current, VAULT_LIFECYCLE_ROUND_END) }
+    if let current = operation {
+      if endingOwner { interruptedID = current.id }
+      close(current, VAULT_LIFECYCLE_ROUND_END)
+    }
   }
 
   enum RevocationCause: String { case capture, other }

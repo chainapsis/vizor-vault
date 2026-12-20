@@ -6,6 +6,12 @@ import XCTest
 @testable import Runner
 
 class RunnerTests: XCTestCase {
+  func testCleanExtraWordRetirementDoesNotReportStorageFailure() {
+    XCTAssertEqual(IOSExtraWordInputOwner.outcomeFailure(VAULT_EXTRA_WORD_OUTCOME_CLOSED), .cancelled)
+    XCTAssertEqual(IOSExtraWordInputOwner.outcomeFailure(VAULT_EXTRA_WORD_OUTCOME_ABSENT), .cancelled)
+    XCTAssertEqual(IOSExtraWordInputOwner.outcomeFailure(VAULT_EXTRA_WORD_OUTCOME_STORAGE), .storage)
+  }
+
   func testScreenLockAdviceIsConfigurationOnlyAndUnknownOnOtherFailures() {
     XCTAssertEqual(IOSScreenLockAdvice.response(available: true, error: nil)["state"] as? String, "set")
     let absent = NSError(domain: LAError.errorDomain, code: LAError.passcodeNotSet.rawValue)
@@ -137,6 +143,7 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(emitted.count, 1)
     XCTAssertTrue(deliveredClaims.isEmpty)
 
+    XCTAssertTrue(coordinator.resumeTransferred(), "Foreground resume preserves an outstanding frame acknowledgment")
     coordinator.receive("ur:bytes/dropped-before-delivery-ack") { releases += 1 }
     XCTAssertEqual(submitted, ["ur:bytes/first"])
     XCTAssertEqual(releases, 2)

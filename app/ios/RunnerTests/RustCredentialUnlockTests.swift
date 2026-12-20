@@ -235,6 +235,57 @@ final class RustCredentialUnlockTests: XCTestCase {
     XCTAssertEqual(reply, .accepted)
   }
 
+  func testSettingsClaimsBindAndRetireAndRejectsConcurrentVerify() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+    let opened = expectation(description: "unlock before settings")
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) { value in
+        XCTAssertEqual((value as? [String: Any])?["status"] as? String, "opened")
+        opened.fulfill()
+      }
+    }
+    let challenge = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: challenge, in: fixture.messenger)
+    wait(for: [opened], timeout: 5)
+    let session = try fixture.store.selectionSession().bytes
+    let queue = DispatchQueue(label: "settings.regression")
+    var enrolled = false
+    var events: [String] = []
+    let relay = IOSRustSettingsRelay(
+      worker: queue, workEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+      storageGate: fixture.coordinator.storageGate, effects: .init(
+        readPolicy: { _ in events.append("read"); return (enrolled, VAULT_SETTINGS_POLICY_CREDENTIAL) },
+        writePolicy: { _, _, _ in XCTFail("Unexpected policy write") },
+        evaluateBiometric: { _, _, _ in (VAULT_SETTINGS_BIOMETRIC_SUCCESS, Data([1])) },
+        bindEnrollment: { _, _ in events.append("bind"); enrolled = true },
+        retireEnrollment: { _ in events.append("retire"); enrolled = false },
+        readRoot: { _ in XCTFail("Unexpected root read") }, clock: { try IOSWalletNative.clock() },
+        safe: { true }, sendRevoked: { _, _ in XCTFail("Unexpected revocation") },
+        applyResult: { _ in }, wake: {}, onCompleted: { _ in }))
+    for (index, op) in [VAULT_SETTINGS_OPERATION_ENABLE, VAULT_SETTINGS_OPERATION_DISABLE].enumerated() {
+      let id = String(repeating: index == 0 ? "a" : "b", count: 64)
+      let done = expectation(description: "settings readback")
+      try onMain {
+        relay.begin(id: id, operation: op, target: 0, session: session, facts: VAULT_FACT_FOREGROUND,
+          reply: { value in XCTAssertEqual((value as? [String: Any])?["next"] as? String, "done") }) { result in
+            if case .failure(let failure) = result { XCTFail("Settings failed: \(failure)") }
+            done.fulfill()
+          }
+        let packet = try XCTUnwrap(IOSCredentialWirePacket(FlutterStandardMethodCodec.sharedInstance().encode(
+          FlutterMethodCall(methodName: "verify", arguments: ["version": 1, "operation": id]))))
+        defer { packet.finish() }
+        let fields = try XCTUnwrap(packet.methodCall()).1
+        var duplicate: String?
+        relay.handleChannel("verify", fields: fields, packet: packet) { duplicate = ($0 as? [String: Any])?["code"] as? String }
+        XCTAssertEqual(duplicate, "busy")
+      }
+      wait(for: [done], timeout: 5)
+    }
+    XCTAssertEqual(events, ["read", "bind", "read", "read", "retire", "read"])
+    XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+  }
+
   func testUnlockWithRightPINUsesRustOwnerAndCompletesFast() throws {
     let fixture = try makeFixture()
     defer { tearDownFixture(fixture) }
@@ -1108,6 +1159,14 @@ final class RustCredentialUnlockTests: XCTestCase {
   }
 
   func testCleanupUncertainWithReleasePendingClearLatchesPermanentFault() throws {
+    try assertTerminalFault(VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN)
+  }
+
+  func testTerminalStorageBlocksSubsequentOwners() throws {
+    try assertTerminalFault(VAULT_CREDENTIAL_OUTCOME_STORAGE)
+  }
+
+  private func assertTerminalFault(_ outcome: UInt32) throws {
     let gate = IOSVaultStorageGate()
     let owner = try gate.reserveOwner()
     let use = try owner.acquireUse()
@@ -1121,7 +1180,7 @@ final class RustCredentialUnlockTests: XCTestCase {
       snapshot: { _ in
         VaultCredentialSnapshot(
           ticket: 43, action: 0, revision: 0,
-          outcome: VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN, flags: 0, retry_delay_ms: 0
+          outcome: outcome, flags: 0, retry_delay_ms: 0
         )
       }
     )

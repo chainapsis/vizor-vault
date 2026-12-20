@@ -1442,8 +1442,8 @@ final class VaultTests: XCTestCase {
   ) {
     let worker = DispatchQueue(label: "vault-tests-selected-reauthorization")
     onMain {
-      coordinator.installSelectedVerification { request, completion in
-        let activeSlot = slotTicket()
+      coordinator.installSelectedVerification { [weak coordinator] request, completion in
+        let activeSlot = coordinator?.protectedRelay.activeTicket ?? 0
         worker.async {
           let outcome: Result<Void, IOSVaultFailure>
           do {
@@ -1917,16 +1917,20 @@ final class VaultTests: XCTestCase {
   func testPrivateHiddenAckWaitersRetainExclusionUntilReplyReturns() throws {
     for purpose in ["Address"] {
       let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
-      let (coordinator, _, _, _) = installedMultiWalletCoordinator(
+      let (coordinator, _, store, _) = installedMultiWalletCoordinator(
         sessions: FaultVaultSessions(), admission: admission, storageGate: gate)
       let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: coordinator, admission: admission,
-        testPresentationSafe: { true }, testCameraAuthorized: { true })
+        testPresentationSafe: { true }, testCameraAuthorized: { true }, testMultiWallet: store)
       let messenger = NativeBridgeTestMessenger()
-      onMain { messenger.configure(bridge, presenter: nil); bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
+      let context = try privacyWindow(bridge, messenger)
+      defer { onMain { context.close() } }
+      awaitPrivacyTuple(messenger)
+      onMain { NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
       let arguments: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64)]
       // Creation bypasses this bridge; observe its native context before wallet data admission.
       _ = bridgeCall(messenger, "readScreenLockAdvice", ["version": 1])
-      XCTAssertNotNil((bridgeCall(messenger, "startVault\(purpose)Scan", arguments) as? [String: Any])?["handle"])
+      let started = bridgeCall(messenger, "startVault\(purpose)Scan", arguments)
+      XCTAssertNotNil((started as? [String: Any])?["handle"], (started as? FlutterError)?.code ?? "Missing handle")
       _ = bridgeCall(messenger, "cancelVault\(purpose)Scan", arguments)
       let replied = expectation(description: "\(purpose) hidden ACK reply")
       onMain { messenger.call("acknowledgeVault\(purpose)ScanHidden", arguments: arguments) { reply in
@@ -4821,9 +4825,12 @@ final class VaultTests: XCTestCase {
     let pin = IOSWalletPIN()
     defer { pin.erase() }
     [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
+    var revealTicket: UInt64 = 0
+    onMain { revealTicket = coordinator.protectedRelay.activeTicket }
+    XCTAssertNotEqual(revealTicket, 0)
     let verified = try Self.rustAuthorizeSelected(
       store: store, kind: VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
-      material: captured.lease, pin: pin, policy: .credential, verificationOnly: true)
+      material: captured.lease, pin: pin, policy: .credential, verificationOnly: true, slotTicket: revealTicket)
     XCTAssertTrue(verified.isEmpty)
     onMain { complete?(.success(())) }
     wait(for: [authorized], timeout: 8)

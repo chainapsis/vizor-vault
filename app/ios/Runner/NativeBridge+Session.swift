@@ -64,6 +64,12 @@ extension NativeBridge {
       #endif
       session.privateWorkEffects.applyRetirements()
     case VAULT_LIFECYCLE_EFFECT_END_OWNERS:
+      signingRounds.interrupt(endingOwner: true)
+      addressScans.interrupt()
+      unifiedScans.interrupt()
+      revokeAccountDisplay(cancelPending: true)
+      session.accountRevealObservation = nil
+      if let id = session.accountDisplayId { session.closeAccountDisplay(id) }
       session.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_DETACHED)
       session.rustSettingsRelay.cancel(reason: VAULT_SETTINGS_REASON_DETACHED)
       session.rustPresentationRelay.cancel(reason: VAULT_PRESENTATION_WRITE_REASON_DETACHED)

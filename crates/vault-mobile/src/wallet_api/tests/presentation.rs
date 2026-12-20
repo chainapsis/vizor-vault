@@ -1007,9 +1007,13 @@ fn presentation_write_completes_twice_in_one_process() {
         unsafe { crate::vault_network_bind_current([1u8; 32].as_ptr(), 32) },
         VaultNativeStatus::Ok
     );
-    for (run, (name, avatar)) in [(NAME, AVATAR), (b"Second Name".as_slice(), 7u8)]
-        .into_iter()
-        .enumerate()
+    for (run, (name, avatar)) in [
+        (NAME, AVATAR),
+        (b"Second Name".as_slice(), 7u8),
+        (b"".as_slice(), 2u8),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let session = selected_session();
         let ticket = new_ticket();

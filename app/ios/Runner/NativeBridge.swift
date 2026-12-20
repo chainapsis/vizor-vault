@@ -131,28 +131,13 @@ final class NativeBridge {
       applyResult: { [weak self] result in self?.lifecycle.apply(result) },
       wake: { [weak self] in _ = self?.lifecycle.send(VAULT_LIFECYCLE_WAKE) }
     ))
-  private lazy var rustProtectedRelay = IOSRustProtectedRelay(
-    worker: rustQueue,
-    effects: .init(
-      acquireRoot: { [weak self] in
-        guard let self else { throw IOSVaultFailure.unavailable }
-        let owner = try self.storageGate.reserveOwner()
-        do {
-          let use = try owner.acquireUse()
-          return (owner, use)
-        } catch {
-          owner.close(); throw error
-        }
-      },
-      applyResult: { [weak self] result in self?.lifecycle.apply(result) },
-      wake: { [weak self] in _ = self?.lifecycle.send(VAULT_LIFECYCLE_WAKE) }
-    ))
+  private var rustProtectedRelay: IOSRustProtectedRelay { vault.protectedRelay }
   private lazy var rustCredentialRelay = IOSRustCredentialRelay(
     worker: rustQueue,
     workEffects: privateWorkEffects,
     storageGate: storageGate,
     effects: .init(
-      readRoot: { [multiWallet] body in try multiWallet.readRootRecordForRust(body) },
+      readRoot: { [multiWallet] body in try multiWallet.readRootRecordForRust(reportAuthDenial: true, body) },
       prepareSetupStore: { [multiWallet] in try multiWallet.prepareEmptyStoreForRecoveryEntry() },
       readPolicy: { [multiWallet] identity in try multiWallet.readPolicyForRust(identity) },
       evaluateBiometric: { [multiWallet] identity, current in
@@ -410,6 +395,7 @@ final class NativeBridge {
       nonmutating set { owner.accountRevealId = newValue }
     }
     var accountDisplayId: String? { owner.accountDisplayId }
+    func closeAccountDisplay(_ id: String) { owner.cancelDisplayedAccount(PurposeCall(), id: id) }
     var responseDisplayId: String? { owner.responseDisplayId }
     var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>? { owner.qrPresentation }
     var accountStorageOwner: IOSVaultStorageGate.Owner? { owner.accountStorageOwner }
@@ -616,6 +602,7 @@ final class NativeBridge {
   func admissionFailure(_ purpose: UInt32, stale: Bool = false) -> IOSVaultFailure? {
     switch vault_admission(purpose, nativeFacts(foreground: lifecycleGate.ticketIfActive() != nil) | (stale ? VAULT_FACT_STALE : 0)) {
     case VAULT_ADMISSION_OK: return nil
+    case VAULT_ADMISSION_STORAGE: storageGate.block(); return .storage
     case VAULT_ADMISSION_INACTIVE: return .inactive
     case VAULT_ADMISSION_BUSY: return .busy
     default: return .storage
@@ -1028,20 +1015,18 @@ final class NativeBridge {
   ) {
     let kind: UInt32
     let parent: UInt64
-    let isPhrase: Bool
     switch request.purpose {
     case .ordinarySign, .sharedSpendFinish, .signingRoundFinish:
       kind = VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL
       parent = signingRounds.operation?.storageOwner.privateWork?.ticket ?? 0
-      isPhrase = false
     case .pqAccountQr:
-      kind = VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL; parent = 0; isPhrase = false
+      kind = VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL; parent = 0
     case .phrase:
-      kind = VAULT_CREDENTIAL_KIND_PHRASE_VIEW; parent = 0; isPhrase = true
+      kind = VAULT_CREDENTIAL_KIND_PHRASE_VIEW; parent = 0
     }
     startRustSelectedCredential(
       kind: kind, parent: parent, material: request.intent,
-      verificationOnly: false, isPhrase: isPhrase,
+      verificationOnly: false,
       isCurrent: { true }, completion: completion)
   }
 
@@ -1053,7 +1038,7 @@ final class NativeBridge {
       ? VAULT_CREDENTIAL_KIND_NETWORK_SWITCH : VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL
     startRustSelectedCredential(
       kind: kind, parent: 0, material: request.lease,
-      verificationOnly: true, isPhrase: false,
+      verificationOnly: true,
       isCurrent: request.isCurrent) { result in
       switch result {
       case .success(let value) where value.isEmpty: completion(.success(()))
@@ -1068,7 +1053,6 @@ final class NativeBridge {
     parent: UInt64,
     material: Data,
     verificationOnly: Bool,
-    isPhrase: Bool,
     isCurrent: @escaping () -> Bool,
     completion: @escaping (Result<Data, IOSVaultFailure>) -> Void
   ) {
@@ -1080,14 +1064,10 @@ final class NativeBridge {
     do {
       selectedSession = try multiWallet.selectionSession()
       identity = try multiWallet.selectedCredentialIdentity()
-      if isPhrase {
-        policy = VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL
-      } else {
-        let p = try multiWallet.signingPolicy(for: identity, selectedSession: selectedSession)
-        policy = p == .credentialThenBiometrics
-          ? VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS
-          : VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL
-      }
+      let p = try multiWallet.signingPolicy(for: identity, selectedSession: selectedSession)
+      policy = p == .credentialThenBiometrics
+        ? VAULT_CREDENTIAL_SIGNING_POLICY_THEN_BIOMETRICS
+        : VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL
     } catch {
       completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
     }
@@ -1122,7 +1102,11 @@ final class NativeBridge {
     if let display = accountDisplayId {
       cancelDisplayedAccount(PurposeCall(), id: display)
     }
-    lifecycle.send(VAULT_LIFECYCLE_DETACHED)
+    if credentialMessenger != nil {
+      // Fence synchronous close callbacks before detaching the old engine.
+      credentialMessenger = nil
+      lifecycle.send(VAULT_LIFECYCLE_DETACHED)
+    }
     wordDisplayEngine = nil
     phraseAuthorizationReady = nil
     privacyCover.detach()

@@ -475,7 +475,7 @@ struct SetupFlow {
     terminal_fallback: Option<(Phase, u32, u32)>,
     terminal_reason: Option<RevokeReason>,
     commit_taken: bool,
-    work_issued: bool,
+    work_issued: Option<u32>,
     input: RecoveryInput,
     feedback: u32,
     cleanup: u32,
@@ -545,7 +545,7 @@ impl SetupFlow {
             terminal_fallback: None,
             terminal_reason: None,
             commit_taken: false,
-            work_issued: false,
+            work_issued: None,
             input: RecoveryInput::default(),
             feedback: VAULT_SETUP_FEEDBACK_NONE,
             cleanup: 0,
@@ -574,7 +574,7 @@ impl SetupFlow {
     fn advance(&mut self, phase: Phase, action: u32) {
         self.phase = phase;
         self.action = action;
-        self.work_issued = false;
+        self.work_issued = None;
         self.bump();
     }
 
@@ -590,7 +590,7 @@ impl SetupFlow {
         self.terminal_final_announced = false;
         self.terminal_fallback = None;
         let was_work_issued = self.work_issued;
-        self.work_issued = false;
+        self.work_issued = None;
         let saved_reason = self.save.as_ref().and_then(|save| save.cancel_reason);
         if outcome == VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN {
             self.terminal_fallback = Some(match saved_reason {
@@ -634,7 +634,7 @@ impl SetupFlow {
             outcome == VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN;
         let _ = previous_action;
         if let Some(mut save) = self.save.take() {
-            if save.step == VAULT_SETUP_WORK_SAVE_STAGE && was_work_issued {
+            if save.step == VAULT_SETUP_WORK_SAVE_STAGE && was_work_issued.is_some() {
                 self.late_stage_revision = Some(self.revision);
             }
             if grant.is_empty() && !save.authorization.is_empty() {
@@ -681,7 +681,7 @@ impl SetupFlow {
             self.unacked = false;
             return;
         };
-        self.work_issued = false;
+        self.work_issued = None;
         self.terminal_retry_at_ms = 0;
         self.terminal_retry_delay_ms = RETRY_FIRST_MS;
         self.terminal_late_announced = false;
@@ -764,7 +764,7 @@ impl SetupFlow {
         } else {
             self.action = action;
             self.unacked = action != 0;
-            self.work_issued = false;
+            self.work_issued = None;
             self.revision = self.revision.saturating_add(1).max(1);
             self.generation = self.generation.wrapping_add(1);
         }
@@ -1001,7 +1001,7 @@ impl SetupFlows {
                     flow.terminal_retry_at_ms = 0;
                     flow.action = VAULT_SETUP_ACTION_WORK;
                     flow.unacked = true;
-                    flow.work_issued = false;
+                    flow.work_issued = None;
                     if flow.terminal_late_announced {
                         // One final attempt when the grace budget ends.
                         flow.terminal_final_announced = true;
@@ -1014,7 +1014,7 @@ impl SetupFlows {
                     flow.terminal_retry_at_ms = 0;
                     flow.action = VAULT_SETUP_ACTION_WORK;
                     flow.unacked = true;
-                    flow.work_issued = false;
+                    flow.work_issued = None;
                     flow.revision = flow.revision.saturating_add(1).max(1);
                     flow.generation = flow.generation.wrapping_add(1);
                 }
@@ -1047,7 +1047,7 @@ impl SetupFlows {
                 } else {
                     flow.action = VAULT_SETUP_ACTION_WORK;
                     flow.pending_work = save.step;
-                    flow.work_issued = false;
+                    flow.work_issued = None;
                     flow.bump();
                 }
             }
@@ -1555,7 +1555,7 @@ fn take_abandoned_tokens(flow: &mut SetupFlow) -> Vec<Zeroizing<Vec<u8>>> {
     flow.pending_work = VAULT_SETUP_WORK_NONE;
     flow.awaiting_erase = false;
     flow.after_erase = AfterErase::None;
-    flow.work_issued = false;
+    flow.work_issued = None;
     flow.retired = true;
     crate::vault_api::setup_draft_reset();
     tokens
@@ -1828,12 +1828,14 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
             let was_covered = flow.covered;
             flow.covered = true;
             match phase {
+                // A save worker owns its revision until settlement.
+                Phase::Saving => {}
                 Phase::RestoreInput => {
                     if flow.suspended_revision.is_none() {
                         flow.suspended_revision = Some(flow.revision);
                         flow.suspended_phase = Some(phase);
                     }
-                    flow.input.clear();
+                    // A transient cover denies submission but keeps the one-use input.
                     flow.bump();
                 }
                 Phase::WordsReady | Phase::QuizReady => {
@@ -1886,7 +1888,7 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
                     flow.suspended_revision = None;
                     flow.suspended_phase = None;
                     flow.bump();
-                } else if was_covered {
+                } else if was_covered && flow.phase != Phase::Saving {
                     // Keep the suspended display revision range until the
                     // revisioned RESUME_DISPLAY refresh, but announce that the
                     // cover is lowered so actions can run again.
@@ -2363,7 +2365,7 @@ fn set_work(flow: &mut SetupFlow, phase: Phase, work: u32) {
     flow.phase = phase;
     flow.pending_work = work;
     flow.action = VAULT_SETUP_ACTION_WORK;
-    flow.work_issued = false;
+    flow.work_issued = None;
 }
 
 fn reveal_words(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> VaultLifecycleResult {
@@ -2494,7 +2496,7 @@ fn apply_quiz_issue(
         flow.quiz_packet = Some(issue.packet);
         flow.pending_work = VAULT_SETUP_WORK_QUIZ_CHOICES;
         flow.action = VAULT_SETUP_ACTION_WORK;
-        flow.work_issued = false;
+        flow.work_issued = None;
         flow.revision = flow.revision.saturating_add(1).max(1);
         flow.unacked = true;
         owner.words.open(
@@ -2711,7 +2713,7 @@ fn save_action(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) -> VaultLifec
     flow.unacked = true;
     flow.saving_revision = flow.revision;
     flow.action = VAULT_SETUP_ACTION_WORK;
-    flow.work_issued = false;
+    flow.work_issued = None;
     flow.pending_work = VAULT_SETUP_WORK_SAVE_PREPARE;
     flow.save = Some(SaveState::new(deadline, authorization));
     result_for(flow, VAULT_SETUP_OUTCOME_NONE, now_ms)
@@ -2825,7 +2827,7 @@ fn resume_display(
                 flow.released_words_revision = None;
                 flow.pending_work = VAULT_SETUP_WORK_DRAFT_WORDS;
                 flow.action = VAULT_SETUP_ACTION_WORK;
-                flow.work_issued = false;
+                flow.work_issued = None;
                 flow.revision = flow.revision.saturating_add(1).max(1);
                 flow.unacked = true;
                 owner
@@ -2892,7 +2894,7 @@ fn resume_display(
                             flow.feedback = VAULT_SETUP_FEEDBACK_NONE;
                             flow.pending_work = VAULT_SETUP_WORK_QUIZ_CHOICES;
                             flow.action = VAULT_SETUP_ACTION_WORK;
-                            flow.work_issued = false;
+                            flow.work_issued = None;
                             flow.revision = flow.revision.saturating_add(1).max(1);
                             flow.unacked = true;
                             owner.words.open(
@@ -2951,7 +2953,7 @@ fn resume_display(
                         flow.quiz_tries_left = issue.remaining;
                         flow.pending_work = VAULT_SETUP_WORK_QUIZ_CHOICES;
                         flow.action = VAULT_SETUP_ACTION_WORK;
-                        flow.work_issued = false;
+                        flow.work_issued = None;
                         flow.revision = flow.revision.saturating_add(1).max(1);
                         flow.unacked = true;
                         owner.words.open(
@@ -3150,7 +3152,7 @@ fn setup_submit_inner(
             flow.unacked = true;
             flow.saving_revision = flow.revision;
             flow.action = VAULT_SETUP_ACTION_WORK;
-            flow.work_issued = false;
+            flow.work_issued = None;
             flow.pending_work = VAULT_SETUP_WORK_SAVE_PREPARE;
             flow.save = Some(SaveState::new(deadline, authorization));
             flow.feedback = VAULT_SETUP_FEEDBACK_NONE;
@@ -3494,7 +3496,7 @@ fn setup_erased_inner(
                     flow.quiz_packet = Some(pending.packet);
                     flow.pending_work = VAULT_SETUP_WORK_QUIZ_CHOICES;
                     flow.action = VAULT_SETUP_ACTION_WORK;
-                    flow.work_issued = false;
+                    flow.work_issued = None;
                     flow.quiz_chosen = false;
                     flow.quiz_generation = pending.generation;
                     flow.quiz_round = pending.index + 1;
@@ -3644,7 +3646,7 @@ fn setup_work_inner(ticket: u64) -> VaultSetupWork {
         )
     };
     if work == VAULT_SETUP_WORK_NONE
-        || work_issued
+        || work_issued.is_some()
         || !(action == VAULT_SETUP_ACTION_WORK || (action == 0 && !unacked))
     {
         return empty();
@@ -3813,7 +3815,7 @@ fn setup_work_inner(ticket: u64) -> VaultSetupWork {
         _ => return empty(),
     };
     if let Some(flow) = owner.setup.flow.as_mut() {
-        flow.work_issued = true;
+        flow.work_issued = Some(revision);
     }
     drop(owner);
     let mut bytes = bytes;
@@ -3932,7 +3934,7 @@ fn setup_work_done_inner(
                 let reply = flow.outcome;
                 return result_for(flow, reply, now_ms);
             } else if flow.pending_work == work && flow.revision == revision {
-                flow.work_issued = false;
+                flow.work_issued = None;
                 return terminal_work_done(
                     &mut owner,
                     ticket,
@@ -3958,6 +3960,10 @@ fn setup_work_done_inner(
         // An acknowledgement may clear the action before the worker result
         // arrives; the pending work kind and exact revision still identify it.
         let stale = flow.revision != revision || flow.pending_work != work;
+        // Never clear a newer claim for a delayed duplicate reply.
+        if stale && flow.pending_work == work && flow.work_issued == Some(revision) {
+            flow.work_issued = None;
+        }
         let word_work = matches!(
             work,
             VAULT_SETUP_WORK_DRAFT_WORDS | VAULT_SETUP_WORK_QUIZ_CHOICES
@@ -3971,7 +3977,7 @@ fn setup_work_done_inner(
             VAULT_SETUP_OUTCOME_STALE,
         );
     }
-    owner.setup.flow.as_mut().expect("flow exists").work_issued = false;
+    owner.setup.flow.as_mut().expect("flow exists").work_issued = None;
     if is_word_work {
         if status != VAULT_SETUP_WORK_RESULT_OK {
             let cause = if status == VAULT_SETUP_WORK_RESULT_UNCERTAIN {
@@ -4043,7 +4049,7 @@ fn terminal_work_done(
     {
         let flow = owner.setup.flow.as_mut().expect("flow exists");
         flow.now_ms = now_ms;
-        flow.work_issued = false;
+        flow.work_issued = None;
         if status == VAULT_SETUP_WORK_RESULT_PENDING {
             flow.action = 0;
             flow.unacked = false;
@@ -4364,7 +4370,7 @@ fn save_work_done(
     match outcome_now {
         SaveDecision::Pending => {
             let flow = owner.setup.flow.as_mut().expect("flow exists");
-            flow.work_issued = false;
+            flow.work_issued = None;
             if flow
                 .save
                 .as_ref()
@@ -4395,7 +4401,7 @@ fn save_work_done(
         SaveDecision::Next(next) => {
             {
                 let flow = owner.setup.flow.as_mut().expect("flow exists");
-                flow.work_issued = false;
+                flow.work_issued = None;
                 if work == VAULT_SETUP_WORK_SAVE_COMMIT {
                     // Once commit proves durable storage, only completion is
                     // possible; acknowledgement may fail, be cancelled or time out.
@@ -4452,7 +4458,7 @@ fn save_work_done(
         }
         SaveDecision::Fail { outcome, refusal } => {
             let flow = owner.setup.flow.as_mut().expect("flow exists");
-            flow.work_issued = false;
+            flow.work_issued = None;
             if work == VAULT_SETUP_WORK_SAVE_COMMIT
                 && status == VAULT_SETUP_WORK_RESULT_OK
                 && settlement_byte(bytes) == Some(0)

@@ -94,9 +94,12 @@ internal abstract class ProtectedRelay(
     private val onClose: () -> Unit = {},
 ) : AutoCloseable {
     protected var closed = false
+    protected var completed = false
+        private set
     private var dispatching = false
     private var recheck = false
     private var terminalAcked = false
+    private var lastActionRevision: Int? = null
     protected abstract fun readSnapshot(): ProtectedSnapshot
     protected abstract fun ackTerminal(revision: Int): LifecycleResult
     protected abstract fun cancelRemote(reason: Int): LifecycleResult
@@ -113,14 +116,18 @@ internal abstract class ProtectedRelay(
                 val snap = runCatching(::readSnapshot).getOrNull() ?: return
                 if (snap.ticket != ticket || snap.retryDelayMs > 0L) return
                 onAction(snap)
-                if (snap.action == 0 && snap.outcome != ProtectedOutcome.NONE && (snap.flags and releasePendingFlag) == 0) {
+                if (snap.outcome != ProtectedOutcome.NONE && (snap.flags and releasePendingFlag) == 0) {
                     if (!terminalAcked) {
                         terminalAcked = true
                         apply(ackTerminal(snap.revision))
                         if (recheck) continue
                     }
+                    completed = snap.outcome == ProtectedOutcome.COMPLETED
                     closed = true
                     onTerminal(snap.outcome)
+                } else if (!closed && snap.action != 0 && snap.revision != lastActionRevision) {
+                    lastActionRevision = snap.revision
+                    apply(ackTerminal(snap.revision))
                 }
             } while (recheck && !closed)
         } finally { dispatching = false }
@@ -142,6 +149,8 @@ internal class NativeRevealRelay(
 ) : ProtectedRelay(ticket, nowMs, apply, RevealFlag.RELEASE_PENDING, onTerminal, onClose) {
     private var lastShownRev = -1
     private var renderedDisplay: ByteArray? = null
+    // Rust retires its raw buffer before Flutter reads the separately rendered image.
+    private var rawConsumed = false
     private var displayConsumed = false
     fun begin(intent: Int, facts: Int) { apply(backend.begin(ticket, intent, nowMs(), facts)); dispatch() }
     fun step(step: Int) { apply(backend.step(ticket, step, nowMs())); dispatch() }
@@ -154,22 +163,23 @@ internal class NativeRevealRelay(
             res.erase()
             throw VaultFailure(if (res.outcome != 0) protectedFailureCode(res.outcome) else VaultFailureCode.CANCELLED)
         }
+        rawConsumed = true
         return res.bytes
     }
     fun stageRendered(bytes: ByteArray) {
-        if (closed || displayConsumed || renderedDisplay != null) { bytes.fill(0); throw VaultFailure(VaultFailureCode.CANCELLED) }
+        if (!rawConsumed || (closed && !completed) || displayConsumed || renderedDisplay != null) { bytes.fill(0); throw VaultFailure(VaultFailureCode.CANCELLED) }
         renderedDisplay = bytes
     }
     fun cancel(reason: Int) { if (!closed) { apply(backend.cancel(ticket, reason, nowMs())); dispatch() } }
     fun read(candidate: Any?): Map<String, Any> {
-        if (candidate !== engine || closed || !current()) { cancel(ProtectedReason.USER); throw VaultFailure(VaultFailureCode.CANCELLED) }
+        if (candidate !== engine || (closed && !completed) || displayConsumed || !current()) { cancel(ProtectedReason.USER); throw VaultFailure(VaultFailureCode.CANCELLED) }
         val staged = renderedDisplay
         if (staged != null) {
-            if (displayConsumed) { renderedDisplay?.fill(0); renderedDisplay = null; throw VaultFailure(VaultFailureCode.CANCELLED) }
             displayConsumed = true
             renderedDisplay = null
             return mapOf("version" to 1, "id" to id, "display" to staged)
         }
+        if (closed || rawConsumed) throw VaultFailure(VaultFailureCode.CANCELLED)
         val res = backend.read(ticket, nowMs())
         if (res.status != VaultStatusCode.OK || res.outcome != ProtectedOutcome.COMPLETED || res.bytes.isEmpty()) {
             res.erase()
@@ -178,6 +188,7 @@ internal class NativeRevealRelay(
         return mapOf("version" to 1, "id" to id, "display" to res.bytes)
     }
     override fun close() {
+        displayConsumed = true
         renderedDisplay?.fill(0); renderedDisplay = null
         super.close()
     }
