@@ -424,7 +424,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         let status = abortDraft(draft.value)
         cleanupOK = VaultNativeStatusTable.recoveryCancelStatuses.contains(status)
       }
-      if case .failure = result {
+      if case .failure = result, !consumed {
         do { try cleanupLock(authorization) } catch { cleanupOK = false }
         if let stagedBiometricIdentity {
           do { try retireBiometricEnrollment(stagedBiometricIdentity) }
