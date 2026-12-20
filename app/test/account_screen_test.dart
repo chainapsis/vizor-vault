@@ -55,9 +55,7 @@ void main() {
       ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
     final mono = FontLoader('Geist Mono')
       ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf'));
-    final icons = FontLoader('MaterialIcons')
-      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-    await Future.wait([geist.load(), mono.load(), icons.load()]);
+    await Future.wait([geist.load(), mono.load()]);
   });
   setUp(() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);

@@ -185,8 +185,6 @@ void main() {
         ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf')),
       FontLoader('Young Serif')
         ..addFont(rootBundle.load('assets/fonts/YoungSerif-Medium.ttf')),
-      FontLoader('MaterialIcons')
-        ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf')),
     ];
     await Future.wait(loaders.map((loader) => loader.load()));
   });
