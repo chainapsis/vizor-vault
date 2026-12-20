@@ -220,7 +220,10 @@ internal sealed class MultiWalletOperations(
             return object : VaultWordRead {
                 override val cipher = cipher
                 override val usesRustAuthorizedRead: Boolean
-                    get() = rustAuthorizedRead && !verificationOnly && !deferWords
+                    // Purpose six still needs the grant for custody QR rendering.
+                    // acceptGrant releases it in finally after that consumer returns.
+                    get() = rustAuthorizedRead && !verificationOnly && !deferWords &&
+                        purpose != AndroidPqReveal.ACCOUNT_QR.purpose
                 private val closed = AtomicBoolean(false)
                 private val running = AtomicBoolean(false)
                 private val wordGrant = java.util.concurrent.atomic.AtomicReference<ByteArray?>()

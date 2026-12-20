@@ -134,14 +134,12 @@ internal class NativeSettingsOperation(
 
     fun start(operation: Int, target: Int, session: ByteArray) {
         check(!started)
-        started = true
         lastOperation = operation
         val res = try {
             backend.begin(ticket, operation, target, session, effects.now(), effects.facts(), effects.clock())
         } catch (_: Exception) { LifecycleResult.lost }
         finally { session.fill(0) }
-        if (res.status == VaultStatusCode.OK || res.reply != SettingsOutcome.NONE) effects.apply(res)
-        dispatch()
+        handleBegin(res, SettingsOutcome.INVALID_REQUEST, SettingsOutcome.CANCELLED..SettingsOutcome.DENIED)
     }
 
     override fun retire(reason: String) {
@@ -205,10 +203,11 @@ internal class NativeSettingsOperation(
         onTerminal(outcome)
     }
 
+    override fun onSnapshot(snap: SlotSnapshot) {
+        if (snap.action != SettingsAction.PROBE && snap.action != SettingsAction.ROOT_READ) clearCredential()
+    }
+
     override fun dispatchAction(snap: SlotSnapshot) {
-        if (snap.action != SettingsAction.PROBE && snap.action != SettingsAction.ROOT_READ && snap.action != SettingsAction.STEP) {
-            clearCredential()
-        }
         when (snap.action) {
             SettingsAction.POLICY_READ, SettingsAction.BIOMETRIC_BIND,
             SettingsAction.ROOT_READ, SettingsAction.POLICY_WRITE,

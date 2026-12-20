@@ -25,8 +25,8 @@ extension NativeBridge {
       guard accountDisplayIsSafe, !flowContext.privacyCover.requiresCover else {
         reply(IOSExtraWordInputOwner.failure(id, .unavailable)); return
       }
-      let facts = cameraAdmissionFacts()
-    let root: IOSVaultStorageGate.Owner
+      let facts = cameraAdmissionFacts() | VAULT_FACT_UNCOVERED
+      let root: IOSVaultStorageGate.Owner
       let use: IOSVaultStorageGate.Use
       do {
         root = try storageGate.reserveOwner()
@@ -68,7 +68,9 @@ extension NativeBridge {
     }
     switch method {
     case "extraWord.submit":
-      owner.submit(fields: fields, packet: packet, facts: cameraAdmissionFacts()) { reply($0) }
+      let uncovered = accountDisplayIsSafe && !flowContext.privacyCover.requiresCover
+      let facts = cameraAdmissionFacts() | (uncovered ? VAULT_FACT_UNCOVERED : 0)
+      owner.submit(fields: fields, packet: packet, facts: facts) { reply($0) }
     case "extraWord.await": owner.awaitOpened { reply($0) }
     case "extraWord.cancel":
       guard !flowContext.passphraseAdmission.hasFault, !vault.hasCleanupFault else {
@@ -780,7 +782,7 @@ extension NativeBridge {
         DispatchQueue.main.async { self.flowContext.additionWorking = false; self.vault.lifecycleDriver.apply(res); self.drainAdditionSnapshot() }
       }
     case VAULT_ADDITION_ACTION_RETIRE:
-      let outcome = snap.outcome, uncertain = outcome == VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN
+      let outcome = snap.outcome, uncertain = outcome == VAULT_ADDITION_OUTCOME_STORAGE || outcome == VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN
       let reply = flowContext.additionReply; flowContext.additionReply = nil; flowContext.activeAdditionTicket = 0
       let use = flowContext.additionUse; flowContext.additionUse = nil
       let root = flowContext.additionRoot; flowContext.additionRoot = nil
@@ -837,6 +839,9 @@ extension NativeBridge {
     let begun = vault_addition_begin(ticket, painted ? 1 : 0, IOSMonotonicClock.milliseconds(), facts)
     vault.lifecycleDriver.apply(begun)
     if begun.reply != 0 {
+      if begun.reply == VAULT_ADDITION_OUTCOME_STORAGE || begun.reply == VAULT_ADDITION_OUTCOME_CLEANUP_UNCERTAIN {
+        root.block()
+      }
       flowContext.activeAdditionTicket = 0
       flowContext.additionReply = nil
       flowContext.additionUse = nil

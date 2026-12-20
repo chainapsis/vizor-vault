@@ -83,20 +83,12 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                         scope.credential?.retire(revocation)
                         activity.setupSession.onScopeRetired(scope, reason)
                     }
-                    ScopeKind.ACCOUNT -> {
-                        coverAccountDisplay()
-                        qrPresentation.revoke(scope.id)
-                        accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to scope.id))
-                        if (accountRevealId == scope.id) {
-                            accountRevealId = null
-                            activity.nativeVault.cancelForLifecycle(revocation) { cleanup -> finishScope(scope, cleanup.isSuccess) }
-                        }
-                    }
+                    ScopeKind.ACCOUNT, ScopeKind.NETWORK -> retireProtectedOwners(revocation)
                     ScopeKind.PHRASE -> {
                         scope.credential?.retire(revocation)
                         wordDisplay?.interrupt()
                     }
-                    ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> {
+                    ScopeKind.WALLET, ScopeKind.PASSPHRASE -> {
                         scope.credential?.retire(revocation)
                         if (scope.kind == ScopeKind.WALLET) {
                             walletFlow?.close()
@@ -175,6 +167,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
             LifecycleEffect.END_OWNERS -> {
                 walletFlow?.close()
+                retireProtectedOwners("lock")
                 activity.setupSession.onLifecycleOwnersEnd()
                 wordDisplay?.interrupt()
                 activity.scanSession.interruptScanOwners()
@@ -262,7 +255,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             val current = WalletPresentation.selectionSessionBytes()
             try { current.contentEquals(expectedSession) } finally { current.fill(0) }
         }.getOrDefault(false)
-        fun current() = !cancelled && nativeScope === scope && scope.owner.isCurrent && isForeground &&
+        fun current() = !cancelled && activeSwitch === relay && nativeScope === scope && scope.owner.isCurrent && isForeground &&
             android.os.SystemClock.elapsedRealtime() < deadline && runtimeNetworkState()["epoch"] == epoch
         fun finish(failure: Throwable?) {
             var terminal = failure
@@ -395,6 +388,31 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
         }
     }
+    fun retireProtectedOwners(reason: String) {
+        val scope = nativeScope
+        val display = accountDisplayId
+        val pending = accountRevealId
+        accountDisplayId = null
+        accountRevealId = null
+        accountObservation?.close()
+        accountObservation = null
+        (display ?: pending)?.let { id ->
+            qrPresentation.revoke(id)
+            runCatching { accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id)) }
+        }
+        if (scope?.kind == ScopeKind.ACCOUNT) {
+            if (pending == scope.id) {
+                activity.nativeVault.cancelForLifecycle(reason) { cleanup -> finishScope(scope, cleanup.isSuccess) }
+            } else if (display == scope.id) finishScope(scope, true)
+        }
+        val relay = activeSwitch
+        activeSwitch = null
+        // The coordinator must still drain the credential and release its token.
+        if (scope?.kind == ScopeKind.NETWORK) scope.credential?.retire(reason)
+        relay?.cancel(ProtectedReason.BACKGROUND)
+        relay?.close()
+    }
+
     fun coverAccountDisplay() {
         accountObservation?.close()
         coverReviewDisplay()

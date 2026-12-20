@@ -390,7 +390,19 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             } catch (_: Exception) { outcome = WorkOutcome(SetupWork.NONE, expectedRevision, SetupWorkResult.STORAGE, ByteArray(0)) }
             val finished = outcome ?: WorkOutcome(SetupWork.NONE, expectedRevision, SetupWorkResult.STORAGE, ByteArray(0))
             main.post { workInFlight = false
-                if (!retired) completeWork(finished) } } }
+                if (retired) finished.bytes.fill(0)
+                else if (finished.kind != SetupWork.NONE) completeWork(finished)
+                else {
+                    finished.bytes.fill(0)
+                    val current = refresh()
+                    if (current.revision != expectedRevision || current.action and SetupAction.WORK == 0) {
+                        processSnapshot()
+                    } else {
+                        // There is no matching work kind to acknowledge.
+                        host.custodyMarkFault()
+                        flowEnd()
+                    }
+                } } } }
     private fun completeWork(outcome: WorkOutcome) { val kind = outcome.kind
         if (kind == SetupWork.DRAFT_WORDS || kind == SetupWork.QUIZ_CHOICES) { if (outcome.status == SetupWorkResult.OK) { wipeWordBuffer()
                 wordBuffer = outcome.bytes

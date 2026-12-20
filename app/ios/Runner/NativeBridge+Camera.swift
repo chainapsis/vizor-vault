@@ -18,9 +18,10 @@ extension NativeBridge {
     guard let root = cameraStorageOwner(handle), let frameUse = try? root.acquireUse() else {
       completion(IOSQrCameraResponse.error("camera_inactive"), 0); return
     }
-    let bytes = Array(fragment.utf8)
     let admissionTicket = rustAdmission.ticket()
     rustQueue.async {
+      var bytes = Array(fragment.utf8)
+      defer { bytes.withUnsafeMutableBytes { IOSSharedSpendBytes.erase($0) } }
       let frame: VaultCameraFrameResult? = self.rustAdmission.dispatch(admissionTicket) {
         guard frameUse.isCurrent else { return nil }
         return bytes.withUnsafeBufferPointer {

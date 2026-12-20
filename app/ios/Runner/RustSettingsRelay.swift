@@ -239,10 +239,12 @@ final class IOSRustSettingsRelay {
       }
     }
     guard result.status == 0, result.reply == VAULT_SETTINGS_OUTCOME_NONE else {
-      let outcome = result.status == 0 ? result.reply : VAULT_SETTINGS_OUTCOME_UNAVAILABLE
+      let confirmed = result.reply != VAULT_SETTINGS_OUTCOME_STORAGE && result.reply != VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+      let outcome = result.status == 0 || !confirmed ? result.reply : VAULT_SETTINGS_OUTCOME_UNAVAILABLE
+      if !confirmed { use.block() }
       use.close(); owner.close()
-      work.end(confirmed: outcome != VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN)
-      reply(IOSCredentialOperationOwner.failure(id, Self.outcomeWireCode(outcome)))
+      work.end(confirmed: confirmed)
+      reply(IOSCredentialOperationOwner.failure(id, confirmed ? Self.outcomeWireCode(outcome) : "cleanupUncertain"))
       completion(.failure(Self.vaultFailure(outcome))); return
     }
     stateLock.lock(); cancelledTicket = 0; activeCancelReason = nil; stateLock.unlock()
@@ -274,14 +276,15 @@ final class IOSRustSettingsRelay {
     guard let flow = active, flow.id == id, !flow.settling, cancelReason(for: flow.ticket) == nil else {
       reply(IOSCredentialOperationOwner.failure(id, "staleOperation")); return
     }
+    guard flow.pendingReply == nil else {
+      reply(IOSCredentialOperationOwner.failure(id, "busy")); return
+    }
     guard method == "verify",
           Set(fields.keys) == ["version", "operation", "token", "method", "primary", "confirmation"],
           case .null? = fields["confirmation"],
           let methodName = packet.string(fields["method"], maximum: 8),
-          methodName == "pin" || methodName == "password",
-          flow.pendingReply == nil else {
-      flow.pendingReply = reply
-      cancel(ticket: flow.ticket, reason: VAULT_SETTINGS_REASON_USER); return
+          methodName == "pin" || methodName == "password" else {
+      reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
     }
     let tokenBytes = IOSWalletBytes(count: 32)
     defer { tokenBytes.erase() }
@@ -289,15 +292,13 @@ final class IOSRustSettingsRelay {
       guard bytes.count == 32, let base = bytes.baseAddress else { return false }
       tokenBytes.pointer.update(from: base, count: 32); return true
     }) == true else {
-      flow.pendingReply = reply
-      cancel(ticket: flow.ticket, reason: VAULT_SETTINGS_REASON_USER); return
+      reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
     }
     let credMethod: IOSWalletCredentialMethod = methodName == "pin" ? .pin : .password
     guard let ownedPIN = packet.withInput(fields["primary"], {
       IOSWalletPIN.adoptingASCII($0, method: credMethod)
     }) else {
-      flow.pendingReply = reply
-      cancel(ticket: flow.ticket, reason: VAULT_SETTINGS_REASON_USER); return
+      reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
     }
     guard effects.safe() else {
       ownedPIN.erase(); flow.pendingReply = reply; flow.resumePrompt = true; return
@@ -387,6 +388,24 @@ final class IOSRustSettingsRelay {
     } while syncAgain
   }
 
+  // Claim the exact Rust revision before touching Keychain. A late worker
+  // may see a different action after cancellation and must not perform it.
+  private func claim(_ kind: UInt32, ticket: UInt64, revision: UInt32,
+                     identity: IOSWalletCredentialIdentity? = nil, target: UInt32? = nil) -> Bool {
+    let work = vault_settings_work(ticket)
+    defer { vault_mobile_free(work.bytes) }
+    guard work.status == 0, work.work == kind, work.revision == revision else {
+      applyResult(vault_settings_cancel(ticket, VAULT_SETTINGS_REASON_USER, nowMs()))
+      return false
+    }
+    if kind == VAULT_SETTINGS_WORK_ROOT_READ && work.bytes.len == 0 { return true }
+    if let identity, let p = work.bytes.data, work.bytes.len == (target == nil ? 17 : 18),
+       (try? IOSWalletCredentialIdentity(UnsafeBufferPointer(start: p, count: 17))) == identity,
+       target == nil || UInt32(p[17]) == target { return true }
+    reportWork(ticket: ticket, work: kind, status: VAULT_SETTINGS_WORK_RESULT_FAILED, revision: revision)
+    return false
+  }
+
   private func reportWork(ticket: UInt64, work: UInt32, status: UInt32, revision: UInt32,
                           bytes: UnsafeBufferPointer<UInt8>? = nil) {
     applyResult(vault_settings_work_done(
@@ -403,7 +422,10 @@ final class IOSRustSettingsRelay {
         let work = vault_settings_work(ticket)
         defer { vault_mobile_free(work.bytes) }
         guard work.status == 0, work.work == VAULT_SETTINGS_WORK_POLICY_READ,
-              work.revision == revision, work.bytes.len == 17, let p = work.bytes.data,
+              work.revision == revision else {
+          self.applyResult(vault_settings_cancel(ticket, VAULT_SETTINGS_REASON_USER, self.nowMs())); return
+        }
+        guard work.bytes.len == 17, let p = work.bytes.data,
               let identity = try? IOSWalletCredentialIdentity(UnsafeBufferPointer(start: p, count: 17)) else {
           self.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_POLICY_READ,
                           status: VAULT_SETTINGS_WORK_RESULT_FAILED, revision: revision); return
@@ -439,30 +461,32 @@ final class IOSRustSettingsRelay {
         self.applyResult(vault_settings_biometric_done(ticket, revision, res.outcome, self.nowMs()))
       }
     case VAULT_SETTINGS_ACTION_BIOMETRIC_BIND:
-      guard let identity = flow.boundIdentity, let domainState = flow.pendingDomainState else {
-        worker.async { [weak self] in
-          guard let self else { return }
-          self.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_BIOMETRIC_BIND,
-                          status: VAULT_SETTINGS_WORK_RESULT_FAILED, revision: revision)
-        }
-        return
-      }
+      let identity = flow.boundIdentity, domainState = flow.pendingDomainState
       worker.async { [weak self] in
-        guard let self else { return }
+        guard let self, self.claim(VAULT_SETTINGS_WORK_BIOMETRIC_BIND, ticket: ticket,
+                                   revision: revision, identity: identity), let identity else { return }
+        guard let domainState, self.cancelReason(for: ticket) == nil else {
+          self.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_BIOMETRIC_BIND,
+                          status: VAULT_SETTINGS_WORK_RESULT_FAILED, revision: revision); return
+        }
         do {
           try self.effects.bindEnrollment(identity, domainState)
           self.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_BIOMETRIC_BIND,
                           status: VAULT_SETTINGS_WORK_RESULT_OK, revision: revision)
         } catch {
+          // A partial write can leave either half of the enrollment behind.
+          let status: UInt32
+          do { try self.effects.retireEnrollment(identity); status = VAULT_SETTINGS_WORK_RESULT_FAILED }
+          catch { self.storageGate.block(); status = VAULT_SETTINGS_WORK_RESULT_UNCERTAIN }
           self.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_BIOMETRIC_BIND,
-                          status: VAULT_SETTINGS_WORK_RESULT_FAILED, revision: revision)
+                          status: status, revision: revision)
         }
       }
     case VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT:
       setPendingPIN(nil); publishPrompt(flow, revision: revision)
     case VAULT_SETTINGS_ACTION_ROOT_READ:
       worker.async { [weak self] in
-        guard let self else { return }
+        guard let self, self.claim(VAULT_SETTINGS_WORK_ROOT_READ, ticket: ticket, revision: revision) else { return }
         var sent = false
         do {
           try self.effects.readRoot { root in
@@ -491,7 +515,7 @@ final class IOSRustSettingsRelay {
           (after.action & VAULT_SETTINGS_ACTION_PROBE) != 0 && self.cancelReason(for: ticket) == nil
         if keep {
           self.stateLock.lock()
-          if self.pendingPIN == nil && self.cancelReason(for: ticket) == nil { self.pendingPIN = pin }
+          if self.pendingPIN == nil && self.cancelledTicket != ticket { self.pendingPIN = pin }
           else { pin.erase() }
           self.stateLock.unlock()
         } else { pin.erase() }
@@ -506,10 +530,8 @@ final class IOSRustSettingsRelay {
       let target = snap.target
       let identity = flow.boundIdentity
       worker.async { [weak self] in
-        guard let self, let identity else {
-          self?.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_POLICY_WRITE,
-                           status: VAULT_SETTINGS_WORK_RESULT_FAILED, revision: revision); return
-        }
+        guard let self, self.claim(VAULT_SETTINGS_WORK_POLICY_WRITE, ticket: ticket, revision: revision,
+                                   identity: identity, target: target), let identity else { return }
         do {
           try self.effects.writePolicy(identity, target) { [weak self] in
             self?.cancelReason(for: ticket) == nil
@@ -524,10 +546,8 @@ final class IOSRustSettingsRelay {
     case VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT:
       let identity = flow.boundIdentity
       worker.async { [weak self] in
-        guard let self, let identity else {
-          self?.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE,
-                           status: VAULT_SETTINGS_WORK_RESULT_FAILED, revision: revision); return
-        }
+        guard let self, self.claim(VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE, ticket: ticket, revision: revision,
+                                   identity: identity), let identity else { return }
         do {
           try self.effects.retireEnrollment(identity)
           self.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_BIOMETRIC_RETIRE,
@@ -581,7 +601,7 @@ final class IOSRustSettingsRelay {
     flow.settling = true
     setPendingPIN(nil); clearRetryTimer()
     if revision != 0 { _ = vault_settings_ack_action(flow.ticket, revision, nowMs()) }
-    let confirmed = outcome != VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+    let confirmed = outcome != VAULT_SETTINGS_OUTCOME_STORAGE && outcome != VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
     if !confirmed { flow.storageUse?.block() }
     flow.storageUse?.close()
     flow.storageOwner?.close()
@@ -722,8 +742,10 @@ final class IOSRustPresentationRelay {
       }
     }
     guard res.status == 0, res.reply == VAULT_PRESENTATION_WRITE_OUTCOME_NONE else {
+      let confirmed = res.reply != VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE && res.reply != VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+      if !confirmed { use.block() }
       use.close(); owner.close()
-      work.end(confirmed: res.reply != VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN)
+      work.end(confirmed: confirmed)
       completion(.failure(Self.failure(res.status == 0 ? res.reply : VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE)))
       return
     }
@@ -828,7 +850,7 @@ final class IOSRustPresentationRelay {
     flow.settling = true
     cancelRetryTimer?(); cancelRetryTimer = nil; scheduledRetryRevision = nil
     if revision != 0 { _ = vault_presentation_write_ack_action(flow.ticket, revision, nowMs()) }
-    let confirmed = outcome != VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+    let confirmed = outcome != VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE && outcome != VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
     if !confirmed { flow.storageUse.block() }
     flow.storageUse.close(); flow.storageOwner.close()
     let settled = flow.work.end(confirmed: confirmed)

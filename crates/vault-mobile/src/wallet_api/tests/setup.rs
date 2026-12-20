@@ -2086,6 +2086,21 @@ fn restore_input_capability_is_one_use_and_checksum_failure_spends_it() {
     let mut valid = [0u8; 48];
     valid[46] = 0;
     valid[47] = 102;
+    crate::vault_lifecycle_event(
+        crate::viewing_api::setup_flow::LIFECYCLE_SETUP_SUSPEND,
+        NOW,
+        FOREGROUND,
+        ticket,
+    );
+    let covered =
+        unsafe { crate::vault_setup_submit(ticket, next.as_ptr(), 32, valid.as_ptr(), 48, NOW) };
+    assert_eq!(covered.reply, VAULT_SETUP_OUTCOME_INACTIVE);
+    crate::vault_lifecycle_event(
+        crate::viewing_api::setup_flow::LIFECYCLE_SETUP_RESUME,
+        NOW + 1,
+        FOREGROUND,
+        ticket,
+    );
     let accepted = unsafe {
         crate::vault_setup_submit(ticket, next.as_ptr(), 32, valid.as_ptr(), 48, NOW + 1)
     };
@@ -2196,7 +2211,14 @@ fn save_order_runs_prepare_stage_bind_commit_ack_and_completes_on_settlement_byt
     assert_eq!(next.reply, VAULT_SETUP_OUTCOME_NONE);
     // Step 4: commit carries the staged handle; a durable byte 1 wins even
     // when the reply code is a failure.
-    let (kind, _, handle) = work(ticket);
+    let (kind, revision, handle) = work(ticket);
+    for event in [
+        crate::viewing_api::setup_flow::LIFECYCLE_SETUP_SUSPEND,
+        crate::viewing_api::setup_flow::LIFECYCLE_SETUP_RESUME,
+    ] {
+        crate::vault_lifecycle_event(event, NOW, FOREGROUND, ticket);
+        assert_eq!(snapshot(ticket).revision, revision);
+    }
     assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
     assert_eq!(handle, vec![0x11u8; 32]);
     let next = work_done(
@@ -6001,16 +6023,19 @@ fn setup_steps_fixture_is_recorded_from_the_state_machine() {
         &resumed,
         None,
     );
-    let mut token = [0u8; 32];
+    // Resume preserves the original one-use capability. Never overwrite it
+    // with a second issuance before the checksum submission consumes it.
+    let mut duplicate = [0u8; 32];
     assert_eq!(
-        unsafe { crate::vault_setup_token(ticket, token.as_mut_ptr()) },
-        VaultNativeStatus::Ok
+        unsafe { crate::vault_setup_token(ticket, duplicate.as_mut_ptr()) },
+        VaultNativeStatus::Pending
     );
+    assert!(duplicate.iter().all(|byte| *byte == 0));
     rec_step(
         &mut restore_steps,
         "vault_setup_token",
         ticket,
-        "OK",
+        "PENDING",
         0,
         None,
     );

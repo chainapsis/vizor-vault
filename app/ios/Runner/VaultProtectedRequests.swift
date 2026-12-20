@@ -238,6 +238,34 @@ extension IOSVaultCoordinator {
     catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
     var retained = false
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
+    let relay = protectedRelay
+    // A bridge presentation already owns its work. A direct export must
+    // register its own ticket and use the same proof and one-use buffer.
+    let localWork: IOSPrivateWorkRegistration?
+    if kind == .account && custody.owner.privateWork == nil {
+      let registry = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }
+      guard let work = registry.begin(VAULT_WORK_CREDENTIAL, retire: { _ in }) else {
+        completion(.failure(.busy)); return
+      }
+      let started = relay.beginReveal(ticket: work.ticket, intent: VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+        facts: requests.lifetime.admissionFailure == nil ? VAULT_FACT_FOREGROUND : 0) { _ in }
+      guard started.status == 0, started.reply == VAULT_PROTECTED_OUTCOME_NONE else {
+        let fault = started.reply == VAULT_PROTECTED_OUTCOME_STORAGE || started.reply == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+        if !work.end(confirmed: !fault) { custody.use.block() }
+        completion(.failure(fault ? .storage : .busy)); return
+      }
+      localWork = work
+      custody.owner.privateWork = work
+    } else { localWork = nil }
+    let finish: AccountExportCompletion = { result in
+      if let work = localWork {
+        if case .failure = result { _ = relay.cancelReveal(ticket: work.ticket, reason: VAULT_PROTECTED_REASON_USER) }
+        relay.sync()
+        if custody.owner.privateWork === work { custody.owner.privateWork = nil }
+        if !work.end(confirmed: !self.hasCleanupFault) { custody.use.block() }
+      }
+      completion(result)
+    }
     let failure: IOSVaultFailure? = requests.admission.transitionWithTicket { admissionTicket in
       var begin = intent.withUnsafeBufferPointer {
         requests.sessions.beginAccountExport(kind, $0)
@@ -265,20 +293,20 @@ extension IOSVaultCoordinator {
         id: id, kind: kind, deadline: actionDeadline, token: &begin.lease,
         cancel: requests.sessions.cancelAccountExport
       )
-      discloseAccount(ticket: ticket, owner: owner, custody: custody,
+      discloseAccount(ticket: ticket, owner: owner, custody: custody, relay: relay,
         admissionTicket: admissionTicket) { result in
           switch result {
-          case .failure(let failure): completion(.failure(failure))
-          case .success(.display(let buffer)): completion(.success(buffer))
+          case .failure(let failure): finish(.failure(failure))
+          case .success(.display(let buffer)): finish(.success(buffer))
           case .success:
             self.requests.latchCleanupFault(custody)
-            completion(.failure(.storage))
+            finish(.failure(.storage))
           }
         }
       retained = true
       return nil
     }
-    if let failure { completion(.failure(failure)) }
+    if let failure { finish(.failure(failure)) }
   }
 
   /// The account QR with Quantum-Safe keys: the same account export as
@@ -327,9 +355,10 @@ extension IOSVaultCoordinator {
   }
 
   private func discloseAccount(
-    ticket: IOSVaultLifetime.Ticket, owner: IOSAccountExportOwner, custody: Custody,
+    ticket: IOSVaultLifetime.Ticket, owner: IOSAccountExportOwner, custody: Custody, relay: IOSRustProtectedRelay,
     admissionTicket: IOSRustAdmission.Ticket, completion: @escaping NativeCompletion
   ) {
+    let slotTicket = custody.owner.privateWork?.ticket ?? 0
     let operation = Operation(ticket: ticket, intent: .exportAccount(owner),
       custody: custody, completion: completion)
     requests.start(operation)
@@ -359,31 +388,15 @@ extension IOSVaultCoordinator {
             // (<= 1,536 bytes) in reveal_store, read once via reveal_read, and
             // render display output only from those returned bytes while
             // zeroizing raw buffers on every exit.
-            let slotTicket = custody.owner.privateWork?.ticket ?? 0
             let display: IOSNativeVaultBuffer
-            if slotTicket != 0,
-               vault_protected_reveal_snapshot(slotTicket).ticket == slotTicket {
-              guard bytes.count > 0, bytes.count <= IOSRustProtectedRelay.plainAccountRevealMaxBytes else {
-                return .failure(.native)
-              }
-              let nowMs = IOSMonotonicClock.milliseconds()
-              let stored = vault_protected_reveal_store(slotTicket, bytes.baseAddress, bytes.count, nowMs)
-              guard stored.status == 0 else { return .failure(.storage) }
-              let rawBuffer = IOSWalletBytes(count: IOSRustProtectedRelay.plainAccountRevealMaxBytes)
-              defer { rawBuffer.erase() }
-              var written: Int = 0
-              let read = vault_protected_reveal_read(
-                slotTicket, rawBuffer.pointer, IOSRustProtectedRelay.plainAccountRevealMaxBytes,
-                &written, IOSMonotonicClock.milliseconds())
-              guard read.status == 0, read.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED,
-                    written > 0, written <= IOSRustProtectedRelay.plainAccountRevealMaxBytes else {
-                return .failure(.storage)
-              }
-              let rendered = UnsafeBufferPointer(start: rawBuffer.pointer, count: written)
-              display = IOSNativeVaultBuffer(self.requests.sessions.renderAccount(rendered))
-            } else {
-              display = IOSNativeVaultBuffer(self.requests.sessions.renderAccount(bytes))
-            }
+            let cap = IOSRustProtectedRelay.plainAccountRevealMaxBytes
+            guard !bytes.isEmpty, bytes.count <= cap else { return .failure(.native) }
+            let stored = relay.storeReveal(ticket: slotTicket, bytes: bytes)
+            guard stored.status == 0, stored.reply == VAULT_PROTECTED_OUTCOME_NONE else { return .failure(.cancelled) }
+            let read = relay.readRevealOnce(ticket: slotTicket, maxBytes: cap)
+            guard let raw = read.payload else { return .failure(.cancelled) }
+            defer { raw.erase() }
+            display = raw.withBytes { IOSNativeVaultBuffer(self.requests.sessions.renderAccount($0)) }
             guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
                   self.requests.admission.isCurrent(admissionTicket), self.requests.now() < owner.deadline
             else { display.close(); return .failure(.cancelled) }
@@ -391,6 +404,16 @@ extension IOSVaultCoordinator {
           } ?? .failure(.native)
         }()
         DispatchQueue.main.async {
+          if owner.kind == .account {
+            if case .failure(let failure) = result {
+              let snap = vault_protected_reveal_snapshot(slotTicket)
+              if snap.phase == VAULT_REVEAL_PHASE_RENDERING || snap.phase == VAULT_REVEAL_PHASE_CANCELLING {
+                _ = relay.revealStep(ticket: slotTicket, step: failure == .storage
+                  ? VAULT_REVEAL_STEP_RENDER_UNCERTAIN : VAULT_REVEAL_STEP_RENDER_FAILED)
+              }
+            }
+            relay.sync()
+          }
           guard self.requests.operation === operation else {
             (try? result.get())?.closePresentation(Self.storeAccess); return
           }
@@ -431,7 +454,12 @@ extension IOSVaultCoordinator {
           return
         }
         switch result {
-        case .success: dispatchExport()
+        case .success:
+          let step = relay.revealStep(ticket: slotTicket, step: VAULT_REVEAL_STEP_AUTHORIZED)
+          guard step.status == 0, step.ticket == slotTicket, step.reply == VAULT_PROTECTED_OUTCOME_NONE else {
+            self.requests.retire(operation, failure: .cancelled); return
+          }
+          dispatchExport()
         case .failure(let failure):
           let failed: Result<IOSVaultReadResult, IOSVaultFailure> = .failure(failure.custodyReadFailure)
           operation.ready = failed

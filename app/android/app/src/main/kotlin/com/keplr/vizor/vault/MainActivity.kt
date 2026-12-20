@@ -837,6 +837,7 @@ open class MainActivity : FlutterActivity() {
             appPrivacyCover.protectForOsTransition()
             // Terminal children no longer reserve registry work, but their exact parent may still
             // retain a Current grant or an idle setup draft. Engine replacement must retire both.
+            walletSession.retireProtectedOwners("detached")
             credentialFlutterEngine = null
             lifecycleDriver.replaceScreen(walletSession)
             credentialOperationChannel?.close()

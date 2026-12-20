@@ -72,6 +72,7 @@ final class IOSRustCredentialRelay {
     var settling = false
     var commitSent = false
     var logRefused = false
+    var rootAccessDenied = false
     var probeIdentity: IOSWalletCredentialIdentity?
 
     init(id: String, ticket: UInt64, kind: UInt32 = VAULT_CREDENTIAL_KIND_UNLOCK,
@@ -478,7 +479,8 @@ final class IOSRustCredentialRelay {
     parentOp.reply = nil
     parentOp.admitted = true
     let rustMethod = method == .password ? VAULT_CREDENTIAL_METHOD_PASSWORD : VAULT_CREDENTIAL_METHOD_PIN
-    let sharedWork = (kind == VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL) ? activeSlotWork : nil
+    let sharedWork = (kind == VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL ||
+      kind == VAULT_CREDENTIAL_KIND_NETWORK_SWITCH) ? activeSlotWork : nil
     begin(id: parentOp.id, kind: kind, purpose: VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
           parent: parent, method: rustMethod, intent: intent, session: session,
           expectedSigningPolicy: expectedSigningPolicy, requestId: nil,
@@ -641,9 +643,12 @@ final class IOSRustCredentialRelay {
       return callWithIntent(nil, 0)
     }
     guard result.status == 0, result.reply == VAULT_CREDENTIAL_OUTCOME_NONE else {
-      let code = result.status == 0 ? Self.outcomeWireCode(result.reply) : "unavailable"
-      if ownsWork { work.end(confirmed: result.reply != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN) }
-      failStart(code, result.status == 0 ? result.reply : VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE); return
+      let confirmed = result.reply != VAULT_CREDENTIAL_OUTCOME_STORAGE &&
+        result.reply != VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+      if !confirmed { storageGate.block() }
+      if ownsWork { work.end(confirmed: confirmed) }
+      let outcome = result.status == 0 || !confirmed ? result.reply : VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE
+      failStart(confirmed ? Self.outcomeWireCode(outcome) : "cleanupUncertain", outcome); return
     }
     let storageOwner: IOSVaultStorageGate.Owner?
     let storageUse: IOSVaultStorageGate.Use?
@@ -839,7 +844,15 @@ final class IOSRustCredentialRelay {
         cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER)
         return
       }
-      ownedCandidate = adopted
+      if isChange {
+        defer { adopted.erase() }
+        guard ownedPIN.matches(adopted) else {
+          ownedPIN.erase()
+          flow.pendingReply = reply
+          cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER); return
+        }
+        ownedCandidate = nil
+      } else { ownedCandidate = adopted }
     } else { ownedCandidate = nil }
     // Keep the reply when temporarily inactive so resume re-issues a fresh prompt.
     guard effects.safe() else {
@@ -1002,6 +1015,7 @@ final class IOSRustCredentialRelay {
     case VAULT_CREDENTIAL_ACTION_ROOT_READ:
       // Keep pendingPIN across ROOT_READ so PROBE can take it.
       let isSetup = flow.kind == VAULT_CREDENTIAL_KIND_SETUP
+      let isUnlock = flow.kind == VAULT_CREDENTIAL_KIND_UNLOCK
       worker.async { [weak self] in
         guard let self else { return }
         var sent = false
@@ -1017,6 +1031,14 @@ final class IOSRustCredentialRelay {
             self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_ROOT_READ,
                                 status: VAULT_CREDENTIAL_WORK_RESULT_OK, revision: revision, bytes: root)
           }
+        } catch is IOSWalletRootStore.AccessDenied where isUnlock && !sent {
+          // Keychain refused access before returning any root. Cancel the
+          // pending request; no storage operation was started or acknowledged.
+          DispatchQueue.main.async {
+            guard let active = self.active, active.ticket == ticket else { return }
+            active.rootAccessDenied = true
+            self.cancel(ticket: ticket, reason: VAULT_CREDENTIAL_REASON_USER)
+          }
         } catch {
           if !sent {
             self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_ROOT_READ,
@@ -1027,7 +1049,7 @@ final class IOSRustCredentialRelay {
     case VAULT_CREDENTIAL_ACTION_PROBE:
       // Take sole ownership so main cannot erase the buffer while Rust reads it.
       let needsCandidate = flow.kind == VAULT_CREDENTIAL_KIND_SETUP ||
-        (flow.kind == VAULT_CREDENTIAL_KIND_CHANGE && flow.lastPromptPurpose != VAULT_CREDENTIAL_PURPOSE_CURRENT)
+        (flow.kind == VAULT_CREDENTIAL_KIND_CHANGE && flow.lastPromptPurpose == VAULT_CREDENTIAL_PURPOSE_CONFIRM)
       worker.async { [weak self] in
         guard let self else { return }
         guard let pin = self.takePendingPIN(), pin.isComplete else {
@@ -1200,10 +1222,12 @@ final class IOSRustCredentialRelay {
     let kind = flow.kind
     let verificationOnly = flow.verificationOnly
     let handoffGrant = flow.parentCompletion != nil
-    let wasCancelled = cancelReason(for: ticket)
+    let changed = kind == VAULT_CREDENTIAL_KIND_CHANGE &&
+      (outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED || outcome == VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED_RETIRED)
+    let wasCancelled = changed ? nil : cancelReason(for: ticket)
     worker.async { [weak self] in
       guard let self else { return }
-      var cleanupUncertain = outcome == VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
+      var cleanupUncertain = outcome == VAULT_CREDENTIAL_OUTCOME_STORAGE || outcome == VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN
       var handedGrant = Data()
       if Self.isCompleted(outcome) {
         if handoffGrant && wasCancelled == nil {
@@ -1248,7 +1272,7 @@ final class IOSRustCredentialRelay {
     clearRetryTimer()
     if revision != 0 { _ = vault_credential_ack_action(flow.ticket, revision, nowMs()) }
     let confirmed = !cleanupUncertain
-    if !confirmed { flow.storageUse?.block() }
+    if !confirmed { storageGate.block() }
     flow.storageUse?.close()
     flow.storageOwner?.close()
     let workSettled = flow.ownsWork ? flow.work.end(confirmed: confirmed) : true
@@ -1351,6 +1375,8 @@ final class IOSRustCredentialRelay {
     let rawTerminal: [String: Any]
     if !finalConfirmed {
       rawTerminal = IOSCredentialOperationOwner.failure(flow.id, "cleanupUncertain")
+    } else if flow.rootAccessDenied && outcome == VAULT_CREDENTIAL_OUTCOME_CANCELLED {
+      rawTerminal = IOSCredentialOperationOwner.failure(flow.id, "unavailable")
     } else if wasCancelled == VAULT_CREDENTIAL_REASON_DETACHED {
       rawTerminal = IOSCredentialOperationOwner.failure(flow.id, "inactive")
     } else if flow.kind == VAULT_CREDENTIAL_KIND_CHANGE, let requestId = flow.requestId {

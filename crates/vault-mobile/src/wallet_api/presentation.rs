@@ -1216,7 +1216,6 @@ fn begin_inner(
         || !crate::viewing_api::wallet_settings_facts_known(facts)
         || clock_boot.iter().all(|byte| *byte == 0)
         || avatar > 15
-        || name.is_empty()
     {
         return invalid_result();
     }

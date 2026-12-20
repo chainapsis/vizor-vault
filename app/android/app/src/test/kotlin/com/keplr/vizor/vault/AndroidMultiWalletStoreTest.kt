@@ -532,6 +532,7 @@ class AndroidMultiWalletStoreTest {
                 fixture.wallet.directGrant = grant.copyOf()
                 val prepared = fixture.store.preparePqAccountQr(operation)
                 try {
+                    assertFalse((prepared as VaultSelectedRead).usesRustAuthorizedRead)
                     expect(VaultFailureCode.INVALID_INPUT) {
                         (prepared as VaultProtectedRead).finish(null, lifetime, ticket)
                     }

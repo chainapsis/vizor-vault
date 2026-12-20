@@ -634,8 +634,11 @@ extension NativeBridge {
       let diagnostics = IOSPhraseDiagnosticTrace()
       vault.switchNetwork(
         target, expectedSelectionSession: expectedSession, current: current,
-        diagnostics: diagnostics
+        diagnostics: diagnostics, workEffects: routing.privateWorkEffects,
+        facts: routing.admissionFacts(foreground: lifecycleGate.ticketIfActive() != nil),
+        shareWork: routing.rustCredentialRelay.setActiveSlotWork
       ) { outcome in
+        self.routing.rustCredentialRelay.setActiveSlotWork(nil)
         switch outcome {
         case .success:
           result(self.networkStateResponse())
@@ -749,16 +752,33 @@ extension NativeBridge {
     }
     let slotTicket = work.ticket
     // S6d rule (a): begin the Rust protected slot BEFORE acquiring VAULT_FACT_ROOT.
-    let slotStart = routing.rustProtectedRelay.beginSlot(ticket: slotTicket, intent: revealIntent, facts: facts)
+    let relay = routing.rustProtectedRelay
+    let plain = revealIntent == VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL
+    let slotStart = plain
+      ? relay.beginReveal(ticket: slotTicket, intent: revealIntent, facts: facts) { [weak self] snap in
+          if snap.outcome == VAULT_PROTECTED_OUTCOME_STORAGE || snap.outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN {
+            self?.storageGate.block()
+          }
+        }
+      : relay.beginSlot(ticket: slotTicket, intent: revealIntent, facts: facts)
+    func cancelSlot() {
+      if plain {
+        _ = relay.cancelReveal(ticket: slotTicket, reason: VAULT_PROTECTED_REASON_USER)
+      } else {
+        _ = relay.cancelSlot(ticket: slotTicket, reason: VAULT_PROTECTED_REASON_USER)
+      }
+    }
     guard slotStart.status == 0, slotStart.reply == VAULT_PROTECTED_OUTCOME_NONE else {
-      _ = work.end(confirmed: slotStart.reply != VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN)
+      let confirmed = slotStart.reply != VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN && slotStart.reply != VAULT_PROTECTED_OUTCOME_STORAGE
+      if !confirmed { storageGate.block() }
+      _ = work.end(confirmed: confirmed)
       result(Self.flutterError(failure: slotStart.reply == VAULT_PROTECTED_OUTCOME_BUSY ? .busy : .unavailable,
         message: "Account reveal is unavailable now.")); return
     }
     let root: IOSVaultStorageGate.Owner
     do { root = try storageGate.reserveOwner() }
     catch {
-      _ = routing.rustProtectedRelay.cancelSlot(ticket: slotTicket, reason: VAULT_PROTECTED_REASON_USER)
+      cancelSlot()
       routing.rustProtectedRelay.releaseSlotResources(ticket: slotTicket, confirmed: true)
       _ = work.end(confirmed: true)
       result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
@@ -773,7 +793,7 @@ extension NativeBridge {
       routing.rustCredentialRelay.setActiveSlotWork(nil)
       if routing.accountRevealId == id { routing.accountRevealId = nil }
       if failure == .storage { root.block() }
-      _ = routing.rustProtectedRelay.cancelSlot(ticket: slotTicket, reason: VAULT_PROTECTED_REASON_USER)
+      cancelSlot()
       routing.rustProtectedRelay.releaseSlotResources(ticket: slotTicket, confirmed: failure != .storage)
       _ = work.end(confirmed: failure != .storage)
       result(Self.flutterError(failure: failure, message: "Account reveal did not complete."))
@@ -817,8 +837,15 @@ extension NativeBridge {
         if case .failure = cleanup { failed(.storage); return }
         guard self.routing.accountRevealId == id, self.lifecycleGate.ticketIfActive() != nil else { failed(.cancelled); return }
         guard self.accountDisplayIsSafe else { failed(.unavailable); return }
-        _ = self.routing.rustProtectedRelay.workDone(ticket: slotTicket, result: VAULT_PROTECTED_RESULT_OK_PRE_COMMIT)
-        self.routing.rustProtectedRelay.releaseSlotResources(ticket: slotTicket, confirmed: true)
+        if plain {
+          relay.sync()
+          let snap = vault_protected_reveal_snapshot(slotTicket)
+          guard snap.ticket == slotTicket, snap.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED,
+                !self.storageGate.hasCleanupFault else { failed(.storage); return }
+        } else {
+          _ = relay.workDone(ticket: slotTicket, result: VAULT_PROTECTED_RESULT_OK_PRE_COMMIT)
+          relay.releaseSlotResources(ticket: slotTicket, confirmed: true)
+        }
         self.routing.rustCredentialRelay.setActiveSlotWork(nil)
         self.routing.accountRevealId = nil
         self.routing.accountDisplayId = id

@@ -517,14 +517,19 @@ final class IOSWalletRootStore {
     try withBorrowedRoot(observing: true, body)
   }
 
-  private func withBorrowedRoot<T>(
-    observing: Bool, _ body: (UnsafeBufferPointer<UInt8>) throws -> T
+  struct AccessDenied: Error {}
+
+  fileprivate func withBorrowedRoot<T>(
+    observing: Bool, reportAuthDenial: Bool = false, _ body: (UnsafeBufferPointer<UInt8>) throws -> T
   ) throws -> T {
     // Security returns read-only CFData. Drain temporary framework references
     // on every exit and borrow the bytes directly through validation and use.
     try autoreleasepool {
       let (status, object) = keychain.copy(IOSWalletRootQueries.retrieval(returnData: true))
       guard status == errSecSuccess else {
+        if reportAuthDenial && (status == errSecAuthFailed || status == errSecUserCanceled) {
+          throw AccessDenied()
+        }
         let error = Self.queryObservationError(status)
         if observing { throw error }
         throw error.failure
@@ -1457,9 +1462,10 @@ final class IOSMultiWalletStore {
   }
 
   func readRootRecordForRust(
+    reportAuthDenial: Bool = false,
     _ body: (UnsafeBufferPointer<UInt8>) throws -> Void
   ) throws {
-    try roots.withFreshRoot { root in
+    try roots.withBorrowedRoot(observing: false, reportAuthDenial: reportAuthDenial) { root in
       try authenticateStoredDocument(root: root)
       try body(root)
     }
