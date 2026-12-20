@@ -45,7 +45,7 @@ class LazyQrFramePlayer extends StatefulWidget {
   /// Admission limit from the already validated response profile.
   final int maximumFrameCount;
 
-  /// Full visible dwell after each successful serial frame load.
+  /// Minimum visible dwell. The next read may overlap it.
   final Duration frameInterval;
 
   @override
@@ -78,6 +78,8 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
 
   QrFrame? _frame;
   Timer? _timer;
+  Timer? _prefetch;
+  QrFrame? _nextFrame;
   Timer? _preparingLabelDelay;
   _LoadRequest? _queuedLoad;
   bool _loadInFlight = false;
@@ -238,7 +240,15 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     if (rebuild && mounted) setState(() {});
   }
 
+  void _discardNext() {
+    _prefetch?.cancel();
+    _prefetch = null;
+    _nextFrame?.close();
+    _nextFrame = null;
+  }
+
   void _invalidate({required bool closeFrame}) {
+    _discardNext();
     _generation++;
     _timer?.cancel();
     _timer = null;
@@ -288,8 +298,6 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   void _startLoad(_LoadRequest request) {
     _loadInFlight = true;
     _pendingAutomatic = request.automatic;
-    _timer?.cancel();
-    _timer = null;
     unawaited(_load(request));
   }
 
@@ -323,14 +331,11 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     if (loaded != null) {
       if (!current || closed || failure != null) {
         loaded.close();
+      } else if (request.automatic && _timer != null) {
+        // A fast load never shortens the visible frame's dwell.
+        _nextFrame = loaded;
       } else {
-        final previous = _frame;
-        _frame = loaded;
-        _position = request.position;
-        _clearPreparingLabelDelay();
-        previous?.close();
-        setState(() {});
-        _scheduleTick();
+        _publish(loaded, request.position);
       }
     }
 
@@ -340,7 +345,11 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       _frame?.close();
       _frame = null;
       setState(() {});
-      _timer = Timer(widget.frameInterval, () => _queueOrStart(request));
+      _timer?.cancel();
+      _timer = Timer(widget.frameInterval, () {
+        _timer = null;
+        _queueOrStart(request);
+      });
     } else if (current && (failure != null || closed)) {
       _fail(
         rebuild: true,
@@ -363,33 +372,59 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     }
   }
 
+  void _publish(QrFrame frame, int position) {
+    final previous = _frame;
+    _frame = frame;
+    _position = position;
+    _clearPreparingLabelDelay();
+    previous?.close();
+    setState(() {});
+    _scheduleTick();
+  }
+
   void _scheduleTick() {
     _timer?.cancel();
+    _discardNext();
     if (_disposed || !_eligible || _failed || _frame == null) return;
-    _timer = Timer(widget.frameInterval, () {
-      _timer = null;
-      if (_disposed || !_eligible || _failed) return;
-      if (_sourceClosed()) {
-        _fail(rebuild: true, failure: const NativeFailure('response_closed'));
-        return;
-      }
-      if (_playing && _frameCount > 1) {
+    final position = (_position + 1) % (_frameCount + _repairFrameCount);
+    if (_playing && _frameCount > 1) {
+      // Only one read in flight and at most the visible and next matrices.
+      _prefetch = Timer(widget.frameInterval ~/ 2, () {
+        _prefetch = null;
+        if (_sourceClosed()) {
+          _fail(rebuild: true, failure: const NativeFailure('response_closed'));
+          return;
+        }
         _queueOrStart(
           _LoadRequest(
             source: widget.source,
             sourceSerial: _sourceSerial,
             generation: _generation,
-            position: (_position + 1) % (_frameCount + _repairFrameCount),
+            position: position,
             automatic: true,
           ),
         );
-      } else {
-        _scheduleTick();
+      });
+    }
+    _timer = Timer(widget.frameInterval, () {
+      _timer = null;
+      if (_disposed || !_eligible || _failed) return;
+      if (_sourceClosed() || (_nextFrame?.isClosed ?? false)) {
+        _fail(rebuild: true, failure: const NativeFailure('response_closed'));
+        return;
       }
+      if (!_playing || _frameCount == 1) {
+        _scheduleTick();
+      } else if (_nextFrame case final next?) {
+        _nextFrame = null;
+        _publish(next, position);
+      }
+      // A slow read publishes on completion and starts a fresh dwell.
     });
   }
 
   void _togglePlaying() {
+    _discardNext();
     if (_playing) {
       _playing = false;
       _timer?.cancel();
@@ -425,6 +460,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   void _showNext() => _showFrame(1);
 
   void _showFrame(int step) {
+    _discardNext();
     _playing = false;
     _timer?.cancel();
     _timer = null;
@@ -497,11 +533,13 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
                 size: side,
                 padding: widget.platePadding,
                 child: visible
-                    ? CustomPaint(
-                        painter: QrMatrixPainter(
-                          frame,
-                          quietZoneOutside: widget.platePadding,
-                          background: context.qrPlate,
+                    ? RepaintBoundary(
+                        child: CustomPaint(
+                          painter: QrMatrixPainter(
+                            frame,
+                            quietZoneOutside: widget.platePadding,
+                            background: context.qrPlate,
+                          ),
                         ),
                       )
                     : showPreparing
