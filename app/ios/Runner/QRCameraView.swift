@@ -260,16 +260,21 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
     IOSQrFrameCoordinator(
       submit: { [weak self] fragment, completion in
         guard let self else {
-          completion(IOSQrCameraResponse.error("camera_invalid_handle")); return
+          completion(IOSQrCameraResponse.error("camera_invalid_handle"), 0); return
         }
         guard let bridge = self.bridge else {
-          completion(IOSQrCameraResponse.error("camera_inactive")); return
+          completion(IOSQrCameraResponse.error("camera_inactive"), 0); return
         }
+        let epoch = self.adapter?.lease?.consumerEpoch ?? 0
         bridge.submitScanFrame(
-          cameraId: self.hostCameraId, handle: self.handle, fragment: fragment
-        ) { response in
-          completion(response)
+          cameraId: self.hostCameraId, consumerEpoch: epoch, handle: self.handle, fragment: fragment
+        ) { response, claim in
+          completion(response, claim)
         }
+      },
+      deliver: { [weak self] claim, delivered in
+        guard let self, let bridge = self.bridge else { return }
+        bridge.finishScanFrame(cameraId: self.hostCameraId, claim: claim, delivered: delivered)
       },
       emit: { [weak self] response, delivered in
         guard let self else { delivered(); return }
@@ -284,11 +289,6 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
             result: { _ in delivered() }
           )
         }
-      },
-      onResourceLimit: { [weak self] in
-        guard let self, let bridge = self.bridge else { return }
-        _ = bridge.rejectSharedSpendCameraResource(
-          cameraId: self.hostCameraId, handle: self.handle)
       },
       stop: { [weak self] in
         guard let self, let adapter = self.adapter else { return }
@@ -312,19 +312,6 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
         bridge.unifiedScans.awaitCameraStop(ownerTicket: ticket) { ok in
           if ok { stopped() } else { self.coordinator.invalidate() }
         }
-      },
-      nonASCIIFrame: { [weak self] in
-        guard let self else { return .fail }
-        if let lease = self.adapter?.lease, lease.cameraId == self.hostCameraId {
-          switch lease.purpose {
-          case VAULT_CAMERA_PURPOSE_UNIFIED: return .submit
-          case VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS: return .ignore
-          default: return .fail
-          }
-        }
-        if let bridge = self.bridge, bridge.addressScans.ownsHandle(self.handle) { return .ignore }
-        if let bridge = self.bridge, bridge.unifiedScans.ownsHandle(self.handle) { return .submit }
-        return .fail
       }
     )
   }

@@ -125,6 +125,14 @@ internal class AndroidUnifiedScanCoordinator(
         } catch (_: Exception) { return false } finally { bytes.fill(0) }
     }
 
+    /** Binds the capture record after the Rust frame owner already admitted it. */
+    fun cameraFrame(admission: CameraAdmission) {
+        scheduler.requireMain()
+        val current = operation?.takeIf { it.key.handle == admission.handle } ?: return
+        if (!foreground() || fault) return
+        captureForSource(current.key.id, current.key.handle, current.key.generation)?.let { current.capture = it }
+    }
+
     fun adopt(command: UnifiedScanCommand, completion: (Result<Map<String, Any?>>) -> Unit) {
         scheduler.requireMain()
         var current: Operation? = null
@@ -292,13 +300,6 @@ internal class AndroidUnifiedScanCoordinator(
     }
     fun cameraFailure(handle: String, code: VaultFailureCode) = scheduler.main {
         operation?.takeIf { it.key.handle == handle }?.let { reportFailure(it, VaultFailure(code)) }
-    }
-    fun unsupported(handle: String) = scheduler.main {
-        val current = operation?.takeIf { it.key.handle == handle && !fault } ?: return@main
-        if (phase(current) == UnifiedPhase.SCANNING) {
-            val marker = byteArrayOf(0xFF.toByte())
-            try { native.fragment(current.ticket, marker) } finally { marker.fill(0) }
-        }
     }
     fun unpublished(id: String) = scheduler.main {
         operation?.takeIf { it.key.id == id }?.let { current ->

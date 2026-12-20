@@ -41,7 +41,7 @@ internal object ScreenshotQrDecoder {
                     }
                 }
             operation = "decoded text"
-            Attempt(result.text?.let(CameraFramePolicy::lowercaseUr), null, operation)
+            Attempt(result.text?.let(::fixtureLowercaseUr), null, operation)
         } catch (failure: Throwable) {
             Attempt(null, failure, operation)
         } finally {

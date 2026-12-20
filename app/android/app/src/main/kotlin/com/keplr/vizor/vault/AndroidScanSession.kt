@@ -155,15 +155,6 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         }
     }
 
-    internal fun acceptUnifiedCamera(admission: CameraAdmission, bytes: ByteArray): Boolean =
-        activity.rustAdmission.transition { activity.unifiedScans.frame(admission, bytes) }
-
-    internal fun unsupportedUnifiedCamera(admission: CameraAdmission) =
-        activity.rustAdmission.transition { activity.unifiedScans.unsupported(admission.handle) }
-
-    internal fun acceptAddressCamera(admission: CameraAdmission, text: String): Boolean =
-        activity.rustAdmission.transition { activity.addressScans.acceptCandidate(admission.handle, text) }
-
     private fun deliverSharedSpendEvent(value: Map<String, Any?>) = activity.runOnUiThread {
         var selectedMailboxOwnsEvent = false
         if (value["kind"] == "sharedSpend") {
@@ -240,7 +231,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                     ?.let { VaultReviewScanRequest.parse(mapOf("version" to it["version"], "id" to it["id"])) }
                 val displayId = source?.get("displayId") as? String
                 val index = source?.get("index") as? Int
-                if (id != null && displayId != null && index != null && CameraFramePolicy.isValidHandle(displayId) &&
+                if (id != null && displayId != null && index != null && isValidHandle(displayId) &&
                     activity.sharedSpends.ownsRound(id)) {
                     val scope = host.nativeScope?.takeIf {
                         it.kind == ScopeKind.SHARED_SPEND && it.id == id && it.owner.isCurrent
@@ -411,7 +402,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             }
             "acknowledgeSigningScanHidden" -> {
                 val handle = source?.get("handle") as? String
-                if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle)) invalid()
+                if (!exact("handle") || handle == null || !isValidHandle(handle)) invalid()
                 else if (!retireDirectCapture(id, handle)) failed(VaultFailure(VaultFailureCode.STORAGE))
                 else {
                     val scope = cleanupScope
@@ -440,14 +431,14 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             "finishSharedSpend" -> {
                 val review = source?.get("reviewId") as? String
                 val binding = source?.get("binding") as? String
-                if (!exact("reviewId", "binding") || review == null || !CameraFramePolicy.isValidHandle(review) ||
-                    binding == null || !CameraFramePolicy.isValidHandle(binding)) invalid()
+                if (!exact("reviewId", "binding") || review == null || !isValidHandle(review) ||
+                    binding == null || !isValidHandle(binding)) invalid()
                 else {
                     val admission = result as? CredentialOperationAdmission
                     val scope = cleanupScope
                     if (admission == null || scope == null) failed(VaultFailure(VaultFailureCode.CANCELLED))
                     else activity.sharedSpends.finishRound(id, review, binding, admitted = {
-                        scope.credential = admission.admit(
+                        scope.credential = admission.admitNative(
                             { host.nativeScope === scope && scope.owner.isCurrent && scope.id == id },
                             {
                                 if (host.nativeScope === scope && scope.id == id) activity.nativeVault.cancel { cleanup ->
@@ -456,7 +447,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                             })
                     }) { outcome ->
                         outcome.fold(::reply) { error ->
-                            val refusal = (error as? VaultFailure)?.takeIf { admission.owner != null }?.signingRefusal(id)
+                            val refusal = (error as? VaultFailure)?.takeIf { admission.hasAdmittedOwner }?.signingRefusal(id)
                             if (refusal != null) reply(refusal) else failed(error)
                         }
                     }
@@ -464,7 +455,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             }
             "concealSharedSpendResponse" -> {
                 val display = source?.get("displayId") as? String
-                if (!exact("displayId") || display == null || !CameraFramePolicy.isValidHandle(display)) invalid()
+                if (!exact("displayId") || display == null || !isValidHandle(display)) invalid()
                 else {
                     activity.sharedSpends.concealRound(id, display) { outcome ->
                         // The round already stopped showing it, even when its cleanup then fails.
@@ -483,7 +474,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                 else if (exact() && !round && !capturedRound) {
                     finishClosed { result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id)) }
                 }
-                else if (exact("handle") && handle != null && CameraFramePolicy.isValidHandle(handle) &&
+                else if (exact("handle") && handle != null && isValidHandle(handle) &&
                     !round && !capturedRound && host.nativeScope == null && !activity.sharedSpends.hasOwner &&
                     !activity.sharedSpends.hasCleanupFault && currentCapture?.let { record ->
                         record.source.id == id && record.closedAndDrained && record.presentationReleased &&
@@ -493,7 +484,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                     } == true) {
                     result.success(SigningScanCancelOutcome(SigningScanCancelStatus.ABSENT, false).wire(id))
                 }
-                else if (exact("handle") && handle != null && CameraFramePolicy.isValidHandle(handle) &&
+                else if (exact("handle") && handle != null && isValidHandle(handle) &&
                     !round && !capturedRound && cleanupScope != null && !activity.sharedSpends.hasOwner &&
                     !activity.sharedSpends.hasCleanupFault && currentCapture?.let { record ->
                         record.source.id == id && !record.hasCleanupFault &&
@@ -514,7 +505,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                         }
                     }
                 }
-                else if (!exact("handle") || handle == null || !CameraFramePolicy.isValidHandle(handle) ||
+                else if (!exact("handle") || handle == null || !isValidHandle(handle) ||
                     (!round && !capturedRound && cleanupId == id && !activity.sharedSpends.ownsUnifiedRound(id, handle))) invalid()
                 else if (cleanupScope != null && currentCapture?.let { it.source.rootGeneration == cleanupScope.captureRootGeneration &&
                     it.source.id == id && it.currentHandle != handle } == true &&
@@ -557,7 +548,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
             }
             "cancelSharedSpendReview" -> {
                 val review = source?.get("reviewId") as? String
-                if (!exact("reviewId") || review == null || !CameraFramePolicy.isValidHandle(review)) invalid()
+                if (!exact("reviewId") || review == null || !isValidHandle(review)) invalid()
                 else activity.sharedSpends.cancelRoundReview(id, review) { outcome -> outcome.fold(
                     { retained ->
                         val deliver = { result.success(mapOf("version" to 1, "id" to id, "status" to "cancelled", "retained" to retained)) }

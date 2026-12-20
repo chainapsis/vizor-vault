@@ -424,6 +424,16 @@ class VaultCameraSnapshot(ctypes.Structure):
                 ("revision", ctypes.c_uint32), ("fault", ctypes.c_uint32)]
 
 
+class VaultCameraFrameResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("effects", ctypes.c_uint32),
+                ("reply", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+                ("ticket", ctypes.c_uint64), ("wake_ms", ctypes.c_uint64),
+                ("outcome", ctypes.c_uint32), ("error", ctypes.c_uint32),
+                ("error_status", ctypes.c_uint32), ("purpose", ctypes.c_uint32),
+                ("claim", ctypes.c_uint64), ("unique_fragments", ctypes.c_uint32),
+                ("expected_fragments", ctypes.c_uint32)]
+
+
 class RoundScanStatusResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("phase", ctypes.c_uint32),
                 ("unique_fragments", ctypes.c_uint32), ("expected_fragments", ctypes.c_uint32)]
@@ -1146,6 +1156,27 @@ def main():
     assert RoundScanResult.frame_state.offset == 44
     assert RoundScanResult.frame_reply.offset == 48
     assert ctypes.sizeof(VaultCameraSnapshot) == 40
+    assert ctypes.sizeof(VaultCameraFrameResult) == 64
+    assert [getattr(VaultCameraFrameResult, name).offset for name in (
+        "status", "effects", "reply", "flags", "ticket", "wake_ms", "outcome",
+        "error", "error_status", "purpose", "claim", "unique_fragments",
+        "expected_fragments",
+    )] == [0, 4, 8, 12, 16, 24, 32, 36, 40, 44, 48, 56, 60]
+    library.vault_camera_frame.argtypes = [
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_camera_frame.restype = VaultCameraFrameResult
+    library.vault_camera_frame_delivered.argtypes = [
+        ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint32,
+    ]
+    library.vault_camera_frame_delivered.restype = ctypes.c_uint32
+    unknown_frame = library.vault_camera_frame(0xDEAD, 1, None, 0)
+    assert (unknown_frame.status, unknown_frame.outcome, unknown_frame.claim) == (0, 1, 0)
+    oversize_unknown = library.vault_camera_frame(0xDEAD, 1, None, 128 * 1024 + 1)
+    assert (oversize_unknown.status, oversize_unknown.outcome,
+            oversize_unknown.claim) == (0, 1, 0)
+    assert library.vault_camera_frame_delivered(0xDEAD, 0, 1) == 0
+    assert library.vault_camera_frame_delivered(0xDEAD, 0, 99) == 1
     library.vault_unified_scan_adopt_address.argtypes = [ctypes.c_uint64]
     library.vault_unified_scan_adopt_address.restype = ctypes.c_uint32
     library.vault_unified_scan_adopt_round.argtypes = [ctypes.c_uint64]
@@ -2029,7 +2060,9 @@ def main():
                    "prepared Quantum-Safe address buffer, repeated reveal and malformed intent refusals",
                    "Quantum-Safe keys account QR buffer and fresh purpose-6 grant consumption",
                    "viewing install staged/cancelled/stale boundary", "round foreign/stale intake exclusion",
-                   "camera capture close then hidden ACK before review", "round exact binding and one-use finish",
+                   "camera capture close then hidden ACK before review",
+                   "camera frame result geometry, ignored unknown slot and input bound",
+                   "round exact binding and one-use finish",
                    "bounded response metadata and native mutable frames with paired free",
                    "policy and security log ABI calls"],
     }, indent=2) + "\n")

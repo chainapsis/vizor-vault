@@ -754,6 +754,17 @@ enum {
 #define VAULT_CAMERA_FRAME_PAUSED 2u
 #define VAULT_CAMERA_FRAME_PROGRESS 3u
 #define VAULT_CAMERA_FRAME_TERMINAL 4u
+#define VAULT_CAMERA_FRAME_BUSY 5u
+#define VAULT_CAMERA_FRAME_DUPLICATE 6u
+#define VAULT_CAMERA_FRAME_UNSUPPORTED 7u
+#define VAULT_CAMERA_FRAME_FATAL 8u
+#define VAULT_CAMERA_FRAME_ERROR 9u
+#define VAULT_CAMERA_FRAME_ERROR_NONE 0u
+#define VAULT_CAMERA_FRAME_ERROR_INVALID_FRAME 1u
+#define VAULT_CAMERA_FRAME_ERROR_RESOURCE_LIMIT 2u
+#define VAULT_CAMERA_FRAME_ERROR_NATIVE 3u
+#define VAULT_CAMERA_FRAME_DELIVERY_DELIVERED 1u
+#define VAULT_CAMERA_FRAME_DELIVERY_FAILED 2u
 #define VAULT_PRIVACY_BIND 1u
 #define VAULT_PRIVACY_PROTECT 2u
 #define VAULT_PRIVACY_OBSERVE 3u
@@ -1657,6 +1668,38 @@ typedef struct VaultCameraSnapshot {
 VaultCameraSnapshot vault_camera_snapshot(uint64_t camera);
 VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
     uint64_t now_ms, uint32_t facts);
+
+/* S8d frame policy owner. vault_camera_frame accepts one decoded QR text for
+ * the exact live camera id and consumer epoch. The reply is authoritative for
+ * this call: it applies the one bounded fragment (4096 bytes), UTF-8/ASCII and
+ * uppercase-UR normalization, purpose-specific non-ASCII/oversize decisions,
+ * consecutive duplicate suppression, epoch-gated flow intake, fatal-frame
+ * classification and a single-flight delivery claim. No live phase read
+ * replaces the reply. Ignored/paused/busy/duplicate/skip decisions carry
+ * claim=0; every delivered outcome carries a nonzero claim that native
+ * acknowledges exactly once with vault_camera_frame_delivered after it applies
+ * or emits the result. Delivery failure releases the duplicate hash so the same
+ * static QR can be read again. The first 32 bytes match VaultLifecycleResult
+ * and feed the same native lifecycle driver. */
+typedef struct VaultCameraFrameResult {
+  uint32_t status; /* VaultNativeStatus value */
+  uint32_t effects; /* lifecycle effects for the routed flow */
+  uint32_t reply; /* lifecycle reply */
+  uint32_t flags; /* lifecycle flags */
+  uint64_t ticket; /* lifecycle ticket, when any */
+  uint64_t wake_ms; /* lifecycle wake */
+  uint32_t outcome; /* VAULT_CAMERA_FRAME_*; 1 ignored, 2 paused, 3 progress, 4 terminal, 5 busy, 6 duplicate, 7 unsupported, 8 fatal, 9 error */
+  uint32_t error; /* VAULT_CAMERA_FRAME_ERROR_* for FATAL */
+  uint32_t error_status; /* VaultNativeStatus for round ERROR */
+  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* admitted purpose or 0 */
+  uint64_t claim; /* nonzero exact in-flight delivery claim */
+  uint32_t unique_fragments; /* request-review progress when routed */
+  uint32_t expected_fragments; /* request-review progress when routed */
+} VaultCameraFrameResult;
+VaultCameraFrameResult vault_camera_frame(uint64_t camera,
+    uint64_t consumer_epoch, const uint8_t *bytes, size_t len);
+uint32_t vault_camera_frame_delivered(uint64_t camera, uint64_t claim,
+    uint32_t delivered);
 
 /* Biometric settings, policy writes and wallet settings. These calls are
  * additive: they are inert with no live settings flow on the registered

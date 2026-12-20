@@ -17,6 +17,7 @@ internal enum class VaultFailureCode {
     BINDING_MISMATCH,
     MIXED_PURPOSE,
     SIGNING_FAILED,
+    SCREEN_CAPTURE_ACTIVE, RECOVERY_SCREENSHOT_EXPOSURE,
 }
 
 // Stable codes only: provider exception messages can contain private metadata.

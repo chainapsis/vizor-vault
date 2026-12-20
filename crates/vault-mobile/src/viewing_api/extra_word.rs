@@ -2299,5 +2299,101 @@ pub extern "C" fn vault_extra_word_effects_done(
     })
 }
 
+/// Reads the selected wallet's protected payload for the active extra-word
+/// context. The context token stays inside Rust; only the 80-byte record is
+/// returned for the one synchronous prepare call.
+#[cfg(target_os = "android")]
+pub(crate) fn selected_payload_for_native(
+    ticket: u64,
+    root: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+    if root.len() != 64 {
+        return Err(VaultNativeStatus::InvalidInput);
+    }
+    let token = {
+        let Ok(owner) = healthy_lock() else {
+            return Err(VaultNativeStatus::Internal);
+        };
+        let Some(flow) = owner
+            .extra_word
+            .flow
+            .as_ref()
+            .filter(|flow| flow.ticket == ticket && flow.active() && !flow.retired)
+        else {
+            return Err(VaultNativeStatus::InvalidHandle);
+        };
+        let Some(token) = flow.context_token.as_ref() else {
+            return Err(VaultNativeStatus::InvalidHandle);
+        };
+        Zeroizing::new(**token)
+    };
+    let fields: [&[u8]; 8] = [root, &[], &[], &[], &[], &[], token.as_slice(), &[]];
+    let mut input = Zeroizing::new(Vec::with_capacity(32 + root.len() + token.len()));
+    for field in fields {
+        input.extend_from_slice(&(field.len() as u32).to_be_bytes());
+        input.extend_from_slice(field);
+    }
+    // SAFETY: input is a live bounded encoding of command 5 fields.
+    let finish = unsafe { crate::vault_wallet_call(5, input.as_ptr(), input.len()) };
+    let status = finish.status;
+    let buffer = finish.response;
+    let parsed = if status == VaultNativeStatus::Ok && !buffer.data.is_null() && buffer.len <= 4096
+    {
+        // SAFETY: finish owns this live response buffer.
+        let raw = unsafe { std::slice::from_raw_parts(buffer.data, buffer.len) };
+        let bytes = Zeroizing::new(raw.to_vec());
+        parse_selected_payload(bytes.as_slice())
+    } else {
+        Err(VaultNativeStatus::Internal)
+    };
+    // SAFETY: exact allocation returned by vault_wallet_call, freed once.
+    unsafe { crate::vault_mobile_free(buffer) };
+    parsed
+}
+
+#[cfg(target_os = "android")]
+fn parse_selected_payload(bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+    if bytes.len() < 56 {
+        return Err(VaultNativeStatus::Internal);
+    }
+    let code = u32::from_be_bytes(
+        bytes[..4]
+            .try_into()
+            .map_err(|_| VaultNativeStatus::Internal)?,
+    );
+    match code {
+        0 => {}
+        6 => return Err(VaultNativeStatus::ViewingStale),
+        7 => return Err(VaultNativeStatus::Pending),
+        _ => return Err(VaultNativeStatus::Internal),
+    }
+    let mut cursor = 44usize;
+    let mut extra = Zeroizing::new(Vec::new());
+    for index in 0..3 {
+        let end = cursor.checked_add(4).ok_or(VaultNativeStatus::Internal)?;
+        if end > bytes.len() {
+            return Err(VaultNativeStatus::Internal);
+        }
+        let len = u32::from_be_bytes(
+            bytes[cursor..end]
+                .try_into()
+                .map_err(|_| VaultNativeStatus::Internal)?,
+        ) as usize;
+        cursor = end;
+        let field_end = cursor.checked_add(len).ok_or(VaultNativeStatus::Internal)?;
+        if field_end > bytes.len() {
+            return Err(VaultNativeStatus::Internal);
+        }
+        if index == 2 {
+            extra.extend_from_slice(&bytes[cursor..field_end]);
+        }
+        cursor = field_end;
+    }
+    if cursor != bytes.len() || extra.len() != PAYLOAD_BYTES {
+        return Err(VaultNativeStatus::Internal);
+    }
+    Ok(extra)
+}
+
 #[cfg(test)]
 mod tests;

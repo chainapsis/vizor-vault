@@ -53,7 +53,7 @@ internal object TwoAppResponseCaptureCycle {
         val match = multipartUrPattern.matchEntire(frame) ?: return false
         return match.groupValues[1].toIntOrNull() == expectedIndex &&
             match.groupValues[2].toIntOrNull() == total &&
-            CameraFramePolicy.fragmentError(frame) == null
+            E2ECameraFixturePolicy.fragmentError(frame) == null
     }
 }
 
@@ -121,7 +121,7 @@ internal class TwoAppSigningContract private constructor(
             require(frames.size in 1..128) { "invalid_frame_count" }
             frames.forEach { frame ->
                 require(frame.length in 1..4096 && urPattern.matches(frame)) { "invalid_ur_frame" }
-                require(CameraFramePolicy.fragmentError(frame) == null) { "invalid_ur_frame" }
+                require(E2ECameraFixturePolicy.fragmentError(frame) == null) { "invalid_ur_frame" }
             }
             return frames.toList()
         }
@@ -221,7 +221,7 @@ internal class TwoAppSigningContract private constructor(
                 require(match.groupValues[1].toInt() == index + 1 && match.groupValues[2].toInt() == 3) {
                     "invalid_response_frame_order"
                 }
-                require(CameraFramePolicy.fragmentError(frame) == null) { "invalid_response_frame" }
+                require(E2ECameraFixturePolicy.fragmentError(frame) == null) { "invalid_response_frame" }
                 require(shaPattern.matches(hashes[index])) { "invalid_screenshot_hash" }
             }
         }

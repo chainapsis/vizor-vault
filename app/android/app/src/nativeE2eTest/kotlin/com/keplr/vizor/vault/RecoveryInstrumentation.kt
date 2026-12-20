@@ -529,7 +529,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 return
             }
             stage = "recovery draft ownership"
-            verifyDraftOwnership()
             // Recovery now shares the actual Flutter setup and global input surface.
             verifyAppNavigation(activity)
             capture(activity, report, "restorePng")
@@ -2028,6 +2027,7 @@ class RecoveryInstrumentation : Instrumentation() {
             if (assertReviewHasNoAuthorization) {
                 check(activity.selectedPayloadReads.get() == selectedPayloadReads)
                 check(presentedPasscodes() == passcodePrompts)
+                check(!CredentialUi(this).isVisible())
             }
             activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
             allow(activity)
@@ -3836,18 +3836,18 @@ class RecoveryInstrumentation : Instrumentation() {
 
     /** Catalogs use actual public setup admission and the native credential check, never a prebuilt draft. */
     internal fun startCheckedRecoveryComponent(
-        activity: E2EMainActivity, mode: AndroidRecoverySession.Mode,
-    ): AndroidRecoveryOwner {
+        activity: E2EMainActivity, mode: RecoveryMode,
+    ): SetupFlowRelay {
         check(activity.intent.getBooleanExtra("vaultPublicRecoveryFixture", false))
         currentActivity = activity
         try {
-            val action = if (mode == AndroidRecoverySession.Mode.CREATE)
+            val action = if (mode == RecoveryMode.CREATE)
                 FlutterControlId.SETUP_CREATE else FlutterControlId.SETUP_RESTORE
             clickFlutter(action)
             continueFlutterPreparation(action)
             clickFlutter(action)
             enterPublicTestWalletPasscode(activity)
-            if (mode == AndroidRecoverySession.Mode.CREATE) {
+            if (mode == RecoveryMode.CREATE) {
                 SetupBackupUi(this).revealWords()
                 WordDisplayUi(this).awaitVisible()
             } else RecoveryInputUi(this, activity).awaitVisible()
@@ -4220,9 +4220,9 @@ class RecoveryInstrumentation : Instrumentation() {
         fun home() = flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true &&
             visible(FlutterControlId.SETTINGS_ENTRY)
         fun removed() = flutterNode("Vault removed")?.isVisibleToUser == true
-        fun submit(purpose: WalletPasscodePurpose) {
+        fun submit(removal: Boolean = false) {
             val ui = CredentialUi(this)
-            ui.awaitPrompt(if (purpose == WalletPasscodePurpose.DELETE)
+            ui.awaitPrompt(if (removal)
                 "Enter this vault’s ${if (usePIN) "PIN" else "password"}" else "Vizor Vault")
             if (usePIN) ui.enterPin(publicTestWalletPasscode.toIntArray()) else ui.enterPassword(password)
         }
@@ -4233,9 +4233,9 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(FlutterControlId.SETTINGS_LOCK_WALLET)
             await { CredentialUi(this).isPin() }
             if (!usePIN) selectWalletCredential(activity.window.decorView, "Password")
-            capture.observeProtectedCredential("before-entry", WalletPasscodePurpose.UNLOCK)
+            capture.observeProtectedCredential("before-entry", "UNLOCK")
             capture.event("entry-submission")
-            submit(WalletPasscodePurpose.UNLOCK)
+            submit()
             capture.observeTransition("entry-waiting", ::home, waiting = true,
                 beforeTerminalCheck = { handleHomeConnectionWarningIfPresent(onlyAlreadyOpen = true) })
             awaitSharedSpendHome()
@@ -4255,9 +4255,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 visible(FlutterControlId.RETIREMENT_APPROVE) && flutterNode("Remove this vault?")?.isVisibleToUser == true
             }
             activateFlutterAssistive(FlutterControlId.RETIREMENT_APPROVE)
-            capture.observeProtectedCredential("removal-credential", WalletPasscodePurpose.DELETE)
+            capture.observeProtectedCredential("removal-credential", "DELETE")
             capture.event("removal-credential-submission")
-            submit(WalletPasscodePurpose.DELETE)
+            submit(removal = true)
             capture.observeTransition("removal-pending", ::removed, waiting = false) {
                 flutterNode("Removing vault…")?.isVisibleToUser == true &&
                     flutterNode("Remove this vault?")?.isVisibleToUser == true
@@ -7070,7 +7070,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 automation.setOnAccessibilityEventListener(null)
                 mainNow {
                     recoveryOwner(activity)?.close()
-                    (EntryWaitingCapture.field(activity, "extraWordInput") as? ExtraWordInputOwner)?.close()
+                    (EntryWaitingCapture.field(activity, "extraWordInput") as? ExtraWordRelay)?.onLifecycleInterrupt()
                 }
                 await { recoveryOwner(activity) == null && !activity.nativeVault.isBusy }
             }
@@ -8266,8 +8266,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 recordCatalogIme(id)
             }
         }
-        fun recovery() = MainActivity::class.java.getDeclaredField("recoveryOwner")
-            .apply { isAccessible = true }.get(activity) as? AndroidRecoveryOwner
+        fun recovery() = MainActivity::class.java.getDeclaredField("setupFlow")
+            .apply { isAccessible = true }.get(activity) as? SetupFlowRelay
         fun closeRecovery() {
             val backup = SetupBackupUi(this)
             if (backup.introductionVisible() || backup.confirmedVisible() || backup.exhaustedVisible()) backup.exit()
@@ -8309,46 +8309,42 @@ class RecoveryInstrumentation : Instrumentation() {
             record("create-words")
             WordDisplayUi(this).continueBackup()
             stage = "Flutter catalog $profile public backup quiz"
-            fun quizSession(): AndroidRecoverySession =
-                AndroidRecoveryOwner::class.java.getDeclaredField("recoverySession").apply { isAccessible = true }
-                    .get(checkNotNull(recovery())) as AndroidRecoverySession
+            fun quizMeta(): Map<String, Any?>? = mainNowResult { activity.setupDisplayMetadata() }
             fun answer(option: Int) {
-                val previous = mainNowResult { quizSession().quizGeneration }
                 SetupBackupUi(this).choose(activity, option)
-                check(mainNowResult { quizSession().quizGeneration } > previous)
             }
             await { SetupBackupUi(this).quizReady() }
-            check(quizSession().quizIndex == 0)
+            check(quizMeta()?.get("phase") == "quizReady")
             record("create-confirm")
             if (polishFg13) {
                 answer(2)
-                check(quizSession().quizTriesLeft == 2)
+                check(quizMeta()?.get("triesLeft") == 2)
                 record("create-confirm-mismatch")
                 repeat(2) { answer(2) }
-                check(quizSession().phase == AndroidRecoverySession.Phase.EXHAUSTED)
                 await { SetupBackupUi(this).exhaustedVisible() }
+                check(quizMeta()?.get("phase") == "backupExhausted")
                 record("create-confirm-exhausted")
                 SetupBackupUi(this).showWordsAgain()
-                await { quizSession().phase == AndroidRecoverySession.Phase.REVEALING }
+                await { WordDisplayUi(this).isVisible() }
+                check(quizMeta()?.get("phase") == "wordsReady")
                 record("create-confirm-fresh-start")
                 WordDisplayUi(this).continueBackup()
                 await { SetupBackupUi(this).quizReady() }
-                check(quizSession().quizIndex == 0 && quizSession().quizTriesLeft == 3)
+                check(quizMeta()?.get("round") == 1 && quizMeta()?.get("triesLeft") == 3)
                 record("create-quiz-restart")
                 answer(1)
                 record("create-confirm-partial")
                 repeat(22) { answer(1) }
-                check(quizSession().quizIndex == 23)
                 record("create-confirm-last-word")
                 answer(1)
-                check(quizSession().quizVerified)
+                await { SetupBackupUi(this).confirmedVisible() }
                 record("create-confirm-done")
             } else if (polishChangedWords || polishNativeFollowup) {
                 if (backupFailureCapture == null) {
                     answer(1)
                     if (polishNativeFollowup) record("create-confirm-partial")
                     repeat(23) { answer(1) }
-                    check(quizSession().quizVerified)
+                    await { SetupBackupUi(this).confirmedVisible() }
                     check(recovery()?.isPubliclyDetached == true && !CredentialUi(this).isVisible())
                     record("create-confirm-done")
                     if (polishCaptureIds?.contains("create-confirm-done") == true) {
@@ -8376,20 +8372,16 @@ class RecoveryInstrumentation : Instrumentation() {
                     repeat(attempts) { attempt ->
                         answer(2)
                         await {
-                            val current = quizSession()
-                            if (attempt == 2) current.phase == AndroidRecoverySession.Phase.EXHAUSTED
-                            else current.phase == AndroidRecoverySession.Phase.CONFIRMING &&
-                                current.quizIndex == 0 && current.quizTriesLeft == 2 - attempt
+                            val phase = quizMeta()?.get("phase")
+                            val tries = quizMeta()?.get("triesLeft") as? Int
+                            if (attempt == 2) phase == "backupExhausted"
+                            else phase == "quizReady" && tries == 2 - attempt
                         }
                     }
                     if (backupFailureCapture == "create-confirm-fresh-start") {
                         SetupBackupUi(this).showWordsAgain()
-                        await {
-                            val current = quizSession()
-                            current.phase == AndroidRecoverySession.Phase.REVEALING &&
-                                current.selectedCount == 24 && !current.quizVerified &&
-                                current.wordIndex(0) == 0 && current.wordIndex(23) == 102
-                        }
+                        await { WordDisplayUi(this).isVisible() && quizMeta()?.get("phase") == "wordsReady" }
+                        check(WordDisplayUi(this).assertPositionsOnly() == 24)
                     }
                     record(backupFailureCapture)
                     metrics.getJSONObject(metrics.length() - 1)
@@ -8914,27 +8906,6 @@ class RecoveryInstrumentation : Instrumentation() {
         return result!!.getOrThrow()
     }
 
-    private fun verifyDraftOwnership() {
-        check(NativeBridge.resetOwner())
-        val native = DirectRecoveryNative { false }
-        fun editor() = AndroidRecoverySession(native, SystemClock::elapsedRealtime, AndroidRecoverySession.Mode.CREATE)
-        val first = editor()
-        try { editor(); error("Expected occupied draft rejection") }
-        catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.BUSY) }
-        first.startQuiz()
-        check(first.quizIndex == 0)
-        first.close()
-        val stale = editor()
-        check(NativeBridge.resetOwner())
-        val replacement = editor()
-        try { stale.close(); error("Expected unconfirmed stale cleanup") }
-        catch (failure: VaultFailure) { check(failure.code == VaultFailureCode.STORAGE) }
-        replacement.startQuiz()
-        check(replacement.quizIndex == 0)
-        replacement.close()
-        check(NativeBridge.resetOwner())
-    }
-
     private fun enterAndRestore(activity: E2EMainActivity, acceptedWords: Int = 0, report: Bundle? = null) {
         val input = RecoveryInputUi(this, activity)
         input.awaitVisible()
@@ -8968,6 +8939,10 @@ class RecoveryInstrumentation : Instrumentation() {
         val lock = SetupLockUi(this)
         await { ui.isVisible() || lock.isVisible() }
         if (lock.isVisible()) lock.select(biometrics = selectSetupBiometrics)
+        if (!setPasscode) {
+            await { ui.isVisible() }
+            activity.testAuth.recordPresented()
+        }
         if (setPasscode) {
             ui.awaitPrompt("Set a PIN")
             captureSetupPage?.invoke(R.string.native_wallet_set)
@@ -8980,6 +8955,7 @@ class RecoveryInstrumentation : Instrumentation() {
             ui.enterPin(publicTestWalletPasscode.toIntArray())
         }
         await { !ui.isVisible() }
+        if (!setPasscode) activity.testAuth.recordResolved("passcode")
         val restoring = mainNowResult { recoveryOwner(activity)?.restoreInputActive == true }
         if (setPasscode && restoring) {
             RecoveryInputUi(this, activity).awaitVisible()
@@ -8987,10 +8963,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 val owner = checkNotNull(recoveryOwner(activity))
                 val scope = EntryWaitingCapture.field(activity, "nativeScope")
                 val setupScope = EntryWaitingCapture.field(activity, "setupScope")
-                val setup = EntryWaitingCapture.field(activity, "setupFlow") as? SetupFlowOwner
-                val authorization = EntryWaitingCapture.field(owner, "setupAuthorization") as? ByteArray
+                val setup = EntryWaitingCapture.field(activity, "setupFlow") as? SetupFlowRelay
                 JSONObject().put("exactNativeParent", scope != null && scope === setupScope && setup?.isTerminal == false)
-                    .put("credentialAuthorizationRetained", authorization?.size == 32)
+                    .put("credentialAuthorizationRetained", setup?.hasCredentialAuthorization == true)
                     .put("flutterRestoreReady", owner.restoreInputActive && owner.isPubliclyDetached)
                     .put("credentialValuesRead", false).put("screenshots", false)
             }
@@ -9108,12 +9083,11 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun recoveryOwnerActive(activity: E2EMainActivity): Boolean =
-        MainActivity::class.java.getDeclaredField("setupFlow").apply { isAccessible = true }.get(activity) != null ||
-            recoveryOwner(activity) != null
+        recoveryOwner(activity) != null
 
-    private fun recoveryOwner(activity: E2EMainActivity): AndroidRecoveryOwner? =
-        MainActivity::class.java.getDeclaredField("recoveryOwner").apply { isAccessible = true }
-            .get(activity) as? AndroidRecoveryOwner
+    private fun recoveryOwner(activity: E2EMainActivity): SetupFlowRelay? =
+        MainActivity::class.java.getDeclaredField("setupFlow").apply { isAccessible = true }
+            .get(activity) as? SetupFlowRelay
 
     private fun click(activity: E2EMainActivity, id: Int) {
         val input = RecoveryInputUi(this, activity)

@@ -50,6 +50,7 @@ pub(crate) use intake::adopt_unified_ticket_supported_locked;
 pub(crate) use intake::camera_stopped_locked;
 pub(super) use intake::replay_unified_first_fragment;
 pub(crate) use intake::scan_begin_supported;
+pub(crate) use intake::scan_frame_for_epoch;
 pub use intake::{
     acknowledge_hidden, camera_stopped, cancel_intake, scan_begin, scan_frame, scan_status,
 };

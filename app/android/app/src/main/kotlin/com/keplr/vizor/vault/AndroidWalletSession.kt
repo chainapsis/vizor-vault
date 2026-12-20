@@ -1,10 +1,8 @@
 package com.keplr.vizor.vault
-
 import com.keplr.vizor.vault.MainActivity.NativeScope
 import com.keplr.vizor.vault.MainActivity.ScopeKind
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.atomic.AtomicLong
-
 /**
  * Coordinates shared scopes, session delivery, network changes and lock settlement.
  * Rust owns session transitions. The Activity keeps its live scopes and presenters.
@@ -18,32 +16,30 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     protected abstract val requestKeepAwake: AndroidRequestKeepAwakeController
     protected abstract val qrPresentation: QrPresentationController
     protected abstract val privateWorkEffects: PrivateWorkEffects
-    protected abstract val recoveryOwner: AndroidRecoveryOwner?
-    protected abstract var walletFlow: AndroidWalletFlow?
-    protected abstract var biometricConfiguration: BiometricConfigurationOwner<NativeScope>?
+    protected abstract var walletFlow: NativeWalletAction?
     protected abstract val wordDisplay: WordDisplayOwner?
-    protected abstract val extraWordInput: ExtraWordInputOwner?
+    protected abstract val extraWordInput: ExtraWordRelay?
+    protected abstract val additionFlow: AdditionRelay?
     protected abstract val phraseStarting: Boolean
     protected abstract val recoveryStarting: Boolean
     protected abstract var accountRevealId: String?
-    protected abstract var accountObservation: AccountRevealObservationOwner?
+    protected abstract var accountObservation: NativeRevealRelay?
+    protected abstract var activeSwitch: NativeSwitchRelay?
     protected abstract var accountDisplayId: String?
     protected abstract val accountHandler: android.os.Handler
     protected abstract val custodyFault: Boolean
     protected abstract val isForeground: Boolean
-    protected abstract val setupFlow: SetupFlowOwner?
+    protected abstract val setupFlow: SetupFlowRelay?
     protected abstract val setupBeginPending: Boolean
     protected abstract val credentialOperations: CredentialOperationRegistry?
     protected abstract val credentialOperationChannel: CredentialOperationChannel?
     protected abstract val launchDrawHold: LaunchDrawHold?
     protected abstract val appPrivacyCover: AppPrivacyCover
     protected abstract fun coverReviewDisplay(): Unit
-    protected abstract fun cancelBiometricConfigurationForLifecycle(): Unit
-
     private var sessionDeliveryFailed = false
-
     fun reserveScope(kind: ScopeKind, id: String, purpose: Admit = Admit.START,
-        preserveSetupInterruption: Boolean = false): NativeScope {
+        preserveSetupInterruption: Boolean = false,
+        existingWork: PrivateWorkRegistration? = null): NativeScope {
         // Resetting an idle session also runs while the Activity leaves the foreground.
         activity.admissionRefusal(purpose, if (kind == ScopeKind.GENERIC) AdmissionFact.FOREGROUND else 0)
             ?.let { throw VaultFailure(it) }
@@ -64,7 +60,12 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> PrivateWorkCode.CREDENTIAL
                 else -> null
             }
-            if (workKind != null && bindScopeWork(it, workKind) == null) {
+            val bound = if (existingWork != null) {
+                privateWorkEffects.adopt(existingWork, it.owner,
+                    dispatch = { task -> activity.runOnUiThread { task() } },
+                    protect = { appPrivacyCover.protectForOsTransition() })
+            } else workKind == null || bindScopeWork(it, workKind) != null
+            if (!bound) {
                 it.owner.close()
                 if (nativeScope === it) nativeScope = null
                 throw VaultFailure(VaultFailureCode.BUSY)
@@ -75,12 +76,12 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         privateWorkEffects.bind(workKind, scope.owner,
                 dispatch = { task -> activity.runOnUiThread { task() } },
                 protect = { appPrivacyCover.protectForOsTransition() },
-                retire = { reason -> if (nativeScope === scope) when (scope.kind) {
+                retire = { reason -> if (nativeScope === scope) {
+                    val revocation = credentialRevocation(reason)
+                    when (scope.kind) {
                     ScopeKind.RECOVERY -> {
-                        val parent = setupFlow?.takeIf { _ -> setupScope === scope }
-                        if (parent == null) finishScope(scope, reason != PrivateWorkRetirement.UNKNOWN)
-                        else parent.cancel(if (reason == PrivateWorkRetirement.UNKNOWN) VaultFailureCode.STORAGE
-                            else VaultFailureCode.RECOVERY_INTERRUPTED)
+                        scope.credential?.retire(revocation)
+                        activity.setupSession.onScopeRetired(scope, reason)
                     }
                     ScopeKind.ACCOUNT -> {
                         coverAccountDisplay()
@@ -88,20 +89,23 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                         accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to scope.id))
                         if (accountRevealId == scope.id) {
                             accountRevealId = null
-                            activity.nativeVault.cancel { cleanup -> finishScope(scope, cleanup.isSuccess) }
+                            activity.nativeVault.cancelForLifecycle(revocation) { cleanup -> finishScope(scope, cleanup.isSuccess) }
                         }
                     }
-                    ScopeKind.PHRASE -> wordDisplay?.interrupt()
+                    ScopeKind.PHRASE -> {
+                        scope.credential?.retire(revocation)
+                        wordDisplay?.interrupt()
+                    }
                     ScopeKind.WALLET, ScopeKind.NETWORK, ScopeKind.PASSPHRASE -> {
-                        scope.credential?.retire(if (reason == PrivateWorkRetirement.LOCK) "lock" else "background")
+                        scope.credential?.retire(revocation)
                         if (scope.kind == ScopeKind.WALLET) {
                             walletFlow?.close()
-                            if (biometricConfiguration?.scope === scope) cancelBiometricConfigurationForLifecycle()
-                        } else if (scope.kind == ScopeKind.PASSPHRASE) extraWordInput?.close()
+                            if (credentialOperations?.hasPrivateWork == true) credentialOperations?.retire("lock")
+                            activity.setupSession.onScopeRetired(scope, reason)
+                        } else if (scope.kind == ScopeKind.PASSPHRASE) activity.setupSession.onScopeRetired(scope, reason)
                     }
                     else -> activity.scanSession.interruptScanOwners()
-                } })
-
+                } } })
     fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) {
         if (nativeScope !== scope) { runCatching(delivery); return }
         // This helper is terminal only: exact native cleanup and hidden ACK
@@ -121,13 +125,11 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         val scope = nativeScope?.takeIf { it.kind == kind && it.id == id }
         if (scope != null) finishScope(scope, verified, delivery) else delivery()
     }
-
     fun showWalletLockFailureGuidance() {
         launchDrawHold?.close()
         appPrivacyCover.safeReturn()
         if (credentialOperationChannel != null) publishSessionState()
     }
-
     fun sessionDeliveryDidFail() {
         if (sessionDeliveryFailed) return
         // Terminal transport binding failure, not a second session authority.
@@ -146,13 +148,11 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         if (!delivered) sessionDeliveryDidFail()
         return delivered && !sessionDeliveryFailed
     }
-
     fun publishSessionRetirement(publicFramePainted: Boolean = false) {
         if (!publicFramePainted || !isForeground || appPrivacyCover.held)
             appPrivacyCover.selectionTransition(selectionRetired = true)
         if (credentialOperationChannel != null) publishSessionState()
     }
-
     /** What a user Lock may join. It needs the OS foreground, not an admission. */
     override fun lifecycleFacts(): Int {
         val gate = AndroidVaultStorageGate.process
@@ -163,7 +163,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             bit(AdmissionFact.UNREGISTERED, credentialOperations?.hasPrivateWork == true && !privateWorkEffects.hasWork) or
             bit(AdmissionFact.UNCOVERED, isForeground && !appPrivacyCover.held)
     }
-
     /** Runs one effect of a lifecycle result. Rust chose it and its order. */
     override fun lifecycleEffect(effect: Int) {
         when (effect) {
@@ -176,10 +175,8 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
             LifecycleEffect.END_OWNERS -> {
                 walletFlow?.close()
-                activity.setupSession.interruptSetupFlow()
-                recoveryOwner?.interrupt()
+                activity.setupSession.onLifecycleOwnersEnd()
                 wordDisplay?.interrupt()
-                extraWordInput?.close()
                 activity.scanSession.interruptScanOwners()
             }
             LifecycleEffect.STOP -> activity.stopProtectedWork()
@@ -196,14 +193,18 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             LifecycleEffect.UNIFIED_CHANGED ->
                 activity.unifiedScans.effect(effect)
             LifecycleEffect.PERMISSION_CHANGED -> activity.scanSession.permissionChanged()
+            LifecycleEffect.SETUP_CHANGED -> activity.setupSession.dispatchNativeOwnerEffects()
+            LifecycleEffect.CREDENTIAL_CHANGED -> {
+                activity.setupSession.dispatchNativeCredentialChanged()
+                accountObservation?.nativeChanged()
+                activeSwitch?.nativeChanged()
+            }
             else -> activity.addressScans.effect(effect)
         }
     }
-
     override fun lifecycleDrainApplied() {
         activity.nativeVault.lifecycleDrainApplied()
     }
-
     fun lockWallet(result: MethodChannel.Result, publicFramePainted: Boolean) =
         activity.lifecycleDriver.request(LifecycleEvent.USER_LOCK, if (publicFramePainted) 1 else 0) { reply ->
             when (reply) {
@@ -213,7 +214,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 else -> result.error("vault_storage", "Wallet lock did not complete.", null)
             }
         }
-
     fun runtimeNetworkState(): Map<String, Any> {
         val bytes = NativeBridge.networkState()
         require(bytes.size == 16)
@@ -224,7 +224,6 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         require(network in setOf(1, 2) && epoch > 0)
         return mapOf("version" to 1, "network" to network, "epoch" to epoch)
     }
-
     fun switchNetwork(target: VaultNetwork, expectedSession: ByteArray, result: MethodChannel.Result) {
         val credentialAdmission = result as? CredentialOperationAdmission
         if (credentialAdmission == null) {
@@ -232,8 +231,24 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             result.error("vault_unavailable", "Network authorization is unavailable.", null)
             return
         }
-        val scope = try { reserveScope(ScopeKind.NETWORK, credentialAdmission.operation) }
+        val switchWork = privateWorkEffects.begin(PrivateWorkCode.CREDENTIAL) {
+            activeSwitch?.cancel(ProtectedReason.BACKGROUND)
+        }
+        val relay = switchWork?.let { work ->
+            NativeSwitchRelay(
+                ticket = work.ticket,
+                nowMs = android.os.SystemClock::elapsedRealtime,
+                apply = { res -> activity.runOnUiThread { activity.lifecycleDriver.applyResult(res) } },
+            ).also {
+                activeSwitch = it
+                it.begin(target.wire.toInt(), activity.admissionFacts())
+            }
+        }
+        val scope = try { reserveScope(ScopeKind.NETWORK, credentialAdmission.operation, existingWork = switchWork) }
             catch (error: Exception) {
+                relay?.close()
+                if (activeSwitch === relay) activeSwitch = null
+                switchWork?.end(true)
                 expectedSession.fill(0)
                 result.error(androidVaultChannelCode(AndroidVaultStore.failureCode(error)), "Finish the current step before switching networks.", null)
                 return
@@ -261,11 +276,14 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 val binding = WalletPresentation.binding(checkNotNull(token))
                 try {
                     if (!binding.contentEquals(expected)) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
-                } finally {
-                    binding.fill(0)
-                }
+                } finally { binding.fill(0) }
+                relay?.step(SwitchStep.COMMIT_BEGIN, SwitchStepStatus.OK)
                 val status = activity.rustAdmission.transition { NativeBridge.networkSwitchCommit(checkNotNull(token)) }
-                if (status != 0) throw VaultFailure(if (status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
+                if (status != 0) {
+                    relay?.step(SwitchStep.COMMITTED, SwitchStepStatus.FAILED)
+                    throw VaultFailure(if (status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
+                }
+                relay?.step(SwitchStep.COMMITTED, SwitchStepStatus.OK)
                 token?.fill(0); token = null
             } catch (error: Exception) { terminal = error }
             var released = try {
@@ -279,6 +297,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
             if (!released) terminal = VaultFailure(VaultFailureCode.STORAGE)
             val error = terminal
+            if (error == null) relay?.step(SwitchStep.SETTLED, SwitchStepStatus.OK)
+            else relay?.cancel(ProtectedReason.USER)
+            relay?.close()
+            if (activeSwitch === relay) activeSwitch = null
             if (error != null) {
                 val code = AndroidVaultStore.failureCode(error as? Exception ?: Exception())
                 if (code in setOf(VaultFailureCode.CUSTODY_CORRUPT, VaultFailureCode.CUSTODY_MISSING,
@@ -294,7 +316,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 }
             }
         }
-        scope.credential = try { credentialAdmission.admit(::current, {
+        scope.credential = try { credentialAdmission.admitNative(::current, {
             cancelled = true
             // The coordinator reports completion only after its exact credential
             // worker and pending ACK drain. Pre-admission work observes current().
@@ -341,9 +363,15 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                     } finally {
                         packet.fill(0)
                     }
-                    if (needsRead == 0) finish(null)
-                    else if (needsRead == 1) activity.nativeVault.prepareNetworkEntry(checkNotNull(token)) {
-                        finish(it.exceptionOrNull())
+                    if (needsRead == 0) {
+                        relay?.step(SwitchStep.STAGED_CACHED, SwitchStepStatus.OK)
+                        finish(null)
+                    } else if (needsRead == 1) {
+                        relay?.step(SwitchStep.STAGED_READ, SwitchStepStatus.OK)
+                        activity.nativeVault.prepareNetworkEntry(checkNotNull(token)) {
+                            if (it.isSuccess) relay?.step(SwitchStep.PREPARED, SwitchStepStatus.OK)
+                            finish(it.exceptionOrNull())
+                        }
                     } else finish(VaultFailure(VaultFailureCode.NATIVE))
                 }
                 if (target != VaultNetwork.TESTNET) {
@@ -359,17 +387,18 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 } finally { authorization.fill(0) }
                 activity.nativeVault.authorizeNetworkSwitch(checkNotNull(token), deadline) { outcome ->
                     if (outcome.isFailure) finish(outcome.exceptionOrNull())
-                    else beginSwitch()
+                    else {
+                        relay?.step(SwitchStep.AUTHORIZED, SwitchStepStatus.OK)
+                        beginSwitch()
+                    }
                 }
             }
         }
     }
-
     fun coverAccountDisplay() {
         accountObservation?.close()
         coverReviewDisplay()
     }
-
     private companion object {
         /** Process-wide identity survives Activity replacement and never wraps. */
         val rootGenerationCounter = AtomicLong(0)

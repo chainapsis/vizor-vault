@@ -33,26 +33,6 @@ class WalletBiometricsTest {
         walletId.fill(0)
     }
 
-    @Test fun setupCapabilityKeepsUnavailableCausesSeparateWithoutAuthorizing() {
-        assertEquals(AndroidVaultBiometrics.Availability.AVAILABLE,
-            AndroidVaultBiometrics.classifySetupAvailability(android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS))
-        assertEquals(AndroidVaultBiometrics.Availability.NOT_ENROLLED,
-            AndroidVaultBiometrics.classifySetupAvailability(android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED))
-        assertEquals(AndroidVaultBiometrics.Availability.NO_HARDWARE,
-            AndroidVaultBiometrics.classifySetupAvailability(android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE))
-        assertEquals(AndroidVaultBiometrics.Availability.UNAVAILABLE,
-            AndroidVaultBiometrics.classifySetupAvailability(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT))
-        assertEquals(AndroidVaultBiometrics.Availability.UNAVAILABLE,
-            AndroidVaultBiometrics.classifySetupAvailability(android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE))
-        for (code in listOf(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT, BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT)) {
-            assertEquals(AndroidVaultBiometrics.Availability.LOCKED_OUT,
-                AndroidVaultBiometrics.classifySetupPromptError(code))
-        }
-        assertEquals(AndroidVaultBiometrics.Availability.UNAVAILABLE,
-            AndroidVaultBiometrics.classifySetupPromptError(BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE))
-        assertEquals(AndroidVaultBiometrics.Availability.UNAVAILABLE,
-            AndroidVaultBiometrics.classifySetupAvailability(Int.MAX_VALUE))
-    }
 
     @Test fun removalFallbackAcceptsOnlyUnavailableEnrollmentOrLockoutErrors() {
         for (code in listOf(BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,

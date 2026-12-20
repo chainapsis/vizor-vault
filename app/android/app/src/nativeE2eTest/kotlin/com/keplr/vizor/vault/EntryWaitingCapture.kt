@@ -69,7 +69,7 @@ internal class EntryWaitingCapture(
             !gate.hasForeignOwner(null) && !gate.removalPending && !gate.hasCleanupFault &&
             activity.admissionRefusal(Admit.START) == null && !mainFlag("getCustodyFault") &&
             !privacy().held && (mainField("credentialOperations") as? CredentialOperationRegistry)?.hasPrivateWork != true &&
-            mainField("recoveryOwner") == null && !RecoveryInputUi(actor, activity).isVisible() &&
+            mainField("setupFlow") == null && !RecoveryInputUi(actor, activity).isVisible() &&
             !ExtraWordUi(actor, activity).isVisible()
     }
 
@@ -130,12 +130,12 @@ internal class EntryWaitingCapture(
         return true
     }
 
-    fun observeProtectedCredential(phase: String, purpose: WalletPasscodePurpose) {
+    fun observeProtectedCredential(phase: String, purpose: String) {
         await { CredentialUi(actor).isVisible() }
         check(main { common() && window.attributes.flags and secure != 0 })
         // Native cannot inspect Flutter input emptiness. Never clear FLAG_SECURE
         // for this form; visual fidelity belongs to the shared Flutter gallery.
-        records.put(JSONObject().put("phase", phase).put("purpose", purpose.name)
+        records.put(JSONObject().put("phase", phase).put("purpose", purpose)
             .put("uptimeMs", SystemClock.uptimeMillis()).put("captured", false)
             .put("flagSecureRetained", true).put("actualFlutterCredentialVisible", true)
             .put("reason", "Credential form keeps platform protection; shared Flutter gallery owns visual fidelity"))
