@@ -1,3 +1,4 @@
+import '../core/design/widgets/vault_button.dart';
 import '../features/home/state/home_attention.dart';
 import '../features/connectivity/widgets/home_connection_warning.dart';
 import '../core/copy/screen_copy.dart';
@@ -335,7 +336,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                 const SizedBox(height: 24),
                 VaultButton(
                   label: 'Keep going',
-                  semanticsIdentifier: 'vault.setup.discard.keep',
+                  identifier: 'vault.setup.discard.keep',
                   onPressed: () => Navigator.of(promptContext).pop(false),
                 ),
                 const SizedBox(height: VaultSpacing.xs),
@@ -1719,9 +1720,9 @@ class _CheckWalletButtonState extends State<_CheckWalletButton> {
   Widget build(BuildContext context) {
     final loading = _checking || widget.controller.inventoryBusy;
     return VaultButton(
-      label: ShellCopy.checkWallet,
-      semanticsIdentifier: VaultSemanticIds.settingsRecheck,
-      loading: loading,
+      label: loading ? '${ShellCopy.checkWallet}…' : ShellCopy.checkWallet,
+      identifier: VaultSemanticIds.settingsRecheck,
+      busy: loading,
       onPressed: loading || widget.controller.busy ? null : _check,
     );
   }

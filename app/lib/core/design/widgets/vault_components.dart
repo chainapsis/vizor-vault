@@ -13,7 +13,6 @@ import '../accessibility/vault_identified_semantics.dart';
 import 'vault_icon.dart';
 import 'vault_toast.dart';
 import 'step_scaffold.dart' show CloseButtonRound;
-import '../theme/tokens.dart';
 
 part 'vault_fact_rows.dart';
 part 'vault_status_cards.dart';

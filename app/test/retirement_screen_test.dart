@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/metal_knob.dart';
 import 'package:vizor_vault/core/design/widgets/liquid_metal.dart';
 

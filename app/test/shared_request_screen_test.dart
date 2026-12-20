@@ -48,7 +48,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/signing/review/review_action_amount.dart';
@@ -3009,7 +3008,10 @@ void main() {
                 .expand((review) => review.paymentDestinations)
                 .toList();
             expect(destinations, hasLength(transactions ? 2 : 3));
-            expect(find.byType(VaultCautionCard), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey('vault-caution-card')),
+              findsOneWidget,
+            );
             expect(find.byType(BadgeNote), findsNothing);
             expect(find.text(title), findsOneWidget);
             final recipientsWarning = transactions
@@ -3230,7 +3232,10 @@ void main() {
                 : 'The recipient’s address and amount, along with amounts moving between pools, are public.';
             expect(find.text(disclosure), findsOneWidget);
             if (output.pool == SpendPool.ironwood) {
-              expect(find.byType(VaultCautionCard), findsOneWidget);
+              expect(
+                find.byKey(const ValueKey('vault-caution-card')),
+                findsOneWidget,
+              );
               expect(find.byType(BadgeNote), findsNothing);
             }
             final direction = output.pool == SpendPool.transparent

@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -20,11 +22,19 @@ double _contrast(Color foreground, Color background) {
   return (lighter + .05) / (darker + .05);
 }
 
-ButtonStyle _buttonStyle(WidgetTester tester, String label) => tester
-    .widget<FilledButton>(
-      find.ancestor(of: find.text(label), matching: find.byType(FilledButton)),
-    )
-    .style!;
+typedef _Paint = ({Color background, Color foreground});
+
+_Paint _buttonStyle(WidgetTester tester, String label) {
+  final text = find.text(label);
+  final button = find.ancestor(of: text, matching: find.byType(VaultButton));
+  final face = tester.widget<Container>(
+    find.descendant(of: button, matching: find.byType(Container)).first,
+  );
+  return (
+    background: (face.decoration! as ShapeDecoration).color!,
+    foreground: tester.widget<Text>(text).style!.color!,
+  );
+}
 
 Future<void> _pumpButtons(WidgetTester tester, Brightness brightness) async {
   await tester.pumpWidget(
@@ -53,10 +63,10 @@ Future<void> _pumpButtons(WidgetTester tester, Brightness brightness) async {
   );
 }
 
-Future<ButtonStyle> _heldStyle(WidgetTester tester, String label) async {
+Future<_Paint> _heldStyle(WidgetTester tester, String label) async {
   final button = find.ancestor(
     of: find.text(label),
-    matching: find.byType(FilledButton),
+    matching: find.byType(VaultButton),
   );
   final gesture = await tester.startGesture(tester.getCenter(button));
   await tester.pump();
@@ -87,75 +97,34 @@ void main() {
       final secondaryHeld = await _heldStyle(tester, 'Secondary');
       final destructiveHeld = await _heldStyle(tester, 'Destructive');
 
+      final colors = dark ? VaultColors.dark : VaultColors.light;
+      expect(primary.background, colors.primary);
+      expect(primary.foreground, colors.onPrimary);
+      expect(primaryHeld.background, colors.primaryPressed);
+      expect(primaryHeld.foreground, colors.onPrimaryPressed);
+      expect(secondary.background, colors.surfaceSunken);
+      expect(secondaryHeld.background, colors.surfacePressed);
+      expect(destructive.background, VaultColors.destructiveButtonFill);
       expect(
-        primaryHeld.backgroundColor!.resolve({WidgetState.pressed}),
-        VaultColors.light.primaryPressed,
-      );
-      final primaryRestForeground = primary.foregroundColor!.resolve({})!;
-      final primaryRestBackground = primary.backgroundColor!.resolve({})!;
-      final primaryHeldForeground = primaryHeld.foregroundColor!.resolve({
-        WidgetState.pressed,
-      })!;
-      final primaryHeldBackground = primaryHeld.backgroundColor!.resolve({
-        WidgetState.pressed,
-      })!;
-      expect(
-        primaryRestForeground,
-        dark ? VaultColors.dark.canvas : VaultColors.light.surfaceSunken,
-      );
-      expect(
-        primaryHeldForeground,
-        dark ? VaultColors.light.canvas : VaultColors.light.surfaceSunken,
-      );
-      expect(
-        _contrast(primaryRestForeground, primaryRestBackground),
-        greaterThanOrEqualTo(4.5),
-      );
-      expect(
-        _contrast(primaryHeldForeground, primaryHeldBackground),
-        greaterThanOrEqualTo(4.5),
-      );
-      expect(
-        primary.side!.resolve({})!,
-        BorderSide(color: Colors.white.withValues(alpha: .10), width: 1.5),
-      );
-      expect(
-        secondary.backgroundColor!.resolve({}),
-        dark ? VaultColors.dark.surfaceSunken : VaultColors.light.surface,
-      );
-      expect(
-        secondaryHeld.backgroundColor!.resolve({WidgetState.pressed}),
-        dark
-            ? VaultColors.dark.surfacePressed
-            : VaultColors.light.surfaceSunken,
-      );
-      expect(
-        destructive.backgroundColor!.resolve({}),
-        VaultColors.destructiveButtonFill,
-      );
-      expect(
-        destructiveHeld.backgroundColor!.resolve({WidgetState.pressed}),
+        destructiveHeld.background,
         VaultColors.destructiveButtonPressedFill,
       );
-      expect(
-        destructive.foregroundColor!.resolve({}),
-        VaultColors.onDestructiveButton,
-      );
-      expect(
-        destructive.side!.resolve({})!,
-        BorderSide(color: Colors.white.withValues(alpha: .10), width: 1.5),
-      );
-
-      final disabledForeground = disabled.foregroundColor!.resolve({
-        WidgetState.disabled,
-      })!;
-      final disabledBackground = disabled.backgroundColor!.resolve({
-        WidgetState.disabled,
-      })!;
-      expect(
-        _contrast(disabledForeground, disabledBackground),
-        greaterThanOrEqualTo(4.5),
-      );
+      expect(destructive.foreground, VaultColors.onDestructiveButton);
+      for (final paint in [
+        primary,
+        primaryHeld,
+        secondary,
+        secondaryHeld,
+        destructive,
+        destructiveHeld,
+        disabled,
+      ]) {
+        expect(
+          _contrast(paint.foreground, paint.background),
+          greaterThanOrEqualTo(4.5),
+          reason: paint.toString(),
+        );
+      }
     });
 
     testWidgets('$brightness held button pixels use the exact pressed fills', (
@@ -251,11 +220,11 @@ void main() {
 
       final primary = find.ancestor(
         of: find.text('Primary'),
-        matching: find.byType(FilledButton),
+        matching: find.byType(VaultButton),
       );
       final destructive = find.ancestor(
         of: find.text('Destructive'),
-        matching: find.byType(FilledButton),
+        matching: find.byType(VaultButton),
       );
       expect(
         await containsColor(
@@ -272,8 +241,8 @@ void main() {
           'Primary',
           VaultColors.light.primaryPressed,
           brightness == Brightness.dark
-              ? VaultColors.light.canvas
-              : VaultColors.light.surfaceSunken,
+              ? VaultColors.dark.onPrimaryPressed
+              : VaultColors.light.onPrimaryPressed,
         ),
         (
           destructive,

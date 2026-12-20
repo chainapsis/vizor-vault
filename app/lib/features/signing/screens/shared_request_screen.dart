@@ -26,7 +26,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
-import '../../../core/design/widgets/vault_button.dart' as foundation;
+import '../../../core/design/widgets/vault_button.dart';
 import '../../../app/storage/vault_problem_details.dart'
     show VaultSupportEnvironmentDetails;
 import '../../../core/design/widgets/vault_components.dart';
@@ -574,7 +574,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               if (experimentalFeatureOff && widget.onOpenVaultSettings != null)
                 VaultButton(
                   label: ScreenCopy.openVaultSettings,
-                  semanticsIdentifier: VaultSemanticIds.settingsEntry,
+                  identifier: VaultSemanticIds.settingsEntry,
                   onPressed: widget.onOpenVaultSettings,
                 ),
               if (controller.canStart && !_needsNewPreparation(controller))
@@ -585,7 +585,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                       ? ScreenCopy.scanNewRequest
                       : ScreenCopy.tryAgain,
                   onPressed: controller.start,
-                  semanticsIdentifier:
+                  identifier:
                       controller.message ==
                           SharedRequestController.expiredMessage
                       ? VaultSemanticIds.actionScanNewRequest
@@ -593,7 +593,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 ),
               VaultButton(
                 label: ScreenCopy.closeRequest,
-                semanticsIdentifier: VaultSemanticIds.actionCloseRequest,
+                identifier: VaultSemanticIds.actionCloseRequest,
                 kind:
                     _needsNewPreparation(controller) &&
                         !(experimentalFeatureOff &&
@@ -1141,7 +1141,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             bottomNavigationBar: showingResponse
                 ? Dock(
                     children: [
-                      foundation.VaultButton(
+                      VaultButton(
                         label: ScreenCopy.done,
                         identifier: VaultSemanticIds.responseDone,
                         onPressed: widget.onResponseDone ?? widget.onExit,

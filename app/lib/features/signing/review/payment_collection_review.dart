@@ -25,8 +25,6 @@ import 'review_layout.dart';
 import 'sapling_payment_chip.dart';
 import 'signing_intent_review.dart'
     show SigningIntentReview, ReviewMessageRow, reviewExpiryWarning;
-import '../../../core/design/widgets/vault_components.dart'
-    show VaultCautionCard;
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
@@ -293,7 +291,7 @@ class PaymentCollectionReview extends StatelessWidget {
       warnings: [
         ?connectionWarning,
         if (connectionWarning == null) const SizedBox(height: 24),
-        if (exposure != null) ...[VaultCautionCard(text: exposure), sectionGap],
+        if (exposure != null) ...[Note.caution(exposure), sectionGap],
       ],
       keyRows: [
         Section(children: links),

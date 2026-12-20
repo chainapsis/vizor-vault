@@ -1,10 +1,12 @@
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+
 import 'dart:ui' show Tristate;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_identified_semantics.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -217,6 +219,7 @@ class _ProtectionRoleHarnessState extends State<_ProtectionRoleHarness> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    theme: buildAppTheme(Brightness.light),
     home: Scaffold(
       body: Column(
         children: [
@@ -226,7 +229,7 @@ class _ProtectionRoleHarnessState extends State<_ProtectionRoleHarness> {
               1 => 'My phone is offline',
               _ => 'Create wallet',
             },
-            semanticsIdentifier: switch (step) {
+            identifier: switch (step) {
               0 => VaultSemanticIds.setupCheckProtection,
               1 => VaultSemanticIds.setupConfirmOffline,
               _ => VaultSemanticIds.setupCreate,

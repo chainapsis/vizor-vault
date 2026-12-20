@@ -1,3 +1,4 @@
+import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/motion/reveal.dart';
@@ -7,7 +8,6 @@ import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart' as task;
 
 void main() {
   testWidgets('dark button keeps its readable endpoint on each first frame', (
@@ -68,14 +68,12 @@ void main() {
         MaterialApp(
           theme: buildAppTheme(Brightness.dark),
           home: Scaffold(
-            body: task.VaultButton(label: 'Try again', onPressed: () {}),
+            body: VaultButton(label: 'Try again', onPressed: () {}),
           ),
         ),
       );
       Color label() =>
-          DefaultTextStyle.of(tester.element(find.text('Try again')))
-              .style
-              .color!;
+          tester.widget<Text>(find.text('Try again')).style!.color!;
       final resting = label();
       final finger = await tester.startGesture(
         tester.getCenter(find.text('Try again')),
@@ -105,9 +103,9 @@ void main() {
           body: StatefulBuilder(
             builder: (context, setState) {
               update = setState;
-              return task.VaultButton(
+              return VaultButton(
                 label: 'Continue',
-                loading: busy,
+                busy: busy,
                 onPressed: () => calls++,
               );
             },
@@ -125,7 +123,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(calls, 0);
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      tester
+          .widget<Pressable>(
+            find.descendant(
+              of: find.byType(VaultButton),
+              matching: find.byType(Pressable),
+            ),
+          )
+          .onPressed,
       isNull,
     );
     expect(tester.takeException(), isNull);

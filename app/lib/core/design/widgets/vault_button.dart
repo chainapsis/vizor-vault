@@ -2,12 +2,13 @@
 import 'package:flutter/widgets.dart';
 
 import '../haptics.dart';
+import '../theme/tokens.dart';
 import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
 import 'pressable.dart';
 import '../motion/swap.dart';
 
-enum VaultButtonKind { primary, secondary }
+enum VaultButtonKind { primary, secondary, destructive }
 
 /// Capsule button for primary and surfaced secondary actions.
 class VaultButton extends StatelessWidget {
@@ -54,6 +55,10 @@ class VaultButton extends StatelessWidget {
     final (Color bg, Color fg) = switch (kind) {
       VaultButtonKind.primary => (c.primary, c.onPrimary),
       VaultButtonKind.secondary => (c.surfaceSunken, c.ink),
+      VaultButtonKind.destructive => (
+        VaultColors.destructiveButtonFill,
+        VaultColors.onDestructiveButton,
+      ),
     };
 
     return Pressable(
@@ -69,6 +74,8 @@ class VaultButton extends StatelessWidget {
         final pressedFill = switch (kind) {
           VaultButtonKind.primary => c.primaryPressed,
           VaultButtonKind.secondary => c.surfacePressed,
+          VaultButtonKind.destructive =>
+            VaultColors.destructiveButtonPressedFill,
         };
         final pressedLabel = kind == VaultButtonKind.primary
             ? c.onPrimaryPressed

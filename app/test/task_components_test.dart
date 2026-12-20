@@ -1,3 +1,7 @@
+import 'package:vizor_vault/core/design/widgets/pressable.dart';
+import 'package:vizor_vault/core/design/widgets/note.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -106,13 +110,13 @@ void main() {
     final primary = tester.getRect(
       find.ancestor(
         of: find.text('Try again'),
-        matching: find.byType(FilledButton),
+        matching: find.byType(VaultButton),
       ),
     );
     final secondary = tester.getRect(
       find.ancestor(
         of: find.text('Close request'),
-        matching: find.byType(FilledButton),
+        matching: find.byType(VaultButton),
       ),
     );
     expect(primary.height, 54);
@@ -387,7 +391,7 @@ void main() {
           home: const Scaffold(
             body: Column(
               children: [
-                VaultCautionCard(text: 'Keep this offline.'),
+                Note.caution('Keep this offline.'),
                 VaultRequestFactRow(label: 'Account', value: 'Account 0'),
               ],
             ),
@@ -685,13 +689,13 @@ void main() {
             message: 'Unlock this phone and try again.',
             primary: VaultButton(
               label: 'Unlock wallet',
-              semanticsIdentifier: VaultSemanticIds.settingsRecheck,
+              identifier: VaultSemanticIds.settingsRecheck,
               onPressed: () => approved++,
             ),
             secondary: VaultButton(
               label: 'Trouble unlocking?',
               kind: VaultButtonKind.secondary,
-              semanticsIdentifier: VaultSemanticIds.recoverySteps,
+              identifier: VaultSemanticIds.recoverySteps,
               onPressed: () => cancelled++,
             ),
             supportDetails: const Text('Fixed public test diagnostic'),
@@ -834,7 +838,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     const primary = VaultButton(
       label: 'Unlock wallet',
-      semanticsIdentifier: VaultSemanticIds.settingsRecheck,
+      identifier: VaultSemanticIds.settingsRecheck,
       onPressed: null,
     );
     await tester.pumpWidget(
@@ -860,7 +864,14 @@ void main() {
     expect(tester.getRect(find.byType(VaultButton)).bottom, lessThan(560));
     expect(tester.widget<VaultButton>(find.byType(VaultButton)), same(primary));
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      tester
+          .widget<Pressable>(
+            find.descendant(
+              of: find.byType(VaultButton),
+              matching: find.byType(Pressable),
+            ),
+          )
+          .onPressed,
       isNull,
     );
     expect(vaultControl(VaultSemanticIds.settingsRecheck), findsOneWidget);

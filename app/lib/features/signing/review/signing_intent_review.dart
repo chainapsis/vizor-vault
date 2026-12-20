@@ -346,10 +346,7 @@ class SigningIntentReview extends StatelessWidget {
         warnings: [
           ?connectionWarning,
           if (connectionWarning == null) const SizedBox(height: 24),
-          if (exposure != null) ...[
-            VaultCautionCard(text: exposure),
-            sectionGap,
-          ],
+          if (exposure != null) ...[Note.caution(exposure), sectionGap],
         ],
         keyRows: [
           VaultIdentifiedSemantics(
@@ -435,7 +432,7 @@ class SigningIntentReview extends StatelessWidget {
         ?connectionWarning,
         if (connectionWarning == null) const SizedBox(height: 24),
         if (exposure != null) ...[
-          VaultCautionCard(text: exposure),
+          Note.caution(exposure),
           sectionGap,
         ] else if (internalOnly) ...[
           Note(privacy),

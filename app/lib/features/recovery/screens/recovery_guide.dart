@@ -1,3 +1,6 @@
+import '../../../core/design/widgets/note.dart';
+import '../../../core/design/widgets/vault_button.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/widgets/vault_circular_button.dart';
@@ -128,9 +131,7 @@ class RecoveryGuide extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: VaultSpacing.md),
-                  const VaultCautionCard(
-                    text: ScreenCopy.keepRecoveryWordsOffline,
-                  ),
+                  const Note.caution(ScreenCopy.keepRecoveryWordsOffline),
                   const SizedBox(height: VaultSpacing.md),
                   VaultSurface(
                     padding: const EdgeInsets.symmetric(
@@ -215,7 +216,7 @@ class RecoveryGuide extends StatelessWidget {
                     VaultButton(
                       label: ScreenCopy.backToWalletCheck,
                       onPressed: controller.closeRecoveryGuide,
-                      semanticsIdentifier: VaultSemanticIds.setupBackToCheck,
+                      identifier: VaultSemanticIds.setupBackToCheck,
                     ),
                   ],
                 ),
