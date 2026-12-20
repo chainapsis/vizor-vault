@@ -1446,6 +1446,7 @@ final class VaultTests: XCTestCase {
     on coordinator: IOSVaultCoordinator,
     store: IOSMultiWalletStore,
     slotTicket: @escaping () -> UInt64 = { 0 },
+    beforeVerificationDelivery: (() -> Void)? = nil,
     onAdmit: (() -> Void)? = nil
   ) {
     let worker = DispatchQueue(label: "vault-tests-selected-reauthorization")
@@ -1470,7 +1471,10 @@ final class VaultTests: XCTestCase {
           } catch {
             outcome = .failure((error as? IOSVaultFailure) ?? .storage)
           }
-          DispatchQueue.main.async { completion(outcome) }
+          DispatchQueue.main.async {
+            beforeVerificationDelivery?()
+            completion(outcome)
+          }
         }
       }
       coordinator.installSelectedReauthorization { request, completion in
@@ -7461,6 +7465,14 @@ final class VaultTests: XCTestCase {
 
 
   func testSetupCreateAfterLaunchInstallFinishesKeepsCoverInventoryAndWords() throws {
+    try exerciseSetupCreate(resumeDisplays: false)
+  }
+
+  func testSetupResumesWordsAndQuizUnderTransientCover() throws {
+    try exerciseSetupCreate(resumeDisplays: true)
+  }
+
+  private func exerciseSetupCreate(resumeDisplays: Bool) throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer {
       try? store.lockUntilSettled()
@@ -7535,7 +7547,7 @@ final class VaultTests: XCTestCase {
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
     wait(for: [introduction], timeout: 12)
     XCTAssertEqual(snapshot?["phase"] as? String, "backupIntroduction")
-    let wordFields = owner.merging(["revision": 4]) { _, new in new }
+    var wordFields = owner.merging(["revision": 4]) { _, new in new }
     let wordsReady = expectation(description: "revealWords returns wordsReady")
     onMain {
       messenger.call("continueSetupFlow", arguments: owner.merging(["revision": 3, "action": "revealWords"]) { _, new in new }) {
@@ -7545,10 +7557,13 @@ final class VaultTests: XCTestCase {
     wait(for: [wordsReady], timeout: 8)
     XCTAssertEqual(snapshot?["phase"] as? String, "wordsReady")
     let read = expectation(description: "setup words consume succeeds")
+    var wordCleanup: [String: Any]?
     var words: [String] = []
     defer { words.removeAll() }
     onMain {
-      messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: wordFields) { _ in }
+      messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: wordFields) {
+        wordCleanup = $0 as? [String: Any]
+      }
       messenger.wordCall("wordDisplay.setup.consume", arguments: wordFields) { value in
         var result = value as? [String: Any]
         XCTAssertEqual(result?["status"] as? String, "words")
@@ -7571,6 +7586,7 @@ final class VaultTests: XCTestCase {
       return try XCTUnwrap(value)
     }
     let terminal = expectation(description: "setup waits for native cleanup")
+    terminal.assertForOverFulfill = true
     var receipt: [String: Any]?
     onMain {
       messenger.call("awaitSetupTermination", arguments: owner) {
@@ -7579,6 +7595,33 @@ final class VaultTests: XCTestCase {
       }
     }
     defer { _ = bridgeCall(messenger, "cancelSetupFlow", owner) }
+    func resume(_ fields: [String: Any], phase: String) throws -> [String: Any] {
+      let old = try XCTUnwrap(fields["revision"] as? Int)
+      let args = owner.merging(["revision": old, "action": "resumeDisplay"]) { _, n in n }
+      onMain { bridge.willResignActive() }
+      XCTAssertEqual((bridgeCall(messenger, "continueSetupFlow", args) as? FlutterError)?.code, "vault_inactive")
+      onMain {
+        bridge.didBecomeActive()
+        NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+        XCTAssertFalse(bridge.requiresPrivacyCover)
+      }
+      let fresh = try XCTUnwrap(bridgeCall(messenger, "continueSetupFlow", args) as? [String: Any])
+      XCTAssertEqual(fresh["phase"] as? String, phase)
+      XCTAssertEqual(fresh["generation"] as? Int, owner["generation"] as? Int)
+      XCTAssertGreaterThan(try XCTUnwrap(fresh["revision"] as? Int), old)
+      XCTAssertTrue(bridgeCall(messenger, "continueSetupFlow", args) is FlutterError)
+      return fresh
+    }
+    if resumeDisplays {
+      let fresh = try resume(wordFields, phase: "wordsReady")
+      XCTAssertEqual(wordCleanup?["reason"] as? String, "suspended")
+      XCTAssertEqual(wordCleanup?["cleanup"] as? String, "settled")
+      XCTAssertEqual(try display("wordDisplay.setup.advance", wordFields)["code"] as? String, "staleRead")
+      wordFields["revision"] = fresh["revision"]
+      onMain { messenger.wordCall("wordDisplay.setup.awaitTerminal", arguments: wordFields) { _ in } }
+      let reread = try display("wordDisplay.setup.consume", wordFields)
+      XCTAssertTrue(reread["words"] as? [String] == words)
+    }
     let released = try display("wordDisplay.setup.advance", wordFields)
     XCTAssertEqual(released["cleanup"] as? String, "settled")
     let quiz = try XCTUnwrap(bridgeCall(messenger, "continueSetupFlow",
@@ -7586,6 +7629,16 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(quiz["phase"] as? String, "quizReady")
     let quizFields = owner.merging(["revision": try XCTUnwrap(quiz["revision"]), "round": 1]) { _, n in n }
     var frame = try display("wordDisplay.setup.advance", quizFields)
+    if resumeDisplays {
+      let fresh = try resume(quizFields, phase: "quizReady")
+      XCTAssertEqual(fresh["round"] as? Int, 1)
+      XCTAssertEqual(fresh["triesLeft"] as? Int, quiz["triesLeft"] as? Int)
+      let stale = try display("quizDisplay.setup.choose", quizFields.merging(["slot": 1]) { _, n in n })
+      XCTAssertEqual(stale["code"] as? String, "staleRead")
+      var next = quizFields
+      next["revision"] = fresh["revision"]
+      frame = try display("wordDisplay.setup.advance", next)
+    }
     for index in 0..<24 {
       guard words.indices.contains(index), let options = frame["choices"] as? [String],
             let slot = options.firstIndex(of: words[index]) else { XCTFail("Missing quiz choice"); return }
@@ -8023,6 +8076,133 @@ final class VaultTests: XCTestCase {
     let words = try XCTUnwrap(revealPhrase(coordinator))
     XCTAssertEqual(words.wordIndex(at: 23), 102)
     closePhrase(coordinator)
+  }
+
+  func testFirstNetworkBindRefusesInactiveBeginAndResumesAuthorizedSwitchOnActive() throws {
+    let (coordinator, _, store, _) = installedMultiWalletCoordinator(sessions: FaultVaultSessions())
+    let session = try store.selectionSession()
+    let source = vault_network_state()
+    let refused = expectation(description: "specialized begin refuses inactive facts")
+    onMain {
+      coordinator.didBecomeActive()
+      coordinator.switchNetwork(.testnet, expectedSelectionSession: session, current: { true }, facts: 0) {
+        XCTAssertEqual($0.failure, .busy)
+        XCTAssertEqual(coordinator.protectedRelay.activeTicket, 0)
+        refused.fulfill()
+      }
+    }
+    wait(for: [refused], timeout: 8)
+    XCTAssertEqual(vault_network_state().epoch, source.epoch)
+    let suspended = expectation(description: "authorization returned while inactive")
+    installFixedSelectedReauthorization(on: coordinator, store: store, beforeVerificationDelivery: { [weak coordinator] in
+      coordinator?.suspend()
+      coordinator?.lifecycleDriver.send(VAULT_LIFECYCLE_INACTIVE)
+      suspended.fulfill()
+    })
+    let finished = expectation(description: "fresh target committed on ACTIVE")
+    finished.assertForOverFulfill = true
+    onMain {
+      coordinator.switchNetwork(.testnet, expectedSelectionSession: session, current: { true }) {
+        XCTAssertNil($0.failure)
+        finished.fulfill()
+      }
+    }
+    wait(for: [suspended], timeout: 8)
+    onMain {
+      XCTAssertEqual(vault_network_state().epoch, source.epoch)
+      XCTAssertNotEqual(coordinator.protectedRelay.activeTicket, 0)
+      coordinator.lifecycleDriver.send(VAULT_LIFECYCLE_ACTIVE)
+      coordinator.didBecomeActive()
+    }
+    wait(for: [finished], timeout: 8)
+    XCTAssertEqual(vault_network_state().epoch, source.epoch + 1)
+    XCTAssertEqual(IOSVaultNetwork.selected, .testnet)
+    switchSelectedNetwork(coordinator, store, to: .mainnet)
+    XCTAssertFalse(coordinator.storageGate.hasCleanupFault)
+  }
+
+  func testNetworkCommitWaitsForLockRetryAndAcknowledgesRetire() throws {
+    let context = try preparedBridgePhrase()
+    defer { closeBridgePhrase(context) }
+    let coordinator = context.coordinator
+    let sessions = context.sessions
+    switchBridgeNetwork(context, to: .testnet)
+    let epoch = vault_network_state().epoch
+    let session = try context.store.selectionSession()
+    var ticket: UInt64 = 0
+    var heldRevision: UInt32 = 0
+    var retireRevision: UInt32 = 0
+    var sibling = false
+    var receipts = 0
+    let finished = expectation(description: "one committed receipt after delayed Lock")
+    finished.assertForOverFulfill = true
+    let locked = expectation(description: "Rust Lock drain completes")
+    onMain {
+      let driver = coordinator.lifecycleDriver
+      let relay = coordinator.protectedRelay
+      var pendingLock: VaultLifecycleResult?
+      coordinator.testAfterNetworkCommit = {
+        ticket = relay.activeTicket
+        XCTAssertNotEqual(ticket, 0)
+        pendingLock = vault_lifecycle_event(VAULT_LIFECYCLE_USER_LOCK,
+          IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND, 0)
+      }
+      sessions.lifecycleEventOverride = { event, now, facts, arg in
+        // Force the driver receipt ahead of the Lock drain. The protected
+        // SETTLED response, retry deadline, WAKE and RETIRE all come from Rust.
+        if event == VAULT_LIFECYCLE_SETTLE && pendingLock != nil {
+          var result = VaultLifecycleResult()
+          result.reply = VAULT_LIFECYCLE_REPLY_SETTLED
+          return result
+        }
+        var result = vault_lifecycle_event(event, now, facts, arg)
+        if event == VAULT_LIFECYCLE_WAKE && result.dirty_owners & VAULT_DIRTY_SWITCH != 0 {
+          result.dirty_owners |= VAULT_DIRTY_SETTINGS
+        }
+        return result
+      }
+      let forward = driver.dirtyOwner
+      driver.dirtyOwner = { [weak driver] owner in
+        defer { forward(owner) }
+        if owner == VAULT_DIRTY_SETTINGS { sibling = true }
+        guard owner == VAULT_DIRTY_SWITCH else { return }
+        let snap = vault_protected_switch_snapshot(ticket)
+        if snap.phase == VAULT_SWITCH_PHASE_SETTLING {
+          XCTAssertEqual(relay.activeTicket, ticket)
+          XCTAssertEqual(snap.outcome, VAULT_PROTECTED_OUTCOME_COMPLETED)
+          XCTAssertEqual(receipts, 0)
+          if snap.retry_delay_ms > 0, let lock = pendingLock {
+            heldRevision = snap.revision
+            pendingLock = nil
+            DispatchQueue.main.async {
+              driver?.answer(lock) { _ in locked.fulfill() }
+              driver?.apply(lock)
+            }
+          }
+        }
+        if snap.action == VAULT_SWITCH_ACTION_RETIRE { retireRevision = snap.revision }
+      }
+      context.messenger.call("networkSwitch", arguments: [
+        "version": 2, "target": IOSVaultNetwork.mainnet.rawValue, "session": session.wire,
+      ]) { result in
+        receipts += 1
+        let value = result as? [String: Any]
+        XCTAssertEqual(value?["network"] as? Int, Int(IOSVaultNetwork.mainnet.rawValue))
+        XCTAssertEqual(value?["epoch"] as? UInt64, epoch + 1)
+        XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
+        XCTAssertEqual(vault_network_state().epoch, epoch + 1)
+        XCTAssertEqual(relay.activeTicket, 0)
+        finished.fulfill()
+      }
+    }
+    wait(for: [finished, locked], timeout: 8)
+    XCTAssertGreaterThan(heldRevision, 0)
+    XCTAssertGreaterThan(retireRevision, heldRevision)
+    XCTAssertTrue(sibling)
+    XCTAssertEqual(receipts, 1)
+    XCTAssertFalse(coordinator.storageGate.hasCleanupFault)
+    let follow = vault_lifecycle_event(VAULT_LIFECYCLE_WAKE, IOSMonotonicClock.milliseconds(), 0, 0)
+    XCTAssertEqual(follow.dirty_owners & VAULT_DIRTY_SWITCH, 0)
   }
 
   func testActualRoot64CoordinatorNetworkSwitchReturnsThroughCacheAndPreservesProtectedReads() {

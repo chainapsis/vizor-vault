@@ -271,9 +271,11 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         }.getOrDefault(false)
         fun current() = !cancelled && activeSwitch === relay && nativeScope === scope && scope.owner.isCurrent && isForeground &&
             android.os.SystemClock.elapsedRealtime() < deadline && runtimeNetworkState()["epoch"] == epoch
+        var finishing = false
         fun finish(failure: Throwable?) {
+            if (finishing) return
+            finishing = true
             var terminal = failure
-            var settling = false
             if (terminal == null) try {
                 if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
                 val observed = activity.inspectOwnedNativeInventory(scope.owner)
@@ -293,8 +295,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 }
                 token?.fill(0); token = null
                 val committed = relay.step(SwitchStep.COMMITTED, SwitchStepStatus.OK)
-                settling = committed.acceptedFor(relay.ticket)
-                if (!settling && (committed.status != 0 || committed.ticket != relay.ticket ||
+                if (!committed.acceptedFor(relay.ticket) && (committed.status != 0 || committed.ticket != relay.ticket ||
                         committed.reply != ProtectedOutcome.COMPLETED)) throw VaultFailure(VaultFailureCode.STORAGE)
             } catch (error: Exception) { terminal = error }
             var released = try {
@@ -316,13 +317,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                     if (NativeBridge.viewingInvalidate() != 0) { scope.owner.block(); released = false }
                 }
             }
-            activity.lifecycleDriver.request(LifecycleEvent.SETTLE) {
-                if (error == null && settling) {
-                    val settled = relay.step(SwitchStep.SETTLED, SwitchStepStatus.OK)
-                    if (settled.status != 0 || settled.ticket != relay.ticket || settled.reply != ProtectedOutcome.COMPLETED) {
-                        scope.owner.block()
-                        released = false
-                    }
+            fun complete(clean: Boolean) {
+                if (!clean) {
+                    scope.owner.block()
+                    released = false
                 }
                 relay.close()
                 if (activeSwitch === relay) activeSwitch = null
@@ -332,6 +330,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                     else result.error("vault_${AndroidVaultStore.failureCode(error as? Exception ?: Exception()).name.lowercase(java.util.Locale.ROOT)}",
                         "The network could not be changed.", null)
                 }
+            }
+            activity.lifecycleDriver.request(LifecycleEvent.SETTLE) { reply ->
+                if (error == null) relay.settleCommitted(reply, ::complete)
+                else complete(reply == LifecycleReply.SETTLED)
             }
         }
         scope.credential = try { credentialAdmission.admitNative(::current, {
@@ -354,7 +356,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 }
                 val identity = WalletPresentation.binding()
                 try {
-                    if (NativeBridge.networkBindCurrent(identity) != 0) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                    relay.bindCurrent(identity)
                     identity
                 } catch (failure: Exception) {
                     identity.fill(0)
@@ -432,11 +434,9 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             } else if (display == scope.id) finishScope(scope, true)
         }
         val relay = activeSwitch
-        activeSwitch = null
-        // The coordinator must still drain the credential and release its token.
+        // The switch completion owns listener removal, including after a committed Lock.
         if (scope?.kind == ScopeKind.NETWORK) scope.credential?.retire(reason)
         relay?.cancel(ProtectedReason.BACKGROUND)
-        relay?.close()
     }
 
     fun coverAccountDisplay() {

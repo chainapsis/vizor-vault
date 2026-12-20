@@ -66,6 +66,7 @@ internal object RustRevealBackend : RevealBackend {
 }
 
 internal interface SwitchBackend {
+    fun bindCurrent(generation: ByteArray): Int
     fun begin(ticket: Long, target: Int, nowMs: Long, facts: Int): LifecycleResult
     fun snapshot(ticket: Long): ProtectedSnapshot
     fun step(ticket: Long, step: Int, status: Int, nowMs: Long): LifecycleResult
@@ -74,6 +75,7 @@ internal interface SwitchBackend {
 }
 
 internal object RustSwitchBackend : SwitchBackend {
+    override fun bindCurrent(generation: ByteArray) = NativeBridge.networkBindCurrent(generation)
     override fun begin(ticket: Long, target: Int, nowMs: Long, facts: Int) = decodeProtectedLifecycle(NativeBridge.protectedSwitchBegin(ticket, target, nowMs, facts))
     override fun snapshot(ticket: Long) = SwitchSnapshotPacket.decode(NativeBridge.protectedSwitchSnapshot(ticket))?.let {
         ProtectedSnapshot(it.ticket, it.target, it.phase, it.action, it.revision, it.outcome, it.flags, it.deadlineMs, it.retryDelayMs)
@@ -105,6 +107,8 @@ internal abstract class ProtectedRelay(
     protected abstract fun ackTerminal(revision: Int): LifecycleResult
     protected abstract fun cancelRemote(reason: Int): LifecycleResult
     protected open fun onAction(snap: ProtectedSnapshot) = Unit
+    protected open fun isTerminal(snap: ProtectedSnapshot) = snap.outcome != ProtectedOutcome.NONE
+    protected open fun afterDispatch() = Unit
 
     fun nativeChanged() = dispatch()
     protected fun dispatch() {
@@ -125,7 +129,7 @@ internal abstract class ProtectedRelay(
                 onAction(snap)
                 val retiring = snap.action == retireAction
                 if (retiring && (snap.flags and releasePendingFlag) != 0) return
-                if (snap.outcome != ProtectedOutcome.NONE && (snap.flags and releasePendingFlag) == 0) {
+                if (isTerminal(snap) && (snap.flags and releasePendingFlag) == 0) {
                     if (terminalRevision == null || (retiring && terminalRevision != snap.revision)) {
                         terminalRevision = snap.revision
                         apply(ackTerminal(snap.revision))
@@ -140,6 +144,7 @@ internal abstract class ProtectedRelay(
                 }
             } while (recheck && !closed)
         } finally { dispatching = false }
+        afterDispatch()
     }
 
     override fun close() {
@@ -234,6 +239,48 @@ internal class NativeSwitchRelay(
     ticket: Long, nowMs: () -> Long, apply: (LifecycleResult) -> Unit, onTerminal: (Int) -> Unit = {},
     private val backend: SwitchBackend = RustSwitchBackend, onClose: () -> Unit = {},
 ) : ProtectedRelay(ticket, nowMs, apply, SwitchFlag.RELEASE_PENDING, SwitchAction.RETIRE, onTerminal, onClose) {
+    private var retry: (() -> Unit)? = null
+    private var due = false
+
+    override fun isTerminal(snap: ProtectedSnapshot) =
+        snap.phase == SwitchPhase.TERMINAL && snap.outcome != ProtectedOutcome.NONE
+
+    override fun onAction(snap: ProtectedSnapshot) {
+        if (retry != null && snap.phase == SwitchPhase.SETTLING && snap.action == SwitchAction.SETTLE &&
+            snap.flags and SwitchFlag.RELEASE_PENDING == 0) due = true
+    }
+
+    override fun afterDispatch() {
+        if (!due) return
+        // Finish the wake revision's ACK before SETTLED can publish a new RETIRE.
+        due = false
+        val resume = retry
+        retry = null
+        resume?.invoke()
+    }
+
+    fun settleCommitted(lifecycleReply: Int, finish: (Boolean) -> Unit) {
+        if (completed) {
+            finish(lifecycleReply == LifecycleReply.SETTLED)
+            return
+        }
+        val result = step(SwitchStep.SETTLED, SwitchStepStatus.OK)
+        if (result.acceptedFor(ticket)) {
+            val held = runCatching { readSnapshot() }.getOrNull()
+            if (held?.ticket == ticket && held.phase == SwitchPhase.SETTLING &&
+                held.action == SwitchAction.SETTLE && held.retryDelayMs > 0 && result.wakeMs > 0) {
+                retry = { settleCommitted(lifecycleReply, finish) }
+                return
+            }
+        }
+        finish(lifecycleReply == LifecycleReply.SETTLED && completed && result.status == VaultStatusCode.OK &&
+            result.ticket == ticket && result.reply == ProtectedOutcome.COMPLETED)
+    }
+
+    fun bindCurrent(generation: ByteArray) {
+        if (backend.bindCurrent(generation) != VaultStatusCode.OK) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+    }
+
     fun begin(target: Int, facts: Int) = backend.begin(ticket, target, nowMs(), facts).also { apply(it); dispatch() }
     fun step(step: Int, status: Int) = backend.step(ticket, step, status, nowMs()).also { apply(it); dispatch() }
     fun cancel(reason: Int) = backend.cancel(ticket, reason, nowMs()).also { apply(it); dispatch() }

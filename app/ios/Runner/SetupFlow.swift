@@ -334,13 +334,14 @@ final class IOSSetupFlowOwner {
     guard work.live, matches(request), let old = request.revision, old > 0,
           let revision = UInt32(exactly: old) else { throw IOSVaultFailure.cancelled }
     guard rawSnapshot.permitted_actions & (1 << VAULT_SETUP_COMMAND_RESUME_DISPLAY) != 0 else { throw IOSVaultFailure.invalidInput }
-    try applySetupResult(vault_setup_action(ticket, VAULT_SETUP_COMMAND_RESUME_DISPLAY,
-      revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
+    // ACTIVE alone leaves the setup ticket covered. Release it before revision admission.
     if let resume = lifecycle?.send(VAULT_LIFECYCLE_SETUP_RESUME, ticket),
        let failure = Self.actionFailure(status: resume.status, reply: resume.reply) {
       if failure == .storage { interrupt(failure) }
       throw failure
     }
+    try applySetupResult(vault_setup_action(ticket, VAULT_SETUP_COMMAND_RESUME_DISPLAY,
+      revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
     quizReadAnsweredLocal = false
     reply(snapshot)
   }

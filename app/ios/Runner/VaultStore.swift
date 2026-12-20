@@ -103,6 +103,7 @@ final class IOSVaultCoordinator {
   }
 
   #if DEBUG
+  var testAfterNetworkCommit: (() -> Void)?
   private var capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)?
 
   init(admission: IOSRustAdmission = IOSRustAdmission(),
@@ -271,7 +272,7 @@ final class IOSVaultCoordinator {
         }) else { finish(.failure(.busy)); return }
         let begun = self.protectedRelay.beginSwitch(ticket: work.ticket, target: target.rawValue, facts: admissionFacts) {
           [weak self, weak scope] snap in
-          if snap.outcome != VAULT_PROTECTED_OUTCOME_NONE, let scope, self?.networkActivation === scope {
+          if snap.phase == VAULT_SWITCH_PHASE_TERMINAL, let scope, self?.networkActivation === scope {
             self?.resumeNetworkActivation(active: false)
           }
         }
@@ -396,6 +397,9 @@ final class IOSVaultCoordinator {
         }) else { throw IOSVaultFailure.custodyCorrupt }
         guard advanceSwitch(scope, VAULT_SWITCH_STEP_COMMIT_BEGIN) else { throw IOSVaultFailure.cancelled }
         let status = admission.transition { vault_network_switch_commit(token) }
+        #if DEBUG
+        if status == 0 { testAfterNetworkCommit?() }
+        #endif
         let reported = advanceSwitch(scope, VAULT_SWITCH_STEP_COMMITTED,
           status: status == 0 ? VAULT_SWITCH_STEP_STATUS_OK : VAULT_SWITCH_STEP_STATUS_FAILED)
         if status == 0 && !reported { scope.owner.block(); throw IOSVaultFailure.storage }
@@ -422,17 +426,14 @@ final class IOSVaultCoordinator {
     }
     networkActivation = nil
     scope.owner.close()
-    lifecycleDriver.answer(lifecycleDriver.send(VAULT_LIFECYCLE_SETTLE)) { _ in
-      if let work {
-        let snap = vault_protected_switch_snapshot(work.ticket)
-        if snap.phase == VAULT_SWITCH_PHASE_SETTLING {
-          let settled = self.protectedRelay.switchStep(ticket: work.ticket, step: VAULT_SWITCH_STEP_SETTLED,
-                                                       status: VAULT_SWITCH_STEP_STATUS_OK)
-          if settled.status != 0 || settled.ticket != work.ticket || settled.reply != VAULT_PROTECTED_OUTCOME_COMPLETED {
-            self.storageGate.block()
-            outcome = .failure(.storage)
-          }
-        }
+    lifecycleDriver.answer(lifecycleDriver.send(VAULT_LIFECYCLE_SETTLE)) { reply in
+      guard let work else {
+        if reply != VAULT_LIFECYCLE_REPLY_SETTLED { self.storageGate.block(); completion(.failure(.storage)) }
+        else { completion(outcome) }
+        return
+      }
+      self.protectedRelay.settleSwitch(ticket: work.ticket, lifecycleReply: reply) { settled in
+        if !settled { self.storageGate.block(); outcome = .failure(.storage) }
         let final = vault_protected_switch_snapshot(work.ticket)
         let clean = final.ticket == work.ticket && final.phase == VAULT_SWITCH_PHASE_TERMINAL &&
           final.outcome != VAULT_PROTECTED_OUTCOME_STORAGE && final.outcome != VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
@@ -442,8 +443,8 @@ final class IOSVaultCoordinator {
         if case .success = outcome, final.outcome != VAULT_PROTECTED_OUTCOME_COMPLETED {
           completion(.failure(.cancelled)); return
         }
+        completion(outcome)
       }
-      completion(outcome)
     }
   }
 
