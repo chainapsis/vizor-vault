@@ -56,12 +56,11 @@ pub extern "C" fn vault_round_response_frame(
             let frame_count = snapshot.frame_count();
             if source.is_empty()
                 || source.len() > MAX_OUTPUT_BYTES
-                || source
-                    .iter()
-                    .any(|module| *module != b'0' && *module != b'1')
                 || !(21..=crate::display::MAX_SIDE).contains(&side)
                 || side % 4 != 1
-                || side.checked_mul(side) != Some(source.len())
+                || source.len() != (side * side).div_ceil(8)
+                // Every legal side is odd, so the last byte has one module.
+                || source[source.len() - 1] & 0x7f != 0
                 || snapshot.index() != index as usize
                 // The snapshot already validated the absolute slot. The
                 // frame count belongs to its density cycle.

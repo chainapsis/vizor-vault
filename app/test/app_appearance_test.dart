@@ -144,9 +144,15 @@ void main() {
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         final appearanceCalls = <String>[];
         messenger.setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'appAppearanceRead') {
+          if (call.method == 'bootstrapPublicState') {
             appearanceCalls.add(call.method);
-            return {'version': 1, 'theme': selection};
+            return {
+              'version': 1,
+              'theme': selection,
+              'pinShuffle': false,
+              'setupComplete': false,
+              'passwordKeyboard': false,
+            };
           }
           throw MissingPluginException(call.method);
         });
@@ -185,7 +191,7 @@ void main() {
                 : Brightness.light,
           );
         }
-        expect(appearanceCalls, ['appAppearanceRead']);
+        expect(appearanceCalls, ['bootstrapPublicState']);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );

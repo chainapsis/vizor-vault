@@ -79,6 +79,7 @@ val releaseSigningInputsComplete =
     releaseSigningValues.values.all(String::isNotEmpty) && releaseStoreFile?.isFile == true
 
 android {
+    androidResources.noCompress += "flac"
     namespace = "com.keplr.vizor.vault"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -807,4 +808,22 @@ dependencies {
     implementation("io.github.zxing-cpp:android") { version { strictly("3.1.1") } }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.17")
+}
+
+// Filter the variant's private copy. Android and Xcode share the generated tree.
+val sceneFilter = rootProject.file("../../scripts/filter-scene-assets.dart")
+val flutterSdkPath = Properties().apply {
+    rootProject.file("local.properties").inputStream().use { load(it) }
+}.getProperty("flutter.sdk")
+tasks.withType<com.flutter.gradle.tasks.CopyFlutterAssetsTask>().configureEach {
+    inputs.file(sceneFilter)
+    doLast {
+        val assets = destinationDir.get().dir("flutter_assets").asFile
+        val process = ProcessBuilder(
+            "$flutterSdkPath/bin/cache/dart-sdk/bin/dart",
+            "--packages=$flutterSdkPath/packages/flutter_tools/.dart_tool/package_config.json",
+            sceneFilter.absolutePath, "android", assets.absolutePath,
+        ).inheritIO().start()
+        check(process.waitFor() == 0) { "Flutter asset filtering failed" }
+    }
 }

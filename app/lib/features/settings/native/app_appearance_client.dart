@@ -49,3 +49,34 @@ final class PlatformAppAppearanceClient implements AppAppearanceClient {
     throw const NativeFailure('app_appearance_unavailable');
   }
 }
+
+/// The four public installation preferences share a single native read.
+/// Custody inspection and policy settings keep their own admission protocols.
+final class PublicBootstrap {
+  PublicBootstrap(Duration timeout) : _reply = _read().timeout(timeout);
+  final Future<Map> _reply;
+
+  static Future<Map> _read() async {
+    final value = await PlatformAppAppearanceClient.channel
+        .invokeMethod<Object?>('bootstrapPublicState', const {'version': 1});
+    if (value is! Map ||
+        value['version'] is! int ||
+        value['version'] != 1 ||
+        !value.keys.every(
+          const {
+            'version',
+            'theme',
+            'pinShuffle',
+            'setupComplete',
+            'passwordKeyboard',
+          }.contains,
+        )) {
+      throw const FormatException('Invalid public preferences');
+    }
+    return value;
+  }
+
+  Future<bool> flag(String name) async => (await _reply)[name] as bool;
+  Future<AppAppearance> theme() async =>
+      AppAppearance.values.byName((await _reply)['theme'] as String);
+}

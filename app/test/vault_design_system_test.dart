@@ -170,10 +170,10 @@ void main() {
     expect(
       artwork,
       unorderedEquals([
-        'assets/brand/vault_mark_metal.png',
-        'assets/brand/knob_ring_metal.png',
-        'assets/brand/vizor_wallet_helmet.png',
-        'assets/brand/vizor_shield.png',
+        'assets/brand/vault_mark_metal.webp',
+        'assets/brand/knob_ring_metal.webp',
+        'assets/brand/vizor_wallet_helmet.webp',
+        'assets/brand/vizor_shield.webp',
         'assets/marks/vault-lock.webp',
         'assets/icons/pin-delete-ios-light.png',
         'assets/icons/pin-delete-ios-dark.png',

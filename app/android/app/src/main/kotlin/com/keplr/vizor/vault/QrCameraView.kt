@@ -525,7 +525,7 @@ internal class QrCameraView(
     private fun analyze(image: ImageProxy) {
         try {
             val current = currentLease()?.takeIf { !paused && !fenced } ?: return
-            val text = try { decoder.decode(image) } catch (_: Throwable) {
+            val text = try { decoder.decodeLive(image) } catch (_: Throwable) {
                 postFatal("camera_decode"); return
             } ?: return
             val raw = text.encodeToByteArray()

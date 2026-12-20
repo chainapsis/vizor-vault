@@ -1,3 +1,4 @@
+import 'support/packed_qr.dart';
 import 'support/synthetic_round_amounts.dart';
 import 'support/independent_adapter_fixtures.dart';
 import 'support/wallet_context_fixture.dart';
@@ -774,10 +775,9 @@ final class _ScreenRig {
         'index': arguments['index'],
         'count': captureFrames?.length ?? 1,
         'size': captureFrame(arguments['index'] as int)?['size'] ?? 21,
-        'modules': Uint8List.fromList(
+        'modules': packedQr(
           (captureFrame(arguments['index'] as int)?['modules'] as String? ??
-                  '1${List.filled(440, '0').join()}')
-              .codeUnits,
+              '1${List.filled(440, '0').join()}'),
         ),
       },
       'cancelSigningScan' => {

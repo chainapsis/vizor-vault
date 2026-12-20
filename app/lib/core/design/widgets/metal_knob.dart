@@ -34,7 +34,7 @@ class MetalKnob extends StatelessWidget {
 
   /// The ring's shape, ready for the shader (red: distance from the edge,
   /// green: the shape). Baked by `tool/liquid_metal/bake_test.dart`.
-  static const String ringTexture = 'assets/brand/knob_ring_metal.png';
+  static const String ringTexture = 'assets/brand/knob_ring_metal.webp';
 
   static const double _glyph = 26;
 

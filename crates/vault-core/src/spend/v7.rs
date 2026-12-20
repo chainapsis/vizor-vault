@@ -121,6 +121,7 @@ fn invalid(what: &str) -> SpendError {
 
 /// Everything a version 7 member adds to the shared review.
 pub(super) struct V7Analysis {
+    pub(super) pczt: V3Pczt,
     pub(super) review: SpendReview,
     pub(super) facts: VerifiedSpendFacts,
     pub(super) pq_claims: Vec<PqOwnKeyClaim>,
@@ -416,6 +417,7 @@ pub(super) fn analyze<R: SpendRequestView>(
         transparent_outputs,
     };
     Ok(V7Analysis {
+        pczt,
         review,
         facts,
         pq_claims,

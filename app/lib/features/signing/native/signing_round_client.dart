@@ -562,7 +562,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
             size > ResponseLimits.maximumSide ||
             size % 4 != 1 ||
             modules is! Uint8List ||
-            modules.length != size * size) {
+            modules.length != (size * size + 7) >> 3) {
           throw const NativeFailure('invalid_shared_spend_frame');
         }
         // The codec view is unowned. Only this bounded copy becomes the

@@ -76,9 +76,11 @@ final class PinShuffleController extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadSetupMarker() async {
+  Future<void> _loadSetupMarker(PublicBootstrap? bootstrap) async {
     try {
-      final done = await _request(null, method: 'pinShuffleSetupRead');
+      final done =
+          await (bootstrap?.flag('setupComplete') ??
+              _request(null, method: 'pinShuffleSetupRead'));
       if (!_disposed && done) _setupComplete = true;
     } catch (_) {
       // Keep Settings available if first-run eligibility cannot be determined.
@@ -86,22 +88,27 @@ final class PinShuffleController extends ChangeNotifier {
     }
   }
 
-  Future<bool> load() => _update(null, includeSetup: true);
+  Future<bool> load({PublicBootstrap? bootstrap}) =>
+      _update(null, includeSetup: true, bootstrap: bootstrap);
   Future<bool> checkAgain() => _update(null);
   Future<bool> set(bool value) => _update(value);
 
-  Future<bool> _update(bool? value, {bool includeSetup = false}) async {
+  Future<bool> _update(
+    bool? value, {
+    bool includeSetup = false,
+    PublicBootstrap? bootstrap,
+  }) async {
     if (busy || _disposed) return false;
     busy = true;
     _reading = value == null;
     _fallbackAvailable = false;
     notifyListeners();
     try {
-      final marker = includeSetup ? _loadSetupMarker() : null;
+      final marker = includeSetup ? _loadSetupMarker(bootstrap) : null;
       bool observed;
       try {
         try {
-          observed = await _request(value);
+          observed = await (bootstrap?.flag('pinShuffle') ?? _request(value));
         } finally {
           await marker;
         }

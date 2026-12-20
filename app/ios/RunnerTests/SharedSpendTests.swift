@@ -748,9 +748,9 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testSigningRoundIndexedCFrameCopiesTheRustMatrixAndDisposesOnce() throws {
-    func check(len: Int = 117 * 117, status: UInt32 = 0, expect: IOSVaultFailure? = nil) throws {
-      let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: 117 * 117)
-      bytes.initialize(repeating: 0x31, count: 117 * 117)
+    func check(len: Int = 1712, status: UInt32 = 0, expect: IOSVaultFailure? = nil) throws {
+      let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: 1712)
+      bytes.initialize(repeating: 0x80, count: 1712)
       let native = VaultRoundFrameResult(status: status, modules: VaultMobileBuffer(data: bytes, len: len),
         index: 86, frame_count: 128, side: 117)
       var frees = 0
@@ -763,14 +763,14 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertNil(expect)
         XCTAssertEqual(frame.size, 117)
         XCTAssertEqual(frame.count, 128)
-        XCTAssertEqual(frame.typedData()?.data, Data(repeating: 0x31, count: 117 * 117))
-        frame.close(); XCTAssertNil(frame.string())
+        XCTAssertEqual(frame.typedData()?.data, Data(repeating: 0x80, count: 1712))
+        frame.close(); XCTAssertNil(frame.typedData())
       }
       buffer.close(); buffer.close(); XCTAssertEqual(frees, 1)
       XCTAssertEqual(buffer.copy().failure, .native)
     }
     try check()
-    try check(len: 117 * 117 - 1, expect: .native)
+    try check(len: 1712 - 1, expect: .native)
     for (status, error): (UInt32, IOSVaultFailure) in [(4, .busy), (5, .expired), (9, .storage),
       (11, .rustStatus(11)), (13, .rustStatus(13)), (20, .rustStatus(20)), (21, .rustStatus(21))] {
       try check(status: status, expect: error)

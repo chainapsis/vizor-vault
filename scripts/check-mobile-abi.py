@@ -2184,8 +2184,8 @@ def main():
             try:
                 assert frame.status == 0 and frame.index == index and frame.frame_count == count_at
                 assert 21 <= frame.side <= LIMITS["maximumSide"] and frame.side % 4 == 1
-                assert frame.modules.data and frame.modules.len == frame.side ** 2
-                assert set(ctypes.string_at(frame.modules.data, frame.modules.len)) <= {48, 49}
+                assert frame.modules.data and frame.modules.len == (frame.side ** 2 + 7) // 8
+                assert ctypes.string_at(frame.modules.data, frame.modules.len)[-1] & 0x7f == 0
             finally:
                 library.vault_mobile_free(frame.modules)
         index = len(slots)

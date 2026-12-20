@@ -32,7 +32,7 @@ zakura-pq-keys = { workspace = true }
 # Bounded PCZT preflight and wire projections of upstream PCZT fields. MIT OR Apache-2.0.
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 # Transparent ECDSA signing and signature verification. rust-bitcoin; CC0-1.0.
-secp256k1 = "=0.33.1"
+secp256k1 = { version = "=0.33.1", features = ["lowmemory"] }
 # Seed owner required by the signer's interface; clears on drop. Apache-2.0 OR MIT.
 secrecy = { version = "0.8", default-features = false, features = ["alloc"] }
 # QR wire messages, digests and bounds shared with Vizor. This workspace.

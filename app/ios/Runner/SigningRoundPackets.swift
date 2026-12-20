@@ -126,12 +126,6 @@ final class IOSSharedSpendFrame {
 
   deinit { close() }
 
-  func string() -> String? {
-    lock.lock(); defer { lock.unlock() }
-    guard !modules.isEmpty else { return nil }
-    return String(bytes: modules, encoding: .utf8)
-  }
-
   func typedData() -> FlutterStandardTypedData? {
     lock.lock(); defer { lock.unlock() }
     guard !modules.isEmpty else { return nil }
@@ -282,7 +276,10 @@ final class IOSSigningRoundFrameBuffer {
   func copy() -> Result<IOSSharedSpendFrame, IOSVaultFailure> {
     guard !disposed else { return .failure(.native) }
     guard result.status == 0 else { return .failure(VaultNativeStatusTable.roundPacketFailure(result.status)) }
-    guard let data = result.modules.data, result.modules.len == Int(result.side) * Int(result.side)
+    guard (21...117).contains(result.side), result.side % 4 == 1,
+          let data = result.modules.data,
+          result.modules.len == (Int(result.side) * Int(result.side) + 7) / 8,
+          data[result.modules.len - 1] & 0x7f == 0
     else { return .failure(.native) }
     return .success(IOSSharedSpendFrame(
       size: Int(result.side), count: Int(result.frame_count),

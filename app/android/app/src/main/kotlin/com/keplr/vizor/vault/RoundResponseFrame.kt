@@ -16,7 +16,9 @@ internal fun parseRoundResponseFrame(packet: ByteArray): RoundResponseFrame {
     val status = value.int
     if (status != 0) throw VaultFailure(roundPacketFailure(status))
     val index = value.int; val count = value.int; val side = value.int
-    if (packet.size != 16 + side * side) throw VaultFailure(VaultFailureCode.NATIVE)
+    if (side !in 21..ResponseLimits.maximumSide || side % 4 != 1 ||
+        packet.size != 16 + (side * side + 7) / 8 || (packet.last().toInt() and 0x7f) != 0
+    ) throw VaultFailure(VaultFailureCode.NATIVE)
     return RoundResponseFrame(index, count, side, packet.copyOfRange(16, packet.size))
 }
 

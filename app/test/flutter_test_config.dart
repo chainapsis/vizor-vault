@@ -60,6 +60,15 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
       if (call.method == 'appAppearanceRead') {
         return {'version': 1, 'theme': 'system'};
       }
+      if (call.method == 'bootstrapPublicState') {
+        return {
+          'version': 1,
+          'theme': 'system',
+          'pinShuffle': false,
+          'setupComplete': false,
+          'passwordKeyboard': false,
+        };
+      }
       if (call.method == 'passwordKeyboardRead') {
         return {'version': 1, 'enabled': false};
       }

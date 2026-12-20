@@ -234,7 +234,7 @@ fn sign_member(
     if member.review_hash() != &approval.0 {
         return Err(PqError::ReviewChanged);
     }
-    let member = member
+    let mut member = member
         .revalidate_exact()
         .map_err(|_| PqError::ReviewChanged)?;
     if !member.is_v7() {
@@ -253,7 +253,12 @@ fn sign_member(
             .seed_fingerprint(),
     };
     let params = account.params();
-    let mut pczt = Pczt::parse(member.pczt(), &params, nu8_target(params)?).map_err(map_parse)?;
+    let crate::spend::RevalidatedTransaction::V7(mut pczt) = member
+        .take_revalidated_transaction()
+        .map_err(|_| PqError::ReviewChanged)?
+    else {
+        return Err(PqError::Unsupported);
+    };
     let review = member.review();
     let claims = member.pq_own_key_claims();
     if let Some(proven) = proven {
