@@ -337,6 +337,15 @@ void main() {
             shadow.toARGB32() == background.toARGB32(),
             brightness == Brightness.dark,
           );
+          final sample = key.center + Offset(key.width * .32, 0);
+          final idle = await _pixel(tester, boundary, sample);
+          final press = await tester.startGesture(key.center);
+          await tester.pump(const Duration(milliseconds: 110));
+          await tester.pump(const Duration(milliseconds: 60));
+          expect(await _pixel(tester, boundary, sample), isNot(idle));
+          await press.up();
+          await tester.pumpAndSettle();
+          expect(await _pixel(tester, boundary, sample), idle);
           final deleteKey = find.byWidgetPredicate(
             (widget) =>
                 widget is Semantics &&
@@ -1336,6 +1345,7 @@ void main() {
             find.byType(InkResponse),
           )) {
             expect(key.enableFeedback, isFalse);
+            expect(key.highlightColor, isNot(Colors.transparent));
             expect(key.canRequestFocus, isFalse);
           }
           await tester.tap(find.text('1'));

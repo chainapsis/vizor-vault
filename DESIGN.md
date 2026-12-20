@@ -300,8 +300,9 @@ radius and a 3-point stroke.
 - **Pending work.** Use a brief action caption in a disabled control, including
   **Unlocking…**, **Opening…** and **Saving…**. Keep its resting dimensions.
   Indeterminate waits have no spinner or replacement animated loader. Existing
-  status text may carry the feedback; toggles keep their committed value and
-  input fence. Pending checklist rows use a still clock and **Checking…** on
+  status text may carry the feedback. A changing toggle dims to 55% over 140 ms
+  while keeping its committed value and input fence. Other fenced controls
+  retain their idle paint. Pending checklist rows use a still clock and **Checking…** on
   the right; the preparation hero uses the same still clock. Keep intentional
   status surfaces visibly complete. Scan bars represent measured progress and
   remain unchanged.
@@ -611,8 +612,8 @@ radius and a 3-point stroke.
   hidden-vault context, native totals, ownership, fee/expiry warnings and voting
   provenance. Its caller owns the immutable review, child lifetime and Back;
   return wording names the actual review or batch-summary parent. Review
-  Details opens as a separate pushed page with the existing zero-duration
-  route transition and Back controls. Back returns to the same frozen review;
+  Details opens on opaque ground with a 220 ms incoming reveal and a
+  12-point rise. Back, Reduce Motion and loss of ownership cut immediately. Back returns to the same frozen review;
   the exact child route and its facts retire when that review loses ownership.
   The small pool-amount sheet retains its existing presentation and lifetime.
   Recipient and member drill-downs retain their own page navigation. This content
@@ -667,7 +668,7 @@ radius and a 3-point stroke.
 | Feedback | 140 ms |
 | Disclosure | 200 ms |
 | Page | 220 ms |
-| Scan fade entry / return | 450 / 200 ms |
+| Scan fade entry / return | 220 / 200 ms |
 | Scan presentation wait bound | 440 ms |
 | Paper reveal | 1200 ms |
 
@@ -842,7 +843,10 @@ Keep the setup canvas opaque and the progress value continuous within the
 same setup. Reduce Motion removes travel and stagger, allowing a short fade
 or an immediate change.
 
-Keep Home still and fully opaque when Scan opens and closes. Fade the scrim and
+The first wallet uses the Home introduction alone, without a paper mask.
+After the 900 ms key turn, wait 100 ms before the 220 ms scanner entry.
+Admit the camera only after the card is opaque. Keep Home still and fully
+opaque when Scan opens and closes. Fade the scrim and
 card together using ease-in-out on entry and Flutter easeOut on remaining
 progress during return. Rebuilding the shell after concealment must not replay
 a Home fade; actual Home section switches retain their entrance.
@@ -880,7 +884,8 @@ policy and the sheet's existing Close action remain unchanged.
 
 The shared PIN/password components render through the global credential route;
 native code owns admission and authorization. `VaultPinKeypad` emits
-digit indices with key feedback disabled and static, value-free semantics;
+digit indices with platform click feedback disabled and static, value-free
+semantics. Digit taps use a short ink highlight and a uniform selection haptic;
 it never opens system text input. Empty dots use `surfacePressed`; digit keys
 retain the shared raised shadow in light mode. Fit PIN keys to both the available
 width and the remaining height after the rendered heading and method action,

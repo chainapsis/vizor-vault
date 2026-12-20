@@ -117,19 +117,22 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
     super.dispose();
   }
 
+  late final _opacity = _controller.drive(
+    CurveTween(curve: VaultMotion.easeOut),
+  );
+
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _controller,
-    child: widget.child,
-    builder: (context, child) {
-      final progress = VaultMotion.easeOut.transform(_controller.value);
-      final from = _returning ? -widget.offset : widget.offset;
-      final dy = (_reduced ?? false) ? 0.0 : (1 - progress) * from;
-      return Opacity(
-        opacity: progress,
-        alwaysIncludeSemantics: true,
-        child: Transform.translate(offset: Offset(0, dy), child: child),
-      );
-    },
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: _opacity,
+    alwaysIncludeSemantics: true,
+    child: AnimatedBuilder(
+      animation: _opacity,
+      child: widget.child,
+      builder: (_, child) {
+        final from = _returning ? -widget.offset : widget.offset;
+        final dy = (_reduced ?? false) ? 0.0 : (1 - _opacity.value) * from;
+        return Transform.translate(offset: Offset(0, dy), child: child);
+      },
+    ),
   );
 }

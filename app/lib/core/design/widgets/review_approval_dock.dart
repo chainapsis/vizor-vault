@@ -74,7 +74,7 @@ class ReviewApprovalDock extends StatelessWidget {
           summary,
           const SizedBox(height: VaultSpacing.sm),
         ],
-        approval,
+        VaultBodyReveal(identity: progressLabel != null, child: approval),
         if (progressLabel != null && progressDescription != null) ...[
           const SizedBox(height: 10),
           Text(

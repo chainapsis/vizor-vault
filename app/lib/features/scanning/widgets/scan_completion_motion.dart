@@ -13,13 +13,20 @@ class ScanCompletionVisual {
     required this.owner,
     required this.received,
     required this.verifyingOverlay,
-    required this.backdropProgress,
-    required this.strokeWidth,
+    required this._backdropProgress,
+    required this._strokeWidth,
+    this.pulse,
+    this.backdrop,
     required this.onProgressComplete,
   });
   final (String, String)? owner;
   final bool received, verifyingOverlay;
-  final double backdropProgress, strokeWidth;
+  final double _backdropProgress, _strokeWidth;
+  final Animation<double>? pulse, backdrop;
+  double get backdropProgress => backdrop?.value ?? _backdropProgress;
+  double get strokeWidth => pulse == null
+      ? _strokeWidth
+      : _strokeWidth + 2 * math.sin(math.pi * pulse!.value);
   final VoidCallback onProgressComplete;
 }
 
@@ -296,14 +303,16 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     owner: _owner,
     received: _received,
     verifyingOverlay: _verifyingOverlay,
-    backdropProgress: _reduced ? (_verifyingOverlay ? 1 : 0) : _backdrop.value,
-    strokeWidth: _reduced ? 5 : 5 + 2 * math.sin(math.pi * _pulse.value),
+    backdropProgress: _verifyingOverlay ? 1 : 0,
+    strokeWidth: 5,
+    pulse: _reduced ? null : _pulse,
+    backdrop: _reduced ? null : _backdrop,
     onProgressComplete: _progressComplete,
   );
 
-  Widget _scan() => AnimatedBuilder(
-    animation: Listenable.merge([_pulse, _backdrop]),
-    builder: (context, _) => widget.scanBuilder(_visual()),
+  late final _exitOpacity = ReverseAnimation(_exit);
+  late final _entryOpacity = _entry.drive(
+    CurveTween(curve: Curves.easeOutCubic),
   );
 
   @override
@@ -319,8 +328,10 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
       color: Theme.of(context).scaffoldBackgroundColor,
       child: AnimatedBuilder(
         animation: Listenable.merge([_exit, _entry]),
-        child: _showReview ? widget.contentBuilder(approvalReady) : null,
-        builder: (context, review) {
+        child: _showReview
+            ? widget.contentBuilder(approvalReady)
+            : widget.scanBuilder(_visual()),
+        builder: (context, content) {
           final incoming = Curves.easeOutCubic.transform(_entry.value);
           return Stack(
             fit: StackFit.expand,
@@ -330,14 +341,17 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
               if (!_showReview)
                 Transform.scale(
                   scale: 1 - .03 * _exit.value,
-                  child: Opacity(opacity: 1 - _exit.value, child: _scan()),
+                  child: FadeTransition(opacity: _exitOpacity, child: content),
                 ),
               if (_showReview)
                 ExcludeSemantics(
                   excluding: _entry.value == 0,
                   child: Transform.translate(
                     offset: Offset(0, 24 * (1 - incoming)),
-                    child: Opacity(opacity: incoming, child: review),
+                    child: FadeTransition(
+                      opacity: _entryOpacity,
+                      child: content,
+                    ),
                   ),
                 ),
             ],

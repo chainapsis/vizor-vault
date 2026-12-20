@@ -107,7 +107,14 @@ void main() {
             (w) => w is VaultPageTransition && w.animateInitial,
           );
           final reveal = tester.widget<Reveal>(
-            find.descendant(of: pushed, matching: find.byType(Reveal)).first,
+            find
+                .descendant(
+                  of: pushed,
+                  matching: find.byWidgetPredicate(
+                    (w) => w is Reveal && w.offset == 12,
+                  ),
+                )
+                .first,
           );
           expect(reveal.enabled, !large);
           expect(reveal.duration, const Duration(milliseconds: 220));

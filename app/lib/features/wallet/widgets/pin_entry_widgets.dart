@@ -264,32 +264,26 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
     final iosDelete =
         isDelete && Theme.of(context).platform == TargetPlatform.iOS;
     final ink = enabled ? context.colors.ink : context.colors.inkTertiary;
-    final key = Container(
-      width: side,
-      height: side,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: isDelete ? Colors.transparent : context.colors.surface,
-        boxShadow: isDelete ? null : VaultShadows.raised(context.colors),
-      ),
-      child: isDelete
-          ? iosDelete
-                // The native 28pt SF Symbol has a 107x88px natural 3x extent.
-                ? Image.asset(
-                    'assets/icons/pin-delete-ios-${Theme.of(context).brightness.name}.png',
-                    width: 107 / 3,
-                    height: 88 / 3,
-                    color: enabled ? null : ink,
-                  )
-                : CustomPaint(
-                    size: const Size.square(28),
-                    painter: _AndroidPinDeletePainter(ink),
-                  )
-          : _digitLabel(
-              Text(label, style: context.type.keypad.copyWith(color: ink)),
-              slot,
-            ),
+    final face = isDelete
+        ? iosDelete
+              // The native 28pt SF Symbol has a 107x88px natural 3x extent.
+              ? Image.asset(
+                  'assets/icons/pin-delete-ios-${Theme.of(context).brightness.name}.png',
+                  width: 107 / 3,
+                  height: 88 / 3,
+                  color: enabled ? null : ink,
+                )
+              : CustomPaint(
+                  size: const Size.square(28),
+                  painter: _AndroidPinDeletePainter(ink),
+                )
+        : _digitLabel(
+            Text(label, style: context.type.keypad.copyWith(color: ink)),
+            slot,
+          );
+    final key = SizedBox.square(
+      dimension: side,
+      child: Center(child: face),
     );
     return Semantics(
       key: ValueKey(value),
@@ -308,16 +302,30 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
               onPressed: enabled ? action : null,
               child: key,
             )
-          : InkResponse(
-              enableFeedback: false,
-              canRequestFocus: false,
-              excludeFromSemantics: true,
-              splashFactory: NoSplash.splashFactory,
-              highlightColor: Colors.transparent,
-              hoverColor: Colors.transparent,
-              focusColor: Colors.transparent,
-              onTap: enabled ? action : null,
-              child: key,
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: isDelete ? Colors.transparent : context.colors.surface,
+                boxShadow: isDelete
+                    ? null
+                    : VaultShadows.raised(context.colors),
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkResponse(
+                  containedInkWell: true,
+                  customBorder: const CircleBorder(),
+                  enableFeedback: false,
+                  canRequestFocus: false,
+                  excludeFromSemantics: true,
+                  splashFactory: NoSplash.splashFactory,
+                  highlightColor: context.colors.ink.withValues(alpha: .10),
+                  hoverColor: Colors.transparent,
+                  focusColor: Colors.transparent,
+                  onTap: enabled ? action : null,
+                  child: key,
+                ),
+              ),
             ),
     );
   }

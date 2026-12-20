@@ -26,7 +26,7 @@ class ScanCardTransitionState extends State<ScanCardTransition>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final _controller = AnimationController(
     vsync: this,
-    duration: VaultMotion.settle,
+    duration: VaultMotion.page,
     reverseDuration: VaultMotion.disclosure,
     animationBehavior: AnimationBehavior.preserve,
     value: widget.animate && widget.animateEntry ? 0 : 1,

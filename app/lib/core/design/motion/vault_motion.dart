@@ -150,6 +150,10 @@ class VaultPageTransition extends StatefulWidget {
   final bool fadePage;
   final bool animateInitial;
 
+  /// A pushed settings body enters inside the stationary navigation bar.
+  static bool? pushedBodyOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_PageEntryScope>()?.pushedBody;
+
   static bool entryCompleteOf(BuildContext context) =>
       context
           .dependOnInheritedWidgetOfExactType<_PageEntryScope>()
@@ -212,6 +216,9 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
     child: _PageEntryScope(
       foreground: _foreground,
       reveal: _reveal,
+      pushedBody: widget.animateInitial && !widget.fadePage
+          ? _reveal && !VaultMotion.reduced(context)
+          : null,
       child: ColoredBox(
         color: _reveal
             ? Theme.of(context).scaffoldBackgroundColor
@@ -225,7 +232,7 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
           duration: widget.animateInitial
               ? VaultMotion.page
               : VaultMotion.entrance,
-          offset: widget.animateInitial ? 12 : 0,
+          offset: widget.animateInitial && widget.fadePage ? 12 : 0,
           child: widget.child,
         ),
       ),
@@ -237,15 +244,19 @@ class _PageEntryScope extends InheritedWidget {
   const _PageEntryScope({
     required this.foreground,
     required this.reveal,
+    required this.pushedBody,
     required super.child,
   });
 
   final bool foreground;
   final bool reveal;
+  final bool? pushedBody;
 
   @override
   bool updateShouldNotify(_PageEntryScope oldWidget) =>
-      foreground != oldWidget.foreground || reveal != oldWidget.reveal;
+      foreground != oldWidget.foreground ||
+      reveal != oldWidget.reveal ||
+      pushedBody != oldWidget.pushedBody;
 }
 
 /// Shared layouts stagger their reading regions on an ordinary route entry.

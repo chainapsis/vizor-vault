@@ -14,6 +14,7 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/motion/shaker.dart';
+import '../../../core/design/haptics.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/keyboard_inset_motion.dart';
 import '../../../core/design/widgets/pressable.dart';
@@ -449,6 +450,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   void _digit(int digit) {
     if (!_enabled || _count == 6 || digit < 0 || digit > 9) return;
     _feedbackDismissed = true;
+    Haptics.select();
     _pin![_count++] = 0x30 + digit;
     if (_count == 6) {
       final owned = _pin!;
@@ -1511,8 +1513,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       _feedbackAnimated = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
-            _visibleFeedback != CredentialFeedback.none &&
-            !VaultMotion.reduced(context)) {
+            _enabled &&
+            _visibleFeedback != CredentialFeedback.none) {
+          Haptics.warning();
           _shake.currentState?.shake();
         }
       });

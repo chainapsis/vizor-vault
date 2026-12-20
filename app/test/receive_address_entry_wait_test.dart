@@ -147,9 +147,12 @@ void main() {
       expect(tester.widget<Reveal>(pageFade).enabled, isTrue);
       await tester.pump(const Duration(milliseconds: 100));
       final opacity = find
-          .descendant(of: pageFade, matching: find.byType(Opacity))
+          .descendant(of: pageFade, matching: find.byType(FadeTransition))
           .first;
-      expect(tester.widget<Opacity>(opacity).opacity, inExclusiveRange(0, 1));
+      expect(
+        tester.widget<FadeTransition>(opacity).opacity.value,
+        inExclusiveRange(0, 1),
+      );
       await tester.pumpAndSettle();
       expect(rig.app.waitingForReceiveAddress, isFalse);
       expect(rig.app.accountDisplay, same(display));

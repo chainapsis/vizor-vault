@@ -536,6 +536,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     pageBuilder: (context, _, _) => VaultPageTransition(
       identity: screen.runtimeType,
       animateInitial: true,
+      fadePage: false,
       child: screen,
     ),
   );

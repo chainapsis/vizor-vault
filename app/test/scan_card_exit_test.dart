@@ -121,7 +121,7 @@ void main() {
     }
 
     testWidgets(
-      'reduced motion at exit ${elapsed}ms keeps fades and completes',
+      'reduced motion at exit ${elapsed}ms settles both layers immediately',
       (tester) async {
         final host = await _mount(tester);
         var done = false;
@@ -135,8 +135,8 @@ void main() {
         final scrim = _opacity(tester, 'scan-card-scrim');
         host.reduceMotion();
         await tester.pump();
-        expect(_opacity(tester, 'scan-card-opacity'), card);
-        expect(_opacity(tester, 'scan-card-scrim'), scrim);
+        expect(_opacity(tester, 'scan-card-opacity'), 0);
+        expect(_opacity(tester, 'scan-card-scrim'), 0);
         expect(scrim, card);
         await tester.pump(Duration(milliseconds: 200 - elapsed));
         expect(_opacity(tester, 'scan-card-opacity'), 0);

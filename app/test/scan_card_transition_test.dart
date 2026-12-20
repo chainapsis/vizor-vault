@@ -209,7 +209,7 @@ void main() {
             expect(opacity('scan-card-scrim'), reduced ? 1 : 0);
             var previousCardOpacity = 0.0;
             frame('open', 0);
-            final entryMs = VaultMotion.settle.inMilliseconds;
+            final entryMs = VaultMotion.page.inMilliseconds;
             for (var ms = 16; !reduced && ms < entryMs; ms += 16) {
               await tester.pump(const Duration(milliseconds: 16));
               stationaryHome();

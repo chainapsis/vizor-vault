@@ -49,21 +49,22 @@ class EntranceFade extends StatelessWidget {
   Widget build(BuildContext context) {
     final start = delay.inMicroseconds / total.inMicroseconds;
     final end = (delay + length).inMicroseconds / total.inMicroseconds;
-    final t = CurvedAnimation(
-      parent: animation,
-      curve: Interval(
-        start.clamp(0.0, 1.0),
-        end.clamp(0.0, 1.0),
-        curve: VaultMotion.easeOut,
+    final t = animation.drive(
+      CurveTween(
+        curve: Interval(
+          start.clamp(0.0, 1.0),
+          end.clamp(0.0, 1.0),
+          curve: VaultMotion.easeOut,
+        ),
       ),
     );
     final still = VaultMotion.reduced(context);
-    return AnimatedBuilder(
-      animation: t,
-      child: child,
-      builder: (context, child) => Opacity(
-        opacity: t.value,
-        child: Transform.translate(
+    return FadeTransition(
+      opacity: t,
+      child: AnimatedBuilder(
+        animation: t,
+        child: child,
+        builder: (context, child) => Transform.translate(
           offset: Offset(0, still ? 0 : (1 - t.value) * offsetY),
           child: child,
         ),

@@ -177,8 +177,7 @@ extension _HomePadlock on _HomeContentState {
   /// with the hint.
   Widget _keyLane() => AnimatedBuilder(
     animation: Listenable.merge([_insert, _keyArrive, _present]),
-    child: const KeyLane(),
-    builder: (context, child) {
+    builder: (context, _) {
       final framing = _framing;
       final top =
           framing.screenY(UnlockMotion.keyRestTop, _viewport) - _laneOver;
@@ -196,7 +195,7 @@ extension _HomePadlock on _HomeContentState {
         child: IgnorePointer(
           child: TickerMode(
             enabled: _shown && opacity > 0,
-            child: Opacity(opacity: opacity, child: child),
+            child: KeyLane(opacity: opacity),
           ),
         ),
       );

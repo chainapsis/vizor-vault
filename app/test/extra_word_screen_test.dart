@@ -195,17 +195,18 @@ void main() {
       for (final element in reveals) {
         expect(
           tester
-              .widget<Opacity>(
+              .widget<FadeTransition>(
                 find
                     .descendant(
                       of: find.byElementPredicate(
                         (candidate) => identical(candidate, element),
                       ),
-                      matching: find.byType(Opacity),
+                      matching: find.byType(FadeTransition),
                     )
                     .first,
               )
-              .opacity,
+              .opacity
+              .value,
           1,
         );
       }
