@@ -158,6 +158,11 @@ class ExecutionReceipts(unittest.TestCase):
         standalone = {
             "scripts/test-camera-ui-runners.py",  # Device runner harness.
             "scripts/test-generate-vault-icons.py",  # Design tool dependencies.
+            "scripts/test-run-e2e-suite.py",  # Device E2E runner harness.
+            "scripts/test-settings-ui-runners.py",  # Device UI runner harness.
+            "scripts/test-verify-core-flows-e2e.py",  # Device E2E verifier harness.
+            "scripts/test-verify-credential-e2e.py",  # Device E2E verifier harness.
+            "scripts/test-verify-lifecycle-e2e.py",  # Device E2E verifier harness.
         }
         discovered = {path.relative_to(root).as_posix() for path in (root / "scripts").glob("test-*.py")}
         self.assertEqual(discovered - registered, standalone)
