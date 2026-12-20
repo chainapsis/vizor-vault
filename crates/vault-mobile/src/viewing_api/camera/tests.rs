@@ -2565,6 +2565,10 @@ fn frame_owner_gates_epoch_duplicate_backpressure_delivery_and_pause() {
     let ticket = crate::viewing_api::unified_flow::test_begin_unified(None);
     let camera = crate::vault_camera_snapshot(0).ticket;
     let epoch = crate::vault_camera_snapshot(camera).consumer_epoch;
+    let duplicate_on_queue = |id, epoch, value: &[u8]| {
+        // SAFETY: value remains borrowed and immutable throughout the call.
+        unsafe { vault_camera_frame_duplicate(id, epoch, value.as_ptr(), value.len()) }
+    };
     let first = b"unrelated";
     let wrong_epoch = crate::vault_camera_frame(camera, epoch + 1, first.as_ptr(), first.len());
     assert_eq!(
@@ -2584,6 +2588,7 @@ fn frame_owner_gates_epoch_duplicate_backpressure_delivery_and_pause() {
     assert_ne!(first_result.claim, 0);
     assert_ne!(first_result.effects & LIFECYCLE_EFFECT_UNIFIED_CHANGED, 0);
 
+    assert_eq!(duplicate_on_queue(camera, epoch, first), 0);
     let busy = crate::vault_camera_frame(camera, epoch, b"second".as_ptr(), 6);
     assert_eq!((busy.outcome, busy.claim), (VAULT_CAMERA_FRAME_BUSY, 0));
     assert_ne!(
@@ -2602,6 +2607,10 @@ fn frame_owner_gates_epoch_duplicate_backpressure_delivery_and_pause() {
     );
     assert_eq!(stale_claim, VaultNativeStatus::Ok as u32);
 
+    assert_eq!(duplicate_on_queue(camera, epoch, first), 1);
+    assert_eq!(duplicate_on_queue(camera + 1, epoch, first), 0);
+    assert_eq!(duplicate_on_queue(camera, epoch + 1, first), 0);
+    assert_eq!(duplicate_on_queue(camera, epoch, b"second"), 0);
     let duplicate = crate::vault_camera_frame(camera, epoch, first.as_ptr(), first.len());
     assert_eq!(
         (duplicate.outcome, duplicate.claim),
@@ -2620,6 +2629,7 @@ fn frame_owner_gates_epoch_duplicate_backpressure_delivery_and_pause() {
         ),
         VaultNativeStatus::Ok as u32
     );
+    assert_eq!(duplicate_on_queue(camera, epoch, second), 0);
     let retry = crate::vault_camera_frame(camera, epoch, second.as_ptr(), second.len());
     assert_eq!(retry.outcome, VAULT_CAMERA_FRAME_PROGRESS);
     assert_ne!(retry.claim, 0);
