@@ -190,6 +190,11 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     override fun lifecycleOwner(owner: Int) {
         when (owner) {
             DirtyOwner.CREDENTIAL -> activity.setupSession.dispatchNativeCredentialChanged()
+            // A shared-slot notification belongs to the current specialized owner.
+            DirtyOwner.PROTECTED -> {
+                accountObservation?.nativeChanged()
+                activeSwitch?.nativeChanged()
+            }
             DirtyOwner.REVEAL -> accountObservation?.nativeChanged()
             DirtyOwner.SWITCH -> activeSwitch?.nativeChanged()
             DirtyOwner.SETTINGS, DirtyOwner.PRESENTATION -> credentialOperations?.slotChanged(owner)
@@ -372,14 +377,14 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                     val packet = NativeBridge.networkSwitchBegin(target.wire.toInt(), checkNotNull(generation),
                         if (target == VaultNetwork.TESTNET) checkNotNull(token) else ByteArray(0))
                     val needsRead = try {
-                        val status = if (packet.size >= 4) java.nio.ByteBuffer.wrap(packet).int else -1
+                        val status = if (packet.size >= 4) packet.packetReader().int else -1
                         if (packet.size != 40 || status != 0) {
                             finish(VaultFailure(if (status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.NATIVE))
                             return
                         }
                         token?.fill(0)
                         token = packet.copyOfRange(4, 36)
-                        java.nio.ByteBuffer.wrap(packet, 36, 4).int
+                        packet.packetReader(36, 4).int
                     } finally {
                         packet.fill(0)
                     }
@@ -401,7 +406,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 }
                 val authorization = NativeBridge.networkAuthorizationBegin(checkNotNull(generation))
                 try {
-                    if (authorization.size != 36 || java.nio.ByteBuffer.wrap(authorization).int != 0) {
+                    if (authorization.size != 36 || authorization.packetReader().int != 0) {
                         finish(VaultFailure(VaultFailureCode.NATIVE)); return@runOnUiThread
                     }
                     token = authorization.copyOfRange(4, 36)

@@ -57,7 +57,7 @@ internal object WalletNative : WalletNativeClient {
 
     fun decode(packet: ByteArray): WalletReply {
         if (packet.size !in 60..4100) throw VaultFailure(VaultFailureCode.NATIVE)
-        val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+        val source = packet.packetReader()
         if (source.int != 0) throw VaultFailure(VaultFailureCode.NATIVE)
         val outcome = source.int
         val wait = source.long

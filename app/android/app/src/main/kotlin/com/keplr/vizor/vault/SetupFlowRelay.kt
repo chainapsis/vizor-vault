@@ -6,7 +6,6 @@ import com.keplr.vizor.vault.MainActivity.NativeScope
 import com.keplr.vizor.vault.MainActivity.ScopeKind
 import io.flutter.plugin.common.MethodChannel
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicLong
 internal class SetupFlowRelay( private val activity: MainActivity, private val host: AndroidSetupSession.Host, val id: String, val generation: Long, val mode: RecoveryMode, val profile: AndroidVaultProfile, val scope: NativeScope, val work: PrivateWorkRegistration, private val backend: SetupOwnerBackend = RustSetupOwnerBackend { it }, private val credentialBackend: CredentialChildBackend = RustCredentialChildBackend { it }, ) { val ticket: Long get() = work.ticket
     private val main = Handler(Looper.getMainLooper())
@@ -408,7 +407,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                             finally { os.fill(0) }
                         try {
                             require(packet.size in 4..53)
-                            val status = java.nio.ByteBuffer.wrap(packet).int
+                            val status = packet.packetReader().int
                             val bytes = packet.copyOfRange(4, packet.size)
                             WorkOutcome(kind, revision, status, bytes, commitDurable =
                                 kind == SetupWork.SAVE_COMMIT && bytes.firstOrNull()?.toInt() == WalletSettlementResult.COMMITTED_CHANGED)

@@ -54,13 +54,13 @@ internal data class NativeAdditionSnapshot( val ticket: Long, val phase: Int, va
 internal fun decodeSnapshotWork(packet: ByteArray?, limit: Int = 128): Pair<ByteArray, ByteBuffer>? { if (packet == null) return null
     return try { if (packet.size < 20) return null
         val packetCopy = packet.copyOf()
-        val source = ByteBuffer.wrap(packetCopy).order(ByteOrder.BIG_ENDIAN)
+        val source = packetCopy.packetReader()
         val header = source.int; val work = source.int; val revision = source.int
         val reserved = source.int; val length = source.int
         if (length < 0 || length > limit || length != source.remaining()) return null
         val bytes = ByteArray(length).also(source::get)
         val headerPacket = ByteBuffer.allocate(20).order(ByteOrder.BIG_ENDIAN) .putInt(header).putInt(work).putInt(revision).putInt(reserved).putInt(length).array()
-        headerPacket to ByteBuffer.wrap(bytes)
+        headerPacket to bytes.packetReader()
     } finally { packet.fill(0) } }
 internal interface SetupOwnerBackend { fun snapshot(ticket: Long): NativeSetupSnapshot
     fun begin(ticket: Long, mode: Int, nowMs: Long, facts: Int): LifecycleResult
@@ -105,14 +105,14 @@ internal interface CredentialChildBackend { fun begin(ticket: Long, kind: Int, p
 internal fun decodeLifecycle(packet: ByteArray?): LifecycleResult { try { return LifecycleResult.decode(packet)
     } finally { packet?.fill(0) } }
 internal fun decodeSelectedPayload(packet: ByteArray?): Pair<Int, ByteArray> { if (packet == null || packet.size < 4) return VaultStatusCode.INTERNAL to ByteArray(0)
-    try { val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+    try { val source = packet.packetReader()
         val status = source.int
         val bytes = ByteArray(source.remaining()).also(source::get)
         if (status != VaultStatusCode.OK) { bytes.fill(0); return status to ByteArray(0) }
         return status to bytes
     } finally { packet.fill(0) } }
 internal fun decodeTokenPacket(packet: ByteArray?): Pair<Int, ByteArray> { if (packet == null || packet.size != 36) return VaultStatusCode.INTERNAL to ByteArray(0)
-    try { val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+    try { val source = packet.packetReader()
         val status = source.int
         val token = ByteArray(32).also(source::get)
         if (status != VaultStatusCode.OK) { token.fill(0)
@@ -128,7 +128,7 @@ internal class RustSetupOwnerBackend( private val apply: (LifecycleResult) -> Li
     override fun submit(ticket: Long, token: ByteArray, indices: ByteBuffer, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.setupSubmit(ticket, token, indices, indices.capacity(), nowMs)))
     override fun work(ticket: Long): NativeSetupWork { val packet = NativeBridge.setupWork(ticket) ?: throw VaultFailure(VaultFailureCode.NATIVE)
         try { if (packet.size < 20) throw VaultFailure(VaultFailureCode.NATIVE)
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+            val source = packet.packetReader()
             val status = source.int; val work = source.int; val revision = source.int
             val reserved = source.int; val length = source.int
             if (length < 0 || length > 128 || length != source.remaining())
@@ -165,7 +165,7 @@ internal class RustCredentialChildBackend( private val apply: (LifecycleResult) 
     override fun probe(ticket: Long, credential: ByteBuffer, credentialLen: Int, candidate: ByteBuffer, candidateLen: Int, nowMs: Long): LifecycleResult = apply(decodeLifecycle(NativeBridge.credentialProbe(ticket, credential, credentialLen, candidate, candidateLen, nowMs)))
     override fun work(ticket: Long): NativeCredentialWork { val packet = NativeBridge.credentialWork(ticket) ?: throw VaultFailure(VaultFailureCode.NATIVE)
         try { if (packet.size < 20) throw VaultFailure(VaultFailureCode.NATIVE)
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+            val source = packet.packetReader()
             val status = source.int; val work = source.int; val revision = source.int
             val reserved = source.int; val length = source.int
             if (length < 0 || length > 128 || length != source.remaining())
