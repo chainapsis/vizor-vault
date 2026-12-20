@@ -34,7 +34,7 @@ struct IOSHomeMotionProjection {
 final class HomePresentationEffects: NSObject, FlutterPlugin, FlutterStreamHandler {
   static let methodChannelName = "com.keplr.vizor.vault/home_presentation"
   static let motionChannelName = "com.keplr.vizor.vault/home_motion"
-  private static let soundAsset = "assets/home3d/sounds/unlock1.wav"
+  private static let soundAsset = "assets/home3d/sounds/unlock1.flac"
 
   private let motion = CMMotionManager()
   private let motionQueue: OperationQueue = {
