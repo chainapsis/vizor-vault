@@ -47,6 +47,12 @@ class CreationModeEvidenceTests(unittest.TestCase):
     def verify(self, records):
         creation.verify_native(*records, RUN_ID, NONCE, ADDRESS)
 
+    def test_address_capture_must_match_the_expected_rotation(self):
+        records = native_records()
+        records[1]["addressCaptures"][0]["address"] = "other-fixture-address"
+        with self.assertRaises(RuntimeError):
+            self.verify(records)
+
     def test_accepts_distinct_native_processes_and_complete_ui(self):
         self.verify(native_records())
         creation.verify_ui(ui_record())

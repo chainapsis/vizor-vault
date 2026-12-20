@@ -25,6 +25,14 @@ class DeviceLocks(unittest.TestCase):
         return locks["device_lock"]("ios", IOS, name="test", sha9=SHA,
                                     lock_dir=self.root, timeout_s=0)
 
+    def test_port_and_emulator_alias_contend_for_the_same_lock(self):
+        def hold(device):
+            return locks["device_lock"]("android", device, name="test", sha9=SHA,
+                                        lock_dir=self.root, timeout_s=0)
+        with hold("5584"), self.assertRaises(locks["DeviceLockTimeout"]), hold("emulator-5584"):
+            self.fail()
+        self.assertEqual(list(self.root.iterdir()), [])
+
     def test_foreign_lock(self):
         self.legacy.write_bytes(b"foreign")
         with self.assertRaises(locks["DeviceLockTimeout"]), self.hold():
