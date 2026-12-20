@@ -73,6 +73,13 @@ class ProseInvariantsTests(unittest.TestCase):
         errors = MOD.check(root)
         self.assertTrue(any("release.keystore" in e for e in errors), errors)
 
+    def test_new_crate_root_tests_file_fails(self):
+        root = self.make_repo()
+        bad = root / "crates/vault-protocol/src/transient_disclosure_tests.rs"
+        bad.write_text("#[test] fn t() {}\n", encoding="utf-8")
+        errors = MOD.check(root)
+        self.assertTrue(any("transient_disclosure_tests.rs" in e for e in errors), errors)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

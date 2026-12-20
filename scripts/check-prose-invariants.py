@@ -40,6 +40,14 @@ def is_rust_test_file(path):
 
 
 ALLOWED_UNSAFE_ALLOW_PATHS = {"crates/vault-core/src/inline_key_slot.rs"}
+ALLOWED_CRATE_ROOT_TEST_FILES = {
+    "crates/vault-core/src/address_check_tests.rs",
+    "crates/vault-core/src/round_validation_tests.rs",
+    "crates/vault-protocol/src/owned_buffer_cleanup_tests.rs",
+    "crates/vault-protocol/src/signing_capacity_tests.rs",
+    "crates/vault-protocol/src/signing_request_cleanup_tests.rs",
+    "crates/vault-store/src/one_time_tests.rs",
+}
 
 
 def check_rust_invariants(root):
@@ -61,6 +69,11 @@ def check_rust_invariants(root):
             continue
         for rs in sorted(src_dir.rglob("*.rs")):
             rel = rs.relative_to(root)
+            if rs.parent == src_dir and rs.name.endswith("_tests.rs"):
+                if rel.as_posix() not in ALLOWED_CRATE_ROOT_TEST_FILES:
+                    errors.append(
+                        f"{rel}: keep private unit tests inside their owning module (#[cfg(test)]) instead of a new crate-root *_tests.rs file"
+                    )
             if is_rust_test_file(rel):
                 continue
             prod = strip_rust_tests(rs.read_text(encoding="utf-8"))
