@@ -454,8 +454,9 @@ final class IOSSetupFlowOwner {
       if case .failure(.storage) = result { fault = UInt32(VAULT_FACT_CLEANUP_FAULT) } else { fault = 0 }
       lifecycle?.apply(vault_setup_effects_done(ticket, fault, IOSMonotonicClock.milliseconds()))
     }
+    let final = snapshot
     if !beginRefused, let r = lifecycle?.send(VAULT_LIFECYCLE_SETUP_FLOW_END, ticket) { lifecycle?.apply(r) }
-    deliverTerminal(snapshot)
+    deliverTerminal(final)
   }
 
   private func deliverTerminal(_ final: Snapshot) {
