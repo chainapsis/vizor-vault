@@ -446,54 +446,41 @@ fn send(shape: Payment) -> impl Fn(usize) -> Unit {
     move |n| payment(SupportedConsensusBranch::Nu7, shape, n)
 }
 
-#[test]
-fn ordinary_sends_with_the_most_spends_fit_every_review_budget() {
+fn ordinary_sends(pool: &str, counts: impl Fn(usize) -> (usize, usize)) {
     let _guard = crate::lock_process_owner_for_test();
-    use SupportedConsensusBranch::Nu7;
-    let from = |orchard: usize, ironwood: usize| Payment {
-        orchard_notes: orchard,
-        ironwood_notes: ironwood,
-        recipients: 1,
-        change: 1,
-        ..Payment::default()
+    let from = |notes| {
+        let (orchard_notes, ironwood_notes) = counts(notes);
+        send(Payment {
+            orchard_notes,
+            ironwood_notes,
+            recipients: 1,
+            change: 1,
+            ..Payment::default()
+        })
     };
-    let most = signing_limits::MAX_ACTIONS_PER_POOL;
-    let orchard = largest(most, |k| send(from(k, 0))(0));
-    let ironwood = largest(most, |k| send(from(0, k))(0));
-    let both = largest(most, |k| send(from(k, k))(0));
-    println!("largest sends: {orchard} Orchard, {ironwood} Ironwood, {both} + {both} notes");
-    for notes in [1, 8, 32] {
+    let most = largest(signing_limits::MAX_ACTIONS_PER_POOL, |k| from(k)(0));
+    for notes in [1, 8, 32, most] {
         gate(
-            &format!("send from {notes} Orchard notes"),
-            Nu7,
-            send(from(notes, 0)),
-        );
-        gate(
-            &format!("send from {notes} Ironwood notes"),
-            Nu7,
-            send(from(0, notes)),
-        );
-        gate(
-            &format!("send from {notes} + {notes} notes of both pools"),
-            Nu7,
-            send(from(notes, notes)),
+            &format!("send from {notes} notes per pool ({pool})"),
+            SupportedConsensusBranch::Nu7,
+            from(notes),
         );
     }
-    gate(
-        &format!("send from {orchard} Orchard notes"),
-        Nu7,
-        send(from(orchard, 0)),
-    );
-    gate(
-        &format!("send from {ironwood} Ironwood notes"),
-        Nu7,
-        send(from(0, ironwood)),
-    );
-    gate(
-        &format!("send from {both} + {both} notes of both pools"),
-        Nu7,
-        send(from(both, both)),
-    );
+}
+
+#[test]
+fn ordinary_sends_with_the_most_spends_fit_every_review_budget() {
+    ordinary_sends("both", |n| (n, n));
+}
+
+#[test]
+fn orchard_only_sends_fit_every_review_budget() {
+    ordinary_sends("Orchard", |n| (n, 0));
+}
+
+#[test]
+fn ironwood_only_sends_fit_every_review_budget() {
+    ordinary_sends("Ironwood", |n| (0, n));
 }
 
 #[test]
@@ -600,27 +587,38 @@ fn the_retained_migration_capture_reviews_like_the_synthetic_one() {
     );
 }
 
+fn sapling_sends(destination: Destination) {
+    let _guard = crate::lock_process_owner_for_test();
+    let most = largest(signing_limits::MAX_ACTIONS_PER_POOL, |k| {
+        sapling(k, destination, 0)
+    });
+    for spends in [1, 2, 16, most] {
+        gate(
+            &format!("Sapling {spends} notes to {destination:?}"),
+            SupportedConsensusBranch::Nu7,
+            move |n| sapling(spends, destination, n),
+        );
+    }
+}
+
 #[test]
 fn sapling_funded_sends_fit_every_review_budget() {
-    let _guard = crate::lock_process_owner_for_test();
-    use SupportedConsensusBranch::Nu7;
-    for destination in [
-        Destination::ExternalIronwood,
-        Destination::Transparent,
-        Destination::OwnedTransparent,
-        Destination::Sapling,
-    ] {
-        let most = largest(signing_limits::MAX_ACTIONS_PER_POOL, |k| {
-            sapling(k, destination, 0)
-        });
-        for spends in [1, 2, 16, most] {
-            gate(
-                &format!("Sapling {spends} notes to {destination:?}"),
-                Nu7,
-                move |n| sapling(spends, destination, n),
-            );
-        }
-    }
+    sapling_sends(Destination::Sapling);
+}
+
+#[test]
+fn sapling_to_external_ironwood_fits_every_review_budget() {
+    sapling_sends(Destination::ExternalIronwood);
+}
+
+#[test]
+fn sapling_to_transparent_fits_every_review_budget() {
+    sapling_sends(Destination::Transparent);
+}
+
+#[test]
+fn sapling_to_owned_transparent_fits_every_review_budget() {
+    sapling_sends(Destination::OwnedTransparent);
 }
 
 #[test]
@@ -636,27 +634,69 @@ fn linked_tex_rounds_fit_every_review_budget() {
     });
 }
 
+fn coin_payment(coins: usize) {
+    let _guard = crate::lock_process_owner_for_test();
+    let wallet = PqWallet::public_on(crate::selected_network(), "").unwrap();
+    gate(
+        &format!("Quantum-Safe payments of {coins} coins"),
+        SupportedConsensusBranch::Nu8,
+        |n| quantum_safe_coins(&wallet, coins, n),
+    );
+}
+
+fn coin_move_in(coins: usize, external: bool) {
+    let _guard = crate::lock_process_owner_for_test();
+    let wallet = PqWallet::public_on(crate::selected_network(), "").unwrap();
+    gate(
+        &format!("move-in of {coins} coins, external {external}"),
+        SupportedConsensusBranch::Nu8,
+        |n| quantum_safe_move_in(&wallet, coins, external, n),
+    );
+}
+
 #[test]
 fn quantum_safe_coin_members_fit_every_review_budget() {
-    let _guard = crate::lock_process_owner_for_test();
-    use SupportedConsensusBranch::Nu8;
-    let wallet = PqWallet::public_on(crate::selected_network(), "").unwrap();
-    for coins in [1, 4, signing_limits::MAX_PQ_INPUTS] {
-        gate(
-            &format!("Quantum-Safe payments of {coins} coins"),
-            Nu8,
-            |n| quantum_safe_coins(&wallet, coins, n),
-        );
-    }
-    for coins in [1, 2, 16] {
-        for external in [false, true] {
-            gate(
-                &format!("move-in of {coins} coins, external {external}"),
-                Nu8,
-                |n| quantum_safe_move_in(&wallet, coins, external, n),
-            );
-        }
-    }
+    coin_payment(signing_limits::MAX_PQ_INPUTS);
+}
+
+#[test]
+fn single_coin_payment_fits_every_review_budget() {
+    coin_payment(1);
+}
+
+#[test]
+fn four_coin_payment_fits_every_review_budget() {
+    coin_payment(4);
+}
+
+#[test]
+fn internal_move_in_of_1_fits_every_review_budget() {
+    coin_move_in(1, false);
+}
+
+#[test]
+fn external_move_in_of_1_fits_every_review_budget() {
+    coin_move_in(1, true);
+}
+
+#[test]
+fn internal_move_in_of_2_fits_every_review_budget() {
+    coin_move_in(2, false);
+}
+
+#[test]
+fn external_move_in_of_2_fits_every_review_budget() {
+    coin_move_in(2, true);
+}
+
+#[test]
+fn internal_move_in_of_16_fits_every_review_budget() {
+    coin_move_in(16, false);
+}
+
+#[test]
+fn external_move_in_of_16_fits_every_review_budget() {
+    coin_move_in(16, true);
 }
 
 #[test]
