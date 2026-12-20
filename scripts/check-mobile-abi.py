@@ -376,9 +376,12 @@ class AddressFlow:
         return value.phase, value.refusal
 
     def scan(self, text):
+        return self.scan_receipt(text).effects
+
+    def scan_receipt(self, text):
         source = (ctypes.c_uint8 * len(text)).from_buffer_copy(text)
         try:
-            return self.library.vault_flow_fragment(self.ticket, source, len(source)).effects
+            return self.library.vault_flow_fragment(self.ticket, source, len(source))
         finally:
             ctypes.memset(source, 0, len(source))
 
