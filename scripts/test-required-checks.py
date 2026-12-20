@@ -270,6 +270,19 @@ class FrameworkEvidence(unittest.TestCase):
             path.write_text(text)
             self.assertFalse(checks.parse_junit([path], "debug")["complete"])
 
+    def test_nextest_requires_each_outcome_and_matching_summary(self):
+        raw = ("Nextest run ID example\nStarting 1 test across 2 binaries (1 test skipped)\n"
+               "PASS [ 0.01s] (1/1) vault-mobile owner::required\n"
+               "SKIP [      ] (───) vault-mobile::session_contract ignored\n"
+               "Summary [ 0.02s] 1 test run: 1 passed, 1 skipped\n")
+        parsed = checks.parse_rust(raw)
+        self.assertTrue(parsed["complete"])
+        self.assertTrue(checks.parse_rust(raw.replace("1 passed", "1 passed (1 slow)"))["complete"])
+        self.assertEqual(parsed["outcomes"][0]["id"], "Running unittests src/lib.rs::owner::required")
+        for bad in (raw.split("Summary")[0], raw.replace("SKIP", "missing"),
+                    raw.replace("1 passed", "2 passed"), raw + raw):
+            self.assertFalse(checks.parse_rust(bad)["complete"])
+
     def test_rust_needs_individual_tests_and_terminal_summary(self):
         raw = 'Running unittests src/lib.rs (target/debug/deps/example)\ntest owner::required ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n'
         self.assertTrue(checks.parse_rust(raw)["complete"])

@@ -51,6 +51,14 @@ class CameraUIRunnerLockTests(unittest.TestCase):
         self.android = load_script("camera-ui-android.py")
         self.ios = load_script("camera-ui-ios.py")
 
+    def test_android_matching_apks_are_verified_once(self):
+        signing = {"matches_installation": mock.Mock(return_value=True),
+                   "installed_apk": mock.Mock()}
+        with mock.patch.object(self.android.runpy, "run_path", return_value=signing):
+            self.android.install(Path("adb"), "emulator-5584", Path("app"), Path("test"), None)
+        signing["matches_installation"].assert_called_once()
+        signing["installed_apk"].assert_not_called()
+
     def test_android_foreign_lock_unchanged_and_no_case_runs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -101,6 +109,7 @@ class CameraUIRunnerLockTests(unittest.TestCase):
                      mock.patch.object(module, "run_build", side_effect=AssertionError("build ran")), \
                      mock.patch.object(module, "find_adb", return_value=Path("/bin/true")), \
                      mock.patch.object(module, "require_device", return_value=None), \
+                     mock.patch.object(module, "run_adb", return_value=mock.Mock(stdout="Success")), \
                      mock.patch.object(module, "install", return_value=None), \
                      mock.patch.object(module, "run_case", side_effect=fake_case):
                     result, stdout, _stderr, error = run_main(module, [

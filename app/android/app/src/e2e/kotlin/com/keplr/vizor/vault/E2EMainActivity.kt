@@ -718,7 +718,7 @@ class E2EMainActivity : MainActivity() {
     }
 
     private fun installPublicSigningWallet(profile: String) {
-        check(profile in setOf("independent", "pq16", "voting-single", "voting-multi"))
+        check(profile in setOf("independent", "pq16", "voting-single", "voting-multi", "camera-view"))
         check(packageName == "com.keplr.vizor.vault.e2e" && !actualSystemStoreMode)
         val directory = testRoot.resolve("multi-wallet")
         Files.createDirectories(directory)

@@ -5,6 +5,7 @@ unset PYTHONOPTIMIZE
 
 task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$task_root"
+task_target_dir="${CARGO_TARGET_DIR:-$task_root/target}"
 lane="${1:-host}"
 case "$lane" in host|android|android-e2e|ios|ios-tests|signing-ui|all) ;; *) echo "Usage: verify.sh host|android|android-e2e|ios|ios-tests|signing-ui|all" >&2; exit 1 ;; esac
 # A successful lane still requires a complete report for the selected scope.
@@ -118,19 +119,20 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-verify-ios-byte-boundaries python3 scripts/test-verify-ios-byte-boundaries.py
   run_check host.rust-format cargo fmt --all -- --check
   unset VAULT_WRITE_RESPONSE_LIMITS_FIXTURE VAULT_WRITE_ADAPTER_CONTRACTS
-  run_check host.test-vault-mobile cargo test --locked -p vault-mobile
+  run_check host.test-vault-mobile cargo nextest run --locked -p vault-mobile --no-fail-fast --status-level skip --final-status-level none --color never
+  run_check host.doc-vault-mobile cargo test --locked -p vault-mobile --doc
   run_check host.test-vault-simulator cargo test --locked --release -p vault-simulator
   run_check host.test-vault-core cargo test --locked -p vault-core
   run_check host.test-vault-store cargo test --locked -p vault-store --features test-authorization
   run_check host.clippy-vault-mobile cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
   run_check host.clippy-vault-simulator cargo clippy --locked -p vault-simulator --all-targets -- -D warnings
-  run_check host.mobile-build cargo build --locked -p vault-mobile --target-dir "$task_root/target"
+  run_check host.mobile-build cargo build --locked -p vault-mobile --target-dir "$task_target_dir"
   mkdir -p "$task_root/artifacts"
   abi_fixture_run="$(mktemp -d "$task_root/artifacts/mobile-round-abi.XXXXXX")"
   run_check host.abi-fixtures cargo run --locked -p vault-test-host --bin package_signing_round_app_e2e -- "$abi_fixture_run/fixtures"
-  run_check host.mobile-abi python3 scripts/check-mobile-abi.py --target-dir "$task_root/target" --round-fixtures "$abi_fixture_run/fixtures"
-  run_check host.mobile-address python3 scripts/check-mobile-address.py --target-dir "$task_root/target"
-  run_check host.mobile-phrase python3 scripts/check-mobile-phrase.py --target-dir "$task_root/target"
+  run_check host.mobile-abi python3 scripts/check-mobile-abi.py --target-dir "$task_target_dir" --round-fixtures "$abi_fixture_run/fixtures"
+  run_check host.mobile-address python3 scripts/check-mobile-address.py --target-dir "$task_target_dir"
+  run_check host.mobile-phrase python3 scripts/check-mobile-phrase.py --target-dir "$task_target_dir"
   run_check host.check-mobile-boundary python3 scripts/check-mobile-boundary.py
   run_check host.check-signer-boundary python3 scripts/check-signer-boundary.py
   # The flat response owner is retired. Preserve original-PCZT verification of
@@ -152,11 +154,11 @@ fi
 if [[ "$lane" == android || "$lane" == all ]]; then
   (cd app && run_check android.pub fvm flutter pub get --enforce-lockfile)
   run_check android.native-preflight bash scripts/build-mobile-native.sh android clippy
-  (cd app/android && run_check android.jvm.debug ./gradlew "$task_gradle_daemon" --max-workers=4 :app:assembleInspection testDebugUnitTest)
+  (cd app/android && run_check android.jvm.debug ./gradlew "$task_gradle_daemon" --max-workers=8 :app:assembleInspection testDebugUnitTest)
   run_check android.inspection python3 scripts/inspect-android-artifact.py --profile inspection
 fi
 if [[ "$lane" == android-e2e || "$lane" == all ]]; then
-  (cd app/android && run_check android.jvm.e2e ./gradlew "$task_gradle_daemon" --max-workers=4 -PvaultNativeE2e=true :app:testE2eUnitTest)
+  (cd app/android && run_check android.jvm.e2e ./gradlew "$task_gradle_daemon" --max-workers=8 -PvaultNativeE2e=true :app:testE2eUnitTest)
 fi
 if [[ "$lane" == ios || "$lane" == all ]]; then
   (cd app && run_check ios.simulator-build fvm flutter build ios --simulator --debug)
@@ -175,7 +177,7 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   task_test_result="$task_test_directory/RunnerTests.xcresult"
   run_check ios.runner-tests xcodebuild -workspace app/ios/Runner.xcworkspace -scheme Runner \
     -configuration Debug -sdk iphonesimulator -destination "$VAULT_IOS_TEST_DESTINATION" \
-    -derivedDataPath "$task_check_run/DerivedData" -jobs 4 \
+    -derivedDataPath "${VAULT_IOS_DERIVED_DATA:-$task_root/artifacts/DerivedData-ios}" -jobs 12 \
     CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     -parallel-testing-enabled NO -collect-test-diagnostics never -only-testing:RunnerTests \
     -resultBundlePath "$task_test_result" test

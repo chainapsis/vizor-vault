@@ -452,7 +452,9 @@ val e2eNativeCorpusQr = layout.buildDirectory.dir("generated/e2eNativeCorpusQr")
 val e2eNativeImmediateQr = layout.buildDirectory.dir("generated/e2eNativeImmediateQr")
 val e2eAppFaults = layout.buildDirectory.dir("generated/e2eAppFaults")
 val e2eSigningRound = layout.buildDirectory.dir("generated/e2eSigningRound")
-val fixtureTarget = rootProject.file("../../target")
+val fixtureTarget = rootProject.file("../..").resolve(
+    providers.environmentVariable("CARGO_TARGET_DIR").orNull?.takeIf { it.isNotEmpty() } ?: "target"
+)
 val fixtureHost = fixtureTarget.resolve("debug/vault-test-host")
 val roundPackager = fixtureTarget.resolve("debug/package_signing_round_app_e2e")
 val buildVaultTestHost by tasks.registering(Exec::class) {
@@ -470,8 +472,10 @@ tasks.withType<Exec>().configureEach {
             dependsOn(buildVaultTestHost)
             inputs.file(if (name == "generateE2eSigningRound") roundPackager else fixtureHost)
             inputs.files(rootProject.file("../../Cargo.toml"), rootProject.file("../../Cargo.lock"))
-            inputs.dir(rootProject.file("../../crates"))
-            inputs.dir(rootProject.file("../../fixtures"))
+            // Runtime fixture inputs are declared by each generator below.
+            listOf("vault-protocol", "vault-core", "vault-store", "vault-test-host").forEach { crate ->
+                inputs.dir(rootProject.file("../../crates/$crate"))
+            }
         }
         outputs.upToDateWhen {
             protocolStagedRoot == null && providers.gradleProperty("vaultForceRegenerateFixtures").orNull != "true"
@@ -591,7 +595,6 @@ val generateE2eSigningRound by tasks.registering(Exec::class) {
         e2eAppFaults.get().asFile.absolutePath,
     )
     if (protocolStagedRoot == null) outputs.dir(e2eAppFaults)
-    inputs.dir(rootProject.file("../../crates/vault-test-host/src"))
     inputs.dir(rootProject.file("../../fixtures/governance-bip39-v1"))
     inputs.dir(rootProject.file("../../fixtures/sapling-self-only"))
     outputs.dir(e2eSigningRound)

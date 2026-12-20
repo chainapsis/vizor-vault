@@ -51,15 +51,13 @@ def build_command(destination: str, derived: Path) -> list[str]:
     return [
         "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "Runner",
         "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", destination,
-        "-derivedDataPath", str(derived), "-jobs", "4",
+        "-derivedDataPath", str(derived), "-jobs", "12",
         "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-",
         "-parallel-testing-enabled", "NO", "build-for-testing",
     ]
 
 
 def run_build(destination: str, derived: Path, output: Path) -> Path:
-    if derived.exists() and any(derived.iterdir()):
-        raise AdapterError(f"DerivedData path is not empty: {derived}")
     derived.mkdir(parents=True, exist_ok=True)
     log = output / "build.log"
     with log.open("xb") as stream:
@@ -174,7 +172,8 @@ def main() -> int:
             if not manifest.is_file() or manifest.suffix != ".xctestrun":
                 raise AdapterError(f"invalid prebuilt xctestrun: {manifest}")
         else:
-            derived = (args.derived_data or (output / "DerivedData")).absolute()
+            derived = (args.derived_data or Path(os.environ.get("VAULT_IOS_DERIVED_DATA")
+                                                or ROOT / "artifacts/DerivedData-ios")).absolute()
             manifest = run_build(args.destination, derived, output)
         # The lock covers simulator use only; the build above runs before it.
         lock = LOCKS["DeviceLock"]("ios", args.destination.removeprefix("platform=iOS Simulator,id="), sha9=git_head(),

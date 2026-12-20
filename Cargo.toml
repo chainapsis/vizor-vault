@@ -47,10 +47,13 @@ zip32 = { version = "=0.2.1", default-features = false }
 
 # Real cryptographic fixture runs need optimized dependencies. Host and signer
 # are built separately; selecting the whole workspace can unify prover features.
-[profile.dev]
+[profile.dev.package."*"]
 opt-level = 2
 
 [profile.test]
+opt-level = 1
+
+[profile.test.package."*"]
 opt-level = 2
 
 [profile.release]
