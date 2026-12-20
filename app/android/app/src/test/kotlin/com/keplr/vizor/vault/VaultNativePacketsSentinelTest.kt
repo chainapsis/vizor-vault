@@ -6,7 +6,7 @@ import org.junit.Test
 
 internal class VaultNativePacketsSentinelTest {
     @Test fun decodeLifecycleResult() {
-        val bytes = "0000000110203041102030421020304311223344556677041122334455667705".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val bytes = "000000011020304110203042102030431020304411223344556677051122334455667706".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         for (length in listOf(bytes.size - 1, bytes.size + 1)) {
             val bad = bytes.copyOf(length)
             assertNull(LifecycleResultPacket.decode(bad))
@@ -16,10 +16,11 @@ internal class VaultNativePacketsSentinelTest {
         assertArrayEquals(ByteArray(bytes.size), bytes)
         assertEquals(1L, value.status.toLong())
         assertEquals(270544961L, value.effects.toLong())
-        assertEquals(270544962L, value.reply.toLong())
-        assertEquals(270544963L, value.flags.toLong())
-        assertEquals(1234605616436508420L, value.ticket.toLong())
-        assertEquals(1234605616436508421L, value.wakeMs.toLong())
+        assertEquals(270544962L, value.dirtyOwners.toLong())
+        assertEquals(270544963L, value.reply.toLong())
+        assertEquals(270544964L, value.flags.toLong())
+        assertEquals(1234605616436508421L, value.ticket.toLong())
+        assertEquals(1234605616436508422L, value.wakeMs.toLong())
     }
     @Test fun decodeProtectedSnapshot() {
         val bytes = "112233445566770010203041102030421020304310203044102030451020304611223344556677071122334455667708".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
@@ -97,7 +98,7 @@ internal class VaultNativePacketsSentinelTest {
         assertEquals(270544967L, value.fault.toLong())
     }
     @Test fun decodeCameraFrameResult() {
-        val bytes = "102030401020304110203042102030431122334455667704112233445566770510203046102030471020304810203049112233445566770a1020304b1020304c".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val bytes = "1020304010203041102030421020304310203044112233445566770511223344556677061020304710203048102030491020304a112233445566770b1020304c1020304d".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         for (length in listOf(bytes.size - 1, bytes.size + 1)) {
             val bad = bytes.copyOf(length)
             assertNull(CameraFrameResultPacket.decode(bad))
@@ -107,16 +108,17 @@ internal class VaultNativePacketsSentinelTest {
         assertArrayEquals(ByteArray(bytes.size), bytes)
         assertEquals(270544960L, value.status.toLong())
         assertEquals(270544961L, value.effects.toLong())
-        assertEquals(270544962L, value.reply.toLong())
-        assertEquals(270544963L, value.flags.toLong())
-        assertEquals(1234605616436508420L, value.ticket.toLong())
-        assertEquals(1234605616436508421L, value.wakeMs.toLong())
-        assertEquals(270544966L, value.outcome.toLong())
-        assertEquals(270544967L, value.error.toLong())
-        assertEquals(270544968L, value.errorStatus.toLong())
-        assertEquals(270544969L, value.purpose.toLong())
-        assertEquals(1234605616436508426L, value.claim.toLong())
-        assertEquals(270544971L, value.uniqueFragments.toLong())
-        assertEquals(270544972L, value.expectedFragments.toLong())
+        assertEquals(270544962L, value.dirtyOwners.toLong())
+        assertEquals(270544963L, value.reply.toLong())
+        assertEquals(270544964L, value.flags.toLong())
+        assertEquals(1234605616436508421L, value.ticket.toLong())
+        assertEquals(1234605616436508422L, value.wakeMs.toLong())
+        assertEquals(270544967L, value.outcome.toLong())
+        assertEquals(270544968L, value.error.toLong())
+        assertEquals(270544969L, value.errorStatus.toLong())
+        assertEquals(270544970L, value.purpose.toLong())
+        assertEquals(1234605616436508427L, value.claim.toLong())
+        assertEquals(270544972L, value.uniqueFragments.toLong())
+        assertEquals(270544973L, value.expectedFragments.toLong())
     }
 }

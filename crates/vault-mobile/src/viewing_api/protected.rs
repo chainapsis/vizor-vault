@@ -1,7 +1,7 @@
 //! Single-slot owner keeping protected operations mutually exclusive.
 //!
 //! All state lives inside [`ViewingOwner`]; no new mutex is added. The slot
-//! reuses `LIFECYCLE_EFFECT_CREDENTIAL_CHANGED` (bit 30) and adds no new
+//! Each pending revision is dispatched by its owner bit.
 //! lifecycle event number. Every export is wrapped in `catch_unwind` and
 //! refuses unknown/invalid input without changing an existing slot.
 //!
@@ -45,7 +45,6 @@ use super::{
     auto_lock::AutoLockEvent,
     healthy_lock,
     lifecycle::VaultLifecycleResult,
-    operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
     private_work::{VAULT_WORK_CREDENTIAL, VAULT_WORK_SIGNING_ROUND},
     session,
 };
@@ -939,7 +938,7 @@ fn result_for(owner: &ViewingOwner, ticket: u64, reply: u32, now_ms: u64) -> Vau
         ..VaultLifecycleResult::new(0, 0)
     };
     if owner.protected.pending_effect() {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_PROTECTED;
     }
     with_wake(owner, now_ms, result)
 }
@@ -978,7 +977,7 @@ pub(super) fn follow_locked(
 ) {
     let expired = ProtectedSlot::follow_locked(owner, now_ms);
     if owner.protected.pending_effect() || expired {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_PROTECTED;
     }
     if owner
         .protected

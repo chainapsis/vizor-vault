@@ -47,6 +47,10 @@ class E2EUnifiedAddressReleaseTest {
         private var adoptPending = false
         private val native = object : UnifiedFlowNative {
             var host: ((Int) -> Unit)? = null
+            fun notifyUnified(): LifecycleResult {
+                host?.invoke(ScanSignal.UNIFIED_CHANGED)
+                return LifecycleResult(dirtyOwners = DirtyOwner.UNIFIED_FLOW)
+            }
             fun deliver(effects: Int, status: Int = 0): LifecycleResult {
                 for (bit in 0 until 32) if (effects and (1 shl bit) != 0) host?.invoke(1 shl bit)
                 return LifecycleResult(effects = effects, status = status)
@@ -60,14 +64,14 @@ class E2EUnifiedAddressReleaseTest {
                 LifecycleEvent.UNIFIED_CAMERA_CLOSED -> {
                     if (flowPhase == UnifiedPhase.STOPPING) {
                         flowPhase = UnifiedPhase.CANDIDATE
-                        deliver(LifecycleEffect.UNIFIED_CHANGED)
+                        notifyUnified()
                     } else LifecycleResult(status = VaultStatusCode.PENDING)
                 }
                 LifecycleEvent.UNIFIED_SELECTED -> {
                     if (flowPhase == UnifiedPhase.TRANSFERRING && adoptPending) {
                         adoptPending = false
                         flowPhase = UnifiedPhase.HANDOFF
-                        deliver(LifecycleEffect.UNIFIED_CHANGED)
+                        notifyUnified()
                     } else LifecycleResult(status = VaultStatusCode.PENDING)
                 }
                 LifecycleEvent.UNIFIED_SELECTION_SEEN -> {

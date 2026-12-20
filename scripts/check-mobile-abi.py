@@ -133,7 +133,7 @@ class Token(ctypes.Structure):
 
 
 class LifecycleResult(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_uint32) for name in ("status", "effects", "reply", "flags")] + [
+    _fields_ = [(name, ctypes.c_uint32) for name in ("status", "effects", "dirty_owners", "reply", "flags")] + [
         ("ticket", ctypes.c_uint64), ("wake_ms", ctypes.c_uint64)]
 
 
@@ -300,7 +300,7 @@ class AddressFlow:
     SCANNING, CANDIDATE, VERIFYING, PRESENTING, CLOSING, CLOSED = 1, 3, 4, 5, 6, 8
 
     def __init__(self, library, kind=1):
-        assert ctypes.sizeof(LifecycleResult) == 32 and ctypes.sizeof(FlowSnapshot) == 40
+        assert ctypes.sizeof(LifecycleResult) == 40 and ctypes.sizeof(FlowSnapshot) == 40
         pointer = ctypes.POINTER(ctypes.c_uint8)
         for name, arguments, result in (
             ("vault_work_begin", [ctypes.c_uint32], ctypes.c_uint64),
@@ -425,7 +425,7 @@ class VaultCameraSnapshot(ctypes.Structure):
 
 
 class VaultCameraFrameResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("effects", ctypes.c_uint32),
+    _fields_ = [("status", ctypes.c_uint32), ("effects", ctypes.c_uint32), ("dirty_owners", ctypes.c_uint32),
                 ("reply", ctypes.c_uint32), ("flags", ctypes.c_uint32),
                 ("ticket", ctypes.c_uint64), ("wake_ms", ctypes.c_uint64),
                 ("outcome", ctypes.c_uint32), ("error", ctypes.c_uint32),
@@ -696,20 +696,20 @@ def check_credential_abi(library):
             ticket, 1, 1, 0, 1, None, 0, None, 0, 1_000_000, 1, 0, clock, 24,
         )
         assert begun.status == 0 and begun.reply == 0 and begun.ticket == ticket
-        assert begun.effects & (1 << 30)
+        assert begun.dirty_owners & 1
         first = library.vault_credential_snapshot(ticket)
         assert first.ticket == ticket and first.action == 1  # PROMPT
         assert first.revision > 0 and first.outcome == 0
         assert library.vault_credential_prompt(ticket).purpose == 1  # UNLOCK
         # Old acknowledgement is ignored and the effect is repeated.
         old = library.vault_credential_ack_action(ticket, 9999, 1_000_000)
-        assert old.status == 0 and old.effects & (1 << 30)
+        assert old.status == 0 and old.dirty_owners & 1
         cancelled = library.vault_credential_cancel(ticket, 1, 1_000_000)
         assert cancelled.status == 0 and cancelled.reply == 5  # CANCELLED
         terminal = library.vault_credential_snapshot(ticket)
         assert terminal.outcome == 5 and terminal.action == 0
         acked = library.vault_credential_ack_action(ticket, terminal.revision, 1_000_000)
-        assert acked.status == 0 and acked.effects == 0
+        assert acked.status == 0 and acked.effects == 0 and acked.dirty_owners == 0
         assert library.vault_credential_work(ticket).status == 2
     finally:
         assert library.vault_work_end(ticket) == 0
@@ -1156,12 +1156,12 @@ def main():
     assert RoundScanResult.frame_state.offset == 44
     assert RoundScanResult.frame_reply.offset == 48
     assert ctypes.sizeof(VaultCameraSnapshot) == 40
-    assert ctypes.sizeof(VaultCameraFrameResult) == 64
+    assert ctypes.sizeof(VaultCameraFrameResult) == 72
     assert [getattr(VaultCameraFrameResult, name).offset for name in (
-        "status", "effects", "reply", "flags", "ticket", "wake_ms", "outcome",
+        "status", "effects", "dirty_owners", "reply", "flags", "ticket", "wake_ms", "outcome",
         "error", "error_status", "purpose", "claim", "unique_fragments",
         "expected_fragments",
-    )] == [0, 4, 8, 12, 16, 24, 32, 36, 40, 44, 48, 56, 60]
+    )] == [0, 4, 8, 12, 16, 24, 32, 40, 44, 48, 52, 56, 64, 68]
     library.vault_camera_frame.argtypes = [
         ctypes.c_uint64, ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
     ]

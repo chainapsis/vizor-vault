@@ -59,7 +59,7 @@ pub const LIFECYCLE_CAMERA_EFFECTS_DONE: u32 = 67;
 /// Native reads `vault_camera_snapshot(0)` and executes the snapshot actions in
 /// order (run, pause, resume, fence, rebind, first_frame, torch, release_host),
 /// then acknowledges with [`LIFECYCLE_CAMERA_EFFECTS_DONE`].
-pub const LIFECYCLE_EFFECT_CAMERA_CHANGED: u32 = 1 << 29;
+pub const SCAN_SIGNAL_CAMERA_CHANGED: u32 = 1 << 29;
 
 pub const VAULT_CAMERA_PHASE_NONE: u32 = 0;
 /// Flow registered by work ticket; no view/capture exists yet. Closing it
@@ -150,7 +150,7 @@ pub struct VaultCameraSnapshot {
     pub fault: u32,
 }
 
-/// One S8d frame policy result. The first 32 bytes match
+/// One S8d frame policy result. The first seven fields match
 /// [`VaultLifecycleResult`] so native applies the same lifecycle driver.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -158,6 +158,7 @@ pub struct VaultCameraFrameResult {
     /// Lifecycle/frame status; flow outcomes carry the flow status.
     pub status: u32,
     pub effects: u32,
+    pub dirty_owners: u32,
     pub reply: u32,
     pub flags: u32,
     pub ticket: u64,
@@ -933,7 +934,7 @@ impl CameraOwner {
         };
         let mut effects = 0;
         if slot.actions != 0 || slot.resend {
-            effects |= LIFECYCLE_EFFECT_CAMERA_CHANGED;
+            effects |= SCAN_SIGNAL_CAMERA_CHANGED;
         }
         if slot.close_pending {
             effects |= LIFECYCLE_EFFECT_CAMERA_CLOSE;
@@ -1631,7 +1632,7 @@ pub(super) fn mark_unhealthy_if_slot(result: &mut VaultLifecycleResult) {
 /// by another entry while the viewing owner is locked.
 fn augment_locked(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult) {
     let effects = owner.camera.pending_effects();
-    result.effects |= effects;
+    result.merge_scan(effects);
     if effects != 0 || owner.camera.has_wait() {
         let existing = result.wake_ms;
         super::lifecycle::wait(owner, now_ms, result);
@@ -1681,7 +1682,7 @@ pub(super) fn event_locked(
     if let Some(mask) = latched {
         owner.session_control.report_work_fault(mask);
     }
-    result.effects = owner.camera.pending_effects() | extra_effects;
+    result.merge_scan(owner.camera.pending_effects() | extra_effects);
     if latched.is_some() {
         result.effects |= LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE;
     }
@@ -1864,6 +1865,7 @@ fn frame_lifecycle_result(
     VaultCameraFrameResult {
         status: lifecycle.status as u32,
         effects: lifecycle.effects,
+        dirty_owners: lifecycle.dirty_owners,
         reply: lifecycle.reply,
         flags: lifecycle.flags,
         ticket: lifecycle.ticket,

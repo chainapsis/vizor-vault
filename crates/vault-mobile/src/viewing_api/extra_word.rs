@@ -9,17 +9,11 @@
 //! hidden-wallet existence signal ever enters a snapshot, effect, log, error,
 //! or `Debug` output.
 //!
-//! Additive ABI: reuses S5a's `LIFECYCLE_EFFECT_SETUP_CHANGED` (bit 31) and
-//! its snapshot/ack pattern. No new effect bit and no new lifecycle event.
-//! Bit 31 is shared by the setup, extra-word and addition owners. When native
-//! sees bit 31 it reads every live owner's snapshot and runs each pending
-//! action; each owner has its own `ack(ticket, revision)` and a pending action
-//! of one owner is never hidden or cleared by another owner's snapshot or ack.
+//! Pending actions have an independent owner bit and exact revision ACK.
 
 use super::{
     admission::*, auto_lock::AutoLockEvent, cleanup_deadline::CleanupDeadline, lifecycle::*,
-    passphrase_context, private_work::VAULT_WORK_CREDENTIAL,
-    setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED, *,
+    passphrase_context, private_work::VAULT_WORK_CREDENTIAL, *,
 };
 use crate::VaultNativeStatus;
 use vault_store::native_vault::PAYLOAD_BYTES;
@@ -539,8 +533,9 @@ fn invalid_result() -> VaultLifecycleResult {
 fn result_for(flow: &ExtraWordFlow, reply: u32, now_ms: u64) -> VaultLifecycleResult {
     VaultLifecycleResult {
         status: VaultNativeStatus::Ok,
-        effects: if flow.pending_effect() {
-            LIFECYCLE_EFFECT_SETUP_CHANGED
+        effects: 0,
+        dirty_owners: if flow.pending_effect() {
+            crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD
         } else {
             0
         },
@@ -579,24 +574,8 @@ pub(super) fn merge_owner_result(
     now_ms: u64,
     result: &mut VaultLifecycleResult,
 ) {
-    if owner.camera_permission.has_pending_effect()
-        && result.effects & camera_permission::LIFECYCLE_EFFECT_PERMISSION_CHANGED == 0
-    {
-        result.effects |= camera_permission::LIFECYCLE_EFFECT_PERMISSION_CHANGED;
-    }
-    if owner.operation.pending_effect()
-        || owner.biometric_settings.pending_effect()
-        || owner.presentation_write.pending_effect()
-    {
-        result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
-    }
-    if owner.setup.pending_effect()
-        || owner.extra_word.pending_effect()
-        || owner.addition.pending_effect()
-    {
-        result.effects |= LIFECYCLE_EFFECT_SETUP_CHANGED;
-    }
     lifecycle::wait(owner, now_ms, result);
+    lifecycle::finalize_envelope_locked(owner, now_ms, result);
 }
 
 fn erase_after_panic() {

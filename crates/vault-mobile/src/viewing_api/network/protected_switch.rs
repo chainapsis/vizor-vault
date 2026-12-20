@@ -21,7 +21,7 @@
 //! settles honestly as COMPLETED.
 //!
 //! State lives inside `ViewingNetworkState` (under `ViewingOwner`, no new
-//! mutex). Reuses `LIFECYCLE_EFFECT_CREDENTIAL_CHANGED` (bit 30).
+//! Each pending revision is dispatched by its owner bit.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -29,7 +29,6 @@ use super::*;
 use crate::viewing_api::{
     auto_lock::AutoLockEvent,
     lifecycle::VaultLifecycleResult,
-    operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
     protected::{
         ProtectedSlot, RETRY_FIRST_MS, VAULT_PROTECTED_INTENT_NETWORK_SWITCH,
         VAULT_PROTECTED_OUTCOME_ABSENT, VAULT_PROTECTED_OUTCOME_BUSY,
@@ -549,7 +548,7 @@ pub(in crate::viewing_api) fn follow_locked(
 ) {
     let expired = expire_if_due(owner, now_ms);
     if owner.network.switch_flow.pending_effect() || expired {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_SWITCH;
     }
     if let Some(wake) = owner.network.switch_flow.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
@@ -638,8 +637,8 @@ fn result_for(owner: &ViewingOwner, ticket: u64, reply: u32, now_ms: u64) -> Vau
         ticket,
         ..VaultLifecycleResult::new(0, 0)
     };
-    if owner.network.switch_flow.pending_effect() || owner.protected.pending_effect() {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+    if owner.network.switch_flow.pending_effect() {
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_SWITCH;
     }
     if let Some(wake) = owner.network.switch_flow.wake(now_ms) {
         result.wake_ms = wake;

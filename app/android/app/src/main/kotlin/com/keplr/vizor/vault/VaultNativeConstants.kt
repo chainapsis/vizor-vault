@@ -96,14 +96,31 @@ internal object LifecycleEffect {
     const val ADDRESS_VERIFY = 262144
     const val FLOW_COVER = 524288
     const val FLOW_RETIRE = 1048576
-    const val FLOW_CHANGED = 2097152
-    const val PERMISSION_CHANGED = 4194304
     const val UNIFIED_COVER = 33554432
     const val UNIFIED_RETIRE = 67108864
+}
+
+internal object ScanSignal {
+    const val FLOW_CHANGED = 2097152
+    const val PERMISSION_CHANGED = 4194304
     const val UNIFIED_CHANGED = 134217728
     const val CAMERA_CHANGED = 536870912
-    const val CREDENTIAL_CHANGED = 1073741824
-    const val SETUP_CHANGED = -2147483648
+}
+
+internal object DirtyOwner {
+    const val CREDENTIAL = 1
+    const val PROTECTED = 2
+    const val REVEAL = 4
+    const val SWITCH = 8
+    const val SETTINGS = 16
+    const val PRESENTATION = 32
+    const val SETUP = 64
+    const val EXTRA_WORD = 128
+    const val ADDITION = 256
+    const val CAMERA = 512
+    const val PERMISSION = 1024
+    const val ADDRESS_FLOW = 2048
+    const val UNIFIED_FLOW = 4096
 }
 
 internal object CredentialKind {

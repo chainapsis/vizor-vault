@@ -628,9 +628,9 @@ fn review1_b1_switch_holds_begin_until_active() {
     );
     let active_res = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW + 30, FOREGROUND, 0);
     assert_ne!(
-        active_res.effects & crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        active_res.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SWITCH,
         0,
-        "B1: ACTIVE must raise bit 30 to release held BEGIN"
+        "B1: ACTIVE must raise the dirty bit to release held BEGIN"
     );
     let ready = vault_protected_switch_snapshot(t);
     assert_eq!(ready.retry_delay_ms, 0, "B1: BEGIN due after ACTIVE");
@@ -849,9 +849,9 @@ fn review1_b3_wake_never_spins_at_1ms_after_deadline_or_10ms_forever() {
     let snap = vault_protected_switch_snapshot(t);
     let ack = vault_protected_switch_ack(t, snap.revision, NOW + 25);
     assert_eq!(
-        ack.effects & crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        ack.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SWITCH,
         0,
-        "B3b: flow-only ack must also clear slot's bit 30"
+        "B3b: flow-only ack must also clear slot's the dirty bit"
     );
     // Worker in flight past deadline: wake must NEVER spin at 1 ms, and after
     // acking CANCEL it backs off cleanly to 1000 ms (B3a + B3b).

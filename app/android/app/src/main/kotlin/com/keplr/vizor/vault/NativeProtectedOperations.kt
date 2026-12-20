@@ -83,12 +83,13 @@ internal object RustSwitchBackend : SwitchBackend {
     override fun ack(ticket: Long, revision: Int, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedSwitchAck(ticket, revision, nowMs))
 }
 
-/** Re-reads Rust snapshot whenever effect bit 30 (`CREDENTIAL_CHANGED`) fires, including during dispatch/ack. */
+/** Re-reads the exact dirty owner, including during dispatch/ack. */
 internal abstract class ProtectedRelay(
     val ticket: Long,
     protected val nowMs: () -> Long,
     protected val apply: (LifecycleResult) -> Unit,
     private val releasePendingFlag: Int,
+    private val retireAction: Int,
     private val onTerminal: (Int) -> Unit,
     private val onClose: () -> Unit = {},
 ) : AutoCloseable {
@@ -97,7 +98,7 @@ internal abstract class ProtectedRelay(
         private set
     private var dispatching = false
     private var recheck = false
-    private var terminalAcked = false
+    private var terminalRevision: Int? = null
     private var lastActionRevision: Int? = null
     protected abstract fun readSnapshot(): ProtectedSnapshot
     protected abstract fun ackTerminal(revision: Int): LifecycleResult
@@ -115,9 +116,11 @@ internal abstract class ProtectedRelay(
                 val snap = runCatching(::readSnapshot).getOrNull() ?: return
                 if (snap.ticket != ticket || snap.retryDelayMs > 0L) return
                 onAction(snap)
+                val retiring = snap.action == retireAction
+                if (retiring && (snap.flags and releasePendingFlag) != 0) return
                 if (snap.outcome != ProtectedOutcome.NONE && (snap.flags and releasePendingFlag) == 0) {
-                    if (!terminalAcked) {
-                        terminalAcked = true
+                    if (terminalRevision == null || (retiring && terminalRevision != snap.revision)) {
+                        terminalRevision = snap.revision
                         apply(ackTerminal(snap.revision))
                         if (recheck) continue
                     }
@@ -135,7 +138,7 @@ internal abstract class ProtectedRelay(
     override fun close() {
         if (closed) return
         closed = true
-        runCatching { cancelRemote(ProtectedReason.USER) }
+        runCatching { apply(cancelRemote(ProtectedReason.USER)) }
         runCatching { onClose() }
     }
 }
@@ -145,7 +148,7 @@ internal class NativeRevealRelay(
     val id: String, ticket: Long, private val engine: Any, nowMs: () -> Long, apply: (LifecycleResult) -> Unit,
     private val current: () -> Boolean, private val onShow: () -> Unit = {}, onTerminal: (Int) -> Unit = {},
     private val backend: RevealBackend = RustRevealBackend, onClose: () -> Unit = {},
-) : ProtectedRelay(ticket, nowMs, apply, RevealFlag.RELEASE_PENDING, onTerminal, onClose) {
+) : ProtectedRelay(ticket, nowMs, apply, RevealFlag.RELEASE_PENDING, RevealAction.RETIRE, onTerminal, onClose) {
     private var lastShownRev = -1
     private var renderedDisplay: ByteArray? = null
     // Rust retires its raw buffer before Flutter reads the separately rendered image.
@@ -203,7 +206,7 @@ internal class NativeRevealRelay(
 internal class NativeSwitchRelay(
     ticket: Long, nowMs: () -> Long, apply: (LifecycleResult) -> Unit, onTerminal: (Int) -> Unit = {},
     private val backend: SwitchBackend = RustSwitchBackend, onClose: () -> Unit = {},
-) : ProtectedRelay(ticket, nowMs, apply, SwitchFlag.RELEASE_PENDING, onTerminal, onClose) {
+) : ProtectedRelay(ticket, nowMs, apply, SwitchFlag.RELEASE_PENDING, SwitchAction.RETIRE, onTerminal, onClose) {
     fun begin(target: Int, facts: Int) = backend.begin(ticket, target, nowMs(), facts).also { apply(it); dispatch() }
     fun step(step: Int, status: Int) = backend.step(ticket, step, status, nowMs()).also { apply(it); dispatch() }
     fun cancel(reason: Int) = backend.cancel(ticket, reason, nowMs()).also { apply(it); dispatch() }

@@ -2,7 +2,7 @@
   "normalized_fields": [],
   "packets": [
     {
-      "c_size": 32,
+      "c_size": 40,
       "fields": [
         {
           "name": "status",
@@ -17,31 +17,37 @@
           "width": 4
         },
         {
-          "name": "reply",
+          "name": "dirty_owners",
           "offset": 8,
           "value": 270544962,
           "width": 4
         },
         {
-          "name": "flags",
+          "name": "reply",
           "offset": 12,
           "value": 270544963,
           "width": 4
         },
         {
-          "name": "ticket",
+          "name": "flags",
           "offset": 16,
-          "value": 1234605616436508420,
+          "value": 270544964,
+          "width": 4
+        },
+        {
+          "name": "ticket",
+          "offset": 20,
+          "value": 1234605616436508421,
           "width": 8
         },
         {
           "name": "wake_ms",
-          "offset": 24,
-          "value": 1234605616436508421,
+          "offset": 28,
+          "value": 1234605616436508422,
           "width": 8
         }
       ],
-      "hex": "0000000110203041102030421020304311223344556677041122334455667705",
+      "hex": "000000011020304110203042102030431020304411223344556677051122334455667706",
       "name": "LifecycleResult"
     },
     {
@@ -283,7 +289,7 @@
       "name": "CameraSnapshot"
     },
     {
-      "c_size": 64,
+      "c_size": 72,
       "fields": [
         {
           "name": "status",
@@ -298,73 +304,79 @@
           "width": 4
         },
         {
-          "name": "reply",
+          "name": "dirty_owners",
           "offset": 8,
           "value": 270544962,
           "width": 4
         },
         {
-          "name": "flags",
+          "name": "reply",
           "offset": 12,
           "value": 270544963,
           "width": 4
         },
         {
-          "name": "ticket",
+          "name": "flags",
           "offset": 16,
-          "value": 1234605616436508420,
-          "width": 8
+          "value": 270544964,
+          "width": 4
         },
         {
-          "name": "wake_ms",
-          "offset": 24,
+          "name": "ticket",
+          "offset": 20,
           "value": 1234605616436508421,
           "width": 8
         },
         {
-          "name": "outcome",
-          "offset": 32,
-          "value": 270544966,
-          "width": 4
+          "name": "wake_ms",
+          "offset": 28,
+          "value": 1234605616436508422,
+          "width": 8
         },
         {
-          "name": "error",
+          "name": "outcome",
           "offset": 36,
           "value": 270544967,
           "width": 4
         },
         {
-          "name": "error_status",
+          "name": "error",
           "offset": 40,
           "value": 270544968,
           "width": 4
         },
         {
-          "name": "purpose",
+          "name": "error_status",
           "offset": 44,
           "value": 270544969,
           "width": 4
         },
         {
-          "name": "claim",
+          "name": "purpose",
           "offset": 48,
-          "value": 1234605616436508426,
+          "value": 270544970,
+          "width": 4
+        },
+        {
+          "name": "claim",
+          "offset": 52,
+          "value": 1234605616436508427,
           "width": 8
         },
         {
           "name": "unique_fragments",
-          "offset": 56,
-          "value": 270544971,
+          "offset": 60,
+          "value": 270544972,
           "width": 4
         },
         {
           "name": "expected_fragments",
-          "offset": 60,
-          "value": 270544972,
+          "offset": 64,
+          "value": 270544973,
           "width": 4
         }
       ],
-      "hex": "102030401020304110203042102030431122334455667704112233445566770510203046102030471020304810203049112233445566770a1020304b1020304c",
+      "hex": "1020304010203041102030421020304310203044112233445566770511223344556677061020304710203048102030491020304a112233445566770b1020304c1020304d",
       "name": "CameraFrameResult"
     }
   ],

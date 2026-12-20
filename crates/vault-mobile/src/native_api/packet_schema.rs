@@ -25,12 +25,12 @@ macro_rules! packet {
 }
 
 const PACKETS: &[Packet] = &[
-    packet!(LifecycleResult, status: VaultNativeStatus, effects: u32, reply: u32, flags: u32, ticket: u64, wake_ms: u64),
+    packet!(LifecycleResult, status: VaultNativeStatus, effects: u32, dirty_owners: u32, reply: u32, flags: u32, ticket: u64, wake_ms: u64),
     packet!(ProtectedSnapshot, ticket: u64, intent: u32, phase: u32, action: u32, revision: u32, outcome: u32, flags: u32, deadline_ms: u64, retry_delay_ms: u64),
     packet!(SwitchSnapshot, ticket: u64, target: u32, phase: u32, action: u32, revision: u32, outcome: u32, flags: u32, deadline_ms: u64, retry_delay_ms: u64),
     packet!(RevealSnapshot, ticket: u64, intent: u32, phase: u32, action: u32, revision: u32, outcome: u32, flags: u32, deadline_ms: u64, retry_delay_ms: u64),
     packet!(CameraSnapshot, ticket: u64, consumer_epoch: u64, phase: u32, purpose: u32, actions: u32, refusal: u32, revision: u32, fault: u32),
-    packet!(CameraFrameResult, status: u32, effects: u32, reply: u32, flags: u32, ticket: u64, wake_ms: u64, outcome: u32, error: u32, error_status: u32, purpose: u32, claim: u64, unique_fragments: u32, expected_fragments: u32),
+    packet!(CameraFrameResult, status: u32, effects: u32, dirty_owners: u32, reply: u32, flags: u32, ticket: u64, wake_ms: u64, outcome: u32, error: u32, error_status: u32, purpose: u32, claim: u64, unique_fragments: u32, expected_fragments: u32),
 ];
 
 pub(super) fn header(source: &str) -> String {
@@ -125,7 +125,7 @@ pub(super) fn contracts(root: &Path) {
         let mut bytes = Vec::new();
         let mut entries = Vec::new();
         let mut layout = String::new();
-        let mut native = 0;
+        let mut native: usize = 0;
         let mut align = 4;
         writeln!(kt, "\ninternal data class {name}Packet(").unwrap();
         writeln!(rust,"\nimpl crate::Vault{name} {{\n    pub(crate) fn android_packet(&self) -> [u8; {size}] {{\n        let mut out = [0; {size}];").unwrap();
@@ -137,7 +137,7 @@ pub(super) fn contracts(root: &Path) {
                 Status => (4, "Int", "int", "crate::VaultNativeStatus"),
             };
             align = align.max(width);
-            native = (native + width - 1) / width * width;
+            native = native.next_multiple_of(width);
             writeln!(
                 layout,
                 "    assert!(std::mem::offset_of!(crate::Vault{name}, {field}) == {native});"
@@ -180,7 +180,7 @@ pub(super) fn contracts(root: &Path) {
             offset = end;
         }
         let hex = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let c_size = (native + align - 1) / align * align;
+        let c_size = native.next_multiple_of(align);
         vectors.push(json!({"name":name,"fields":entries,"hex":hex,"c_size":c_size}));
         writeln!(rust,"        out\n    }}\n}}\nconst _: () = {{\n{layout}    assert!(std::mem::size_of::<crate::Vault{name}>() == {c_size});\n}};").unwrap();
         writeln!(rust,"#[test]\nfn sentinel_{}() {{\n    let value = crate::Vault{name} {{\n{values}    }};\n    assert_eq!(value.android_packet().as_slice(), &{bytes:?});\n}}",name.to_lowercase()).unwrap();

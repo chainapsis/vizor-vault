@@ -8,7 +8,7 @@
 //! credential-only default, and a late successful enable is retired before the
 //! flow may settle.
 //!
-//! The flow reuses S6a's one effect bit, `CREDENTIAL_CHANGED` (bit 30), and one
+//! The ABI uses an independent dirty owner bit and a
 //! `VaultSettingsSnapshot` with one ordered action bit per revision. Results
 //! carry that revision; an old result is ignored. Lock, background, expiry and
 //! selection replacement revoke inside Rust at once. Fresh credential proof
@@ -19,7 +19,7 @@ use super::release::{ReleaseState, ReleaseTruth};
 use super::{CancelOutcome, steps};
 use crate::viewing_api::healthy_lock;
 use crate::viewing_api::lifecycle::VaultLifecycleResult;
-use crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+
 use crate::{VaultMobileBuffer, VaultNativeStatus, into_buffer};
 use std::sync::Arc;
 use vault_store::multi_wallet::RootRecord;
@@ -570,14 +570,10 @@ fn valid_operation(operation: u32, target: u32) -> bool {
 }
 
 fn result_for(flow: &SettingsFlow, reply: u32, now_ms: u64) -> VaultLifecycleResult {
-    let mut result = VaultLifecycleResult::new(
-        if flow.pending_effect() {
-            LIFECYCLE_EFFECT_CREDENTIAL_CHANGED
-        } else {
-            0
-        },
-        0,
-    );
+    let mut result = VaultLifecycleResult::new(0, 0);
+    if flow.pending_effect() {
+        result.dirty_owners = crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS;
+    }
     result.ticket = flow.ticket;
     result.reply = reply;
     result.wake_ms = flow.next_wake(now_ms).unwrap_or(0);
@@ -2773,7 +2769,7 @@ pub(crate) fn settings_follow_locked(
 ) {
     let foreground = crate::viewing_api::wallet_settings_foreground(owner);
     if owner.biometric_settings.follow(now_ms, foreground) {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS;
     }
     if let Some(wake) = owner.biometric_settings.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {

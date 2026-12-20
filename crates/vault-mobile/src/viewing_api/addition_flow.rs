@@ -6,17 +6,11 @@
 //! locks the selection after failure, stale state, timeout or revocation. The
 //! lock step calls the real wallet command 6 through the worker path.
 //!
-//! Additive ABI: reuses S5a's `LIFECYCLE_EFFECT_SETUP_CHANGED` (bit 31) and
-//! its snapshot/ack pattern. No new effect bit and no new lifecycle event.
-//! Bit 31 is shared by the setup, extra-word and addition owners; when native
-//! sees bit 31 it reads every live owner's snapshot and runs each pending
-//! action, then acknowledges each owner by its own ticket and revision. One
-//! owner's snapshot or ack never hides or clears another owner's action.
+//! Pending actions have an independent owner bit and exact revision ACK.
 
 use super::{
     admission::*, auto_lock::AutoLockEvent, cleanup_deadline::CleanupDeadline,
-    extra_word::merge_owner_result, lifecycle::*, private_work::VAULT_WORK_CREDENTIAL,
-    setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED, *,
+    extra_word::merge_owner_result, lifecycle::*, private_work::VAULT_WORK_CREDENTIAL, *,
 };
 use crate::VaultNativeStatus;
 use crate::wallet_api::steps;
@@ -428,8 +422,9 @@ fn invalid_result() -> VaultLifecycleResult {
 fn result_for(flow: &AdditionFlow, reply: u32, now_ms: u64) -> VaultLifecycleResult {
     VaultLifecycleResult {
         status: VaultNativeStatus::Ok,
-        effects: if flow.pending_effect() {
-            LIFECYCLE_EFFECT_SETUP_CHANGED
+        effects: 0,
+        dirty_owners: if flow.pending_effect() {
+            crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION
         } else {
             0
         },

@@ -195,7 +195,7 @@ internal object RustCameraAdapter {
         when (effect) {
             LifecycleEffect.CAMERA_CLOSE ->
                 if (applyingCloseFailure) scheduleCloseRetry() else closeWithoutSnapshot()
-            LifecycleEffect.CAMERA_CHANGED -> sync()
+            ScanSignal.CAMERA_CHANGED -> sync()
         }
     }
 
@@ -399,7 +399,7 @@ internal object RustCameraAdapter {
         if (result.effects and LifecycleEffect.CAMERA_CLOSE != 0) {
             if (applyingCloseFailure) scheduleCloseRetry() else closeWithoutSnapshot()
         }
-        if (result.effects and LifecycleEffect.CAMERA_CHANGED != 0) sync()
+        if (result.dirtyOwners and DirtyOwner.CAMERA != 0) sync()
     }
 
     private fun notifyRefusal(cameraId: Long, snapshot: CameraSnapshot) {

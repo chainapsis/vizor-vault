@@ -46,7 +46,7 @@ fn begin(now: u64) -> (u64, VaultLifecycleResult) {
     );
     assert_eq!(result.status, VaultNativeStatus::Ok);
     assert_eq!(result.reply, 0);
-    assert_ne!(result.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(result.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let snapshot = vault_permission_snapshot(0);
     assert_ne!(snapshot.ticket, 0);
     let expected_phase = if owner().lock().unwrap().camera_permission.platform == Platform::Ios {
@@ -70,7 +70,7 @@ fn prompt(now: u64) -> u64 {
     let ticket = begin_acked(now);
     let armed = at(LIFECYCLE_PERMISSION_ARMED, now, FRONT, ticket);
     assert_eq!(armed.status, VaultNativeStatus::Ok);
-    assert_ne!(armed.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(armed.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let snapshot = vault_permission_snapshot(0);
     assert_eq!(snapshot.ticket, ticket);
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_PROMPT);
@@ -108,7 +108,7 @@ fn os_statuses_answer_without_a_prompt_and_respect_preflight() {
             (result.status, result.reply),
             (VaultNativeStatus::Ok, reply)
         );
-        assert_eq!(result.effects, 0);
+        assert_eq!(result.scan_commands(), 0);
         assert_eq!(vault_permission_snapshot(0).ticket, 0);
     }
     let invalid = at(LIFECYCLE_PERMISSION_REQUEST, 0, FRONT, 0);
@@ -179,7 +179,7 @@ fn android_prompt_answers_without_pause_and_expires_unpaused_by_deadline() {
     clean();
     let ticket = prompt(0);
     let granted = at(LIFECYCLE_PERMISSION_GRANTED, 1, FRONT, ticket);
-    assert_ne!(granted.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(granted.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let snapshot = vault_permission_snapshot(0);
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
     assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_GRANTED);
@@ -189,7 +189,7 @@ fn android_prompt_answers_without_pause_and_expires_unpaused_by_deadline() {
     clean();
     let ticket = prompt(0);
     let expired = at(LIFECYCLE_WAKE, PERMISSION_ARM_WINDOW_MS, FRONT, 0);
-    assert_ne!(expired.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(expired.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let snapshot = vault_permission_snapshot(0);
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
     assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE);
@@ -202,7 +202,10 @@ fn android_prompt_answers_without_pause_and_expires_unpaused_by_deadline() {
     clean();
     let ticket = prompt(0);
     let late_pause = at(LIFECYCLE_INACTIVE, PERMISSION_ARM_WINDOW_MS, FRONT, 0);
-    assert_ne!(late_pause.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(
+        late_pause.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
+        0
+    );
     let snapshot = vault_permission_snapshot(0);
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
     assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE);
@@ -215,11 +218,14 @@ fn android_prompt_answers_without_pause_and_expires_unpaused_by_deadline() {
     clean();
     let ticket = prompt(0);
     assert_eq!(
-        at(LIFECYCLE_INACTIVE, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        at(LIFECYCLE_INACTIVE, 1, FRONT, 0).scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
         0
     );
     let at_deadline = at(LIFECYCLE_WAKE, PERMISSION_ARM_WINDOW_MS, FRONT, 0);
-    assert_eq!(at_deadline.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(
+        at_deadline.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
+        0
+    );
     assert_eq!(
         vault_permission_snapshot(0).phase,
         VAULT_PERMISSION_PHASE_PROMPT
@@ -230,13 +236,13 @@ fn android_prompt_answers_without_pause_and_expires_unpaused_by_deadline() {
         FRONT,
         ticket,
     );
-    assert_eq!(denied.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(denied.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     assert_eq!(
         vault_permission_snapshot(0).phase,
         VAULT_PERMISSION_PHASE_PROMPT
     );
     let resumed = at(LIFECYCLE_ACTIVE, PERMISSION_ARM_WINDOW_MS + 2, FRONT, 0);
-    assert_ne!(resumed.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(resumed.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let snapshot = vault_permission_snapshot(0);
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
     assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_DENIED);
@@ -249,15 +255,15 @@ fn android_prompt_answers_without_pause_and_expires_unpaused_by_deadline() {
     clean();
     let ticket = prompt(0);
     assert_eq!(
-        at(LIFECYCLE_INACTIVE, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        at(LIFECYCLE_INACTIVE, 1, FRONT, 0).scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
         0
     );
     assert_eq!(
-        at(LIFECYCLE_ACTIVE, 2, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        at(LIFECYCLE_ACTIVE, 2, FRONT, 0).scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
         0
     );
     let denied = at(LIFECYCLE_PERMISSION_DENIED, 3, FRONT, ticket);
-    assert_ne!(denied.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(denied.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     assert_eq!(
         vault_permission_snapshot(0).outcome,
         LIFECYCLE_REPLY_PERMISSION_DENIED
@@ -275,14 +281,14 @@ fn ios_first_use_waits_for_os_answer_and_foreground_return_in_both_orders() {
         if order == "callback-first" {
             let granted = at(LIFECYCLE_PERMISSION_GRANTED, 1, FRONT, ticket);
             assert_eq!(granted.status, VaultNativeStatus::Ok);
-            assert_eq!(granted.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+            assert_eq!(granted.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
             assert_eq!(
                 vault_permission_snapshot(0).phase,
                 VAULT_PERMISSION_PHASE_PROMPT
             );
             // A foreground event before the alert's inactive half is not the return.
             assert_eq!(
-                at(LIFECYCLE_ACTIVE, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+                at(LIFECYCLE_ACTIVE, 1, FRONT, 0).scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
                 0
             );
             assert_eq!(
@@ -293,12 +299,12 @@ fn ios_first_use_waits_for_os_answer_and_foreground_return_in_both_orders() {
         if order == "pair-first" {
             let inactive = at(LIFECYCLE_INACTIVE, 1, FRONT, 0);
             assert_eq!(
-                inactive.effects & LIFECYCLE_EFFECT_STOP,
+                inactive.scan_commands() & LIFECYCLE_EFFECT_STOP,
                 0,
                 "the prompt's own inactivity must not end the waiting scan"
             );
             assert_eq!(
-                at(LIFECYCLE_ACTIVE, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+                at(LIFECYCLE_ACTIVE, 1, FRONT, 0).scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
                 0
             );
             assert_eq!(
@@ -308,16 +314,16 @@ fn ios_first_use_waits_for_os_answer_and_foreground_return_in_both_orders() {
         }
         if order == "callback-during-inactive" {
             assert_eq!(
-                at(LIFECYCLE_INACTIVE, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_STOP,
+                at(LIFECYCLE_INACTIVE, 1, FRONT, 0).scan_commands() & LIFECYCLE_EFFECT_STOP,
                 0
             );
         }
         if order == "callback-first" {
             let inactive = at(LIFECYCLE_INACTIVE, 2, FRONT, 0);
-            assert_eq!(inactive.effects & LIFECYCLE_EFFECT_STOP, 0);
+            assert_eq!(inactive.scan_commands() & LIFECYCLE_EFFECT_STOP, 0);
         } else if order == "pair-first" {
             let granted = at(LIFECYCLE_PERMISSION_GRANTED, 2, FRONT, ticket);
-            assert_ne!(granted.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+            assert_ne!(granted.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
             let snapshot = vault_permission_snapshot(0);
             assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
             assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_GRANTED);
@@ -326,14 +332,14 @@ fn ios_first_use_waits_for_os_answer_and_foreground_return_in_both_orders() {
             continue;
         } else {
             let denied = at(LIFECYCLE_PERMISSION_DENIED, 2, FRONT, ticket);
-            assert_eq!(denied.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+            assert_eq!(denied.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
             assert_eq!(
                 vault_permission_snapshot(0).phase,
                 VAULT_PERMISSION_PHASE_PROMPT
             );
         }
         let active = at(LIFECYCLE_ACTIVE, 3, FRONT, 0);
-        assert_ne!(active.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+        assert_ne!(active.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
         let snapshot = vault_permission_snapshot(0);
         assert_eq!(snapshot.ticket, ticket);
         assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
@@ -369,7 +375,7 @@ fn android_order_arms_prompts_consumes_one_leave_hint_and_defers_its_callback() 
     let second_leave = at(LIFECYCLE_USER_LEAVE, 2, FRONT, 0);
     assert_eq!(second_leave.flags & LIFECYCLE_FLAG_USER_LEAVE_CONSUMED, 0);
     assert_ne!(
-        second_leave.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        second_leave.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
         0
     );
     assert_eq!(
@@ -388,21 +394,21 @@ fn android_order_arms_prompts_consumes_one_leave_hint_and_defers_its_callback() 
     // The late OS callback only ends exclusion; it cannot grant.
     let late = at(LIFECYCLE_PERMISSION_GRANTED, 3, FRONT, ticket);
     assert_eq!(late.status, VaultNativeStatus::Ok);
-    assert_eq!(late.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(late.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     assert_eq!(vault_permission_snapshot(0).ticket, 0);
 
     clean();
     let ticket = prompt(0);
     let paused = at(LIFECYCLE_INACTIVE, 1, FRONT, 0);
-    assert_eq!(paused.effects & LIFECYCLE_EFFECT_STOP, 0);
+    assert_eq!(paused.scan_commands() & LIFECYCLE_EFFECT_STOP, 0);
     let denied = at(LIFECYCLE_PERMISSION_DENIED, 1, FRONT, ticket);
-    assert_eq!(denied.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(denied.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     assert_eq!(
         vault_permission_snapshot(0).phase,
         VAULT_PERMISSION_PHASE_PROMPT
     );
     let resumed = at(LIFECYCLE_ACTIVE, 2, FRONT, 0);
-    assert_ne!(resumed.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(resumed.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let snapshot = vault_permission_snapshot(0);
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
     assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_DENIED);
@@ -417,7 +423,10 @@ fn background_answers_inactive_keeps_exclusion_until_callback_and_repeats_unacke
     let ticket = prompt(0);
     crate::viewing_api::set_auto_lock_delay_seconds(30);
     let background = at(LIFECYCLE_BACKGROUND, 1, FRONT, 0);
-    assert_ne!(background.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(
+        background.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
+        0
+    );
     let snapshot = vault_permission_snapshot(0);
     assert_eq!(snapshot.ticket, ticket);
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_REVOKED);
@@ -452,8 +461,8 @@ fn background_answers_inactive_keeps_exclusion_until_callback_and_repeats_unacke
     assert_eq!(vault_permission_snapshot(0).ticket, ticket);
     // The OS callback arrived after background: exclusion ends and no new reply.
     assert_eq!(
-        at(LIFECYCLE_PERMISSION_DENIED, 3, FRONT, ticket).effects
-            & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        at(LIFECYCLE_PERMISSION_DENIED, 3, FRONT, ticket).scan_commands()
+            & SCAN_SIGNAL_PERMISSION_CHANGED,
         0
     );
     assert_eq!(vault_permission_snapshot(0).ticket, 0);
@@ -462,14 +471,14 @@ fn background_answers_inactive_keeps_exclusion_until_callback_and_repeats_unacke
     let (ticket, _) = begin(0);
     // No EFFECTS_DONE yet: the next result repeats the same effect.
     let repeated = at(LIFECYCLE_ACTIVE, 1, FRONT, 0);
-    assert_ne!(repeated.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(repeated.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     assert_eq!(
         vault_permission_snapshot(0).phase,
         VAULT_PERMISSION_PHASE_ARM
     );
     assert_eq!(ack(ticket, 1).status, VaultNativeStatus::Ok);
     let quiet = at(LIFECYCLE_ACTIVE, 2, FRONT, 0);
-    assert_eq!(quiet.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(quiet.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
 }
 
 #[test]
@@ -482,7 +491,7 @@ fn stale_permission_ack_phase_cannot_clear_a_newer_effect() {
         VaultNativeStatus::Ok
     );
     assert_ne!(
-        at(LIFECYCLE_ACTIVE, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        at(LIFECYCLE_ACTIVE, 1, FRONT, 0).scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
         0
     );
     assert_eq!(
@@ -490,15 +499,15 @@ fn stale_permission_ack_phase_cannot_clear_a_newer_effect() {
         VaultNativeStatus::Ok
     );
     let quiet = at(LIFECYCLE_ACTIVE, 2, FRONT, 0);
-    assert_eq!(quiet.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(quiet.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let armed = at(LIFECYCLE_PERMISSION_ARMED, 2, FRONT, ticket);
-    assert_ne!(armed.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(armed.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     assert_eq!(
         ack_phase(ticket, VAULT_PERMISSION_PHASE_ARM, 2).status,
         VaultNativeStatus::Ok
     );
     let repeated = at(LIFECYCLE_ACTIVE, 3, FRONT, 0);
-    assert_ne!(repeated.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(repeated.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     assert_eq!(
         vault_permission_snapshot(0).phase,
         VAULT_PERMISSION_PHASE_PROMPT
@@ -508,7 +517,7 @@ fn stale_permission_ack_phase_cannot_clear_a_newer_effect() {
         VaultNativeStatus::Ok
     );
     let settled = at(LIFECYCLE_ACTIVE, 4, FRONT, 0);
-    assert_eq!(settled.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(settled.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
 }
 
 #[test]
@@ -522,12 +531,18 @@ fn background_after_os_answer_replaces_it_with_inactive_and_duplicates_cannot_re
         LIFECYCLE_REPLY_BUSY
     );
     let granted = at(LIFECYCLE_PERMISSION_GRANTED, 1, FRONT, ticket);
-    assert_eq!(granted.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(granted.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let duplicate = at(LIFECYCLE_PERMISSION_DENIED, 1, FRONT, ticket);
     assert_eq!(duplicate.status, VaultNativeStatus::Ok);
-    assert_eq!(duplicate.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(
+        duplicate.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
+        0
+    );
     let background = at(LIFECYCLE_BACKGROUND, 2, FRONT, 0);
-    assert_ne!(background.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(
+        background.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
+        0
+    );
     let snapshot = vault_permission_snapshot(0);
     assert_eq!(snapshot.ticket, ticket);
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
@@ -542,21 +557,21 @@ fn background_after_os_answer_replaces_it_with_inactive_and_duplicates_cannot_re
     crate::viewing_api::set_auto_lock_delay_seconds(30);
     let ticket = ios_prompt(0);
     assert_eq!(
-        at(LIFECYCLE_PERMISSION_GRANTED, 1, FRONT, ticket).effects
-            & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        at(LIFECYCLE_PERMISSION_GRANTED, 1, FRONT, ticket).scan_commands()
+            & SCAN_SIGNAL_PERMISSION_CHANGED,
         0
     );
     assert_eq!(
-        at(LIFECYCLE_PERMISSION_DENIED, 1, FRONT, ticket).effects
-            & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        at(LIFECYCLE_PERMISSION_DENIED, 1, FRONT, ticket).scan_commands()
+            & SCAN_SIGNAL_PERMISSION_CHANGED,
         0
     );
     assert_eq!(
-        at(LIFECYCLE_INACTIVE, 2, FRONT, 0).effects & LIFECYCLE_EFFECT_STOP,
+        at(LIFECYCLE_INACTIVE, 2, FRONT, 0).scan_commands() & LIFECYCLE_EFFECT_STOP,
         0
     );
     let active = at(LIFECYCLE_ACTIVE, 3, FRONT, 0);
-    assert_ne!(active.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(active.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let snapshot = vault_permission_snapshot(0);
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
     assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_GRANTED);
@@ -569,7 +584,7 @@ fn background_after_os_answer_replaces_it_with_inactive_and_duplicates_cannot_re
     assert_eq!(ack(ticket, 0).status, VaultNativeStatus::Ok);
     let leave = at(LIFECYCLE_USER_LEAVE, 1, FRONT, 0);
     assert_eq!(leave.flags & LIFECYCLE_FLAG_USER_LEAVE_CONSUMED, 0);
-    assert_ne!(leave.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(leave.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let snapshot = vault_permission_snapshot(0);
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
     assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_INTERRUPTED);
@@ -580,13 +595,13 @@ fn background_after_os_answer_replaces_it_with_inactive_and_duplicates_cannot_re
     crate::viewing_api::set_auto_lock_delay_seconds(30);
     let ticket = prompt(0);
     assert_ne!(
-        at(LIFECYCLE_BACKGROUND, 1, FRONT, 0).effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED,
+        at(LIFECYCLE_BACKGROUND, 1, FRONT, 0).scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED,
         0
     );
     assert_eq!(ack(ticket, 1).status, VaultNativeStatus::Ok);
     let inactive = at(LIFECYCLE_INACTIVE, 2, FRONT, 0);
     assert_ne!(
-        inactive.effects & LIFECYCLE_EFFECT_STOP,
+        inactive.scan_commands() & LIFECYCLE_EFFECT_STOP,
         0,
         "a revoked prompt awaiting its late callback does not pause work"
     );
@@ -614,10 +629,10 @@ fn arm_window_expires_and_rejects_late_arming_and_failure_clears() {
         FRONT,
         0,
     );
-    assert_eq!(almost.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_eq!(almost.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     assert_eq!(almost.wake_ms, 1);
     let expired = at(LIFECYCLE_WAKE, 1_000 + PERMISSION_ARM_WINDOW_MS, FRONT, 0);
-    assert_ne!(expired.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(expired.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let snapshot = vault_permission_snapshot(0);
     assert_eq!(snapshot.phase, VAULT_PERMISSION_PHASE_COMPLETE);
     assert_eq!(snapshot.outcome, LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE);
@@ -636,7 +651,7 @@ fn arm_window_expires_and_rejects_late_arming_and_failure_clears() {
         FRONT,
         ticket,
     );
-    assert_ne!(late.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(late.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     assert_eq!(
         vault_permission_snapshot(0).outcome,
         LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE
@@ -650,7 +665,7 @@ fn arm_window_expires_and_rejects_late_arming_and_failure_clears() {
     clean();
     let ticket = begin_acked(0);
     let failed = at(LIFECYCLE_PERMISSION_FAILED, 1, FRONT, ticket);
-    assert_ne!(failed.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED, 0);
+    assert_ne!(failed.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     assert_eq!(
         vault_permission_snapshot(0).outcome,
         LIFECYCLE_REPLY_PERMISSION_UNAVAILABLE

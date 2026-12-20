@@ -108,17 +108,21 @@ fn snapshot_geometry_and_ack_exact_revision() {
     let ticket = setup_active_ticket(1_000);
     let begun = vault_addition_begin(ticket, 1, 1_000, FRONT);
     assert_eq!(begun.status, VaultNativeStatus::Ok);
-    assert_ne!(begun.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        begun.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let snap = vault_addition_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_ADDITION_PHASE_CAPACITY);
     assert_ne!(snap.flags & VAULT_ADDITION_FLAG_PAINTED, 0);
     assert_ne!(
-        vault_addition_ack(ticket, snap.revision + 1, 1_001).effects
-            & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        vault_addition_ack(ticket, snap.revision + 1, 1_001).dirty_owners
+            & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
         0
     );
     assert_eq!(
-        vault_addition_ack(ticket, snap.revision, 1_001).effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        vault_addition_ack(ticket, snap.revision, 1_001).dirty_owners
+            & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
         0
     );
     assert_eq!(
@@ -197,7 +201,10 @@ fn pending_transfer_waits_by_wake_with_backoff() {
     assert_eq!(p1.wake_ms, 10);
     assert_eq!(vault_addition_snapshot(ticket).retry_delay_ms, 10);
     let w1 = vault_lifecycle_event(LIFECYCLE_WAKE, 1_020, FRONT, 0);
-    assert_ne!(w1.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        w1.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let ready = vault_addition_snapshot(ticket);
     assert_eq!(ready.retry_delay_ms, 0, "WAKE consumes the retry hold");
     let r2 = ready.revision;
@@ -246,7 +253,10 @@ fn lock_waits_for_registered_addition_work_before_answering() {
     assert_eq!(vault_addition_begin(ticket, 0, 1_000, FRONT).reply, 0);
     let lock = vault_lifecycle_event(LIFECYCLE_USER_LOCK, 1_001, FRONT, 0);
     assert_ne!(lock.ticket, 0);
-    assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        lock.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     if vault_lifecycle_event(LIFECYCLE_WAKE, 1_002, FRONT, lock.ticket).reply == 0 {
         let drained = vault_lifecycle_event(LIFECYCLE_DRAIN, 1_002, FRONT, 0);
         if drained.wake_ms != 0 {
@@ -301,7 +311,10 @@ fn expiry_on_sleep_inclusive_clock_and_lock_timeout_faults() {
     // A sleep past the lock deadline asks for one lock attempt; when command 6
     // succeeds the outcome stays an ordinary storage failure with no fault.
     let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 122_002, FRONT, 0);
-    assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        woke.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let late = vault_addition_snapshot(ticket2);
     assert_eq!(late.phase, VAULT_ADDITION_PHASE_LOCKING);
     let locked = vault_addition_step(ticket2, late.revision, 122_003);
@@ -334,7 +347,10 @@ fn late_lock_after_deadline_is_announced_once_and_keeps_its_revision() {
     // the shared effect bit.
     vault_addition_ack(ticket, lock_snap.revision, 121_002);
     let first = vault_lifecycle_event(LIFECYCLE_WAKE, 241_002, FRONT, 0);
-    assert_ne!(first.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        first.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     assert_eq!(
         first.wake_ms, 0,
         "a passed lock deadline must not schedule another wake"
@@ -435,7 +451,10 @@ fn long_sleep_with_pending_lock_cleans_up_inside_one_new_budget() {
     // The process slept past the lock deadline. One late attempt is announced,
     // its Pending answer starts one 10 s budget instead of latching a fault.
     let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 121_002, FRONT, 0);
-    assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        woke.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let announced = vault_addition_snapshot(ticket);
     assert_eq!(announced.phase, VAULT_ADDITION_PHASE_LOCKING);
     let first = vault_addition_step(ticket, announced.revision, 121_002);
@@ -649,7 +668,7 @@ fn owners_refuse_each_other_while_active() {
 }
 
 #[test]
-fn shared_bit31_two_owners_pending_are_acknowledged_independently() {
+fn two_pending_owners_are_acknowledged_independently() {
     let _global = crate::global_c_abi_test_guard();
     let payload = viewing_payload();
     crate::install_viewing_for_test(&payload);
@@ -664,7 +683,10 @@ fn shared_bit31_two_owners_pending_are_acknowledged_independently() {
     assert_ne!(addition_ticket, 0);
     let extra_begin = crate::vault_extra_word_begin(extra_ticket, 1_000, SHARED_FACTS);
     assert_eq!(extra_begin.reply, 0);
-    assert_ne!(extra_begin.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        extra_begin.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+        0
+    );
     assert_eq!(
         vault_addition_begin(addition_ticket, 1, 1_000, SHARED_FACTS).reply,
         VAULT_ADDITION_OUTCOME_BUSY
@@ -678,14 +700,25 @@ fn shared_bit31_two_owners_pending_are_acknowledged_independently() {
     );
     assert_eq!(addition_snap.action, VAULT_ADDITION_ACTION_CHECK_CAPACITY);
     // An old ack changes nothing; the exact ack clears only its own owner and
-    // bit 31 remains because the other owner still has a pending action.
+    // the other owner still has a pending action.
     let old = crate::vault_extra_word_ack(extra_ticket, extra_snap.revision + 1, 1_001);
-    assert_ne!(old.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        old.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
+    assert_ne!(old.dirty_owners & VAULT_DIRTY_EXTRA_WORD, 0);
     let extra_acked = crate::vault_extra_word_ack(extra_ticket, extra_snap.revision, 1_001);
-    assert_ne!(extra_acked.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        extra_acked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
+    assert_eq!(extra_acked.dirty_owners & VAULT_DIRTY_EXTRA_WORD, 0);
     assert_eq!(vault_addition_snapshot(addition_ticket), addition_snap);
     let addition_acked = vault_addition_ack(addition_ticket, addition_snap.revision, 1_002);
-    assert_eq!(addition_acked.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_eq!(
+        addition_acked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     assert_eq!(crate::vault_extra_word_snapshot(extra_ticket), extra_snap);
     // Cleanup both owners through their own terminal retire confirmations.
     assert_eq!(
@@ -737,19 +770,28 @@ fn direct_results_carry_other_owners_effects_and_earliest_wake() {
     let pending = vault_addition_step(addition_ticket, tr_snap.revision, 1_002);
     assert_eq!(pending.reply, VAULT_ADDITION_OUTCOME_NONE);
     assert_eq!(pending.wake_ms, 10);
-    assert_ne!(pending.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        pending.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let retry_rev = vault_addition_snapshot(addition_ticket).revision;
     assert_eq!(retry_rev, tr_snap.revision + 1);
     // Acking the addition while the extra-word owner is still pending returns
-    // the shared effect bit; the wake belongs to the addition retry timer.
+    // the extra-word dirty bit; the wake belongs to the addition retry timer.
     let addition_ack = vault_addition_ack(addition_ticket, retry_rev, 1_002);
-    assert_ne!(addition_ack.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        addition_ack.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+        0
+    );
     assert_eq!(addition_ack.wake_ms, 10);
     // Acking the extra-word owner while the addition has a pending timer
     // still carries that other owner's earliest wake in the direct result.
     let extra_rev = crate::vault_extra_word_snapshot(extra_ticket).revision;
     let extra_ack = crate::vault_extra_word_ack(extra_ticket, extra_rev, 1_002);
-    assert_eq!(extra_ack.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_eq!(
+        extra_ack.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     assert_eq!(extra_ack.wake_ms, 10);
     healthy_lock().unwrap().export_worker_claims = 0;
     // Finish the cancelled transfer and lock the selection through real command 6.
@@ -784,14 +826,20 @@ fn undelivered_finished_transfer_is_revoked_on_leave_but_delivered_is_kept() {
     let tr_rev = vault_addition_snapshot(ticket).revision;
     let locked = vault_addition_step(ticket, tr_rev, 1_002);
     assert_eq!(locked.reply, VAULT_ADDITION_OUTCOME_LOCKED);
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     assert!(matches!(
         healthy_lock().unwrap().wallet_addition,
         Some(wallet_selection::AdditionSetup::Pending(_))
     ));
     // The result was never acknowledged; losing the screen locks it back.
     let detached = vault_lifecycle_event(LIFECYCLE_DETACHED, 1_010, SHARED_FACTS, 0);
-    assert_ne!(detached.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        detached.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let revoked = vault_addition_snapshot(ticket);
     assert_eq!(revoked.phase, VAULT_ADDITION_PHASE_LOCKING);
     assert_eq!(revoked.action, VAULT_ADDITION_ACTION_LOCK);
@@ -816,8 +864,8 @@ fn undelivered_finished_transfer_is_revoked_on_leave_but_delivered_is_kept() {
     );
     let locked = vault_addition_snapshot(ticket2);
     assert_eq!(
-        vault_addition_ack(ticket2, locked.revision, 2_003).effects
-            & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        vault_addition_ack(ticket2, locked.revision, 2_003).dirty_owners
+            & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
         0
     );
     let _ = vault_lifecycle_event(LIFECYCLE_DETACHED, 2_010, SHARED_FACTS, 0);
@@ -847,7 +895,10 @@ fn lock_after_undelivered_finished_transfer_ends_inactive_without_extra_lock() {
     );
     let lock = vault_lifecycle_event(LIFECYCLE_USER_LOCK, 1_010, FRONT, 0);
     assert_ne!(lock.ticket, 0);
-    assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        lock.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let snap = vault_addition_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_ADDITION_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_ADDITION_OUTCOME_INACTIVE);
@@ -954,7 +1005,10 @@ fn real_wallet_addition_reaches_locked_and_claimable_setup_permission() {
     let ticket = setup_active_ticket(1_000);
     let begun = vault_addition_begin(ticket, 1, 1_000, FRONT);
     assert_eq!(begun.reply, 0);
-    assert_ne!(begun.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        begun.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let cap_rev = vault_addition_snapshot(ticket).revision;
     let capacity = vault_addition_step(ticket, cap_rev, 1_001);
     assert_eq!(capacity.reply, VAULT_ADDITION_OUTCOME_NONE);
@@ -1001,7 +1055,10 @@ fn lock_in_the_middle_of_a_real_transfer_waits_for_registered_work_and_locks() {
     assert_eq!(pending.wake_ms, 10);
     let lock = vault_lifecycle_event(LIFECYCLE_USER_LOCK, 1_010, FRONT, 0);
     assert_ne!(lock.ticket, 0);
-    assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        lock.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let locked_snap = vault_addition_snapshot(ticket);
     assert_eq!(locked_snap.phase, VAULT_ADDITION_PHASE_FAILED);
     assert_eq!(locked_snap.outcome, VAULT_ADDITION_OUTCOME_INACTIVE);
@@ -1056,7 +1113,10 @@ fn detached_revokes_every_pending_owner_without_short_circuit() {
     );
     inject_addition_flow(addition_ticket, false, 1_000);
     let detached = vault_lifecycle_event(LIFECYCLE_DETACHED, 1_010, SHARED_FACTS, 0);
-    assert_ne!(detached.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        detached.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let extra = crate::vault_extra_word_snapshot(extra_ticket);
     assert_eq!(
         extra.phase,
@@ -1121,7 +1181,10 @@ fn addition_deadline_case(deadline: u64, wake: u64, grace: bool) {
     }
     let before = vault_addition_snapshot(ticket);
     let woke = vault_lifecycle_event(LIFECYCLE_WAKE, wake, FRONT, 0);
-    assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        woke.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let announced = vault_addition_snapshot(ticket);
     assert!(
         announced.revision > before.revision,
@@ -1138,7 +1201,10 @@ fn addition_deadline_case(deadline: u64, wake: u64, grace: bool) {
         drop(owner);
         let before_grace = vault_addition_snapshot(ticket);
         let woke = vault_lifecycle_event(LIFECYCLE_WAKE, wake + 10_000, FRONT, 0);
-        assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            woke.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+            0
+        );
         let final_rev = vault_addition_snapshot(ticket).revision;
         assert!(
             final_rev > before_grace.revision,
@@ -1176,7 +1242,10 @@ fn addition_report_case(event: u32, facts: u32, delay: u32, phase: u32, outcome:
         VAULT_ADDITION_OUTCOME_LOCKED
     );
     let result = vault_lifecycle_event(event, 1_010, facts, 0);
-    assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
+        0
+    );
     let snap = vault_addition_snapshot(ticket);
     assert_eq!(snap.phase, phase, "event {event}");
     assert_eq!(snap.outcome, outcome, "event {event}");

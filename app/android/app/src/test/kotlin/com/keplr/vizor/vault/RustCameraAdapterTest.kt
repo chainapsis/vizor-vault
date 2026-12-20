@@ -53,8 +53,8 @@ private object AdapterBridgeState {
     }
 
     fun lifecyclePacket(ticket: Long = 0L, effects: Int = 0,
-        status: Int = VaultStatusCode.OK): ByteArray = ByteBuffer.allocate(32)
-        .putInt(status).putInt(effects).putInt(0).putInt(0).putLong(ticket).putLong(0).array()
+        status: Int = VaultStatusCode.OK): ByteArray = ByteBuffer.allocate(36)
+        .putInt(status).putInt(effects and LifecycleEffect.CAMERA_CLOSE).putInt(effects and DirtyOwner.CAMERA).putInt(0).putInt(0).putLong(ticket).putLong(0).array()
 
     fun snapshotPacket(): ByteArray {
         if (cameraId == 0L) return ByteArray(40)
@@ -69,7 +69,7 @@ class RustCameraAdapterTestBridge {
     @Implementation fun cameraReserve(ticket: Long, viewId: Long, nowMs: Long, facts: Int): ByteArray {
         AdapterBridgeState.reserveCalls++
         if (AdapterBridgeState.cameraId != 0L) {
-            return ByteBuffer.allocate(32).putInt(VaultStatusCode.INVALID_HANDLE)
+            return ByteBuffer.allocate(36).putInt(VaultStatusCode.INVALID_HANDLE).putInt(0)
                 .putInt(0).putInt(0).putInt(0).putLong(0).putLong(0).array()
         }
         AdapterBridgeState.nextCameraId++
@@ -101,7 +101,7 @@ class RustCameraAdapterTestBridge {
                 }
                 return AdapterBridgeState.lifecyclePacket(
                     effects = if (AdapterBridgeState.resend && AdapterBridgeState.startRefusals <= 8)
-                        LifecycleEffect.CAMERA_CHANGED else 0,
+                        DirtyOwner.CAMERA else 0,
                     status = VaultStatusCode.VIEWING_STALE,
                 )
             }
@@ -115,7 +115,7 @@ class RustCameraAdapterTestBridge {
         if (event == LifecycleEvent.ACTIVE) {
             if (AdapterBridgeState.phase == CameraPhase.RESERVED && AdapterBridgeState.startRefused) {
                 AdapterBridgeState.resend = true
-                return AdapterBridgeState.lifecyclePacket(effects = LifecycleEffect.CAMERA_CHANGED)
+                return AdapterBridgeState.lifecyclePacket(effects = DirtyOwner.CAMERA)
             }
             return AdapterBridgeState.lifecyclePacket()
         }
@@ -507,9 +507,9 @@ class RustCameraAdapterTest {
                 val effects = if (AdapterBridgeState.phase == CameraPhase.RESERVED &&
                     AdapterBridgeState.startRefused) {
                     AdapterBridgeState.resend = true
-                    LifecycleEffect.CAMERA_CHANGED
+                    DirtyOwner.CAMERA
                 } else 0
-                LifecycleResult(effects = effects, flags = LifecycleFlag.ADMITTED)
+                LifecycleResult(dirtyOwners = effects, flags = LifecycleFlag.ADMITTED)
             } else LifecycleResult(flags = LifecycleFlag.ADMITTED)
         }
         driver.attach(activity.lifecycleHost)

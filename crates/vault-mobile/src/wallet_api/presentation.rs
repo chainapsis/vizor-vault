@@ -21,7 +21,7 @@
 use super::release::{ReleaseState, ReleaseTruth};
 use super::{CancelOutcome, steps};
 use crate::viewing_api::lifecycle::VaultLifecycleResult;
-use crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+
 use crate::viewing_api::{WalletSettingsBinding, healthy_lock};
 #[cfg(test)]
 use crate::wallet_api::flow_test_hooks::{self, Point};
@@ -921,14 +921,10 @@ fn guarded(now_ms: u64, call: impl FnOnce() -> VaultLifecycleResult) -> VaultLif
 }
 
 fn result_for(flow: &PresentationFlow, reply: u32, now_ms: u64) -> VaultLifecycleResult {
-    let mut result = VaultLifecycleResult::new(
-        if flow.pending_effect() {
-            LIFECYCLE_EFFECT_CREDENTIAL_CHANGED
-        } else {
-            0
-        },
-        0,
-    );
+    let mut result = VaultLifecycleResult::new(0, 0);
+    if flow.pending_effect() {
+        result.dirty_owners = crate::viewing_api::lifecycle::VAULT_DIRTY_PRESENTATION;
+    }
     result.ticket = flow.ticket;
     result.reply = reply;
     result.wake_ms = flow.next_wake(now_ms).unwrap_or(0);
@@ -2322,7 +2318,7 @@ pub(crate) fn presentation_follow_locked(
     result: &mut VaultLifecycleResult,
 ) {
     if owner.presentation_write.follow(now_ms) {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_PRESENTATION;
     }
     if let Some(wake) = owner.presentation_write.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {

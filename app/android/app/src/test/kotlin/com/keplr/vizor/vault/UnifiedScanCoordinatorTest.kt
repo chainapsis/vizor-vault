@@ -74,7 +74,7 @@ internal class ScriptedUnifiedNative(
         if (phase < UnifiedPhase.CLOSING) {
             phase = UnifiedPhase.CLOSING
             val covered = !deliberate || fault
-            return LifecycleEffect.UNIFIED_RETIRE or LifecycleEffect.UNIFIED_CHANGED or
+            return LifecycleEffect.UNIFIED_RETIRE or ScanSignal.UNIFIED_CHANGED or
                 if (covered) LifecycleEffect.UNIFIED_COVER else 0
         }
         return 0
@@ -111,14 +111,14 @@ internal class ScriptedUnifiedNative(
             if (phase == UnifiedPhase.STOPPING && kind == FlowKind.REQUEST) {
                 phase = UnifiedPhase.CANDIDATE
                 guidance = FlowCode.NONE
-                deliver(LifecycleEffect.UNIFIED_CHANGED)
+                deliver(ScanSignal.UNIFIED_CHANGED)
             } else LifecycleResult(status = VaultStatusCode.PENDING)
         }
         LifecycleEvent.UNIFIED_CAMERA_CLOSED -> {
             if (phase == UnifiedPhase.STOPPING && kind == FlowKind.ADDRESS) {
                 phase = UnifiedPhase.CANDIDATE
                 guidance = FlowCode.NONE
-                deliver(LifecycleEffect.UNIFIED_CHANGED)
+                deliver(ScanSignal.UNIFIED_CHANGED)
             } else LifecycleResult(status = VaultStatusCode.PENDING)
         }
         LifecycleEvent.UNIFIED_SELECTED -> {
@@ -140,7 +140,7 @@ internal class ScriptedUnifiedNative(
                     revision = 2
                     flags = FlowFlag.MAILBOX_READY
                 }
-                deliver(LifecycleEffect.UNIFIED_CHANGED)
+                deliver(ScanSignal.UNIFIED_CHANGED)
             }
         }
         LifecycleEvent.UNIFIED_SELECTION_SEEN -> {
@@ -172,14 +172,14 @@ internal class ScriptedUnifiedNative(
             } else {
                 phase = UnifiedPhase.CLOSING
                 deliver(LifecycleEffect.UNIFIED_COVER or LifecycleEffect.UNIFIED_RETIRE or
-                    LifecycleEffect.UNIFIED_CHANGED)
+                    ScanSignal.UNIFIED_CHANGED)
             }
         }
         LifecycleEvent.UNIFIED_EFFECTS_DONE -> {
             if (phase == UnifiedPhase.CLOSING) {
                 phase = UnifiedPhase.DRAINED
                 if (hidden) phase = UnifiedPhase.CLOSED
-                deliver(LifecycleEffect.UNIFIED_CHANGED)
+                deliver(ScanSignal.UNIFIED_CHANGED)
             } else LifecycleResult()
         }
         LifecycleEvent.UNIFIED_CANCELLED_HIDDEN -> {
@@ -187,7 +187,7 @@ internal class ScriptedUnifiedNative(
                 hidden = true
                 if (phase == UnifiedPhase.DRAINED) {
                     phase = UnifiedPhase.CLOSED
-                    deliver(LifecycleEffect.UNIFIED_CHANGED)
+                    deliver(ScanSignal.UNIFIED_CHANGED)
                 } else LifecycleResult()
             } else LifecycleResult(status = VaultStatusCode.PENDING)
         }
@@ -216,7 +216,7 @@ internal class ScriptedUnifiedNative(
         if (phase != UnifiedPhase.SCANNING) return LifecycleResult(status = VaultStatusCode.INVALID_HANDLE)
         if (nextGuidance || bytes.contentEquals(byteArrayOf(0xFF.toByte()))) {
             guidance = FlowCode.UNSUPPORTED_QR
-            return deliver(LifecycleEffect.UNIFIED_CHANGED)
+            return deliver(ScanSignal.UNIFIED_CHANGED)
         }
         kind = FlowKind.REQUEST
         phase = UnifiedPhase.STOPPING
@@ -301,7 +301,7 @@ internal class ScriptedUnifiedNative(
                     guidance = value
                     phase = UnifiedPhase.CLOSING
                     deliver(LifecycleEffect.UNIFIED_COVER or LifecycleEffect.UNIFIED_RETIRE or
-                        LifecycleEffect.UNIFIED_CHANGED)
+                        ScanSignal.UNIFIED_CHANGED)
                 } else deliver(0)
             }
             else -> LifecycleResult(status = VaultStatusCode.INVALID_INPUT)
@@ -386,7 +386,7 @@ internal class ScriptedUnifiedNative(
                 flags = FlowFlag.MAILBOX_REVOKED
             }
         }
-        return if (revision != before) deliver(LifecycleEffect.UNIFIED_CHANGED) else LifecycleResult()
+        return if (revision != before) deliver(ScanSignal.UNIFIED_CHANGED) else LifecycleResult()
     }
 
     override fun notice(ticket: Long): String? {
@@ -403,7 +403,7 @@ internal class ScriptedUnifiedNative(
         return notice.toString()
     }
 
-    private fun deliveredChanged(): LifecycleResult = deliver(LifecycleEffect.UNIFIED_CHANGED)
+    private fun deliveredChanged(): LifecycleResult = deliver(ScanSignal.UNIFIED_CHANGED)
 
     override fun state(ticket: Long): Int =
         (phase and 0xff) or ((kind and 0xff) shl 8) or ((flags and 0xffff) shl 16)
@@ -561,10 +561,10 @@ class UnifiedScanCoordinatorTest {
         assertEquals(LifecycleEvent.UNIFIED_EFFECTS_DONE, events.getInt("effectsDone"))
         val effects = root.getJSONObject("effects")
         assertEquals(LifecycleEffect.CAMERA_CLOSE, effects.getInt("cameraClose"))
-        assertEquals(LifecycleEffect.CAMERA_CHANGED, effects.getInt("cameraChanged"))
+        assertEquals(ScanSignal.CAMERA_CHANGED, effects.getInt("cameraChanged"))
         assertEquals(LifecycleEffect.UNIFIED_COVER, effects.getInt("cover"))
         assertEquals(LifecycleEffect.UNIFIED_RETIRE, effects.getInt("retire"))
-        assertEquals(LifecycleEffect.UNIFIED_CHANGED, effects.getInt("changed"))
+        assertEquals(ScanSignal.UNIFIED_CHANGED, effects.getInt("changed"))
         val facts = root.getJSONObject("facts")
         assertEquals(AdmissionFact.FOREGROUND, facts.getInt("foreground"))
         assertEquals(AdmissionFact.ADDRESS_ONLY, facts.getInt("addressOnly"))
@@ -797,7 +797,7 @@ class UnifiedScanCoordinatorTest {
             "phase" to "scanReady", "result" to mapOf("handle" to f.selectedAlias),
         )
         val observed = checkNotNull(f.coordinator.observeSelectedEvent(ready, 3 to 3))
-        assertNotEquals(0, observed.effects and LifecycleEffect.UNIFIED_CHANGED)
+        assertNotEquals(0, observed.effects and ScanSignal.UNIFIED_CHANGED)
         assertEquals(2, f.selectedHints.single()["revision"])
         assertEquals("Selected-state hints never emit a direct unified event", beforeEvents, f.events.size)
         val read = UnifiedScanCommand("readSelectedScanState", f.id, f.selectedAlias)

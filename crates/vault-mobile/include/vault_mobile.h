@@ -12,6 +12,7 @@ extern "C" {
 typedef struct VaultLifecycleResult {
   uint32_t status;
   uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */
+  uint32_t dirty_owners;
   uint32_t reply; /* VAULT_LIFECYCLE_REPLY_* for the asked ticket, 0 while it waits */
   uint32_t flags; /* VAULT_LIFECYCLE_FLAG_* */
   uint64_t ticket; /* a USER_LOCK, CLOSE_HIDDEN or SETTLE that waits; else 0 */
@@ -68,6 +69,7 @@ typedef struct VaultCameraSnapshot {
 typedef struct VaultCameraFrameResult {
   uint32_t status; /* VaultNativeStatus value */
   uint32_t effects; /* lifecycle effects for the routed flow */
+  uint32_t dirty_owners;
   uint32_t reply; /* lifecycle reply */
   uint32_t flags; /* lifecycle flags */
   uint64_t ticket; /* lifecycle ticket, when any */
@@ -222,14 +224,25 @@ enum {
 #define VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY 262144u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_COVER 524288u
 #define VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE 1048576u
-#define VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED 2097152u
-#define VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED 4194304u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER 33554432u
 #define VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE 67108864u
-#define VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED 134217728u
-#define VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED 536870912u
-#define VAULT_LIFECYCLE_EFFECT_CREDENTIAL_CHANGED 1073741824u
-#define VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED 2147483648u
+#define VAULT_SCAN_SIGNAL_FLOW_CHANGED 2097152u
+#define VAULT_SCAN_SIGNAL_PERMISSION_CHANGED 4194304u
+#define VAULT_SCAN_SIGNAL_UNIFIED_CHANGED 134217728u
+#define VAULT_SCAN_SIGNAL_CAMERA_CHANGED 536870912u
+#define VAULT_DIRTY_CREDENTIAL 1u
+#define VAULT_DIRTY_PROTECTED 2u
+#define VAULT_DIRTY_REVEAL 4u
+#define VAULT_DIRTY_SWITCH 8u
+#define VAULT_DIRTY_SETTINGS 16u
+#define VAULT_DIRTY_PRESENTATION 32u
+#define VAULT_DIRTY_SETUP 64u
+#define VAULT_DIRTY_EXTRA_WORD 128u
+#define VAULT_DIRTY_ADDITION 256u
+#define VAULT_DIRTY_CAMERA 512u
+#define VAULT_DIRTY_PERMISSION 1024u
+#define VAULT_DIRTY_ADDRESS_FLOW 2048u
+#define VAULT_DIRTY_UNIFIED_FLOW 4096u
 #define VAULT_CREDENTIAL_KIND_UNLOCK 1u
 #define VAULT_CREDENTIAL_KIND_DELETE 2u
 #define VAULT_CREDENTIAL_KIND_SETUP 3u
@@ -1598,7 +1611,7 @@ typedef struct VaultPermissionSnapshot {
 VaultPermissionSnapshot vault_permission_snapshot(uint64_t ticket);
 
 /* Credential operation owner. The additive surface keeps VaultFlowSnapshot
- * unchanged and owns one effect bit, CREDENTIAL_CHANGED (bit 30). Native reads
+ * unchanged and owns one effect bit, VAULT_DIRTY_CREDENTIAL. Native reads
  * VaultCredentialSnapshot, executes the ordered VAULT_CREDENTIAL_ACTION_* bits,
  * reports the work result, and acknowledges the exact ticket and action
  * revision with vault_credential_ack_action; an old or foreign acknowledgement
@@ -1862,7 +1875,7 @@ typedef struct VaultRetirementResult {
 VaultRetirementResult vault_retirement_result(uint32_t outcome,
     uint32_t target_current);
 /* Setup and recovery parent owner. The additive surface keeps
- * VaultFlowSnapshot unchanged and owns one effect bit, SETUP_CHANGED (bit 31).
+ * VaultFlowSnapshot unchanged and owns one effect bit, VAULT_DIRTY_SETUP.
  * Native reads VaultSetupSnapshot and executes its ordered
  * VAULT_SETUP_ACTION_* bit, calls vault_setup_work for the bounded step bytes,
  * reports the result and acknowledges the exact ticket and action revision
@@ -2094,7 +2107,7 @@ VaultLifecycleResult vault_addition_effects_done(uint64_t ticket, uint32_t revis
     uint32_t facts, uint64_t now_ms);
 
 /* Single-slot owner keeping protected operations mutually exclusive. Reuses
- * CREDENTIAL_CHANGED (bit 30). retry_delay_ms == 0 means act now; > 0 means
+ * VAULT_DIRTY_CREDENTIAL. retry_delay_ms == 0 means act now; > 0 means
  * wait and send WAKE; a held action is not acknowledged before it runs. While
  * VAULT_PROTECTED_FLAG_RELEASE_PENDING is set, an in-flight worker/release can
  * still change or finalize the outcome. The first cancel/expiry/background/
@@ -2120,7 +2133,7 @@ VaultLifecycleResult vault_protected_ack(uint64_t ticket, uint32_t revision,
 uint32_t vault_protected_is_slot_free(void);
 
 /* Protected network-switch coordinator over the single protected slot and
- * existing vault_credential_* kind-7 verification-only proof. Reuses bit 30.
+ * existing vault_credential_* kind-7 verification-only proof. Uses its own dirty bit.
  * AUTHORIZED checks the bound fresh proof before staging. BEGIN is held until
  * ACTIVE and has no started worker while held; ACTIVE starts it. A cancel,
  * Lock, background, deadline or ticket end while a worker runs reports
@@ -2139,7 +2152,7 @@ VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
     uint32_t revision, uint64_t now_ms);
 
 /* Protected account and receive-address reveal coordinator over the single
- * protected slot. Reuses bit 30. One-time read erases the buffer on every exit.
+ * protected slot. Uses its own dirty bit. One-time read erases the buffer on every exit.
  * Step AUTHORIZED checks the reveal proof itself and otherwise refuses DENIED:
  * no proof, no account. A held RENDER while inactive owns no started worker;
  * ACTIVE calls begin_work and marks release pending. Cancel, background, Lock,

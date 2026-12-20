@@ -7,13 +7,14 @@ import java.nio.ByteOrder
 internal data class LifecycleResultPacket(
     val status: Int,
     val effects: Int,
+    val dirtyOwners: Int,
     val reply: Int,
     val flags: Int,
     val ticket: Long,
     val wakeMs: Long,
 ) {
     companion object {
-        const val BYTE_SIZE = 32
+        const val BYTE_SIZE = 36
         fun decode(bytes: ByteArray?): LifecycleResultPacket? {
             if (bytes == null) return null
             try {
@@ -22,6 +23,7 @@ internal data class LifecycleResultPacket(
                 return LifecycleResultPacket(
                     status = b.int,
                     effects = b.int,
+                    dirtyOwners = b.int,
                     reply = b.int,
                     flags = b.int,
                     ticket = b.long,
@@ -179,6 +181,7 @@ internal data class CameraSnapshotPacket(
 internal data class CameraFrameResultPacket(
     val status: Int,
     val effects: Int,
+    val dirtyOwners: Int,
     val reply: Int,
     val flags: Int,
     val ticket: Long,
@@ -192,7 +195,7 @@ internal data class CameraFrameResultPacket(
     val expectedFragments: Int,
 ) {
     companion object {
-        const val BYTE_SIZE = 64
+        const val BYTE_SIZE = 68
         fun decode(bytes: ByteArray?): CameraFrameResultPacket? {
             if (bytes == null) return null
             try {
@@ -201,6 +204,7 @@ internal data class CameraFrameResultPacket(
                 return CameraFrameResultPacket(
                     status = b.int,
                     effects = b.int,
+                    dirtyOwners = b.int,
                     reply = b.int,
                     flags = b.int,
                     ticket = b.long,

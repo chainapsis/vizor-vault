@@ -31,7 +31,7 @@
 //! reason wins; lost native work at the 120-second total limit ends
 //! `CLEANUP_UNCERTAIN`, requests Lock and frees the slot.
 //!
-//! Reuses `LIFECYCLE_EFFECT_CREDENTIAL_CHANGED` (bit 30). No new mutex.
+//! Each pending revision is dispatched by its owner bit.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -43,7 +43,6 @@ use super::{
     healthy_lock,
     lifecycle::VaultLifecycleResult,
     network::{activation_epoch, selected_network},
-    operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
     protected::{
         PROTECTED_TIMEOUT_MS, ProtectedSlot, RETRY_FIRST_MS, VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
         VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL,
@@ -578,7 +577,7 @@ pub(super) fn follow_locked(
 ) {
     let expired = expire_if_due(owner, now_ms);
     if owner.reveal.pending_effect() || expired {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_REVEAL;
     }
     if let Some(wake) = owner.reveal.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
@@ -609,8 +608,8 @@ fn result_for(owner: &ViewingOwner, ticket: u64, reply: u32, now_ms: u64) -> Vau
         ticket,
         ..VaultLifecycleResult::new(0, 0)
     };
-    if owner.reveal.pending_effect() || owner.protected.pending_effect() {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+    if owner.reveal.pending_effect() {
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_REVEAL;
     }
     if let Some(wake) = owner.reveal.wake(now_ms) {
         result.wake_ms = wake;

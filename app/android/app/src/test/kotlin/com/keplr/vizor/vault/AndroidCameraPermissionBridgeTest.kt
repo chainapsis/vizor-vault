@@ -64,18 +64,18 @@ class AndroidCameraPermissionBridgeTest {
             return when (event) {
                 LifecycleEvent.PERMISSION_REQUEST -> {
                     phase = PermissionPhase.ARM; requestCode = 0x5e01; outcome = 0
-                    LifecycleResult(LifecycleEffect.PERMISSION_CHANGED)
+                    LifecycleResult(dirtyOwners = DirtyOwner.PERMISSION)
                 }
                 LifecycleEvent.PERMISSION_ARMED -> if (arg == ticket && phase == PermissionPhase.ARM) {
                     phase = PermissionPhase.PROMPT
-                    LifecycleResult(LifecycleEffect.PERMISSION_CHANGED)
+                    LifecycleResult(dirtyOwners = DirtyOwner.PERMISSION)
                 } else LifecycleResult(status = VaultStatusCode.INVALID_HANDLE)
                 LifecycleEvent.PERMISSION_GRANTED, LifecycleEvent.PERMISSION_DENIED -> {
                     if (arg == ticket) {
                         phase = PermissionPhase.COMPLETE
                         outcome = if (event == LifecycleEvent.PERMISSION_GRANTED)
                             LifecycleReply.PERMISSION_GRANTED else LifecycleReply.PERMISSION_DENIED
-                        LifecycleResult(LifecycleEffect.PERMISSION_CHANGED)
+                        LifecycleResult(dirtyOwners = DirtyOwner.PERMISSION)
                     } else LifecycleResult(status = VaultStatusCode.INVALID_HANDLE)
                 }
                 LifecycleEvent.EFFECTS_DONE -> {
@@ -92,13 +92,13 @@ class AndroidCameraPermissionBridgeTest {
                         LifecycleResult(flags = LifecycleFlag.USER_LEAVE_CONSUMED)
                     } else if (phase == PermissionPhase.PROMPT) {
                         phase = PermissionPhase.REVOKED; outcome = LifecycleReply.INTERRUPTED
-                        LifecycleResult(LifecycleEffect.PERMISSION_CHANGED)
+                        LifecycleResult(dirtyOwners = DirtyOwner.PERMISSION)
                     } else LifecycleResult()
                 }
                 LifecycleEvent.BACKGROUND -> {
                     if (phase == PermissionPhase.PROMPT) {
                         phase = PermissionPhase.REVOKED; outcome = LifecycleReply.INTERRUPTED
-                        LifecycleResult(LifecycleEffect.PERMISSION_CHANGED)
+                        LifecycleResult(dirtyOwners = DirtyOwner.PERMISSION)
                     } else LifecycleResult()
                 }
                 else -> LifecycleResult()

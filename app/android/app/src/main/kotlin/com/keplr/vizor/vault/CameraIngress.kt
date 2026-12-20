@@ -18,7 +18,7 @@ internal class CameraFrameResult(
 ) {
     companion object {
         fun decode(packet: ByteArray?): CameraFrameResult? = CameraFrameResultPacket.decode(packet)?.let {
-            CameraFrameResult(LifecycleResult(it.effects, it.reply, it.flags, it.ticket, it.wakeMs, it.status),
+            CameraFrameResult(LifecycleResult(it.effects, it.reply, it.flags, it.ticket, it.wakeMs, it.status, it.dirtyOwners),
                 it.outcome, it.error, it.errorStatus, it.purpose, it.claim, it.uniqueFragments, it.expectedFragments)
         }
     }

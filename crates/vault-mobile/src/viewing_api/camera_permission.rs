@@ -23,7 +23,7 @@ pub const LIFECYCLE_USER_LEAVE: u32 = 46;
 
 /// Read the permission snapshot and run its current arm, prompt or completion
 /// step. Ack with `EFFECTS_DONE` carrying the snapshot ticket.
-pub const LIFECYCLE_EFFECT_PERMISSION_CHANGED: u32 = 1 << 22;
+pub const SCAN_SIGNAL_PERMISSION_CHANGED: u32 = 1 << 22;
 
 /// Native maps these to its own authorization status. Unknown values fail input.
 pub const VAULT_CAMERA_OS_NOT_DETERMINED: u64 = 1;
@@ -614,7 +614,7 @@ pub(super) fn event_locked(
         }
     };
     if event != LIFECYCLE_EFFECTS_DONE && owner.camera_permission.has_pending_effect() {
-        result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
+        result.merge_scan(SCAN_SIGNAL_PERMISSION_CHANGED);
     }
     super::lifecycle::wait(owner, now_ms, &mut result);
     result
@@ -639,7 +639,7 @@ pub(super) fn follow_locked(
         let _ = owner.camera_permission.revoke(LIFECYCLE_REPLY_INTERRUPTED);
     }
     if event != LIFECYCLE_EFFECTS_DONE && owner.camera_permission.has_pending_effect() {
-        result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
+        result.merge_scan(SCAN_SIGNAL_PERMISSION_CHANGED);
     }
 }
 

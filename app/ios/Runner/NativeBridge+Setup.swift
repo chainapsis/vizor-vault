@@ -734,12 +734,12 @@ extension NativeBridge {
     }
   }
 
-  /// Shared bit-31 (`VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED`) dispatcher.
+  /// Dispatch the exact setup-family owner.
   /// Reads each active owner snapshot independently and routes every direct
   /// result through `vault.lifecycleDriver.apply(_:)`.
-  func handleSetupChanged() {
+  func handleSetupChanged(_ owner: UInt32) {
     precondition(Thread.isMainThread)
-    if flowContext.activeSetupTicket != 0 {
+    if owner == VAULT_DIRTY_SETUP, flowContext.activeSetupTicket != 0 {
       if let flow = flowContext.setupFlow {
         flow.drain()
       } else {
@@ -749,7 +749,7 @@ extension NativeBridge {
         }
       }
     }
-    if flowContext.activeExtraWordTicket != 0 {
+    if owner == VAULT_DIRTY_EXTRA_WORD, flowContext.activeExtraWordTicket != 0 {
       if let owner = flowContext.extraWordInput {
         owner.drain()
       } else {
@@ -759,7 +759,7 @@ extension NativeBridge {
         }
       }
     }
-    drainAdditionSnapshot()
+    if owner == VAULT_DIRTY_ADDITION { drainAdditionSnapshot() }
   }
 
   private func drainAdditionSnapshot() {

@@ -341,10 +341,12 @@ internal class AndroidSetupSession(private val activity: MainActivity, private v
         host.setupFlow?.onLifecycleEnd()
     }
 
-    fun dispatchNativeOwnerEffects() {
-        host.setupFlow?.onNativeChanged()
-        host.extraWordInput?.onNativeChanged()
-        host.additionFlow?.onNativeChanged()
+    fun dispatchNativeOwnerEffects(owner: Int) {
+        when (owner) {
+            DirtyOwner.SETUP -> host.setupFlow?.onNativeChanged()
+            DirtyOwner.EXTRA_WORD -> host.extraWordInput?.onNativeChanged()
+            DirtyOwner.ADDITION -> host.additionFlow?.onNativeChanged()
+        }
     }
 
     fun dispatchNativeCredentialChanged() {

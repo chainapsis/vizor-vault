@@ -1,7 +1,7 @@
 use super::{
     super::{
         camera_permission::{
-            LIFECYCLE_EFFECT_PERMISSION_CHANGED, LIFECYCLE_PERMISSION_REQUEST,
+            LIFECYCLE_PERMISSION_REQUEST, SCAN_SIGNAL_PERMISSION_CHANGED,
             VAULT_CAMERA_OS_NOT_DETERMINED, vault_permission_snapshot,
         },
         private_work::*,
@@ -291,13 +291,13 @@ fn public_header_matches_the_result_layout() {
         .collect::<Vec<_>>()
         .join(" ");
     for declaration in [
-        "typedef struct VaultLifecycleResult { uint32_t status; uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */ uint32_t reply;",
+        "typedef struct VaultLifecycleResult { uint32_t status; uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */ uint32_t dirty_owners; uint32_t reply;",
         "uint64_t ticket; /* a USER_LOCK, CLOSE_HIDDEN or SETTLE that waits; else 0 */ uint64_t wake_ms;",
         "VaultLifecycleResult vault_lifecycle_event(uint32_t event, uint64_t now_ms, uint32_t facts, uint64_t arg);",
     ] {
         assert!(compact.contains(declaration), "{declaration}");
     }
-    assert_eq!(std::mem::size_of::<VaultLifecycleResult>(), 32);
+    assert_eq!(std::mem::size_of::<VaultLifecycleResult>(), 40);
 }
 
 fn fixed_no_slot(event: u32, now: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
@@ -313,6 +313,7 @@ fn fixed_expected_no_slot_results() {
         VaultLifecycleResult {
             status: VaultNativeStatus::Ok,
             effects: LIFECYCLE_EFFECT_IDLE_RESET,
+            dirty_owners: 0,
             reply: 0,
             flags: LIFECYCLE_FLAG_ADMITTED,
             ticket: 0,
@@ -324,6 +325,7 @@ fn fixed_expected_no_slot_results() {
         VaultLifecycleResult {
             status: VaultNativeStatus::Ok,
             effects: LIFECYCLE_EFFECT_IDLE_RESET | LIFECYCLE_EFFECT_STOP | LIFECYCLE_EFFECT_RETIRE,
+            dirty_owners: 0,
             reply: 0,
             flags: LIFECYCLE_FLAG_ADMITTED,
             ticket: 0,
@@ -334,6 +336,7 @@ fn fixed_expected_no_slot_results() {
         fixed_no_slot(LIFECYCLE_BACKGROUND, 1_002, FRONT, 0),
         VaultLifecycleResult {
             status: VaultNativeStatus::Ok,
+            dirty_owners: 0,
             effects: LIFECYCLE_EFFECT_HOLD
                 | LIFECYCLE_EFFECT_PUBLISH
                 | LIFECYCLE_EFFECT_STOP
@@ -350,6 +353,7 @@ fn fixed_expected_no_slot_results() {
         VaultLifecycleResult {
             status: VaultNativeStatus::Ok,
             effects: 0,
+            dirty_owners: 0,
             reply: 0,
             flags: LIFECYCLE_FLAG_ADMITTED,
             ticket: 0,
@@ -361,6 +365,7 @@ fn fixed_expected_no_slot_results() {
         VaultLifecycleResult {
             status: VaultNativeStatus::Ok,
             effects: LIFECYCLE_EFFECT_PUBLISH | LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_COVER,
+            dirty_owners: 0,
             reply: 0,
             flags: LIFECYCLE_FLAG_DRAIN,
             ticket: 0,
@@ -372,6 +377,7 @@ fn fixed_expected_no_slot_results() {
         VaultLifecycleResult {
             status: VaultNativeStatus::Ok,
             effects: LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_COVER,
+            dirty_owners: 0,
             reply: 0,
             flags: LIFECYCLE_FLAG_DRAIN,
             ticket: 1,
@@ -383,6 +389,7 @@ fn fixed_expected_no_slot_results() {
         VaultLifecycleResult {
             status: VaultNativeStatus::Ok,
             effects: LIFECYCLE_EFFECT_END_OWNERS,
+            dirty_owners: 0,
             reply: 0,
             flags: 0,
             ticket: 0,
@@ -394,6 +401,7 @@ fn fixed_expected_no_slot_results() {
         VaultLifecycleResult {
             status: VaultNativeStatus::Ok,
             effects: LIFECYCLE_EFFECT_END_OWNERS | LIFECYCLE_EFFECT_RETIRE | LIFECYCLE_EFFECT_STOP,
+            dirty_owners: 0,
             reply: 0,
             flags: 0,
             ticket: 0,
@@ -407,11 +415,13 @@ fn without_camera_follow(event: u32, now: u64, facts: u32, arg: u64) -> VaultLif
     let Ok(mut owner) = transition_lock() else {
         let mut result = VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
         if result.effects != 0 {
-            result.effects |= address_flow::CLOSE_EFFECTS
-                | address_flow::LIFECYCLE_EFFECT_FLOW_CHANGED
-                | super::super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_COVER
-                | super::super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_RETIRE
-                | super::super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CHANGED;
+            result.merge_scan(
+                address_flow::CLOSE_EFFECTS
+                    | address_flow::SCAN_SIGNAL_FLOW_CHANGED
+                    | super::super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_COVER
+                    | super::super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_RETIRE
+                    | super::super::unified_flow::SCAN_SIGNAL_UNIFIED_CHANGED,
+            );
         }
         return result;
     };
@@ -506,7 +516,7 @@ fn no_slot_entries_keep_todays_results_healthy_and_poisoned() {
     );
     let mut report = VaultLifecycleResult::new(0, 0);
     report.status = VaultNativeStatus::Internal;
-    report.effects = crate::viewing_api::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CHANGED;
+    report.dirty_owners = VAULT_DIRTY_UNIFIED_FLOW;
     assert_eq!(crate::vault_unified_report(999, 1, 0, 0), report);
     let mut selected = VaultLifecycleResult::new(0, 0);
     selected.status = VaultNativeStatus::InvalidInput;
@@ -1096,7 +1106,7 @@ fn temporary_inactivity_resets_only_a_session_nothing_owns() {
     // A real background ends it and asks native to read the revoked snapshot.
     let left = background_event(1, prompt, 30);
     assert_eq!(
-        left.effects & !(LIFECYCLE_EFFECT_HOLD | LIFECYCLE_EFFECT_PERMISSION_CHANGED),
+        left.effects & !(LIFECYCLE_EFFECT_HOLD | SCAN_SIGNAL_PERMISSION_CHANGED),
         IDLE_LEAVE
     );
     let snapshot = vault_permission_snapshot(0);

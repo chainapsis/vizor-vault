@@ -179,7 +179,7 @@ final class IOSVaultAddressScan {
       flow.result?.close(); flow.result = nil
       revoke(flow.id)
       report(VAULT_LIFECYCLE_EFFECTS_DONE, flow)
-    case VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED: changed(flow)
+    case VAULT_SCAN_SIGNAL_FLOW_CHANGED: changed(flow)
     default: break
     }
   }

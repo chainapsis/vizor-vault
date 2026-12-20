@@ -4,7 +4,7 @@ use crate::viewing_api::session::tests::payload;
 const FRONT: u32 = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
 const REGISTER: u32 = 0;
 const RETIRE: u32 = LIFECYCLE_EFFECT_FLOW_RETIRE;
-const CHANGED: u32 = LIFECYCLE_EFFECT_FLOW_CHANGED;
+const CHANGED: u32 = SCAN_SIGNAL_FLOW_CHANGED;
 const BUDGET: u64 = 120_000;
 
 fn install_viewing() {
@@ -25,8 +25,9 @@ fn at(now: u64, event: u32, facts: u32, ticket: u64) -> VaultLifecycleResult {
         crate::viewing_api::camera::test_finish_flow_camera(ticket);
     }
     let mut result = vault_lifecycle_event(event, now, facts, ticket);
-    result.effects &= !(LIFECYCLE_EFFECT_CAMERA_CLOSE
-        | crate::viewing_api::camera::LIFECYCLE_EFFECT_CAMERA_CHANGED);
+    result.dirty_owners &= !crate::viewing_api::lifecycle::VAULT_DIRTY_CAMERA;
+    result.effects &=
+        !(LIFECYCLE_EFFECT_CAMERA_CLOSE | crate::viewing_api::camera::SCAN_SIGNAL_CAMERA_CHANGED);
     result
 }
 
@@ -56,7 +57,7 @@ fn begun() -> u64 {
     assert_ne!(ticket, 0);
     let started = send(LIFECYCLE_SCAN_START, ticket);
     assert_eq!(started.status, VaultNativeStatus::Ok);
-    assert_eq!(started.effects, REGISTER);
+    assert_eq!(started.scan_commands(), REGISTER);
     assert_ne!(
         crate::viewing_api::camera::test_start_flow_camera(
             ticket,
@@ -70,15 +71,15 @@ fn begun() -> u64 {
 fn scanned() -> u64 {
     let ticket = begun();
     let accepted = fragment(ticket, own_address().as_bytes());
-    assert_eq!(accepted.effects, LIFECYCLE_EFFECT_CAMERA_CLOSE);
+    assert_eq!(accepted.scan_commands(), LIFECYCLE_EFFECT_CAMERA_CLOSE);
     ticket
 }
 
 fn verifying() -> u64 {
     let ticket = scanned();
-    assert_eq!(send(LIFECYCLE_CAMERA_CLOSED, ticket).effects, 0);
+    assert_eq!(send(LIFECYCLE_CAMERA_CLOSED, ticket).scan_commands(), 0);
     let verify = send(LIFECYCLE_ADDRESS_VERIFY, ticket);
-    assert_eq!(verify.effects, LIFECYCLE_EFFECT_ADDRESS_VERIFY);
+    assert_eq!(verify.scan_commands(), LIFECYCLE_EFFECT_ADDRESS_VERIFY);
     ticket
 }
 
@@ -96,7 +97,7 @@ fn open_in(phase_wanted: u32) -> u64 {
         _ => {
             let ticket = verifying();
             assert_eq!(vault_address_verify(ticket).status, VaultNativeStatus::Ok);
-            assert_eq!(send(LIFECYCLE_WORK_DONE, ticket).effects, CHANGED);
+            assert_eq!(send(LIFECYCLE_WORK_DONE, ticket).scan_commands(), CHANGED);
             ticket
         }
     };
@@ -126,7 +127,7 @@ fn a_check_runs_from_scan_to_result_and_closes_once_hidden() {
         b"",
         &[b'a'; address_api::MAX_CANDIDATE_BYTES + 1],
     ] {
-        assert_eq!(fragment(ticket, ignored).effects, 0);
+        assert_eq!(fragment(ticket, ignored).scan_commands(), 0);
         assert_eq!(phase(ticket), FLOW_SCANNING);
     }
     assert_eq!(
@@ -135,7 +136,7 @@ fn a_check_runs_from_scan_to_result_and_closes_once_hidden() {
     );
     let address = own_address();
     assert_eq!(
-        fragment(ticket, address.as_bytes()).effects,
+        fragment(ticket, address.as_bytes()).scan_commands(),
         LIFECYCLE_EFFECT_CAMERA_CLOSE
     );
     // A second frame, or a verify before the capture drained, changes nothing.
@@ -151,7 +152,7 @@ fn a_check_runs_from_scan_to_result_and_closes_once_hidden() {
     send(LIFECYCLE_CAMERA_CLOSED, ticket);
 
     let verify = at(1_000, LIFECYCLE_ADDRESS_VERIFY, FRONT, ticket);
-    assert_eq!(verify.effects, LIFECYCLE_EFFECT_ADDRESS_VERIFY);
+    assert_eq!(verify.scan_commands(), LIFECYCLE_EFFECT_ADDRESS_VERIFY);
     assert_eq!(verify.wake_ms, BUDGET);
     let result = vault_address_verify(ticket);
     assert_eq!((result.status, result.verdict), (VaultNativeStatus::Ok, 1));
@@ -169,20 +170,26 @@ fn a_check_runs_from_scan_to_result_and_closes_once_hidden() {
         FLOW_VERIFYING,
         "only native's report shows it"
     );
-    assert_eq!(send(LIFECYCLE_WORK_DONE, ticket).effects, CHANGED);
+    assert_eq!(send(LIFECYCLE_WORK_DONE, ticket).scan_commands(), CHANGED);
     assert_eq!(phase(ticket), FLOW_PRESENTING);
     // A shown result has no deadline.
-    assert_eq!(at(BUDGET * 9, LIFECYCLE_WAKE, FRONT, 0).effects & RETIRE, 0);
+    assert_eq!(
+        at(BUDGET * 9, LIFECYCLE_WAKE, FRONT, 0).scan_commands() & RETIRE,
+        0
+    );
 
     // A hidden acknowledgement never closes a check on its own.
     assert_eq!(
         send(LIFECYCLE_HIDDEN, ticket).status,
         VaultNativeStatus::Pending
     );
-    assert_eq!(send(LIFECYCLE_SCAN_CANCEL, ticket).effects, RETIRE);
-    assert_eq!(send(LIFECYCLE_EFFECTS_DONE, ticket).effects, CHANGED);
+    assert_eq!(send(LIFECYCLE_SCAN_CANCEL, ticket).scan_commands(), RETIRE);
+    assert_eq!(
+        send(LIFECYCLE_EFFECTS_DONE, ticket).scan_commands(),
+        CHANGED
+    );
     assert_eq!((phase(ticket), refusal(ticket)), (FLOW_DRAINED, 0));
-    assert_eq!(send(LIFECYCLE_HIDDEN, ticket).effects, CHANGED);
+    assert_eq!(send(LIFECYCLE_HIDDEN, ticket).scan_commands(), CHANGED);
     assert_eq!(phase(ticket), FLOW_CLOSED);
     crate::viewing_api::camera::test_finish_flow_camera(ticket);
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
@@ -201,18 +208,22 @@ fn a_cancel_in_every_phase_erases_at_once_and_only_a_healthy_one_skips_the_cover
             let ticket = open_in(open);
             let closed = at(2, event, facts, ticket);
             let expected = if covered { CLOSE_EFFECTS } else { RETIRE };
-            assert_eq!(closed.effects, expected, "phase {open} event {event}");
+            assert_eq!(
+                closed.scan_commands(),
+                expected,
+                "phase {open} event {event}"
+            );
             assert!(session_idle(), "the candidate does not wait for native");
             assert_eq!((phase(ticket), refusal(ticket)), (FLOW_CLOSING, 0));
             // A repeated cancel owes nothing new. A later forced end covers.
-            assert_eq!(send(LIFECYCLE_SCAN_CANCEL, ticket).effects, 0);
+            assert_eq!(send(LIFECYCLE_SCAN_CANCEL, ticket).scan_commands(), 0);
             let cover = if covered {
                 0
             } else {
                 LIFECYCLE_EFFECT_FLOW_COVER
             };
-            assert_eq!(send(LIFECYCLE_FLOW_END, ticket).effects, cover);
-            assert_eq!(send(LIFECYCLE_FLOW_END, ticket).effects, 0);
+            assert_eq!(send(LIFECYCLE_FLOW_END, ticket).scan_commands(), cover);
+            assert_eq!(send(LIFECYCLE_FLOW_END, ticket).scan_commands(), 0);
             finish(ticket);
         }
     }
@@ -226,12 +237,12 @@ fn leaving_the_foreground_closes_a_private_check_in_the_same_event() {
         for event in [LIFECYCLE_INACTIVE, LIFECYCLE_BACKGROUND, LIFECYCLE_LOCK_NOW] {
             let ticket = open_in(open);
             let left = at(2, event, VAULT_FACT_DEVICE_SAFE, 30);
-            assert_eq!(left.effects & CLOSE_EFFECTS, CLOSE_EFFECTS);
+            assert_eq!(left.scan_commands() & CLOSE_EFFECTS, CLOSE_EFFECTS);
             assert!(session_idle());
             assert_eq!(phase(ticket), FLOW_CLOSING);
             // The next event does not repeat effects native received.
             assert_eq!(
-                at(3, LIFECYCLE_INACTIVE, FRONT, 0).effects & CLOSE_EFFECTS,
+                at(3, LIFECYCLE_INACTIVE, FRONT, 0).scan_commands() & CLOSE_EFFECTS,
                 0
             );
             finish(ticket);
@@ -263,7 +274,7 @@ fn an_adopted_check_survives_inactivity_and_closes_in_the_background() {
     );
     assert_eq!(vault_work_end(other), VaultNativeStatus::Ok);
     let scanned = fragment(ticket, address.as_bytes());
-    assert_eq!(scanned.effects, LIFECYCLE_EFFECT_CAMERA_CLOSE);
+    assert_eq!(scanned.scan_commands(), LIFECYCLE_EFFECT_CAMERA_CLOSE);
     assert_eq!(
         crate::vault_lifecycle_event(
             crate::viewing_api::unified_flow::LIFECYCLE_UNIFIED_CAMERA_CLOSED,
@@ -284,10 +295,10 @@ fn an_adopted_check_survives_inactivity_and_closes_in_the_background() {
     assert_eq!(vault_address_verify(ticket).verdict, 1);
     send(LIFECYCLE_WORK_DONE, ticket);
     let inactive = at(2, LIFECYCLE_INACTIVE, VAULT_FACT_DEVICE_SAFE, 0);
-    assert_eq!(inactive.effects & CLOSE_EFFECTS, 0);
+    assert_eq!(inactive.scan_commands() & CLOSE_EFFECTS, 0);
     assert_eq!(phase(ticket), FLOW_PRESENTING);
     let background = at(3, LIFECYCLE_BACKGROUND, VAULT_FACT_DEVICE_SAFE, 0);
-    assert_eq!(background.effects & CLOSE_EFFECTS, CLOSE_EFFECTS);
+    assert_eq!(background.scan_commands() & CLOSE_EFFECTS, CLOSE_EFFECTS);
     finish(ticket);
 }
 
@@ -308,10 +319,10 @@ fn a_late_result_neither_shows_nor_drains_the_check_early() {
             assert_eq!(late.address_len, 0);
         }
         // Hidden and retired, yet the worker still holds its result.
-        assert_eq!(send(LIFECYCLE_EFFECTS_DONE, ticket).effects, 0);
-        assert_eq!(send(LIFECYCLE_HIDDEN, ticket).effects, 0);
+        assert_eq!(send(LIFECYCLE_EFFECTS_DONE, ticket).scan_commands(), 0);
+        assert_eq!(send(LIFECYCLE_HIDDEN, ticket).scan_commands(), 0);
         assert_eq!(phase(ticket), FLOW_CLOSING);
-        assert_eq!(send(LIFECYCLE_WORK_DONE, ticket).effects, CHANGED);
+        assert_eq!(send(LIFECYCLE_WORK_DONE, ticket).scan_commands(), CHANGED);
         assert_eq!(phase(ticket), FLOW_CLOSED);
         crate::viewing_api::camera::test_finish_flow_camera(ticket);
         assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
@@ -320,7 +331,7 @@ fn a_late_result_neither_shows_nor_drains_the_check_early() {
         for event in LIFECYCLE_CAMERA_CLOSED..=LIFECYCLE_EFFECTS_DONE {
             let stale = send(event, ticket);
             assert_eq!(
-                (stale.status, stale.effects),
+                (stale.status, stale.scan_commands()),
                 (VaultNativeStatus::InvalidHandle, 0)
             );
         }
@@ -360,9 +371,9 @@ fn a_check_without_a_result_ends_at_its_deadline_or_at_the_workers_return() {
     // The worker never returns. The wake, not the worker, ends the check.
     let ticket = verifying();
     let early = at(BUDGET, LIFECYCLE_WAKE, FRONT, 0);
-    assert_eq!((early.effects & RETIRE, early.wake_ms), (0, 1));
+    assert_eq!((early.scan_commands() & RETIRE, early.wake_ms), (0, 1));
     let expired = at(BUDGET + 1, LIFECYCLE_WAKE, FRONT, 0);
-    assert_eq!(expired.effects & CLOSE_EFFECTS, CLOSE_EFFECTS);
+    assert_eq!(expired.scan_commands() & CLOSE_EFFECTS, CLOSE_EFFECTS);
     assert_eq!(refusal(ticket), VaultNativeStatus::Expired as u32);
     finish(ticket);
 
@@ -370,13 +381,16 @@ fn a_check_without_a_result_ends_at_its_deadline_or_at_the_workers_return() {
     let ticket = verifying();
     assert_eq!(vault_address_verify(ticket).status, VaultNativeStatus::Ok);
     let late = at(BUDGET + 1, LIFECYCLE_WORK_DONE, FRONT, ticket);
-    assert_eq!(late.effects & CLOSE_EFFECTS, CLOSE_EFFECTS);
+    assert_eq!(late.scan_commands() & CLOSE_EFFECTS, CLOSE_EFFECTS);
     assert_eq!(refusal(ticket), VaultNativeStatus::Expired as u32);
     finish(ticket);
 
     // It never reached the check at all.
     let ticket = verifying();
-    assert_eq!(send(LIFECYCLE_WORK_DONE, ticket).effects, CLOSE_EFFECTS);
+    assert_eq!(
+        send(LIFECYCLE_WORK_DONE, ticket).scan_commands(),
+        CLOSE_EFFECTS
+    );
     assert_eq!(refusal(ticket), VaultNativeStatus::InvalidHandle as u32);
     finish(ticket);
     assert_eq!(vault_work_faults(), 0, "none of these is a cleanup fault");
@@ -419,7 +433,7 @@ fn each_missing_receipt_keeps_the_flow_open_for_lock() {
             VaultNativeStatus::Pending
         );
         assert_eq!(vault_work_end(next), VaultNativeStatus::Ok);
-        assert_eq!(send(missing, ticket).effects, CHANGED);
+        assert_eq!(send(missing, ticket).scan_commands(), CHANGED);
         assert_eq!(phase(ticket), FLOW_CLOSED);
         crate::viewing_api::camera::test_finish_flow_camera(ticket);
         assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
@@ -435,7 +449,7 @@ fn an_internal_classification_fault_retires_before_camera_completion() {
     let rejected = fragment(ticket, b"candidate");
     CLASSIFICATION_FAULT_FOR_TEST.with(|fault| fault.set(None));
     assert_eq!(
-        rejected.effects,
+        rejected.scan_commands(),
         CLOSE_EFFECTS | LIFECYCLE_EFFECT_CAMERA_CLOSE
     );
     assert_eq!(phase(ticket), FLOW_CLOSING);
@@ -455,7 +469,10 @@ fn a_failed_camera_effect_closes_without_a_fault() {
     install_viewing();
     for open in [FLOW_SCANNING, FLOW_STOPPING] {
         let ticket = open_in(open);
-        assert_eq!(send(LIFECYCLE_WORK_FAILED, ticket).effects, CLOSE_EFFECTS);
+        assert_eq!(
+            send(LIFECYCLE_WORK_FAILED, ticket).scan_commands(),
+            CLOSE_EFFECTS
+        );
         assert_eq!(refusal(ticket), VaultNativeStatus::InvalidHandle as u32);
         finish(ticket);
     }
@@ -469,9 +486,12 @@ fn an_unconfirmed_cleanup_or_unreadable_result_is_a_sticky_covered_fault() {
     let faulty = FRONT | VAULT_FACT_CLEANUP_FAULT;
 
     let ticket = begun();
-    assert_eq!(send(LIFECYCLE_SCAN_CANCEL, ticket).effects, RETIRE);
+    assert_eq!(send(LIFECYCLE_SCAN_CANCEL, ticket).scan_commands(), RETIRE);
     let unconfirmed = at(2, LIFECYCLE_EFFECTS_DONE, faulty, ticket);
-    assert_eq!(unconfirmed.effects, LIFECYCLE_EFFECT_FLOW_COVER | CHANGED);
+    assert_eq!(
+        unconfirmed.scan_commands(),
+        LIFECYCLE_EFFECT_FLOW_COVER | CHANGED
+    );
     assert_eq!(refusal(ticket), VaultNativeStatus::Internal as u32);
     assert_eq!(vault_work_faults(), 1 << VAULT_WORK_ADDRESS_SCAN);
     finish(ticket);
@@ -482,7 +502,7 @@ fn an_unconfirmed_cleanup_or_unreadable_result_is_a_sticky_covered_fault() {
     let ticket = verifying();
     assert_eq!(vault_address_verify(ticket).status, VaultNativeStatus::Ok);
     let unreadable = at(2, LIFECYCLE_WORK_DONE, faulty, ticket);
-    assert_eq!(unreadable.effects, CLOSE_EFFECTS);
+    assert_eq!(unreadable.scan_commands(), CLOSE_EFFECTS);
     assert!(session_idle());
     assert_eq!(refusal(ticket), VaultNativeStatus::Internal as u32);
     assert_eq!(vault_work_faults(), 1 << VAULT_WORK_ADDRESS_SCAN);
@@ -502,9 +522,9 @@ fn a_scan_needs_its_own_live_ticket_and_the_foreground() {
     let hidden = refused(VAULT_FACT_DEVICE_SAFE, ticket);
     assert_eq!(hidden.status, VaultNativeStatus::ViewingStale);
     // No refusal locks the wallet or leaves a session behind.
-    assert_eq!((hidden.effects, hidden.flags), (0, 0));
+    assert_eq!((hidden.scan_commands(), hidden.flags), (0, 0));
     assert!(session_idle());
-    assert_eq!(refused(FRONT, ticket).effects, REGISTER);
+    assert_eq!(refused(FRONT, ticket).scan_commands(), REGISTER);
     assert_eq!(refused(FRONT, ticket).status, VaultNativeStatus::Pending);
     // Ending the ticket takes a flow nobody closed with it.
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
@@ -520,15 +540,18 @@ fn a_lost_result_closes_the_check_and_repeats_until_native_reports() {
     let ticket = verifying();
     lifecycle::lifecycle_delivery_failed();
     let repeated = at(2, LIFECYCLE_WAKE, FRONT, 0);
-    assert_eq!(repeated.effects & CLOSE_EFFECTS, CLOSE_EFFECTS);
+    assert_eq!(repeated.scan_commands() & CLOSE_EFFECTS, CLOSE_EFFECTS);
     lifecycle::lifecycle_delivery_failed();
     let repeated = at(3, LIFECYCLE_WAKE, FRONT, 0);
-    assert_eq!(repeated.effects & CLOSE_EFFECTS, CLOSE_EFFECTS);
-    assert_eq!(send(LIFECYCLE_EFFECTS_DONE, ticket).effects, CHANGED);
+    assert_eq!(repeated.scan_commands() & CLOSE_EFFECTS, CLOSE_EFFECTS);
+    assert_eq!(
+        send(LIFECYCLE_EFFECTS_DONE, ticket).scan_commands(),
+        CHANGED
+    );
     send(LIFECYCLE_HIDDEN, ticket);
     lifecycle::lifecycle_delivery_failed();
     // The last answer is lost after the flow closed.
-    assert_ne!(at(4, LIFECYCLE_WAKE, FRONT, 0).effects & CHANGED, 0);
+    assert_ne!(at(4, LIFECYCLE_WAKE, FRONT, 0).scan_commands() & CHANGED, 0);
     assert_eq!(phase(ticket), FLOW_CLOSED);
     crate::viewing_api::camera::test_finish_flow_camera(ticket);
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
@@ -556,8 +579,11 @@ fn a_poisoned_owner_still_conceals_and_answers() {
     .join();
     let cancelled = send(LIFECYCLE_SCAN_CANCEL, ticket);
     assert_eq!(cancelled.status, VaultNativeStatus::Internal);
-    assert_eq!(cancelled.effects, CLOSE_EFFECTS | CHANGED);
-    assert_eq!(send(LIFECYCLE_EFFECTS_DONE, ticket).effects, CHANGED);
+    assert_eq!(cancelled.scan_commands(), CLOSE_EFFECTS | CHANGED);
+    assert_eq!(
+        send(LIFECYCLE_EFFECTS_DONE, ticket).scan_commands(),
+        CHANGED
+    );
     assert_eq!(
         vault_flow_snapshot(ticket),
         VaultFlowSnapshot {
@@ -592,6 +618,7 @@ fn real_fragment_with_live_flow_and_no_slot_has_fixed_ignored_reply() {
         VaultLifecycleResult {
             status: VaultNativeStatus::Ok,
             effects: 0,
+            dirty_owners: 0,
             reply: crate::viewing_api::camera::VAULT_CAMERA_FRAME_IGNORED,
             flags: 0,
             ticket: 0,
@@ -614,7 +641,7 @@ fn real_fragment_invalid_input_returns_progress_while_active() {
     let ticket = begun();
     let result = fragment(ticket, b"zcash:invalid");
     assert_eq!(result.status, VaultNativeStatus::Ok);
-    assert_eq!(result.effects, 0);
+    assert_eq!(result.scan_commands(), 0);
     assert_eq!(
         result.reply,
         crate::viewing_api::camera::VAULT_CAMERA_FRAME_PROGRESS

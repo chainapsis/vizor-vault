@@ -48,9 +48,9 @@
   ],
   "effectBits": [
     {
-      "bit": 30,
+      "bit": 0,
       "name": "CREDENTIAL_CHANGED",
-      "value": 1073741824
+      "value": 1
     }
   ],
   "flows": [

@@ -85,7 +85,7 @@ private class LifecycleCredentialBackend : NativeCredentialBackend {
             cancels++
         }
         onCancel(ticket)
-        return LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED)
+        return LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
     }
     override fun snapshot(ticket: Long) = synchronized(lock) { snap }
     override fun prompt(ticket: Long) = synchronized(lock) { prompt }

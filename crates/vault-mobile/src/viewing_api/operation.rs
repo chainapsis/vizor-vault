@@ -10,7 +10,7 @@
 //! debug output; it is borrowed by the one secret-bearing call, copied into a
 //! zeroizing local, and consumed there.
 //!
-//! The additive ABI uses one effect bit, `CREDENTIAL_CHANGED` (bit 30), and a
+//! The ABI uses an independent dirty owner bit and a
 //! `VaultCredentialSnapshot` whose ordered action bits and revision are
 //! acknowledged by `vault_credential_ack_action`. Until that acknowledgement
 //! Rust repeats the effect. One worker call, `vault_credential_step`, performs
@@ -35,9 +35,7 @@ use vault_store::multi_wallet::RootRecord;
 use zeroize::{Zeroize, Zeroizing};
 pub(crate) mod post_grant;
 
-/// Native reads the snapshot and executes the ordered action bits.
-pub const LIFECYCLE_EFFECT_CREDENTIAL_CHANGED: u32 = 1 << 30;
-
+// Native reads the snapshot and executes the ordered action bits.
 /// Credential flow kind. The native work ticket names one flow; `parent`
 /// names a setup or signing-approval parent when nonzero.
 pub const VAULT_CREDENTIAL_KIND_UNLOCK: u32 = 1;
@@ -1092,14 +1090,10 @@ impl CredentialOperations {
 /// result so native keeps one effect/reply contract; `ticket` is the exact
 /// credential ticket and `reply` is an explicit `VAULT_CREDENTIAL_OUTCOME_*`.
 fn result_for(flow: &CredentialFlow, reply: u32, now_ms: u64) -> VaultLifecycleResult {
-    let mut result = VaultLifecycleResult::new(
-        if flow.pending_effect() {
-            LIFECYCLE_EFFECT_CREDENTIAL_CHANGED
-        } else {
-            0
-        },
-        0,
-    );
+    let mut result = VaultLifecycleResult::new(0, 0);
+    if flow.pending_effect() {
+        result.dirty_owners = crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL;
+    }
     result.ticket = flow.ticket;
     result.reply = reply;
     result.wake_ms = flow.next_wake(now_ms).unwrap_or(0);
@@ -3682,7 +3676,7 @@ pub(super) fn credential_follow_locked(
     result: &mut VaultLifecycleResult,
 ) {
     if owner.operation.follow(now_ms) {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL;
     }
     let wake = owner.operation.wake(now_ms);
     if let Some(wake) = wake {

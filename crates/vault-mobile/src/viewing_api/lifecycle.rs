@@ -14,9 +14,7 @@ use super::{
     address_flow::{self, LIFECYCLE_EFFECTS_DONE, LIFECYCLE_SCAN_START},
     admission::*,
     auto_lock::{AutoLockDecision, AutoLockEvent},
-    camera,
-    camera_permission::{self, LIFECYCLE_EFFECT_PERMISSION_CHANGED},
-    operation, *,
+    camera, camera_permission, operation, *,
 };
 
 pub const LIFECYCLE_ACTIVE: u32 = 1;
@@ -128,11 +126,26 @@ const LEAVE_EFFECTS: u32 = LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE | LI
 /// only once until a report succeeds again.
 static FAILED_REPORT_LOCK: AtomicBool = AtomicBool::new(false);
 
+pub const VAULT_DIRTY_CREDENTIAL: u32 = 1 << 0;
+pub const VAULT_DIRTY_PROTECTED: u32 = 1 << 1;
+pub const VAULT_DIRTY_REVEAL: u32 = 1 << 2;
+pub const VAULT_DIRTY_SWITCH: u32 = 1 << 3;
+pub const VAULT_DIRTY_SETTINGS: u32 = 1 << 4;
+pub const VAULT_DIRTY_PRESENTATION: u32 = 1 << 5;
+pub const VAULT_DIRTY_SETUP: u32 = 1 << 6;
+pub const VAULT_DIRTY_EXTRA_WORD: u32 = 1 << 7;
+pub const VAULT_DIRTY_ADDITION: u32 = 1 << 8;
+pub const VAULT_DIRTY_CAMERA: u32 = 1 << 9;
+pub const VAULT_DIRTY_PERMISSION: u32 = 1 << 10;
+pub const VAULT_DIRTY_ADDRESS_FLOW: u32 = 1 << 11;
+pub const VAULT_DIRTY_UNIFIED_FLOW: u32 = 1 << 12;
+
 #[repr(C)]
 #[derive(Debug, PartialEq, Eq)]
 pub struct VaultLifecycleResult {
     pub status: VaultNativeStatus,
     pub effects: u32,
+    pub dirty_owners: u32,
     /// The answer for the asked ticket, or zero while it waits.
     pub reply: u32,
     pub flags: u32,
@@ -143,10 +156,63 @@ pub struct VaultLifecycleResult {
 }
 
 impl VaultLifecycleResult {
+    /// Scan state machines return local commands. Only OS actions enter effects.
+    pub(super) fn merge_scan(&mut self, commands: u32) {
+        let mut actions = commands;
+        for (signal, dirty) in [
+            (
+                address_flow::SCAN_SIGNAL_FLOW_CHANGED,
+                VAULT_DIRTY_ADDRESS_FLOW,
+            ),
+            (camera::SCAN_SIGNAL_CAMERA_CHANGED, VAULT_DIRTY_CAMERA),
+            (
+                super::unified_flow::SCAN_SIGNAL_UNIFIED_CHANGED,
+                VAULT_DIRTY_UNIFIED_FLOW,
+            ),
+            (
+                camera_permission::SCAN_SIGNAL_PERMISSION_CHANGED,
+                VAULT_DIRTY_PERMISSION,
+            ),
+        ] {
+            if actions & signal != 0 {
+                self.dirty_owners |= dirty;
+                actions &= !signal;
+            }
+        }
+        self.effects |= actions;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scan_commands(&self) -> u32 {
+        let mut commands = self.effects;
+        for (signal, dirty) in [
+            (
+                address_flow::SCAN_SIGNAL_FLOW_CHANGED,
+                VAULT_DIRTY_ADDRESS_FLOW,
+            ),
+            (camera::SCAN_SIGNAL_CAMERA_CHANGED, VAULT_DIRTY_CAMERA),
+            (
+                super::unified_flow::SCAN_SIGNAL_UNIFIED_CHANGED,
+                VAULT_DIRTY_UNIFIED_FLOW,
+            ),
+            (
+                camera_permission::SCAN_SIGNAL_PERMISSION_CHANGED,
+                VAULT_DIRTY_PERMISSION,
+            ),
+        ] {
+            assert_eq!(self.effects & signal, 0);
+            if self.dirty_owners & dirty != 0 {
+                commands |= signal;
+            }
+        }
+        commands
+    }
+
     pub(crate) fn new(effects: u32, flags: u32) -> Self {
         Self {
             status: VaultNativeStatus::Ok,
             effects,
+            dirty_owners: 0,
             reply: 0,
             flags,
             ticket: 0,
@@ -269,8 +335,13 @@ pub extern "C" fn vault_lifecycle_event(
                     now_ms,
                     &mut result,
                 );
-            } else {
-                finalize_envelope_locked(owner, now_ms, &mut result);
+            }
+            // Admission and scan acknowledgements must not start an unrelated
+            // grace timer. An existing timer stays armed on zero.
+            let scheduled = result.wake_ms != 0 || setup;
+            finalize_envelope_locked(owner, now_ms, &mut result);
+            if !scheduled && result.dirty_owners & (VAULT_DIRTY_CAMERA - 1) == 0 {
+                result.wake_ms = 0;
             }
         } else {
             if full || setup {
@@ -297,11 +368,13 @@ pub extern "C" fn vault_lifecycle_event(
 
 fn unhealthy_follow(result: &mut VaultLifecycleResult) {
     if result.effects != 0 {
-        result.effects |= address_flow::CLOSE_EFFECTS
-            | address_flow::LIFECYCLE_EFFECT_FLOW_CHANGED
-            | super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_COVER
-            | super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_RETIRE
-            | super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CHANGED;
+        result.merge_scan(
+            address_flow::CLOSE_EFFECTS
+                | address_flow::SCAN_SIGNAL_FLOW_CHANGED
+                | super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_COVER
+                | super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_RETIRE
+                | super::unified_flow::SCAN_SIGNAL_UNIFIED_CHANGED,
+        );
     }
     camera::mark_unhealthy_if_slot(result);
 }
@@ -446,35 +519,44 @@ fn lifecycle_event(
         // Native already covered the screen it is replacing. A held camera
         // still closes, whatever the argument.
         LIFECYCLE_DETACHED => {
-            let protected_changed = {
-                owner.camera.close_for_lifecycle();
-                let a = network::protected_switch::detached(owner, now_ms);
-                let b = reveal_flow::detached(owner, now_ms);
-                let c = protected::ProtectedSlot::detached(owner, now_ms);
-                a || b || c
-            };
-            let setup_changed = setup_flow::detached_locked(owner, now_ms);
-            let extra_changed = extra_word::detached_locked(owner, now_ms);
-            let addition_changed = addition_flow::detached_locked(owner, now_ms);
-            VaultLifecycleResult::new(
+            owner.camera.close_for_lifecycle();
+            let mut result = VaultLifecycleResult::new(
                 LIFECYCLE_EFFECT_END_OWNERS
                     | if arg != 0 {
                         LEAVE_EFFECTS & !LIFECYCLE_EFFECT_COVER
                     } else {
                         0
-                    }
-                    | if protected_changed {
-                        operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED
-                    } else {
-                        0
-                    }
-                    | if setup_changed || extra_changed || addition_changed {
-                        setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED
-                    } else {
-                        0
                     },
                 0,
-            )
+            );
+            for (changed, bit) in [
+                (
+                    network::protected_switch::detached(owner, now_ms),
+                    VAULT_DIRTY_SWITCH,
+                ),
+                (reveal_flow::detached(owner, now_ms), VAULT_DIRTY_REVEAL),
+                (
+                    protected::ProtectedSlot::detached(owner, now_ms),
+                    VAULT_DIRTY_PROTECTED,
+                ),
+                (
+                    setup_flow::detached_locked(owner, now_ms),
+                    VAULT_DIRTY_SETUP,
+                ),
+                (
+                    extra_word::detached_locked(owner, now_ms),
+                    VAULT_DIRTY_EXTRA_WORD,
+                ),
+                (
+                    addition_flow::detached_locked(owner, now_ms),
+                    VAULT_DIRTY_ADDITION,
+                ),
+            ] {
+                if changed {
+                    result.dirty_owners |= bit;
+                }
+            }
+            result
         }
         _ => VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput),
     }
@@ -539,23 +621,6 @@ fn report(
         }
     }
     result.effects = effects(owner, event, facts, arg != 0, &decision);
-    if owner.camera_permission.has_pending_effect()
-        && result.effects & LIFECYCLE_EFFECT_PERMISSION_CHANGED == 0
-    {
-        result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
-    }
-    if owner.operation.pending_effect()
-        || owner.protected.pending_effect()
-        || owner.reveal.pending_effect()
-        || owner.network.switch_flow.pending_effect()
-        || owner.biometric_settings.pending_effect()
-        || owner.presentation_write.pending_effect()
-    {
-        result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
-    }
-    if owner.setup.pending_effect() {
-        result.effects |= setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED;
-    }
     if event == AutoLockEvent::Wake {
         let round = crate::round_api::flow::wake(owner, now_ms, arg);
         result.effects |= round.effects;
@@ -667,24 +732,40 @@ pub(crate) fn merge_credential_result(now_ms: u64, result: &mut VaultLifecycleRe
     post.run(now_ms, result);
 }
 
-fn finalize_envelope_locked(owner: &ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult) {
-    if owner.operation.pending_effect()
-        || owner.protected.pending_effect()
-        || owner.reveal.pending_effect()
-        || owner.network.switch_flow.pending_effect()
-        || owner.biometric_settings.pending_effect()
-        || owner.presentation_write.pending_effect()
-    {
-        result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+pub(super) fn finalize_envelope_locked(
+    owner: &ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
+    if owner.operation.pending_effect() {
+        result.dirty_owners |= VAULT_DIRTY_CREDENTIAL;
     }
-    if owner.setup.pending_effect()
-        || owner.extra_word.pending_effect()
-        || owner.addition.pending_effect()
-    {
-        result.effects |= setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED;
+    if owner.protected.pending_effect() {
+        result.dirty_owners |= VAULT_DIRTY_PROTECTED;
+    }
+    if owner.reveal.pending_effect() {
+        result.dirty_owners |= VAULT_DIRTY_REVEAL;
+    }
+    if owner.network.switch_flow.pending_effect() {
+        result.dirty_owners |= VAULT_DIRTY_SWITCH;
+    }
+    if owner.biometric_settings.pending_effect() {
+        result.dirty_owners |= VAULT_DIRTY_SETTINGS;
+    }
+    if owner.presentation_write.pending_effect() {
+        result.dirty_owners |= VAULT_DIRTY_PRESENTATION;
+    }
+    if owner.setup.pending_effect() {
+        result.dirty_owners |= VAULT_DIRTY_SETUP;
+    }
+    if owner.extra_word.pending_effect() {
+        result.dirty_owners |= VAULT_DIRTY_EXTRA_WORD;
+    }
+    if owner.addition.pending_effect() {
+        result.dirty_owners |= VAULT_DIRTY_ADDITION;
     }
     if owner.camera_permission.has_pending_effect() {
-        result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
+        result.dirty_owners |= VAULT_DIRTY_PERMISSION;
     }
     if let Some(wake) = next_wake(owner, now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
@@ -843,12 +924,7 @@ fn user_lock(
         network::protected_switch::observe(owner, AutoLockEvent::LockNow, now_ms, true);
         reveal_flow::observe(owner, AutoLockEvent::LockNow, now_ms, true);
         protected::ProtectedSlot::observe(owner, AutoLockEvent::LockNow, now_ms, true);
-        if owner.protected.pending_effect()
-            || owner.reveal.pending_effect()
-            || owner.network.switch_flow.pending_effect()
-        {
-            result.effects |= operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
-        }
+
         owner
             .biometric_settings
             .revoke(crate::wallet_api::biometric_settings::VAULT_SETTINGS_REASON_LOCK);
@@ -861,12 +937,7 @@ fn user_lock(
         setup_flow::observe(owner, AutoLockEvent::LockNow, now_ms, true);
         extra_word::observe(owner, AutoLockEvent::LockNow, now_ms, true);
         addition_flow::observe(owner, AutoLockEvent::LockNow, now_ms, true);
-        if owner.setup.pending_effect()
-            || owner.extra_word.pending_effect()
-            || owner.addition.pending_effect()
-        {
-            result.effects |= setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED;
-        }
+
         wait(owner, now_ms, &mut result);
     }
     result

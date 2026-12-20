@@ -407,6 +407,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_securityEvent<'lo
             _ => VaultLifecycleResult {
                 status: VaultNativeStatus::InvalidInput,
                 effects: 0,
+                dirty_owners: 0,
                 reply: 0,
                 flags: 0,
                 ticket: 0,
@@ -443,6 +444,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_securitySignal<'l
             _ => VaultLifecycleResult {
                 status: VaultNativeStatus::InvalidInput,
                 effects: 0,
+                dirty_owners: 0,
                 reply: 0,
                 flags: 0,
                 ticket: 0,

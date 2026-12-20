@@ -224,7 +224,7 @@ final class IOSRustCameraAdapter {
     switch effect {
     case VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE:
       closeWithoutSnapshot()
-    case VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED:
+    case VAULT_SCAN_SIGNAL_CAMERA_CHANGED:
       sync()
     default:
       break

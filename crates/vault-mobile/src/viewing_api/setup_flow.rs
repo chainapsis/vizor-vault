@@ -8,7 +8,7 @@
 //! packets and wipes every copy it makes. No token, index, word, quiz choice
 //! or credential ever appears in a snapshot, effect, reply or debug value.
 //!
-//! The additive ABI uses one effect bit, `SETUP_CHANGED` (bit 31), and a
+//! The ABI uses an independent dirty owner bit and a
 //! `VaultSetupSnapshot` whose ordered action bit and revision are acknowledged
 //! by `vault_setup_ack`. Until that acknowledgement Rust repeats the effect.
 
@@ -25,9 +25,7 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use zeroize::{Zeroize, Zeroizing};
 
-/// Native reads the setup snapshot and executes its ordered action.
-pub const LIFECYCLE_EFFECT_SETUP_CHANGED: u32 = 1 << 31;
-
+// Native reads the setup snapshot and executes its ordered action.
 /// Cover and teardown facts delivered on the shared lifecycle event entry.
 /// Results that have a data call (retire cleanup, step results, erasure)
 /// never use an event; these three stay events because native observes them
@@ -1101,14 +1099,10 @@ fn refused_result(reply: u32) -> VaultLifecycleResult {
 }
 
 fn result_for(flow: &SetupFlow, reply: u32, now_ms: u64) -> VaultLifecycleResult {
-    let mut result = VaultLifecycleResult::new(
-        if flow.pending_effect() {
-            LIFECYCLE_EFFECT_SETUP_CHANGED
-        } else {
-            0
-        },
-        0,
-    );
+    let mut result = VaultLifecycleResult::new(0, 0);
+    if flow.pending_effect() {
+        result.dirty_owners = crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP;
+    }
     result.ticket = flow.ticket;
     result.reply = reply;
     result.wake_ms = flow.wake(now_ms).unwrap_or(0);
@@ -1945,7 +1939,7 @@ pub(super) fn follow_locked(
     } = owner;
     let pending = setup.follow(now_ms);
     if pending {
-        result.effects |= LIFECYCLE_EFFECT_SETUP_CHANGED;
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP;
     }
     if setup.fault_owed {
         setup.fault_owed = false;
@@ -4580,8 +4574,8 @@ mod tests {
     }
 
     #[test]
-    fn setup_constants_stay_inside_the_free_effect_bit_and_event_range() {
-        assert_eq!(LIFECYCLE_EFFECT_SETUP_CHANGED, 1 << 31);
+    fn setup_constants_have_distinct_owner_and_action_bits() {
+        assert_eq!(VAULT_DIRTY_SETUP, 1 << 6);
         for bit in [
             VAULT_SETUP_ACTION_PROMPT,
             VAULT_SETUP_ACTION_WORK,
@@ -4590,7 +4584,7 @@ mod tests {
         ] {
             assert_eq!(bit.count_ones(), 1);
         }
-        assert_ne!(LIFECYCLE_EFFECT_SETUP_CHANGED, 1 << 30);
+        assert_ne!(VAULT_DIRTY_SETUP, VAULT_DIRTY_CREDENTIAL);
     }
 }
 
