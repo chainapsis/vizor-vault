@@ -93,6 +93,9 @@ internal abstract class ProtectedRelay(
     private val onTerminal: (Int) -> Unit,
     private val onClose: () -> Unit = {},
 ) : AutoCloseable {
+    companion object {
+        @Volatile internal var observedAck: ((Boolean) -> Unit)? = null
+    }
     protected var closed = false
     protected var completed = false
         private set
@@ -119,7 +122,12 @@ internal abstract class ProtectedRelay(
                 if (snap.outcome != ProtectedOutcome.NONE && (snap.flags and releasePendingFlag) == 0) {
                     if (!terminalAcked) {
                         terminalAcked = true
-                        apply(ackTerminal(snap.revision))
+                        val ack = ackTerminal(snap.revision)
+                        apply(ack)
+                        if (BuildConfig.BUILD_TYPE == "e2e" && snap.outcome == ProtectedOutcome.COMPLETED &&
+                            ack.effects and (1 shl 30) == 0) {
+                            observedAck?.invoke(this is NativeRevealRelay)
+                        }
                         if (recheck) continue
                     }
                     completed = snap.outcome == ProtectedOutcome.COMPLETED

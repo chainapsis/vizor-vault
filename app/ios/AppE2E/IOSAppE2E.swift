@@ -6488,7 +6488,7 @@ enum CoverageDevice {
     guard enabled else { return }
     precondition(!IOSSigningRoundE2E.enabled && !IOSSystemKeychainE2E.enabled)
     if fresh { IOSVaultBiometrics.shared.resetCoverageEnrollment() }
-    for request in ["single", "double", "disabled"] {
+    for request in ["single", "double", "disabled", "first", "second", "survivor", "full"] {
       CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
         { _, _, name, _, _ in
           guard let name else { return }
@@ -6497,6 +6497,15 @@ enum CoverageDevice {
         }, (prefix + request) as CFString, nil, .deliverImmediately)
     }
     readback = { key in
+      if let session = try? store.selectionSession(),
+         let selected = try? store.selectedWalletSummary(session: session) {
+        let expected = ["first": (1, 2), "second": (2, 2), "survivor": (1, 1), "full": (5, 5)]
+        if let pair = expected[String(key.dropFirst(prefix.count))],
+           selected.number == pair.0 && selected.count == pair.1 {
+          post("readback")
+          return
+        }
+      }
       guard let identity = try? store.selectedCredentialIdentity(),
             let value = try? IOSVaultBiometrics.shared.signingSettings(identity) else { return }
       let actual = value.biometricEnabled ? (value.policy == .credential ? "single" : "double") : "disabled"

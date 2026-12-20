@@ -228,7 +228,16 @@ final class IOSRustProtectedRelay {
     if snap.revision != switchDispatchedRevision {
       switchDispatchedRevision = snap.revision
       onSwitchSnapshot?(snap)
-      if snap.revision != 0 { applyResultOnMain(vault_protected_switch_ack(ticket, snap.revision, nowMs())) }
+      if snap.revision != 0 {
+        let ack = vault_protected_switch_ack(ticket, snap.revision, nowMs())
+        applyResultOnMain(ack)
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+        if CoverageDevice.enabled && snap.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED &&
+            ack.status == 0 && ack.effects & (1 << 30) == 0 {
+          CoverageDevice.post("switch-acked")
+        }
+        #endif
+      }
     }
     if snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
       activeSwitchTicket = 0; onSwitchSnapshot = nil
@@ -252,7 +261,16 @@ final class IOSRustProtectedRelay {
     if snap.revision != revealDispatchedRevision {
       revealDispatchedRevision = snap.revision
       onRevealSnapshot?(snap)
-      if snap.revision != 0 { applyResultOnMain(vault_protected_reveal_ack(ticket, snap.revision, nowMs())) }
+      if snap.revision != 0 {
+        let ack = vault_protected_reveal_ack(ticket, snap.revision, nowMs())
+        applyResultOnMain(ack)
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+        if CoverageDevice.enabled && snap.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED &&
+            ack.status == 0 && ack.effects & (1 << 30) == 0 {
+          CoverageDevice.post("reveal-acked")
+        }
+        #endif
+      }
     }
     if snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
       activeRevealTicket = 0; onRevealSnapshot = nil

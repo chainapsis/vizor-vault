@@ -4045,6 +4045,113 @@ final class AppFlowUITests: XCTestCase {
     return try XCTUnwrap(features.first)
   }
 
+  private func toggleJourneyNetwork() throws {
+    let id = "vault.settings.testnet"
+    reveal(identifier: id)
+    let settled = expectation(for: NSPredicate { _, _ in
+      self.identifiedSettingsSwitch(identifier: id) != nil
+    }, evaluatedWith: app)
+    wait(for: [settled], timeout: 10)
+    let control = try XCTUnwrap(identifiedSettingsSwitch(identifier: id))
+    control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+  }
+
+  func testWalletJourneyProtectedRevealSwitch() throws {
+    journeyHome()
+    tap(identifier: "vault.home.connect_wallet")
+    tap(identifier: "vault.account_export.shielded_only")
+    tap(identifier: "vault.account_export.approve")
+    wait("Enter your PIN")
+    waitForCredentialExit()
+    XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
+    exitCredential()
+    wait(identifier: "vault.screen.account_export")
+    XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
+    let account = journeySignal("reveal-acked")
+    tapAccountExportButton(credential: .pin((1...6).map(String.init).joined()))
+    tap(identifier: "vault.account_export.hide")
+    waitForLockedHome(selectFixtureNetwork: false)
+    wait(for: [account.expectation], timeout: 10)
+    openSettings()
+    let id = "vault.settings.testnet"
+    func assertNetwork(_ expected: String) {
+      wait(identifier: "vault.screen.settings")
+      reveal(identifier: id)
+      let settled = expectation(for: NSPredicate { _, _ in
+        self.identifiedSettingsSwitch(identifier: id)?.value as? String == expected
+      }, evaluatedWith: app)
+      wait(for: [settled], timeout: 10)
+    }
+    assertNetwork("0")
+    try toggleJourneyNetwork()
+    wait("Enter your PIN")
+    exitCredential()
+    assertNetwork("0")
+    tap(identifier: "vault.action.back")
+    waitForLockedHome(selectFixtureNetwork: false)
+    openSettings()
+    assertNetwork("0")
+    let network = journeySignal("switch-acked")
+    try toggleJourneyNetwork()
+    enterSelectedWalletPIN(expectedPrompt: nil)
+    wait(for: [network.expectation], timeout: 10)
+    assertNetwork("1")
+    try toggleJourneyNetwork()
+    assertNetwork("0")
+    XCTAssertFalse(element(identifier: "vault.screen.credential").exists)
+  }
+
+  private func addJourneyVault(_ offset: Int) -> String {
+    let digits = (1...6).map { String(($0 + offset) % 10) }.joined()
+    openSettings()
+    reveal(identifier: "vault.settings.add_wallet")
+    openAdditionWelcome()
+    restoreFlowMotionWallet(pin: digits, selectTestnet: false, additionalVault: true)
+    return digits
+  }
+
+  func testWalletJourneyCapacity() {
+    journeyHome()
+    for offset in 1...4 { _ = addJourneyVault(offset) }
+    openSettings()
+    reveal(identifier: "vault.settings.add_wallet")
+    let row = element(identifier: "vault.settings.add_wallet")
+    XCTAssertTrue(row.label.contains("5 of 5"))
+    journeyReadback("full")
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(element(identifier: "vault.screen.settings").exists)
+    XCTAssertFalse(element(identifier: "vault.setup.how_continue").exists)
+  }
+
+  func testWalletJourneyMultiWallet() {
+    journeyHome()
+    // Both slots restore the same public words, so compare slot number and count.
+    let digits = addJourneyVault(1)
+    journeyReadback("second")
+    lockFlowMotionWallet()
+    journeyHome()
+    journeyReadback("first")
+    lockFlowMotionWallet()
+    unlockPublicFixtureWithPIN(digits)
+    waitForLockedHome(selectFixtureNetwork: false)
+    journeyReadback("second")
+    openSettings()
+    openRemoval()
+    slideToApprove(identifier: "vault.retirement.approve")
+    wait("Enter this vault’s PIN")
+    enterFlowMotionPIN(digits)
+    wait("Vault removed")
+    app.terminate()
+    app.launchArguments.removeAll { $0 == "--wallet-fresh" }
+    app.launchArguments.append("--wallet-reopen")
+    app.launch()
+    journeyHome()
+    journeyReadback("survivor")
+    openSettings()
+    reveal(identifier: "vault.settings.add_wallet")
+    XCTAssertTrue(element(identifier: "vault.settings.add_wallet").label.contains("1 of 5"))
+  }
+
   func testWalletJourneyPhraseAndPQ() throws {
     journeyHome()
     openSettings()
@@ -4054,17 +4161,24 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.phrase.entry")
     enterSelectedWalletPIN(expectedPrompt: nil)
     wait(for: [factor.expectation], timeout: 10)
-    XCTAssertTrue(app.descendants(matching: .any)["vault.wordDisplay.done"].waitForExistence(timeout: 10))
+    if !app.descendants(matching: .any)["vault.wordDisplay.done"].waitForExistence(timeout: 10) {
+      let ids = app.descendants(matching: .any).allElementsBoundByIndex.map(\.identifier)
+      XCTFail("Missing phrase display. " + ids.filter { $0.hasPrefix("vault.screen.") }.joined())
+      return
+    }
     assertFlutterWordDisplay()
     tap(identifier: "vault.wordDisplay.done")
     wait(identifier: "vault.screen.settings")
     journeyToggle(false)
-    tap(identifier: "vault.action.back")
+    journeyReadback("disabled")
+  }
+
+  func testWalletJourneyPQ() throws {
+    journeyHome()
     for testnet in [false, true] {
       if testnet {
         openSettings()
-        reveal(identifier: "vault.settings.testnet")
-        tap(identifier: "vault.settings.testnet")
+        try toggleJourneyNetwork()
         enterSelectedWalletPIN(expectedPrompt: nil)
         wait(identifier: "vault.screen.settings")
         reveal(identifier: "vault.settings.testnet")

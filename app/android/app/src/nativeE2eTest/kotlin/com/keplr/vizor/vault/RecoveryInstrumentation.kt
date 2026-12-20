@@ -2191,6 +2191,10 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val extraWord = ExtraWordUi(this, activity)
         extraWord.fill("Café", "Cafe\u0301")
+        extraWord.submit()
+        awaitFlutter("The entries do not match. Enter the extra word again.")
+        check(!extraWord.submitEnabled() && E2EVaultKeys.protectedReads.get() == reads)
+        extraWord.fill("Cafe\u0301", "Cafe\u0301")
         check(extraWord.assertValueFreePurposeNodes() == 2)
         check(flutterNode("Café") == null && flutterNode("Cafe\u0301") == null)
         extraWord.submit()
@@ -2948,6 +2952,108 @@ class RecoveryInstrumentation : Instrumentation() {
             try { return decodeQrCropText(frame, bounds) } finally { frame.recycle() }
         }
 
+        private fun protectedFlows() {
+            val reveal = java.util.concurrent.atomic.AtomicBoolean()
+            val network = java.util.concurrent.atomic.AtomicBoolean()
+            ProtectedRelay.observedAck = { account -> (if (account) reveal else network).set(true) }
+            try {
+                back()
+                home()
+                clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
+                awaitAccountExportReady()
+                clickFlutter(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
+                clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+                ui.awaitPrompt("Enter your PIN")
+                ui.cancel()
+                awaitAccountExportReady()
+                check(!reveal.get() && flutterScreenNode(FlutterScreenId.ACCOUNT_QR) == null)
+                clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+                ui.awaitPrompt("Enter your PIN")
+                ui.enterPin()
+                awaitFlutterScreen(FlutterScreenId.ACCOUNT_QR)
+                clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
+                home()
+                await { reveal.get() }
+                settings()
+                tap("testnet")
+                ui.awaitPrompt("Enter your PIN")
+                ui.cancel()
+                awaitFlutterScreen(FlutterScreenId.SETTINGS)
+                await { !activity.nativeOperationActive && !ui.isVisible() }
+                check(!network.get() && NativeBridge.signerNetwork() == 1)
+                back()
+                home()
+                settings()
+                tap("testnet")
+                ui.awaitPrompt("Enter your PIN")
+                ui.enterPin()
+                await { network.get() && NativeBridge.signerNetwork() == 2 && !ui.isVisible() }
+                tap("testnet")
+                await { NativeBridge.signerNetwork() == 1 }
+                check(!ui.isVisible())
+            } finally { ProtectedRelay.observedAck = null }
+        }
+
+        private fun addVault(offset: Int): IntArray {
+            val digits = IntArray(6) { (it + 1 + offset) % 10 }
+            tap("add_wallet")
+            awaitFlutter("Add more vaults")
+            clickFlutter(FlutterControlId.SETUP_HOW_CONTINUE)
+            clickFlutter(FlutterControlId.SETUP_RESTORE)
+            continueFlutterPreparation(FlutterControlId.SETUP_RESTORE, additional = true)
+            clickFlutter(FlutterControlId.SETUP_RESTORE)
+            val setup = SetupLockUi(this@RecoveryInstrumentation)
+            await { setup.isVisible() }
+            setup.select()
+            ui.awaitPrompt("Set a PIN")
+            ui.enterPin(digits)
+            ui.awaitPrompt("Confirm PIN")
+            ui.enterPin(digits)
+            enterAndRestore(activity)
+            home()
+            return digits
+        }
+
+        private fun inventory(count: Int): AccessibilityNodeInfo {
+            val role = WalletRole("add_wallet")
+            repeat(12) {
+                if (flutterNode(role) == null) {
+                    swipeFlutter(forward = true)
+                    Thread.sleep(150)
+                }
+            }
+            val row = checkNotNull(flutterNode(role))
+            check(row.contentDescription.toString().contains("$count of 5"))
+            return row
+        }
+
+        private fun multiWallet() {
+            fun selected() = readSelectedCredentialBinding().use { sha256(it.walletId) }
+            val first = selected()
+            val other = addVault(1)
+            val second = selected()
+            check(first != second)
+            settings()
+            clickFlutter(FlutterControlId.SETTINGS_LOCK_WALLET)
+            ui.awaitPrompt("Vizor Vault")
+            ui.enterPin()
+            home()
+            check(selected() == first)
+            settings()
+            clickFlutter(FlutterControlId.SETTINGS_LOCK_WALLET)
+            ui.awaitPrompt("Vizor Vault")
+            ui.enterPin(other)
+            home()
+            check(selected() == second)
+            settings()
+            clickFlutter(FlutterControlId.RETIREMENT_ENTRY)
+            awaitFlutterActions(FlutterControlId.RETIREMENT_APPROVE)
+            activateFlutterAssistive(FlutterControlId.RETIREMENT_APPROVE)
+            ui.awaitPrompt("Enter this vault’s PIN")
+            ui.enterPin(other)
+            awaitFlutter("Vault removed")
+        }
+
         private fun disclosures() {
             toggle(true)
             signing(true)
@@ -2961,6 +3067,10 @@ class RecoveryInstrumentation : Instrumentation() {
             words.hide()
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
             toggle(false)
+            check(policy() == (WalletSigningPolicy.CREDENTIAL to false))
+        }
+
+        private fun pq() {
             back()
             home()
             for (network in 1..2) {
@@ -3053,7 +3163,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(!activity.nativeVault.hasCleanupFault)
                 return
             }
-            launch(true)
+            launch(name != "multi-wallet-reopen")
             ui.enterPin()
             home()
             settings()
@@ -3081,6 +3191,23 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(policy() == (WalletSigningPolicy.CREDENTIAL to false))
                 }
                 "phrase-biometric-and-pq-reveal" -> disclosures()
+                "pq-reveal" -> pq()
+                "protected-reveal-switch" -> protectedFlows()
+                "multi-wallet-lifecycle" -> multiWallet()
+                "multi-wallet-reopen" -> inventory(1)
+                "capacity" -> {
+                    for (offset in 1..4) {
+                        addVault(offset)
+                        settings()
+                    }
+                    val row = inventory(5)
+                    row.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    waitForIdleSync()
+                    Thread.sleep(500)
+                    check(flutterNode(FlutterControlId.SETUP_HOW_CONTINUE) == null)
+                    inventory(5)
+                    awaitFlutterScreen(FlutterScreenId.SETTINGS)
+                }
                 "account-alias" -> alias()
                 else -> error("Unknown wallet journey")
             }
@@ -6286,9 +6413,11 @@ class RecoveryInstrumentation : Instrumentation() {
         RecoveryInputUi(this, activity).awaitVisible()
     }
 
-    private fun continueFlutterPreparation(resultAction: FlutterControlId) {
-        awaitFlutter("Two phones, one wallet")
-        clickFlutter(FlutterControlId.SETUP_HOW_CONTINUE)
+    private fun continueFlutterPreparation(resultAction: FlutterControlId, additional: Boolean = false) {
+        if (!additional) {
+            awaitFlutter("Two phones, one wallet")
+            clickFlutter(FlutterControlId.SETUP_HOW_CONTINUE)
+        }
         awaitFlutter("Prepare this phone")
         awaitFlutter("Check this phone")
         val checks = listOf(

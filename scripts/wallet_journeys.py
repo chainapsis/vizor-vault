@@ -26,10 +26,38 @@ CREDENTIALS = {
     "password-change": "testWalletJourneyPasswordChange",
     "passcode-change-durable-lock": "testWalletJourneyDurableLock",
     "phrase-biometric-and-pq-reveal": "testWalletJourneyPhraseAndPQ",
+    "pq-reveal": "testWalletJourneyPQ",
 }
 
 
+CORE = {
+    "protected-reveal-switch": "testWalletJourneyProtectedRevealSwitch",
+    "hidden-wallet": "testCanonicalSigningRoundHiddenContextLifecycle",
+    "multi-wallet-lifecycle": "testWalletJourneyMultiWallet",
+    "capacity": "testWalletJourneyCapacity",
+}
+
+
+def instrument(phase):
+    if phase == "hidden-wallet":
+        return ["-e", "lane", "signing-round", "-e", "signingRoundProfile", "hidden"]
+    return ["-e", "lane", "wallet-coverage", "-e", "case", phase]
+
+
+def signing_evidence(case, lines):
+    key = "signingRoundEvidence"
+    prefix = "INSTRUMENTATION_RESULT: " + key + "="
+    records = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+    if len(records) != 1:
+        return False
+    evidence = json.loads(records[0])
+    return (evidence["profile"] == "hidden" and evidence["hiddenOpen"]["normalization"] == "NFKD-equivalent"
+            and bool(evidence["cases"]) and bool(evidence["hiddenBackground"]))
+
+
 def phases(case):
+    if case == "multi-wallet-lifecycle":
+        return case, "multi-wallet-reopen"
     if case in ("passcode-change", "passcode-change-durable-lock"):
         return case, "passcode-change-reopen"
     if case == "password-change":
@@ -40,8 +68,9 @@ def phases(case):
 def check_android(case, raw):
     lines = raw.splitlines()
     if ([line for line in lines if line.startswith("INSTRUMENTATION_CODE:")] != ["INSTRUMENTATION_CODE: -1"]
-            or [line for line in lines if line.startswith("INSTRUMENTATION_RESULT: coverageCase=")]
-            != ["INSTRUMENTATION_RESULT: coverageCase=" + case]
+            or (not signing_evidence(case, lines) if case == "hidden-wallet" else
+                [line for line in lines if line.startswith("INSTRUMENTATION_RESULT: coverageCase=")]
+                != ["INSTRUMENTATION_RESULT: coverageCase=" + case])
             or any("INSTRUMENTATION_FAILED" in line or "shortMsg=" in line for line in lines)):
         detail = next((line for line in lines if re.fullmatch(
             r"INSTRUMENTATION_RESULT: failure=[\w /,$.]+", line)), "")
@@ -73,8 +102,7 @@ def android(args, cases, output):
         for phase in phases(case):
             # A separate instrumentation process must reopen the unchanged document.
             run(adb, serial, ["shell", "am", "force-stop", package])
-            result = run(adb, serial, ["shell", "am", "instrument", "-r", "-w", "-e", "lane",
-                         "wallet-coverage", "-e", "case", phase, ANDROID["INSTRUMENTATION"]], timeout=900)
+            result = run(adb, serial, ["shell", "am", "instrument", "-r", "-w", *instrument(phase), ANDROID["INSTRUMENTATION"]], timeout=900)
             check_android(phase, result.stdout)
         yield case, artifacts
 
@@ -101,7 +129,7 @@ def ios(args, cases, output):
         command = IOS["test_command"](selected, args.destination, selector, bundle)
         # XCTest's action log can contain individual keyboard events. Keep only the result.
         subprocess.run(command, cwd=HERE.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       check=True, timeout=1200)
+                       check=True, timeout=1800)
         def read(kind):
             return json.loads(subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results",
                                                        kind, "--path", str(bundle), "--compact"], timeout=60))
