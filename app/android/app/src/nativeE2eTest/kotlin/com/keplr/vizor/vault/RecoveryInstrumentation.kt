@@ -1850,7 +1850,7 @@ class RecoveryInstrumentation : Instrumentation() {
             // The newly derived wallet can publish its own introduction after
             // Home first paints. Do not scroll the action away while it settles.
             dismissHomeIntroduction()
-            awaitFlutterActions(FlutterControlId.HOME_CONNECT_WALLET)
+            awaitReachableHomeAction(FlutterControlId.HOME_CONNECT_WALLET)
         }
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
@@ -3112,17 +3112,38 @@ class RecoveryInstrumentation : Instrumentation() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
 
-        private fun lifecycle() {
+        private fun selectAutoLock(choice: String, seconds: Int) {
             tap("auto_lock")
-            tap("auto_lock.immediately")
-            await { AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK) == (VaultStatusCode.OK to 0) }
+            val role = WalletRole("auto_lock.$choice")
+            // The first frame can precede the route's post-frame policy load.
+            var last: android.graphics.Rect? = null
+            var stableSince = 0L
+            await {
+                val node = flutterNode(role, action = true)
+                val bounds = node?.let { android.graphics.Rect().also(it::getBoundsInScreen) }
+                if (bounds != last) {
+                    last = bounds
+                    stableSince = SystemClock.uptimeMillis()
+                }
+                bounds != null && !bounds.isEmpty && SystemClock.uptimeMillis() - stableSince >= 350
+            }
+            clickFlutter(role)
+            await {
+                AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK) == (VaultStatusCode.OK to seconds) &&
+                    flutterNode(role, action = true)?.isChecked == true
+            }
             back()
+        }
+
+        private fun lifecycle() {
+            selectAutoLock("immediately", 0)
             background(0)
             settings()
-            tap("auto_lock")
-            tap("auto_lock.thirtySeconds")
-            await { AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK) == (VaultStatusCode.OK to 30) }
-            back()
+            selectAutoLock("thirtySeconds", 30)
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            // Settings retains the Auto-lock row's scroll offset. The phrase
+            // entry is above it, out of reach of the forward-only click helper.
+            scrollFlutterToTop()
             showPhrase()
             background(30)
         }
@@ -8436,26 +8457,23 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun awaitReachableHomeActions() {
         // The current compact Home scrolls. Prove each existing action is
         // visible and enabled on this same screen, ending at Scan Request.
-        for (id in listOf(FlutterControlId.HOME_CONNECT_WALLET, FlutterControlId.ACTION_SCAN_REQUEST)) {
-            var found = false
-            for (forward in listOf(true, false)) {
-                repeat(20) {
-                    check(flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true)
-                    if (flutterNode(id, action = true) != null) {
-                        found = true
-                        return@repeat
-                    }
-                    if (!found) {
-                        swipeFlutter(forward)
-                        Thread.sleep(150)
-                    }
-                }
-                if (found) break
-            }
-            check(found) { "Home action is not reachable: ${id.value}" }
-            awaitFlutterActions(id)
-        }
+        awaitReachableHomeAction(FlutterControlId.HOME_CONNECT_WALLET)
+        awaitReachableHomeAction(FlutterControlId.ACTION_SCAN_REQUEST)
         check(flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true)
+    }
+
+    private fun awaitReachableHomeAction(id: FlutterControlRole) {
+        for (forward in listOf(true, false)) {
+            repeat(20) {
+                check(flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true)
+                if (flutterNode(id, action = true) != null) {
+                    awaitFlutterActions(id)
+                    return
+                }
+                swipeFlutter(forward)
+            }
+        }
+        error("Home action is not reachable: ${id.value}")
     }
 
     private fun awaitFlutterActions(vararg ids: FlutterControlRole) {
