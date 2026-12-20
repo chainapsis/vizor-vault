@@ -86,6 +86,7 @@ extension IOSVaultCoordinator {
     let current: () -> Bool
     let deadline: TimeInterval
     var token: VaultNativeToken?
+    var resume: ((Bool) -> Void)?
     var generation: IOSWalletBytes?
     init(
       target: IOSVaultNetwork,

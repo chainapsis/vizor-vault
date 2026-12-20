@@ -74,6 +74,7 @@ internal object NativeBridge {
     external fun setupEffectsDone(ticket: Long, facts: Int, nowMs: Long): ByteArray?
     external fun setupToken(ticket: Long): ByteArray?
     external fun setupSubmit(ticket: Long, token: ByteArray, indices: ByteBuffer, indicesLength: Int, nowMs: Long): ByteArray?
+    external fun setupSave(ticket: Long, revision: Int, work: Int, root: ByteArray, os: ByteArray): ByteArray?
     external fun setupWork(ticket: Long): ByteArray?
     external fun setupWorkDone(ticket: Long, work: Int, status: Int, revision: Int, bytes: ByteArray, nowMs: Long): ByteArray?
     external fun setupErased(ticket: Long, revision: Int, cause: Int, clean: Int, nowMs: Long): ByteArray?

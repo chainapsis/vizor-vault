@@ -2835,7 +2835,8 @@ final class VaultTests: XCTestCase {
     installFixedSelectedReauthorization(on: coordinator, store: store, slotTicket: { bridge.testRustProtectedRelay.activeTicket })
     let args: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64)]
     XCTAssertNotNil((bridgeCall(peer, "revealAccount", args) as? [String: Any])?["display"])
-    XCTAssertNotNil((bridgeCall(peer, "readAccountReveal", args) as? [String: Any])?["display"])
+    // The messenger already issued the first read on credential completion.
+    XCTAssertEqual((bridgeCall(peer, "readAccountReveal", args) as? FlutterError)?.code, "vault_cancelled")
     XCTAssertEqual(sessions.pairingExports, 1, "Reading the current display does not reauthorize or regenerate it")
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
     onMain { successor.configure(bridge, presenter: context.root) }
@@ -8530,8 +8531,8 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(context.sessions.pairingExportBegins.last?.0, 2)
     onMain { XCTAssertTrue(context.bridge.hasPrivateAccountDisplay) }
 
-    let again = bridgeCall(context.messenger, "readAccountReveal", arguments) as? [String: Any]
-    XCTAssertEqual((again?["display"] as? FlutterStandardTypedData)?.data, expected)
+    XCTAssertEqual((bridgeCall(context.messenger, "readAccountReveal", arguments) as? FlutterError)?.code,
+      "vault_cancelled", "A completed display is transferred exactly once")
     XCTAssertEqual(context.keychain.readPolicies.count, readsBefore, "Reading the display does not read custody again")
     XCTAssertEqual(context.sessions.pairingExports, 1)
 
@@ -8649,8 +8650,8 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(context.sessions.pairingExportBegins.isEmpty, "Not the verification-only account export")
     onMain { XCTAssertTrue(context.bridge.hasPrivateAccountDisplay) }
 
-    let again = bridgeCall(context.messenger, "readAccountReveal", arguments) as? [String: Any]
-    XCTAssertEqual((again?["display"] as? FlutterStandardTypedData)?.data, expected)
+    XCTAssertEqual((bridgeCall(context.messenger, "readAccountReveal", arguments) as? FlutterError)?.code,
+      "vault_cancelled", "A completed display is transferred exactly once")
     XCTAssertEqual(context.sessions.pqAccountQrCalls, 1, "Reading the display does not derive again")
 
     var revoked: [String: Any]?

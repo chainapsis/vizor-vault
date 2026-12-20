@@ -334,7 +334,7 @@ pub extern "C" fn vault_setup_erased(
 pub extern "C" fn vault_setup_work(ticket: u64) -> VaultSetupWork {
     match catch_unwind(AssertUnwindSafe(|| {
         test_panic_point();
-        setup_work_inner(ticket)
+        setup_work_inner(ticket, false)
     })) {
         Ok(work) => work,
         Err(_) => {
@@ -367,4 +367,9 @@ pub unsafe extern "C" fn vault_setup_work_done(
     guarded_setup_lifecycle(now_ms, || {
         setup_work_done_inner(ticket, work, status, revision, bytes, len, now_ms)
     })
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn android_work(ticket: u64) -> VaultSetupWork {
+    setup_work_inner(ticket, true)
 }

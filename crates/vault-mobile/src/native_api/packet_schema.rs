@@ -30,7 +30,7 @@ const PACKETS: &[Packet] = &[
     packet!(SettingsSnapshot, ticket: u64, operation: u32, action: u32, target: u32, revision: u32, outcome: u32, flags: u32, retry_delay_ms: u64),
     packet!(SettingsPrompt, method: u32, feedback: u32, reserved: u32, reserved2: u32, delay_ms: u64),
     packet!(PresentationWriteSnapshot, ticket: u64, action: u32, revision: u32, outcome: u32, flags: u32, retry_delay_ms: u64),
-    packet!(SetupSnapshot, ticket: u64, phase: u32, action: u32, revision: u32, outcome: u32, mode: u32, method: u32, feedback: u32, round: u32, tries_left: u32, quiz_end: u32, cleanup: u32, refusal: u32, flags: u32, saving_revision: u32, reserved: u32, retry_delay_ms: u64),
+    packet!(SetupSnapshot, ticket: u64, phase: u32, action: u32, revision: u32, outcome: u32, mode: u32, method: u32, feedback: u32, round: u32, tries_left: u32, quiz_end: u32, cleanup: u32, refusal: u32, flags: u32, saving_revision: u32, reserved: u32, retry_delay_ms: u64, public_phase: u32, public_revision: u32, permitted_actions: u32),
     packet!(ExtraWordSnapshot, ticket: u64, phase: u32, action: u32, revision: u32, outcome: u32, feedback: u32, flags: u32, close_ticket: u64, reserved: u64, retry_delay_ms: u64),
     packet!(AdditionSnapshot, ticket: u64, phase: u32, action: u32, revision: u32, outcome: u32, flags: u32, reserved: u32, retry_delay_ms: u64),
     packet!(PermissionSnapshot, ticket: u64, phase: u32, request_code: u32, outcome: u32),

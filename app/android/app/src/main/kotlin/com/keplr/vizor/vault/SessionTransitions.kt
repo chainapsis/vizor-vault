@@ -26,6 +26,7 @@ internal data class SessionTransitionResult(
 }
 
 internal fun interface SessionTransitionDriver {
+    fun activityFlags(): Int = NativeBridge.activityFlags()
     fun call(command: Int, ticket: Long): SessionTransitionResult
     fun admission(purpose: Int, facts: Int): Int = NativeBridge.admission(purpose, facts)
 }

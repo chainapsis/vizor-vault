@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn setup_work_inner(ticket: u64) -> VaultSetupWork {
+pub(super) fn setup_work_inner(ticket: u64, native_save: bool) -> VaultSetupWork {
     let empty = || VaultSetupWork {
         status: VaultNativeStatus::InvalidHandle,
         work: VAULT_SETUP_WORK_NONE,
@@ -236,11 +236,24 @@ pub(super) fn setup_work_inner(ticket: u64) -> VaultSetupWork {
         }
         _ => return empty(),
     };
+    let mut bytes = bytes;
     if let Some(flow) = owner.flows.setup.flow.as_mut() {
         flow.work_issued = Some(revision);
+        if native_save
+            && matches!(
+                work,
+                VAULT_SETUP_WORK_SAVE_PREPARE
+                    | VAULT_SETUP_WORK_SAVE_STAGE
+                    | VAULT_SETUP_WORK_SAVE_COMMIT
+                    | VAULT_SETUP_WORK_SAVE_ACK
+                    | VAULT_SETUP_WORK_SAVE_RELEASE
+                    | VAULT_SETUP_WORK_RELEASE_GRANT
+            )
+        {
+            flow.save_claim = Some((work, std::mem::take(&mut bytes)));
+        }
     }
     drop(owner);
-    let mut bytes = bytes;
     VaultSetupWork {
         status: VaultNativeStatus::Ok,
         work,
@@ -910,4 +923,81 @@ pub(super) fn save_work_done(
             result_for(flow, outcome, now_ms)
         }
     }
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn execute_save(
+    ticket: u64,
+    revision: u32,
+    work: u32,
+    root: &[u8],
+    os: &[u8],
+) -> Option<Zeroizing<Vec<u8>>> {
+    use crate::wallet_api::steps;
+    crate::ensure_custody_healthy().ok()?;
+    let (claim, restore, biometrics) = {
+        let mut owner = healthy_lock().ok()?;
+        let flow = owner.flows.setup.flow.as_mut()?;
+        if flow.ticket != ticket
+            || flow.revision != revision
+            || flow.work_issued != Some(revision)
+            || flow.save_claim.as_ref()?.0 != work
+        {
+            return None;
+        }
+        (
+            flow.save_claim.take()?.1,
+            flow.mode == VAULT_SETUP_MODE_RESTORE,
+            flow.use_biometrics,
+        )
+    };
+    // Wallet storage may re-enter Viewing. No owner lock crosses this call.
+    let reply = match work {
+        VAULT_SETUP_WORK_SAVE_PREPARE if root.len() == 64 && os.len() == 24 => {
+            steps::setup_prepare(root, os)
+        }
+        VAULT_SETUP_WORK_SAVE_STAGE if root.len() == 64 && os.len() == 7 && claim.len() == 64 => {
+            let mut metadata = [0; 8];
+            metadata[0] = if restore { 2 } else { 1 };
+            metadata[1..].copy_from_slice(os);
+            steps::setup_stage(root, &claim[..32], &claim[32..], &metadata)
+        }
+        VAULT_SETUP_WORK_SAVE_COMMIT if claim.len() == 32 => steps::commit(&claim),
+        VAULT_SETUP_WORK_SAVE_ACK if claim.len() == 32 => steps::acknowledge(&claim),
+        VAULT_SETUP_WORK_SAVE_RELEASE | VAULT_SETUP_WORK_RELEASE_GRANT if claim.len() == 32 => {
+            steps::cancel(&claim)
+        }
+        _ => return None,
+    };
+    let staged = work == VAULT_SETUP_WORK_SAVE_STAGE
+        && reply.code == steps::STEP_PENDING
+        && !reply.token_is_empty();
+    let status = match reply.code {
+        _ if staged => VAULT_SETUP_WORK_RESULT_OK,
+        steps::STEP_OK => VAULT_SETUP_WORK_RESULT_OK,
+        steps::STEP_PENDING => VAULT_SETUP_WORK_RESULT_PENDING,
+        steps::STEP_STORAGE => VAULT_SETUP_WORK_RESULT_STORAGE,
+        _ => VAULT_SETUP_WORK_RESULT_FAILED,
+    };
+    let mut packet = Zeroizing::new(Vec::with_capacity(53));
+    packet.extend_from_slice(&status.to_be_bytes());
+    if staged {
+        packet.extend_from_slice(&reply.token);
+        if biometrics && reply.extra.len() == 17 {
+            packet.extend_from_slice(&reply.extra);
+        }
+    } else if !matches!(
+        work,
+        VAULT_SETUP_WORK_SAVE_STAGE | VAULT_SETUP_WORK_SAVE_PREPARE
+    ) {
+        packet.extend_from_slice(&reply.extra);
+    }
+    Some(packet)
+}
+
+#[cfg(test)]
+#[test]
+fn missing_setup_claim_never_dispatches_wallet_work() {
+    let _guard = crate::global_c_abi_test_guard();
+    assert!(execute_save(0, 0, VAULT_SETUP_WORK_SAVE_COMMIT, &[], &[]).is_none());
 }

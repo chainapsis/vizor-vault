@@ -414,6 +414,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn continuation_mask_tracks_release_suspend_and_retirement() {
+        let mut flow = SetupFlow::new(9, VAULT_SETUP_MODE_CREATE, 100, 1, EntryKind::EmptyStore);
+        let initial = flow.snapshot(false);
+        assert_eq!(
+            initial.permitted_actions,
+            1 << VAULT_SETUP_COMMAND_CHOOSE_METHOD
+        );
+        flow.advance(Phase::WordsReady, 0);
+        let words = flow.snapshot(true);
+        assert_eq!(words.public_phase, VAULT_SETUP_PHASE_WORDS_READY);
+        assert!(words.public_revision > initial.public_revision);
+        assert_eq!(words.permitted_actions, 0);
+        flow.released_words_revision = Some(words.revision);
+        assert_eq!(
+            flow.snapshot(false).permitted_actions,
+            1 << VAULT_SETUP_COMMAND_BEGIN_QUIZ
+        );
+        flow.suspended_revision = Some(words.revision);
+        assert_eq!(
+            flow.snapshot(false).permitted_actions,
+            1 << VAULT_SETUP_COMMAND_RESUME_DISPLAY
+        );
+        flow.retired = true;
+        assert_eq!(flow.snapshot(false).permitted_actions, 0);
+    }
+
+    #[test]
     fn snapshot_geometry_has_no_secret_fields() {
         let snapshot = VaultSetupSnapshot {
             ticket: 9,
@@ -433,11 +460,14 @@ mod tests {
             saving_revision: 0,
             reserved: 0,
             retry_delay_ms: 0,
+            public_phase: 0,
+            public_revision: 0,
+            permitted_actions: 0,
         };
         let debug = format!("{snapshot:?}");
         assert!(!debug.contains("012345"));
         assert!(!debug.contains("password"));
-        assert_eq!(std::mem::size_of::<VaultSetupSnapshot>(), 80);
+        assert_eq!(std::mem::size_of::<VaultSetupSnapshot>(), 96);
         assert_eq!(std::mem::offset_of!(VaultSetupSnapshot, retry_delay_ms), 72);
     }
 
@@ -472,6 +502,12 @@ mod quiz;
 use quiz::*;
 
 mod save;
+#[cfg(any(target_os = "android", test))]
+pub(crate) use save::execute_save;
+#[cfg(target_os = "android")]
+pub(crate) fn android_panic_lock() {
+    panic_lock();
+}
 use save::*;
 
 pub(super) use transitions::{event_locked, follow_locked};

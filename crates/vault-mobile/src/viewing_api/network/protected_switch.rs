@@ -668,7 +668,14 @@ pub extern "C" fn vault_protected_switch_begin(
         if owner.selection.wallet.is_none() || owner.selection.base_ready.is_none() {
             return refused(VAULT_PROTECTED_OUTCOME_DENIED);
         }
-        let Some(custody_generation) = owner.flows.network.active_custody_generation else {
+        // Reservation captures the selected identity. Staging and proof consumption
+        // still require the explicit storage binding to match it.
+        let Some(custody_generation) = owner
+            .flows
+            .network
+            .active_custody_generation
+            .or_else(|| crate::viewing_api::wallet_selection::selected_binding(&owner).ok())
+        else {
             return refused(VAULT_PROTECTED_OUTCOME_DENIED);
         };
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));

@@ -386,7 +386,7 @@ final class NativeBridge {
     var phrasePresenter: IOSPhraseDisplayOwner? { owner.phrasePresenter }
     var wordDisplayBorrow: IOSWordDisplayBorrow? { owner.wordDisplayBorrow }
     var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
-    var accountRevealObservation: (id: String, value: [String: Any], current: () -> Bool)? {
+    var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)? {
       get { owner.accountRevealObservation }
       nonmutating set { owner.accountRevealObservation = newValue }
     }
@@ -411,7 +411,7 @@ final class NativeBridge {
 
   func sessionContext(_: SessionAccess) -> SessionContext { SessionContext(owner: self) }
 
-  private var accountRevealObservation: (id: String, value: [String: Any], current: () -> Bool)?
+  private var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)?
   private var accountRevealId: String?
   private var accountDisplayId: String?
   private var responseDisplayId: String?
@@ -600,7 +600,8 @@ final class NativeBridge {
   /// Native work that Rust's registry cannot describe on its own.
   private var nativeOperationActive: Bool {
     vault_activity_flags() & VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE != 0 ||
-      storageGate.removalPending || nativePresentationPending
+      storageGate.removalPending || vault.isBusy || recoveryAdmission.isBusy ||
+      phraseAdmission.isBusy || passphraseAdmission.isBusy || hasAccountReveal
   }
   /// Rust's one admission decision; nil admits. Native adds only facts it alone can see.
   func admissionFailure(_ purpose: UInt32, stale: Bool = false) -> IOSVaultFailure? {
@@ -1298,7 +1299,7 @@ final class NativeBridge {
     var completedPhraseParents: [String] { owner.completedPhraseParents }
     var passphraseAdmission: IOSRecoveryAdmission { owner.passphraseAdmission }
     var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
-    var accountRevealObservation: (id: String, value: [String: Any], current: () -> Bool)? {
+    var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)? {
       get { owner.accountRevealObservation }
       nonmutating set { owner.accountRevealObservation = newValue }
     }

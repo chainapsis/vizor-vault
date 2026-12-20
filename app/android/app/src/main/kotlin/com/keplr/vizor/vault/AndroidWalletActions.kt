@@ -208,11 +208,11 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         accountObservation?.close()
         val revealWork = privateWorkEffects.begin(PrivateWorkCode.CREDENTIAL) {
             if (accountRevealId == id) accountObservation?.cancel(ProtectedReason.BACKGROUND)
-        }
+        } ?: run { result.error("vault_busy", null, null); return }
         lateinit var scope: NativeScope
         val relay = NativeRevealRelay(
             id = id,
-            ticket = revealWork?.ticket ?: 0L,
+            ticket = revealWork.ticket,
             engine = engine,
             nowMs = android.os.SystemClock::elapsedRealtime,
             apply = { res -> activity.runOnUiThread { activity.lifecycleDriver.applyResult(res) } },
@@ -222,11 +222,17 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             },
         )
         // Register the Rust protected reveal BEFORE reserveScope acquires VAULT_FACT_ROOT.
-        if (relay.ticket != 0L) relay.begin(intent, activity.admissionFacts())
-        scope = try { reserveScope(ScopeKind.ACCOUNT, id, existingWork = revealWork) }
+        val begun = relay.begin(intent, activity.admissionFacts())
+        if (!begun.acceptedFor(relay.ticket)) {
+            relay.close()
+            revealWork.end(begun.releaseConfirmed())
+            result.error(androidVaultChannelCode(protectedFailureCode(begun.reply)), null, null)
+            return
+        }
+        scope = try { reserveScope(ScopeKind.ACCOUNT, id, Admit.OWNED, existingWork = revealWork) }
             catch (error: Exception) {
                 relay.close()
-                revealWork?.end(true)
+                revealWork.end(true)
                 result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Account reveal is unavailable now.", null)
                 return
             }
@@ -252,6 +258,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         scope.committed = true
         accountRevealId = id
         fun failed(code: VaultFailureCode) {
+            if (runCatching { relay.renderFailed(code == VaultFailureCode.STORAGE) }.isFailure) scope.owner.block()
             relay.close()
             if (accountRevealId == id) accountRevealId = null
             finishScope(scope, code != VaultFailureCode.STORAGE && !activity.nativeVault.hasCleanupFault) {
@@ -270,9 +277,9 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             return
         }
         export(
-            { if (relay.ticket != 0L && intent != ProtectedIntent.RECEIVE_ADDRESS_REVEAL) relay.step(RevealStep.AUTHORIZED) },
+            { if (intent != ProtectedIntent.RECEIVE_ADDRESS_REVEAL) relay.step(RevealStep.AUTHORIZED) },
             { raw ->
-                if (relay.ticket != 0L && intent == ProtectedIntent.ACCOUNT_REVEAL) {
+                if (intent == ProtectedIntent.ACCOUNT_REVEAL) {
                     relay.store(raw.copyOf())
                     relay.readRaw(engine)
                 } else raw.copyOf()

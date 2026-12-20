@@ -72,6 +72,9 @@ typedef struct VaultSetupSnapshot {
   uint32_t saving_revision; /* revision that entered saving */
   uint32_t reserved; /* zero */
   uint64_t retry_delay_ms; /* 0 run now; >0 wait this long, then WAKE */
+  uint32_t public_phase;
+  uint32_t public_revision;
+  uint32_t permitted_actions;
 } VaultSetupSnapshot;
 
 typedef struct VaultExtraWordSnapshot {

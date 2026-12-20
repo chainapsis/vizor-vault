@@ -69,6 +69,7 @@ extension IOSVaultCoordinator {
   func didBecomeActive() {
     precondition(Thread.isMainThread)
     resources.lifetime.didBecomeActive()
+    resumeNetworkActivation(active: true)
     if let operation = operationState.operation, let result = operation.ready {
       deliver(operation, result)
     }
@@ -80,6 +81,7 @@ extension IOSVaultCoordinator {
   func stop() {
     precondition(Thread.isMainThread)
     resources.lifetime.stop()
+    resumeNetworkActivation(active: false)
     if let display = operationState.phraseDisplay {
       retirePhraseDisplay(display, failure: .phraseInterrupted)
     }
@@ -217,6 +219,8 @@ extension IOSVaultCoordinator {
       diagnostics: diagnostics, completion: completion)
     start(operation)
     let capturedStore = protectedStore ?? resources.store
+    let revealTicket = custody.owner.privateWork?.ticket
+    let relay = protectedRelay
     let dispatchRead: (Data, Data) -> Void = { authorizationIntent, authorizationGrant in
       if !authorizationGrant.isEmpty {
         operation.selectedGrantCleanupPending = true
@@ -228,7 +232,12 @@ extension IOSVaultCoordinator {
           isCurrent: { self.resources.lifetime.isCurrent(ticket) && custody.isCurrent },
           now: self.resources.now,
           diagnostics: diagnostics, authorizationIntent: authorizationIntent,
-          authorizationGrant: authorizationGrant)
+          authorizationGrant: authorizationGrant,
+          authorizeQuantumDisplay: {
+            guard let slot = revealTicket else { return true }
+            let auth = relay.revealStep(ticket: slot, step: VAULT_REVEAL_STEP_AUTHORIZED)
+            return auth.status == 0 && auth.ticket == slot && auth.reply == VAULT_PROTECTED_OUTCOME_NONE
+          })
         let grantReleased =
           authorizationGrant.isEmpty
           || self.releaseSelectedGrant(

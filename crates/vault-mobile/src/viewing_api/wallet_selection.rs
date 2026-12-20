@@ -186,6 +186,11 @@ pub(crate) fn binding(token: Option<VaultNativeToken>) -> Result<[u8; 32], Multi
     if !permitted {
         return Err(MultiWalletError::StaleSelection);
     }
+    selected_binding(&owner)
+}
+
+/// Read under the existing viewing lock when reserving before native root acquisition.
+pub(super) fn selected_binding(owner: &ViewingOwner) -> Result<[u8; 32], MultiWalletError> {
     let selected = owner
         .selection
         .wallet

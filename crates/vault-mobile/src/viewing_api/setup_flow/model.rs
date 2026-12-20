@@ -63,6 +63,9 @@ pub struct VaultSetupSnapshot {
     pub reserved: u32,
     /// 0 = run the action now; above 0 = wait this many ms, then send WAKE.
     pub retry_delay_ms: u64,
+    pub public_phase: u32,
+    pub public_revision: u32,
+    pub permitted_actions: u32,
 }
 
 /// One ordered worker step. `bytes` is the bounded input for this step: the
@@ -308,6 +311,9 @@ pub(super) struct SetupFlow {
     pub(super) terminal_reason: Option<RevokeReason>,
     pub(super) commit_taken: bool,
     pub(super) work_issued: Option<u32>,
+    // The Android worker borrows OS inputs only. Keep the grant and mutation
+    // handle here until the exact work claim is consumed or superseded.
+    pub(super) save_claim: Option<(u32, Zeroizing<Vec<u8>>)>,
     pub(super) input: RecoveryInput,
     pub(super) feedback: u32,
     pub(super) cleanup: u32,
@@ -384,6 +390,7 @@ impl SetupFlow {
             terminal_reason: None,
             commit_taken: false,
             work_issued: None,
+            save_claim: None,
             input: RecoveryInput::default(),
             feedback: VAULT_SETUP_FEEDBACK_NONE,
             cleanup: 0,
@@ -404,6 +411,7 @@ impl SetupFlow {
     }
 
     pub(super) fn bump(&mut self) {
+        self.save_claim = None;
         self.revision = self.revision.saturating_add(1).max(1);
         self.unacked = true;
         self.generation = self.generation.wrapping_add(1);
@@ -626,6 +634,28 @@ impl SetupFlow {
         self.cleanup = 0;
     }
 
+    /// Flutter continuation commands only. Native ACKs, biometric work and
+    /// borrowed word/quiz operations always use the exact worker revision.
+    fn permitted_actions(&self) -> u32 {
+        if self.phase.terminal() || self.retired {
+            return 0;
+        }
+        if self.suspended_revision.is_some() {
+            return 1 << VAULT_SETUP_COMMAND_RESUME_DISPLAY;
+        }
+        let command = match self.phase {
+            Phase::Choice => VAULT_SETUP_COMMAND_CHOOSE_METHOD,
+            Phase::Introduction => VAULT_SETUP_COMMAND_REVEAL_WORDS,
+            Phase::Exhausted => VAULT_SETUP_COMMAND_SHOW_WORDS_AGAIN,
+            Phase::WordsReady if self.released_words_revision == Some(self.revision) => {
+                VAULT_SETUP_COMMAND_BEGIN_QUIZ
+            }
+            Phase::Confirmed => VAULT_SETUP_COMMAND_SAVE,
+            _ => return 0,
+        };
+        1 << command
+    }
+
     pub(super) fn snapshot(&self, borrow_open: bool) -> VaultSetupSnapshot {
         let mut flags = 0;
         if self.covered || self.suspended_revision.is_some() {
@@ -696,6 +726,9 @@ impl SetupFlow {
             saving_revision: self.saving_revision,
             reserved: 0,
             retry_delay_ms: self.retry_remaining(),
+            public_phase: self.phase.public(),
+            public_revision: self.revision,
+            permitted_actions: self.permitted_actions(),
         }
     }
 

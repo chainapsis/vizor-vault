@@ -83,7 +83,8 @@ fn authorize_testnet_via_wallet(
 #[test]
 fn end_to_end_testnet_uncached_mainnet_return_and_cached_testnet_consume_proof() {
     let _guard = crate::global_c_abi_test_guard();
-    let (root_bytes, custody_gen) = setup_real_wallet();
+    let root_bytes =
+        crate::viewing_api::protected::test_support::setup_real_wallet(NOW, "Public switch");
 
     // 1. Uncached Mainnet -> Testnet switch with real purpose-9 wallet proof.
     let t1 = vault_work_begin(VAULT_WORK_CREDENTIAL);
@@ -96,6 +97,14 @@ fn end_to_end_testnet_uncached_mainnet_return_and_cached_testnet_consume_proof()
     assert_eq!(s.action, VAULT_SWITCH_ACTION_AUTHORIZE);
     assert_eq!(s.retry_delay_ms, 0);
 
+    let binding = wallet_call(13, [&[]; 8]);
+    assert_eq!(binding.code, crate::wallet_api::OK);
+    let custody_gen: [u8; 32] = binding.extra.as_slice().try_into().unwrap();
+    // SAFETY: Fixed-size stack array lives across the synchronous call.
+    assert_eq!(
+        unsafe { vault_network_bind_current(custody_gen.as_ptr(), custody_gen.len()) },
+        VaultNativeStatus::Ok
+    );
     let auth_token = authorize_testnet_via_wallet(&root_bytes[..], &custody_gen, NOW + 10);
     let step_auth = vault_protected_switch_step(
         t1,

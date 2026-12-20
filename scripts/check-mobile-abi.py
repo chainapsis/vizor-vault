@@ -170,7 +170,9 @@ class SetupSnapshot(ctypes.Structure):
         (name, ctypes.c_uint32) for name in (
             "phase", "action", "revision", "outcome", "mode", "method", "feedback",
             "round", "tries_left", "quiz_end", "cleanup", "refusal", "flags",
-            "saving_revision", "reserved")] + [("retry_delay_ms", ctypes.c_uint64)]
+            "saving_revision", "reserved")] + [("retry_delay_ms", ctypes.c_uint64),
+            ("public_phase", ctypes.c_uint32), ("public_revision", ctypes.c_uint32),
+            ("permitted_actions", ctypes.c_uint32)]
 
 
 class SetupWork(ctypes.Structure):
@@ -831,7 +833,10 @@ def check_setup_abi(library):
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
-    assert ctypes.sizeof(SetupSnapshot) == 80
+    assert ctypes.sizeof(SetupSnapshot) == 96
+    assert SetupSnapshot.public_phase.offset == 80
+    assert SetupSnapshot.public_revision.offset == 84
+    assert SetupSnapshot.permitted_actions.offset == 88
     assert ctypes.sizeof(SetupWork) == 32
     assert SetupSnapshot.action.offset == 12
     assert SetupSnapshot.revision.offset == 16

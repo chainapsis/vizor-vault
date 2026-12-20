@@ -25,7 +25,7 @@ class NativeProtectedOperationsTest {
         override fun step(ticket: Long, step: Int, nowMs: Long) = LifecycleResult(status = VaultStatusCode.OK)
         override fun store(ticket: Long, bytes: ByteArray, nowMs: Long): LifecycleResult {
             stored = bytes.copyOf()
-            return LifecycleResult(status = VaultStatusCode.OK)
+            return LifecycleResult(status = VaultStatusCode.OK, ticket = ticket)
         }
         override fun read(ticket: Long, nowMs: Long): RevealReadResult {
             readCount++

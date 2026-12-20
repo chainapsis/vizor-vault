@@ -270,7 +270,8 @@ final class IOSVaultStore {
     now: @escaping () -> TimeInterval,
     diagnostics: IOSPhraseDiagnosticTrace? = nil,
     authorizationIntent: Data = Data(),
-    authorizationGrant: Data = Data()
+    authorizationGrant: Data = Data(),
+    authorizeQuantumDisplay: () -> Bool = { true }
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     func failed(_ failure: IOSVaultFailure, reason: String? = nil)
       -> Result<IOSVaultReadResult, IOSVaultFailure> {
@@ -398,6 +399,9 @@ final class IOSVaultStore {
         // Rust reads the borrowed record only during this call, which uses up the
         // grant its read left; the selected payload owner erases it when this
         // closure returns.
+        // The selected read creates the purpose-6 proof. Check it immediately
+        // before the seed consumer takes that one-use proof.
+        guard authorizeQuantumDisplay() else { return failed(.cancelled) }
         let display = IOSNativeVaultBuffer(seedDisplay(
           UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)))
         guard isCurrent(), admission.isCurrent(admissionTicket) else {

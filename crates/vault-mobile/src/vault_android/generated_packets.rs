@@ -201,8 +201,8 @@ fn sentinel_presentationwritesnapshot() {
 }
 
 impl crate::VaultSetupSnapshot {
-    pub(crate) fn android_packet(&self) -> [u8; 80] {
-        let mut out = [0; 80];
+    pub(crate) fn android_packet(&self) -> [u8; 92] {
+        let mut out = [0; 92];
         let value: u64 = self.ticket;
         out[0..8].copy_from_slice(&value.to_be_bytes());
         let value: u32 = self.phase;
@@ -237,6 +237,12 @@ impl crate::VaultSetupSnapshot {
         out[64..68].copy_from_slice(&value.to_be_bytes());
         let value: u64 = self.retry_delay_ms;
         out[72..80].copy_from_slice(&value.to_be_bytes());
+        let value: u32 = self.public_phase;
+        out[80..84].copy_from_slice(&value.to_be_bytes());
+        let value: u32 = self.public_revision;
+        out[84..88].copy_from_slice(&value.to_be_bytes());
+        let value: u32 = self.permitted_actions;
+        out[88..92].copy_from_slice(&value.to_be_bytes());
         out
     }
 }
@@ -258,7 +264,10 @@ const _: () = {
     assert!(std::mem::offset_of!(crate::VaultSetupSnapshot, saving_revision) == 60);
     assert!(std::mem::offset_of!(crate::VaultSetupSnapshot, reserved) == 64);
     assert!(std::mem::offset_of!(crate::VaultSetupSnapshot, retry_delay_ms) == 72);
-    assert!(std::mem::size_of::<crate::VaultSetupSnapshot>() == 80);
+    assert!(std::mem::offset_of!(crate::VaultSetupSnapshot, public_phase) == 80);
+    assert!(std::mem::offset_of!(crate::VaultSetupSnapshot, public_revision) == 84);
+    assert!(std::mem::offset_of!(crate::VaultSetupSnapshot, permitted_actions) == 88);
+    assert!(std::mem::size_of::<crate::VaultSetupSnapshot>() == 96);
 };
 #[test]
 fn sentinel_setupsnapshot() {
@@ -280,8 +289,11 @@ fn sentinel_setupsnapshot() {
         saving_revision: 270544974,
         reserved: 270544975,
         retry_delay_ms: 1234605616436508432,
+        public_phase: 270544977,
+        public_revision: 270544978,
+        permitted_actions: 270544979,
     };
-    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 16, 32, 48, 69, 16, 32, 48, 70, 16, 32, 48, 71, 16, 32, 48, 72, 16, 32, 48, 73, 16, 32, 48, 74, 16, 32, 48, 75, 16, 32, 48, 76, 16, 32, 48, 77, 16, 32, 48, 78, 16, 32, 48, 79, 0, 0, 0, 0, 17, 34, 51, 68, 85, 102, 119, 16]);
+    assert_eq!(value.android_packet().as_slice(), &[17, 34, 51, 68, 85, 102, 119, 0, 16, 32, 48, 65, 16, 32, 48, 66, 16, 32, 48, 67, 16, 32, 48, 68, 16, 32, 48, 69, 16, 32, 48, 70, 16, 32, 48, 71, 16, 32, 48, 72, 16, 32, 48, 73, 16, 32, 48, 74, 16, 32, 48, 75, 16, 32, 48, 76, 16, 32, 48, 77, 16, 32, 48, 78, 16, 32, 48, 79, 0, 0, 0, 0, 17, 34, 51, 68, 85, 102, 119, 16, 16, 32, 48, 81, 16, 32, 48, 82, 16, 32, 48, 83]);
 }
 
 impl crate::VaultExtraWordSnapshot {

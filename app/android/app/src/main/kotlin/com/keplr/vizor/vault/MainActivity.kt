@@ -411,7 +411,7 @@ open class MainActivity : FlutterActivity() {
     private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     /** Native work that Rust's registry cannot describe on its own. */
     internal val nativeOperationActive get() = otherNativeOperationActive ||
-        NativeBridge.activityFlags() and SnapshotFlag.RUST_OPERATION_ACTIVE != 0
+        sessionSelection.driver.activityFlags() and SnapshotFlag.RUST_OPERATION_ACTIVE != 0
     // Native launch and delivery windows can outlive the Rust ticket.
     private val otherNativeOperationActive get() =
         walletFlow != null || nativeVault.isBusy || recoveryStarting || setupBeginPending ||

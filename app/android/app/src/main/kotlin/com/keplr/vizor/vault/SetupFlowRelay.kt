@@ -12,9 +12,8 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private val main = Handler(Looper.getMainLooper())
     private val dictionary: List<String> = consumeRecoveryDictionary(NativeBridge.vaultDictionary())
     private var snapshot: NativeSetupSnapshot? = null
-    private var publicRevision = 1L
-    private var publicPhase = "lockChoice"
-    private var terminalBumped = false
+    private val publicRevision get() = snapshot?.publicRevision?.toLong() ?: 0L
+    private val publicPhase get() = phaseWire(snapshot?.publicPhase)
     private var chosenMethod = WalletCredentialMethod.PIN
     private var chosenBiometrics = false
     private var displayRequest: WordDisplayRequest? = null
@@ -27,7 +26,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private var pendingConsume: ((WordDisplayReply) -> Unit)? = null
     private var pendingAdvance: ((WordDisplayReply) -> Unit)? = null
     private var pendingAdvanceKind = 0
-    private var pendingAdvanceBumped = false
     private var pendingAdvanceRequest: WordDisplayRequest? = null
     private var wordBuffer: ByteArray? = null
     private var wordBufferQuiz = false
@@ -46,7 +44,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private var saveStore: AndroidMultiWalletStore? = null
     private var terminalPublished = false
     private var terminalMap: Map<String, Any>? = null
-    private var savingPublicRevision: Long? = null
     private var cancellationAllowsAdditionRetry = false
     private var acceptedSave = false
     private var restoreInputOperation: String? = null
@@ -71,7 +68,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     val displaySuspended: Boolean get() = snapshot?.flags?.and(SetupFlag.SUSPENDED) != 0
     val quizDisplayActive: Boolean
         get() = phaseWire(snapshot?.phase) == "quizReady" && !displayTerminalDelivered()
-    val savingRevision: Long? get() = savingPublicRevision
+    val savingRevision: Long? get() = snapshot?.savingRevision?.toLong()?.takeIf { it > 0 }
     val acceptedCreateSave: Boolean get() = mode == RecoveryMode.CREATE && acceptedSave
     val hasCredentialAuthorization: Boolean
         get() = !retired && credentialAdmission == null && credentialChild == null && snapshot()["phase"] in setOf("backupIntroduction", "restoreInput", "wordsReady", "quizReady", "backupExhausted", "backupConfirmed", "saving")
@@ -89,15 +86,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         return snapshot ?: NativeSetupSnapshot(ticket, 4, 0, 0, 0, modeValue(), 1, 0, 0, 0, 0, 0, 0, 0, 0, 0) }
     private fun modeValue() = if (mode == RecoveryMode.CREATE) SetupMode.CREATE else SetupMode.RESTORE
     private fun observeSnapshot() { val snap = snapshot ?: return
-        val wire = phaseWire(snap.phase)
-        if (wire == "saving") acceptedSave = acceptedSave || mode == RecoveryMode.CREATE
-        if (wire != publicPhase) { val old = publicPhase
-            publicPhase = wire
-            val terminal = isTerminalPhase(snap.phase)
-            if (terminal) { if (!terminalBumped) { publicRevision++; terminalBumped = true }
-            } else if ((old == "nativeFlow" && (wire == "backupIntroduction" || wire == "restoreInput")) || (old == "nativeFlow" && wire == "lockChoice")) { publicRevision++ }
-            if (wire == "saving") savingPublicRevision = publicRevision }
-        if (wire == "saving" && savingPublicRevision == null) savingPublicRevision = publicRevision }
+        if (snap.publicPhase == SetupPhase.SAVING && mode == RecoveryMode.CREATE) acceptedSave = true }
     private fun isTerminalPhase(phase: Int) = phase in setOf(SetupPhase.COMPLETED, SetupPhase.CANCELLED, SetupPhase.CANCELLED_AFTER_BACKUP_EXHAUSTION, SetupPhase.FAILED)
     private fun phaseWire(phase: Int?): String = when (phase) { SetupPhase.CHOICE -> "lockChoice"
         SetupPhase.CREDENTIAL -> "nativeFlow"
@@ -111,7 +100,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         SetupPhase.COMPLETED -> "completed"
         SetupPhase.CANCELLED -> "cancelled"
         SetupPhase.CANCELLED_AFTER_BACKUP_EXHAUSTION -> "cancelledAfterBackupExhaustion"
-        SetupPhase.FAILED -> "failed" else -> publicPhase }
+        SetupPhase.FAILED -> "failed" else -> "failed" }
     private fun quizEndWire(cause: Int): String? = when (cause) { SetupCause.CANCELLED -> "cancelled"
         SetupCause.INTERRUPTED -> "interrupted"
         SetupCause.UNAVAILABLE -> "unavailable"
@@ -145,8 +134,8 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             "vault_recovery_screenshot_exposure" -> VaultFailureCode.RECOVERY_SCREENSHOT_EXPOSURE else -> VaultFailureCode.STORAGE
         })) }
     fun snapshot(): Map<String, Any> { return publicMap(refresh()) }
-    private fun publicMap(snap: NativeSetupSnapshot): Map<String, Any> = buildMap { val phase = phaseWire(snap.phase)
-        put("version", 1); put("id", id); put("generation", generation); put("revision", publicRevision)
+    private fun publicMap(snap: NativeSetupSnapshot): Map<String, Any> = buildMap { val phase = phaseWire(snap.publicPhase)
+        put("version", 1); put("id", id); put("generation", generation); put("revision", snap.publicRevision.toLong())
         put("phase", phase)
         when (phase) { "lockChoice" -> { put("method", if (snap.method == SetupMethod.PASSWORD) "password" else "pin")
                 put("useBiometrics", chosenBiometrics)
@@ -197,8 +186,8 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         "beginQuiz" -> "beginQuiz" to SetupCommand.BEGIN_QUIZ
         "save" -> "save" to SetupCommand.SAVE else -> throw VaultFailure(VaultFailureCode.INVALID_INPUT) }
     private fun requirePublicRequest(request: SetupFlowRequest): NativeSetupSnapshot { if (!matches(request)) throw VaultFailure(VaultFailureCode.CANCELLED)
-        if (request.revision != publicRevision) throw VaultFailure(VaultFailureCode.CANCELLED)
         val snap = refresh()
+        if (request.revision != snap.publicRevision.toLong()) throw VaultFailure(VaultFailureCode.CANCELLED)
         if (isTerminalPhase(snap.phase) || publicPhase == "nativeFlow") throw VaultFailure(VaultFailureCode.CANCELLED)
         return snap }
     private fun requireInteractive() { if (!host.isForeground || host.credentialFlutterEngine == null || !scope.owner.isCurrent || activity.isDestroyed || activity.isFinishing) throw VaultFailure(VaultFailureCode.INACTIVE)
@@ -217,7 +206,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val result = backend.action(ticket, SetupCommand.RESUME_DISPLAY, requestedRust, 0L, SystemClock.elapsedRealtime(), host.setupFacts())
         if (result.reply != SetupOutcome.NONE) { apply(result)
             throw VaultFailure(replyFailure(result.reply)) }
-        publicRevision++
         resetDisplayForNewFrame()
         suspendedRevision = null
         suspendedRustRevision = null
@@ -228,20 +216,14 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private fun continueBackup(request: SetupFlowRequest, action: Pair<String, Int>, admission: CredentialOperationAdmission) { requireInteractive()
         if (request.action != action.first) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val snap = requirePublicRequest(request)
-        val expectedPhase = when (action.first) { "revealWords" -> SetupPhase.INTRODUCTION
-            "showWordsAgain" -> SetupPhase.EXHAUSTED
-            "beginQuiz" -> SetupPhase.WORDS_READY
-            "save" -> SetupPhase.CONFIRMED else -> throw VaultFailure(VaultFailureCode.INVALID_INPUT) }
-        if (snap.phase != expectedPhase || snap.mode != SetupMode.CREATE) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         if ((snap.flags and SetupFlag.SUSPENDED) != 0) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (action.first == "beginQuiz" && (snap.flags and SetupFlag.WORDS_RELEASED) == 0)
             throw VaultFailure(VaultFailureCode.CANCELLED)
+        if (snap.mode != SetupMode.CREATE || (snap.permittedActions and (1 shl action.second)) == 0)
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val result = apply(backend.action(ticket, action.second, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
         if (result.reply != SetupOutcome.NONE) throw VaultFailure(replyFailure(result.reply))
-        publicRevision++
-        if (action.first == "save") { savingPublicRevision = publicRevision
-            acceptedSave = mode == RecoveryMode.CREATE
-            publicPhase = "saving" }
+        if (action.first == "save") acceptedSave = mode == RecoveryMode.CREATE
         if (action.first == "revealWords" || action.first == "showWordsAgain" || action.first == "beginQuiz") { resetDisplayForNewFrame() }
         refresh()
         processSnapshot()
@@ -269,7 +251,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                 val chosen = apply(backend.action(ticket, SetupCommand.CHOOSE_METHOD, afterBack.revision, child.ticket, SystemClock.elapsedRealtime(), host.setupFacts() or (params shl 17)))
                 if (chosen.reply != SetupOutcome.NONE) throw VaultFailure(replyFailure(chosen.reply))
                 rewindPending = false
-                publicPhase = "nativeFlow"
                 child.attach(rewind = { onCredentialRewind(child) }, terminal = { onCredentialTerminal(child) })
                 refresh()
                 child.nativeChanged()
@@ -295,8 +276,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         if (result.reply != SetupOutcome.NONE) { credentialAdmission = null; credentialChild = null
             admission.error(androidVaultChannelCode(replyFailure(result.reply)), "Setup credential was refused.", null)
             return }
-        publicRevision++
-        publicPhase = "nativeFlow"
         refresh()
         child.start(ticket, method, profile, rewind = { onCredentialRewind(child) }, terminal = { onCredentialTerminal(child) })
         processSnapshot() }
@@ -315,8 +294,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val admission = credentialAdmission
         credentialAdmission = null; credentialChild = null
         rewindPending = true
-        publicRevision++
-        publicPhase = "nativeFlow"
+        refresh()
         val rewound = mapOf("version" to 1, "id" to id, "generation" to generation, "revision" to publicRevision, "status" to "rewound")
         admission?.success(rewound) }
     private fun onCredentialTerminal(child: SetupCredentialChild) { if (child !== credentialChild || credentialChildTerminalHandled) return
@@ -377,14 +355,13 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private fun launchWork(snap: NativeSetupSnapshot) { if (workInFlight) return
         workInFlight = true
         val expectedRevision = snap.revision
-        val biometrics = (snap.flags and SetupFlag.BIOMETRICS) != 0
         AndroidSetupWork.execute { var outcome: WorkOutcome? = null
             try { val nativeWork = backend.work(ticket)
                 nativeWork.use { val kind = it.work
                     val revision = it.revision
                     val status = it.status
                     outcome = when { status != VaultStatusCode.OK -> WorkOutcome(kind, revision, SetupWorkResult.FAILED, ByteArray(0))
-                        kind == SetupWork.DRAFT_WORDS || kind == SetupWork.QUIZ_CHOICES -> WorkOutcome(kind, revision, SetupWorkResult.OK, it.bytes.copyOf()) else -> executeSaveWork(kind, revision, it.bytes, biometrics) }
+                        kind == SetupWork.DRAFT_WORDS || kind == SetupWork.QUIZ_CHOICES -> WorkOutcome(kind, revision, SetupWorkResult.OK, it.bytes.copyOf()) else -> executeSaveWork(kind, revision, it.bytes) }
                     if (kind == SetupWork.DRAFT_WORDS || kind == SetupWork.QUIZ_CHOICES) {
                     } }
             } catch (_: Exception) { outcome = WorkOutcome(SetupWork.NONE, expectedRevision, SetupWorkResult.STORAGE, ByteArray(0)) }
@@ -418,36 +395,35 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         if (outcome.replayBytes) outcome.bytes.fill(0)
         processSnapshot() }
     private data class WorkOutcome( val kind: Int, val revision: Int, val status: Int, val bytes: ByteArray, val commitDurable: Boolean = false, val identityBound: Boolean = false, val replayBytes: Boolean = false, )
-    private fun executeSaveWork(kind: Int, revision: Int, workBytes: ByteArray, biometrics: Boolean): WorkOutcome { fun status(code: Int): Int = when (code) { 0 -> SetupWorkResult.OK
-            7 -> SetupWorkResult.PENDING
-            5 -> SetupWorkResult.STORAGE else -> SetupWorkResult.FAILED }
-        val wallet = store().setupWallet
-        return try { when (kind) { SetupWork.SAVE_PREPARE -> { val root = store().credentialRoot(null)
-                    try { val clock = WalletNative.clock(activity.applicationContext)
-                        try { wallet.call(8, *WalletPackets.validateRoot(root, clock)).use { reply -> WorkOutcome(kind, revision, status(reply.outcome), ByteArray(0)) }
-                        } finally { clock.fill(0) }
-                    } finally { root.fill(0) } }
-                SetupWork.SAVE_STAGE -> { if (workBytes.size < 64) { WorkOutcome(kind, revision, SetupWorkResult.FAILED, ByteArray(0))
-                    } else { val draftToken = workBytes.copyOfRange(0, 32)
-                        val grant = workBytes.copyOfRange(32, 64)
-                        val root = store().credentialRoot(null)
-                        try { val metadata = VaultSetupMonth.setupCommand( if (mode == RecoveryMode.RESTORE) 2 else 1, VaultSetupMonth.local())
-                            wallet.call(14, *WalletPackets.setupDraft(root, ByteArray(0), draftToken, grant, metadata)).use { reply -> if (reply.outcome == 7 && reply.token.any { it != 0.toByte() }) { val identity = if (biometrics && reply.extra.size == 17) reply.extra else ByteArray(0)
-                                    val bytes = reply.token + identity
-                                    WorkOutcome(kind, revision, SetupWorkResult.OK, bytes)
-                                } else { WorkOutcome(kind, revision, status(reply.outcome), ByteArray(0)) } }
-                        } finally { draftToken.fill(0); grant.fill(0); root.fill(0) } } }
+    private fun executeSaveWork(kind: Int, revision: Int, workBytes: ByteArray): WorkOutcome {
+        return try { when (kind) {
+                SetupWork.SAVE_PREPARE, SetupWork.SAVE_STAGE, SetupWork.SAVE_COMMIT,
+                SetupWork.SAVE_ACK, SetupWork.SAVE_RELEASE, SetupWork.RELEASE_GRANT -> {
+                    val root = if (kind == SetupWork.SAVE_PREPARE || kind == SetupWork.SAVE_STAGE)
+                        store().credentialRoot(null) else ByteArray(0)
+                    try {
+                        val os = when (kind) {
+                            SetupWork.SAVE_PREPARE -> WalletNative.clock(activity.applicationContext)
+                            SetupWork.SAVE_STAGE -> VaultSetupMonth.local().toByteArray(Charsets.US_ASCII)
+                            else -> ByteArray(0)
+                        }
+                        val packet = try { requireNotNull(NativeBridge.setupSave(ticket, revision, kind, root, os)) }
+                            finally { os.fill(0) }
+                        try {
+                            require(packet.size in 4..53)
+                            val status = java.nio.ByteBuffer.wrap(packet).int
+                            val bytes = packet.copyOfRange(4, packet.size)
+                            WorkOutcome(kind, revision, status, bytes, commitDurable =
+                                kind == SetupWork.SAVE_COMMIT && bytes.firstOrNull()?.toInt() == WalletSettlementResult.COMMITTED_CHANGED)
+                        } finally { packet.fill(0) }
+                    } finally { root.fill(0) }
+                }
                 SetupWork.BIOMETRIC_BIND -> { val enrollment = biometricEnrollment
                     if (enrollment == null) { WorkOutcome(kind, revision, SetupWorkResult.SKIPPED, ByteArray(0))
                     } else { val binding = WalletCredentialBinding.parse(workBytes)
                         if (binding == null) { WorkOutcome(kind, revision, SetupWorkResult.MISMATCH, ByteArray(0))
                         } else { binding.use { enrollment.bind(it)
                                 WorkOutcome(kind, revision, SetupWorkResult.OK, ByteArray(0), identityBound = true) } } } }
-                SetupWork.SAVE_COMMIT -> { wallet.call(33, *WalletPackets.commit(workBytes.copyOf(32))).use { reply -> val settlement = reply.extra.copyOf()
-                        val durable = settlement.firstOrNull()?.toInt()?.and(0xff) == 1
-                        WorkOutcome(kind, revision, status(reply.outcome), settlement, commitDurable = durable) } }
-                SetupWork.SAVE_ACK -> { wallet.call(4, *WalletPackets.acknowledge(workBytes.copyOf(32))).use { reply -> WorkOutcome(kind, revision, status(reply.outcome), reply.extra.copyOf()) } }
-                SetupWork.SAVE_RELEASE, SetupWork.RELEASE_GRANT -> { wallet.call(10, *WalletPackets.cancel(workBytes.copyOf(32))).use { reply -> WorkOutcome(kind, revision, status(reply.outcome), reply.extra.copyOf()) } }
                 SetupWork.BIOMETRIC_RETIRE -> { val enrollment = biometricEnrollment
                     biometricEnrollment = null; biometricBound = false
                     if (enrollment != null) { enrollment.close() }
@@ -504,7 +480,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         retired = true; retireInFlight = false
         val snap = refresh()
         observeSnapshot()
-        publicPhase = phaseWire(snap.phase)
         val map = publicMap(snap).also { terminalMap = it; terminalPublished = true }
         val admission = credentialAdmission
         credentialAdmission = null; credentialChild = null
@@ -518,7 +493,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         if (terminal.isSuccess) runCatching { activity.recordCompletedSetupLog(mode) }
         host.pendingSetupInterruption = RecoverySetupInterruption.confirmed(mode, terminal, !host.custodyFault && host.nativeScope == null)
         host.setupReceipt = map
-        host.setupReceiptSavingRevision = savingPublicRevision
+        host.setupReceiptSavingRevision = snapshot?.savingRevision?.toLong()?.takeIf { it > 0 }
         host.setupReceiptCanAwaitCompletion = acceptedSave
         terminationWaiters.toList().forEach { runCatching { it(map) } }; terminationWaiters.clear()
         completionWaiters.toList().forEach { runCatching { it(map) } }; completionWaiters.clear()
@@ -567,7 +542,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private fun receiveAdvance(request: WordDisplayRequest, reply: (WordDisplayReply) -> Unit) { val snap = refresh()
         if (request.round == null) { if (!identityMatches(request) || snap.phase != SetupPhase.WORDS_READY || !displayDelivered || displayObserver == null || pendingAdvance != null) { reply(WordDisplayReply.Failed(request, WordDisplayFailure.STALE_READ)); return }
             ensureDisplayFrame(request)
-            pendingAdvance = reply; pendingAdvanceKind = 1; pendingAdvanceBumped = false
+            pendingAdvance = reply; pendingAdvanceKind = 1
             pendingAdvanceRequest = request.copy(slot = null)
             val result = apply(backend.action(ticket, SetupCommand.ADVANCE_WORDS, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
             if (result.reply != SetupOutcome.NONE) { pendingAdvance = null; pendingAdvanceKind = 0
@@ -576,13 +551,13 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             return }
         val answerPending = quizAnswered
         if (!answerPending) { if (request.revision != publicRevision || snap.phase != SetupPhase.QUIZ_READY || request.round != snap.round.toInt() || pendingAdvance != null) { reply(WordDisplayReply.Failed(request, WordDisplayFailure.STALE_READ)); return }
-            pendingAdvance = reply; pendingAdvanceKind = 2; pendingAdvanceBumped = false
+            pendingAdvance = reply; pendingAdvanceKind = 2
             pendingAdvanceRequest = request.copy(slot = null)
             processSnapshot()
             resolvePendingDisplay()
             return }
         if (request.revision != publicRevision || snap.phase != SetupPhase.QUIZ_READY || request.round != snap.round.toInt() || pendingAdvance != null) { reply(WordDisplayReply.Failed(request, WordDisplayFailure.STALE_READ)); return }
-        pendingAdvance = reply; pendingAdvanceKind = 3; pendingAdvanceBumped = false
+        pendingAdvance = reply; pendingAdvanceKind = 3
         pendingAdvanceRequest = request.copy(slot = null)
         quizAnswered = false
         val result = apply(backend.action(ticket, SetupCommand.ADVANCE_QUIZ, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
@@ -606,19 +581,16 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                 displayDelivered = true; displayConsumed = true
                 callback?.invoke(wordsReply(request, 24, null)) }
             (pendingAdvanceKind == 2 || pendingAdvanceKind == 3) && snap.phase == SetupPhase.QUIZ_READY && wordBufferQuiz && wordBuffer?.size == 22 -> { val callback = pendingAdvance; val kind = pendingAdvanceKind
-                if (kind == 3 && !pendingAdvanceBumped) { publicRevision++; pendingAdvanceBumped = true }
                 val identity = WordDisplayRequest(id, generation, publicRevision, snap.round.coerceIn(1, 24))
                 ensureDisplayFrame(identity)
                 displayDelivered = true; displayConsumed = true
                 pendingAdvance = null; pendingAdvanceKind = 0; pendingAdvanceRequest = null
                 callback?.invoke(wordsReply(identity, 5, snap.triesLeft.coerceIn(1, 3))) } }
         if (pendingAdvanceKind == 1 && pendingAdvance != null && snap.phase == SetupPhase.WORDS_READY && (snap.flags and SetupFlag.WORDS_RELEASED) != 0 && snap.action == 0) { val callback = pendingAdvance; val identity = pendingAdvanceRequest ?: checkNotNull(displayRequest)
-            pendingAdvance = null; pendingAdvanceKind = 0; pendingAdvanceBumped = false
+            pendingAdvance = null; pendingAdvanceKind = 0
             callback?.invoke(WordDisplayReply.Retired(identity, uncertain = false)) }
         if (pendingAdvanceKind == 3 && pendingAdvance != null && !workInFlight && (snap.phase == SetupPhase.CONFIRMED || snap.phase == SetupPhase.EXHAUSTED) && snap.action == 0) { val callback = pendingAdvance; val identity = pendingAdvanceRequest ?: checkNotNull(displayRequest)
-            if (!pendingAdvanceBumped) { publicRevision++; pendingAdvanceBumped = true }
-            pendingAdvance = null; pendingAdvanceKind = 0; pendingAdvanceBumped = false
-            publicPhase = phaseWire(snap.phase); terminalBumped = false
+            pendingAdvance = null; pendingAdvanceKind = 0
             val request = identity.copy(revision = publicRevision)
             callback?.invoke(WordDisplayReply.Advanced(request, if (snap.phase == SetupPhase.CONFIRMED) SetupBackupPhase.CONFIRMED else SetupBackupPhase.EXHAUSTED)) }
         if (pendingAdvanceKind == 3 && pendingAdvance != null && !workInFlight && isTerminalPhase(snap.phase)) { val callback = pendingAdvance; val identity = pendingAdvanceRequest ?: checkNotNull(displayRequest)
@@ -641,7 +613,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             runCatching { cb(WordDisplayReply.Failed(request, if (uncertain) WordDisplayFailure.CLEANUP_UNCERTAIN else WordDisplayFailure.INACTIVE)) } } }
     private fun resetDisplayForNewFrame() { displayRequest = null; displayAwaitRequest = null; displayObserver = null; displayTerminal = null
         displayDelivered = false; displayConsumed = false; pendingConsume = null; pendingAdvance = null
-        pendingAdvanceKind = 0; pendingAdvanceRequest = null; pendingAdvanceBumped = false; quizAnswered = false
+        pendingAdvanceKind = 0; pendingAdvanceRequest = null; quizAnswered = false
         wipeWordBuffer() }
     private fun resetDisplayForNewFrameIfPhaseChanges() { val snap = snapshot ?: refresh()
         if (snap.phase != SetupPhase.WORDS_READY && snap.phase != SetupPhase.QUIZ_READY) { displayRequest = null; displayAwaitRequest = null; displayDelivered = false; displayConsumed = false

@@ -172,9 +172,12 @@ internal data class SetupSnapshotPacket(
     val savingRevision: Int,
     val reserved: Int,
     val retryDelayMs: Long,
+    val publicPhase: Int,
+    val publicRevision: Int,
+    val permittedActions: Int,
 ) {
     companion object {
-        const val BYTE_SIZE = 80
+        const val BYTE_SIZE = 92
         fun decode(bytes: ByteArray?): SetupSnapshotPacket? {
             if (bytes == null) return null
             try {
@@ -198,6 +201,9 @@ internal data class SetupSnapshotPacket(
                     savingRevision = b.int,
                     reserved = b.int,
                     retryDelayMs = b.apply { int }.long,
+                    publicPhase = b.int,
+                    publicRevision = b.int,
+                    permittedActions = b.int,
                 )
             } finally {
                 bytes.fill(0)
