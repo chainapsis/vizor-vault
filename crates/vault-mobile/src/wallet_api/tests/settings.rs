@@ -1,7 +1,7 @@
 use super::*;
 use crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
 use crate::viewing_api::lifecycle::{LIFECYCLE_LOCK_NOW, LIFECYCLE_WAKE};
-use crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+
 use crate::wallet_api::biometric_settings::*;
 use crate::wallet_api::tests::{call, open_seeded_wallet};
 use vault_protocol::NetworkId;
@@ -467,8 +467,8 @@ fn enable_uses_only_the_os_prompt_and_reads_back_the_new_enrollment() {
     assert_eq!(started.status, VaultNativeStatus::Ok);
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
     assert_eq!(
-        started.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
-        LIFECYCLE_EFFECT_CREDENTIAL_CHANGED
+        started.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
+        crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS
     );
     let terminal = h.drive_to_terminal(ticket, NOW);
     assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED);
@@ -805,7 +805,7 @@ fn late_enable_bind_after_lock_is_retired_and_never_completes() {
     assert_eq!(bind_bytes.len(), 17);
     let locked = lock_now(NOW);
     assert_ne!(
-        locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
         0,
         "Lock ends the Rust flow at once"
     );
@@ -822,7 +822,7 @@ fn late_enable_bind_after_lock_is_retired_and_never_completes() {
         NOW + 1,
     );
     assert_ne!(
-        late.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        late.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
         0,
         "the late successful bind asks for retirement"
     );
@@ -869,7 +869,7 @@ fn expired_late_bind_retirement_finishes_and_never_stays_busy() {
         0,
     );
     assert_ne!(
-        expired.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        expired.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
         0,
         "expiry ends the bind wait at the deadline"
     );
@@ -953,7 +953,7 @@ fn policy_write_taken_waits_for_lock_and_readback_completes() {
     assert_eq!(bytes.len(), 18);
     let locked = lock_now(NOW + 1);
     assert_ne!(
-        locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
         0,
         "Lock records cancellation without undoing a taken policy write"
     );
@@ -1100,7 +1100,7 @@ fn policy_write_and_removal_taken_wait_for_interruptions_then_complete() {
                 );
             } else if interruption == SettingsInterruption::Lock {
                 assert_ne!(
-                    interrupted.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+                    interrupted.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
                     0,
                     "Lock records cancellation while the taken work settles"
                 );
@@ -1343,7 +1343,10 @@ fn invalidated_retirement_waits_for_lock_and_reports_unavailable() {
     let ready = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT, NOW);
     assert_eq!(ready.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT);
     let locked = lock_now(NOW + 1);
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
+        0
+    );
     let waiting = snapshot(ticket);
     assert_eq!(waiting.action, VAULT_SETTINGS_ACTION_RETIRE_ENROLLMENT);
     assert_eq!(waiting.revision, ready.revision);
@@ -1408,7 +1411,10 @@ fn lock_ends_flow_inside_rust_and_late_token_is_refused() {
     h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT, NOW);
     let issued = token(ticket);
     let locked = lock_now(NOW);
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
+        0
+    );
     let after_lock = snapshot(ticket);
     assert_eq!(after_lock.action, VAULT_SETTINGS_ACTION_CANCEL);
     assert_eq!(after_lock.outcome, VAULT_SETTINGS_OUTCOME_NONE);
@@ -1494,7 +1500,10 @@ fn lock_before_policy_write_ends_flow_and_preserves_the_policy() {
     assert_eq!(waiting.outcome, VAULT_SETTINGS_OUTCOME_NONE);
     assert_eq!(h.policy_writes, 0);
     let locked = lock_now(NOW + 2);
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
+        0
+    );
     assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_CANCEL);
     assert_eq!(
         cancel(ticket, VAULT_SETTINGS_REASON_LOCK, NOW + 3).reply,
@@ -1524,7 +1533,7 @@ fn expiry_uses_the_single_deadline_and_never_renews_on_fallback() {
         0,
     );
     assert_ne!(
-        expired.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        expired.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
         0,
         "expiry is handled even during fallback"
     );
@@ -1579,7 +1588,7 @@ fn settings_surface_is_neutral_without_a_flow_and_exports_have_geometry() {
         crate::vault_lifecycle_event(crate::viewing_api::lifecycle::LIFECYCLE_DETACHED, NOW, 0, 0);
     assert_eq!(neutral.status, VaultNativeStatus::Ok);
     assert_eq!(
-        neutral.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        neutral.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
         0,
         "no settings flow means no new effect"
     );
@@ -1640,7 +1649,10 @@ fn cancel_during_ack_releases_the_continuation_grant_off_the_viewing_lock() {
         crate::wallet_api::flow_test_hooks::Point::Ack,
     );
     let locked = lock_now(NOW + 2);
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
+        0
+    );
     crate::wallet_api::flow_test_hooks::release(crate::wallet_api::flow_test_hooks::Point::Ack);
     let finished = worker.join().unwrap();
     assert_eq!(finished.reply, VAULT_SETTINGS_OUTCOME_CANCELLED);
@@ -1986,7 +1998,7 @@ fn settings_wait_for_foreground_before_issuing_the_policy_write() {
     );
     assert_eq!(active.status, VaultNativeStatus::Ok);
     assert_ne!(
-        active.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        active.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
         0,
         "foreground return publishes the waiting policy write"
     );
@@ -2101,7 +2113,10 @@ fn cancel_reports_the_stored_expiry_reason_not_the_later_caller_reason() {
         FOREGROUND | VAULT_FACT_DEVICE_SAFE,
         0,
     );
-    assert_ne!(expired.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        expired.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
+        0
+    );
     let canceled = cancel(ticket, VAULT_SETTINGS_REASON_USER, DEADLINE + 1);
     assert_eq!(canceled.reply, VAULT_SETTINGS_OUTCOME_EXPIRED);
     assert_eq!(snapshot(ticket).outcome, VAULT_SETTINGS_OUTCOME_EXPIRED);
@@ -2463,7 +2478,10 @@ fn lock_between_ack_and_grant_release_treats_unknown_grant_as_released() {
     );
     assert!(crate::wallet_api::change_grant_token_for_test().is_some());
     let locked = lock_now(NOW + 2);
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
+        0
+    );
     // The real Lock executor's invalidation drops the grant, not just entries.
     crate::wallet_api::invalidate_pending();
     assert!(crate::wallet_api::change_grant_token_for_test().is_none());
@@ -2541,7 +2559,10 @@ fn late_uncertain_enable_bind_then_lock_still_retires_before_storage() {
     assert_eq!(work_revision, bind_revision);
     assert_eq!(bind_bytes.len(), 17);
     let locked = lock_now(NOW + 1);
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
+        0
+    );
     let late = work_done(
         ticket,
         VAULT_SETTINGS_WORK_BIOMETRIC_BIND,
@@ -2868,7 +2889,10 @@ fn enable_bind_taken_waits_for_interruptions_and_late_retirement() {
                 "cancel waits for the taken bind result"
             );
         } else if interruption == SettingsInterruption::Lock {
-            assert_ne!(interrupted.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+            assert_ne!(
+                interrupted.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
+                0
+            );
         }
         let waiting = snapshot(ticket);
         assert_eq!(
@@ -3120,7 +3144,10 @@ fn settings_ended_clean_release_reports_delay_wake_and_clears_with_new_revision(
         FOREGROUND,
         0,
     );
-    assert_ne!(effect.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        effect.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
+        0
+    );
     assert!(!crate::wallet_api::gate_entry_present_for_test());
 }
 

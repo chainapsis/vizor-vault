@@ -374,7 +374,7 @@ internal class AndroidUnifiedScanCoordinator(
         when (effect) {
             LifecycleEffect.UNIFIED_COVER -> protect()
             LifecycleEffect.UNIFIED_RETIRE -> if (operation != null) retireEffect()
-            LifecycleEffect.UNIFIED_CHANGED -> changedEffect()
+            ScanSignal.UNIFIED_CHANGED -> changedEffect()
         }
     }
 

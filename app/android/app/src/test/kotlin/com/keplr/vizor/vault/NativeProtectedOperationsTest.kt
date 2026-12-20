@@ -112,19 +112,19 @@ class NativeProtectedOperationsTest {
         assertArrayEquals(byteArrayOf(0), late)
     }
 
-    @Test fun revealRelayReReadsSnapshotOnBit30DuringTerminalAck() {
+    @Test fun revealRelayReReadsSnapshotOnDirtyOwnerDuringTerminalAck() {
         val engine = Any()
         val backend = FakeRevealBackend()
         var terminal: Int? = null
         lateinit var relay: NativeRevealRelay
         relay = NativeRevealRelay(
             "01".repeat(32), 12L, engine, { 100L },
-            apply = { if ((it.effects and LifecycleEffect.CREDENTIAL_CHANGED) != 0) relay.nativeChanged() },
+            apply = { if ((it.dirtyOwners and DirtyOwner.REVEAL) != 0) relay.nativeChanged() },
             current = { true },
             onTerminal = { terminal = it },
             backend = backend,
         )
-        backend.onAck = { LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, status = VaultStatusCode.OK) }
+        backend.onAck = { LifecycleResult(dirtyOwners = DirtyOwner.REVEAL, status = VaultStatusCode.OK) }
         backend.snaps.addAll(listOf(
             ProtectedSnapshot(12L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL, RevealAction.RETIRE, 1, ProtectedOutcome.CANCELLED, 0, 0, 0),
             ProtectedSnapshot(12L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL, RevealAction.NONE, 2, ProtectedOutcome.CLEANUP_UNCERTAIN, 0, 0, 0),
@@ -133,22 +133,27 @@ class NativeProtectedOperationsTest {
         assertEquals(ProtectedOutcome.CLEANUP_UNCERTAIN, terminal)
     }
 
-    @Test fun switchRelayReReadsSnapshotOnBit30DuringTerminalAck() {
+    @Test fun switchRelayReReadsSnapshotOnDirtyOwnerDuringTerminalAck() {
         val backend = FakeSwitchBackend()
         var terminal: Int? = null
+        val wakes = mutableListOf<Long>()
         lateinit var relay: NativeSwitchRelay
         relay = NativeSwitchRelay(
             21L, { 100L },
-            apply = { if ((it.effects and LifecycleEffect.CREDENTIAL_CHANGED) != 0) relay.nativeChanged() },
+            apply = {
+                if (it.dirtyOwners and DirtyOwner.SETTINGS != 0) wakes += it.wakeMs
+                if (it.dirtyOwners and DirtyOwner.SWITCH != 0) relay.nativeChanged()
+            },
             onTerminal = { terminal = it },
             backend = backend,
         )
-        backend.onAck = { LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, status = VaultStatusCode.OK) }
+        backend.onAck = { LifecycleResult(dirtyOwners = DirtyOwner.SWITCH or DirtyOwner.SETTINGS, wakeMs = 17, status = VaultStatusCode.OK) }
         backend.snaps.addAll(listOf(
-            ProtectedSnapshot(21L, 2, SwitchPhase.TERMINAL, SwitchAction.NONE, 1, ProtectedOutcome.CANCELLED, 0, 0, 0),
+            ProtectedSnapshot(21L, 2, SwitchPhase.TERMINAL, SwitchAction.RETIRE, 1, ProtectedOutcome.CANCELLED, 0, 0, 0),
             ProtectedSnapshot(21L, 2, SwitchPhase.TERMINAL, SwitchAction.NONE, 2, ProtectedOutcome.CLEANUP_UNCERTAIN, 0, 0, 0),
         ))
         relay.begin(2, 0)
+        assertEquals(listOf(17L), wakes)
         assertEquals(ProtectedOutcome.CLEANUP_UNCERTAIN, terminal)
     }
 }

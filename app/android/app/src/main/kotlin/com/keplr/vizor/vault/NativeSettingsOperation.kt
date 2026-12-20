@@ -18,9 +18,17 @@ internal data class NativeSettingsSnapshot(
 
     companion object {
         fun decode(packet: ByteArray?): NativeSettingsSnapshot {
-            if (packet == null || packet.size != 40) throw IllegalStateException("settings snapshot")
-            val b = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            return NativeSettingsSnapshot(b.long, b.int, b.int, b.int, b.int, b.int, b.int, b.long)
+            val b = SettingsSnapshotPacket.decode(packet) ?: throw IllegalStateException("settings snapshot")
+            return NativeSettingsSnapshot(
+                ticket = b.ticket,
+                operation = b.operation,
+                action = b.action,
+                target = b.target,
+                revision = b.revision,
+                outcome = b.outcome,
+                flags = b.flags,
+                retryDelayMs = b.retryDelayMs,
+            )
         }
     }
 }
@@ -32,10 +40,12 @@ internal data class NativeSettingsPrompt(
 ) {
     companion object {
         fun decode(packet: ByteArray?): NativeSettingsPrompt {
-            if (packet == null || packet.size != 24) throw IllegalStateException("settings prompt")
-            val b = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            val method = b.int; val feedback = b.int; b.int; b.int
-            return NativeSettingsPrompt(method, feedback, b.long)
+            val b = SettingsPromptPacket.decode(packet) ?: throw IllegalStateException("settings prompt")
+            return NativeSettingsPrompt(
+                method = b.method,
+                feedback = b.feedback,
+                delayMs = b.delayMs,
+            )
         }
     }
 }

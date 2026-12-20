@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Looper
 import android.view.Window
 import android.view.WindowManager
-import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -116,9 +115,8 @@ internal object AndroidPolicySettings {
     private data class PolicyReply(val status: Int, val value: Int, val flags: Int)
 
     private fun decodePolicy(packet: ByteArray?): PolicyReply? {
-        if (packet == null || packet.size != 12) return null
-        val fields = ByteBuffer.wrap(packet)
-        return PolicyReply(fields.int, fields.int, fields.int)
+        val fields = PolicyResultPacket.decode(packet) ?: return null
+        return PolicyReply(fields.status, fields.value, fields.flags)
     }
 
     /** Runs on the existing Rust worker, never the main thread. */

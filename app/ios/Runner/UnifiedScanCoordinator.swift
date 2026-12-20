@@ -152,7 +152,7 @@ final class IOSUnifiedScanCoordinator {
     switch effect {
     case VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER: protect()
     case VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE: retireEffect()
-    case VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED: changedEffect()
+    case VAULT_SCAN_SIGNAL_UNIFIED_CHANGED: changedEffect()
     default: break
     }
   }

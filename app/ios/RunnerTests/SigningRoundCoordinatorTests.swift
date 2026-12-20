@@ -397,7 +397,7 @@ extension SharedSpendTests {
       let f = IOSSigningRoundFake(self)
       XCTAssertNotNil(f.review(f.scanned()))
       let bridge = VaultTests.signingBridgeFixture(f.rounds, storageGate: f.gate) { _, _, _, _ in
-        VaultLifecycleResult(status: 0, effects: VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED, reply: 0, flags: 0,
+        VaultLifecycleResult(status: 0, effects: VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED, dirty_owners: 0, reply: 0, flags: 0,
           ticket: 0, wake_ms: 0)
       }
       withExtendedLifetime(bridge) { _ = bridge.vault.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) }

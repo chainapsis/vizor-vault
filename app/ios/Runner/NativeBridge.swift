@@ -703,6 +703,7 @@ final class NativeBridge {
     lifecycle.worker = rustQueue
     lifecycle.deviceSafe = { [weak self] in self?.protectedDataAvailable == true }
     lifecycle.facts = { [weak self] in self?.lifecycleFacts ?? 0 }
+    lifecycle.dirtyOwner = { [weak self] in self?.applyDirtyOwner($0) }
     lifecycle.effect = { [weak self] in self?.applyLifecycleEffect(SessionCall(), $0) }
     IOSWalletSecurityLog.shared.scheduleFlush()
     rustQueue.async { [weak self] in

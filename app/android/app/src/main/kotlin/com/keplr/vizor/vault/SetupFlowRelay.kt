@@ -713,10 +713,10 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         if (suspendedRevision == null) { suspendedRevision = publicRevision
             suspendedRustRevision = snap.revision }
         val event = host.setupLifecycleEvent(LifecycleEvent.SETUP_SUSPEND, ticket, host.setupFacts())
-        if ((event.effects and LifecycleEffect.SETUP_CHANGED) == 0) processSnapshot() }
+        if ((event.dirtyOwners and DirtyOwner.SETUP) == 0) processSnapshot() }
     fun onCoverResumed() { if (retired || !isActive()) return
         val event = host.setupLifecycleEvent(LifecycleEvent.SETUP_RESUME, ticket, host.setupFacts())
-        if ((event.effects and LifecycleEffect.SETUP_CHANGED) == 0) processSnapshot()
+        if ((event.dirtyOwners and DirtyOwner.SETUP) == 0) processSnapshot()
         val snap = refresh()
         if ((snap.flags and SetupFlag.SUSPENDED) == 0) { suspendedRevision = null
             suspendedRustRevision = null } }

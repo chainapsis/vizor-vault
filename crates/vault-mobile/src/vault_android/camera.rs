@@ -4,22 +4,7 @@ use super::session::lifecycle_packet;
 use super::*;
 
 fn camera_packet(env: &JNIEnv<'_>, snapshot: VaultCameraSnapshot) -> jbyteArray {
-    let mut payload = [0_u8; 40];
-    payload[..8].copy_from_slice(&snapshot.ticket.to_be_bytes());
-    payload[8..16].copy_from_slice(&snapshot.consumer_epoch.to_be_bytes());
-    payload[16..20].copy_from_slice(&snapshot.phase.to_be_bytes());
-    payload[20..24].copy_from_slice(&snapshot.purpose.to_be_bytes());
-    payload[24..28].copy_from_slice(&snapshot.actions.to_be_bytes());
-    payload[28..32].copy_from_slice(&snapshot.refusal.to_be_bytes());
-    payload[32..36].copy_from_slice(&snapshot.revision.to_be_bytes());
-    payload[36..].copy_from_slice(&snapshot.fault.to_be_bytes());
-    let Ok(output) = env.new_byte_array(40) else {
-        return ptr::null_mut();
-    };
-    match env.set_byte_array_region(&output, 0, &payload.map(|byte| byte as i8)) {
-        Ok(()) => output.into_raw(),
-        Err(_) => ptr::null_mut(),
-    }
+    fixed_packet(env, &snapshot.android_packet())
 }
 
 #[unsafe(no_mangle)]
@@ -62,27 +47,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_cameraReserve<'lo
     .unwrap_or(ptr::null_mut())
 }
 fn camera_frame_packet(env: &JNIEnv<'_>, result: VaultCameraFrameResult) -> jbyteArray {
-    let mut payload = [0_u8; 64];
-    payload[..4].copy_from_slice(&result.status.to_be_bytes());
-    payload[4..8].copy_from_slice(&result.effects.to_be_bytes());
-    payload[8..12].copy_from_slice(&result.reply.to_be_bytes());
-    payload[12..16].copy_from_slice(&result.flags.to_be_bytes());
-    payload[16..24].copy_from_slice(&result.ticket.to_be_bytes());
-    payload[24..32].copy_from_slice(&result.wake_ms.to_be_bytes());
-    payload[32..36].copy_from_slice(&result.outcome.to_be_bytes());
-    payload[36..40].copy_from_slice(&result.error.to_be_bytes());
-    payload[40..44].copy_from_slice(&result.error_status.to_be_bytes());
-    payload[44..48].copy_from_slice(&result.purpose.to_be_bytes());
-    payload[48..56].copy_from_slice(&result.claim.to_be_bytes());
-    payload[56..60].copy_from_slice(&result.unique_fragments.to_be_bytes());
-    payload[60..].copy_from_slice(&result.expected_fragments.to_be_bytes());
-    let Ok(output) = env.new_byte_array(64) else {
-        return ptr::null_mut();
-    };
-    match env.set_byte_array_region(&output, 0, &payload.map(|byte| byte as i8)) {
-        Ok(()) => output.into_raw(),
-        Err(_) => ptr::null_mut(),
-    }
+    fixed_packet(env, &result.android_packet())
 }
 
 #[unsafe(no_mangle)]

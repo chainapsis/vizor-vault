@@ -232,13 +232,16 @@ pub extern "C" fn vault_policy_setting_logged(
 #[cfg(feature = "native-test-isolation")]
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_test_reset_vault_storage() -> VaultNativeStatus {
-    match AREAS.lock() {
-        Ok(mut areas) => {
-            areas.vault = None;
-            VaultNativeStatus::Ok
-        }
-        Err(_) => VaultNativeStatus::Internal,
-    }
+    crate::ffi_guard(
+        || match AREAS.lock() {
+            Ok(mut areas) => {
+                areas.vault = None;
+                VaultNativeStatus::Ok
+            }
+            Err(_) => VaultNativeStatus::Internal,
+        },
+        || crate::VaultNativeStatus::Internal,
+    )
 }
 
 #[cfg(test)]

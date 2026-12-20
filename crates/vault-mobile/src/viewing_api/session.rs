@@ -7,7 +7,12 @@ mod attempt;
 mod close;
 mod lock;
 
-pub(super) use attempt::{drain, settle, user_lock};
+#[cfg(test)]
+pub(super) use attempt::user_lock;
+pub(super) use attempt::{drain, settle, user_lock_locked};
+pub(super) fn retire_failed_user_lock() {
+    retire_failed_lock(None);
+}
 use close::close_step;
 pub(super) use close::{request_close, request_close_locked};
 pub(crate) use lock::pay_retirement_owed;

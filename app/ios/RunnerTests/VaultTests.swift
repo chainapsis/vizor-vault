@@ -290,9 +290,9 @@ private func scriptedClose(_ reply: UInt32) -> IOSLifecycleDriver.Report {
   { event, now, facts, arg in
     switch (event, arg) {
     case (VAULT_LIFECYCLE_CLOSE_HIDDEN, _):
-      return VaultLifecycleResult(status: 0, effects: 0, reply: 0, flags: 0, ticket: 77, wake_ms: 1)
+      return VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: 0, flags: 0, ticket: 77, wake_ms: 1)
     case (VAULT_LIFECYCLE_WAKE, 77):
-      return VaultLifecycleResult(status: 0, effects: 0, reply: reply, flags: 0, ticket: 0, wake_ms: 0)
+      return VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: reply, flags: 0, ticket: 0, wake_ms: 0)
     default: return vault_lifecycle_event(event, now, facts, arg)
     }
   }
@@ -503,7 +503,7 @@ final class TestAddressCameraRelay {
 
   func effect(_ effect: UInt32) {
     if effect == VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE { closeWithoutSnapshot() }
-    else if effect == VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED { sync() }
+    else if effect == VAULT_SCAN_SIGNAL_CAMERA_CHANGED { sync() }
   }
 
   func closeWithoutSnapshot() {
@@ -2771,7 +2771,7 @@ final class VaultTests: XCTestCase {
                           (VAULT_LIFECYCLE_REPLY_INTERRUPTED, "vault_inactive")] as [(UInt32, String?)] {
       sessions.lifecycleEventOverride = { event, now, facts, arg in
         guard event == VAULT_LIFECYCLE_USER_LOCK else { return vault_lifecycle_event(event, now, facts, arg) }
-        return VaultLifecycleResult(status: 0, effects: 0, reply: reply, flags: 0, ticket: 0, wake_ms: 0)
+        return VaultLifecycleResult(status: 0, effects: 0, dirty_owners: 0, reply: reply, flags: 0, ticket: 0, wake_ms: 0)
       }
       let value = bridgeCall(messenger, "lockVaultWallet", ["version": 1])
       XCTAssertEqual((value as? FlutterError)?.code, code)
@@ -3489,8 +3489,14 @@ final class VaultTests: XCTestCase {
     lifecycle.effect = { [weak owner] effect in
       switch effect {
       case VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE: relay.effect(effect)
-      case VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED: relay.effect(effect)
       default: owner?.effect(effect)
+      }
+    }
+    lifecycle.dirtyOwner = { [weak owner] bit in
+      switch bit {
+      case VAULT_DIRTY_CAMERA: relay.effect(VAULT_SCAN_SIGNAL_CAMERA_CHANGED)
+      case VAULT_DIRTY_ADDRESS_FLOW: owner?.effect(VAULT_SCAN_SIGNAL_FLOW_CHANGED)
+      default: break
       }
     }
     onMain { _ = lifecycle.send(VAULT_LIFECYCLE_ACTIVE) }

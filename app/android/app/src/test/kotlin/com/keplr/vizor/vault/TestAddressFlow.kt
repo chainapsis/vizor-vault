@@ -37,7 +37,7 @@ internal class TestAddressFlow(private val work: PrivateWork = TestPrivateWork()
         val before = phase
         if (phase == FlowPhase.CLOSING && retired && !worker) phase = FlowPhase.DRAINED
         if (phase == FlowPhase.DRAINED && hidden) phase = FlowPhase.CLOSED
-        return if (phase == before) emit(0) else emit(0, LifecycleEffect.FLOW_CHANGED)
+        return if (phase == before) emit(0) else emit(0, ScanSignal.FLOW_CHANGED)
     }
     override fun event(event: Int, ticket: Long, facts: Int): LifecycleResult {
         events.add(event to facts)
@@ -60,7 +60,7 @@ internal class TestAddressFlow(private val work: PrivateWork = TestPrivateWork()
                 val status = packet?.takeIf { it.size >= 4 }?.let { ByteBuffer.wrap(it).int } ?: 0
                 if (fault) close(VaultStatusCode.INTERNAL, true)
                 else if (status != 0) close(status, true)
-                else { phase = FlowPhase.PRESENTING; emit(0, LifecycleEffect.FLOW_CHANGED) }
+                else { phase = FlowPhase.PRESENTING; emit(0, ScanSignal.FLOW_CHANGED) }
             }
             event == LifecycleEvent.WORK_DONE -> { worker = false; settle() }
             event == LifecycleEvent.EFFECTS_DONE && !open -> {

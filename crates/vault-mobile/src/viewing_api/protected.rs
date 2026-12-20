@@ -1,7 +1,7 @@
 //! Single-slot owner keeping protected operations mutually exclusive.
 //!
 //! All state lives inside [`ViewingOwner`]; no new mutex is added. The slot
-//! reuses `LIFECYCLE_EFFECT_CREDENTIAL_CHANGED` (bit 30) and adds no new
+//! Each pending revision is dispatched by its owner bit.
 //! lifecycle event number. Every export is wrapped in `catch_unwind` and
 //! refuses unknown/invalid input without changing an existing slot.
 //!
@@ -35,7 +35,6 @@
 //!   slot is busy, except the credential belonging to the active slot ticket.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{
     ViewingOwner,
@@ -46,7 +45,6 @@ use super::{
     auto_lock::AutoLockEvent,
     healthy_lock,
     lifecycle::VaultLifecycleResult,
-    operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
     private_work::{VAULT_WORK_CREDENTIAL, VAULT_WORK_SIGNING_ROUND},
     session,
 };
@@ -485,6 +483,7 @@ impl SlotEntry {
 
 #[derive(Default)]
 pub(crate) struct ProtectedSlot {
+    pub(super) lock_requested: bool,
     entry: Option<SlotEntry>,
 }
 
@@ -596,7 +595,7 @@ impl ProtectedSlot {
         };
         if timeout_lock {
             owner.session_control.request_lock();
-            request_timeout_lock();
+            owner.protected.lock_requested = true;
         }
         if should_close_hidden {
             // Do not ask admission: same close path as background retirement.
@@ -939,7 +938,7 @@ fn result_for(owner: &ViewingOwner, ticket: u64, reply: u32, now_ms: u64) -> Vau
         ..VaultLifecycleResult::new(0, 0)
     };
     if owner.protected.pending_effect() {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_PROTECTED;
     }
     with_wake(owner, now_ms, result)
 }
@@ -967,18 +966,18 @@ fn refused_result(outcome: u32) -> VaultLifecycleResult {
 }
 
 fn merge_result(now_ms: u64, mut result: VaultLifecycleResult) -> VaultLifecycleResult {
-    apply_timeout_lock();
     super::lifecycle::merge_credential_result(now_ms, &mut result);
     result
 }
 
-pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        return;
-    };
-    let expired = ProtectedSlot::follow_locked(&mut owner, now_ms);
+pub(super) fn follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
+    let expired = ProtectedSlot::follow_locked(owner, now_ms);
     if owner.protected.pending_effect() || expired {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_PROTECTED;
     }
     if owner
         .protected
@@ -987,41 +986,13 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
         .is_some_and(|e| e.hidden_closing)
         && owner.session_control.next_wake(now_ms).is_some()
     {
-        super::lifecycle::wait(&mut owner, now_ms, result);
+        super::lifecycle::wait(owner, now_ms, result);
     } else if let Some(wake) = owner.protected.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
             wake
         } else {
             result.wake_ms.min(wake)
         };
-    }
-}
-
-static TIMEOUT_LOCK_REQUESTED: AtomicBool = AtomicBool::new(false);
-
-pub(in crate::viewing_api) fn request_timeout_lock() {
-    TIMEOUT_LOCK_REQUESTED.store(true, Ordering::SeqCst);
-}
-
-pub(in crate::viewing_api) fn apply_timeout_lock() {
-    if TIMEOUT_LOCK_REQUESTED.swap(false, Ordering::SeqCst) {
-        lock_after_panic();
-    }
-}
-
-/// Applies a timeout Lock once the surrounding owner guard has dropped, even on
-/// early returns. Declare this before any `healthy_lock()` binding.
-pub(in crate::viewing_api) struct TimeoutLockGuard;
-
-impl TimeoutLockGuard {
-    pub(in crate::viewing_api) fn new() -> Self {
-        Self
-    }
-}
-
-impl Drop for TimeoutLockGuard {
-    fn drop(&mut self) {
-        apply_timeout_lock();
     }
 }
 
@@ -1047,7 +1018,6 @@ pub extern "C" fn vault_protected_begin(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut result = refused_result(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -1058,7 +1028,7 @@ pub extern "C" fn vault_protected_begin(
             result.status = VaultNativeStatus::Internal;
             return result;
         }
-        let Ok(mut owner) = healthy_lock() else {
+        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
             let mut result = refused_result(VAULT_PROTECTED_OUTCOME_STORAGE);
             result.status = VaultNativeStatus::Internal;
             return result;
@@ -1088,7 +1058,6 @@ pub extern "C" fn vault_protected_begin(
 pub extern "C" fn vault_protected_snapshot(ticket: u64) -> VaultProtectedSnapshot {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = TimeoutLockGuard::new();
         if crate::ensure_custody_healthy().is_err() {
             return VaultProtectedSnapshot {
                 outcome: VAULT_PROTECTED_OUTCOME_STORAGE,
@@ -1123,7 +1092,6 @@ pub extern "C" fn vault_protected_begin_work(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() || commit_sent > 1 {
             let mut result = refused_result(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -1134,7 +1102,7 @@ pub extern "C" fn vault_protected_begin_work(
             result.status = VaultNativeStatus::Internal;
             return result;
         }
-        let Ok(mut owner) = healthy_lock() else {
+        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
             let mut result = refused_result(VAULT_PROTECTED_OUTCOME_STORAGE);
             result.status = VaultNativeStatus::Internal;
             return result;
@@ -1164,7 +1132,6 @@ pub extern "C" fn vault_protected_work_done(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut reply = refused_result(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             reply.status = VaultNativeStatus::InvalidInput;
@@ -1175,7 +1142,7 @@ pub extern "C" fn vault_protected_work_done(
             reply.status = VaultNativeStatus::Internal;
             return reply;
         }
-        let Ok(mut owner) = healthy_lock() else {
+        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
             let mut reply = refused_result(VAULT_PROTECTED_OUTCOME_STORAGE);
             reply.status = VaultNativeStatus::Internal;
             return reply;
@@ -1218,7 +1185,6 @@ pub extern "C" fn vault_protected_cancel(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut reply = refused_result(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             reply.status = VaultNativeStatus::InvalidInput;
@@ -1229,7 +1195,7 @@ pub extern "C" fn vault_protected_cancel(
             reply.status = VaultNativeStatus::Internal;
             return reply;
         }
-        let Ok(mut owner) = healthy_lock() else {
+        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
             let mut reply = refused_result(VAULT_PROTECTED_OUTCOME_STORAGE);
             reply.status = VaultNativeStatus::Internal;
             return reply;
@@ -1267,7 +1233,6 @@ pub extern "C" fn vault_protected_ack(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut reply = refused_result(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             reply.status = VaultNativeStatus::InvalidInput;
@@ -1278,7 +1243,7 @@ pub extern "C" fn vault_protected_ack(
             reply.status = VaultNativeStatus::Internal;
             return reply;
         }
-        let Ok(mut owner) = healthy_lock() else {
+        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
             let mut reply = refused_result(VAULT_PROTECTED_OUTCOME_STORAGE);
             reply.status = VaultNativeStatus::Internal;
             return reply;
@@ -1302,7 +1267,6 @@ pub extern "C" fn vault_protected_ack(
 pub extern "C" fn vault_protected_is_slot_free() -> u32 {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = TimeoutLockGuard::new();
         if crate::ensure_custody_healthy().is_err() {
             return 0;
         }

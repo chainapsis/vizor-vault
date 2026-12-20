@@ -269,7 +269,10 @@ fn begin_phrase_flow_at(session: &[u8], now_ms: u64) -> u64 {
 
 fn drive_phrase_to_policy_at(ticket: u64, root: &[u8], session: &[u8], now_ms: u64) {
     assert_eq!(session.len(), 8);
-    assert_eq!(ack(ticket).effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_eq!(
+        ack(ticket).dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     let issued = token(ticket);
     let submitted = submit(ticket, &issued, now_ms);
     assert_eq!(submitted.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
@@ -390,7 +393,10 @@ fn drive_to_prompt(ticket: u64, _root: &[u8], _policy_bytes: &[u8]) -> VaultCred
     let snap = snapshot(ticket);
     assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_PROMPT, "prompt action");
     let acked = ack(ticket);
-    assert_eq!(acked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_eq!(
+        acked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     snapshot(ticket)
 }
 
@@ -727,15 +733,15 @@ fn undelivered_result_without_a_credential_flow_never_sets_credential_effect() {
     let active = crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW, facts, 0);
     assert_eq!(active.status, VaultNativeStatus::Ok);
     assert_eq!(
-        active.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        active.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
         0,
-        "bit 30 must not appear without a credential flow"
+        "the dirty bit must not appear without a credential flow"
     );
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW, facts, 0);
     assert_eq!(
-        wake.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
         0,
-        "bit 30 stays absent after a delivery failure without a flow"
+        "the dirty bit stays absent after a delivery failure without a flow"
     );
 }
 
@@ -776,17 +782,17 @@ fn no_flow_started_keeps_todays_native_results_for_swift_and_kotlin() {
     let active = crate::vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW, facts, 0);
     assert_eq!(active.status, VaultNativeStatus::Ok);
     assert_eq!(
-        active.effects
-            & (LIFECYCLE_EFFECT_CREDENTIAL_CHANGED
-                | crate::viewing_api::setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED),
+        active.dirty_owners
+            & (crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL
+                | crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP),
         0
     );
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW, facts, 0);
     assert_eq!(wake.status, VaultNativeStatus::Ok);
     assert_eq!(
-        wake.effects
-            & (LIFECYCLE_EFFECT_CREDENTIAL_CHANGED
-                | crate::viewing_api::setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED),
+        wake.dirty_owners
+            & (crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL
+                | crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP),
         0
     );
     assert_eq!(call(6, [&[]; 8]).code, OK);
@@ -795,8 +801,14 @@ fn no_flow_started_keeps_todays_native_results_for_swift_and_kotlin() {
 
 #[test]
 fn credential_numbers_are_additive_and_keep_old_events_bits() {
-    assert_eq!(LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 1 << 30);
-    assert_eq!(LIFECYCLE_EFFECT_CREDENTIAL_CHANGED & (1 << 31), 0);
+    assert_eq!(
+        crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        1 << 0
+    );
+    assert_eq!(
+        crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL & (1 << 31),
+        0
+    );
     assert_eq!(LIFECYCLE_EFFECT_EXPIRE_APPROVAL, 8192);
     assert_eq!(LIFECYCLE_EFFECT_CANCEL_APPROVAL, 16384);
     assert_eq!(LIFECYCLE_ROUND_SETTLED, 15);
@@ -885,7 +897,7 @@ fn policy_read_unreadable_uncertain_lost_or_invalid_fails_closed_as_storage() {
             "{case} reply"
         );
         assert_ne!(
-            response.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+            response.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
             0,
             "{case} effect"
         );
@@ -940,7 +952,10 @@ fn background_at_prompt_clears_token_and_cancels() {
     );
     let issued = token(ticket);
     let revoked = crate::vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW, 0, 0);
-    assert_ne!(revoked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        revoked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
     let cancelled_submit = submit(ticket, &issued, NOW);
     assert_eq!(
@@ -980,7 +995,10 @@ fn automatic_lock_revokes_prompt_and_token() {
         FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
         0,
     );
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
     let mut out = [0u8; 32];
     assert_eq!(
@@ -1546,9 +1564,15 @@ fn ack_storage_and_timeout_after_changed_settlement_report_completed_changed() {
         let ticket = delete_flow_at_remove_enrollment();
         complete_delete_cleanup(ticket, NOW);
         let cleared = ack(ticket);
-        assert_eq!(cleared.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+        assert_eq!(
+            cleared.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+            0
+        );
         let timed_out = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, 0, 0);
-        assert_ne!(timed_out.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+        assert_ne!(
+            timed_out.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+            0
+        );
         assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
         crate::wallet_api::steps::set_next_reply(
             crate::wallet_api::steps::TestStep::Acknowledge,
@@ -1587,7 +1611,10 @@ fn lock_before_commit_is_sent_sets_cancel_action_and_cancels() {
         FOREGROUND | crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE,
         0,
     );
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     let after = snapshot(ticket);
     assert_eq!(after.action, VAULT_CREDENTIAL_ACTION_CANCEL);
     assert_ne!(after.revision, before.revision);
@@ -1616,7 +1643,10 @@ fn expiry_at_commit_through_wake_sets_cancel_action_and_allows_next_begin() {
     let before = snapshot(ticket);
     assert_eq!(before.action, VAULT_CREDENTIAL_ACTION_STEP);
     let expired = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
-    assert_ne!(expired.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        expired.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     let after = snapshot(ticket);
     assert_eq!(after.action, VAULT_CREDENTIAL_ACTION_CANCEL);
     assert_ne!(after.revision, before.revision);
@@ -1668,7 +1698,10 @@ fn repeated_commit_and_pending_ack_reissue_with_a_new_revision_and_short_wake() 
     );
     let retried = crate::vault_credential_step(ticket, NOW);
     assert_eq!(retried.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    assert_ne!(retried.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        retried.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     assert!(retried.wake_ms > 0 && retried.wake_ms <= 10);
     let after_commit = snapshot(ticket);
     assert_eq!(after_commit.action, VAULT_CREDENTIAL_ACTION_STEP);
@@ -1686,7 +1719,10 @@ fn repeated_commit_and_pending_ack_reissue_with_a_new_revision_and_short_wake() 
     );
     let pending = crate::vault_credential_step(ticket, NOW);
     assert_eq!(pending.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    assert_ne!(pending.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        pending.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     assert!(pending.wake_ms > 0 && pending.wake_ms <= 10);
     let after_ack = snapshot(ticket);
     assert_eq!(after_ack.action, VAULT_CREDENTIAL_ACTION_STEP);
@@ -1717,11 +1753,14 @@ fn ack_phase_expires_with_cleanup_uncertain_and_wallet_lock() {
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
     let acked_action = ack(ticket);
     assert_eq!(
-        acked_action.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        acked_action.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
         0
     );
     let timed_out = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, 0, 0);
-    assert_ne!(timed_out.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        timed_out.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
     crate::wallet_api::steps::set_next_reply(
         crate::wallet_api::steps::TestStep::Acknowledge,
@@ -1766,7 +1805,10 @@ fn ack_deadline_wake_announces_late_ack_without_delay_or_backoff() {
     let before = snapshot(ticket);
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, 0, 0);
     assert_eq!(wake.status, VaultNativeStatus::Ok);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     assert_eq!(
         wake.wake_ms, 0,
         "the late ACK is due at once and schedules no retry timer"
@@ -2144,7 +2186,8 @@ fn panic_in_a_credential_export_locks_and_returns_internal() {
 
 fn recorded_flow_step(call: &str, result: VaultLifecycleResult, ticket: u64) -> serde_json::Value {
     use serde_json::json;
-    let unexpected = result.effects & !LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+    assert_eq!(result.effects, 0);
+    let unexpected = result.dirty_owners & !crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL;
     assert_eq!(unexpected, 0, "unexpected effect bits on {call}");
     let snap = snapshot(ticket);
     let work = crate::vault_credential_work(ticket);
@@ -2153,11 +2196,12 @@ fn recorded_flow_step(call: &str, result: VaultLifecycleResult, ticket: u64) -> 
         // SAFETY: the work call returned this owned allocation once.
         unsafe { crate::vault_mobile_free(work.bytes) };
     }
-    let effects = if result.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED != 0 {
-        vec!["CREDENTIAL_CHANGED"]
-    } else {
-        Vec::new()
-    };
+    let effects =
+        if result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL != 0 {
+            vec!["CREDENTIAL_CHANGED"]
+        } else {
+            Vec::new()
+        };
     let normalized_ticket = if snap.ticket == 0 { 0 } else { 1 };
     json!({
         "call": call,
@@ -2180,7 +2224,8 @@ fn recorded_flow_step_masking_other_effects(
 ) -> serde_json::Value {
     let masked = VaultLifecycleResult {
         status: result.status,
-        effects: result.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        effects: 0,
+        dirty_owners: result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
         reply: result.reply,
         flags: result.flags,
         ticket: result.ticket,
@@ -2498,7 +2543,7 @@ fn flow_steps_fixture_is_recorded_from_the_state_machine() {
         "schema": "vault.flow-steps.v1",
         "syntheticOnly": true,
         "effectBits": [
-            {"name": "CREDENTIAL_CHANGED", "bit": 30, "value": LIFECYCLE_EFFECT_CREDENTIAL_CHANGED},
+            {"name": "CREDENTIAL_CHANGED", "bit": 0, "value": crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL},
         ],
         "actions": actions,
         "work": work,
@@ -2621,7 +2666,10 @@ fn background_during_probe_generation_check_drops_the_late_reservation() {
     });
     crate::viewing_api::operation::test_hooks::wait_probe_reached();
     let revoked = crate::vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW, 0, 0);
-    assert_ne!(revoked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        revoked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     crate::viewing_api::operation::test_hooks::release_after_probe();
     let late = worker.join().unwrap();
     assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
@@ -3248,7 +3296,10 @@ fn credential_actions_are_one_use_and_policy_precedes_biometric() {
     // Second probe before the secret call is refused; one probe consumes it.
     let prepared = probe(ticket, PIN, &[], NOW);
     assert_eq!(prepared.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    assert_ne!(prepared.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        prepared.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_POLICY_READ);
     let replay_probe = probe(ticket, PIN, &[], NOW);
@@ -3291,7 +3342,10 @@ fn credential_actions_are_one_use_and_policy_precedes_biometric() {
         VaultNativeStatus::InvalidHandle
     );
     let final_ack = ack(ticket);
-    assert_eq!(final_ack.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_eq!(
+        final_ack.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     // Snapshot, prompt and work structures never carry a secret field.
     let debug = format!("{final_snap:?} {:?}", prompt(ticket));
     assert!(!debug.contains("012345"));
@@ -3466,7 +3520,10 @@ fn late_ack_after_cancel_reports_completed_changed_and_cancel_after_ack_keeps_su
         VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
     );
     let final_ack = ack(ticket);
-    assert_eq!(final_ack.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_eq!(
+        final_ack.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     end_ticket(ticket);
 }
 
@@ -4078,7 +4135,10 @@ fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
         &intent,
         &session,
     );
-    assert_ne!(result.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     let first = snapshot(ticket);
     assert_ne!(first.revision, 0);
     // Unknown acknowledgement is ignored without an error.
@@ -4087,9 +4147,15 @@ fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
     assert_ne!(snapshot(ticket).action, 0);
     // Old revision after a newer action is ignored and the effect still repeats.
     let repeat = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW, 0, 0);
-    assert_ne!(repeat.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        repeat.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     let cleared = crate::vault_credential_ack_action(ticket, first.revision, NOW);
-    assert_eq!(cleared.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_eq!(
+        cleared.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     assert_eq!(snapshot(ticket).action, 0);
     let issued = token(ticket);
     assert_eq!(
@@ -4109,9 +4175,15 @@ fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
     assert!(current.revision > first.revision);
     let old = crate::vault_credential_ack_action(ticket, first.revision, NOW);
     assert_eq!(old.status, VaultNativeStatus::Ok);
-    assert_ne!(old.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        old.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     let final_ack = crate::vault_credential_ack_action(ticket, current.revision, NOW);
-    assert_eq!(final_ack.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_eq!(
+        final_ack.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     end_ticket(ticket);
 }
 
@@ -4460,7 +4532,10 @@ fn revoke_clears_root_intent_and_session_while_the_flow_stays_active() {
         "root, intent and session are live before revoke"
     );
     let revoked = crate::vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW, 0, 0);
-    assert_ne!(revoked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        revoked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_CANCEL);
     assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_NONE);
@@ -4593,7 +4668,10 @@ fn background_after_reserve_drops_the_late_reservation_token() {
     let worker = std::thread::spawn(move || probe(ticket, PIN, &[], NOW));
     crate::viewing_api::operation::test_hooks::wait_reserve_reached();
     let revoked = crate::vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW, 0, 0);
-    assert_ne!(revoked.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        revoked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
     crate::viewing_api::operation::test_hooks::release_after_reserve();
     let late = worker.join().unwrap();
@@ -4650,7 +4728,10 @@ fn deadline_wake_during_ack_discards_the_late_ack_result() {
     let worker = std::thread::spawn(move || crate::vault_credential_step(ticket, NOW));
     crate::viewing_api::operation::test_hooks::wait_ack_reached();
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, 0, 0);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     crate::viewing_api::operation::test_hooks::release_after_ack();
     let late = worker.join().unwrap();
     assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
@@ -5324,7 +5405,10 @@ fn late_ack_wake_at_deadline_is_due_at_once_and_step_ends_the_flow() {
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, 0, 0);
     assert_eq!(wake.status, VaultNativeStatus::Ok);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     assert_eq!(
         wake.wake_ms, 0,
         "a late ACK at the deadline is due at once and sets no retry timer"
@@ -5400,7 +5484,10 @@ fn deadline_passing_while_a_credential_repeat_waits_ends_the_flow() {
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
     assert!(snapshot(ticket).retry_delay_ms > 0);
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE + 5, 0, 0);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_CANCEL);
     assert_eq!(
@@ -5651,7 +5738,10 @@ fn credential_ended_clean_release_reports_delay_wake_and_clears_with_new_revisio
         "clearing the flag raises a new revision even with the same outcome"
     );
     let effect = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + pending.retry_delay_ms, 0, 0);
-    assert_ne!(effect.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        effect.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
+    );
     assert!(!crate::wallet_api::gate_entry_present_for_test());
 }
 

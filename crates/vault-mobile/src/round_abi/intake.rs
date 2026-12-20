@@ -175,8 +175,13 @@ pub(crate) fn adopt_unified_round_ticket(ticket: u64) -> VaultRoundScanResult {
 /// Transfers the unified flow's stored request candidate into round-zero intake.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_unified_scan_adopt_round(ticket: u64) -> VaultRoundScanResult {
-    let _network_entry = crate::network_api::entry();
-    adopt_unified_round_ticket(ticket)
+    crate::ffi_guard(
+        || {
+            let _network_entry = crate::network_api::entry();
+            adopt_unified_round_ticket(ticket)
+        },
+        || VaultRoundScanResult::error(crate::VaultNativeStatus::Internal),
+    )
 }
 
 /// # Safety

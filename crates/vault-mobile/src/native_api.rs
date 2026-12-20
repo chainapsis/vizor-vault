@@ -196,6 +196,8 @@ pub extern "C" fn vault_native_cancel_handle(handle: VaultNativeToken) -> VaultN
 }
 
 #[cfg(test)]
+mod packet_schema;
+#[cfg(test)]
 pub(crate) mod status_table;
 
 #[cfg(test)]

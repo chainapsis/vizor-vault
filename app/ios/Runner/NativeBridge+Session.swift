@@ -49,6 +49,21 @@ extension NativeBridge {
   /// Runs one effect of a lifecycle result. Rust chose it and its order.
   /// Explicit cases only: an unknown or retired bit never falls through to a
   /// privacy cover, and camera bits always route to the process adapter.
+  func applyDirtyOwner(_ owner: UInt32) {
+    switch owner {
+    case VAULT_DIRTY_CREDENTIAL: session.rustCredentialRelay.sync()
+    case VAULT_DIRTY_PROTECTED, VAULT_DIRTY_SWITCH, VAULT_DIRTY_REVEAL: session.rustProtectedRelay.sync(owner)
+    case VAULT_DIRTY_SETTINGS: session.rustSettingsRelay.sync()
+    case VAULT_DIRTY_PRESENTATION: session.rustPresentationRelay.sync()
+    case VAULT_DIRTY_SETUP, VAULT_DIRTY_EXTRA_WORD, VAULT_DIRTY_ADDITION: handleSetupChanged(owner)
+    case VAULT_DIRTY_CAMERA: cameraAdapter.sync()
+    case VAULT_DIRTY_PERMISSION: cameraPermission.effect()
+    case VAULT_DIRTY_ADDRESS_FLOW: addressScans.effect(VAULT_SCAN_SIGNAL_FLOW_CHANGED)
+    case VAULT_DIRTY_UNIFIED_FLOW: unifiedScans.effect(VAULT_SCAN_SIGNAL_UNIFIED_CHANGED)
+    default: break
+    }
+  }
+
   func applyLifecycleEffect(_: SessionCall, _ effect: UInt32) {
     precondition(Thread.isMainThread)
     switch effect {
@@ -108,28 +123,14 @@ extension NativeBridge {
       endSigningApproval(expired: false)
     case VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED:
       signingRounds.reportDelayedCleanup()
-    case VAULT_LIFECYCLE_EFFECT_CREDENTIAL_CHANGED:
-      session.rustCredentialRelay.sync()
-      session.rustSettingsRelay.sync()
-      session.rustPresentationRelay.sync()
-      session.rustProtectedRelay.sync()
     case VAULT_LIFECYCLE_EFFECT_CAMERA_CLOSE:
       cameraAdapter.effect(effect)
     case VAULT_LIFECYCLE_EFFECT_ADDRESS_VERIFY,
          VAULT_LIFECYCLE_EFFECT_FLOW_COVER,
-         VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE,
-         VAULT_LIFECYCLE_EFFECT_FLOW_CHANGED:
+         VAULT_LIFECYCLE_EFFECT_FLOW_RETIRE:
       addressScans.effect(effect)
-    case VAULT_LIFECYCLE_EFFECT_PERMISSION_CHANGED:
-      cameraPermission.effect()
-    case VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER,
-         VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE,
-         VAULT_LIFECYCLE_EFFECT_UNIFIED_CHANGED:
+    case VAULT_LIFECYCLE_EFFECT_UNIFIED_COVER, VAULT_LIFECYCLE_EFFECT_UNIFIED_RETIRE:
       unifiedScans.effect(effect)
-    case VAULT_LIFECYCLE_EFFECT_CAMERA_CHANGED:
-      cameraAdapter.sync()
-    case VAULT_LIFECYCLE_EFFECT_SETUP_CHANGED:
-      handleSetupChanged()
     default:
       // Unknown or retired bits never execute an unrelated flow effect.
       break

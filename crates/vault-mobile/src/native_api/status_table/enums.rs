@@ -174,3 +174,173 @@ pub(super) fn swift() -> String {
     }
     out
 }
+
+// Names are the Dart channel contract. Channel-only cases have no numeric ABI.
+pub(super) fn credential_contract(root: &std::path::Path) {
+    use crate::viewing_api::operation::*;
+    type Cases = &'static [(&'static str, Option<u32>)];
+    let groups: &[(&str, Cases)] = &[
+        (
+            "CredentialMethod",
+            &[
+                ("pin", Some(VAULT_CREDENTIAL_METHOD_PIN)),
+                ("password", Some(VAULT_CREDENTIAL_METHOD_PASSWORD)),
+            ],
+        ),
+        (
+            "CredentialPurpose",
+            &[
+                ("unlock", Some(VAULT_CREDENTIAL_PURPOSE_UNLOCK)),
+                ("current", Some(VAULT_CREDENTIAL_PURPOSE_CURRENT)),
+                ("set", Some(VAULT_CREDENTIAL_PURPOSE_SET)),
+                ("confirm", Some(VAULT_CREDENTIAL_PURPOSE_CONFIRM)),
+                ("delete", Some(VAULT_CREDENTIAL_PURPOSE_DELETE)),
+                ("authorize", Some(VAULT_CREDENTIAL_PURPOSE_AUTHORIZE)),
+            ],
+        ),
+        (
+            "CredentialFlow",
+            &[
+                ("unlock", None),
+                ("setupCreate", None),
+                ("setupRestore", None),
+                ("change", None),
+                ("signing", None),
+                ("phrase", None),
+                ("account", None),
+                ("removal", None),
+                ("biometricRemoval", None),
+                ("signingPolicy", None),
+                ("networkSwitch", None),
+            ],
+        ),
+        (
+            "CredentialAction",
+            &[
+                ("back", None),
+                ("cancel", None),
+                ("switchToPin", None),
+                ("switchToPassword", None),
+            ],
+        ),
+        (
+            "CredentialFeedback",
+            &[
+                ("none", Some(VAULT_CREDENTIAL_FEEDBACK_NONE)),
+                ("mismatch", Some(VAULT_CREDENTIAL_FEEDBACK_MISMATCH)),
+                (
+                    "confirmationMismatch",
+                    Some(VAULT_CREDENTIAL_FEEDBACK_CONFIRMATION_MISMATCH),
+                ),
+                ("duplicate", Some(VAULT_CREDENTIAL_FEEDBACK_DUPLICATE)),
+                (
+                    "biometricCancelled",
+                    Some(VAULT_CREDENTIAL_FEEDBACK_BIOMETRIC_CANCELLED),
+                ),
+                (
+                    "faceIDUnavailable",
+                    Some(VAULT_CREDENTIAL_FEEDBACK_FACE_ID_UNAVAILABLE),
+                ),
+                (
+                    "touchIDUnavailable",
+                    Some(VAULT_CREDENTIAL_FEEDBACK_TOUCH_ID_UNAVAILABLE),
+                ),
+                (
+                    "biometricsUnavailable",
+                    Some(VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE),
+                ),
+                (
+                    "biometricsLockedOut",
+                    Some(VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_LOCKED_OUT),
+                ),
+                ("delayed", Some(VAULT_CREDENTIAL_FEEDBACK_DELAYED)),
+            ],
+        ),
+        (
+            "CredentialSigningKind",
+            &[("amount", None), ("vote", None), ("request", None)],
+        ),
+        (
+            "CredentialOutcome",
+            &[
+                ("completed", Some(VAULT_CREDENTIAL_OUTCOME_COMPLETED)),
+                ("cancelled", Some(VAULT_CREDENTIAL_OUTCOME_CANCELLED)),
+                ("absent", Some(VAULT_CREDENTIAL_OUTCOME_ABSENT)),
+            ],
+        ),
+        (
+            "CredentialFailureCode",
+            &[
+                (
+                    "invalidRequest",
+                    Some(VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST),
+                ),
+                (
+                    "staleOperation",
+                    Some(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION),
+                ),
+                ("denied", Some(VAULT_CREDENTIAL_OUTCOME_DENIED)),
+                ("unavailable", Some(VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE)),
+                (
+                    "cleanupUncertain",
+                    Some(VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN),
+                ),
+                ("busy", Some(VAULT_CREDENTIAL_OUTCOME_BUSY)),
+                ("inactive", Some(VAULT_CREDENTIAL_OUTCOME_INACTIVE)),
+                ("expired", Some(VAULT_CREDENTIAL_OUTCOME_EXPIRED)),
+                (
+                    "custodyMissing",
+                    Some(VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING),
+                ),
+                (
+                    "custodyCorrupt",
+                    Some(VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT),
+                ),
+                ("transport", None),
+                ("invalidPayload", None),
+                ("payloadConsumed", None),
+                ("disposed", None),
+            ],
+        ),
+        (
+            "CredentialRevocationReason",
+            &[
+                ("background", Some(VAULT_CREDENTIAL_REASON_BACKGROUND)),
+                ("capture", Some(VAULT_CREDENTIAL_REASON_CAPTURE)),
+                ("screenshot", None),
+                ("lock", Some(VAULT_CREDENTIAL_REASON_LOCK)),
+                ("expired", Some(VAULT_CREDENTIAL_REASON_EXPIRED)),
+                (
+                    "selectionReplaced",
+                    Some(VAULT_CREDENTIAL_REASON_SELECTION_REPLACED),
+                ),
+                ("detached", Some(VAULT_CREDENTIAL_REASON_DETACHED)),
+            ],
+        ),
+        (
+            "PrivacyState",
+            &[
+                ("open", None),
+                ("locked", None),
+                ("empty", None),
+                ("lockUnconfirmed", None),
+                ("unavailable", None),
+            ],
+        ),
+    ];
+    let mut out = String::from("// Generated by native_api/status_table/enums.rs. Do not edit.\n");
+    for (name, cases) in groups {
+        out.push_str(&format!("\nenum {name} {{\n"));
+        for (case, number) in *cases {
+            if let Some(n) = number {
+                out.push_str(&format!("  /// Native value {n}.\n"));
+            }
+            out.push_str(&format!("  {case},\n"));
+        }
+        out.push_str("}\n");
+    }
+    crate::adapter_contracts::check_file(
+        &root.join("app/lib/core/native/generated/credential_contract_enums.dart"),
+        out.as_bytes(),
+    );
+}

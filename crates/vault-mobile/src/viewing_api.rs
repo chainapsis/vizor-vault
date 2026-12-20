@@ -617,9 +617,14 @@ pub(super) fn owner() -> &'static Mutex<ViewingOwner> {
     VIEWING.get_or_init(|| Mutex::new(ViewingOwner::default()))
 }
 
+#[cfg(test)]
+thread_local! {static LOCK_COUNT:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};}
+
 pub(super) fn healthy_lock()
 -> Result<std::sync::MutexGuard<'static, ViewingOwner>, VaultNativeStatus> {
     crate::ensure_custody_healthy()?;
+    #[cfg(test)]
+    LOCK_COUNT.with(|count| count.set(count.get() + 1));
     let mut guard = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
     if guard
         .pending_hidden
@@ -1037,26 +1042,31 @@ pub mod wallet_selection;
 #[cfg(feature = "native-test-isolation")]
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_test_reset_session_state() -> VaultNativeStatus {
-    let Ok(_gate) = crate::wallet_api::transition_gate() else {
-        return VaultNativeStatus::Internal;
-    };
-    let Ok(mut viewing) = healthy_lock() else {
-        return VaultNativeStatus::Internal;
-    };
-    if crate::wallet_api::workers_pending()
-        || viewing.export_worker_claims != 0
-        || viewing.wallet_worker.strong_count() != 0
-        || viewing.wallet.is_some()
-        || viewing.base_ready.is_some()
-        || viewing.pending.is_some()
-        || viewing.pending_hidden.is_some()
-        || viewing.active_hidden.is_some()
-        || viewing.closing_hidden.is_some()
-        || !viewing.session_control.reset_drained_native_test()
-    {
-        return VaultNativeStatus::Pending;
-    }
-    VaultNativeStatus::Ok
+    crate::ffi_guard(
+        || {
+            let Ok(_gate) = crate::wallet_api::transition_gate() else {
+                return VaultNativeStatus::Internal;
+            };
+            let Ok(mut viewing) = healthy_lock() else {
+                return VaultNativeStatus::Internal;
+            };
+            if crate::wallet_api::workers_pending()
+                || viewing.export_worker_claims != 0
+                || viewing.wallet_worker.strong_count() != 0
+                || viewing.wallet.is_some()
+                || viewing.base_ready.is_some()
+                || viewing.pending.is_some()
+                || viewing.pending_hidden.is_some()
+                || viewing.active_hidden.is_some()
+                || viewing.closing_hidden.is_some()
+                || !viewing.session_control.reset_drained_native_test()
+            {
+                return VaultNativeStatus::Pending;
+            }
+            VaultNativeStatus::Ok
+        },
+        || crate::VaultNativeStatus::Internal,
+    )
 }
 
 #[cfg(test)]

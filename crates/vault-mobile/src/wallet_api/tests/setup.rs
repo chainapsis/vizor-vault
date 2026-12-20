@@ -46,7 +46,10 @@ fn begin_create() -> u64 {
     let result = begin(ticket, VAULT_SETUP_MODE_CREATE, NOW);
     assert_eq!(result.status, VaultNativeStatus::Ok);
     assert_eq!(result.reply, VAULT_SETUP_OUTCOME_NONE);
-    assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     assert_eq!(result.ticket, ticket);
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_CHOICE);
@@ -280,7 +283,10 @@ fn release_words(ticket: u64, now_ms: u64) -> Vec<u8> {
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_WORDS_READY);
     // The erase is the first owed effect and the next step is closed until
     // native reports the actual erasure.
-    assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let early = action(ticket, VAULT_SETUP_COMMAND_BEGIN_QUIZ, 0, now_ms);
     assert_eq!(early.reply, VAULT_SETUP_OUTCOME_INVALID_REQUEST);
     let done = erased(ticket, SETUP_CAUSE_NONE, true, now_ms);
@@ -525,7 +531,10 @@ fn many_wakes_after_a_passed_deadline_do_not_spin_or_set_a_one_ms_wake() {
     assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
     let deadline = NOW + 300_000;
     let first = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
-    assert_ne!(first.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        first.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     assert_ne!(first.wake_ms, 1, "no 1 ms wake for a passed deadline");
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
@@ -666,10 +675,14 @@ fn effect_repeats_until_the_exact_revision_is_acknowledged() {
     let _guard = crate::lock_process_owner_for_test();
     let ticket = begin_create();
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW, 0, 0);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     // Old and foreign acknowledgements are ignored and keep the effect.
     assert_ne!(
-        crate::vault_setup_ack(ticket, 0).effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        crate::vault_setup_ack(ticket, 0).dirty_owners
+            & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
         0
     );
     assert_eq!(
@@ -678,10 +691,16 @@ fn effect_repeats_until_the_exact_revision_is_acknowledged() {
     );
     assert_eq!(snapshot(ticket).action, VAULT_SETUP_ACTION_PROMPT);
     let acknowledged = ack(ticket);
-    assert_eq!(acknowledged.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_eq!(
+        acknowledged.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     assert_eq!(snapshot(ticket).action, 0);
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW, 0, 0);
-    assert_eq!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_eq!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
 }
 
 #[test]
@@ -1113,7 +1132,10 @@ fn pending_release_retries_with_backoff_and_one_grace_budget_after_a_sleep_gap()
         // announced with the same revision, and no wake is set for it.
         let before = snapshot(ticket);
         let late = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 200_000, FOREGROUND, 0);
-        assert_ne!(late.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            late.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+            0
+        );
         assert_eq!(late.wake_ms, 0, "no wake for a passed deadline");
         let snap = snapshot(ticket);
         assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
@@ -1194,7 +1216,10 @@ fn pending_release_retries_with_backoff_and_one_grace_budget_after_a_sleep_gap()
         assert_eq!(pending.wake_ms, 10);
         let before = snapshot(ticket);
         let retried = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 119_010, FOREGROUND, 0);
-        assert_ne!(retried.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            retried.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+            0
+        );
         let (kind, revision, _) = work(ticket);
         assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
         assert_ne!(revision, before.revision);
@@ -1277,7 +1302,10 @@ fn cleanup_wake_at_deadline_while_retry_is_ahead_announces_attempt_and_ends() {
             // A retry near the end lands after the grace deadline.
             let near_end =
                 crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 209_999, FOREGROUND, 0);
-            assert_ne!(near_end.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+            assert_ne!(
+                near_end.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+                0
+            );
             let (kind, revision, token) = work(ticket);
             assert_eq!(kind, VAULT_SETUP_WORK_RELEASE_GRANT);
             assert_eq!(token.as_slice(), &AUTH);
@@ -1296,7 +1324,7 @@ fn cleanup_wake_at_deadline_while_retry_is_ahead_announces_attempt_and_ends() {
         }
         let attempted = crate::vault_lifecycle_event(LIFECYCLE_WAKE, wake_at, FOREGROUND, 0);
         assert_ne!(
-            attempted.effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+            attempted.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
             0,
             "grace={grace} offset={offset}: the retry or deadline due enters follow"
         );
@@ -1655,7 +1683,10 @@ fn suspend_suspends_only_the_exact_revision_range_and_resume_does_not_replay_a_c
         FOREGROUND,
         ticket,
     );
-    assert_ne!(suspended.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        suspended.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let snap = snapshot(ticket);
     assert_ne!(snap.flags & VAULT_SETUP_FLAG_SUSPENDED, 0);
     assert_eq!(snap.action, VAULT_SETUP_ACTION_SECRET_ERASE);
@@ -2125,7 +2156,10 @@ fn restore_input_late_begin_under_cover_is_refused() {
         FOREGROUND,
         ticket,
     );
-    assert_ne!(suspended.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        suspended.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     assert_ne!(snapshot(ticket).flags & VAULT_SETUP_FLAG_SUSPENDED, 0);
     let mut token = [0u8; 32];
     assert_eq!(
@@ -2310,7 +2344,10 @@ fn save_pending_retries_with_a_new_revision_and_short_backoff_wake() {
     assert_eq!(snap.action, 0);
     assert_eq!(snap.retry_delay_ms, 10);
     assert!(snap.revision > before.revision);
-    assert_eq!(pending.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_eq!(
+        pending.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     // Before the wake nothing is reissued.
     let early = action_with(
         ticket,
@@ -2322,7 +2359,10 @@ fn save_pending_retries_with_a_new_revision_and_short_backoff_wake() {
     );
     assert_eq!(early.reply, VAULT_SETUP_OUTCOME_INVALID_REQUEST);
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 10, FOREGROUND, 0);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.action, VAULT_SETUP_ACTION_WORK);
     assert_eq!(snap.retry_delay_ms, 0, "WAKE consumes the retry hold");
@@ -2382,7 +2422,10 @@ fn save_deadline_after_commit_proof_completes_the_saved_wallet() {
     // The durable commit proof already exists, so the saved wallet completes.
     let deadline = NOW + 300_000;
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_COMPLETED);
     assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_COMPLETED);
@@ -2454,7 +2497,10 @@ fn deadline_before_commit_work_starts_expires_without_cleanup_uncertainty() {
     drive_save_to_stage(ticket, NOW);
     let deadline = NOW + 300_000;
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_EXPIRED);
@@ -2477,7 +2523,10 @@ fn save_deadline_before_commit_expires_without_a_durable_write() {
     answer_all_quiz(ticket, &words, packet, NOW);
     start_save(ticket, NOW, false);
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 300_000, FOREGROUND, 0);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_EXPIRED);
@@ -2573,7 +2622,7 @@ fn detached_revokes_an_unacknowledged_setup_flow() {
     // Native has not acknowledged the pending prompt action yet.
     let detached = crate::vault_lifecycle_event(LIFECYCLE_DETACHED, NOW + 1, 0, 1);
     assert_ne!(
-        detached.effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        detached.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
         0,
         "DETACHED must still report the revoked unacknowledged setup owner"
     );
@@ -2602,7 +2651,10 @@ fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
             choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
             child_done(ticket, child, 1, Some(AUTH), NOW);
             let result = crate::vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW + 1, 0, 0);
-            assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+            assert_ne!(
+                result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+                0
+            );
             let snap = snapshot(ticket);
             assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED, "{stage}");
             assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED, "{stage}");
@@ -2630,7 +2682,10 @@ fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
         child_done(ticket, child, 1, Some(AUTH), NOW);
         if stage == "introduction" {
             let result = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
-            assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+            assert_ne!(
+                result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+                0
+            );
             let snap = snapshot(ticket);
             assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED, "{stage}");
             assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED, "{stage}");
@@ -2643,7 +2698,10 @@ fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
         let words = words_for_create(ticket, NOW);
         if stage == "words" {
             let result = crate::vault_lifecycle_event(LIFECYCLE_DETACHED, NOW + 1, 0, 1);
-            assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+            assert_ne!(
+                result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+                0
+            );
             let snap = snapshot(ticket);
             assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED, "{stage}");
             assert_eq!(snap.action, VAULT_SETUP_ACTION_SECRET_ERASE);
@@ -2660,7 +2718,10 @@ fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
         let packet = release_words(ticket, NOW);
         if stage == "quiz" {
             let result = crate::vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW + 1, 0, 0);
-            assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+            assert_ne!(
+                result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+                0
+            );
             let snap = snapshot(ticket);
             assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED, "{stage}");
             assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
@@ -2681,7 +2742,10 @@ fn lock_background_and_destroy_revoke_inside_rust_at_each_step() {
         answer_all_quiz(ticket, &words, packet, NOW);
         assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_CONFIRMED);
         let result = crate::vault_lifecycle_event(LIFECYCLE_BACKGROUND, NOW + 1, 0, 0);
-        assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+            0
+        );
         let snap = snapshot(ticket);
         assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED, "{stage}");
         assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
@@ -2806,7 +2870,10 @@ fn lock_erases_an_open_word_borrow_first_and_cleans_after_report() {
     let (_, _words) = drive_to_words(ticket, NOW);
     assert_ne!(snapshot(ticket).flags & VAULT_SETUP_FLAG_BORROW_OPEN, 0);
     let lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
-    assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        lock.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
@@ -2846,25 +2913,34 @@ fn terminal_setup_effects_repeat_until_acknowledged_and_foreign_results_carry_th
     assert_eq!(snap.action, VAULT_SETUP_ACTION_RETIRE);
     // The unacknowledged terminal RETIRE repeats on later lifecycle events.
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 1, FOREGROUND, 0);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     // A foreign direct call still carries this owner's pending effect and wake.
     let foreign = crate::vault_setup_ack(ticket + 500, 1);
     assert_eq!(foreign.reply, VAULT_SETUP_OUTCOME_NONE);
     assert_ne!(
-        foreign.effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        foreign.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
         0,
         "direct result carries the setup pending effect"
     );
     // A wrong revision keeps the effect; the exact revision clears it.
     assert_ne!(
-        crate::vault_setup_ack(ticket, snap.revision.saturating_sub(1)).effects
-            & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        crate::vault_setup_ack(ticket, snap.revision.saturating_sub(1)).dirty_owners
+            & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
         0
     );
     let acknowledged = crate::vault_setup_ack(ticket, snap.revision);
-    assert_eq!(acknowledged.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_eq!(
+        acknowledged.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 2, FOREGROUND, 0);
-    assert_eq!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_eq!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
 }
 
 #[test]
@@ -2878,7 +2954,10 @@ fn user_lock_with_open_words_ends_setup_and_reports_the_setup_effect() {
         FOREGROUND,
         0,
     );
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
@@ -2928,7 +3007,10 @@ fn lock_decided_on_active_or_admission_also_ends_the_setup_flow() {
             FOREGROUND,
             0,
         );
-        assert_ne!(active.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            active.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+            0
+        );
         let snap = snapshot(ticket);
         assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
         assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
@@ -2953,7 +3035,10 @@ fn lock_decided_on_active_or_admission_also_ends_the_setup_flow() {
             0,
             0,
         );
-        assert_ne!(admission.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            admission.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+            0
+        );
         let snap = snapshot(ticket);
         assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
         assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
@@ -2968,7 +3053,10 @@ fn lock_in_credential_ends_the_flow_at_once() {
     let child = credential_ticket();
     choose_method(ticket, child, VAULT_SETUP_METHOD_PIN, false, NOW);
     let lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
-    assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        lock.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
@@ -2984,7 +3072,10 @@ fn lock_before_commit_ends_at_once_and_wipes_the_draft() {
     prepare_through_quiz(ticket, NOW);
     start_save(ticket, NOW, false);
     let lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
-    assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        lock.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
@@ -3081,7 +3172,10 @@ fn deadline_during_commit_still_accepts_a_late_durable_settlement() {
     assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
     let deadline = NOW + 300_000;
     let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+        0
+    );
     let snap = snapshot(ticket);
     assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
     assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
@@ -3212,13 +3306,19 @@ fn cancel_or_lock_after_a_pending_commit_writes_nothing_and_releases_the_handle(
             }
             "lock" => {
                 let lock = crate::vault_lifecycle_event(LIFECYCLE_LOCK_NOW, NOW + 1, 0, 0);
-                assert_ne!(lock.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+                assert_ne!(
+                    lock.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+                    0
+                );
                 (VAULT_SETUP_OUTCOME_INTERRUPTED, VAULT_SETUP_PHASE_FAILED)
             }
             "expiry" => {
                 let wake =
                     crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 300_000, FOREGROUND, 0);
-                assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+                assert_ne!(
+                    wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+                    0
+                );
                 assert_ne!(wake.wake_ms, 1, "no 1 ms wake after the deadline");
                 (VAULT_SETUP_OUTCOME_EXPIRED, VAULT_SETUP_PHASE_FAILED)
             }
@@ -3308,7 +3408,10 @@ fn recovery_phrase_draft_is_erased_after_failed_word_work_unclean_erase_and_dead
         assert_eq!(kind, VAULT_SETUP_WORK_SAVE_COMMIT);
         let deadline = NOW + 300_000;
         let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
-        assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+            0
+        );
         assert_eq!(snapshot(ticket).phase, VAULT_SETUP_PHASE_FAILED);
         assert_eq!(
             snapshot(ticket).outcome,
@@ -3368,7 +3471,10 @@ fn setup_grant_and_staged_handle_are_released_on_every_terminal_ending() {
         prepare_through_quiz(ticket, NOW);
         start_save(ticket, NOW, false);
         let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 300_000, FOREGROUND, 0);
-        assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+            0
+        );
         let seen = drive_terminal_releases(ticket, NOW + 300_001);
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].0, VAULT_SETUP_WORK_RELEASE_GRANT);
@@ -3903,7 +4009,10 @@ fn flow_end_on_screen_replacement_revokes_active_setup_and_releases_secrets() {
             FOREGROUND,
             ticket,
         );
-        assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+            0
+        );
         let snap = snapshot(ticket);
         assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
         assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
@@ -3922,7 +4031,10 @@ fn flow_end_on_screen_replacement_revokes_active_setup_and_releases_secrets() {
             FOREGROUND,
             ticket,
         );
-        assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+            0
+        );
         let snap = snapshot(ticket);
         assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
         assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
@@ -3952,7 +4064,10 @@ fn flow_end_on_screen_replacement_revokes_active_setup_and_releases_secrets() {
             FOREGROUND,
             ticket,
         );
-        assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+            0
+        );
         let snap = snapshot(ticket);
         assert_eq!(snap.phase, VAULT_SETUP_PHASE_FAILED);
         assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_INTERRUPTED);
@@ -4331,7 +4446,10 @@ fn bound_biometric_factor_is_retired_only_after_proved_non_write() {
             "deadline" => {
                 let deadline = NOW + 300_000;
                 let wake = crate::vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FOREGROUND, 0);
-                assert_ne!(wake.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+                assert_ne!(
+                    wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP,
+                    0
+                );
                 let snap = snapshot(ticket);
                 assert_eq!(snap.outcome, VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN);
                 assert_eq!(snap.cleanup, 2);
@@ -5693,7 +5811,7 @@ fn rec_flags(flags: u32) -> Vec<&'static str> {
 }
 
 fn rec_effects(effects: u32) -> Vec<&'static str> {
-    if effects & LIFECYCLE_EFFECT_SETUP_CHANGED != 0 {
+    if effects & crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP != 0 {
         vec!["SETUP_CHANGED"]
     } else {
         Vec::new()
@@ -5744,7 +5862,7 @@ fn rec_result(
         op,
         ticket,
         rec_outcome_name(result.reply),
-        result.effects,
+        result.dirty_owners,
         work,
     );
 }
@@ -6214,7 +6332,7 @@ fn setup_steps_fixture_is_recorded_from_the_state_machine() {
         "schema": "vault.setup-steps.v1",
         "syntheticOnly": true,
         "effectBits": [
-            {"name": "SETUP_CHANGED", "bit": 31, "value": LIFECYCLE_EFFECT_SETUP_CHANGED},
+            {"name": "SETUP_CHANGED", "bit": 6, "value": crate::viewing_api::lifecycle::VAULT_DIRTY_SETUP},
         ],
         "events": [
             {"number": crate::viewing_api::setup_flow::LIFECYCLE_SETUP_FLOW_END, "name": "SETUP_FLOW_END", "handler": "setup"},

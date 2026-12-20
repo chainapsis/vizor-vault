@@ -31,18 +31,18 @@ class SessionTransitionsTest {
     }
 
     @Test fun aLifecyclePacketNeedsItsExactLayoutAndALostOneFailsClosed() {
-        val result = LifecycleResult.decode(ByteBuffer.allocate(32).putInt(0).putInt(1).putInt(2)
+        val result = LifecycleResult.decode(ByteBuffer.allocate(36).putInt(0).putInt(1).putInt(0).putInt(2)
             .putInt(3).putLong(4).putLong(5).array())
         assertEquals(listOf(1L, 2L, 3L, 4L, 5L),
             listOf(result.effects.toLong(), result.reply.toLong(), result.flags.toLong(), result.ticket, result.wakeMs))
-        for (packet in listOf(null, ByteArray(31), ByteArray(33)))
+        for (packet in listOf(null, ByteArray(31), ByteArray(32), ByteArray(33), ByteArray(35), ByteArray(37)))
             assertSame(LifecycleResult.lost, LifecycleResult.decode(packet))
     }
 
     @Test fun selectedMailboxFlagSurvivesTheLifecyclePacketDecoder() {
-        val packet = ByteBuffer.allocate(32)
+        val packet = ByteBuffer.allocate(36)
             .putInt(0)
-            .putInt(LifecycleEffect.UNIFIED_CHANGED)
+            .putInt(0).putInt(DirtyOwner.UNIFIED_FLOW)
             .putInt(0)
             .putInt(LifecycleFlag.SELECTED_MAILBOX)
             .putLong(7L)
@@ -50,7 +50,7 @@ class SessionTransitionsTest {
             .array()
         val result = LifecycleResult.decode(packet)
         assertEquals(0, result.status)
-        assertEquals(LifecycleEffect.UNIFIED_CHANGED, result.effects)
+        assertEquals(DirtyOwner.UNIFIED_FLOW, result.dirtyOwners)
         assertEquals(0, result.reply)
         assertEquals(8, LifecycleFlag.SELECTED_MAILBOX)
         assertEquals(LifecycleFlag.SELECTED_MAILBOX, result.flags)

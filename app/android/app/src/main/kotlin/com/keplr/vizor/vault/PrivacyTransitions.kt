@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
 
 internal data class PrivacyTransitionResult(
     val reply: Int, val owner: Long, val tuple: AppPrivacyTuple, val flags: Int,
@@ -10,10 +9,9 @@ internal data class PrivacyTransitionResult(
     val install get() = flags and PrivacyCommand.FLAG_INSTALL != 0
     companion object {
         fun decode(packet: ByteArray?): PrivacyTransitionResult? {
-            if (packet?.size != 40) return null
-            val bytes = ByteBuffer.wrap(packet)
-            val status = bytes.int; val reply = bytes.int; val owner = bytes.long
-            val cover = bytes.long; val selection = bytes.long; val state = bytes.int; val flags = bytes.int
+            val bytes = PrivacyCoverResultPacket.decode(packet) ?: return null
+            val status = bytes.status; val reply = bytes.reply; val owner = bytes.owner
+            val cover = bytes.coverEpoch; val selection = bytes.selectionEpoch; val state = bytes.state; val flags = bytes.flags
             if (status != 0 || reply !in 0..4 || owner <= 0 || cover <= 0 || selection <= 0 ||
                 state !in 1..5 || flags and 63.inv() != 0) return null
             return PrivacyTransitionResult(reply, owner,

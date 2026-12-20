@@ -6,17 +6,11 @@
 //! locks the selection after failure, stale state, timeout or revocation. The
 //! lock step calls the real wallet command 6 through the worker path.
 //!
-//! Additive ABI: reuses S5a's `LIFECYCLE_EFFECT_SETUP_CHANGED` (bit 31) and
-//! its snapshot/ack pattern. No new effect bit and no new lifecycle event.
-//! Bit 31 is shared by the setup, extra-word and addition owners; when native
-//! sees bit 31 it reads every live owner's snapshot and runs each pending
-//! action, then acknowledges each owner by its own ticket and revision. One
-//! owner's snapshot or ack never hides or clears another owner's action.
+//! Pending actions have an independent owner bit and exact revision ACK.
 
 use super::{
     admission::*, auto_lock::AutoLockEvent, cleanup_deadline::CleanupDeadline,
-    extra_word::merge_owner_result, lifecycle::*, private_work::VAULT_WORK_CREDENTIAL,
-    setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED, *,
+    extra_word::merge_owner_result, lifecycle::*, private_work::VAULT_WORK_CREDENTIAL, *,
 };
 use crate::VaultNativeStatus;
 use crate::wallet_api::steps;
@@ -428,8 +422,9 @@ fn invalid_result() -> VaultLifecycleResult {
 fn result_for(flow: &AdditionFlow, reply: u32, now_ms: u64) -> VaultLifecycleResult {
     VaultLifecycleResult {
         status: VaultNativeStatus::Ok,
-        effects: if flow.pending_effect() {
-            LIFECYCLE_EFFECT_SETUP_CHANGED
+        effects: 0,
+        dirty_owners: if flow.pending_effect() {
+            crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION
         } else {
             0
         },
@@ -463,10 +458,7 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
     owner.addition.observe(event, now_ms, lock);
 }
 
-pub(super) fn detached(now_ms: u64) -> bool {
-    let Ok(mut owner) = healthy_lock() else {
-        return false;
-    };
+pub(super) fn detached_locked(owner: &mut crate::viewing_api::ViewingOwner, now_ms: u64) -> bool {
     let Some(flow) = owner.addition.flow.as_mut() else {
         return false;
     };
@@ -477,11 +469,12 @@ pub(super) fn detached(now_ms: u64) -> bool {
     flow.pending_effect()
 }
 
-pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        return;
-    };
-    let ViewingOwner { addition, .. } = &mut *owner;
+pub(super) fn follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
+    let ViewingOwner { addition, .. } = owner;
     let Some(flow) = addition.flow.as_mut() else {
         return;
     };
@@ -524,7 +517,7 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
             flow.bump();
         }
     }
-    merge_owner_result(&mut owner, now_ms, result);
+    merge_owner_result(owner, now_ms, result);
 }
 
 pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {

@@ -182,17 +182,21 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             LifecycleEffect.EXPIRE_APPROVAL -> activity.nativeVault.endApproval(VaultFailureCode.EXPIRED)
             LifecycleEffect.CANCEL_APPROVAL -> activity.nativeVault.endApproval(VaultFailureCode.CANCELLED)
             LifecycleEffect.CLEANUP_DELAYED -> activity.sharedSpends.reportDelayedCleanup()
-            LifecycleEffect.UNIFIED_COVER, LifecycleEffect.UNIFIED_RETIRE,
-            LifecycleEffect.UNIFIED_CHANGED ->
+            LifecycleEffect.UNIFIED_COVER, LifecycleEffect.UNIFIED_RETIRE ->
                 activity.unifiedScans.effect(effect)
-            LifecycleEffect.PERMISSION_CHANGED -> activity.scanSession.permissionChanged()
-            LifecycleEffect.SETUP_CHANGED -> activity.setupSession.dispatchNativeOwnerEffects()
-            LifecycleEffect.CREDENTIAL_CHANGED -> {
-                activity.setupSession.dispatchNativeCredentialChanged()
-                accountObservation?.nativeChanged()
-                activeSwitch?.nativeChanged()
-            }
             else -> activity.addressScans.effect(effect)
+        }
+    }
+    override fun lifecycleOwner(owner: Int) {
+        when (owner) {
+            DirtyOwner.CREDENTIAL -> activity.setupSession.dispatchNativeCredentialChanged()
+            DirtyOwner.REVEAL -> accountObservation?.nativeChanged()
+            DirtyOwner.SWITCH -> activeSwitch?.nativeChanged()
+            DirtyOwner.SETTINGS, DirtyOwner.PRESENTATION -> credentialOperations?.slotChanged(owner)
+            DirtyOwner.SETUP, DirtyOwner.EXTRA_WORD, DirtyOwner.ADDITION -> activity.setupSession.dispatchNativeOwnerEffects(owner)
+            DirtyOwner.PERMISSION -> activity.scanSession.permissionChanged()
+            DirtyOwner.ADDRESS_FLOW -> activity.addressScans.effect(ScanSignal.FLOW_CHANGED)
+            DirtyOwner.UNIFIED_FLOW -> activity.unifiedScans.effect(ScanSignal.UNIFIED_CHANGED)
         }
     }
     override fun lifecycleDrainApplied() {
@@ -210,10 +214,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     fun runtimeNetworkState(): Map<String, Any> {
         val bytes = NativeBridge.networkState()
         require(bytes.size == 16)
-        val packet = java.nio.ByteBuffer.wrap(bytes)
-        require(packet.int == 0)
-        val network = packet.int
-        val epoch = packet.long
+        val packet = requireNotNull(NetworkStateResultPacket.decode(bytes))
+        require(packet.status == 0)
+        val network = packet.network
+        val epoch = packet.epoch
         require(network in setOf(1, 2) && epoch > 0)
         return mapOf("version" to 1, "network" to network, "epoch" to epoch)
     }

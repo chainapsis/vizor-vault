@@ -197,7 +197,7 @@ internal class AndroidVaultAddressScan(
                 val revoked = attempt { revoke(current.id); true }
                 report(LifecycleEvent.EFFECTS_DONE, current, fault = !revoked)
             }
-            LifecycleEffect.FLOW_CHANGED -> changed(current)
+            ScanSignal.FLOW_CHANGED -> changed(current)
         }
     }
 

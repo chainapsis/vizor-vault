@@ -1,7 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 internal data class NativePresentationWriteSnapshot(
     val ticket: Long,
@@ -16,9 +14,15 @@ internal data class NativePresentationWriteSnapshot(
 
     companion object {
         fun decode(packet: ByteArray?): NativePresentationWriteSnapshot {
-            if (packet == null || packet.size != 32) throw IllegalStateException("presentation snapshot")
-            val b = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            return NativePresentationWriteSnapshot(b.long, b.int, b.int, b.int, b.int, b.long)
+            val b = PresentationWriteSnapshotPacket.decode(packet) ?: throw IllegalStateException("presentation snapshot")
+            return NativePresentationWriteSnapshot(
+                ticket = b.ticket,
+                action = b.action,
+                revision = b.revision,
+                outcome = b.outcome,
+                flags = b.flags,
+                retryDelayMs = b.retryDelayMs,
+            )
         }
     }
 }
@@ -73,9 +77,8 @@ internal fun mapRustRetirementOutcome(outcome: Int, targetCurrent: Boolean): Int
     val packet = retirementResultBackend(outcome, targetCurrent)
         ?: return RetirementOutcome.STORAGE
     try {
-        if (packet.size != 12) return RetirementOutcome.STORAGE
-        val b = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-        return if (b.int != VaultStatusCode.OK) RetirementOutcome.STORAGE else b.int
+        val b = RetirementResultPacket.decode(packet) ?: return RetirementOutcome.STORAGE
+        return if (b.status != VaultStatusCode.OK) RetirementOutcome.STORAGE else b.outcome
     } finally { packet.fill(0) }
 }
 

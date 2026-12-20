@@ -265,7 +265,10 @@ fn retry_after_mismatch_invalid_and_limit_mints_new_capability_only_after_cleanu
     for (first, confirmation, expected_feedback) in cases {
         let res = submit(ticket, &previous, first, confirmation, now);
         assert_eq!(res.status, VaultNativeStatus::Ok);
-        assert_ne!(res.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            res.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+            0
+        );
         let snap = vault_extra_word_snapshot(ticket);
         assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_RETRY_CLEANUP);
         assert_eq!(snap.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
@@ -317,7 +320,10 @@ fn input_is_untimed_and_120s_attempt_expires_on_sleep_inclusive_clock() {
 
     // Jump now_ms past 120s while Instant barely moves.
     let expired = vault_lifecycle_event(LIFECYCLE_WAKE, 36_120_000, FRONT, 0);
-    assert_ne!(expired.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        expired.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+        0
+    );
     assert!(healthy_lock().unwrap().pending_hidden.is_none());
     let done = effects_done(ticket, 0, 36_120_001);
     assert_eq!(done.reply, VAULT_EXTRA_WORD_OUTCOME_EXPIRED);
@@ -426,7 +432,10 @@ fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     assert_eq!(early.wake_ms, 9);
     healthy_lock().unwrap().export_worker_claims = 0;
     let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 1_013, FRONT, 0);
-    assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        woke.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+        0
+    );
     let ready_snap = vault_extra_word_snapshot(ticket);
     assert_eq!(ready_snap.retry_delay_ms, 0, "WAKE consumes the retry hold");
     let retry_rev = ready_snap.revision;
@@ -508,7 +517,10 @@ fn long_sleep_before_cancel_drain_tries_cleanup_once_without_a_fault() {
     // deadline. The first wake still tries cancel once and settles cleanly.
     drop(claim);
     let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 121_002, FRONT, 0);
-    assert_ne!(woke.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        woke.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+        0
+    );
     let snap = vault_extra_word_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLED);
     assert_eq!(snap.outcome, VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
@@ -643,7 +655,10 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
     // Dropping the worker claim lets the next wake settle cleanly.
     drop(claim);
     let settled = vault_lifecycle_event(LIFECYCLE_WAKE, 1_080, FRONT, 0);
-    assert_ne!(settled.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        settled.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+        0
+    );
     let snap = vault_extra_word_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLED);
     assert_eq!(snap.outcome, VAULT_EXTRA_WORD_OUTCOME_CANCELLED);
@@ -674,7 +689,10 @@ fn cancel_waits_by_wake_with_backoff_and_timeout_latches_uncertain() {
         now += 1_000;
     }
     let timed_out = vault_lifecycle_event(LIFECYCLE_WAKE, 122_010, FRONT, 0);
-    assert_ne!(timed_out.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        timed_out.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+        0
+    );
     let snap2 = vault_extra_word_snapshot(ticket2);
     // The claimed context is still owned and drained; only its absence ends.
     assert_eq!(snap2.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
@@ -881,7 +899,10 @@ fn lock_background_and_destroy_wipe_capability_and_context() {
         let (ticket, _payload) = setup_base(1_000);
         assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
         let res = vault_lifecycle_event(event, 1_010, FRONT, 0);
-        assert_ne!(res.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            res.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+            0
+        );
         let snap = vault_extra_word_snapshot(ticket);
         assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
         assert_eq!(snap.flags & VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY, 0);
@@ -910,10 +931,11 @@ fn public_fields(snapshot: VaultExtraWordSnapshot) -> [u64; 9] {
     ]
 }
 
-fn public_result(result: VaultLifecycleResult) -> [u64; 6] {
+fn public_result(result: VaultLifecycleResult) -> [u64; 7] {
     [
         result.status as u64,
         u64::from(result.effects),
+        u64::from(result.dirty_owners),
         u64::from(result.reply),
         u64::from(result.flags),
         result.ticket,
@@ -1572,7 +1594,10 @@ fn legacy_lifecycle_never_emits_bit_31_without_an_s5b_flow() {
         (LIFECYCLE_LOCK_NOW, FRONT, 0),
     ] {
         let res = vault_lifecycle_event(event, 1_000, facts, arg);
-        assert_eq!(res.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_eq!(
+            res.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+            0
+        );
     }
 }
 
@@ -1598,14 +1623,19 @@ fn ack_requires_exact_revision_and_wrong_work_kind_is_refused() {
 
     let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
     let begun = vault_extra_word_begin(ticket, 1_000, FRONT);
-    assert_ne!(begun.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        begun.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+        0
+    );
     let rev = vault_extra_word_snapshot(ticket).revision;
     assert_ne!(
-        vault_extra_word_ack(ticket, rev + 1, 1_001).effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        vault_extra_word_ack(ticket, rev + 1, 1_001).dirty_owners
+            & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
         0
     );
     assert_eq!(
-        vault_extra_word_ack(ticket, rev, 1_001).effects & LIFECYCLE_EFFECT_SETUP_CHANGED,
+        vault_extra_word_ack(ticket, rev, 1_001).dirty_owners
+            & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
         0
     );
     vault_extra_word_cancel(ticket, 1_001);
@@ -1705,7 +1735,10 @@ fn lock_during_prepare_wipes_pending_authorization_and_ends_inactive() {
     );
     assert!(healthy_lock().unwrap().pending_hidden.is_some());
     let locked = vault_lifecycle_event(LIFECYCLE_LOCK_NOW, 1_010, FRONT, 0);
-    assert_ne!(locked.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+    assert_ne!(
+        locked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+        0
+    );
     let snap = vault_extra_word_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
     assert_eq!(snap.action, VAULT_EXTRA_WORD_ACTION_CANCEL);
@@ -1764,7 +1797,10 @@ fn lock_decided_on_active_or_admission_ends_the_flow() {
         assert_eq!(vault_extra_word_begin(ticket, 1_000, FRONT).reply, 0);
         let unsafe_facts = VAULT_FACT_FOREGROUND | VAULT_FACT_UNCOVERED;
         let result = vault_lifecycle_event(event, 1_010, unsafe_facts, 0);
-        assert_ne!(result.effects & LIFECYCLE_EFFECT_SETUP_CHANGED, 0);
+        assert_ne!(
+            result.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_EXTRA_WORD,
+            0
+        );
         let snap = vault_extra_word_snapshot(ticket);
         assert_eq!(snap.phase, VAULT_EXTRA_WORD_PHASE_CANCELLING);
         assert_eq!(snap.flags & VAULT_EXTRA_WORD_FLAG_CAPABILITY_READY, 0);

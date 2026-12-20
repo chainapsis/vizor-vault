@@ -31,7 +31,7 @@
 //! reason wins; lost native work at the 120-second total limit ends
 //! `CLEANUP_UNCERTAIN`, requests Lock and frees the slot.
 //!
-//! Reuses `LIFECYCLE_EFFECT_CREDENTIAL_CHANGED` (bit 30). No new mutex.
+//! Each pending revision is dispatched by its owner bit.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -43,7 +43,6 @@ use super::{
     healthy_lock,
     lifecycle::VaultLifecycleResult,
     network::{activation_epoch, selected_network},
-    operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
     protected::{
         PROTECTED_TIMEOUT_MS, ProtectedSlot, RETRY_FIRST_MS, VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
         VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL,
@@ -470,7 +469,7 @@ fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
         entry.hidden_closing = true;
     }
     owner.session_control.request_lock();
-    crate::viewing_api::protected::request_timeout_lock();
+    owner.protected.lock_requested = true;
     true
 }
 
@@ -571,13 +570,14 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
     let _ = abort_entry(owner, VAULT_PROTECTED_REASON_DETACHED, now_ms);
 }
 
-pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        return;
-    };
-    let expired = expire_if_due(&mut owner, now_ms);
+pub(super) fn follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
+    let expired = expire_if_due(owner, now_ms);
     if owner.reveal.pending_effect() || expired {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_REVEAL;
     }
     if let Some(wake) = owner.reveal.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
@@ -608,8 +608,8 @@ fn result_for(owner: &ViewingOwner, ticket: u64, reply: u32, now_ms: u64) -> Vau
         ticket,
         ..VaultLifecycleResult::new(0, 0)
     };
-    if owner.reveal.pending_effect() || owner.protected.pending_effect() {
-        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+    if owner.reveal.pending_effect() {
+        result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_REVEAL;
     }
     if let Some(wake) = owner.reveal.wake(now_ms) {
         result.wake_ms = wake;
@@ -618,7 +618,6 @@ fn result_for(owner: &ViewingOwner, ticket: u64, reply: u32, now_ms: u64) -> Vau
 }
 
 fn merge_result(now_ms: u64, mut result: VaultLifecycleResult) -> VaultLifecycleResult {
-    crate::viewing_api::protected::apply_timeout_lock();
     super::lifecycle::merge_credential_result(now_ms, &mut result);
     result
 }
@@ -634,7 +633,6 @@ pub extern "C" fn vault_protected_reveal_begin(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() || !valid_reveal_intent(intent) {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -645,7 +643,7 @@ pub extern "C" fn vault_protected_reveal_begin(
             result.status = VaultNativeStatus::Internal;
             return result;
         }
-        let Ok(mut owner) = healthy_lock() else {
+        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
             result.status = VaultNativeStatus::Internal;
             return result;
@@ -686,7 +684,6 @@ pub extern "C" fn vault_protected_reveal_begin(
 pub extern "C" fn vault_protected_reveal_snapshot(ticket: u64) -> VaultRevealSnapshot {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::ensure_custody_healthy().is_err() {
             return VaultRevealSnapshot {
                 outcome: VAULT_PROTECTED_OUTCOME_STORAGE,
@@ -736,7 +733,6 @@ pub extern "C" fn vault_protected_reveal_step(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -747,7 +743,7 @@ pub extern "C" fn vault_protected_reveal_step(
             result.status = VaultNativeStatus::Internal;
             return result;
         }
-        let Ok(mut owner) = healthy_lock() else {
+        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
             result.status = VaultNativeStatus::Internal;
             return result;
@@ -863,7 +859,6 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() || bytes.is_null() || len == 0 {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -874,7 +869,7 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
             result.status = VaultNativeStatus::Internal;
             return result;
         }
-        let Ok(mut owner) = healthy_lock() else {
+        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
             result.status = VaultNativeStatus::Internal;
             return result;
@@ -982,7 +977,6 @@ pub unsafe extern "C" fn vault_protected_reveal_read(
 ) -> VaultRevealReadResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() || out.is_null() || out_len.is_null()
         {
             return VaultRevealReadResult {
@@ -1002,7 +996,7 @@ pub unsafe extern "C" fn vault_protected_reveal_read(
                 bytes_written: 0,
             };
         }
-        let Ok(mut owner) = healthy_lock() else {
+        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
             return VaultRevealReadResult {
                 status: VaultNativeStatus::Internal,
                 outcome: VAULT_PROTECTED_OUTCOME_STORAGE,
@@ -1123,7 +1117,6 @@ pub extern "C" fn vault_protected_reveal_cancel(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err()
             || !matches!(
                 reason,
@@ -1143,7 +1136,7 @@ pub extern "C" fn vault_protected_reveal_cancel(
             result.status = VaultNativeStatus::Internal;
             return result;
         }
-        let Ok(mut owner) = healthy_lock() else {
+        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
             result.status = VaultNativeStatus::Internal;
             return result;
@@ -1184,7 +1177,6 @@ pub extern "C" fn vault_protected_reveal_ack(
 ) -> VaultLifecycleResult {
     catch_unwind(AssertUnwindSafe(|| {
         maybe_panic_for_test();
-        let _timeout_lock = crate::viewing_api::protected::TimeoutLockGuard::new();
         if crate::round_api::validate_now_ms(now_ms).is_err() {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             result.status = VaultNativeStatus::InvalidInput;
@@ -1195,7 +1187,7 @@ pub extern "C" fn vault_protected_reveal_ack(
             result.status = VaultNativeStatus::Internal;
             return result;
         }
-        let Ok(mut owner) = healthy_lock() else {
+        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
             let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
             result.status = VaultNativeStatus::Internal;
             return result;

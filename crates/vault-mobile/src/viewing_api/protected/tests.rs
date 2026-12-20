@@ -4,7 +4,7 @@ use crate::viewing_api::lifecycle::{
     LIFECYCLE_ACTIVE, LIFECYCLE_BACKGROUND, LIFECYCLE_INACTIVE, LIFECYCLE_LOCK_NOW,
     LIFECYCLE_USER_LOCK, LIFECYCLE_WAKE, vault_lifecycle_event,
 };
-use crate::viewing_api::operation::LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+
 use crate::viewing_api::private_work::{VAULT_WORK_CREDENTIAL, VAULT_WORK_SIGNING_ROUND};
 use crate::viewing_api::{owner, vault_work_begin, vault_work_end};
 
@@ -412,7 +412,10 @@ fn single_slot_exclusion_and_refused_begin_changes_nothing() {
     );
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     assert_eq!(begun.reply, VAULT_PROTECTED_OUTCOME_NONE);
-    assert_ne!(begun.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        begun.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PROTECTED,
+        0
+    );
     assert_eq!(vault_protected_is_slot_free(), 0);
 
     let before = vault_protected_snapshot(first);
@@ -499,7 +502,10 @@ fn non_round_sign_expiry_closes_hidden_context_in_same_critical_section() {
 
     // Jump now_ms past 120s (sleep-skipping: Instant barely moved).
     let wake = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
-    assert_ne!(wake.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED, 0);
+    assert_ne!(
+        wake.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PROTECTED,
+        0
+    );
     let snap = vault_protected_snapshot(ticket);
     assert_eq!(snap.phase, VAULT_PROTECTED_PHASE_TERMINAL);
     assert_eq!(snap.outcome, VAULT_PROTECTED_OUTCOME_EXPIRED);
@@ -741,7 +747,7 @@ fn account_reveal_keeps_slot_on_inactive_in_authorizing_and_cancels_on_lock() {
 }
 
 #[test]
-fn ending_ticket_of_finished_flow_does_not_raise_bit30_again() {
+fn ending_ticket_of_finished_flow_does_not_raise_dirty_again() {
     let _guard = crate::global_c_abi_test_guard();
     setup_active_lifecycle();
     let t = vault_work_begin(VAULT_WORK_CREDENTIAL);
@@ -755,9 +761,9 @@ fn ending_ticket_of_finished_flow_does_not_raise_bit30_again() {
     let _ = vault_work_end(t);
     let after = vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 30, FOREGROUND, 0);
     assert_eq!(
-        after.effects & LIFECYCLE_EFFECT_CREDENTIAL_CHANGED,
+        after.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_PROTECTED,
         0,
-        "N6: work_end on finished flow must not raise bit 30 again"
+        "N6: work_end on finished flow must not raise the dirty bit again"
     );
 }
 
