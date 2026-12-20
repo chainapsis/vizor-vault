@@ -48,8 +48,8 @@ pub(crate) use extra_word::selected_payload_for_native as extra_word_selected_pa
 pub use extra_word::{
     VaultExtraWordSnapshot, vault_extra_word_ack, vault_extra_word_begin, vault_extra_word_cancel,
     vault_extra_word_close, vault_extra_word_commit, vault_extra_word_effects_done,
-    vault_extra_word_fail, vault_extra_word_prepare, vault_extra_word_snapshot,
-    vault_extra_word_submit, vault_extra_word_token,
+    vault_extra_word_fail, vault_extra_word_prepare, vault_extra_word_prepare_from_root,
+    vault_extra_word_snapshot, vault_extra_word_submit, vault_extra_word_token,
 };
 pub use network::{
     VaultSwitchSnapshot, vault_protected_switch_ack, vault_protected_switch_begin,

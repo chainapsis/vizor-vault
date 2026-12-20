@@ -206,12 +206,16 @@ final class IOSExtraWordInputOwner {
       let revision = snap.revision
       worker.async {
         let outcome = Result {
-          try self.multiWallet.withSelectedPayload(current: { !self.retired && self.storageUse.isCurrent }) { payload in
-            guard payload.count == IOSVaultQueries.payloadBytes, let base = payload.baseAddress else {
+          var prepared = VaultLifecycleResult()
+          try self.multiWallet.readRootRecordForRust { root in
+            guard !self.retired, self.storageUse.isCurrent else { throw IOSVaultFailure.cancelled }
+            guard let base = root.baseAddress, root.count == IOSWalletRootQueries.recordBytes else {
               throw IOSVaultFailure.storage
             }
-            return vault_extra_word_prepare(self.ticket, revision, base, payload.count, IOSMonotonicClock.milliseconds())
+            prepared = vault_extra_word_prepare_from_root(
+              self.ticket, revision, base, root.count, IOSMonotonicClock.milliseconds())
           }
+          return prepared
         }
         DispatchQueue.main.async {
           self.working = false
