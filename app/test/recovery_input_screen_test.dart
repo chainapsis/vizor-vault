@@ -471,6 +471,11 @@ void main() {
       expect(find.text(recoveryDictionary[0]), findsOneWidget);
       expect(field.controller.length, 2);
       await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(
+        find.byType(RecoveryEnteredWordsSheet, skipOffstage: false),
+        findsNothing,
+      );
       await tester.pumpAndSettle();
       expect(find.text('ab'), findsOneWidget);
       expect(input.submissions, 0);
@@ -517,6 +522,11 @@ void main() {
       final first = find.bySemanticsLabel('Recovery word 1');
       expect(tester.getSemantics(first).getSemanticsData().value, isEmpty);
       await tester.tap(first);
+      await tester.pump();
+      expect(
+        find.byType(RecoveryEnteredWordsSheet, skipOffstage: false),
+        findsNothing,
+      );
       await tester.pumpAndSettle();
       field = tester.widget<VaultSecretTextField>(
         find.byType(VaultSecretTextField),

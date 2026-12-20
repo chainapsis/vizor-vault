@@ -19,17 +19,7 @@ import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
 
-Future<Uint8List> _pixels(WidgetTester tester, GlobalKey boundary) async =>
-    (await tester.runAsync(() async {
-      final render =
-          boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      final image = await render.toImage();
-      try {
-        return (await image.toByteData())!.buffer.asUint8List();
-      } finally {
-        image.dispose();
-      }
-    }))!;
+import 'support/settings_pixels.dart';
 
 SemanticsProperties _properties(WidgetTester tester, Finder finder) =>
     tester.widget<Semantics>(finder).properties;
@@ -410,7 +400,7 @@ void main() {
           final toggle = vaultControl(VaultSemanticIds.settingsBiometrics);
           final back = vaultControl(VaultSemanticIds.actionBack);
           final geometry = tester.getRect(toggle);
-          final idle = await _pixels(tester, boundary);
+          final idle = await settingsPixels(tester, boundary);
           await tester.tap(toggle);
           await tester.pump(const Duration(milliseconds: 16));
           expect(mutations, 1);
@@ -422,7 +412,13 @@ void main() {
           expect(_properties(tester, toggle).enabled, isFalse);
           expect(tester.getRect(toggle), geometry);
           expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
-          expect(await _pixels(tester, boundary), orderedEquals(idle));
+          await expectPendingSwitch(
+            tester,
+            boundary,
+            toggle,
+            idle,
+            committed: false,
+          );
           expect(
             reads,
             1,
@@ -484,7 +480,7 @@ void main() {
           final back = vaultControl(VaultSemanticIds.actionBack);
           final geometry = tester.getRect(toggle);
           final backGeometry = tester.getRect(back);
-          final idle = await _pixels(tester, boundary);
+          final idle = await settingsPixels(tester, boundary);
           holdRead = true;
           await tester.tap(toggle);
           await tester.pump();
@@ -499,7 +495,13 @@ void main() {
             expect(tester.getRect(back), backGeometry);
             expect(find.byType(CircularProgressIndicator), findsNothing);
             if (elapsed == 16 || elapsed == 288) {
-              expect(await _pixels(tester, boundary), orderedEquals(idle));
+              await expectPendingSwitch(
+                tester,
+                boundary,
+                toggle,
+                idle,
+                committed: false,
+              );
             }
           }
           await tester.tap(toggle, warnIfMissed: false);
@@ -549,7 +551,7 @@ void main() {
       );
 
       testWidgets(
-        '${platform.name} experimental toggle keeps paint until native response $enabledAfterRead',
+        '${platform.name} experimental toggle dims its committed value until native response $enabledAfterRead',
         (tester) async {
           final rig = RetirementRig();
           final reply = Completer<Map<String, Object>>();
@@ -575,7 +577,7 @@ void main() {
           await tester.ensureVisible(toggle);
           await tester.pumpAndSettle();
           final geometry = tester.getRect(toggle);
-          final idle = await _pixels(tester, boundary);
+          final idle = await settingsPixels(tester, boundary);
           final back = vaultControl(VaultSemanticIds.actionBack);
           await tester.tap(toggle);
           await tester.pump();
@@ -586,7 +588,13 @@ void main() {
             expect(_properties(tester, back).enabled, isFalse);
             expect(tester.getRect(toggle), geometry);
             if (elapsed == 16 || elapsed == 288) {
-              expect(await _pixels(tester, boundary), orderedEquals(idle));
+              await expectPendingSwitch(
+                tester,
+                boundary,
+                toggle,
+                idle,
+                committed: false,
+              );
             }
             expect(find.byType(CircularProgressIndicator), findsNothing);
           }

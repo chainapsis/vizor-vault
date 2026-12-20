@@ -2867,28 +2867,28 @@ void _homeEntryRouteTests() {
           final page = tester.getRect(find.byType(UnifiedScanScreen));
           final frame = find.byKey(const ValueKey('scan-modal-card'));
           final initial = tester.getTopLeft(frame);
-          await tester.pump(const Duration(milliseconds: 225));
+          await tester.pump(const Duration(milliseconds: 110));
           expect(tester.getTopLeft(frame), initial);
           expect(tester.getRect(find.byType(UnifiedScanScreen)), page);
           expect(fixture.mounts, isEmpty);
           fixture.app.notifyListeners();
           await tester.pump();
-          await tester.pump(const Duration(milliseconds: 225));
+          await tester.pump(const Duration(milliseconds: 110));
           expect(tester.getTopLeft(frame), initial);
           expect(fixture.mounts, hasLength(1));
           expect(
             find.byKey(const ValueKey('mounted-test-camera')),
             findsOneWidget,
           );
-          final opacity = tester.widget<Opacity>(
+          final opacity = tester.widget<FadeTransition>(
             find
                 .ancestor(
                   of: find.byKey(const ValueKey('mounted-test-camera')),
-                  matching: find.byType(Opacity),
+                  matching: find.byKey(const ValueKey("scan-card-opacity")),
                 )
                 .first,
           );
-          expect(opacity.opacity, 1);
+          expect(opacity.opacity.value, 1);
           final closing = fixture.app.closeUnifiedScan();
           await tester.pump();
           await tester.pump();
@@ -2979,7 +2979,7 @@ void _homeEntryRouteTests() {
     });
 
     testWidgets(
-      'quick X before450ms closes the admitted owner without mounting a camera',
+      'quick X before 220 ms closes the admitted owner without mounting a camera',
       (tester) async {
         final fixture = await mount(tester);
         await fixture.app.openUnifiedScan();
@@ -3027,7 +3027,7 @@ void _homeEntryRouteTests() {
     );
 
     testWidgets(
-      'reduced motion fades the card without travel before mounting',
+      'reduced motion mounts once on an immediately opaque stationary card',
       (tester) async {
         final fixture = await mount(tester, reduced: true);
         await fixture.app.openUnifiedScan();
@@ -3035,15 +3035,24 @@ void _homeEntryRouteTests() {
         await tester.pump();
         final card = find.byKey(const ValueKey('scan-modal-card'));
         final rectangle = tester.getRect(card);
-        expect(fixture.mounts, isEmpty);
+        expect(fixture.mounts, hasLength(1));
         expect(
           find.byKey(const ValueKey('scan-entry-camera-placeholder')),
-          findsOneWidget,
+          findsNothing,
         );
-        await tester.pump(const Duration(milliseconds: 225));
+        expect(
+          tester
+              .widget<FadeTransition>(
+                find.byKey(const ValueKey('scan-card-opacity')),
+              )
+              .opacity
+              .value,
+          1,
+        );
+        await tester.pump(const Duration(milliseconds: 110));
         expect(tester.getRect(card), rectangle);
-        expect(fixture.mounts, isEmpty);
-        await tester.pump(const Duration(milliseconds: 225));
+        expect(fixture.mounts, hasLength(1));
+        await tester.pump(const Duration(milliseconds: 110));
         expect(tester.getRect(card), rectangle);
         expect(fixture.mounts, hasLength(1));
         expect(

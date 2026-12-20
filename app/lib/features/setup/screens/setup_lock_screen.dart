@@ -11,6 +11,7 @@ import '../../../core/copy/shell_copy.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/haptics.dart';
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/grouped.dart';
@@ -60,10 +61,10 @@ class SetupLockScreen extends StatelessWidget {
     backgroundColor: context.colors.canvas,
     // Reserve the progress bar, Continue dock and one scrollable choice.
     minimum: VaultTaskMinimum.withContent(context, 100),
-    child: _page(),
+    child: _page(context),
   );
 
-  Widget _page() => VaultIdentifiedSemantics(
+  Widget _page(BuildContext context) => VaultIdentifiedSemantics(
     identifier: VaultSemanticIds.screenSetupLock,
     child: StepScaffold(
       progress: SetupStage.lock.at(SetupLockProgress.unlockMethod),
@@ -100,22 +101,30 @@ class SetupLockScreen extends StatelessWidget {
                       ? null
                       : () => onMethodChanged!(SetupCredentialMethod.password),
                 ),
-                if (showShuffle ||
-                    biometricAvailability !=
-                        SetupBiometricAvailability.noHardware) ...[
-                  const SizedBox(height: 28),
-                  const SectionLabel('Extra security'),
-                  _SecurityChoices(
-                    shuffle: showShuffle ? shuffle : null,
-                    shuffleError: shuffleError,
-                    onShuffleRetry: onShuffleRetry,
-                    onShuffleChanged: onShuffleChanged,
-                    name: biometricName,
-                    availability: biometricAvailability,
-                    value: useBiometrics,
-                    onChanged: onUseBiometricsChanged,
-                  ),
-                ],
+                _SecurityExpansion(
+                  child:
+                      showShuffle ||
+                          biometricAvailability !=
+                              SetupBiometricAvailability.noHardware
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const SizedBox(height: 28),
+                            const SectionLabel('Extra security'),
+                            _SecurityChoices(
+                              shuffle: showShuffle ? shuffle : null,
+                              shuffleError: shuffleError,
+                              onShuffleRetry: onShuffleRetry,
+                              onShuffleChanged: onShuffleChanged,
+                              name: biometricName,
+                              availability: biometricAvailability,
+                              value: useBiometrics,
+                              onChanged: onUseBiometricsChanged,
+                            ),
+                          ],
+                        )
+                      : const SizedBox.shrink(),
+                ),
               ],
             ),
           ),
@@ -173,7 +182,10 @@ class _MethodChoice extends StatelessWidget {
     );
     final radio = Opacity(
       opacity: opacity,
-      child: Container(
+      child: AnimatedContainer(
+        duration: VaultMotion.reduced(context)
+            ? Duration.zero
+            : VaultMotion.press,
         width: 24,
         height: 24,
         decoration: BoxDecoration(
@@ -218,7 +230,10 @@ class _MethodChoice extends StatelessWidget {
                 },
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 100),
-            child: DecoratedBox(
+            child: AnimatedContainer(
+              duration: VaultMotion.reduced(context)
+                  ? Duration.zero
+                  : VaultMotion.press,
               decoration: ShapeDecoration(
                 color: c.surface,
                 shadows: VaultShadows.raised(c),
@@ -410,18 +425,11 @@ class _SecurityChoices extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (id == VaultSemanticIds.setupPinShuffle)
-                    VaultSettingsToggle(
-                      value: selected,
-                      available: available,
-                      onChanged: flip,
-                    )
-                  else
-                    Switch.adaptive(
-                      value: selected,
-                      onChanged: flip,
-                      activeTrackColor: c.ok,
-                    ),
+                  VaultSettingsToggle(
+                    value: selected,
+                    available: available && flip != null,
+                    onChanged: flip,
+                  ),
                 ],
               ),
               Text(
@@ -434,4 +442,19 @@ class _SecurityChoices extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SecurityExpansion extends StatelessWidget {
+  const _SecurityExpansion({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => VaultMotion.reduced(context)
+      ? child
+      : AnimatedSize(
+          alignment: Alignment.topCenter,
+          duration: VaultMotion.disclosure,
+          curve: VaultMotion.easeOut,
+          child: child,
+        );
 }

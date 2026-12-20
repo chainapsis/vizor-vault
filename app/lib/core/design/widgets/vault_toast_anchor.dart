@@ -23,6 +23,7 @@ class _VaultToastAnchorState extends State<VaultToastAnchor> {
   Route<dynamic>? _route;
   bool _current = true;
   bool _scheduled = false;
+  ScrollPosition? _position;
 
   @override
   void didChangeDependencies() {
@@ -36,7 +37,17 @@ class _VaultToastAnchorState extends State<VaultToastAnchor> {
     _current =
         (ModalRoute.isCurrentOf(context) ?? true) &&
         TickerMode.valuesOf(context).enabled;
+    final position = _current ? Scrollable.maybeOf(context)?.position : null;
+    if (position != _position) {
+      _position?.removeListener(_onScroll);
+      _position = position;
+      position?.addListener(_onScroll);
+    }
     _measure();
+  }
+
+  void _onScroll() {
+    if (_host?._visible != null && _route == _host?._route) _measure();
   }
 
   void _measure() {
@@ -56,6 +67,7 @@ class _VaultToastAnchorState extends State<VaultToastAnchor> {
 
   @override
   void dispose() {
+    _position?.removeListener(_onScroll);
     _host?.removeAnchor(this);
     super.dispose();
   }

@@ -267,7 +267,10 @@ void main() {
     await tester.pumpAndSettle();
     navigator.currentState!.pop();
     await tester.pump();
-    expect(tester.widget<Opacity>(descendant(Opacity)).opacity, 1);
+    expect(
+      tester.widget<FadeTransition>(descendant(FadeTransition)).opacity.value,
+      1,
+    );
     await tester.pumpAndSettle();
     navigator.currentState!.push(
       PageRouteBuilder<void>(
@@ -279,7 +282,10 @@ void main() {
     await tester.pumpAndSettle();
     navigator.currentState!.pop();
     await tester.pump();
-    expect(tester.widget<Opacity>(descendant(Opacity)).opacity, lessThan(1));
+    expect(
+      tester.widget<FadeTransition>(descendant(FadeTransition)).opacity.value,
+      lessThan(1),
+    );
     expect(
       tester
           .widget<Transform>(descendant(Transform))
@@ -289,6 +295,9 @@ void main() {
       lessThan(0),
     );
     await tester.pumpAndSettle();
-    expect(tester.widget<Opacity>(descendant(Opacity)).opacity, 1);
+    expect(
+      tester.widget<FadeTransition>(descendant(FadeTransition)).opacity.value,
+      1,
+    );
   });
 }

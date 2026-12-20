@@ -8,6 +8,7 @@ import '../../copy/screen_copy.dart';
 import '../../copy/shell_copy.dart';
 import '../accessibility/vault_semantic_ids.dart';
 import '../motion/vault_motion.dart';
+import '../theme/design_tokens.dart' show VaultMotion;
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import 'pressable.dart';
@@ -218,6 +219,7 @@ class StepScaffold extends StatelessWidget {
     final barHeight = _TopBar.heightFor(context, barTitle);
     final under = topInset + barHeight;
     final contentRevealStart = revealIndex;
+    final pushedBody = VaultPageTransition.pushedBodyOf(context);
     final page = Actions(
       actions: <Type, Action<Intent>>{
         EditableTextTapOutsideIntent:
@@ -298,10 +300,19 @@ class StepScaffold extends StatelessWidget {
                                                 for (final (index, child)
                                                     in content.indexed)
                                                   Reveal(
-                                                    index:
-                                                        contentRevealStart +
-                                                        index,
-                                                    enabled: animateContent,
+                                                    index: pushedBody == null
+                                                        ? contentRevealStart +
+                                                              index
+                                                        : 0,
+                                                    enabled:
+                                                        pushedBody ??
+                                                        animateContent,
+                                                    duration: pushedBody == null
+                                                        ? VaultMotion.entrance
+                                                        : VaultMotion.page,
+                                                    offset: pushedBody == null
+                                                        ? 10
+                                                        : 12,
                                                     child: child,
                                                   ),
                                               ],

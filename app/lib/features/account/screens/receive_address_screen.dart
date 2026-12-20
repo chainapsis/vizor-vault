@@ -69,12 +69,12 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
   final _shieldedTextKey = GlobalKey();
   Size? _concealedSize;
   double? _concealedTextHeight;
-  static const _pageCurve = Cubic(0.32, 0.72, 0, 1);
+  static const _pageCurve = VaultMotion.drawer;
 
   /// 0 is the shielded page and 1 the Quantum-Safe one, also under a finger.
   late final _page = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 300),
+    duration: VaultMotion.addressPage,
     value: controller.receiveQuantumSafe ? 1 : 0,
   );
   bool _rotating = false;
@@ -254,7 +254,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                                 display,
                                 wallet,
                                 bounds,
-                                0,
+                                kAlwaysDismissedAnimation,
                               ),
                             ),
                           ),
@@ -274,14 +274,10 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                             setState(() => _availableDisplayId = id);
                           }
                         },
-                        child: TweenAnimationBuilder<double>(
-                          tween: Tween(begin: 0, end: 1),
-                          duration: VaultMotion.reduced(context)
-                              ? VaultMotion.quick
-                              : VaultMotion.entrance,
-                          curve: VaultMotion.easeOut,
-                          builder: (_, opacity, _) =>
-                              _pages(context, display, wallet, bounds, opacity),
+                        child: _AddressEntrance(
+                          key: ValueKey(id),
+                          builder: (fade) =>
+                              _pages(context, display, wallet, bounds, fade),
                         ),
                       ),
                     )
@@ -295,7 +291,13 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                     )
                   else if (controller.accountBusy && _concealedSize != null)
                     // Keep only public surfaces and geometry after retirement.
-                    _pages(context, null, wallet, bounds, 0)
+                    _pages(
+                      context,
+                      null,
+                      wallet,
+                      bounds,
+                      kAlwaysDismissedAnimation,
+                    )
                   else if (controller.accountBusy && !showRetry)
                     const Center(child: Text('Preparing address…')),
                   if (display != null || _concealedSize != null) ...[
@@ -353,7 +355,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
     AccountDisplay? display,
     String wallet,
     BoxConstraints bounds,
-    double opacity,
+    Animation<double> opacity,
   ) {
     Widget page(bool quantumSafe) => _addressBody(
       context,
@@ -381,7 +383,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
     BuildContext context,
     AccountDisplay? display,
     String wallet, {
-    required double opacity,
+    required Animation<double> opacity,
     required double availableHeight,
     required bool quantumSafe,
   }) {
@@ -448,7 +450,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                         excludeSemantics: true,
                         child: KeyedSubtree(
                           key: quantumSafe ? null : _shieldedTextKey,
-                          child: Opacity(
+                          child: FadeTransition(
                             opacity: opacity,
                             child: AddressBlock(address),
                           ),
@@ -463,16 +465,58 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
   }
 
   static const _largePlate = 312.0;
-  Widget _qr(AccountDisplay display, List<QrFrame> frames, double opacity) =>
-      QrFramePlayer(
-        frames: frames,
-        isClosed: () => display.isClosed,
-        label: ScreenCopy.addressQr,
-        maxSide: _largePlate,
-        quietZoneInPlate: true,
-        platePadding: 12,
-        semanticsIdentifierForPosition: (_) =>
-            VaultSemanticIds.receiveAddressQr,
-        frameOpacity: opacity,
-      );
+  Widget _qr(
+    AccountDisplay display,
+    List<QrFrame> frames,
+    Animation<double> opacity,
+  ) => QrFramePlayer(
+    frames: frames,
+    isClosed: () => display.isClosed,
+    label: ScreenCopy.addressQr,
+    maxSide: _largePlate,
+    quietZoneInPlate: true,
+    platePadding: 12,
+    semanticsIdentifierForPosition: (_) => VaultSemanticIds.receiveAddressQr,
+    frameFade: opacity,
+  );
+}
+
+/// Share one entrance clock between the matrix and text, leaving the public
+/// plate and page geometry fixed. Never retain a replaced display.
+class _AddressEntrance extends StatefulWidget {
+  const _AddressEntrance({super.key, required this.builder});
+  final Widget Function(Animation<double>) builder;
+
+  @override
+  State<_AddressEntrance> createState() => _AddressEntranceState();
+}
+
+class _AddressEntranceState extends State<_AddressEntrance>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: VaultMotion.entrance,
+  );
+  late final _fade = _controller.drive(CurveTween(curve: VaultMotion.easeOut));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = VaultMotion.reduced(context);
+    if (_controller.isDismissed && !_controller.isAnimating) {
+      _controller.duration = reduced ? VaultMotion.quick : VaultMotion.entrance;
+      _controller.forward();
+    } else if (reduced) {
+      _controller.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_fade);
 }

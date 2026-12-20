@@ -19,6 +19,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 
 import 'support/account_avatar_fakes.dart';
+import 'support/settings_pixels.dart';
 import 'support/custody_fakes.dart';
 import 'support/credential_terminal_fixture.dart';
 import 'support/passphrase_fakes.dart';
@@ -59,18 +60,6 @@ final class _HeldPreference implements ExperimentalSettingClient {
   }
 }
 
-Future<Uint8List> _pixels(WidgetTester tester, GlobalKey boundary) async =>
-    (await tester.runAsync(() async {
-      final render =
-          boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      final image = await render.toImage();
-      try {
-        return (await image.toByteData())!.buffer.asUint8List();
-      } finally {
-        image.dispose();
-      }
-    }))!;
-
 void main() {
   setUpAll(() async {
     await loadCaptureFonts();
@@ -83,7 +72,7 @@ void main() {
     for (final wait in [64, 384]) {
       for (final committed in [false, true]) {
         testWidgets(
-          'Policy switch keeps pending paint ${platform.name} ${wait}ms commit=$committed',
+          'Policy switch dims only the committed control ${platform.name} ${wait}ms commit=$committed',
           (tester) async {
             binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
             tester.view.physicalSize = const Size(400, 1000);
@@ -166,7 +155,7 @@ void main() {
             final before = properties(tile);
             final geometry = tester.getRect(tile);
             final otherGeometry = tester.getRect(other);
-            final idle = await _pixels(tester, boundary);
+            final idle = await settingsPixels(tester, boundary);
             Future<void> capture(String phase) async {
               if (wait != 64 || committed) return;
               await captureDesignSurface(
@@ -220,10 +209,12 @@ void main() {
               expect(properties(back).enabled, isFalse);
               expect(properties(back).onTap, isNull);
               if (elapsed == 16 || elapsed == 288) {
-                expect(
-                  await _pixels(tester, boundary),
-                  orderedEquals(idle),
-                  reason: 'Pending preserves committed switch, label and Back pixels',
+                await expectPendingSwitch(
+                  tester,
+                  boundary,
+                  tile,
+                  idle,
+                  committed: before.toggled!,
                 );
               }
               expect(find.byType(CircularProgressIndicator), findsNothing);

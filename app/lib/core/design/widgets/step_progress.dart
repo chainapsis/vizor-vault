@@ -126,7 +126,7 @@ class _StepProgressState extends State<StepProgress> {
         tween: Tween(begin: from, end: target),
         duration: VaultMotion.reduced(context)
             ? Duration.zero
-            : const Duration(milliseconds: 520),
+            : VaultMotion.stepProgress,
         curve: VaultMotion.easeOut,
         builder: (context, value, _) {
           if (history != null) history.progress = value;

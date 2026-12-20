@@ -175,7 +175,7 @@ class _AddressKindSwitch extends StatelessWidget {
           child: AnimatedDefaultTextStyle(
             duration: VaultMotion.reduced(context)
                 ? Duration.zero
-                : const Duration(milliseconds: 160),
+                : VaultMotion.shortFade,
             curve: Curves.easeOut,
             style: styleFor(selected),
             child: Text(label, textAlign: TextAlign.center),
@@ -227,7 +227,7 @@ class _AddressKindSwitch extends StatelessWidget {
                 AnimatedPositioned(
                   duration: VaultMotion.reduced(context)
                       ? Duration.zero
-                      : const Duration(milliseconds: 160),
+                      : VaultMotion.shortFade,
                   curve: Curves.easeOut,
                   top: 0,
                   bottom: 0,

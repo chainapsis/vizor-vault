@@ -1,4 +1,5 @@
 import '../../../core/design/widgets/review_currency.dart';
+import '../../../core/design/motion/vault_motion.dart';
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -250,11 +251,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final route = PageRouteBuilder<void>(
       transitionDuration: Duration.zero,
       reverseTransitionDuration: Duration.zero,
+      allowSnapshotting: false,
       pageBuilder: (context, _, _) => themes.wrap(
         ListenableBuilder(
           listenable: owner,
           builder: (context, _) => current()
-              ? page(() => Navigator.of(context).pop())
+              ? VaultPageTransition(
+                  identity: owner,
+                  animateInitial: true,
+                  child: page(() => Navigator.of(context).pop()),
+                )
               : const Scaffold(),
         ),
       ),

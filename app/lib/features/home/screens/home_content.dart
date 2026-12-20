@@ -608,6 +608,8 @@ class _HomeContentState extends State<HomeContent>
         });
   }
 
+  (Size, TextScaler, _Stage, EdgeInsets)? _slotLayout;
+
   void _measureSlot() {
     if (!mounted) return;
     final slot = _renderedSlot();
@@ -844,7 +846,7 @@ class _HomeContentState extends State<HomeContent>
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _measureSlot());
+
     // The lock is lit for the look file's light grey; in dark mode the page
     // follows the app instead.
     final background = c.isDark ? c.canvas : (_look?.background ?? c.canvas);
@@ -864,6 +866,18 @@ class _HomeContentState extends State<HomeContent>
           body: LayoutBuilder(
             builder: (context, constraints) {
               _viewport = constraints.biggest;
+              final layout = (
+                _viewport,
+                MediaQuery.textScalerOf(context),
+                _stage,
+                MediaQuery.paddingOf(context),
+              );
+              if (_slotLayout != layout) {
+                _slotLayout = layout;
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => _measureSlot(),
+                );
+              }
               final locked = _stage == _Stage.locked;
               return Semantics(
                 container: locked,

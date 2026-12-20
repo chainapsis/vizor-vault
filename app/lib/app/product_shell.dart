@@ -265,8 +265,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       _seenSetupSerial = controller.setupCompletionSerial;
       if (controller.stage == AppStage.shell) {
         setState(() {
-          _entrySerial = _seenSetupSerial;
           _showHomeIntroduction = controller.setupCompletedFirstWallet;
+          _entrySerial = _showHomeIntroduction ? 0 : _seenSetupSerial;
         });
       }
     }
@@ -902,7 +902,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                       !controller.showingAdditionIntroduction) ||
                   controller.stage == AppStage.phraseView ||
                   controller.setupFlow.active ||
-                  (controller.stage == AppStage.shell && _entrySerial != 0) ||
+                  (controller.stage == AppStage.shell &&
+                      (_entrySerial != 0 || _showHomeIntroduction)) ||
                   _pageIdentity == 'shared-scan' ||
                   _pageIdentity == 'response-exit' ||
                   (controller.stage == AppStage.requestReview &&

@@ -29,12 +29,14 @@ class Reveal extends StatefulWidget {
     super.key,
     required this.child,
     this.index = 0,
+    this.duration = VaultMotion.entrance,
     this.offset = 10,
     this.enabled = true,
   });
 
   final Widget child;
   final int index;
+  final Duration duration;
   final double offset;
   final bool enabled;
 
@@ -93,7 +95,7 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
     }
     final reduced = _reduced ?? false;
     _controller
-      ..duration = reduced ? VaultMotion.quick : VaultMotion.entrance
+      ..duration = reduced ? VaultMotion.quick : widget.duration
       ..value = 0;
     final delay = reduced ? Duration.zero : VaultMotion.stagger * widget.index;
     if (delay == Duration.zero) {
@@ -115,19 +117,22 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
     super.dispose();
   }
 
+  late final _opacity = _controller.drive(
+    CurveTween(curve: VaultMotion.easeOut),
+  );
+
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _controller,
-    child: widget.child,
-    builder: (context, child) {
-      final progress = VaultMotion.easeOut.transform(_controller.value);
-      final from = _returning ? -widget.offset : widget.offset;
-      final dy = (_reduced ?? false) ? 0.0 : (1 - progress) * from;
-      return Opacity(
-        opacity: progress,
-        alwaysIncludeSemantics: true,
-        child: Transform.translate(offset: Offset(0, dy), child: child),
-      );
-    },
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: _opacity,
+    alwaysIncludeSemantics: true,
+    child: AnimatedBuilder(
+      animation: _opacity,
+      child: widget.child,
+      builder: (_, child) {
+        final from = _returning ? -widget.offset : widget.offset;
+        final dy = (_reduced ?? false) ? 0.0 : (1 - _opacity.value) * from;
+        return Transform.translate(offset: Offset(0, dy), child: child);
+      },
+    ),
   );
 }

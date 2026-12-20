@@ -138,6 +138,7 @@ class VaultPageTransition extends StatefulWidget {
     this.animate = true,
     this.instant = false,
     this.fadePage = true,
+    this.animateInitial = false,
   });
 
   final Object identity;
@@ -147,6 +148,11 @@ class VaultPageTransition extends StatefulWidget {
 
   /// Pages with their own content reveal keep their viewport opaque.
   final bool fadePage;
+  final bool animateInitial;
+
+  /// A pushed settings body enters inside the stationary navigation bar.
+  static bool? pushedBodyOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_PageEntryScope>()?.pushedBody;
 
   static bool entryCompleteOf(BuildContext context) =>
       context
@@ -168,6 +174,11 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
     super.initState();
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    _reveal =
+        widget.animateInitial &&
+        widget.animate &&
+        !widget.instant &&
+        _foreground;
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -205,14 +216,23 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
     child: _PageEntryScope(
       foreground: _foreground,
       reveal: _reveal,
+      pushedBody: widget.animateInitial && !widget.fadePage
+          ? _reveal && !VaultMotion.reduced(context)
+          : null,
       child: ColoredBox(
         color: _reveal
             ? Theme.of(context).scaffoldBackgroundColor
             : Colors.transparent,
         // A fade policy change must not remount an otherwise retained page.
         child: Reveal(
-          enabled: widget.fadePage && _reveal,
-          offset: 0,
+          enabled:
+              widget.fadePage &&
+              _reveal &&
+              !(widget.animateInitial && VaultMotion.reduced(context)),
+          duration: widget.animateInitial
+              ? VaultMotion.page
+              : VaultMotion.entrance,
+          offset: widget.animateInitial && widget.fadePage ? 12 : 0,
           child: widget.child,
         ),
       ),
@@ -224,15 +244,19 @@ class _PageEntryScope extends InheritedWidget {
   const _PageEntryScope({
     required this.foreground,
     required this.reveal,
+    required this.pushedBody,
     required super.child,
   });
 
   final bool foreground;
   final bool reveal;
+  final bool? pushedBody;
 
   @override
   bool updateShouldNotify(_PageEntryScope oldWidget) =>
-      foreground != oldWidget.foreground || reveal != oldWidget.reveal;
+      foreground != oldWidget.foreground ||
+      reveal != oldWidget.reveal ||
+      pushedBody != oldWidget.pushedBody;
 }
 
 /// Shared layouts stagger their reading regions on an ordinary route entry.

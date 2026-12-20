@@ -92,18 +92,18 @@ class _RecoveryWordStackState extends State<RecoveryWordStack>
 
   Widget _plate(BuildContext context, double delta) => _shift(
     delta,
-    Opacity(
-      opacity: (delta < 0 ? 1 + delta / .45 : 3 - delta).clamp(0.0, 1.0),
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: Color.lerp(
-            context.colors.surface,
-            context.colors.surfacePressed,
-            (delta / 2).clamp(0.0, 1.0),
-          ),
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
+    DecoratedBox(
+      decoration: ShapeDecoration(
+        color:
+            Color.lerp(
+              context.colors.surface,
+              context.colors.surfacePressed,
+              (delta / 2).clamp(0.0, 1.0),
+            )!.withValues(
+              alpha: (delta < 0 ? 1 + delta / .45 : 3 - delta).clamp(0.0, 1.0),
+            ),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(20),
         ),
       ),
     ),
