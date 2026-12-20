@@ -460,9 +460,8 @@ extension IOSVaultCoordinator {
         }
         switch result {
         case .success:
-          let step = relay.revealStep(ticket: slotTicket, step: VAULT_REVEAL_STEP_AUTHORIZED)
-          guard step.status == 0, step.ticket == slotTicket, step.reply == VAULT_PROTECTED_OUTCOME_NONE else {
-            self.requests.retire(operation, failure: .cancelled); return
+          if let failure = relay.authorizeReveal(ticket: slotTicket) {
+            self.requests.retire(operation, failure: failure); return
           }
           dispatchExport()
         case .failure(let failure):

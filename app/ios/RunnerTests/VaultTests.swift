@@ -9020,6 +9020,59 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(context.coordinator.hasCleanupFault)
   }
 
+  #if DEBUG && targetEnvironment(simulator)
+  private func checkRevealStorageFault(_ method: String, stage: IOSRustProtectedRelay.TestRefusal,
+                                       outcome: UInt32) throws {
+    let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
+      sessions: sessions, admission: admission)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let work = IOSTestPrivateWork()
+    work.realRustKind = VAULT_WORK_CREDENTIAL
+    let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { kind in
+      if kind == VAULT_WORK_CREDENTIAL { return work }
+      return IOSRustPrivateWork(kind: kind)
+    }, testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, messenger)
+    defer { onMain { context.close() } }
+    awaitPrivacyTuple(messenger)
+    installFixedSelectedReauthorization(on: coordinator, store: store,
+      slotTicket: { [weak bridge] in bridge?.testRustProtectedRelay.activeTicket ?? 0 },
+      onAdmit: { [weak bridge] in bridge?.testRustCredentialRelay.didAdmitParent() })
+    onMain { bridge.testRustProtectedRelay.testRevealRefusal = (stage, outcome) }
+    let arguments: [String: Any] = ["version": 1, "id": String(repeating: "e", count: 64)]
+    let reply = bridgeCall(messenger, method, arguments)
+    XCTAssertEqual((reply as? FlutterError)?.code, "vault_storage")
+    XCTAssertTrue(coordinator.storageGate.hasCleanupFault)
+    XCTAssertTrue(work.faulted, "Unconfirmed private work must fault before ending")
+    XCTAssertTrue(work.pending.isEmpty)
+    XCTAssertEqual(sessions.pqAccountQrCalls, 0)
+    onMain {
+      XCTAssertNil(bridge.testRustProtectedRelay.testRevealRefusal, "The requested stage must run")
+      XCTAssertFalse(bridge.hasPrivateAccountDisplay)
+    }
+    try store.lockUntilSettled()
+  }
+
+  func testPlainRevealAuthorizationStorageFault() throws {
+    try checkRevealStorageFault("revealAccount", stage: .authorization, outcome: VAULT_PROTECTED_OUTCOME_STORAGE)
+  }
+
+  func testQuantumRevealAuthorizationCleanupUncertain() throws {
+    try checkRevealStorageFault("revealQuantumSafeAccount", stage: .authorization,
+                                outcome: VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN)
+  }
+
+  func testNonPlainRevealStoreStorageFault() throws {
+    try checkRevealStorageFault("revealReceiveAddress", stage: .store, outcome: VAULT_PROTECTED_OUTCOME_STORAGE)
+  }
+
+  func testNonPlainRevealReadCleanupUncertain() throws {
+    try checkRevealStorageFault("revealReceiveAddress", stage: .read, outcome: VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN)
+  }
+  #endif
+
   func testBridgeQuantumSafeAccountRefusalPublishesNoDisplay() throws {
     let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(

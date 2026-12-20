@@ -91,7 +91,33 @@ final class IOSRustProtectedRelay {
     }
     return res
   }
+  #if DEBUG && targetEnvironment(simulator)
+  enum TestRefusal { case authorization, store, read }
+  var testRevealRefusal: (stage: TestRefusal, outcome: UInt32)?
+  private func refusal(_ stage: TestRefusal, ticket: UInt64) -> VaultLifecycleResult? {
+    guard let fault = testRevealRefusal, fault.stage == stage,
+          fault.outcome == VAULT_PROTECTED_OUTCOME_STORAGE ||
+          fault.outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN else { return nil }
+    testRevealRefusal = nil
+    var result = VaultLifecycleResult()
+    result.ticket = ticket
+    result.reply = fault.outcome
+    return result
+  }
+  #endif
+
+  func authorizeReveal(ticket: UInt64) -> IOSVaultFailure? {
+    let step = revealStep(ticket: ticket, step: VAULT_REVEAL_STEP_AUTHORIZED)
+    guard step.status == 0, step.ticket == ticket, step.reply == VAULT_PROTECTED_OUTCOME_NONE else {
+      return Self.revealFailure(status: step.status, outcome: step.reply)
+    }
+    return nil
+  }
+
   func revealStep(ticket: UInt64, step: UInt32) -> VaultLifecycleResult {
+    #if DEBUG && targetEnvironment(simulator)
+    if step == VAULT_REVEAL_STEP_AUTHORIZED, let result = refusal(.authorization, ticket: ticket) { return result }
+    #endif
     let res = vault_protected_reveal_step(ticket, step, nowMs()); applyResult(res); return res
   }
   static func revealFailure(status: UInt32, outcome: UInt32) -> IOSVaultFailure {
@@ -112,6 +138,9 @@ final class IOSRustProtectedRelay {
   }
 
   func storeReveal(ticket: UInt64, bytes: UnsafeBufferPointer<UInt8>) -> VaultLifecycleResult {
+    #if DEBUG && targetEnvironment(simulator)
+    if let result = refusal(.store, ticket: ticket) { return result }
+    #endif
     let res = vault_protected_reveal_store(ticket, bytes.baseAddress, bytes.count, nowMs())
     applyResult(res); return res
   }
@@ -119,6 +148,9 @@ final class IOSRustProtectedRelay {
   /// Reads the reveal payload at most once. The returned buffer MUST be
   /// zeroized by the caller after rendering display output.
   func readRevealOnce(ticket: UInt64, maxBytes: Int) -> (status: UInt32, outcome: UInt32, payload: IOSWalletBytes?) {
+    #if DEBUG && targetEnvironment(simulator)
+    if let result = refusal(.read, ticket: ticket) { return (result.status, result.reply, nil) }
+    #endif
     let cap = max(0, min(maxBytes, Self.largeRevealMaxBytes))
     let buffer = IOSWalletBytes(count: cap)
     var written: Int = 0
