@@ -89,7 +89,8 @@ final class IOSExtraWordInputOwner {
 
   static func outcomeFailure(_ outcome: UInt32) -> IOSVaultFailure {
     switch outcome {
-    case VAULT_EXTRA_WORD_OUTCOME_CANCELLED, VAULT_EXTRA_WORD_OUTCOME_STALE: return .cancelled
+    case VAULT_EXTRA_WORD_OUTCOME_CANCELLED, VAULT_EXTRA_WORD_OUTCOME_STALE,
+         VAULT_EXTRA_WORD_OUTCOME_CLOSED, VAULT_EXTRA_WORD_OUTCOME_ABSENT: return .cancelled
     case VAULT_EXTRA_WORD_OUTCOME_BUSY: return .busy
     case VAULT_EXTRA_WORD_OUTCOME_INACTIVE: return .inactive
     case VAULT_EXTRA_WORD_OUTCOME_EXPIRED: return .expired

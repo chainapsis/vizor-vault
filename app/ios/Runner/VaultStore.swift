@@ -34,6 +34,22 @@ final class IOSVaultCoordinator {
   private let worker = DispatchQueue(label: "com.keplr.vizor.vault.protected-vault")
   private let lifecycle = OperationLifecycle()
   private var viewingBootstrap: ViewingBootstrapState = .unattempted
+  private(set) lazy var protectedRelay = IOSRustProtectedRelay(
+    worker: worker,
+    effects: .init(
+      acquireRoot: { [weak self] in
+        guard let self else { throw IOSVaultFailure.unavailable }
+        let owner = try self.storageGate.reserveOwner()
+        do {
+          let use = try owner.acquireUse()
+          return (owner, use)
+        } catch {
+          owner.close(); throw error
+        }
+      },
+      applyResult: { [weak self] result in self?.lifecycleDriver.apply(result) },
+      wake: { [weak self] in _ = self?.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) }
+    ))
   private var networkActivation: NetworkActivation?
   private var selectedReauthorization: SelectedReauthorizationHandler?
   private var selectedVerification: SelectedVerificationHandler?
@@ -180,6 +196,9 @@ final class IOSVaultCoordinator {
     expectedSelectionSession: IOSWalletSelectionSession,
     current: @escaping () -> Bool,
     diagnostics: IOSPhraseDiagnosticTrace? = nil,
+    workEffects: IOSPrivateWorkEffects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+    facts: UInt32? = nil,
+    shareWork: @escaping (IOSPrivateWorkRegistration) -> Void = { _ in },
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
     precondition(Thread.isMainThread)
@@ -195,6 +214,7 @@ final class IOSVaultCoordinator {
     let root: IOSVaultStorageGate.Owner
     do { root = try storageGate.reserveOwner() }
     catch { completion(.failure((error as? IOSVaultFailure) ?? .busy)); return }
+    let admissionFacts = facts ?? (lifetime.admissionFailure == nil ? VAULT_FACT_FOREGROUND : 0)
     diagnostics?.mark("inventory")
     let scope = NetworkActivation(
       target: target, owner: root, epoch: vault_network_state().epoch,
@@ -241,6 +261,26 @@ final class IOSVaultCoordinator {
         do { let value = try staged.get(); observation = value.0; scope.generation = value.1 }
         catch { finish(.failure((error as? IOSVaultFailure) ?? .storage)); return }
         guard let generation = scope.generation else { finish(.failure(.storage)); return }
+        // Bind the source above before Rust captures its generation. Only
+        // this exact work ticket may authorize, prepare or commit the target.
+        guard let work = workEffects.begin(VAULT_WORK_CREDENTIAL, retire: { [weak self, weak scope] _ in
+          guard let self, let scope, self.networkActivation === scope,
+                let ticket = scope.owner.privateWork?.ticket else { return }
+          _ = self.protectedRelay.cancelSwitch(ticket: ticket, reason: VAULT_PROTECTED_REASON_BACKGROUND)
+        }) else { finish(.failure(.busy)); return }
+        let begun = self.protectedRelay.beginSwitch(ticket: work.ticket, target: target.rawValue, facts: admissionFacts) {
+          [weak self] snap in
+          if snap.outcome == VAULT_PROTECTED_OUTCOME_STORAGE || snap.outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN {
+            self?.storageGate.block()
+          }
+        }
+        guard begun.status == 0, begun.reply == VAULT_PROTECTED_OUTCOME_NONE else {
+          let fault = begun.reply == VAULT_PROTECTED_OUTCOME_STORAGE || begun.reply == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+          if !work.end(confirmed: !fault) { root.block() }
+          finish(.failure(fault ? .storage : .busy)); return
+        }
+        root.privateWork = work
+        shareWork(work)
         func beginTarget() {
           guard self.networkActivation === scope, scope.current(), scope.owner.isCurrent,
                 self.now() < scope.deadline else { finish(.failure(.cancelled)); return }
@@ -262,6 +302,8 @@ final class IOSVaultCoordinator {
           guard begun.status == 0 else { finish(.failure(begun.status == VaultStatusCode.pending ? .busy : .native)); return }
           scope.clearToken()
           scope.token = begun.token
+          let stage = begun.requires_read == 0 ? VAULT_SWITCH_STEP_STAGED_CACHED : VAULT_SWITCH_STEP_STAGED_READ
+          guard self.advanceSwitch(scope, stage) else { finish(.failure(.cancelled)); return }
           if begun.requires_read == 0 { finish(.success(())); return }
           guard observation.state == .locked, let ticket = self.lifetime.reserve(deadline: scope.deadline) else {
             finish(.failure(.busy)); return
@@ -295,7 +337,11 @@ final class IOSVaultCoordinator {
         authorize(request) { outcome in
           guard self.networkActivation === scope else { return }
           switch outcome {
-          case .success: beginTarget()
+          case .success:
+            guard self.advanceSwitch(scope, VAULT_SWITCH_STEP_AUTHORIZED) else {
+              finish(.failure(.native)); return
+            }
+            beginTarget()
           case .failure(let failure): finish(.failure(failure))
           }
         }
@@ -303,11 +349,31 @@ final class IOSVaultCoordinator {
     }
   }
 
+  private func advanceSwitch(_ scope: NetworkActivation, _ step: UInt32,
+                             status: UInt32 = VAULT_SWITCH_STEP_STATUS_OK) -> Bool {
+    guard let ticket = scope.owner.privateWork?.ticket else { return false }
+    let result = protectedRelay.switchStep(ticket: ticket, step: step, status: status)
+    return result.status == 0 && result.ticket == ticket &&
+      (result.reply == VAULT_PROTECTED_OUTCOME_NONE || result.reply == VAULT_PROTECTED_OUTCOME_COMPLETED)
+  }
+
   private func finishNetworkActivation(_ scope: NetworkActivation, outcome: Result<Void, IOSVaultFailure>,
                                        diagnostics: IOSPhraseDiagnosticTrace?, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     guard networkActivation === scope else { return }
     var outcome = outcome
+    let work = scope.owner.privateWork
+    if let work {
+      let snap = vault_protected_switch_snapshot(work.ticket)
+      if snap.phase == VAULT_SWITCH_PHASE_PREPARING || snap.phase == VAULT_SWITCH_PHASE_CANCELLING {
+        let ok: Bool
+        if case .success = outcome { ok = true } else { ok = false }
+        if !advanceSwitch(scope, VAULT_SWITCH_STEP_PREPARED,
+                          status: ok ? VAULT_SWITCH_STEP_STATUS_OK : VAULT_SWITCH_STEP_STATUS_FAILED), ok {
+          outcome = .failure(.cancelled)
+        }
+      }
+    }
     if case .success = outcome {
       do {
         guard scope.owner.isCurrent, scope.current(), lifetime.admissionFailure == nil,
@@ -324,7 +390,11 @@ final class IOSVaultCoordinator {
         guard binding.withBytes({ proposed in
           generation.withBytes { $0.elementsEqual(proposed) }
         }) else { throw IOSVaultFailure.custodyCorrupt }
+        guard advanceSwitch(scope, VAULT_SWITCH_STEP_COMMIT_BEGIN) else { throw IOSVaultFailure.cancelled }
         let status = admission.transition { vault_network_switch_commit(token) }
+        let reported = advanceSwitch(scope, VAULT_SWITCH_STEP_COMMITTED,
+          status: status == 0 ? VAULT_SWITCH_STEP_STATUS_OK : VAULT_SWITCH_STEP_STATUS_FAILED)
+        if status == 0 && !reported { scope.owner.block(); throw IOSVaultFailure.storage }
         guard status == 0 else { throw status == VaultStatusCode.pending ? IOSVaultFailure.busy : IOSVaultFailure.native }
         scope.clearToken()
         viewingBootstrap = .ready
@@ -343,9 +413,29 @@ final class IOSVaultCoordinator {
       if sessions.viewingInvalidate() != 0 { scope.owner.block(); outcome = .failure(.storage) }
     }
     if case .failure(let failure) = outcome, diagnostics?.wire == nil { diagnostics?.fail(failure.diagnosticReason) }
+    if let work, case .failure = outcome {
+      _ = protectedRelay.cancelSwitch(ticket: work.ticket, reason: VAULT_PROTECTED_REASON_USER)
+    }
     networkActivation = nil
     scope.owner.close()
-    lifecycleDriver.answer(lifecycleDriver.send(VAULT_LIFECYCLE_SETTLE)) { _ in completion(outcome) }
+    lifecycleDriver.answer(lifecycleDriver.send(VAULT_LIFECYCLE_SETTLE)) { _ in
+      if let work {
+        let snap = vault_protected_switch_snapshot(work.ticket)
+        if snap.phase == VAULT_SWITCH_PHASE_SETTLING {
+          _ = self.advanceSwitch(scope, VAULT_SWITCH_STEP_SETTLED)
+        }
+        let final = vault_protected_switch_snapshot(work.ticket)
+        let clean = final.ticket == work.ticket && final.phase == VAULT_SWITCH_PHASE_TERMINAL &&
+          final.outcome != VAULT_PROTECTED_OUTCOME_STORAGE && final.outcome != VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+        if !work.end(confirmed: clean && !self.storageGate.hasCleanupFault) {
+          self.storageGate.block(); completion(.failure(.storage)); return
+        }
+        if case .success = outcome, final.outcome != VAULT_PROTECTED_OUTCOME_COMPLETED {
+          completion(.failure(.cancelled)); return
+        }
+      }
+      completion(outcome)
+    }
   }
 
   /// Metadata inventory never prompts. A supported stored vault is published

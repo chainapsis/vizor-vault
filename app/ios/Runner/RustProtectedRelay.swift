@@ -49,7 +49,7 @@ final class IOSRustProtectedRelay {
   deinit { cancelRetryTimer?() }
 
   var isSlotFree: Bool { vault_protected_is_slot_free() != 0 }
-  var activeTicket: UInt64 { activeSlot?.ticket ?? 0 }
+  var activeTicket: UInt64 { activeSlot?.ticket ?? max(activeRevealTicket, activeSwitchTicket) }
 
   /// Begins the Rust protected slot BEFORE acquiring `VAULT_FACT_ROOT`.
   func beginSlot(ticket: UInt64, intent: UInt32, facts: UInt32) -> VaultLifecycleResult {
@@ -198,8 +198,8 @@ final class IOSRustProtectedRelay {
     }
     if snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
       slot.settling = true
-      if snap.revision != 0 { _ = vault_protected_ack(slot.ticket, snap.revision, nowMs()) }
-      releaseSlotResources(ticket: slot.ticket, confirmed: snap.outcome != VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN)
+      if snap.revision != 0 { applyResultOnMain(vault_protected_ack(slot.ticket, snap.revision, nowMs())) }
+      releaseSlotResources(ticket: slot.ticket, confirmed: snap.outcome != VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN && snap.outcome != VAULT_PROTECTED_OUTCOME_STORAGE)
       return
     }
     if snap.retry_delay_ms > 0 {
@@ -207,7 +207,7 @@ final class IOSRustProtectedRelay {
     }
     if snap.action != 0 && slot.dispatchedRevision != snap.revision {
       slot.dispatchedRevision = snap.revision
-      _ = vault_protected_ack(slot.ticket, snap.revision, nowMs())
+      applyResultOnMain(vault_protected_ack(slot.ticket, snap.revision, nowMs()))
     }
   }
 
@@ -225,10 +225,10 @@ final class IOSRustProtectedRelay {
     if snap.retry_delay_ms > 0 && snap.outcome == VAULT_PROTECTED_OUTCOME_NONE {
       scheduleWake(revision: snap.revision, delayMs: snap.retry_delay_ms); return
     }
-    if snap.revision != switchDispatchedRevision || snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
+    if snap.revision != switchDispatchedRevision {
       switchDispatchedRevision = snap.revision
       onSwitchSnapshot?(snap)
-      if snap.revision != 0 { _ = vault_protected_switch_ack(ticket, snap.revision, nowMs()) }
+      if snap.revision != 0 { applyResultOnMain(vault_protected_switch_ack(ticket, snap.revision, nowMs())) }
     }
     if snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
       activeSwitchTicket = 0; onSwitchSnapshot = nil
@@ -249,10 +249,10 @@ final class IOSRustProtectedRelay {
     if snap.retry_delay_ms > 0 && snap.outcome == VAULT_PROTECTED_OUTCOME_NONE {
       scheduleWake(revision: snap.revision, delayMs: snap.retry_delay_ms); return
     }
-    if snap.revision != revealDispatchedRevision || snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
+    if snap.revision != revealDispatchedRevision {
       revealDispatchedRevision = snap.revision
       onRevealSnapshot?(snap)
-      if snap.revision != 0 { _ = vault_protected_reveal_ack(ticket, snap.revision, nowMs()) }
+      if snap.revision != 0 { applyResultOnMain(vault_protected_reveal_ack(ticket, snap.revision, nowMs())) }
     }
     if snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
       activeRevealTicket = 0; onRevealSnapshot = nil
