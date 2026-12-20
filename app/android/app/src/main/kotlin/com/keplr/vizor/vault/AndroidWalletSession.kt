@@ -382,18 +382,15 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                     if (!current()) { finish(VaultFailure(VaultFailureCode.CANCELLED)); return }
                     val packet = NativeBridge.networkSwitchBegin(target.wire.toInt(), checkNotNull(generation),
                         if (target == VaultNetwork.TESTNET) checkNotNull(token) else ByteArray(0))
-                    val needsRead = try {
-                        val status = if (packet.size >= 4) packet.packetReader().int else -1
-                        if (packet.size != 40 || status != 0) {
-                            finish(VaultFailure(if (status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.NATIVE))
-                            return
-                        }
-                        token?.fill(0)
-                        token = packet.copyOfRange(4, 36)
-                        packet.packetReader(36, 4).int
-                    } finally {
-                        packet.fill(0)
+                    val result = NetworkSwitchResultPacket.decode(packet)
+                    if (result == null || result.status != 0) {
+                        result?.token?.fill(0)
+                        finish(VaultFailure(if (result?.status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.NATIVE))
+                        return
                     }
+                    token?.fill(0)
+                    token = result.token
+                    val needsRead = result.requiresRead
                     if (needsRead == 0) {
                         finish(if (advance(SwitchStep.STAGED_CACHED)) null else VaultFailure(VaultFailureCode.CANCELLED))
                     } else if (needsRead == 1) {

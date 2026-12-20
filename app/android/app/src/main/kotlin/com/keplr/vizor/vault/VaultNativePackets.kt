@@ -4,6 +4,10 @@ package com.keplr.vizor.vault
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/** Borrow the original wire bytes. Callers retain ownership and erase on exit. */
+internal fun ByteArray.packetReader(offset: Int = 0, length: Int = size - offset): ByteBuffer =
+    ByteBuffer.wrap(this, offset, length).order(ByteOrder.BIG_ENDIAN)
+
 internal data class CredentialSnapshotPacket(
     val ticket: Long,
     val action: Int,
@@ -18,7 +22,7 @@ internal data class CredentialSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return CredentialSnapshotPacket(
                     ticket = b.long,
                     action = b.int,
@@ -47,7 +51,7 @@ internal data class CredentialPromptPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return CredentialPromptPacket(
                     purpose = b.int,
                     method = b.int,
@@ -78,7 +82,7 @@ internal data class SettingsSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return SettingsSnapshotPacket(
                     ticket = b.long,
                     operation = b.int,
@@ -109,7 +113,7 @@ internal data class SettingsPromptPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return SettingsPromptPacket(
                     method = b.int,
                     feedback = b.int,
@@ -138,7 +142,7 @@ internal data class PresentationWriteSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return PresentationWriteSnapshotPacket(
                     ticket = b.long,
                     action = b.int,
@@ -182,7 +186,7 @@ internal data class SetupSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return SetupSnapshotPacket(
                     ticket = b.long,
                     phase = b.int,
@@ -230,7 +234,7 @@ internal data class ExtraWordSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return ExtraWordSnapshotPacket(
                     ticket = b.long,
                     phase = b.int,
@@ -266,7 +270,7 @@ internal data class AdditionSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return AdditionSnapshotPacket(
                     ticket = b.long,
                     phase = b.int,
@@ -296,7 +300,7 @@ internal data class PermissionSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return PermissionSnapshotPacket(
                     ticket = b.long,
                     phase = b.int,
@@ -326,7 +330,7 @@ internal data class SessionSnapshotResultPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return SessionSnapshotResultPacket(
                     status = b.int,
                     selection = b.int,
@@ -357,7 +361,7 @@ internal data class WalletContextCheckResultPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return WalletContextCheckResultPacket(
                     status = b.int,
                     required = b.int,
@@ -387,7 +391,7 @@ internal data class PrivacyCoverResultPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return PrivacyCoverResultPacket(
                     status = b.int,
                     reply = b.int,
@@ -418,7 +422,7 @@ internal data class SessionTransitionResultPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return SessionTransitionResultPacket(
                     status = b.int,
                     flags = b.int,
@@ -452,7 +456,7 @@ internal data class FlowSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return FlowSnapshotPacket(
                     status = b.int,
                     kind = b.int,
@@ -483,7 +487,7 @@ internal data class PolicyResultPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return PolicyResultPacket(
                     status = b.int,
                     value = b.int,
@@ -507,7 +511,7 @@ internal data class AppearanceTicketPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return AppearanceTicketPacket(
                     status = b.int,
                     ticket = b.long,
@@ -532,7 +536,7 @@ internal data class AppearanceResultPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return AppearanceResultPacket(
                     status = b.int,
                     outcome = b.int,
@@ -557,11 +561,83 @@ internal data class RetirementResultPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return RetirementResultPacket(
                     status = b.int,
                     outcome = b.int,
                     reserved = b.int,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal class NetworkSwitchResultPacket(
+    val status: Int,
+    val token: ByteArray,
+    val requiresRead: Int,
+) {
+    companion object {
+        const val BYTE_SIZE = 40
+        fun decode(bytes: ByteArray?): NetworkSwitchResultPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = bytes.packetReader()
+                return NetworkSwitchResultPacket(
+                    status = b.int,
+                    token = ByteArray(32).also(b::get),
+                    requiresRead = b.int,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class PassphraseContextStateResultPacket(
+    val status: Int,
+    val kind: Int,
+    val generation: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 16
+        fun decode(bytes: ByteArray?): PassphraseContextStateResultPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = bytes.packetReader()
+                return PassphraseContextStateResultPacket(
+                    status = b.int,
+                    kind = b.int,
+                    generation = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class RevealReadResultPacket(
+    val status: Int,
+    val outcome: Int,
+    val revision: Int,
+) {
+    companion object {
+        const val BYTE_SIZE = 12
+        fun decode(bytes: ByteArray?): RevealReadResultPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = bytes.packetReader()
+                return RevealReadResultPacket(
+                    status = b.int,
+                    outcome = b.int,
+                    revision = b.int,
                 )
             } finally {
                 bytes.fill(0)
@@ -581,7 +657,7 @@ internal data class NetworkStateResultPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return NetworkStateResultPacket(
                     status = b.int,
                     network = b.int,
@@ -609,7 +685,7 @@ internal data class LifecycleResultPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return LifecycleResultPacket(
                     status = b.int,
                     effects = b.int,
@@ -643,7 +719,7 @@ internal data class ProtectedSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return ProtectedSnapshotPacket(
                     ticket = b.long,
                     intent = b.int,
@@ -679,7 +755,7 @@ internal data class SwitchSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return SwitchSnapshotPacket(
                     ticket = b.long,
                     target = b.int,
@@ -715,7 +791,7 @@ internal data class RevealSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return RevealSnapshotPacket(
                     ticket = b.long,
                     intent = b.int,
@@ -750,7 +826,7 @@ internal data class CameraSnapshotPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return CameraSnapshotPacket(
                     ticket = b.long,
                     consumerEpoch = b.long,
@@ -790,7 +866,7 @@ internal data class CameraFrameResultPacket(
             if (bytes == null) return null
             try {
                 if (bytes.size != BYTE_SIZE) return null
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                val b = bytes.packetReader()
                 return CameraFrameResultPacket(
                     status = b.int,
                     effects = b.int,

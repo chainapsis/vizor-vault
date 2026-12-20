@@ -770,7 +770,7 @@ internal object AndroidVaultBiometrics {
             syncDirectory(checkNotNull(directory.parent))
             stage(RecordWriteStage.DIRECTORY_PERSISTED)
             FileChannel.open(temporary, CREATE, TRUNCATE_EXISTING, WRITE, NOFOLLOW_LINKS).use { channel ->
-                val input = ByteBuffer.wrap(bytes)
+                val input = bytes.packetReader()
                 while (input.hasRemaining()) channel.write(input)
                 channel.force(true)
             }

@@ -8,6 +8,11 @@
 extern "C" {
 #endif
 
+/* Direct native custody only. These values never cross a Flutter channel. */
+typedef struct VaultNativeToken {
+  uint8_t bytes[32];
+} VaultNativeToken;
+
 /* BEGIN generated packets */
 typedef struct VaultCredentialSnapshot {
   uint64_t ticket; /* credential flow ticket; zero for an unknown ticket */
@@ -183,6 +188,25 @@ typedef struct VaultRetirementResult {
   uint32_t outcome; /* VAULT_RETIREMENT_OUTCOME_* */
   uint32_t reserved;
 } VaultRetirementResult;
+
+typedef struct VaultNetworkSwitchResult {
+  uint32_t status;
+  VaultNativeToken token;
+  uint32_t requires_read;
+} VaultNetworkSwitchResult;
+
+typedef struct VaultPassphraseContextStateResult {
+  uint32_t status;
+  uint32_t kind; /* 0 unavailable, 1 base, 2 passphrase-derived */
+  uint64_t generation; /* process-local viewing identity, not authorization */
+} VaultPassphraseContextStateResult;
+
+typedef struct VaultRevealReadResult {
+  uint32_t status;
+  uint32_t outcome;
+  uint32_t revision;
+  size_t bytes_written;
+} VaultRevealReadResult;
 
 typedef struct VaultNetworkStateResult {
   uint32_t status;
@@ -1187,17 +1211,7 @@ enum {
 /* END generated constants */
 uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
 
-/* Direct native custody only. These values never cross a Flutter channel. */
-typedef struct VaultNativeToken {
-  uint8_t bytes[32];
-} VaultNativeToken;
-
 /* One process defaults to Mainnet. Switching never changes QR NetworkId bytes. */
-typedef struct VaultNetworkSwitchResult {
-  uint32_t status;
-  VaultNativeToken token;
-  uint32_t requires_read;
-} VaultNetworkSwitchResult;
 typedef struct VaultNetworkAuthorizationResult {
   uint32_t status;
   VaultNativeToken token;
@@ -2048,11 +2062,6 @@ typedef struct VaultPassphraseContextBeginResult {
   uint32_t status;
   VaultNativeToken context;
 } VaultPassphraseContextBeginResult;
-typedef struct VaultPassphraseContextStateResult {
-  uint32_t status;
-  uint32_t kind; /* 0 unavailable, 1 base, 2 passphrase-derived */
-  uint64_t generation; /* process-local viewing identity, not authorization */
-} VaultPassphraseContextStateResult;
 VaultPassphraseContextBeginResult vault_passphrase_context_begin(void);
 uint32_t vault_passphrase_context_submit(VaultNativeToken context,
     const uint8_t *first, size_t first_len,
@@ -2194,12 +2203,6 @@ VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
  * VAULT_REVEAL_ACTION_CANCEL even when nothing started. Plain account QR output
  * is capped at 1,536 bytes; receive-address and Quantum-Safe display JSON are
  * capped at 96 KiB. */
-typedef struct VaultRevealReadResult {
-  uint32_t status;
-  uint32_t outcome;
-  uint32_t revision;
-  size_t bytes_written;
-} VaultRevealReadResult;
 VaultLifecycleResult vault_protected_reveal_begin(uint64_t ticket,
     uint32_t intent, uint64_t now_ms, uint32_t facts);
 VaultRevealSnapshot vault_protected_reveal_snapshot(uint64_t ticket);

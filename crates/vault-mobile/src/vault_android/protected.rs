@@ -227,13 +227,14 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedRevealRe
             vault_protected_reveal_read(t, buffer.as_mut_ptr(), buffer.len(), &mut written, n)
         };
         let count = written.min(buffer.len());
-        let mut out = Zeroizing::new(vec![0_i8; 12 + count]);
-        out[0..4].copy_from_slice(&((res.status as u32).to_be_bytes()).map(|b| b as i8));
-        out[4..8].copy_from_slice(&(res.outcome.to_be_bytes()).map(|b| b as i8));
-        out[8..12].copy_from_slice(&(res.revision.to_be_bytes()).map(|b| b as i8));
-        for (dst, src) in out[12..].iter_mut().zip(buffer[..count].iter()) {
-            *dst = *src as i8;
-        }
+        let header = res.android_packet();
+        let mut out = Zeroizing::new(Vec::with_capacity(header.len() + count));
+        out.extend(
+            header
+                .into_iter()
+                .chain(buffer[..count].iter().copied())
+                .map(|byte| byte as i8),
+        );
         let Ok(array) = env.new_byte_array(out.len() as i32) else {
             return ptr::null_mut();
         };
