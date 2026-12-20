@@ -295,6 +295,7 @@ internal object AndroidVaultBiometrics {
                 record.close()
                 return invalidated(activity, walletId, retireInvalidated) { walletId.fill(0); completed(it) }
             }
+            verifyBiometricKey(key, allowTestProvider(activity))
             Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, record.iv))
             }
@@ -386,8 +387,7 @@ internal object AndroidVaultBiometrics {
         }
         val aliasId = ByteArray(ALIAS_ID_BYTES).also(SecureRandom()::nextBytes)
         val keyName = alias(aliasId)
-        val allowUnverifiedTestSecurityLevel = activity.packageName.endsWith(".e2e") &&
-            activity.intent.getBooleanExtra("vaultBiometricLifecycleAllowUnverifiedKeystore", false)
+        val allowUnverifiedTestSecurityLevel = allowTestProvider(activity)
         val key = try { generateHardwareKey(keyName, allowUnverifiedTestSecurityLevel) }
         catch (failure: Exception) {
             finishEnrollmentFailure(keyName, aliasId, failure, completed)
@@ -635,6 +635,7 @@ internal object AndroidVaultBiometrics {
         fun generate(strongBox: Boolean): SecretKey {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
             val builder = KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setKeySize(256)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setUserAuthenticationRequired(true)
@@ -644,22 +645,33 @@ internal object AndroidVaultBiometrics {
             generator.init(builder.build())
             return generator.generateKey()
         }
-        val key = try { generate(true) } catch (failure: Exception) {
-            try { deleteKeyStrict(name) } catch (_: Exception) {
-                throw VaultFailure(VaultFailureCode.STORAGE)
-            }
-            if ((failure as? VaultFailure)?.code == VaultFailureCode.STORAGE) throw failure
+        val key = try { generate(true) } catch (_: android.security.keystore.StrongBoxUnavailableException) {
+            deleteKeyStrict(name)
             generate(false)
         }
+        // The caller deletes the new alias on any failure, including provider inspection.
+        verifyBiometricKey(key, allowUnverifiedTestSecurityLevel)
+        return key
+    }
+
+    private fun allowTestProvider(activity: Activity) = activity.packageName.endsWith(".e2e") &&
+        activity.intent.getBooleanExtra("vaultBiometricLifecycleAllowUnverifiedKeystore", false)
+
+    private fun verifyBiometricKey(key: SecretKey, testProvider: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT < 31) throw VaultFailure(VaultFailureCode.STORAGE)
         val factory = javax.crypto.SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
         val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
-        if (!allowUnverifiedTestSecurityLevel &&
-            info.securityLevel !in setOf(KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
-                KeyProperties.SECURITY_LEVEL_STRONGBOX)) {
-            deleteKeyStrict(name)
-            throw IllegalStateException("Biometric key is not hardware-backed")
-        }
-        return key
+        val encoded = key.encoded
+        encoded?.fill(0)
+        val policy = BiometricKeyPolicy(
+            info.securityLevel, key.algorithm, info.keySize, info.purposes, info.blockModes.toList(),
+            info.encryptionPaddings.toList(), info.origin, encoded == null, info.isUserAuthenticationRequired,
+            info.userAuthenticationType, info.userAuthenticationValidityDurationSeconds,
+            info.isUserAuthenticationRequirementEnforcedBySecureHardware,
+            info.isInvalidatedByBiometricEnrollment, info.isUserAuthenticationValidWhileOnBody,
+            info.isTrustedUserPresenceRequired,
+        )
+        if (!policy.accepted(testProvider)) throw VaultFailure(VaultFailureCode.STORAGE)
     }
     private fun deleteKeyStrict(name: String) {
         val store = keyStore()
