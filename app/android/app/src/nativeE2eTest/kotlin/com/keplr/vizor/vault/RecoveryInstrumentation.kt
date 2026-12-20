@@ -1850,7 +1850,8 @@ class RecoveryInstrumentation : Instrumentation() {
             // The newly derived wallet can publish its own introduction after
             // Home first paints. Do not scroll the action away while it settles.
             dismissHomeIntroduction()
-            awaitReachableHomeAction(FlutterControlId.HOME_CONNECT_WALLET)
+            check(findHomeAction(FlutterControlId.HOME_CONNECT_WALLET))
+            awaitFlutterActions(FlutterControlId.HOME_CONNECT_WALLET)
         }
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
@@ -8457,23 +8458,23 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun awaitReachableHomeActions() {
         // The current compact Home scrolls. Prove each existing action is
         // visible and enabled on this same screen, ending at Scan Request.
-        awaitReachableHomeAction(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitReachableHomeAction(FlutterControlId.ACTION_SCAN_REQUEST)
+        for (id in listOf(FlutterControlId.HOME_CONNECT_WALLET, FlutterControlId.ACTION_SCAN_REQUEST)) {
+            val found = findHomeAction(id)
+            check(found) { "Home action is not reachable: ${id.value}" }
+            awaitFlutterActions(id)
+        }
         check(flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true)
     }
 
-    private fun awaitReachableHomeAction(id: FlutterControlRole) {
+    private fun findHomeAction(id: FlutterControlRole): Boolean {
         for (forward in listOf(true, false)) {
             repeat(20) {
                 check(flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true)
-                if (flutterNode(id, action = true) != null) {
-                    awaitFlutterActions(id)
-                    return
-                }
+                if (flutterNode(id, action = true) != null) return true
                 swipeFlutter(forward)
             }
         }
-        error("Home action is not reachable: ${id.value}")
+        return false
     }
 
     private fun awaitFlutterActions(vararg ids: FlutterControlRole) {
