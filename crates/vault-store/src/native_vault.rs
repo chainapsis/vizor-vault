@@ -144,10 +144,10 @@ pub(crate) struct FreshVaultSigningContext {
     orchard_sk: Option<Box<Zeroizing<[u8; 32]>>>,
 }
 
-/// Operation-local prepared keys. Only byte encodings owned by this crate are
-/// retained; dependency key objects are reconstructed at the signing boundary.
+/// Operation-local prepared keys. The authorizing key is borrowed by scoped
+/// signing workers from one erasing allocation.
 pub(crate) struct PreparedOperationSigningKeys {
-    orchard_sk: Box<Zeroizing<[u8; 32]>>,
+    ask: Box<crate::inline_key_slot::InlineKeySlot<orchard::keys::SpendAuthorizingKey>>,
     transparent_children: BTreeMap<TransparentChildId, Box<Zeroizing<[u8; 32]>>>,
     sapling: BTreeMap<SaplingKeyScope, Box<Zeroizing<[u8; 96]>>>,
 }
@@ -378,8 +378,16 @@ impl FreshVaultSigningContext {
         }
         let orchard_sk = self.orchard_sk.take().ok_or(VaultError::SigningFailed)?;
         self.seed = None;
+        let sk = Option::<orchard::keys::SpendingKey>::from(
+            orchard::keys::SpendingKey::from_bytes(**orchard_sk),
+        )
+        .map(crate::inline_key_slot::InlineKeySlot::new)
+        .ok_or(VaultError::DerivationFailed)?;
+        let ask = Box::new(crate::inline_key_slot::InlineKeySlot::new(
+            orchard::keys::SpendAuthorizingKey::from(sk.as_ref()),
+        ));
         Ok(PreparedOperationSigningKeys {
-            orchard_sk,
+            ask,
             transparent_children,
             sapling,
         })
@@ -424,12 +432,8 @@ impl PreparedOperationSigningKeys {
             .map(crate::inline_key_slot::InlineKeySlot::new)
             .map_err(|_| VaultError::DerivationFailed)
     }
-    pub(crate) fn orchard_spending_key(
-        &self,
-    ) -> Result<crate::inline_key_slot::InlineKeySlot<orchard::keys::SpendingKey>, VaultError> {
-        Option::from(orchard::keys::SpendingKey::from_bytes(**self.orchard_sk))
-            .map(crate::inline_key_slot::InlineKeySlot::new)
-            .ok_or(VaultError::DerivationFailed)
+    pub(crate) fn authorizing_key(&self) -> &orchard::keys::SpendAuthorizingKey {
+        self.ask.as_ref().as_ref()
     }
 
     pub(crate) fn transparent_secret_key(
@@ -1427,13 +1431,18 @@ mod tests {
         let keys = context
             .prepare_signing_keys(BTreeSet::new(), BTreeSet::new())
             .unwrap();
-        assert!(
-            keys.orchard_spending_key()
-                .unwrap()
-                .as_ref()
-                .to_bytes()
-                .as_slice()
-                == orchard.as_slice()
+        let expected = crate::derive_spending_key(
+            context.identity.binding.network,
+            context.identity.binding.account_index,
+            seed.as_slice(),
+        )
+        .unwrap();
+        let expected_ask = crate::inline_key_slot::InlineKeySlot::new(
+            orchard::keys::SpendAuthorizingKey::from(expected.as_ref()),
+        );
+        assert_eq!(
+            orchard::keys::SpendValidatingKey::from(keys.authorizing_key()),
+            orchard::keys::SpendValidatingKey::from(expected_ask.as_ref())
         );
         // SAFETY: The boxed context stays allocated and exclusively owned even
         // though its optional payloads were moved. Observe bytes through asm.
