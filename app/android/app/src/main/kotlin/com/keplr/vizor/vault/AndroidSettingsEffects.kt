@@ -12,6 +12,7 @@ internal class AndroidSettingsEffects(
         val policy = WalletSigningPolicy.entries.firstOrNull { it.wire.toInt() == target } ?: return false
         return try {
             AndroidVaultBiometrics.configureSigningPolicy(activity, walletId, policy) { true }
+            activity.biometricPromptDevice?.policyWritten()
             true
         } catch (_: Exception) {
             false

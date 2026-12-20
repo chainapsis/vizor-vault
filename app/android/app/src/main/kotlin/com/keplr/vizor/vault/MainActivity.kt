@@ -78,6 +78,8 @@ internal fun publishAccountDisplayAfterRetirement(
     }
 }
 open class MainActivity : FlutterActivity() {
+    internal open val biometricPromptDevice: BiometricPromptDevice? get() = null
+
     // The exported launcher has no Intent transport. Keep engine configuration
     // fixed even when another application explicitly addresses this Activity.
     override fun getCachedEngineId(): String? = null

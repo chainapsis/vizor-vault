@@ -837,6 +837,10 @@ final class AppFlowUITests: XCTestCase {
     // Vault password keyboard became the fresh-install default, run as an
     // installation that explicitly turned it off; host tests cover the default.
     app.launchArguments = ["--vault-app-e2e", "--vault-system-password-keyboard-e2e"]
+    if name.contains("testWalletJourney") {
+      app.launchArguments += ["--wallet-journey", "--wallet-fresh"]
+      if name.contains("PolicyReadback") { app.launchArguments.append("--interrupt-policy") }
+    }
     if ProcessInfo.processInfo.environment["VAULT_IOS_FIRST_SCAN_DIAGNOSIS"] == "1",
        signingRoundProfile == "voting-single" ||
          name.contains("testCanonicalSigningRoundOrdinaryDone") {
@@ -3972,6 +3976,95 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     recordDesignScreen("basic-home-after-back.png")
+  }
+
+  private func journeyHome() {
+    unlockPublicFixtureWithPIN(String((1...6).map(String.init).joined()))
+    waitForLockedHome(selectFixtureNetwork: false)
+  }
+
+  private func journeySignal(_ event: String) -> DarwinSignal {
+    DarwinSignal(test: self, name: "com.keplr.vizor.vault.coverage." + event, oneShot: true)
+  }
+
+  private func journeyToggle(_ enabled: Bool) {
+    tap(identifier: "vault.settings.unlock_method")
+    tap(identifier: "vault.settings.biometrics")
+    let changed = expectation(for: NSPredicate { _, _ in
+      let row = self.element(identifier: "vault.settings.biometrics")
+      return row.exists && row.isEnabled && (row.value as? String) == (enabled ? "1" : "0")
+    }, evaluatedWith: app)
+    wait(for: [changed], timeout: 15)
+    tap(identifier: "vault.action.back")
+    wait(identifier: "vault.screen.settings")
+  }
+
+  private func journeyPolicy(_ enabled: Bool, cancel: Bool = false, interrupt: Bool = false) {
+    tap(identifier: "vault.settings.signing")
+    tap(identifier: enabled ? "vault.settings.signing.biometrics" : "vault.settings.signing.credential")
+    tap(identifier: "vault.settings.signing.save")
+    let receipt = interrupt ? journeySignal("interrupted") : nil
+    if cancel {
+      waitForCredentialExit()
+      exitCredential()
+    } else {
+      enterSelectedWalletPIN(expectedPrompt: nil)
+    }
+    if let receipt { wait(for: [receipt.expectation], timeout: 15) }
+    wait(identifier: "vault.settings.signing.save")
+    tap(identifier: "vault.action.back")
+    wait(identifier: "vault.settings.signing")
+    journeyReadback(enabled && !cancel ? "double" : "single")
+  }
+
+  private func journeyReadback(_ value: String) {
+    let receipt = journeySignal("readback")
+    DarwinSignal.post("com.keplr.vizor.vault.coverage." + value)
+    wait(for: [receipt.expectation], timeout: 10)
+  }
+
+  func testWalletJourneyBiometricEnrollment() {
+    journeyHome()
+    openSettings()
+    journeyToggle(true)
+    tap(identifier: "vault.settings.lock_wallet")
+    let receipt = journeySignal("factor")
+    journeyHome()
+    wait(for: [receipt.expectation], timeout: 10)
+    openSettings()
+    journeyPolicy(true)
+    journeyPolicy(false)
+    journeyToggle(false)
+    journeyReadback("disabled")
+  }
+
+  func testWalletJourneyPolicyReadback() {
+    journeyHome()
+    openSettings()
+    journeyToggle(true)
+    journeyPolicy(true, cancel: true)
+    journeyPolicy(true, interrupt: true)
+    journeyToggle(false)
+    journeyReadback("disabled")
+  }
+
+  func testWalletJourneyAccountAlias() throws {
+    journeyHome()
+    openSettings()
+    tap(identifier: "vault.settings.name")
+    let input = textField(identifier: "vault.settings.name.input")
+    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    let count = try XCTUnwrap(input.value as? String).utf16.count
+    input.tap()
+    input.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+    input.typeText("Field signer")
+    tap(identifier: "vault.settings.name.save")
+    wait(identifier: "vault.screen.settings")
+    XCTAssertTrue(element(identifier: "vault.settings.name").label.contains("Field signer"))
+    let receipt = journeySignal("alias-ok")
+    DarwinSignal.post("com.keplr.vizor.vault.coverage.alias")
+    wait(for: [receipt.expectation], timeout: 15)
   }
 
   func testAccountRevealCancelBeforeCredentialKeepsQrHiddenUntilFreshApproval() throws {

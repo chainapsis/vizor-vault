@@ -584,6 +584,10 @@ internal class E2EPublicBackupQuiz {
 }
 
 class E2EMainActivity : MainActivity() {
+    internal override val biometricPromptDevice by lazy {
+        if (intent.hasExtra("coverageCase")) CoveragePromptDevice(this) else null
+    }
+
     private val privacyTransitions = mutableListOf<org.json.JSONObject>()
     internal fun privacyRuntimeDiagnostic(): org.json.JSONObject {
         val session = sessionSelection.driver.call(SessionCommand.STATE, 0)
@@ -717,8 +721,7 @@ class E2EMainActivity : MainActivity() {
         })
     }
 
-    private fun installPublicSigningWallet(profile: String) {
-        check(profile in setOf("independent", "pq16", "voting-single", "voting-multi"))
+    private fun installPublicWallet() {
         check(packageName == "com.keplr.vizor.vault.e2e" && !actualSystemStoreMode)
         val directory = testRoot.resolve("multi-wallet")
         Files.createDirectories(directory)
@@ -776,7 +779,12 @@ class E2EMainActivity : MainActivity() {
         if (creationMode) creationModeLaunches.incrementAndGet()
         intent.getStringExtra("vaultPreseededSigningProfile")?.let {
             check(savedInstanceState == null)
-            installPublicSigningWallet(it)
+            check(it in setOf("independent", "pq16", "voting-single", "voting-multi"))
+            installPublicWallet()
+        }
+        if (intent.getBooleanExtra("coverageFresh", false)) {
+            check(savedInstanceState == null && intent.hasExtra("coverageCase"))
+            installPublicWallet()
         }
         super.onCreate(savedInstanceState)
     }

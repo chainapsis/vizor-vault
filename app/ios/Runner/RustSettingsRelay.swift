@@ -536,6 +536,12 @@ final class IOSRustSettingsRelay {
           try self.effects.writePolicy(identity, target) { [weak self] in
             self?.cancelReason(for: ticket) == nil
           }
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+          if CoverageDevice.interruptPolicy {
+            DispatchQueue.main.sync { self.cancel(reason: VAULT_SETTINGS_REASON_USER) }
+            CoverageDevice.post("interrupted")
+          }
+    #endif
           self.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_POLICY_WRITE,
                           status: VAULT_SETTINGS_WORK_RESULT_OK, revision: revision)
         } catch {
@@ -746,7 +752,9 @@ final class IOSRustPresentationRelay {
       if !confirmed { use.block() }
       use.close(); owner.close()
       work.end(confirmed: confirmed)
-      completion(.failure(Self.failure(res.status == 0 ? res.reply : VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE)))
+      let invalid = res.status == VaultStatusCode.invalidInput &&
+        res.reply == VAULT_PRESENTATION_WRITE_OUTCOME_INVALID_REQUEST
+      completion(.failure(Self.failure(res.status == 0 || invalid ? res.reply : VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE)))
       return
     }
     active = ActiveFlow(ticket: ticket, work: work, storageOwner: owner, storageUse: use, completion: completion)

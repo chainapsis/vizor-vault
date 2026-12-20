@@ -139,9 +139,16 @@ class RecoveryInstrumentation : Instrumentation() {
     private var accountQrFailureDiagnostic: String? = null
     private var saveBusyArguments: Bundle? = null
 
+    private var coverageCase: String? = null
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
+        if (lane == "wallet-coverage") {
+            coverageCase = requireNotNull(arguments.getString("case"))
+            start()
+            return
+        }
         if (lane == "save-busy") {
             saveBusyArguments = Bundle(arguments)
             start()
@@ -380,6 +387,19 @@ class RecoveryInstrumentation : Instrumentation() {
             .putBoolean("password_keyboard", false).commit())
         saveBusyArguments?.let { RecoverySaveBusyFixture(this).run(it); return }
         val report = Bundle()
+        coverageCase?.let { name ->
+            try {
+                check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
+                Coverage(name).run()
+                report.putString("coverageCase", name)
+                finish(Activity.RESULT_OK, report)
+            } catch (failure: Throwable) {
+                report.putString("failure", failure.javaClass.simpleName + " at " +
+                    failure.stackTrace.take(6).joinToString(",") { it.methodName + "/" + it.lineNumber })
+                finish(Activity.RESULT_CANCELED, report)
+            }
+            return
+        }
         check(!byteBoundaryPath && !intakeBudgetPath && !sharedSpendPath && currentPairedNamespace == null) {
             "Retired flat intake actors cannot exercise the current product; select the canonical round lane."
         }
@@ -2770,6 +2790,166 @@ class RecoveryInstrumentation : Instrumentation() {
             report.putBoolean("unsupportedScanGuidancePublished", guidancePublished)
             throw failure
         }
+    }
+
+    /** Drives Flutter semantics in the isolated app. Failures contain no text from the hierarchy. */
+    private inner class Coverage(private val name: String) {
+        private val ui = CredentialUi(this@RecoveryInstrumentation)
+        private lateinit var activity: E2EMainActivity
+        private val device get() = checkNotNull(activity.biometricPromptDevice)
+
+        private fun launch(fresh: Boolean) {
+            activity = startActivitySync(fixtureIntent().putExtra("coverageCase", name)
+                .putExtra("coverageFresh", fresh).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+            currentActivity = activity
+            ui.awaitPrompt("Vizor Vault")
+            await { activity.hasWindowFocus() && ui.isPin() }
+        }
+
+        private fun home() {
+            await { !ui.isVisible() && NativeBridge.viewingStatus() == 0 }
+            awaitFlutterScreen(FlutterScreenId.HOME)
+            await { !activity.nativeOperationActive && !activity.nativeVault.hasCleanupFault }
+        }
+
+        private fun settings() {
+            openFlutterSettings()
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        }
+
+        private fun back() = clickFlutter(FlutterControlId.ACTION_BACK)
+        private fun tap(control: String) = clickFlutter(WalletRole(control))
+        private fun policy() = mainNowResult {
+            readSelectedCredentialBinding().use { AndroidVaultBiometrics.signingSettings(activity, it.walletId) }
+        }
+
+        private fun toggle(enabled: Boolean, refuse: Boolean = false) {
+            scrollFlutterToTop()
+            clickFlutter(FlutterControlId.SETTINGS_UNLOCK_METHOD)
+            val before = device.prompts
+            device.cancelNext = refuse
+            tap("biometrics")
+            await { device.prompts > before && !activity.nativeOperationActive }
+            check(policy().second == enabled)
+            await { flutterNode(WalletRole("biometrics"))?.isChecked == enabled }
+            back()
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        }
+
+        private fun registry() = MainActivity::class.java.getDeclaredField("credentialOperations")
+            .apply { isAccessible = true }.get(activity) as CredentialOperationRegistry
+
+        private fun signing(second: Boolean, cancel: Boolean = false, interrupt: Boolean = false) {
+            val before = policy()
+            val interrupted = java.util.concurrent.atomic.AtomicBoolean()
+            if (interrupt) device.afterWrite = {
+                mainNow { registry().retire("user"); interrupted.set(true) }
+            }
+            tap("signing")
+            tap(if (second) "signing.biometrics" else "signing.credential")
+            tap("signing.save")
+            ui.awaitPrompt("Enter your PIN")
+            if (cancel) ui.cancel() else ui.enterPin()
+            await { !ui.isVisible() && !activity.nativeOperationActive }
+            device.afterWrite = null
+            check(interrupted.get() == interrupt)
+            val expected = if (second) WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS else WalletSigningPolicy.CREDENTIAL
+            check(policy() == if (cancel) before else (expected to true))
+            back()
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        }
+
+        // The editor disables empty saves and IMEs may normalize input. Exercise
+        // those two wire values directly on the same live selection and relay.
+        private fun writeAlias(value: String, refused: Boolean = false) {
+            val result = java.util.concurrent.CompletableFuture<Throwable?>()
+            mainNow {
+                val owner = MainActivity::class.java.getDeclaredField("walletSession")
+                    .apply { isAccessible = true }.get(activity) as AndroidWalletActions
+                val current = WalletPresentation.read()
+                owner.writeSlotPresentation(value, current.avatar, current.copySessionBytes(),
+                    object : io.flutter.plugin.common.MethodChannel.Result {
+                        override fun success(value: Any?) = error("Unexpected channel reply")
+                        override fun notImplemented() = error("Unimplemented")
+                        override fun error(code: String, message: String?, details: Any?) {
+                            result.completeExceptionally(IllegalStateException(code))
+                        }
+                    }) { result.complete(it) }
+            }
+            val failure = result.get(15, java.util.concurrent.TimeUnit.SECONDS)
+            if (refused) check((failure as? VaultFailure)?.code == VaultFailureCode.INVALID_INPUT)
+            else check(failure == null)
+        }
+
+        private fun alias() {
+            fun editable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                if (node.isEditable) return node
+                repeat(node.childCount) {
+                    node.getChild(it)?.let { child -> editable(child)?.let { return it } }
+                }
+                return null
+            }
+            clickFlutter(FlutterControlId.SETTINGS_NAME)
+            awaitFlutter("Name and picture")
+            val input = checkNotNull(editable(checkNotNull(flutterNode(FlutterControlId.SETTINGS_NAME_INPUT))))
+            check(input.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            waitForIdleSync()
+            sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_MOVE_END)
+            repeat(36) { sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DEL) }
+            sendStringSync("Field signer")
+            waitForIdleSync()
+            await { editable(checkNotNull(flutterNode(FlutterControlId.SETTINGS_NAME_INPUT)))?.text?.toString() == "Field signer" }
+            if (uiAutomation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }) {
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            }
+            tap("name.save")
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            await { WalletPresentation.read().name == "Field signer" }
+            writeAlias("Cafe\u0301", refused = true)
+            check(WalletPresentation.read().name == "Field signer")
+            writeAlias("")
+            check(WalletPresentation.read().name.isNullOrEmpty())
+            writeAlias("Healthy")
+            check(WalletPresentation.read().name == "Healthy")
+        }
+
+        fun run() {
+            launch(true)
+            ui.enterPin()
+            home()
+            settings()
+            when (name) {
+                "biometric-enrollment" -> {
+                    toggle(false, refuse = true)
+                    toggle(true)
+                    val before = device.prompts
+                    clickFlutter(FlutterControlId.SETTINGS_LOCK_WALLET)
+                    ui.awaitPrompt("Vizor Vault")
+                    ui.enterPin()
+                    home()
+                    check(device.prompts == before + 1)
+                    settings()
+                    signing(true)
+                    signing(false)
+                    toggle(false)
+                    check(policy() == (WalletSigningPolicy.CREDENTIAL to false))
+                }
+                "policy-readback" -> {
+                    toggle(true)
+                    signing(true, cancel = true)
+                    signing(true, interrupt = true)
+                    toggle(false)
+                    check(policy() == (WalletSigningPolicy.CREDENTIAL to false))
+                }
+                "account-alias" -> alias()
+                else -> error("Unknown wallet journey")
+            }
+            check(!activity.nativeVault.hasCleanupFault)
+        }
+    }
+
+    private class WalletRole(path: String) : FlutterControlRole {
+        override val value = "vault.settings.$path"
     }
 
     private fun runSigningRoundPath(report: Bundle) {
