@@ -17,6 +17,8 @@ final class IOSRustProtectedRelay {
   private var activeRevealTicket: UInt64 = 0
   private var revealDispatchedRevision: UInt32 = 0
   private var switchDispatchedRevision: UInt32 = 0
+  private var switchRetry: (() -> Void)?
+  private var switchRetryDue = false
   private var onSwitchSnapshot: ((VaultSwitchSnapshot) -> Void)?
   private var onRevealSnapshot: ((VaultRevealSnapshot) -> Void)?
   private var cancelRetryTimer: (() -> Void)?
@@ -39,7 +41,7 @@ final class IOSRustProtectedRelay {
                    onSnapshot: @escaping (VaultSwitchSnapshot) -> Void) -> VaultLifecycleResult {
     precondition(Thread.isMainThread)
     let res = vault_protected_switch_begin(ticket, target, nowMs(), facts)
-    if res.status == 0 && res.reply == VAULT_PROTECTED_OUTCOME_NONE {
+    if res.status == 0 && res.ticket == ticket && res.reply == VAULT_PROTECTED_OUTCOME_NONE {
       activeSwitchTicket = ticket; switchDispatchedRevision = 0
       onSwitchSnapshot = onSnapshot; applyResultOnMain(res)
     }
@@ -48,6 +50,34 @@ final class IOSRustProtectedRelay {
   func switchStep(ticket: UInt64, step: UInt32, status: UInt32) -> VaultLifecycleResult {
     let res = vault_protected_switch_step(ticket, step, status, nowMs()); applyResult(res); return res
   }
+  /// The lifecycle drain can finish before Rust has collected a pending Lock.
+  func settleSwitch(ticket: UInt64, lifecycleReply: UInt32, completion: @escaping (Bool) -> Void) {
+    precondition(Thread.isMainThread)
+    let snap = vault_protected_switch_snapshot(ticket)
+    guard snap.ticket == ticket else { completion(false); return }
+    let drained = lifecycleReply == VAULT_LIFECYCLE_REPLY_SETTLED
+    if snap.phase == VAULT_SWITCH_PHASE_TERMINAL {
+      completion(drained && snap.flags & VAULT_SWITCH_FLAG_RELEASE_PENDING == 0 && activeSwitchTicket != ticket)
+      return
+    }
+    guard activeSwitchTicket == ticket, snap.phase == VAULT_SWITCH_PHASE_SETTLING else {
+      completion(false); return
+    }
+    let result = switchStep(ticket: ticket, step: VAULT_SWITCH_STEP_SETTLED, status: VAULT_SWITCH_STEP_STATUS_OK)
+    guard result.status == 0, result.ticket == ticket else { completion(false); return }
+    if result.reply == VAULT_PROTECTED_OUTCOME_NONE && result.wake_ms > 0 {
+      let held = vault_protected_switch_snapshot(ticket)
+      if held.ticket == ticket, held.phase == VAULT_SWITCH_PHASE_SETTLING,
+         held.action == VAULT_SWITCH_ACTION_SETTLE, held.retry_delay_ms > 0 {
+        switchRetry = { [weak self] in
+          self?.settleSwitch(ticket: ticket, lifecycleReply: lifecycleReply, completion: completion)
+        }
+        return
+      }
+    }
+    completion(drained && result.reply == VAULT_PROTECTED_OUTCOME_COMPLETED && activeSwitchTicket != ticket)
+  }
+
   func cancelSwitch(ticket: UInt64, reason: UInt32) -> VaultLifecycleResult {
     let res = vault_protected_switch_cancel(ticket, reason, nowMs()); applyResult(res); return res
   }
@@ -119,12 +149,20 @@ final class IOSRustProtectedRelay {
     precondition(Thread.isMainThread)
     pendingOwners |= owners & (VAULT_DIRTY_SWITCH | VAULT_DIRTY_REVEAL)
     if syncing { return }
-    syncing = true; defer { syncing = false }
+    syncing = true
     while pendingOwners != 0 {
       let current = pendingOwners
       pendingOwners = 0
       if current & VAULT_DIRTY_REVEAL != 0 { syncReveal() }
       if current & VAULT_DIRTY_SWITCH != 0 { syncSwitch() }
+    }
+    syncing = false
+    if switchRetryDue {
+      // ACK the wake revision before the next SETTLED can publish RETIRE.
+      switchRetryDue = false
+      let retry = switchRetry
+      switchRetry = nil
+      retry?()
     }
   }
 
@@ -155,16 +193,23 @@ final class IOSRustProtectedRelay {
       if snap.retry_delay_ms > 0 { scheduleWake(revision: snap.revision, delayMs: snap.retry_delay_ms) }
       return
     }
+    if snap.retry_delay_ms > 0 && snap.phase == VAULT_SWITCH_PHASE_SETTLING {
+      // The lifecycle envelope already armed the Rust WAKE. Leave this revision pending.
+      return
+    }
     if snap.retry_delay_ms > 0 && snap.outcome == VAULT_PROTECTED_OUTCOME_NONE {
       scheduleWake(revision: snap.revision, delayMs: snap.retry_delay_ms); return
     }
     if snap.revision != switchDispatchedRevision {
       switchDispatchedRevision = snap.revision
-      onSwitchSnapshot?(snap)
+      if snap.phase == VAULT_SWITCH_PHASE_SETTLING, snap.action == VAULT_SWITCH_ACTION_SETTLE,
+         switchRetry != nil { switchRetryDue = true }
+      let observe = onSwitchSnapshot
       if snap.revision != 0 { applyResultOnMain(vault_protected_switch_ack(ticket, snap.revision, nowMs())) }
-    }
-    if snap.action == VAULT_SWITCH_ACTION_RETIRE || snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
-      activeSwitchTicket = 0; onSwitchSnapshot = nil
+      if snap.phase == VAULT_SWITCH_PHASE_TERMINAL && snap.action == VAULT_SWITCH_ACTION_RETIRE {
+        activeSwitchTicket = 0; onSwitchSnapshot = nil
+      }
+      observe?(snap)
     }
   }
 
