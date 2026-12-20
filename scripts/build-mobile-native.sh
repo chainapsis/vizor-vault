@@ -28,6 +28,7 @@ case "$lane" in
     export CC_aarch64_linux_android="$task_toolchain/aarch64-linux-android30-clang"
     export AR_aarch64_linux_android="$task_toolchain/llvm-ar"
     task_output="$task_root/app/android/app/src/main/jniLibs/arm64-v8a"
+    task_crate_type=cdylib
     task_library="libvault_mobile.so"
     task_old_library="libseal_mobile.so"
     ;;
@@ -40,6 +41,7 @@ case "$lane" in
     esac
     export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-13.0}"
     task_output="$task_root/app/ios/Native/$task_platform"
+    task_crate_type=staticlib
     task_library="libvault_mobile.a"
     task_old_library="libseal_mobile.a"
     ;;
@@ -86,7 +88,9 @@ task_test_features=()
 if [[ "$lane" == ios && "$task_platform" == iphonesimulator && "${CONFIGURATION:-}" == Debug && "${ENABLE_TESTABILITY:-}" == YES ]]; then
   task_test_features=(--features native-test-isolation)
 fi
-cargo build --locked --release -p vault-mobile --target "$task_target" --target-dir "$task_target_dir" ${task_test_features[@]+"${task_test_features[@]}"}
+# Build only the final linked artifact. Requesting an rlib alongside the
+# archive embeds Rust LLVM bitcode that Apple's symbol tools may not read.
+cargo rustc --lib --crate-type "$task_crate_type" --locked --release -p vault-mobile --target "$task_target" --target-dir "$task_target_dir" ${task_test_features[@]+"${task_test_features[@]}"}
 python3 "$task_root/scripts/check-rng-backend.py" \
   --library "$lane=$task_target_dir/$task_target/release/$task_library" \
   --output "$task_root/artifacts/rng-backend-$task_target.json"
