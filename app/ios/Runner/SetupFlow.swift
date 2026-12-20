@@ -100,7 +100,7 @@ final class IOSSetupFlowOwner {
   private let resumeCredential: Start
   private let continueBackup: (IOSSetupBackupAction) throws -> Void
   private let credentialChildTicket: () -> UInt64
-  private let workExecutor: ((UInt32, UInt32, IOSWalletBytes, @escaping (UInt32, Data) -> Void) -> Void)?
+  private let workExecutor: ((UInt64, UInt32, UInt32, IOSWalletBytes, @escaping (UInt32, IOSWalletBytes) -> Void) -> Void)?
   private let cancelPresentation: () -> Void
   private var pendingContinue: Reply?
   private var completionWaiter: Reply?
@@ -178,7 +178,7 @@ final class IOSSetupFlowOwner {
        idle: IOSIdlePreferenceController = .shared,
        start: @escaping Start, resumeCredential: @escaping Start = { _, _, _ in throw IOSVaultFailure.invalidInput },
        continueBackup: @escaping (IOSSetupBackupAction) throws -> Void,
-       workExecutor: ((UInt32, UInt32, IOSWalletBytes, @escaping (UInt32, Data) -> Void) -> Void)? = nil,
+       workExecutor: ((UInt64, UInt32, UInt32, IOSWalletBytes, @escaping (UInt32, IOSWalletBytes) -> Void) -> Void)? = nil,
        cancel: @escaping () -> Void) {
     precondition(generation > 0)
     self.work = work; self.id = id; self.generation = generation; self.mode = mode
@@ -222,7 +222,7 @@ final class IOSSetupFlowOwner {
         lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
         return
       }
-      let item = vault_setup_work(ticket)
+      let item = vault_setup_work_native(ticket)
       let kind = item.work
       let rev = item.revision
       defer {
@@ -236,11 +236,12 @@ final class IOSSetupFlowOwner {
         lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
         let input = IOSWalletBytes(count: item.bytes.len)
         if let bytes = item.bytes.data { input.pointer.update(from: bytes, count: item.bytes.len) }
-        workExecutor(kind, rev, input) { [weak self] status, out in
+        workExecutor(ticket, kind, rev, input) { [weak self] status, out in
+          defer { out.erase() }
           guard let self else { return }
-          let doneRes: VaultLifecycleResult = out.withUnsafeBytes { ptr in
+          let doneRes: VaultLifecycleResult = out.withBytes { ptr in
             vault_setup_work_done(self.ticket, kind, status, rev,
-              ptr.baseAddress?.assumingMemoryBound(to: UInt8.self), out.count, IOSMonotonicClock.milliseconds())
+              ptr.baseAddress, ptr.count, IOSMonotonicClock.milliseconds())
           }
           self.lifecycle?.apply(doneRes)
         }
@@ -406,7 +407,7 @@ final class IOSSetupFlowOwner {
   }
 
   var snapshot: Snapshot {
-    terminalReceipt ?? Self.mapSnapshot(rawSnapshot, id: id, generation: generation, capability: capability)
+    terminalReceipt ?? Self.mapSnapshot(rawSnapshot, id: id, generation: generation, capability: capability, cleanupFault: cleanupFault)
   }
 
   func proceed(_ request: IOSSetupFlowRequest, admitted: () -> Void = {}, reply: @escaping Reply) throws {
@@ -538,20 +539,16 @@ final class IOSSetupFlowOwner {
     if snap.action & VAULT_SETUP_ACTION_WORK != 0 && !cleanupFault { drain(); return }
     effectsReported = true
     if snap.cleanup == 2 { markFault() }
-    if !beginRefused && snap.ticket == ticket && isTerminal {
+    if !beginRefused && snap.ticket == ticket {
+      if !isTerminal {
+        lifecycle?.send(VAULT_LIFECYCLE_SETUP_FLOW_END, ticket)
+      }
       let done = vault_setup_effects_done(ticket, cleanupFault ? VAULT_FACT_CLEANUP_FAULT : 0,
                                           IOSMonotonicClock.milliseconds())
       lifecycle?.apply(done)
       if done.status != 0 || rawSnapshot.flags & VAULT_SETUP_FLAG_RETIRED == 0 { markFault() }
     }
-    var final = snapshot
-    if cleanupFault {
-      final["phase"] = "failed"
-      if snap.outcome == VAULT_SETUP_OUTCOME_SCREEN_CAPTURE { final["code"] = "vault_screen_capture_active" }
-      else if snap.outcome == VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE { final["code"] = "vault_recovery_screenshot_exposure" }
-      else { final["code"] = "vault_storage" }
-      if final["quizEnd"] != nil { final["cleanup"] = "uncertain" }
-    }
+    let final = snapshot
     terminalReceipt = final
     settledLocal = true
     if !beginRefused, isTerminal, rawSnapshot.flags & VAULT_SETUP_FLAG_RETIRED != 0 {
@@ -571,7 +568,8 @@ final class IOSSetupFlowOwner {
   }
 
   private static func mapSnapshot(_ s: VaultSetupSnapshot, id: String, generation: Int64,
-                                  capability: IOSVaultBiometrics.SetupCapability) -> Snapshot {
+                                  capability: IOSVaultBiometrics.SetupCapability,
+                                  cleanupFault: Bool = false) -> Snapshot {
     let phase: String
     switch s.public_phase {
     case VAULT_SETUP_PHASE_CHOICE: phase = "lockChoice"
@@ -605,7 +603,7 @@ final class IOSSetupFlowOwner {
     } else if s.public_phase == VAULT_SETUP_PHASE_QUIZ_READY {
       value["round"] = Int(s.round); value["triesLeft"] = Int(s.tries_left)
     } else if phase == "failed" {
-      value["code"] = refusalCode(s.refusal)
+      value["code"] = (s.ticket == 0 && cleanupFault) ? "vault_storage" : refusalCode(s.refusal)
     }
     if s.quiz_end != 0 && (phase == "failed" || phase == "cancelled") {
       value["quizEnd"] = eraseCauseName(s.quiz_end)

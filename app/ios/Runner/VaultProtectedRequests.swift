@@ -502,7 +502,10 @@ extension IOSVaultCoordinator {
     if let failure = requests.lifetime.admissionFailure {
       diagnostics?.fail(failure.diagnosticReason); completion(.failure(failure)); return
     }
-    let deadline = requests.now() + IOSProtectedAction.seconds
+    guard let deadline = IOSProtectedAction.deadline(now: requests.now()) else {
+      diagnostics?.fail(IOSVaultFailure.expired.diagnosticReason)
+      completion(.failure(.expired)); return
+    }
     let custody: Custody
     do { custody = try requests.captureCustody() }
     catch {

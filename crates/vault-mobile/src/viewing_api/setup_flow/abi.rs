@@ -350,6 +350,68 @@ pub extern "C" fn vault_setup_work(ticket: u64) -> VaultSetupWork {
     }
 }
 
+/// Claims the current setup work action while retaining save grants and staged
+/// handles inside Rust for `vault_setup_save`. Word, quiz and biometric work
+/// still return their bounded bytes. Free the returned buffer with
+/// `vault_mobile_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_setup_work_native(ticket: u64) -> VaultSetupWork {
+    match catch_unwind(AssertUnwindSafe(|| {
+        test_panic_point();
+        setup_work_inner(ticket, true)
+    })) {
+        Ok(work) => work,
+        Err(_) => {
+            panic_lock();
+            VaultSetupWork {
+                status: VaultNativeStatus::Internal,
+                work: VAULT_SETUP_WORK_NONE,
+                revision: 0,
+                reserved: 0,
+                bytes: VaultMobileBuffer::empty(),
+            }
+        }
+    }
+}
+
+/// Executes a Rust-claimed setup save or release step using the claim retained
+/// by `vault_setup_work_native`. Returns `[status_be_u32][bytes]` in an owned
+/// buffer freed with `vault_mobile_free`, or an empty buffer when the claim is
+/// absent, stale, invalid, or custody is unhealthy.
+/// # Safety
+/// `root` must be null or readable for `root_len` bytes, and `os` must be null
+/// or readable for `os_len` bytes, during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_setup_save(
+    ticket: u64,
+    revision: u32,
+    work: u32,
+    root: *const u8,
+    root_len: usize,
+    os: *const u8,
+    os_len: usize,
+) -> VaultMobileBuffer {
+    match catch_unwind(AssertUnwindSafe(|| {
+        test_panic_point();
+        let Ok(root) = copy_bounded(root, root_len, 64) else {
+            return VaultMobileBuffer::empty();
+        };
+        let Ok(os) = copy_bounded(os, os_len, 24) else {
+            return VaultMobileBuffer::empty();
+        };
+        let Some(mut reply) = execute_save(ticket, revision, work, &root, &os) else {
+            return VaultMobileBuffer::empty();
+        };
+        into_buffer(std::mem::take(&mut *reply))
+    })) {
+        Ok(buffer) => buffer,
+        Err(_) => {
+            panic_lock();
+            VaultMobileBuffer::empty()
+        }
+    }
+}
+
 /// Reports the result of the current worker step for the exact action
 /// revision. A stale revision or wrong work kind changes nothing.
 /// # Safety

@@ -395,8 +395,13 @@ pub(super) fn setup_effects_done_inner(
     flow.cleanup = if fault { 2 } else { 1 };
     crate::vault_api::setup_draft_reset();
     if fault {
-        flow.refusal = VAULT_SETUP_REFUSAL_STORAGE;
         flow.quiz_cleanup_clean = false;
+        if !matches!(
+            flow.outcome,
+            VAULT_SETUP_OUTCOME_SCREEN_CAPTURE | VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE
+        ) {
+            flow.refusal = VAULT_SETUP_REFUSAL_STORAGE;
+        }
         if flow.outcome != VAULT_SETUP_OUTCOME_COMPLETED
             && flow.outcome != VAULT_SETUP_OUTCOME_CLEANUP_UNCERTAIN
             && flow.outcome != VAULT_SETUP_OUTCOME_SCREEN_CAPTURE

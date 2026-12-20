@@ -925,7 +925,6 @@ pub(super) fn save_work_done(
     }
 }
 
-#[cfg(any(target_os = "android", test))]
 pub(crate) fn execute_save(
     ticket: u64,
     revision: u32,

@@ -91,7 +91,7 @@ internal object WalletNative : WalletNativeClient {
 
     private fun cancelSettlement(token: ByteArray): Pair<Int, Int>? {
         if (token.size != 32 || token.all { it == 0.toByte() }) return 0 to WalletSettlementResult.UNCHANGED
-        val deadline = SystemClock.elapsedRealtime() + VaultLimits.PROTECTED_ACTION_MS
+        val deadline = protectedActionDeadline(SystemClock.elapsedRealtime()) ?: return null
         while (true) {
             call(10, *WalletPackets.cancel(token)).use { reply ->
                 if (reply.outcome != 7) {
@@ -148,7 +148,7 @@ internal fun WalletNativeClient.beginAdditionTransfer(
     now: () -> Long = SystemClock::elapsedRealtime,
     pause: (Long) -> Unit = Thread::sleep,
 ) {
-    val deadline = now() + VaultLimits.PROTECTED_ACTION_MS
+    val deadline = protectedActionDeadline(now()) ?: throw VaultFailure(VaultFailureCode.STORAGE)
     while (true) {
         if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
         call(17, *WalletPackets.additionBegin()).use { reply ->
@@ -177,7 +177,7 @@ internal fun WalletNativeClient.lockUntilSettled(
     now: () -> Long = SystemClock::elapsedRealtime,
     pause: (Long) -> Unit = Thread::sleep,
 ) {
-    val deadline = now() + VaultLimits.PROTECTED_ACTION_MS
+    val deadline = protectedActionDeadline(now()) ?: throw VaultFailure(VaultFailureCode.STORAGE)
     while (true) {
         if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
         if (lock()) return

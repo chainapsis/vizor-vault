@@ -2070,32 +2070,38 @@ extension IOSMultiWalletStore {
   ) throws -> IOSWalletAttemptResult {
     let checked = try authorizeDraftPIN(pin, interactiveSetup: false, current: current)
     guard checked.outcome == .ok else { return checked }
-    var stageInput = withUnsafeBytes(of: draftToken) { Data($0) }
-    stageInput.append(checked.continuation)
-    let staged = executeSetupSaveWork(
-      work: VAULT_SETUP_WORK_SAVE_STAGE, input: stageInput, answers: answers,
-      biometricEnrollment: nil, current: current)
-    guard staged.status == VAULT_SETUP_WORK_RESULT_OK, staged.bytes.count >= 32 else {
-      throw IOSVaultFailure.storage
-    }
-    let stagedToken = Data(staged.bytes.prefix(32))
-    let identity: IOSWalletCredentialIdentity? = staged.bytes.count == 49
-      ? try staged.bytes.suffix(17).withUnsafeBytes { try IOSWalletCredentialIdentity($0.bindMemory(to: UInt8.self)) }
-      : nil
-    for step in [VAULT_SETUP_WORK_SAVE_COMMIT, VAULT_SETUP_WORK_SAVE_ACK] {
-      var res = executeSetupSaveWork(
-        work: step, input: stagedToken, answers: answers,
-        biometricEnrollment: nil, current: current)
-      while res.status == VAULT_SETUP_WORK_RESULT_PENDING {
-        Thread.sleep(forTimeInterval: 0.01)
-        res = executeSetupSaveWork(
-          work: step, input: stagedToken, answers: answers,
-          biometricEnrollment: nil, current: current)
+    var stagedToken = Data()
+    var identity: IOSWalletCredentialIdentity?
+    try readRootRecordForRust { root in
+      guard current() else { throw IOSVaultFailure.cancelled }
+      let staged = try answers.withDraftAnswers { answerBytes in
+        try withUnsafeBytes(of: draftToken) { raw in
+          let draftPtr = UnsafeBufferPointer(rebasing: raw.bindMemory(to: UInt8.self).prefix(32))
+          return try IOSWalletNative.stageDraft(
+            root: root, answers: answerBytes, draft: draftPtr,
+            checked: checked.continuation, metadata: metadata)
+        }
       }
-      if res.status != VAULT_SETUP_WORK_RESULT_OK {
-        _ = executeSetupSaveWork(
-          work: VAULT_SETUP_WORK_SAVE_RELEASE, input: stagedToken, answers: answers,
-          biometricEnrollment: nil, current: current)
+      defer { staged.close() }
+      guard staged.outcome == IOSWalletOutcome.pending.rawValue, staged.hasToken else {
+        throw IOSVaultFailure.storage
+      }
+      stagedToken = staged.token
+      if staged.extraCount == 17 {
+        identity = try staged.withExtra { try IOSWalletCredentialIdentity($0) }
+      }
+    }
+    for call in [IOSWalletNative.commit, IOSWalletNative.acknowledge] {
+      while true {
+        let reply = try call(stagedToken)
+        let outcome = reply.outcome
+        reply.close()
+        if outcome == IOSWalletOutcome.pending.rawValue {
+          Thread.sleep(forTimeInterval: 0.01)
+          continue
+        }
+        if outcome == IOSWalletOutcome.ok.rawValue { break }
+        _ = try? IOSWalletNative.cancel(token: stagedToken).close()
         throw IOSVaultFailure.storage
       }
     }

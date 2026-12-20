@@ -6741,3 +6741,82 @@ fn android_save_claim_hides_grants_and_rejects_stale_or_duplicate_execution() {
     assert_ne!(refused[..4], VAULT_SETUP_WORK_RESULT_OK.to_be_bytes());
     assert!(stage(claim.revision).is_none());
 }
+
+#[test]
+fn c_abi_setup_save_claim_hides_grants_and_rejects_stale_or_duplicate_execution() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    start_save(ticket, NOW, false);
+    work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_PREPARE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        NOW,
+    );
+    let claim = crate::vault_setup_work_native(ticket);
+    assert_eq!(claim.status, VaultNativeStatus::Ok);
+    assert_eq!(claim.work, VAULT_SETUP_WORK_SAVE_STAGE);
+    assert_eq!(claim.bytes.len, 0);
+    let root = [0u8; 64];
+    let month = b"2026-01";
+    // SAFETY: root and month are live slices for the duration of each call.
+    let stale = unsafe {
+        crate::vault_setup_save(
+            ticket,
+            claim.revision - 1,
+            claim.work,
+            root.as_ptr(),
+            root.len(),
+            month.as_ptr(),
+            month.len(),
+        )
+    };
+    assert_eq!(stale.len, 0);
+    assert!(stale.data.is_null());
+    // SAFETY: null pointers with zero lengths are valid empty inputs.
+    let wrong_work = unsafe {
+        crate::vault_setup_save(
+            ticket,
+            claim.revision,
+            VAULT_SETUP_WORK_SAVE_COMMIT,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+        )
+    };
+    assert_eq!(wrong_work.len, 0);
+    // SAFETY: root and month are live slices; returned buffer is freed once.
+    let refused = unsafe {
+        crate::vault_setup_save(
+            ticket,
+            claim.revision,
+            claim.work,
+            root.as_ptr(),
+            root.len(),
+            month.as_ptr(),
+            month.len(),
+        )
+    };
+    assert!(refused.len >= 4 && !refused.data.is_null());
+    // SAFETY: refused.data is valid for refused.len bytes until freed below.
+    let head = unsafe { std::slice::from_raw_parts(refused.data, 4) }.to_vec();
+    // SAFETY: free the exact allocation returned by vault_setup_save.
+    unsafe { crate::vault_mobile_free(refused) };
+    assert_ne!(head, VAULT_SETUP_WORK_RESULT_OK.to_be_bytes());
+    // SAFETY: second execution of the same claim must return empty.
+    let duplicate = unsafe {
+        crate::vault_setup_save(
+            ticket,
+            claim.revision,
+            claim.work,
+            root.as_ptr(),
+            root.len(),
+            month.as_ptr(),
+            month.len(),
+        )
+    };
+    assert_eq!(duplicate.len, 0);
+}

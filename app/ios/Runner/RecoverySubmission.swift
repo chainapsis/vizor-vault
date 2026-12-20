@@ -211,23 +211,23 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   }
   #endif
   func executeRustSetupWork(
+    ticket: UInt64,
+    revision: UInt32,
     work: UInt32,
     input: IOSWalletBytes,
-    mode: IOSRecoveryMode,
-    completion: @escaping (UInt32, Data) -> Void
+    completion: @escaping (UInt32, IOSWalletBytes) -> Void
   ) {
     precondition(Thread.isMainThread)
-    guard let store else { input.erase(); completion(VAULT_SETUP_WORK_RESULT_FAILED, Data()); return }
+    guard let store else { input.erase(); completion(VAULT_SETUP_WORK_RESULT_FAILED, IOSWalletBytes(count: 0)); return }
     let enrollment = pendingBiometricEnrollment
-    let effectiveAnswers: IOSVaultAnswers = mode == .create ? .createdDraft() : .restoredDraft()
     let isCurrent = { [weak self] in
       guard let self else { return false }
       return !self.closed && self.lifetime.isCurrent && self.use?.isCurrent == true
     }
     worker.async {
-      defer { input.erase(); effectiveAnswers.erase() }
+      defer { input.erase() }
       let result = store.executeSetupSaveWork(
-        work: work, input: input.erasingData(), answers: effectiveAnswers,
+        ticket: ticket, revision: revision, work: work, input: input,
         biometricEnrollment: enrollment, current: isCurrent)
       DispatchQueue.main.async {
         if work == VAULT_SETUP_WORK_BIOMETRIC_BIND && result.status == VAULT_SETUP_WORK_RESULT_OK {

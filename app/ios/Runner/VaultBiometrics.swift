@@ -214,14 +214,17 @@ final class IOSVaultBiometrics {
 
     func start(
       _ context: LAContext,
-      deadline: TimeInterval = IOSMonotonicClock.now() + IOSProtectedAction.seconds,
+      deadline: TimeInterval? = nil,
       current: @escaping () -> Bool
     ) {
+      guard let limit = deadline ?? IOSProtectedAction.deadline(now: IOSMonotonicClock.now()) else {
+        context.invalidate(); return
+      }
       DispatchQueue.global(qos: .utility).async { [weak self, weak context] in
         while let self, let context {
           self.lock.lock(); let done = self.finished; self.lock.unlock()
           if done { return }
-          if IOSMonotonicClock.now() >= deadline || !current() {
+          if IOSMonotonicClock.now() >= limit || !current() {
             context.invalidate(); return
           }
           Thread.sleep(forTimeInterval: 0.05)
