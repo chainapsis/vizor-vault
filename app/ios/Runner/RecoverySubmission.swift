@@ -43,16 +43,12 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
 
   private let store: IOSMultiWalletStore?
   private let authorizeSetup: ((IOSWalletCredentialMethod, @escaping (Result<Data, IOSVaultFailure>) -> Void) -> Void)?
-  private let commitAuthorized: (Data, IOSVaultAnswers, VaultNativeToken,
-    IOSVaultBiometrics.PendingEnrollment?, @escaping () -> Bool) throws -> IOSWalletAttemptResult
   private var setupReady: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var authorization: Data?
   private let storageOwner: IOSVaultStorageGate.Owner
   private let worker: DispatchQueue
-  private let prepareStore: () throws -> Void
   private let cleanupLock: (Data?) throws -> Void
   private let abortDraft: (VaultNativeToken) -> UInt32
-  private let retireBiometricEnrollment: (IOSWalletCredentialIdentity) throws -> Void
   private let lifetime = Lifetime()
   private var use: IOSVaultStorageGate.Use?
   private var proof: IOSVaultAnswers?
@@ -67,7 +63,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private var cleanupResult: Result<Void, IOSVaultFailure>?
   private var deferredPINFailure: IOSVaultFailure?
   private var pendingBiometricEnrollment: IOSVaultBiometrics.PendingEnrollment?
-  private var stagedBiometricIdentity: IOSWalletCredentialIdentity?
   private var setupWantsBiometrics = false
   private var setupMethod: IOSWalletCredentialMethod = .pin
   private var setupMethodBack: (() -> Void)?
@@ -90,22 +85,14 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   ) {
     self.store = store
     self.authorizeSetup = authorizeSetup
-    commitAuthorized = { authorization, proof, token, enrollment, current in
-      try store.commitAuthorizedDraft(
-        authorization: authorization, draftToken: token, answers: proof,
-        metadata: proof.additionMetadata, biometricEnrollment: enrollment,
-        current: current)
-    }
     self.storageOwner = storageOwner
     self.worker = worker
-    prepareStore = store.prepareEmptyStoreForRecoveryEntry
     cleanupLock = { authorization in
       if preserveLockedAddition {
         if let authorization { try store.release(authorization) }
       } else { try store.lockUntilSettled() }
     }
     abortDraft = vault_custody_abort
-    retireBiometricEnrollment = { try IOSVaultBiometrics.shared.retire($0) }
   }
 
   func beginSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
@@ -270,49 +257,14 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     guard !started, !closed, deadline.isFinite, deadline > IOSMonotonicClock.now() else {
       proof.erase(); completion(.failure(.expired)); return false
     }
-    if authorization == nil, authorizeSetup != nil {
-      // Rust `setup_flow.rs` already owns the 32-byte grant and drives `SAVE_*`.
-      started = true
-      self.proof = proof
-      self.token = IOSNativeHandle(token)
-      terminal = completion
-      return true
-    }
-    guard let authorization, use?.isCurrent == true, lifetime.isCurrent else {
+    guard authorizeSetup != nil || (authorization != nil && use?.isCurrent == true && lifetime.isCurrent) else {
       proof.erase(); completion(.failure(.cancelled)); return false
     }
+    // Rust `setup_flow.rs` owns the 32-byte grant and drives `SAVE_*`.
     started = true
     self.proof = proof
-    let draft = IOSNativeHandle(token)
-    self.token = draft
+    self.token = IOSNativeHandle(token)
     terminal = completion
-    running = true
-    worker.async { [commitAuthorized] in
-      let result: Result<Void, IOSVaultFailure>
-      do {
-        let value = try commitAuthorized(
-          authorization, proof, draft.value, self.pendingBiometricEnrollment
-        ) {
-          self.lifetime.isCurrent && self.use?.isCurrent == true &&
-            IOSMonotonicClock.now() < deadline
-        }
-        if value.outcome == .ok {
-          self.stagedBiometricIdentity = value.credentialIdentity
-          result = .success(())
-        } else {
-          result = .failure(IOSMultiWalletStore.failure(for: value.outcome))
-        }
-      } catch IOSWalletDraftAdditionError.retryablePrecommitStorage {
-        result = .failure(.unavailable)
-      } catch {
-        result = .failure((error as? IOSVaultFailure) ?? .storage)
-      }
-      DispatchQueue.main.async {
-        self.running = false
-        if case .success = result { self.consumed = true }
-        self.finish(result)
-      }
-    }
     return true
   }
 
@@ -408,8 +360,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     let draft = token
     token = nil
     let consumed = consumed
-    let stagedBiometricIdentity = stagedBiometricIdentity
-    self.stagedBiometricIdentity = nil
     pendingBiometricEnrollment = nil
     let use = use
     self.use = nil
@@ -426,10 +376,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       }
       if case .failure = result, !consumed {
         do { try cleanupLock(authorization) } catch { cleanupOK = false }
-        if let stagedBiometricIdentity {
-          do { try retireBiometricEnrollment(stagedBiometricIdentity) }
-          catch { cleanupOK = false }
-        }
       }
       draft?.close()
       DispatchQueue.main.async {

@@ -7260,6 +7260,55 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testAdditionSetupDuplicatePINRewindThenCancelRenewsPermission() throws {
+    let (store, _, directory) = try seededMultiWalletStore()
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(
+      testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) },
+      testVault: coordinator, admission: admission, testPresentationSafe: { true },
+      testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    let context = try privacyWindow(bridge, messenger)
+    defer { onMain { context.close() } }
+    let addReply = bridgeCall(messenger, "beginWalletAddition", ["version": 1]) as? [String: Any]
+    XCTAssertEqual(addReply?["status"] as? String, "locked", "addReply=\(String(describing: addReply))")
+    let id = String(repeating: "f", count: 64)
+    let begun = try XCTUnwrap(bridgeCall(messenger, "beginSetupFlow", [
+      "version": 1, "id": id, "mode": "create", "profile": "ios-keychain-device-passcode",
+    ]) as? [String: Any])
+    let owner: [String: Any] = ["version": 1, "id": id, "generation": try XCTUnwrap(begun["generation"])]
+    let rev1 = try XCTUnwrap(begun["revision"] as? Int)
+    let rewound = expectation(description: "rewound")
+    var rewind: [String: Any]?
+    onMain {
+      messenger.call("continueSetupFlow", arguments: owner.merging([
+        "revision": rev1, "method": "pin", "useBiometrics": false,
+      ]) { _, n in n }) { rewind = $0 as? [String: Any]; rewound.fulfill() }
+    }
+    waitForWalletPIN(in: context.root)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+    waitForVaultCondition(timeout: 3) { self.onMainValue { messenger.credentialChallenge?["purpose"] as? String == "confirm" } }
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
+    waitForVaultCondition(timeout: 3) { self.onMainValue { messenger.credentialChallenge?["feedback"] != nil } }
+    onMain { XCTAssertEqual(messenger.credentialAction(.back), .accepted) }
+    wait(for: [rewound], timeout: 5)
+    XCTAssertEqual(rewind?["phase"] as? String, "lockChoice", "rewind=\(String(describing: rewind))")
+    let cancelled = try XCTUnwrap(bridgeCall(messenger, "cancelSetupFlow", owner) as? [String: Any])
+    XCTAssertEqual(cancelled["phase"] as? String, "cancelled", "cancelled=\(cancelled)")
+    XCTAssertEqual(cancelled["quizEnd"] as? String, "cancelled", "cancelled=\(cancelled)")
+    XCTAssertEqual(cancelled["cleanup"] as? String, "settled", "cancelled=\(cancelled)")
+    let nextID = String(repeating: "a", count: 64)
+    let next = bridgeCall(messenger, "beginSetupFlow", [
+      "version": 1, "id": nextID, "mode": "create", "profile": "ios-keychain-device-passcode",
+    ]) as? [String: Any]
+    XCTAssertEqual(next?["phase"] as? String, "lockChoice", "next=\(String(describing: next))")
+    _ = bridgeCall(messenger, "cancelSetupFlow", [
+      "version": 1, "id": nextID, "generation": next?["generation"] ?? 0,
+    ])
+  }
+
   func testOccupiedCreateRecoveryLaunchWithoutPermissionStopsBeforeWords() throws {
     let (store, _, directory) = try actualMultiWalletStore()
     defer {

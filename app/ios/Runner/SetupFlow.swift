@@ -513,22 +513,22 @@ final class IOSSetupFlowOwner {
 
   private static func eraseCause(_ value: IOSVaultFailure) -> UInt32 {
     switch value {
-    case .cancelled: return VAULT_SETUP_OUTCOME_CANCELLED
-    case .screenCaptureActive: return VAULT_SETUP_OUTCOME_SCREEN_CAPTURE
-    case .recoveryScreenshotExposure, .screenshotTaken: return VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE
-    case .expired: return VAULT_SETUP_OUTCOME_EXPIRED
-    case .inactive, .recoveryInterrupted: return VAULT_SETUP_OUTCOME_INACTIVE
-    default: return VAULT_SETUP_OUTCOME_UNAVAILABLE
+    case .cancelled: return VAULT_SETUP_CAUSE_CANCELLED
+    case .screenCaptureActive: return VAULT_SETUP_CAUSE_CAPTURE
+    case .recoveryScreenshotExposure, .screenshotTaken: return VAULT_SETUP_CAUSE_EXPOSURE
+    case .expired: return VAULT_SETUP_CAUSE_EXPIRED
+    case .inactive, .recoveryInterrupted: return VAULT_SETUP_CAUSE_INTERRUPTED
+    default: return VAULT_SETUP_CAUSE_UNAVAILABLE
     }
   }
 
   private static func eraseCauseName(_ cause: UInt32) -> String {
     switch cause {
-    case VAULT_SETUP_OUTCOME_SCREENSHOT_EXPOSURE: return "exposure"
-    case VAULT_SETUP_OUTCOME_SCREEN_CAPTURE: return "capture"
-    case VAULT_SETUP_OUTCOME_EXPIRED: return "expired"
-    case VAULT_SETUP_OUTCOME_CANCELLED: return "cancelled"
-    case VAULT_SETUP_OUTCOME_INACTIVE: return "interrupted"
+    case VAULT_SETUP_CAUSE_EXPOSURE: return "exposure"
+    case VAULT_SETUP_CAUSE_CAPTURE: return "capture"
+    case VAULT_SETUP_CAUSE_EXPIRED: return "expired"
+    case VAULT_SETUP_CAUSE_CANCELLED: return "cancelled"
+    case VAULT_SETUP_CAUSE_INTERRUPTED: return "interrupted"
     default: return "unavailable"
     }
   }
