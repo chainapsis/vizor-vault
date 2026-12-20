@@ -1245,8 +1245,7 @@ final class IOSMultiWalletStore {
     switch work {
     case VAULT_SETUP_WORK_SAVE_PREPARE:
       do {
-        if (try? state()) == .absent { try prepareEmptyStoreForRecoveryEntry() }
-        try requireDocument()
+        try prepareEmptyStoreForRecoveryEntry()
         return (VAULT_SETUP_WORK_RESULT_OK, Data())
       } catch { return (VAULT_SETUP_WORK_RESULT_STORAGE, Data()) }
     case VAULT_SETUP_WORK_SAVE_STAGE:
