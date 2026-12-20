@@ -925,11 +925,15 @@ pub(super) fn save_work_done(
     }
 }
 
-pub(super) fn discard_save_claim(ticket: u64, revision: u32) {
+pub(super) fn discard_save_claim(ticket: u64, revision: u32, work: u32) {
     let mut owner = crate::viewing_api::cleanup_lock();
     if let Some(flow) = owner.flows.setup.flow.as_mut()
         && flow.ticket == ticket
         && flow.revision == revision
+        && flow
+            .save_claim
+            .as_ref()
+            .is_some_and(|(kind, _)| *kind == work)
     {
         flow.save_claim = None;
     }
@@ -948,7 +952,7 @@ pub(crate) fn execute_save(
         let mut owner = match healthy_lock() {
             Ok(owner) => owner,
             Err(_) => {
-                discard_save_claim(ticket, revision);
+                discard_save_claim(ticket, revision, work);
                 return None;
             }
         };
@@ -956,8 +960,12 @@ pub(crate) fn execute_save(
         if flow.ticket != ticket || flow.revision != revision {
             return None; // A stale call must not consume a successor's claim.
         }
-        let (kind, claim) = flow.save_claim.take()?;
-        if flow.work_issued != Some(revision) || kind != work {
+        // A different work kind does not own this claim, even at the same revision.
+        if flow.save_claim.as_ref()?.0 != work {
+            return None;
+        }
+        let (_, claim) = flow.save_claim.take()?;
+        if flow.work_issued != Some(revision) {
             return None;
         }
         (
