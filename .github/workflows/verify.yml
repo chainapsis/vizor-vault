@@ -1,0 +1,37 @@
+name: Host verification
+
+on:
+  pull_request:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dart-lang/setup-dart@v1
+      - name: Prepare the pinned Flutter SDK and icon tools
+        run: |
+          python3 -m pip install -r design/icons/requirements.txt
+          dart pub global activate fvm
+          echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
+          cd app
+          dart pub global run fvm:fvm install
+      - name: Prepare Rust and fetch dependencies for offline fixture tests
+        run: |
+          rustup show active-toolchain
+          cargo install cargo-nextest --version 0.9.154 --locked
+          cargo fetch --locked
+          cargo build --locked -p vault-test-host --bin vault-test-host
+      - name: Run the host gate
+        run: bash scripts/verify.sh host
