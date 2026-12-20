@@ -79,6 +79,7 @@ class NativeProtectedOperationsTest {
         relay.store(input)
         assertTrue(input.all { it == 0.toByte() })
         assertEquals(1, shown)
+        assertEquals(1, backend.ackCalls)
 
         val first = relay.read(engine)
         assertArrayEquals(byteArrayOf(1, 2, 3, 4), first["display"] as ByteArray)
@@ -89,6 +90,26 @@ class NativeProtectedOperationsTest {
             assertEquals(VaultFailureCode.CANCELLED, failure.code)
         }
         assertEquals(2, backend.readCount)
+    }
+
+    @Test fun completedRawRevealAllowsOnlyOneRenderedReadUntilClose() {
+        val engine = Any()
+        val backend = FakeRevealBackend()
+        val relay = NativeRevealRelay("01".repeat(32), 11L, engine, { 100L }, {}, { true }, backend = backend)
+        relay.store(byteArrayOf(1))
+        assertArrayEquals(byteArrayOf(1), relay.readRaw(engine))
+        backend.lastSnap = ProtectedSnapshot(11L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL,
+            RevealAction.RETIRE, 2, ProtectedOutcome.COMPLETED, 0, 0, 0)
+        relay.nativeChanged()
+        assertEquals(1, backend.ackCalls)
+        relay.stageRendered(byteArrayOf(2))
+        assertArrayEquals(byteArrayOf(2), relay.read(engine)["display"] as ByteArray)
+        assertTrue(runCatching { relay.read(engine) }.exceptionOrNull() is VaultFailure)
+        assertEquals(1, backend.readCount)
+        relay.close()
+        val late = byteArrayOf(3)
+        assertTrue(runCatching { relay.stageRendered(late) }.exceptionOrNull() is VaultFailure)
+        assertArrayEquals(byteArrayOf(0), late)
     }
 
     @Test fun revealRelayReReadsSnapshotOnBit30DuringTerminalAck() {
@@ -105,7 +126,7 @@ class NativeProtectedOperationsTest {
         )
         backend.onAck = { LifecycleResult(effects = LifecycleEffect.CREDENTIAL_CHANGED, status = VaultStatusCode.OK) }
         backend.snaps.addAll(listOf(
-            ProtectedSnapshot(12L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL, RevealAction.NONE, 1, ProtectedOutcome.CANCELLED, 0, 0, 0),
+            ProtectedSnapshot(12L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL, RevealAction.RETIRE, 1, ProtectedOutcome.CANCELLED, 0, 0, 0),
             ProtectedSnapshot(12L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL, RevealAction.NONE, 2, ProtectedOutcome.CLEANUP_UNCERTAIN, 0, 0, 0),
         ))
         relay.begin(ProtectedIntent.ACCOUNT_REVEAL, 0)

@@ -108,6 +108,21 @@ internal abstract class NativeSlotOperation(
         }
     }
 
+    protected open fun onSnapshot(snap: SlotSnapshot) = Unit
+
+    protected fun handleBegin(result: LifecycleResult, invalid: Int, refusals: IntRange) {
+        // A refused begin has no snapshot for this ticket. Keep reentrant effects
+        // from reading another owner's slot.
+        effects.apply(result)
+        when {
+            result.status == VaultStatusCode.INTERNAL -> finish(outcomeStorage)
+            result.reply in refusals -> finish(result.reply)
+            result.status == VaultStatusCode.INVALID_INPUT -> finish(invalid)
+            result.status != VaultStatusCode.OK || result.reply != outcomeNone -> finish(outcomeStorage)
+            else -> { started = true; dispatch() }
+        }
+    }
+
     protected fun dispatch() {
         if (disposed || !started || workerBusy || terminalDone) return
         if (dispatching) { recheckPending = true; return }
@@ -122,6 +137,7 @@ internal abstract class NativeSlotOperation(
                     finish(if (snap.outcome != outcomeNone) snap.outcome else outcomeStorage)
                     return
                 }
+                onSnapshot(snap)
                 if (snap.retryDelayMs > 0L) {
                     scheduleRetry(snap.retryDelayMs)
                     return

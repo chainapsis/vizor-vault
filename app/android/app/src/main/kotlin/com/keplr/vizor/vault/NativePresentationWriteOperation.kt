@@ -93,13 +93,11 @@ internal class NativePresentationWriteOperation(
 ) {
     fun start(session: ByteArray, name: ByteArray, avatar: Int) {
         check(!started)
-        started = true
         val res = try {
             backend.begin(ticket, session, name, avatar, effects.now(), effects.facts(), effects.clock())
         } catch (_: Exception) { LifecycleResult.lost }
         finally { session.fill(0); name.fill(0) }
-        effects.apply(res)
-        dispatch()
+        handleBegin(res, PresentationWriteOutcome.INVALID_REQUEST, PresentationWriteOutcome.CANCELLED..PresentationWriteOutcome.CLEANUP_UNCERTAIN)
     }
 
     fun cancel(reason: Int) = startCancel(reason)
