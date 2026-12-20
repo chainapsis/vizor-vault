@@ -65,6 +65,42 @@ class ProseInvariantsTests(unittest.TestCase):
         errors = MOD.check(root)
         self.assertTrue(any("Clipboard" in e for e in errors), errors)
 
+    def test_network_clients_across_product_sources(self):
+        root = self.make_repo()
+        for api in ("WebSocket", "HttpServer", "RawDatagramSocket", "InternetAddress", "NetworkInterface"):
+            (root / "app/lib/main.dart").write_text(f"void f() {{ {api}.connect(); }}")
+            self.assertTrue(MOD.check_dart_invariants(root), api)
+        for uri in ("dart:io", "dart:html", "package:http/http.dart", "package:web_socket_channel/io.dart"):
+            (root / "app/lib/main.dart").write_text(f"import '{uri}';")
+            self.assertTrue(MOD.check_dart_invariants(root), uri)
+        for path, api in (("app/ios/Runner/Client.swift", "URLSession.shared"),
+                          ("app/ios/Runner/Client.swift", "NWConnection()"),
+                          ("app/android/app/src/main/Client.kt", "OkHttpClient()"),
+                          ("crates/vault-mobile/src/lib.rs", "use std::net::TcpStream;")):
+            file = root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(api)
+            self.assertTrue(any(path in e for e in MOD.check(root)), api)
+            file.unlink()
+
+    def test_rust_lint_after_test_module_and_in_test_named_source(self):
+        root = self.make_repo()
+        lib = root / "crates/vault-core/src/lib.rs"
+        header = lib.read_text()
+        lib.write_text("// " + header)
+        self.assertTrue(MOD.check_rust_invariants(root))
+        lib.write_text(header + "#[cfg(test)] mod t {}\nprintln!(\"bad\");")
+        self.assertTrue(MOD.check_rust_invariants(root))
+        lib.write_text(header + '#[path = "support/evil_tests.rs"] mod evil;')
+        self.assertTrue(MOD.check_rust_invariants(root))
+        lib.write_text(header)
+        path = lib.parent / "support/evil_tests.rs"
+        path.parent.mkdir()
+        for lint in ("cfg_attr(not(test), allow(unsafe_code))", "allow(unused, unsafe_code)",
+                     "expect(unsafe_code)", "warn(unsafe_code)", "allow(/* comment */unsafe_code)"):
+            path.write_text("macro_rules! m { () => { #[" + lint + "] fn f() {} } }")
+            self.assertTrue(MOD.check_rust_invariants(root), lint)
+
     def test_tracked_keystore_fails(self):
         root = self.make_repo()
         ks = root / "release.keystore"

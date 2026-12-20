@@ -37,12 +37,29 @@ class DependencyPins(unittest.TestCase):
             check(self.packages, self.manifest.replace("characters: 1.4.1", "characters: 1.4.2"), self.lock)
 
     def test_build_lock_drift(self):
-        for name in ("flutter_scene", "hooks"):
+        for name in ("characters", "flutter_scene", "hooks"):
             with self.subTest(name=name):
                 before, after = self.lock.split(f"\n  {name}:\n")
                 drift = after.replace('    version: "', '    version: "9', 1)
                 with self.assertRaisesRegex(ValueError, name):
                     check(self.packages, self.manifest, before + f"\n  {name}:\n" + drift)
+
+    def test_source_overrides(self):
+        for key, value in (("path", "/local"), ("source", "git+local"), ("registry", "mirror")):
+            packages = deepcopy(self.packages)
+            dep = next(d for p in packages if p["name"] == "vault-core"
+                       for d in p["dependencies"] if d["name"] == "secp256k1")
+            dep[key] = value
+            with self.assertRaises(ValueError):
+                check(packages, self.manifest, self.lock)
+        for table in ('[patch.crates-io]', '[replace]', '["patch"."crates-io"]', 'patch.crates-io.foo = {}'):
+            with self.assertRaises(ValueError):
+                pins["check_cargo_source"](table)
+        with self.assertRaises(ValueError):
+            check(self.packages, self.manifest + "\ndependency_overrides:\n  hooks: any", self.lock)
+        for old in ("source: hosted", "name: characters", "https://pub.dev"):
+            with self.assertRaises(ValueError):
+                check(self.packages, self.manifest, self.lock.replace(old, "mirror"))
 
     def test_missing_duplicate_and_range(self):
         for replacement in ("  missing: ", "  hooks: 2.2.0\n  hooks: ", "  hooks: ^"):

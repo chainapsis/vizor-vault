@@ -10,7 +10,7 @@ import unittest
 
 class OptimizedVerificationTests(unittest.TestCase):
     def test_verifiers_refuse_optimization_before_processing_inputs(self):
-        for name in ("check-doc-claims", "check-mobile-boundary", "check-hash-domains", "verify-ios-native-vault",
+        for name in ("check-doc-links", "check-doc-claims", "check-mobile-boundary", "check-hash-domains", "verify-ios-native-vault",
                      "check-mobile-abi", "check-mobile-address", "check-mobile-phrase", "check-qr-abi"):
             for flags in (["-O"], []):
                 with self.subTest(name=name, flags=flags):

@@ -56,7 +56,29 @@ INDIRECT = {
     "vault_client.dart": "vaultInspect configureVaultBiometrics configureVaultSigningSettings",
     "recovery_client.dart": "continueSetupFlow",
 }
-INVOKE = re.compile(r"\.invoke(?:Map|List)?Method(?:<[^()]*>)?\(\s*((?:[^,\n()]|\([^(),\n]*\))*)")
+INVOKE = re.compile(r"\.\s*invoke(?:Map|List)?Method\b")
+CALL = re.compile(r"\s*(?:<[^()]*>)?\s*\(")
+ARG_TOKEN = re.compile(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[(),\[\]{}]""")
+
+
+def arguments(text):
+    for invocation in INVOKE.finditer(text):
+        call = CALL.match(text, invocation.end())
+        if not call:
+            raise ValueError("Unclassified channel invocation syntax")
+        depth = 0
+        for token in ARG_TOKEN.finditer(text, call.end()):
+            if not depth and token[0] in ",)":
+                yield " ".join(text[call.end():token.start()].split())
+                break
+            if token[0] in "([{":
+                depth += 1
+            elif token[0] in ")]}":
+                depth -= 1
+        else:
+            raise ValueError("Unterminated channel invocation")
+
+
 LITERAL = re.compile(r"""['"](\w+)['"]""")
 
 
@@ -97,7 +119,7 @@ def methods(dart):
     for name, text in dart.items():
         names = set()
         dynamic = []
-        for argument in INVOKE.findall(text):
+        for argument in arguments(text):
             literal = LITERAL.fullmatch(argument.strip())
             if literal:
                 names.add(literal[1])
@@ -140,7 +162,10 @@ def dispatch_bodies(text, owner):
     if owner == "WalletPresentationChannel.swift":
         selector = r"switch\s+self"
     tokens = re.compile(r'"(?:\\.|[^"\\])*"|[{}]')
+    end = 0
     for start in re.finditer(r"\b(?:" + selector + r")\s*\{", text):
+        if start.start() < end:
+            continue  # A nested dispatch is conditional on the outer route.
         depth = 1
         cursor = start.end()
         body = []
@@ -153,6 +178,7 @@ def dispatch_bodies(text, owner):
                 depth -= 1
                 if depth == 0:
                     body.append(text[cursor:token.start()])
+                    end = token.end()
                     yield "\n".join(body)
                     break
                 if depth == 1:
@@ -196,6 +222,17 @@ def check(dart, kotlin, swift):
             literal = re.escape(PREFIX + channel)
             if not re.search(r"""['"]""" + literal + r"""['"]""", files[owner]):
                 raise ValueError(f"Missing channel {channel} in {owner}")
+    for files, owner, constants in (
+        (kotlin, "MainActivity.kt", {"CHANNEL_NAME": "native", "CAMERA_CHANNEL_NAME": "camera",
+                                    "CAMERA_VIEW_TYPE": "qr-camera"}),
+        (swift, "QRCameraRegistration.swift", {"permissionChannelName": "camera", "viewType": "qr-camera"}),
+        (kotlin, "HomePresentationEffects.kt", {"METHOD_CHANNEL": "home_presentation", "MOTION_CHANNEL": "home_motion"}),
+        (swift, "HomePresentationEffects.swift", {"methodChannelName": "home_presentation", "motionChannelName": "home_motion"}),
+    ):
+        for symbol, channel in constants.items():
+            values = re.findall(r'\b(?:val|let)\s+' + symbol + r'\s*=\s*"([^"]+)"', files[owner])
+            if values != [PREFIX + channel]:
+                raise ValueError(f"Wrong binding for {symbol} in {owner}")
     for files in (dart, kotlin, swift):
         declared = set(re.findall(re.escape(PREFIX) + r"([\w-]+)", "\n".join(files.values())))
         unexpected = declared - CHANNELS.keys() - {"fixture-network"}

@@ -151,10 +151,44 @@ class ExecutionReceipts(unittest.TestCase):
         self.assertEqual(len(calls), len(set(calls)), "every registry command is wired once")
         self.assertIsNone(re.search(r"^\s*(?:cargo (?:test|fmt|build|clippy|run)|fvm |python3 scripts/)", entry_point, re.MULTILINE))
 
+    @staticmethod
+    def discover_suites(root):
+        def is_suite(path):
+            if path.name != "run-python-tests.py" and re.search(r"^test|[-_]tests?$", path.stem, re.I):
+                return True
+            tree = ast.parse(path.read_text(), filename=str(path))
+            return any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                       and node.name.startswith("test_")
+                       # This helper assembles an xcodebuild argv for two runners.
+                       and (path.relative_to(root).as_posix(), node.name) != ("scripts/signing-ui-ios.py", "test_command")
+                       for node in ast.walk(tree))
+        return {p.relative_to(root).as_posix() for p in (root / "scripts").rglob("*.py") if is_suite(p)}
+
+    def test_nested_and_nonstandard_suites(self):
+        nested = self.directory / "scripts/sub"
+        nested.mkdir(parents=True, exist_ok=True)
+        for name in ("test-a", "test_b", "c_test", "extra"):
+            (nested / (name + ".py")).write_text("def test_real(): pass" if name == "extra" else "")
+        self.assertEqual(len(self.discover_suites(self.directory)), 4)
+
+    def test_doc_gate_requires_executed_examples(self):
+        root = Path(__file__).resolve().parents[1]
+        spec = next(r for r in checks.load_registry(root)["checks"] if r["id"] == "host.doc-vault-mobile")
+        self.assertEqual(spec["format"], "rust")
+        for count, ignored in [(0, 0), (1, 1), (1, 0)]:
+            text = f"Doc-tests vault_mobile\nrunning {count} tests\n"
+            if count:
+                text += "test crates/vault-mobile/src/lib.rs - (line 5) ... " + ("ignored" if ignored else "ok") + "\n"
+            text += f"test result: ok. {count-ignored} passed; 0 failed; {ignored} ignored; 0 measured; 0 filtered out\n"
+            (self.directory / "doc.log").write_text(text)
+            parsed = checks.collect_step(self.directory, spec["id"], spec, {"log": "doc.log"})
+            self.assertEqual(parsed["complete"], count > ignored)
+
     def test_host_registry_accounts_for_every_python_test_script(self):
         root = Path(__file__).resolve().parents[1]
+        discovered = self.discover_suites(root)
         registered = {arg for row in checks.load_registry(root)["checks"] if row["lane"] == "host"
-                      for arg in row["argv"] if arg.startswith("scripts/test-") and arg.endswith(".py")}
+                      for arg in row["argv"] if arg.startswith("scripts/") and arg.endswith(".py") and arg in discovered}
         standalone = {
             "scripts/test-camera-ui-runners.py",  # Device runner harness.
             "scripts/test-generate-vault-icons.py",  # Design tool dependencies.
@@ -164,7 +198,6 @@ class ExecutionReceipts(unittest.TestCase):
             "scripts/test-verify-credential-e2e.py",  # Device E2E verifier harness.
             "scripts/test-verify-lifecycle-e2e.py",  # Device E2E verifier harness.
         }
-        discovered = {path.relative_to(root).as_posix() for path in (root / "scripts").glob("test-*.py")}
         self.assertFalse(registered & standalone, "registered suites must leave the standalone list")
         self.assertEqual(discovered, registered | standalone)
 

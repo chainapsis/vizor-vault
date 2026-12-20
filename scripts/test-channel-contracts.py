@@ -55,6 +55,29 @@ class ChannelContracts(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "Unclassified channel invocation"):
                         contract["check"](*files)
 
+    def test_multiline_method_is_not_a_literal_prefix(self):
+        self.mutated(0, "auto_lock_client.dart", "(method, arguments)", "(method\n + 'Changed', arguments)")
+        for suffix in ("+ other", "?? method", ".toString()"):
+            self.mutated(0, "native_client.dart", "'probeCapabilities'", "'probeCapabilities'\n " + suffix)
+
+    def test_conditional_same_selector_cannot_supply_a_route(self):
+        self.mutated(2, "NativeBridge+Purpose.swift", 'case "probeCapabilities":',
+                     'case "other":\n if false { switch call.method {\n case "probeCapabilities": break\n } }')
+        self.mutated(1, "VaultObservationChannel.kt", '"probeCapabilities" ->',
+                     '"other" -> if (false) { when (call.method) {\n "probeCapabilities" -> Unit\n } }')
+
+    def test_same_owner_swaps(self):
+        for index, owner, first, second in (
+                (1, "MainActivity.kt", "native", "camera"),
+                (2, "QRCameraRegistration.swift", "camera", "qr-camera"),
+                (1, "HomePresentationEffects.kt", "home_motion", "home_presentation"),
+                (2, "HomePresentationEffects.swift", "home_motion", "home_presentation")):
+            files = [group.copy() for group in self.sources]
+            a, b = (contract["PREFIX"] + key + '"' for key in (first, second))
+            files[index][owner] = files[index][owner].replace(a, "@swap").replace(b, a).replace("@swap", b)
+            with self.assertRaisesRegex(ValueError, "Wrong binding"):
+                contract["check"](*files)
+
     def test_handler_rename_with_unrelated_literal_left(self):
         self.mutated(2, "NativeBridge+Purpose.swift", 'case "probeCapabilities":',
                      'case "other":\n      let unused = "probeCapabilities"')
