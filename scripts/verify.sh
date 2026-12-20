@@ -84,6 +84,8 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.check-doc-links python3 -I -B scripts/check-doc-links.py
   run_check host.test-check-doc-claims python3 -I -B scripts/test-check-doc-claims.py -v
   run_check host.check-doc-claims python3 -I -B scripts/check-doc-claims.py
+  run_check host.test-check-dependency-pins python3 -I -B scripts/test-check-dependency-pins.py -v
+  run_check host.check-dependency-pins python3 -I -B scripts/check-dependency-pins.py
   run_check host.test-check-prose-invariants python3 -I -B scripts/test-check-prose-invariants.py -v
   run_check host.check-prose-invariants python3 -I -B scripts/check-prose-invariants.py
   run_check host.test-check-wallet-parity python3 -I -B scripts/check-wallet-parity.py --self-test
