@@ -44,10 +44,6 @@ enum IOSRecoveryStyle {
   static let recoveryDanger = role(0xAB40BF, 0xC06ECE)
   static let plumFill = role(0x772E89, 0x772E89)
   static let plumForeground = role(0x772E89, 0xC48AD4)
-  static func valueFont(_ size: CGFloat, compatibleWith traits: UITraitCollection) -> UIFont {
-    UIFontMetrics(forTextStyle: .body).scaledFont(
-      for: UIFont(name: "GeistMono-Regular", size: size)!, compatibleWith: traits)
-  }
 }
 
 /// Reveals only this controller's current content over its opaque ground.

@@ -251,18 +251,6 @@ internal class AndroidUnifiedScanCoordinator(
         current.key.base() + mapOf("status" to "adopted")
     }
 
-    fun selectedClosed(id: String, selection: String, verified: Boolean): Boolean {
-        val current = operation?.takeIf {
-            it.key.id == id && it.selection == selection && !it.adoptRunning
-        } ?: return false
-        val capture = current.capture ?: return false
-        val handle = current.selectedHandle ?: return false
-        if (!verified || !capture.presentationReleased || target.current(id, selection, handle)) return false
-        current.cleanupResult = Result.success(Unit); current.hidden = true
-        finalizeClosed(current)
-        return true
-    }
-
     fun cancel(command: UnifiedScanCommand, completion: (Result<Map<String, Any?>>) -> Unit) {
         scheduler.requireMain()
         val current = matching(command)
@@ -290,9 +278,6 @@ internal class AndroidUnifiedScanCoordinator(
         maybeFinalizeClosed(current)
     }
 
-    fun presentationFailure(id: String) = scheduler.main {
-        operation?.takeIf { it.key.id == id }?.let { reportFlowFailure(it, FlowCode.UNAVAILABLE) }
-    }
     fun interrupt() { scheduler.requireMain(); operation?.let { send(it, LifecycleEvent.UNIFIED_CANCEL) } }
     fun restoreKeepAwake() {
         scheduler.requireMain()
@@ -306,11 +291,6 @@ internal class AndroidUnifiedScanCoordinator(
             current.unpublished = true
             if (phase(current) < UnifiedPhase.CLOSING) send(current, LifecycleEvent.UNIFIED_CANCEL)
         }
-    }
-    fun selectedCaptureFailed(id: String, handle: String, reason: VaultFailureCode) = scheduler.main {
-        val info = selectedInfo?.takeIf { it.id == id && it.handle == handle } ?: return@main
-        if ((flagsOf(native.state(info.ticket)) and FlowFlag.MAILBOX_RETIRED) != 0) return@main
-        native.report(info.ticket, FlowReport.FAILURE, flowCode(reason), 0)
     }
 
     fun readSelected(command: UnifiedScanCommand): Map<String, Any?> {

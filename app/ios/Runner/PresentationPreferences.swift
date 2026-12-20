@@ -420,16 +420,6 @@ final class IOSPolicySettings {
     }
     return (result.status, result.value)
   }
-
-  /// Memory-only read for main-thread observers: no file I/O and fail-closed
-  /// until the worker-thread bootstrap has loaded the setting.
-  func readCached(_ setting: UInt32) -> (UInt32, UInt32) {
-    lock.lock(); let ready = installed; lock.unlock()
-    guard ready else { return (UInt32(VAULT_STATUS_UNAVAILABLE), 0) }
-    let result = vault_policy_setting_logged(
-      setting, VAULT_POLICY_OP_READ_CACHED, 0, 0, 0)
-    return (result.status, result.value)
-  }
 }
 
 protocol IOSQrPresentationEffects {

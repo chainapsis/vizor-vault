@@ -134,15 +134,6 @@ internal class AndroidVaultAddressScan(
     fun owns(id: String, handle: String) = flow?.let { it.id == id && it.alias == handle && phase(it) < FlowPhase.CLOSING } == true
     fun allowsCamera(handle: String) = flow?.let { it.alias == handle && foreground() && phase(it) == FlowPhase.SCANNING } == true
 
-    fun acceptCandidate(handle: String, text: String): Boolean {
-        scheduler.requireMain()
-        val current = flow?.takeIf { it.alias == handle } ?: return false
-        val bytes = text.toByteArray()
-        try {
-            val result = native.fragment(current.ticket, bytes)
-            return result.status == VaultStatusCode.OK && result.reply == CameraFrame.TERMINAL && phase(current) == FlowPhase.STOPPING
-        } finally { bytes.fill(0) }
-    }
     fun cameraStopped(handle: String): Boolean {
         scheduler.requireMain()
         val current = flow?.takeIf { it.alias == handle } ?: return false

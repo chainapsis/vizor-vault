@@ -27,42 +27,6 @@ internal fun validateVaultTemporaryAttributesAtMost(
     }
 }
 
-private fun inspectAndroidVaultTemporaryAtMost(path: Path, maximumSize: Int): VaultTemporaryInspection {
-    val descriptor = try {
-        Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
-    } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
-    var bytes: ByteArray? = null
-    try {
-        val stat = Os.fstat(descriptor)
-        validateVaultTemporaryAttributesAtMost(VaultTemporaryAttributes(
-            OsConstants.S_ISREG(stat.st_mode), stat.st_size, stat.st_uid, stat.st_nlink, stat.st_mode,
-        ), maximumSize, Os.getuid())
-        val contents = ByteArray(stat.st_size.toInt())
-        bytes = contents
-        if (Os.pread(descriptor, contents, 0, contents.size, 0L) != contents.size ||
-            Os.pread(descriptor, ByteArray(1), 0, 1, contents.size.toLong()) != 0) {
-            contents.fill(0)
-            throw VaultFailure(VaultFailureCode.STORAGE)
-        }
-        val named = Os.lstat(path.toString())
-        if (named.st_dev != stat.st_dev || named.st_ino != stat.st_ino) {
-            contents.fill(0)
-            throw VaultFailure(VaultFailureCode.STORAGE)
-        }
-        return VaultTemporaryInspection(contents, VaultTemporaryIdentity(stat.st_dev, stat.st_ino))
-    } catch (_: Exception) {
-        bytes?.fill(0)
-        throw VaultFailure(VaultFailureCode.STORAGE)
-    }
-    finally {
-        try { Os.close(descriptor) }
-        catch (_: Exception) {
-            bytes?.fill(0)
-            throw VaultFailure(VaultFailureCode.STORAGE)
-        }
-    }
-}
-
 internal fun syncVaultDirectory(path: Path) {
     val descriptor = Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
     try {

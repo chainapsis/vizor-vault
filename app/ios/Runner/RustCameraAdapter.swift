@@ -133,10 +133,6 @@ final class IOSRustCameraAdapter {
       || value.phase == VAULT_CAMERA_PHASE_CLEANUP_FAULT
   }
 
-  func exactCleanupReleased(ownerTicket: UInt64) -> Bool {
-    releasedOwnerTickets.contains(ownerTicket)
-  }
-
   /// Reserves the view for a registered flow by its live work ticket. Rust
   /// issues the camera id in the returned ticket and refuses duplicate/foreign
   /// reservations, so a second view never takes over the slot.

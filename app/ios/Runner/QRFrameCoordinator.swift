@@ -48,14 +48,6 @@ enum IOSQrCameraResponse {
     ])) ?? Data()
   }
 
-  static func isError(_ data: Data, code: String) -> Bool {
-    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          Set(value.keys) == ["ok", "error"],
-          let ok = value["ok"] as? NSNumber,
-          CFGetTypeID(ok) == CFBooleanGetTypeID(), !ok.boolValue else { return false }
-    return value["error"] as? String == code
-  }
-
   static func platformPublication(
     _ data: Data,
     unifiedCaptureOrigin: Bool
@@ -167,10 +159,6 @@ final class IOSQrCaptureLifecycle {
   }
 
   func isClosed() -> Bool { lock.lock(); defer { lock.unlock() }; return closed }
-  func canTransfer(sessionRunning: Bool) -> Bool {
-    lock.lock(); defer { lock.unlock() }
-    return !closed && (paused || sessionRunning)
-  }
   func canReceive() -> Bool {
     lock.lock(); defer { lock.unlock() }
     return !closed && !paused

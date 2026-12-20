@@ -51,17 +51,6 @@ internal data class NativeAdditionSnapshot( val ticket: Long, val phase: Int, va
                 retryDelayMs = b.retryDelayMs,
             )
         } } }
-internal fun decodeSnapshotWork(packet: ByteArray?, limit: Int = 128): Pair<ByteArray, ByteBuffer>? { if (packet == null) return null
-    return try { if (packet.size < 20) return null
-        val packetCopy = packet.copyOf()
-        val source = packetCopy.packetReader()
-        val header = source.int; val work = source.int; val revision = source.int
-        val reserved = source.int; val length = source.int
-        if (length < 0 || length > limit || length != source.remaining()) return null
-        val bytes = ByteArray(length).also(source::get)
-        val headerPacket = ByteBuffer.allocate(20).order(ByteOrder.BIG_ENDIAN) .putInt(header).putInt(work).putInt(revision).putInt(reserved).putInt(length).array()
-        headerPacket to bytes.packetReader()
-    } finally { packet.fill(0) } }
 internal interface SetupOwnerBackend { fun snapshot(ticket: Long): NativeSetupSnapshot
     fun begin(ticket: Long, mode: Int, nowMs: Long, facts: Int): LifecycleResult
     fun action(ticket: Long, action: Int, revision: Int, value: Long, nowMs: Long, facts: Int): LifecycleResult

@@ -236,7 +236,6 @@ final class NativeBridge {
   private var recoveryPresenter: IOSRecoveryOwner?
   private var setupFlow: IOSSetupFlowOwner?
   #if DEBUG
-  private var testRecoveryCommitter: IOSMultiWalletRecoveryCommitter?
   #endif
   private let phraseAdmission = IOSRecoveryAdmission()
   private var phrasePresenter: IOSPhraseDisplayOwner?
@@ -487,9 +486,7 @@ final class NativeBridge {
     if lifecycleGate.foregroundActive, protectedDataAvailable,
        privacyWindow != nil, accountDisplayIsSafe { facts |= VAULT_PRIVACY_OS_SAFE }
     if wordDisplayBorrow?.isOpen == true || setupFlow?.quizDisplayActive == true { facts |= VAULT_PRIVACY_WORD_BORROW }
-    if wordDisplayCleanupFault || multiWalletCleanupFault || recoveryAdmission.hasFault ||
-       phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault ||
-       cameraAdapter.hasCleanupFault() { facts |= VAULT_PRIVACY_NATIVE_FAULT }
+    if coreCleanupFault { facts |= VAULT_PRIVACY_NATIVE_FAULT }
     guard protectedDataAvailable, privacyWindow != nil, !sessionLockPending, !sessionNativeCleanupFault,
           !hasPrivatePresentation, !storageGate.removalPending else { return facts }
     let observation: IOSVaultStorageGate.Observation
@@ -503,11 +500,15 @@ final class NativeBridge {
     default: return facts | 3
     }
   }
+  private var coreCleanupFault: Bool {
+    wordDisplayCleanupFault || multiWalletCleanupFault || recoveryAdmission.hasFault ||
+      phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault ||
+      cameraAdapter.hasCleanupFault()
+  }
   private var sessionNativeCleanupFault: Bool {
-    wordDisplayCleanupFault || multiWalletCleanupFault || storageGate.hasCleanupFault ||
-      recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault ||
-      vault.hasCleanupFault || signingRounds.hasCleanupFault || addressScans.hasCleanupFault ||
-      unifiedScans.hasCleanupFault || cameraAdapter.hasCleanupFault()
+    coreCleanupFault || storageGate.hasCleanupFault ||
+      signingRounds.hasCleanupFault || addressScans.hasCleanupFault ||
+      unifiedScans.hasCleanupFault
   }
 
   // Transport failure is terminal for this bridge, not a session revision.
@@ -756,10 +757,6 @@ final class NativeBridge {
     registerSigningRoundHiddenResult(value)
   }
 
-  func testLockMultiWalletForRecoveryEntry() throws {
-    try lockMultiWalletForRecoveryEntry()
-  }
-
   func testUpdateSelectedWalletPresentation(
     name: String?,
     avatar: UInt8?,
@@ -777,49 +774,6 @@ final class NativeBridge {
   var testRecoveryAdmissionHasFault: Bool { recoveryAdmission.hasFault }
   var testRecoveryAdmissionIsBusy: Bool { recoveryAdmission.isBusy }
   var testRecoveryOwner: IOSRecoveryOwner? { recoveryPresenter }
-
-  func testBeginRestoredMultiWalletRecovery(
-    token: @escaping () -> VaultNativeToken,
-    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
-  ) -> Bool {
-    precondition(Thread.isMainThread)
-    precondition(testRecoveryCommitter == nil)
-    let root: IOSVaultStorageGate.Owner
-    do { root = try storageGate.reserveOwner() }
-    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return false }
-    if let failure = recoveryAdmission.reserve() {
-      root.close(); completion(.failure(failure)); return false
-    }
-    let committer = IOSMultiWalletRecoveryCommitter(
-      store: multiWallet, storageOwner: root, worker: rustQueue,
-      authorizeSetup: { [weak self] method, ready in
-        guard let self, let setupTicket = root.privateWork?.ticket else {
-          ready(.failure(.inactive)); return
-        }
-        self.rustCredentialRelay.beginSetup(
-          parent: setupTicket, method: method,
-          facts: self.nativeFacts(foreground: self.lifecycleGate.ticketIfActive() != nil),
-          completion: ready)
-      })
-    testRecoveryCommitter = committer
-    let finish: (Result<Void, IOSVaultFailure>) -> Void = { [weak self] result in
-      guard let self else {
-        root.abandon(); completion(.failure(.storage)); return
-      }
-      self.testRecoveryCommitter = nil
-      self.recoveryAdmission.finish(result)
-      if case .failure(.storage) = result { root.block() }
-      completion(result)
-      root.close()
-    }
-    committer.beginSetup { result in
-      if case .failure = result { finish(result); return }
-      _ = committer.completeRestoredDraft(
-        token: token(), deadline: IOSMonotonicClock.now() + 30,
-        completion: finish)
-    }
-    return true
-  }
 
   var testMultiWalletBackgroundLockIsPending: Bool {
     precondition(Thread.isMainThread)
@@ -852,7 +806,6 @@ final class NativeBridge {
     setupFlow = nil
     return true
   }
-  var testEntrySelectionSession: (() throws -> IOSWalletSelectionSession)?
 
   var testPrepareSetupBiometricEnrollment: ((
     @escaping () -> Bool,

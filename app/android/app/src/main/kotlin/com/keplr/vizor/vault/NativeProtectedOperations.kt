@@ -4,13 +4,7 @@ package com.keplr.vizor.vault
 internal data class ProtectedSnapshot(
     val ticket: Long, val kind: Int, val phase: Int, val action: Int, val revision: Int,
     val outcome: Int, val flags: Int, val deadlineMs: Long, val retryDelayMs: Long,
-) {
-    companion object {
-        fun decode(packet: ByteArray?) = ProtectedSnapshotPacket.decode(packet)?.let {
-            ProtectedSnapshot(it.ticket, it.intent, it.phase, it.action, it.revision, it.outcome, it.flags, it.deadlineMs, it.retryDelayMs)
-        } ?: throw VaultFailure(VaultFailureCode.NATIVE)
-    }
-}
+)
 
 internal data class RevealReadResult(val status: Int, val outcome: Int, val revision: Int, val bytes: ByteArray) {
     fun erase() = bytes.fill(0)
