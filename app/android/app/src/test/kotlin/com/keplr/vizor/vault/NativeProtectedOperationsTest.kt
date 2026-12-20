@@ -30,6 +30,8 @@ class NativeProtectedOperationsTest {
         override fun read(ticket: Long, nowMs: Long): RevealReadResult {
             readCount++
             val body = stored.also { stored = null }
+            lastSnap = ProtectedSnapshot(ticket, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL,
+                RevealAction.RETIRE, 2, if (body == null) ProtectedOutcome.CANCELLED else ProtectedOutcome.COMPLETED, 0, 0, 0)
             return if (body != null) RevealReadResult(VaultStatusCode.OK, ProtectedOutcome.COMPLETED, 1, body)
             else RevealReadResult(VaultStatusCode.OK, ProtectedOutcome.CANCELLED, 2, ByteArray(0))
         }
@@ -89,7 +91,21 @@ class NativeProtectedOperationsTest {
         } catch (failure: VaultFailure) {
             assertEquals(VaultFailureCode.CANCELLED, failure.code)
         }
-        assertEquals(2, backend.readCount)
+        assertEquals(1, backend.readCount)
+        assertEquals(2, backend.ackCalls)
+    }
+
+    @Test fun failedReadAcknowledgesTerminalWithoutExternalNotification() {
+        for (raw in listOf(false, true)) {
+            val engine = Any()
+            val backend = FakeRevealBackend()
+            var terminal = 0
+            val relay = NativeRevealRelay("01".repeat(32), 11L, engine, { 100L }, {}, { true },
+                onTerminal = { terminal = it }, backend = backend)
+            assertTrue(runCatching { if (raw) relay.readRaw(engine) else relay.read(engine) }.isFailure)
+            assertEquals(ProtectedOutcome.CANCELLED, terminal)
+            assertEquals(1, backend.ackCalls)
+        }
     }
 
     @Test fun onlyMatchingLostWorkRevokesTheWorkerBeforeReleaseAck() {
@@ -113,9 +129,6 @@ class NativeProtectedOperationsTest {
         val relay = NativeRevealRelay("01".repeat(32), 11L, engine, { 100L }, {}, { true }, backend = backend)
         relay.store(byteArrayOf(1))
         assertArrayEquals(byteArrayOf(1), relay.readRaw(engine))
-        backend.lastSnap = ProtectedSnapshot(11L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL,
-            RevealAction.RETIRE, 2, ProtectedOutcome.COMPLETED, 0, 0, 0)
-        relay.nativeChanged()
         assertEquals(1, backend.ackCalls)
         relay.stageRendered(byteArrayOf(2))
         assertArrayEquals(byteArrayOf(2), relay.read(engine)["display"] as ByteArray)

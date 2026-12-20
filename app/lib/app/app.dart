@@ -1,4 +1,5 @@
 import '../features/settings/state/pin_shuffle_controller.dart';
+import '../features/home/widgets/padlock_preload.dart';
 import '../features/settings/native/app_appearance_client.dart';
 
 import 'dart:async';
@@ -173,7 +174,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       initiallyActive:
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
     );
-    _credentials.addListener(_releaseInitialFrameWhenReady);
+    _credentials.addListener(_credentialChanged);
     _privacy = PrivacyCoverController(
       _secretClient,
       clearInput: () {
@@ -261,6 +262,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     }
   }
 
+  void _credentialChanged() {
+    PadlockPreload.setCredentialChecking(
+      _credentials.phase == CredentialRoutePhase.checking,
+    );
+    _releaseInitialFrameWhenReady();
+  }
+
   void _releaseInitialFrameWhenReady() {
     if (_holdingInitialFrame &&
         _appController.appearance.ready &&
@@ -302,7 +310,8 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     ++_presentationReadinessEpoch;
     unawaited(_screenshotsBlocked?.cancel());
     _appController.removeListener(_releaseInitialFrameWhenReady);
-    _credentials.removeListener(_releaseInitialFrameWhenReady);
+    _credentials.removeListener(_credentialChanged);
+    PadlockPreload.setCredentialChecking(false);
     _privacy.removeListener(_privacyChanged);
     _privacy.dispose();
     _credentials.dispose();

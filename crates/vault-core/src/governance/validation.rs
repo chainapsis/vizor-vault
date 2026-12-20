@@ -87,6 +87,7 @@ pub struct GovernanceReview {
 /// Frozen voting facts. Construction is complete verification, never a marker
 /// or a caller-supplied summary. There is deliberately no sign/authorize method.
 pub struct ValidatedVotingDelegation {
+    resolved: Option<Box<Pczt>>,
     request: SigningRequest,
     review: GovernanceReview,
     review_hash: ReviewHash,
@@ -99,6 +100,13 @@ pub struct ValidatedVotingDelegation {
 }
 
 impl ValidatedVotingDelegation {
+    pub fn take_revalidated_transaction(&mut self) -> Result<Pczt, GovernanceValidationError> {
+        self.resolved
+            .take()
+            .map(|tx| *tx)
+            .ok_or(GovernanceValidationError::Review)
+    }
+
     pub fn pczt(&self) -> &[u8] {
         self.request.pczt()
     }
@@ -108,7 +116,7 @@ impl ValidatedVotingDelegation {
         self,
         context: &SigningAccountContext,
     ) -> Result<Self, GovernanceValidationError> {
-        let fresh = validate_delegation(context, self.policy, &self.request)?;
+        let fresh = validate_inner(context, self.policy, &self.request, true)?;
         if fresh.review != self.review
             || fresh.review_hash != self.review_hash
             || fresh.bindings != self.bindings
@@ -214,6 +222,15 @@ pub fn validate_delegation(
     context: &SigningAccountContext,
     policy: SpendPolicy,
     request: &SigningRequest,
+) -> Result<ValidatedVotingDelegation, GovernanceValidationError> {
+    validate_inner(context, policy, request, false)
+}
+
+fn validate_inner(
+    context: &SigningAccountContext,
+    policy: SpendPolicy,
+    request: &SigningRequest,
+    retain_resolved: bool,
 ) -> Result<ValidatedVotingDelegation, GovernanceValidationError> {
     policy
         .validate()
@@ -433,6 +450,7 @@ pub fn validate_delegation(
     let shielded_sighash = Signer::new(pczt.clone())
         .map_err(|_| GovernanceValidationError::Verification)?
         .shielded_sighash();
+    let resolved = retain_resolved.then(|| Box::new(pczt.clone()));
     let effect_hash =
         transaction_effect_hash(pczt).map_err(|_| GovernanceValidationError::Verification)?;
     let review = GovernanceReview {
@@ -461,6 +479,7 @@ pub fn validate_delegation(
     let (synthetic_commitment, synthetic_nullifier) =
         synthetic_fact.ok_or(GovernanceValidationError::Verification)?;
     Ok(ValidatedVotingDelegation {
+        resolved,
         request: request.clone(),
         review,
         review_hash,

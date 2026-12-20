@@ -64,6 +64,23 @@ final class IOSRustProtectedRelay {
   func revealStep(ticket: UInt64, step: UInt32) -> VaultLifecycleResult {
     let res = vault_protected_reveal_step(ticket, step, nowMs()); applyResult(res); return res
   }
+  static func revealFailure(status: UInt32, outcome: UInt32) -> IOSVaultFailure {
+    if status != 0 || outcome == VAULT_PROTECTED_OUTCOME_STORAGE ||
+        outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN { return .storage }
+    return .cancelled
+  }
+
+  static func endFailedReveal(_ failure: IOSVaultFailure, gate: IOSVaultStorageGate,
+                              work: IOSPrivateWorkRegistration) -> IOSVaultFailure {
+    let confirmed = failure != .storage && !gate.hasCleanupFault
+    if !confirmed { gate.block() }
+    guard work.end(confirmed: confirmed), confirmed else {
+      gate.block()
+      return .storage
+    }
+    return failure
+  }
+
   func storeReveal(ticket: UInt64, bytes: UnsafeBufferPointer<UInt8>) -> VaultLifecycleResult {
     let res = vault_protected_reveal_store(ticket, bytes.baseAddress, bytes.count, nowMs())
     applyResult(res); return res

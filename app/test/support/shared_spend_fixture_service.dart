@@ -1,3 +1,4 @@
+import 'packed_qr.dart';
 import 'independent_adapter_fixtures.dart';
 import 'wallet_context_fixture.dart';
 import 'account_display_native_fake.dart';
@@ -352,9 +353,8 @@ final class RecordingSharedSpendService implements SigningRoundClient {
         'index': arguments['index'],
         'count': _responseFrameCounts[id] ?? 2,
         'size': presentationFrame?['size'] ?? 21,
-        'modules': Uint8List.fromList(
-          (presentationFrame?['modules'] as String? ?? '0' * (21 * 21))
-              .codeUnits,
+        'modules': packedQr(
+          presentationFrame?['modules'] as String? ?? '0' * 441,
         ),
       },
       'cancelSigningScan' => {

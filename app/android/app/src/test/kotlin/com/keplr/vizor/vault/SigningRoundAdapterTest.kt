@@ -1050,8 +1050,8 @@ class SigningRoundAdapterTest {
         // Slots 219 to 497 are the primary playback's repair tail.
         for (index in listOf(0, 15, 218, 219, 497)) {
             val modules = f.frame(display, index)!!
-            assertEquals(117 * 117, modules.size)
-            assertEquals(0x31.toByte(), modules[0])
+            assertEquals(1712, modules.size)
+            assertEquals(0x80.toByte(), modules[0])
             assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
         }
         assertEquals(5, f.native.frameCalls)
@@ -1103,8 +1103,8 @@ class SigningRoundAdapterTest {
         for (fault in listOf("valid", "truncated", "oversized")) {
             val f = Fixture()
             f.native.responseSide = 117
-            val packet = ByteBuffer.allocate(16 + 117 * 117).putInt(0).putInt(0).putInt(1).putInt(117)
-                .put(ByteArray(117 * 117) { 0x31 }).array()
+            val packet = ByteBuffer.allocate(16 + 1712).putInt(0).putInt(0).putInt(1).putInt(117)
+                .put(ByteArray(1712) { 0x80.toByte() }).array()
             f.native.responsePacketOverride = when (fault) {
                 "truncated" -> packet.copyOf(packet.size - 1)
                 "oversized" -> packet + byteArrayOf(0x31)
@@ -1124,7 +1124,7 @@ class SigningRoundAdapterTest {
                         assertEquals(0, value["index"]); assertEquals(1, value["count"])
                         assertEquals(117, value["size"])
                         delivered = value["modules"] as ByteArray
-                        assertTrue(delivered!!.all { it == 0x31.toByte() })
+                        assertTrue(delivered!!.all { it == 0x80.toByte() })
                     }
                     override fun error(code: String, message: String?, details: Any?) { failures += code }
                     override fun notImplemented() = fail("Unexpected frame method")

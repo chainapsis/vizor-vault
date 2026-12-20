@@ -1537,7 +1537,7 @@ typedef struct VaultRoundDisplayResult {
 
 typedef struct VaultRoundFrameResult {
   uint32_t status;
-  VaultMobileBuffer modules; /* mutable ASCII bytes, each 0x30 or 0x31 */
+  VaultMobileBuffer modules; /* row-major MSB-first bits, zero padding */
   uint32_t index;
   uint32_t frame_count;
   uint32_t side;

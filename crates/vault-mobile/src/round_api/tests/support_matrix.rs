@@ -983,12 +983,16 @@ fn sixteen_coin_round_signs_displays_and_reassembles() {
         let fragment = encoder.next_fragment().unwrap();
         let qr =
             QrCode::with_error_correction_level(fragment.to_ascii_uppercase(), EcLevel::M).unwrap();
-        let modules: Vec<u8> = qr
-            .into_colors()
-            .into_iter()
-            .map(|c| if c == Color::Dark { b'1' } else { b'0' })
-            .collect();
-        assert_eq!(response_frame(&handle, i).unwrap().modules(), modules);
+        let frame = response_frame(&handle, i).unwrap();
+        let packed = frame.modules();
+        assert_eq!(packed.len(), (qr.width() * qr.width()).div_ceil(8));
+        for (bit, color) in qr.into_colors().into_iter().enumerate() {
+            assert_eq!(
+                packed[bit / 8] & (128 >> (bit % 8)) != 0,
+                color == Color::Dark
+            );
+        }
+        drop(frame);
         if let SigningRoundResponseReceiveStatus::Complete(r) =
             receiver.receive(&fragment, Duration::ZERO).unwrap()
         {

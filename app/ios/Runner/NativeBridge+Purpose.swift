@@ -762,18 +762,18 @@ extension NativeBridge {
       _ = relay.cancelReveal(ticket: slotTicket, reason: VAULT_PROTECTED_REASON_USER)
     }
     guard slotStart.status == 0, slotStart.ticket == slotTicket, slotStart.reply == VAULT_PROTECTED_OUTCOME_NONE else {
-      let confirmed = slotStart.reply != VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN && slotStart.reply != VAULT_PROTECTED_OUTCOME_STORAGE
-      if !confirmed { storageGate.block() }
-      _ = work.end(confirmed: confirmed)
-      result(Self.flutterError(failure: slotStart.reply == VAULT_PROTECTED_OUTCOME_BUSY ? .busy : .unavailable,
+      let fault = IOSRustProtectedRelay.revealFailure(status: slotStart.status, outcome: slotStart.reply) == .storage
+      let failure: IOSVaultFailure = fault ? .storage : (slotStart.reply == VAULT_PROTECTED_OUTCOME_BUSY ? .busy : .unavailable)
+      let final = IOSRustProtectedRelay.endFailedReveal(failure, gate: storageGate, work: work)
+      result(Self.flutterError(failure: final,
         message: "Account reveal is unavailable now.")); return
     }
     let root: IOSVaultStorageGate.Owner
     do { root = try storageGate.reserveOwner() }
     catch {
       cancelSlot()
-      _ = work.end(confirmed: true)
-      result(Self.flutterError(failure: (error as? IOSVaultFailure) ?? .storage,
+      let final = IOSRustProtectedRelay.endFailedReveal((error as? IOSVaultFailure) ?? .storage, gate: storageGate, work: work)
+      result(Self.flutterError(failure: final,
         message: "Account reveal is unavailable now.")); return
     }
     createdRoot = root
@@ -781,18 +781,19 @@ extension NativeBridge {
     routing.rustCredentialRelay.setActiveSlotWork(work)
     routing.accountStorageOwner = root
     routing.accountRevealId = id
-    func failed(_ failure: IOSVaultFailure) {
+    func failed(_ original: IOSVaultFailure) {
+      let failure: IOSVaultFailure = storageGate.hasCleanupFault ? .storage : original
       routing.rustCredentialRelay.setActiveSlotWork(nil)
       if routing.accountRevealId == id { routing.accountRevealId = nil }
-      if failure == .storage { root.block() }
+      if failure == .storage { storageGate.block(); root.block() }
       let snap = vault_protected_reveal_snapshot(slotTicket)
       if snap.ticket == slotTicket && (snap.phase == VAULT_REVEAL_PHASE_RENDERING || snap.phase == VAULT_REVEAL_PHASE_CANCELLING) {
         _ = relay.revealStep(ticket: slotTicket, step: failure == .storage
           ? VAULT_REVEAL_STEP_RENDER_UNCERTAIN : VAULT_REVEAL_STEP_RENDER_FAILED)
       }
       cancelSlot()
-      _ = work.end(confirmed: failure != .storage)
-      result(Self.flutterError(failure: failure, message: "Account reveal did not complete."))
+      let final = IOSRustProtectedRelay.endFailedReveal(failure, gate: storageGate, work: work)
+      result(Self.flutterError(failure: final, message: "Account reveal did not complete."))
       if !hasAccountReveal {
         if routing.accountStorageOwner === root { routing.accountStorageOwner = nil }
         root.close()

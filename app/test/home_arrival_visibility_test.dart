@@ -27,6 +27,31 @@ class _Effects implements HomePresentationClient {
 }
 
 void main() {
+  testWidgets('padlock preload waits for credential checks after entrance', (
+    tester,
+  ) async {
+    PadlockPreload.debugReset();
+    final previous = PadlockPreload.debugLoad;
+    var loads = 0;
+    PadlockPreload.debugLoad = () {
+      loads++;
+      return Completer<LoadedPadlock>().future;
+    };
+    addTearDown(() {
+      PadlockPreload.debugReset();
+      PadlockPreload.debugLoad = previous;
+    });
+    PadlockPreload.start(after: PadlockPreload.afterEntrance);
+    await tester.pump(const Duration(milliseconds: 349));
+    expect(loads, 0);
+    PadlockPreload.setCredentialChecking(true);
+    await tester.pump(const Duration(seconds: 1));
+    expect(loads, 0);
+    PadlockPreload.setCredentialChecking(false);
+    await tester.pump();
+    expect(loads, 1);
+  });
+
   testWidgets(
     'concealed first Home waits before offering the network warning',
     (tester) async {

@@ -244,8 +244,6 @@ final class NativeBridge {
   private var wordDisplayBorrow: IOSWordDisplayBorrow?
   private var wordDisplayEngine: ObjectIdentifier?
   private var quizAdvancePending = false
-  private var quizCleanupResult: Bool?
-  private var quizReadCleanup: ((Bool) -> Void)?
   private var completedPhraseParents: [String] = []
   private let passphraseAdmission = IOSRecoveryAdmission()
   private var extraWordInput: IOSExtraWordInputOwner?
@@ -318,14 +316,6 @@ final class NativeBridge {
     var additionRoot: IOSVaultStorageGate.Owner? { get { owner.additionRoot } nonmutating set { owner.additionRoot = newValue } }
     var additionUse: IOSVaultStorageGate.Use? { get { owner.additionUse } nonmutating set { owner.additionUse = newValue } }
     var additionWorking: Bool { get { owner.additionWorking } nonmutating set { owner.additionWorking = newValue } }
-    var quizCleanupResult: Bool? {
-      get { owner.quizCleanupResult }
-      nonmutating set { owner.quizCleanupResult = newValue }
-    }
-    var quizReadCleanup: ((Bool) -> Void)? {
-      get { owner.quizReadCleanup }
-      nonmutating set { owner.quizReadCleanup = newValue }
-    }
   }
 
   func setupContext(_: SetupAccess) -> SetupContext { SetupContext(owner: self) }

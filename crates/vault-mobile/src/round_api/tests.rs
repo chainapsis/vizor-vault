@@ -1111,13 +1111,11 @@ fn accepted_current_capacity_responses_cross_finish_and_indexed_owner_fences() {
             assert_eq!(first.index(), index);
             assert_eq!(first.frame_count(), expected_count);
             assert!(first.side() <= 117);
-            assert_eq!(first.modules().len(), first.side() * first.side());
-            assert!(
-                first
-                    .modules()
-                    .iter()
-                    .all(|byte| matches!(byte, b'0' | b'1'))
+            assert_eq!(
+                first.modules().len(),
+                (first.side() * first.side()).div_ceil(8)
             );
+            assert_eq!(first.modules().last().unwrap() & 0x7f, 0);
             let modules = first.modules().to_vec();
             drop(first);
             let repeated = response_frame(&response, index).unwrap();
@@ -1831,13 +1829,11 @@ fn response_frames_are_indexed_deterministic_and_not_retained_as_a_list() {
     assert_eq!(first.index(), 0);
     assert_eq!(first.frame_count(), count);
     assert!(first.side() <= max_side);
-    assert_eq!(first.modules().len(), first.side() * first.side());
-    assert!(
-        first
-            .modules()
-            .iter()
-            .all(|value| *value == b'0' || *value == b'1')
+    assert_eq!(
+        first.modules().len(),
+        (first.side() * first.side()).div_ceil(8)
     );
+    assert_eq!(first.modules().last().unwrap() & 0x7f, 0);
     let first_modules = first.modules().to_vec();
     drop(first);
     assert_eq!(

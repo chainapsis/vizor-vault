@@ -7,6 +7,7 @@ use vault_protocol::{ActionSignature, PoolId};
 #[cfg(test)]
 use vault_protocol::{RequestDigest, RequestId, ReviewHash, SigningResponse};
 
+#[cfg(test)]
 use crate::inline_key_slot::InlineKeySlot;
 use crate::transparent_inputs::sign_transparent_inputs_prepared;
 #[cfg(test)]
@@ -53,26 +54,15 @@ pub(crate) struct SignedSpend {
 }
 
 pub(crate) fn sign_revalidated_spend_prepared(
-    validated: ValidatedSpend,
+    mut validated: ValidatedSpend,
     keys: &crate::native_vault::PreparedOperationSigningKeys,
 ) -> Result<SignedSpend, SpendError> {
-    if validated.is_v7() {
-        let sk = keys
-            .orchard_spending_key()
-            .map_err(|_| SpendError::SeedMismatch)?;
-        let ask = InlineKeySlot::new(SpendAuthorizingKey::from(sk.as_ref()));
-        return sign_v7_spend(validated, ask.as_ref());
-    }
-    let ask = {
-        let sk = keys
-            .orchard_spending_key()
-            .map_err(|_| SpendError::SeedMismatch)?;
-        InlineKeySlot::new(SpendAuthorizingKey::from(sk.as_ref()))
+    use vault_core::spend::RevalidatedTransaction;
+    let ask = keys.authorizing_key();
+    let pczt = match validated.take_revalidated_transaction()? {
+        RevalidatedTransaction::Legacy(pczt) => *pczt,
+        RevalidatedTransaction::V7(pczt) => return sign_v7_spend(validated, ask, *pczt),
     };
-    let mut pczt =
-        Pczt::parse(validated.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
-    pczt.resolve_fields()
-        .map_err(|e| SpendError::InvalidCommitment(format!("field resolution: {e}")))?;
     let transparent_signatures = match validated.transparent_context() {
         Some(context) => sign_transparent_inputs_prepared(
             validated.account_context().network(),
@@ -89,7 +79,7 @@ pub(crate) fn sign_revalidated_spend_prepared(
     finish_revalidated_spend(
         validated,
         pczt,
-        ask.as_ref(),
+        ask,
         transparent_signatures,
         sapling_signatures,
     )
@@ -156,15 +146,8 @@ fn sign_revalidated_spend(
 fn sign_v7_spend(
     validated: ValidatedSpend,
     ask: &SpendAuthorizingKey,
+    mut pczt: pczt::v3::Pczt,
 ) -> Result<SignedSpend, SpendError> {
-    use zcash_protocol::consensus::{NetworkUpgrade, Parameters as _};
-    let params =
-        vault_core::consensus_parameters::network_parameters(validated.account_context().network());
-    let target = params
-        .activation_height(NetworkUpgrade::Nu8)
-        .ok_or(SpendError::UnsupportedConsensusBranch)?;
-    let mut pczt = pczt::v3::Pczt::parse(validated.pczt(), &params, target)
-        .map_err(|error| SpendError::Parse(format!("{error:?}")))?;
     let mut bundle = pczt
         .ironwood_bundle()
         .map_err(|error| SpendError::Parse(format!("{error:?}")))?

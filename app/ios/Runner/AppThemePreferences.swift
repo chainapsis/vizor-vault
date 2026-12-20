@@ -107,7 +107,8 @@ final class AppThemePreferences {
         }
         return
       }
-      guard call.method == "appAppearanceRead" || call.method == "appAppearanceWrite" else {
+      let bootstrap = call.method == "bootstrapPublicState"
+      guard bootstrap || call.method == "appAppearanceRead" || call.method == "appAppearanceWrite" else {
         if call.method == "passwordKeyboardRead" || call.method == "passwordKeyboardWrite" {
           self.keyboardPreference(call, channel: methods, result: result)
         } else {
@@ -127,7 +128,7 @@ final class AppThemePreferences {
       guard !write || theme != nil else {
         result(FlutterError(code: "invalid_argument", message: "Invalid theme request.", details: nil)); return
       }
-      self.perform(theme, channel: methods, result: result)
+      self.perform(theme, channel: methods, bootstrap: bootstrap, result: result)
     }
   }
 
@@ -156,7 +157,7 @@ final class AppThemePreferences {
     }
   }
 
-  private func perform(_ theme: AppTheme?, channel methods: FlutterMethodChannel,
+  private func perform(_ theme: AppTheme?, channel methods: FlutterMethodChannel, bootstrap: Bool,
                        result: @escaping FlutterResult) {
     let ticket = vault_appearance_begin(IOSMonotonicClock.milliseconds())
     guard ticket.status == 0, ticket.ticket != 0 else {
@@ -165,7 +166,11 @@ final class AppThemePreferences {
     }
     let requestTicket = ticket.ticket
     storage.async { [weak self, weak methods, makeStore] in
-      let outcome = AppThemePreferences.access(makeStore(), writing: theme)
+      let store = makeStore()
+      let outcome = AppThemePreferences.access(store, writing: theme)
+      let shuffle = bootstrap ? try? store.pinShuffle(writing: nil, setupMarker: false) : nil
+      let marker = bootstrap ? try? store.pinShuffle(writing: nil, setupMarker: true) : nil
+      let keyboard = bootstrap ? try? store.passwordKeyboard(writing: nil) : nil
       let workStatus = outcome.succeeded ? VAULT_APPEARANCE_WORK_OK : VAULT_APPEARANCE_WORK_FAILED
       let themeValue = outcome.observed.map { UInt32($0.storedValue) } ?? UInt32.max
       DispatchQueue.main.async { [weak self, weak methods] in
@@ -186,7 +191,11 @@ final class AppThemePreferences {
         for window in self.windows.allObjects {
           window.overrideUserInterfaceStyle = observed.interfaceStyle
         }
-        result(["version": 1, "theme": observed.rawValue])
+        var reply: [String: Any] = ["version": 1, "theme": observed.rawValue]
+        if let shuffle { reply["pinShuffle"] = shuffle }
+        if let marker { reply["setupComplete"] = marker }
+        if let keyboard { reply["passwordKeyboard"] = keyboard }
+        result(reply)
       }
     }
   }

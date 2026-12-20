@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Inspect each mobile target independently of the online proving host."""
 
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 import importlib.util
 import argparse
 import json

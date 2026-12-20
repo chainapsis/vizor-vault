@@ -180,11 +180,7 @@ internal class NativeRevealRelay(
     /** Reads the raw canonical account QR payload once from Rust so display JSON stays outside the 1,536-byte cap. */
     fun readRaw(candidate: Any?): ByteArray {
         if (candidate !== engine || closed) { cancel(ProtectedReason.USER); throw VaultFailure(VaultFailureCode.CANCELLED) }
-        val res = backend.read(ticket, nowMs())
-        if (res.status != VaultStatusCode.OK || res.outcome != ProtectedOutcome.COMPLETED || res.bytes.isEmpty()) {
-            res.erase()
-            throw VaultFailure(if (res.outcome != 0) protectedFailureCode(res.outcome) else VaultFailureCode.CANCELLED)
-        }
+        val res = readAndDispatch()
         rawConsumed = true
         return res.bytes
     }
@@ -202,12 +198,23 @@ internal class NativeRevealRelay(
             return mapOf("version" to 1, "id" to id, "display" to staged)
         }
         if (closed || rawConsumed) throw VaultFailure(VaultFailureCode.CANCELLED)
-        val res = backend.read(ticket, nowMs())
-        if (res.status != VaultStatusCode.OK || res.outcome != ProtectedOutcome.COMPLETED || res.bytes.isEmpty()) {
-            res.erase()
-            throw VaultFailure(if (res.outcome != 0) protectedFailureCode(res.outcome) else VaultFailureCode.CANCELLED)
-        }
+        val res = readAndDispatch()
+        displayConsumed = true
         return mapOf("version" to 1, "id" to id, "display" to res.bytes)
+    }
+    private fun readAndDispatch(): RevealReadResult {
+        val result = backend.read(ticket, nowMs())
+        try {
+            dispatch()
+            if (result.status != VaultStatusCode.OK || result.outcome != ProtectedOutcome.COMPLETED ||
+                result.bytes.isEmpty() || (closed && !completed)) {
+                throw VaultFailure(if (result.outcome != 0) protectedFailureCode(result.outcome) else VaultFailureCode.CANCELLED)
+            }
+            return result
+        } catch (failure: Throwable) {
+            result.erase()
+            throw failure
+        }
     }
     override fun close() {
         displayConsumed = true

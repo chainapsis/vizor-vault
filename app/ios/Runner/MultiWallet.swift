@@ -1240,10 +1240,11 @@ final class IOSMultiWalletStore {
       return (VAULT_SETUP_WORK_RESULT_OK, Data())
     case VAULT_SETUP_WORK_SAVE_STAGE:
       guard input.count == 64 else { return (VAULT_SETUP_WORK_RESULT_FAILED, Data()) }
-      let draftBytes = Array(input.prefix(32))
-      var auth = Data(input.suffix(32))
-      defer { auth.resetBytes(in: auth.startIndex..<auth.endIndex) }
-      guard draftBytes.contains(where: { $0 != 0 }), auth.contains(where: { $0 != 0 }) else {
+      let auth = IOSWalletBytes(count: 32)
+      defer { auth.erase() }
+      input.copyBytes(to: auth.pointer, from: 32..<64)
+      guard input.prefix(32).contains(where: { $0 != 0 }),
+            auth.withBytes({ $0.contains(where: { $0 != 0 }) }) else {
         return (VAULT_SETUP_WORK_RESULT_FAILED, Data())
       }
       do {
@@ -1252,22 +1253,23 @@ final class IOSMultiWalletStore {
           try authenticateStoredDocument(root: root)
           let metadata = answers.additionMetadata
           let staged = try answers.withDraftAnswers { answerBytes in
-            try draftBytes.withUnsafeBufferPointer { draftPtr in
-              try IOSWalletNative.stageDraft(
+            try input.withUnsafeBytes { raw in
+              let draftPtr = UnsafeBufferPointer(rebasing: raw.bindMemory(to: UInt8.self).prefix(32))
+              return try IOSWalletNative.stageDraft(
                 root: root, answers: answerBytes, draft: draftPtr,
-                checked: auth, metadata: metadata)
+                checked: auth.erasingData(), metadata: metadata)
             }
           }
           defer { staged.close() }
           guard staged.outcome == IOSWalletOutcome.pending.rawValue, staged.hasToken else {
             return (VAULT_SETUP_WORK_RESULT_STORAGE, Data())
           }
-          var out = staged.token
+          let out = IOSWalletBytes(count: staged.extraCount == 17 ? 49 : 32)
+          staged.token.copyBytes(to: out.pointer, count: 32)
           if staged.extraCount == 17 {
-            let idBytes: Data = try staged.withExtra { Data($0) }
-            out.append(idBytes)
+            try staged.withExtra { out.pointer.advanced(by: 32).update(from: $0.baseAddress!, count: 17) }
           }
-          return (VAULT_SETUP_WORK_RESULT_OK, out)
+          return (VAULT_SETUP_WORK_RESULT_OK, out.erasingData())
         }
       } catch {
         return (VAULT_SETUP_WORK_RESULT_STORAGE, Data())

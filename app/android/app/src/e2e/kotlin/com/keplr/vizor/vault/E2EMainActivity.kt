@@ -1287,7 +1287,12 @@ class E2EMainActivity : MainActivity() {
                     val copied = outcome.mapCatching { frame ->
                         check(frame.index == index && frame.count == count)
                         frames.put(org.json.JSONObject().put("index", frame.index).put("count", frame.count)
-                            .put("size", frame.size).put("modules", frame.modules.toString(Charsets.US_ASCII)))
+                            .put("size", frame.size).put("modules", buildString(frame.size * frame.size) {
+                                repeat(frame.size * frame.size) { bit ->
+                                    val mask = 0x80 ushr (bit % 8)
+                                    append(if ((frame.modules[bit / 8].toInt() and mask) != 0) '1' else '0')
+                                }
+                            }))
                     }
                     copied.onFailure { completion(Result.failure(it)) }.onSuccess {
                         // The production frame's Main callback must return and
