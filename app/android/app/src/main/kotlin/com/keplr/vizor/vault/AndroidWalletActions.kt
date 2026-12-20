@@ -94,14 +94,14 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                 val id = AccountReveal.parse(call.arguments)
                 if (id == null) result.error("invalid_argument", "Invalid account cancellation.", null)
                 else if (accountDisplayId == id) {
-                    accountObservation?.close()
+                    closeAccountObservation()
                     qrPresentation.revoke(id)
                     accountDisplayId = null
                     appPrivacyCover.reconsiderSafety()
                     finishScope(ScopeKind.ACCOUNT, id, true) { result.success(mapOf("version" to 1, "status" to "closed")) }
                 } else if (accountRevealId != id) result.success(mapOf("version" to 1, "status" to "absent"))
                 else {
-                    accountObservation?.close()
+                    closeAccountObservation()
                     accountRevealId = null
                     activity.nativeVault.cancel { cleanup ->
                         finishScope(ScopeKind.ACCOUNT, id, cleanup.isSuccess) {
@@ -205,7 +205,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             result.error("vault_unavailable", null, null)
             return
         }
-        accountObservation?.close()
+        closeAccountObservation()
         val revealWork = privateWorkEffects.begin(PrivateWorkCode.CREDENTIAL) {
             if (accountRevealId == id) accountObservation?.cancel(ProtectedReason.BACKGROUND)
         } ?: run { result.error("vault_busy", null, null); return }
@@ -242,7 +242,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             { nativeScope === scope && scope.owner.isCurrent && credentialFlutterEngine === engine },
             {
                 if (nativeScope === scope) {
-                    accountObservation?.close()
+                    closeAccountObservation()
                     accountRevealId = null
                     activity.nativeVault.cancel { cleanup ->
                         finishScope(scope, cleanup.isSuccess) {
@@ -261,6 +261,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         accountRevealId = id
         fun failed(code: VaultFailureCode) {
             if (runCatching { relay.renderFailed(code == VaultFailureCode.STORAGE) }.isFailure) scope.owner.block()
+            if (accountObservation === relay) accountObservation = null
             relay.close()
             if (accountRevealId == id) accountRevealId = null
             finishScope(scope, code != VaultFailureCode.STORAGE && !activity.nativeVault.hasCleanupFault) {

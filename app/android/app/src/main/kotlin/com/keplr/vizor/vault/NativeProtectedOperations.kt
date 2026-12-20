@@ -100,7 +100,7 @@ internal abstract class ProtectedRelay(
     private var lastActionRevision: Int? = null
     protected abstract fun readSnapshot(): ProtectedSnapshot
     protected abstract fun ackTerminal(revision: Int): LifecycleResult
-    protected abstract fun cancelRemote(reason: Int): LifecycleResult
+    protected abstract fun cancelForClose()
     protected open fun onAction(snap: ProtectedSnapshot) = Unit
     protected open fun isTerminal(snap: ProtectedSnapshot) = snap.outcome != ProtectedOutcome.NONE
     protected open fun afterDispatch() = Unit
@@ -121,7 +121,9 @@ internal abstract class ProtectedRelay(
                     onFailure = null
                 }
                 if (snap.retryDelayMs > 0L) return
+                if (closed) return
                 onAction(snap)
+                if (closed) return
                 val retiring = snap.action == retireAction
                 if (retiring && (snap.flags and releasePendingFlag) != 0) return
                 if (isTerminal(snap) && (snap.flags and releasePendingFlag) == 0) {
@@ -151,7 +153,7 @@ internal abstract class ProtectedRelay(
     override fun close() {
         if (closed) return
         closed = true
-        runCatching { apply(cancelRemote(ProtectedReason.USER)) }
+        runCatching { cancelForClose() }
         runCatching { onClose() }
     }
 }
@@ -182,10 +184,15 @@ internal class NativeRevealRelay(
         }
     }
     fun step(step: Int) = accept(backend.step(ticket, step, nowMs()))
-    fun store(bytes: ByteArray) { try { accept(backend.store(ticket, bytes, nowMs())) } finally { bytes.fill(0) } }
+    fun store(bytes: ByteArray) {
+        try {
+            if (closed) throw VaultFailure(VaultFailureCode.CANCELLED)
+            accept(backend.store(ticket, bytes, nowMs()))
+        } finally { bytes.fill(0) }
+    }
     /** Reads the raw canonical account QR payload once from Rust so display JSON stays outside the 1,536-byte cap. */
     fun readRaw(candidate: Any?): ByteArray {
-        if (candidate !== engine || closed) { cancel(ProtectedReason.USER); throw VaultFailure(VaultFailureCode.CANCELLED) }
+        if (candidate !== engine || closed || displayConsumed) { cancel(ProtectedReason.USER); throw VaultFailure(VaultFailureCode.CANCELLED) }
         val res = readAndDispatch()
         rawConsumed = true
         return res.bytes
@@ -229,7 +236,17 @@ internal class NativeRevealRelay(
     }
     override fun readSnapshot() = backend.snapshot(ticket)
     override fun ackTerminal(revision: Int) = backend.ack(ticket, revision, nowMs())
-    override fun cancelRemote(reason: Int) = backend.cancel(ticket, reason, nowMs())
+    override fun cancelForClose() {
+        // close() already fenced reads and SHOW, including reentrant lifecycle effects.
+        // Only acknowledge the released RETIRE owned by this exact reveal.
+        apply(backend.cancel(ticket, ProtectedReason.USER, nowMs()))
+        val terminal = readSnapshot()
+        if (terminal.ticket == ticket && terminal.phase == RevealPhase.TERMINAL &&
+            terminal.action == RevealAction.RETIRE && terminal.outcome != ProtectedOutcome.NONE &&
+            (terminal.flags and RevealFlag.RELEASE_PENDING) == 0 && terminal.retryDelayMs == 0L) {
+            apply(ackTerminal(terminal.revision))
+        }
+    }
     override fun onAction(snap: ProtectedSnapshot) {
         if ((snap.action and RevealAction.SHOW) != 0 && snap.revision != lastShownRev) { lastShownRev = snap.revision; onShow() }
     }
@@ -299,7 +316,9 @@ internal class NativeSwitchRelay(
     fun cancel(reason: Int) = backend.cancel(ticket, reason, nowMs()).also { apply(it); dispatch() }
     override fun readSnapshot() = backend.snapshot(ticket)
     override fun ackTerminal(revision: Int) = backend.ack(ticket, revision, nowMs())
-    override fun cancelRemote(reason: Int) = backend.cancel(ticket, reason, nowMs())
+    override fun cancelForClose() {
+        apply(backend.cancel(ticket, ProtectedReason.USER, nowMs()))
+    }
 }
 
 internal fun LifecycleResult.acceptedFor(expected: Long) =

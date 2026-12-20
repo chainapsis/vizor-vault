@@ -79,6 +79,7 @@ fi
 
 if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.registry-selftest python3 -I -B scripts/test-required-checks.py
+  run_check host.test-optimized-verifiers python3 -I -B scripts/test-optimized-verifiers.py -v
   run_check host.test-check-doc-links python3 -I -B scripts/check-doc-links.py --self-test
   run_check host.check-doc-links python3 -I -B scripts/check-doc-links.py
   run_check host.test-check-doc-claims python3 -I -B scripts/test-check-doc-claims.py -v
@@ -137,6 +138,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.mobile-address python3 scripts/check-mobile-address.py --target-dir "$task_target_dir"
   run_check host.mobile-phrase python3 scripts/check-mobile-phrase.py --target-dir "$task_target_dir"
   run_check host.check-mobile-boundary python3 scripts/check-mobile-boundary.py
+  run_check host.test-channel-contracts python3 -I -B scripts/test-channel-contracts.py -v
   run_check host.check-channel-contracts python3 -I -B scripts/check-channel-contracts.py
   run_check host.check-signer-boundary python3 scripts/check-signer-boundary.py
   # The flat response owner is retired. Preserve original-PCZT verification of

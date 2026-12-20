@@ -268,7 +268,7 @@ final class IOSVaultStore {
     diagnostics: IOSPhraseDiagnosticTrace? = nil,
     authorizationIntent: Data = Data(),
     authorizationGrant: Data = Data(),
-    authorizeQuantumDisplay: () -> Bool = { true }
+    authorizeQuantumDisplay: () -> IOSVaultFailure? = { nil }
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     func failed(_ failure: IOSVaultFailure, reason: String? = nil)
       -> Result<IOSVaultReadResult, IOSVaultFailure> {
@@ -398,7 +398,7 @@ final class IOSVaultStore {
         // closure returns.
         // The selected read creates the purpose-6 proof. Check it immediately
         // before the seed consumer takes that one-use proof.
-        guard authorizeQuantumDisplay() else { return failed(.cancelled) }
+        if let failure = authorizeQuantumDisplay() { return failed(failure) }
         let display = IOSNativeVaultBuffer(seedDisplay(
           UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)))
         guard isCurrent(), admission.isCurrent(admissionTicket) else {

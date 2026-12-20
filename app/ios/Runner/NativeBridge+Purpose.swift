@@ -833,8 +833,16 @@ extension NativeBridge {
         if !plain {
           let stored = relay.storeReveal(ticket: slotTicket, bytes: bytes)
           guard stored.status == 0, stored.ticket == slotTicket, stored.reply == VAULT_PROTECTED_OUTCOME_NONE
-          else { conversionFailure = .cancelled; return nil }
-          return relay.readRevealOnce(ticket: slotTicket, maxBytes: IOSRustProtectedRelay.largeRevealMaxBytes).payload
+          else {
+            conversionFailure = IOSRustProtectedRelay.revealFailure(status: stored.status, outcome: stored.reply)
+            return nil
+          }
+          let read = relay.readRevealOnce(ticket: slotTicket, maxBytes: IOSRustProtectedRelay.largeRevealMaxBytes)
+          guard let payload = read.payload else {
+            conversionFailure = IOSRustProtectedRelay.revealFailure(status: read.status, outcome: read.outcome)
+            return nil
+          }
+          return payload
         }
         let rendered = IOSWalletBytes(count: bytes.count)
         rendered.pointer.update(from: bytes.baseAddress!, count: bytes.count)

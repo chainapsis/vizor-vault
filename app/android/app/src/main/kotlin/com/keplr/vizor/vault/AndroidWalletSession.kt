@@ -427,14 +427,19 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
         }
     }
+    protected fun closeAccountObservation() {
+        val previous = accountObservation
+        accountObservation = null
+        previous?.close()
+    }
+
     fun retireProtectedOwners(reason: String) {
         val scope = nativeScope
         val display = accountDisplayId
         val pending = accountRevealId
         accountDisplayId = null
         accountRevealId = null
-        accountObservation?.close()
-        accountObservation = null
+        closeAccountObservation()
         (display ?: pending)?.let { id ->
             qrPresentation.revoke(id)
             runCatching { accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id)) }
@@ -451,7 +456,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     }
 
     fun coverAccountDisplay() {
-        accountObservation?.close()
+        closeAccountObservation()
         coverReviewDisplay()
     }
     private companion object {

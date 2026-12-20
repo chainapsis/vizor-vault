@@ -60,9 +60,8 @@ extension IOSVaultCoordinator.RequestContext {
           diagnostics: diagnostics, authorizationIntent: authorizationIntent,
           authorizationGrant: authorizationGrant,
           authorizeQuantumDisplay: {
-            guard let slot = revealTicket else { return true }
-            let auth = relay.revealStep(ticket: slot, step: VAULT_REVEAL_STEP_AUTHORIZED)
-            return auth.status == 0 && auth.ticket == slot && auth.reply == VAULT_PROTECTED_OUTCOME_NONE
+            guard let slot = revealTicket else { return nil }
+            return relay.authorizeReveal(ticket: slot)
           })
         let grantReleased =
           authorizationGrant.isEmpty
