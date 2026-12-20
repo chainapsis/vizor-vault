@@ -769,10 +769,10 @@ extension NativeBridge {
       }
     }
     guard slotStart.status == 0, slotStart.reply == VAULT_PROTECTED_OUTCOME_NONE else {
-      let confirmed = slotStart.reply != VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN && slotStart.reply != VAULT_PROTECTED_OUTCOME_STORAGE
-      if !confirmed { storageGate.block() }
-      _ = work.end(confirmed: confirmed)
-      result(Self.flutterError(failure: slotStart.reply == VAULT_PROTECTED_OUTCOME_BUSY ? .busy : .unavailable,
+      let fault = IOSRustProtectedRelay.revealFailure(status: slotStart.status, outcome: slotStart.reply) == .storage
+      let failure: IOSVaultFailure = fault ? .storage : (slotStart.reply == VAULT_PROTECTED_OUTCOME_BUSY ? .busy : .unavailable)
+      let final = IOSRustProtectedRelay.endFailedReveal(failure, gate: storageGate, work: work)
+      result(Self.flutterError(failure: final,
         message: "Account reveal is unavailable now.")); return
     }
     let root: IOSVaultStorageGate.Owner
@@ -789,14 +789,15 @@ extension NativeBridge {
     routing.rustCredentialRelay.setActiveSlotWork(work)
     routing.accountStorageOwner = root
     routing.accountRevealId = id
-    func failed(_ failure: IOSVaultFailure) {
+    func failed(_ original: IOSVaultFailure) {
+      let failure: IOSVaultFailure = storageGate.hasCleanupFault ? .storage : original
       routing.rustCredentialRelay.setActiveSlotWork(nil)
       if routing.accountRevealId == id { routing.accountRevealId = nil }
-      if failure == .storage { root.block() }
+      if failure == .storage { storageGate.block(); root.block() }
       cancelSlot()
       routing.rustProtectedRelay.releaseSlotResources(ticket: slotTicket, confirmed: failure != .storage)
-      _ = work.end(confirmed: failure != .storage)
-      result(Self.flutterError(failure: failure, message: "Account reveal did not complete."))
+      let final = IOSRustProtectedRelay.endFailedReveal(failure, gate: storageGate, work: work)
+      result(Self.flutterError(failure: final, message: "Account reveal did not complete."))
       if !hasAccountReveal {
         if routing.accountStorageOwner === root { routing.accountStorageOwner = nil }
         root.close()

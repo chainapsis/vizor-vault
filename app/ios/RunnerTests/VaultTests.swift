@@ -4720,6 +4720,22 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(admission.dispatch(current) { 2 }, 2)
   }
 
+  func testPlainRevealRefusalsPreserveStorageFaults() {
+    for outcome in [VAULT_PROTECTED_OUTCOME_STORAGE, VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN] {
+      let gate = IOSVaultStorageGate()
+      let native = IOSTestPrivateWork()
+      let effects = IOSPrivateWorkEffects { _ in native }
+      let work = effects.begin(VAULT_WORK_CREDENTIAL) { _ in }!
+      let failure = IOSRustProtectedRelay.revealFailure(status: 0, outcome: outcome)
+      XCTAssertEqual(IOSRustProtectedRelay.endFailedReveal(failure, gate: gate, work: work).channelCode, "vault_storage")
+      XCTAssertTrue(gate.hasCleanupFault)
+      XCTAssertTrue(native.faulted)
+      XCTAssertTrue(native.pending.isEmpty)
+    }
+    XCTAssertEqual(IOSRustProtectedRelay.revealFailure(status: 1, outcome: 0), .storage)
+    XCTAssertEqual(IOSRustProtectedRelay.revealFailure(status: 0, outcome: VAULT_PROTECTED_OUTCOME_CANCELLED), .cancelled)
+  }
+
   func testAccountRevealAcceptsOnlyExactVersionAndOpaqueLowercaseIdentity() {
     let id = String(repeating: "a", count: 64)
     XCTAssertEqual(IOSAccountReveal.parse(["version": 1, "id": id]), id)

@@ -250,7 +250,7 @@ extension IOSVaultCoordinator {
       let started = relay.beginReveal(ticket: work.ticket, intent: VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
         facts: requests.lifetime.admissionFailure == nil ? VAULT_FACT_FOREGROUND : 0) { _ in }
       guard started.status == 0, started.reply == VAULT_PROTECTED_OUTCOME_NONE else {
-        let fault = started.reply == VAULT_PROTECTED_OUTCOME_STORAGE || started.reply == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+        let fault = IOSRustProtectedRelay.revealFailure(status: started.status, outcome: started.reply) == .storage
         if !work.end(confirmed: !fault) { custody.use.block() }
         completion(.failure(fault ? .storage : .busy)); return
       }
@@ -258,6 +258,7 @@ extension IOSVaultCoordinator {
       custody.owner.privateWork = work
     } else { localWork = nil }
     let finish: AccountExportCompletion = { result in
+      if case .failure(.storage) = result { custody.owner.block() }
       if let work = localWork {
         if case .failure = result { _ = relay.cancelReveal(ticket: work.ticket, reason: VAULT_PROTECTED_REASON_USER) }
         relay.sync()
@@ -392,9 +393,13 @@ extension IOSVaultCoordinator {
             let cap = IOSRustProtectedRelay.plainAccountRevealMaxBytes
             guard !bytes.isEmpty, bytes.count <= cap else { return .failure(.native) }
             let stored = relay.storeReveal(ticket: slotTicket, bytes: bytes)
-            guard stored.status == 0, stored.reply == VAULT_PROTECTED_OUTCOME_NONE else { return .failure(.cancelled) }
+            guard stored.status == 0, stored.reply == VAULT_PROTECTED_OUTCOME_NONE else {
+              return .failure(IOSRustProtectedRelay.revealFailure(status: stored.status, outcome: stored.reply))
+            }
             let read = relay.readRevealOnce(ticket: slotTicket, maxBytes: cap)
-            guard let raw = read.payload else { return .failure(.cancelled) }
+            guard let raw = read.payload else {
+              return .failure(IOSRustProtectedRelay.revealFailure(status: read.status, outcome: read.outcome))
+            }
             defer { raw.erase() }
             display = raw.withBytes { IOSNativeVaultBuffer(self.requests.sessions.renderAccount($0)) }
             guard self.requests.lifetime.isCurrent(ticket), custody.isCurrent,
