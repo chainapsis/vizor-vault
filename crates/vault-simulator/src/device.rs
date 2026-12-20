@@ -16,11 +16,21 @@ pub enum Account {
     PassANfd,
     PassB,
 }
-#[derive(Deserialize, Default)]
+#[derive(Clone, Copy, Deserialize, Default, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Network {
+    Mainnet,
     #[default]
     Testnet,
+}
+
+impl Network {
+    fn id(self) -> NetworkId {
+        match self {
+            Self::Mainnet => NetworkId::Mainnet,
+            Self::Testnet => NetworkId::Testnet,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -40,6 +50,9 @@ pub enum Command {
         #[serde(default)]
         network: Network,
     },
+    SwitchNetwork {
+        network: Network,
+    },
     AccountQr {
         density: usize,
     },
@@ -49,6 +62,9 @@ pub enum Command {
         slot: Option<usize>,
         #[serde(default, deserialize_with = "present")]
         density: Option<usize>,
+    },
+    VerifyAddress {
+        payload: String,
     },
     Feed {
         ur: String,
@@ -115,8 +131,6 @@ const CAMERA_RELEASED: u32 = 62;
 const CAMERA_CAPTURE_CLOSED: u32 = 64;
 const CAMERA_HIDDEN: u32 = 65;
 const CAMERA_EFFECTS_DONE: u32 = 67;
-const UNIFIED_SELECTED: u32 = 50;
-const UNIFIED_SELECTION_SEEN: u32 = 52;
 
 fn camera_ack(camera: u64, facts: u32) -> Result<()> {
     let snap = vault_camera_snapshot(camera);
@@ -150,6 +164,95 @@ fn stop_camera(facts: u32) -> Result<()> {
     Ok(())
 }
 
+fn scan_first(bytes: &[u8], facts: u32, kind: u32) -> Result<(Work, u64)> {
+    let work = Work::start(VAULT_WORK_UNIFIED_SCAN)?;
+    let ticket = work.ticket();
+    check(vault_lifecycle_event(LIFECYCLE_UNIFIED_SCAN_START, now_ms(), facts, ticket).status)?;
+    let camera = start_camera(ticket, facts)?;
+    // SAFETY: The owned fragment remains live for this synchronous borrow.
+    check(unsafe { vault_flow_fragment(ticket, bytes.as_ptr(), bytes.len()) }.status)?;
+    let snapshot = vault_flow_snapshot(ticket);
+    // The lifecycle call can succeed while intake refuses the candidate.
+    if snapshot.refusal != 0 {
+        use VaultNativeStatus::*;
+        return Err([
+            RetiredRequest,
+            UnsupportedVersion,
+            UnsupportedRequest,
+            ResourceLimit,
+            InvalidInput,
+            Pending,
+            Unavailable,
+            Expired,
+            ViewingStale,
+            ViewingUnavailable,
+            NetworkMismatch,
+        ]
+        .into_iter()
+        .find(|status| *status as u32 == snapshot.refusal)
+        .unwrap_or(Internal));
+    }
+    if snapshot.phase != UNIFIED_PHASE_STOPPING || snapshot.kind != kind {
+        return Err(VaultNativeStatus::InvalidInput);
+    }
+    Ok((work, camera))
+}
+
+fn verify_address(payload: String, network: Network) -> Result<Value> {
+    // Address flow events and phases in vault_mobile.h.
+    const ADDRESS_VERIFY: u32 = 34;
+    const SCAN_CANCEL: u32 = 35;
+    const WORK_DONE: u32 = 38;
+    const HIDDEN: u32 = 39;
+    const EFFECTS_DONE: u32 = 40;
+    const PRESENTING: u32 = 5;
+    const CLOSED: u32 = 8;
+    let payload = zeroize::Zeroizing::new(payload);
+    // SAFETY: The candidate is borrowed only during classification.
+    let candidate = unsafe { vault_address_classify_candidate(payload.as_ptr(), payload.len()) };
+    check(candidate.status)?;
+    match candidate.category {
+        1 => (),
+        2 => return Err(VaultNativeStatus::ResourceLimit),
+        _ => return Err(VaultNativeStatus::InvalidInput),
+    }
+    let facts = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND | VAULT_FACT_ADDRESS_ONLY;
+    let (work, _) = scan_first(payload.as_bytes(), facts, UNIFIED_KIND_ADDRESS)?;
+    let ticket = work.ticket();
+    let event = |id| check(vault_lifecycle_event(id, now_ms(), facts, ticket).status);
+    stop_camera(facts)?;
+    event(LIFECYCLE_UNIFIED_CAMERA_CLOSED)?;
+    check(vault_unified_scan_adopt_address(ticket))?;
+    event(LIFECYCLE_UNIFIED_SELECTED)?;
+    event(LIFECYCLE_UNIFIED_SELECTION_SEEN)?;
+    event(ADDRESS_VERIFY)?;
+    let result = vault_address_verify(ticket);
+    let reported = event(WORK_DONE);
+    check(result.status)?;
+    reported?;
+    if vault_flow_snapshot(ticket).phase != PRESENTING
+        || result.original_address.get(..result.address_len as usize) != Some(payload.as_bytes())
+        || result.active_network != network.id() as u32
+    {
+        return Err(VaultNativeStatus::BindingMismatch);
+    }
+    event(SCAN_CANCEL)?;
+    event(EFFECTS_DONE)?;
+    event(HIDDEN)?;
+    if vault_flow_snapshot(ticket).phase != CLOSED {
+        return Err(VaultNativeStatus::Internal);
+    }
+    work.end()?;
+    Ok(
+        json!({"event":"address_verified","address":payload.as_str(),"verdict":result.verdict,
+        "active_network":result.active_network,"detected_network":result.detected_network,
+        "address_kind":result.address_kind,"receiver_mask":result.receiver_mask,
+        "orchard_state":result.orchard_state,"sapling_state":result.sapling_state,
+        "transparent_state":result.transparent_state,"unsupported_mask":result.unsupported_mask,
+        "search_limit":result.search_limit}),
+    )
+}
+
 fn supported(supported: bool, stage: &mut &'static str) -> Result<()> {
     if !supported {
         *stage = "sim";
@@ -179,7 +282,10 @@ impl Round {
             purpose: &'a str,
         }
         let header: Header = serde_json::from_str(raw).map_err(|_| VaultNativeStatus::Internal)?;
-        supported(header.purpose == "payment", stage)?;
+        supported(
+            matches!(header.purpose, "payment" | "voting_delegation"),
+            stage,
+        )?;
         Ok(
             json!({"event":"reviewed","purpose":header.purpose,"binding":hex::encode(shown.review_binding),"review_json":raw}),
         )
@@ -224,53 +330,50 @@ enum State {
 pub struct Device {
     wallet: Wallet,
     pq: bool,
+    network: Network,
     commitment: String,
     state: State,
 }
 impl Device {
-    pub fn open(account: Account, pq: bool) -> Result<Self> {
-        let mut wallet = Wallet::open()?;
+    pub fn open(account: Account, pq: bool, network: Network) -> Result<Self> {
+        let mut wallet = Wallet::open(network.id())?;
         match account {
             Account::Base => {}
             Account::PassA => wallet.hidden("Café")?,
             Account::PassANfd => wallet.hidden("Cafe\u{301}")?,
             Account::PassB => wallet.hidden("Cafe")?,
         }
+        let commitment = Self::commitment(&mut wallet, network)?;
+        Ok(Self {
+            wallet,
+            pq,
+            network,
+            commitment,
+            state: State::Idle,
+        })
+    }
+    fn commitment(wallet: &mut Wallet, network: Network) -> Result<String> {
         let raw = wallet.account()?;
         let Message::AccountExport(export) = Message::decode_for_ur_type("vv-account", raw.bytes())
             .map_err(|_| VaultNativeStatus::Internal)?
         else {
             return Err(VaultNativeStatus::Internal);
         };
-        if export.network != NetworkId::Testnet {
+        if export.network != network.id() || vault_signer_network() != network.id() as u32 {
             return Err(VaultNativeStatus::NetworkMismatch);
         }
-        Ok(Self {
-            wallet,
-            pq,
-            commitment: hex::encode(export.account_commitment.as_bytes()),
-            state: State::Idle,
-        })
+        Ok(hex::encode(export.account_commitment.as_bytes()))
     }
     pub fn ready(&self) -> Value {
-        json!({"event":"ready","network":"testnet","account_commitment":self.commitment})
+        json!({"event":"ready","network":self.network,"account_commitment":self.commitment})
     }
     fn feed(&mut self, ur: String, stage: &mut &'static str) -> Result<Value> {
-        *stage = "sim";
         let ur = camera_fragment(ur)?;
-        *stage = "transport";
         let (work, r) = match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => {
-                let work = Work::start(VAULT_WORK_UNIFIED_SCAN)?;
-                let ticket = work.ticket();
                 let facts = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
-                let started =
-                    vault_lifecycle_event(LIFECYCLE_UNIFIED_SCAN_START, now_ms(), facts, ticket);
-                check(started.status)?;
-                let camera = start_camera(ticket, facts)?;
-                // SAFETY: The bounded ASCII fragment is borrowed for this call.
-                let scanned = unsafe { vault_flow_fragment(ticket, ur.as_ptr(), ur.len()) };
-                check(scanned.status)?;
+                let (work, camera) = scan_first(ur.as_bytes(), facts, UNIFIED_KIND_REQUEST)?;
+                let ticket = work.ticket();
                 check(vault_lifecycle_event(CAMERA_FENCED, now_ms(), facts, camera).status)?;
                 let quiet =
                     vault_lifecycle_event(LIFECYCLE_UNIFIED_CAMERA_QUIET, now_ms(), facts, ticket);
@@ -279,13 +382,19 @@ impl Device {
                 if adopted.status != VaultNativeStatus::Pending {
                     check(adopted.status)?;
                 }
-                let selected = vault_lifecycle_event(UNIFIED_SELECTED, now_ms(), facts, ticket);
+                let selected =
+                    vault_lifecycle_event(LIFECYCLE_UNIFIED_SELECTED, now_ms(), facts, ticket);
                 check(selected.status)?;
                 let snap = vault_camera_snapshot(camera);
                 if snap.actions != 0 {
                     check(vault_lifecycle_event(CAMERA_REBOUND, now_ms(), facts, camera).status)?;
                 }
-                let seen = vault_lifecycle_event(UNIFIED_SELECTION_SEEN, now_ms(), facts, ticket);
+                let seen = vault_lifecycle_event(
+                    LIFECYCLE_UNIFIED_SELECTION_SEEN,
+                    now_ms(),
+                    facts,
+                    ticket,
+                );
                 check(seen.status)?;
                 (work, adopted)
             }
@@ -329,6 +438,13 @@ impl Device {
         use Command::*;
         use State::{Account, Idle, Response, Scan};
         match (&mut self.state, cmd) {
+            (Idle, VerifyAddress { payload }) => verify_address(payload, self.network),
+            (Idle, SwitchNetwork { network }) => {
+                self.wallet.switch_network(network.id())?;
+                self.commitment = Self::commitment(&mut self.wallet, network)?;
+                self.network = network;
+                Ok(self.ready())
+            }
             (Idle, AccountQr { density }) => {
                 let player = Player::account(self.wallet.display(self.pq)?, density)?;
                 let reply = player.ready();

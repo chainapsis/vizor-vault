@@ -12,7 +12,7 @@ mod device;
 mod display;
 mod http;
 mod wallet;
-use device::{Command, Device, Network, Request};
+use device::{Command, Device, Request};
 use serde_json::json;
 use std::{
     io::{self, BufRead, Read, Write},
@@ -63,7 +63,9 @@ impl Session {
             self.seq += 1;
             stage = match &command {
                 Command::Open { .. } => "open",
+                Command::SwitchNetwork { .. } => "network",
                 Command::AccountQr { .. } => "account",
+                Command::VerifyAddress { .. } => "verify_address",
                 Command::Feed { .. } => "transport",
                 Command::Review {} => "review",
                 Command::Approve { .. } => "approve",
@@ -76,10 +78,10 @@ impl Session {
                     Command::Open {
                         account,
                         pq_keys,
-                        network: Network::Testnet,
+                        network,
                     },
                 ) => {
-                    let device = Device::open(account, pq_keys)?;
+                    let device = Device::open(account, pq_keys, network)?;
                     let ready = device.ready();
                     self.device = Some(device);
                     Ok(ready)

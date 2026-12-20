@@ -27,6 +27,12 @@ rqrr = { version = "0.11", default-features = false }
 png = "0.17"
 
 [dev-dependencies]
+# Construct public synthetic governance requests and receiver variants in tests only.
+vault-core = { path = "../vault-core" }
+sha2 = "=0.10.9"
+pczt = { workspace = true, features = ["signer"] }
+zcash_address.workspace = true
+zcash_protocol.workspace = true
 # Generate a synthetic version 25 boundary grid, independent of real response sizes.
 qrcode = { version = "=0.14.1", default-features = false }
 
