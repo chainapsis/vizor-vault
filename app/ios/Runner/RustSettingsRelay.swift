@@ -6,7 +6,7 @@ import Foundation
 /// bind/retire order, proof commands (2/3/33/4/10), deadline and outcome.
 final class IOSRustSettingsRelay {
   typealias Reply = (Any?) -> Void
-  typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
+  typealias Schedule = RustOwnerRelay.Schedule
 
   struct Effects {
     let readPolicy: (IOSWalletCredentialIdentity) throws -> (enrolled: Bool, policy: UInt32)
@@ -23,7 +23,7 @@ final class IOSRustSettingsRelay {
     let onCompleted: (UInt32) -> Void
   }
 
-  private final class ActiveFlow {
+  private final class ActiveFlow: RustSlotFlow {
     let id: String
     let ticket: UInt64
     let operation: UInt32
@@ -79,21 +79,14 @@ final class IOSRustSettingsRelay {
 
   private var active: ActiveFlow?
   private var terminals: [(String, [String: Any])] = []
-  private var cancelRetryTimer: (() -> Void)?
-  private var scheduledRetryRevision: UInt32?
-  private var syncing = false
-  private var syncAgain = false
+  private let relay = RustOwnerRelay(.settings)
 
   init(
     worker: DispatchQueue,
     workEffects: IOSPrivateWorkEffects,
     storageGate: IOSVaultStorageGate,
     nowMs: @escaping () -> UInt64 = IOSMonotonicClock.milliseconds,
-    schedule: @escaping Schedule = { delay, callback in
-      let item = DispatchWorkItem(block: callback)
-      DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
-      return { item.cancel() }
-    },
+    schedule: @escaping Schedule = RustOwnerRelay.schedule,
     effects: Effects,
     onSettlement: @escaping () -> Void = {}
   ) {
@@ -103,7 +96,6 @@ final class IOSRustSettingsRelay {
   }
 
   deinit {
-    cancelRetryTimer?()
     setPendingPIN(nil)
   }
 
@@ -139,9 +131,6 @@ final class IOSRustSettingsRelay {
     return cancelledTicket == ticket ? activeCancelReason : nil
   }
 
-  private func clearRetryTimer() {
-    cancelRetryTimer?(); cancelRetryTimer = nil; scheduledRetryRevision = nil
-  }
 
   private static func outcomeWireCode(_ outcome: UInt32) -> String {
     switch outcome {
@@ -239,7 +228,7 @@ final class IOSRustSettingsRelay {
       }
     }
     guard result.status == 0, result.reply == VAULT_SETTINGS_OUTCOME_NONE else {
-      let confirmed = result.reply != VAULT_SETTINGS_OUTCOME_STORAGE && result.reply != VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
+      let confirmed = !relay.outcomes.failed(result.reply)
       let outcome = result.status == 0 || !confirmed ? result.reply : VAULT_SETTINGS_OUTCOME_UNAVAILABLE
       if !confirmed { use.block() }
       use.close(); owner.close()
@@ -248,7 +237,7 @@ final class IOSRustSettingsRelay {
       completion(.failure(Self.vaultFailure(outcome))); return
     }
     stateLock.lock(); cancelledTicket = 0; activeCancelReason = nil; stateLock.unlock()
-    setPendingPIN(nil); clearRetryTimer()
+    setPendingPIN(nil); relay.clearRetry()
     active = ActiveFlow(id: id, ticket: ticket, operation: operation, work: work,
                         storageOwner: owner, storageUse: use,
                         completion: completion, pendingReply: reply)
@@ -323,7 +312,7 @@ final class IOSRustSettingsRelay {
     guard let flow = active, flow.ticket == ticket else { return }
     markCancelled(ticket: ticket, reason: reason)
     let sendReason = cancelReason(for: ticket) ?? reason
-    setPendingPIN(nil); clearRetryTimer()
+    setPendingPIN(nil); relay.clearRetry()
     if flow.pendingReply == nil && !flow.revocationNotified && !flow.settling {
       flow.revocationNotified = true
       effects.sendRevoked(flow.id, Self.revocationReason(sendReason))
@@ -342,50 +331,30 @@ final class IOSRustSettingsRelay {
   }
 
   func sync() {
-    precondition(Thread.isMainThread)
-    if syncing { syncAgain = true; return }
-    syncing = true; defer { syncing = false }
-    repeat {
-      syncAgain = false
-      guard let flow = active, !flow.settling else { break }
-      let snap = vault_settings_snapshot(flow.ticket)
-      if snap.ticket != flow.ticket {
+    relay.drive(
+      active: { active }, read: vault_settings_snapshot, releasePending: VAULT_SETTINGS_FLAG_RELEASE_PENDING,
+      schedule: schedule, wake: { [weak self] in self?.effects.wake(); self?.sync() },
+      clear: { setPendingPIN(nil) },
+      missing: { flow in
         markCancelled(ticket: flow.ticket, reason: VAULT_SETTINGS_REASON_SELECTION_REPLACED)
-        setPendingPIN(nil); clearRetryTimer()
         finalizeOnMain(flow, outcome: VAULT_SETTINGS_OUTCOME_ABSENT, revision: 0)
-        break
-      }
-      if (snap.flags & VAULT_SETTINGS_FLAG_RELEASE_PENDING) != 0 {
-        setPendingPIN(nil); clearRetryTimer(); break
-      }
-      if snap.outcome != VAULT_SETTINGS_OUTCOME_NONE {
-        setPendingPIN(nil); clearRetryTimer()
+      },
+      terminal: { flow, snap in
         finalizeOnMain(flow, outcome: snap.outcome, revision: snap.revision)
-        break
-      }
-      guard snap.action != 0 else { break }
-      if snap.retry_delay_ms > 0 {
-        if scheduledRetryRevision != snap.revision {
-          clearRetryTimer(); scheduledRetryRevision = snap.revision
-          cancelRetryTimer = schedule(Double(snap.retry_delay_ms) / 1000.0) { [weak self] in
-            guard let self else { return }
-            self.scheduledRetryRevision = nil; self.cancelRetryTimer = nil
-            self.effects.wake(); self.sync()
-          }
+      },
+      ready: { flow, snap in
+        if snap.action == VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT && !effects.safe() {
+          flow.deferredPromptRevision = snap.revision
+          return false
         }
-        break
+        flow.deferredPromptRevision = nil
+        return true
       }
-      clearRetryTimer()
-      if flow.dispatchedRevision == snap.revision { break }
-      if snap.action == VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT && !effects.safe() {
-        flow.deferredPromptRevision = snap.revision; break
-      }
-      flow.deferredPromptRevision = nil
-      flow.dispatchedRevision = snap.revision
+    ) { flow, snap in
       for bit in Self.actionOrder where (snap.action & bit) != 0 {
         runAction(flow, snap: snap, bit: bit)
       }
-    } while syncAgain
+    }
   }
 
   // Claim the exact Rust revision before touching Keychain. A late worker
@@ -487,19 +456,13 @@ final class IOSRustSettingsRelay {
     case VAULT_SETTINGS_ACTION_ROOT_READ:
       worker.async { [weak self] in
         guard let self, self.claim(VAULT_SETTINGS_WORK_ROOT_READ, ticket: ticket, revision: revision) else { return }
-        var sent = false
-        do {
-          try self.effects.readRoot { root in
-            sent = true
-            self.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_ROOT_READ,
-                            status: VAULT_SETTINGS_WORK_RESULT_OK, revision: revision, bytes: root)
-          }
-        } catch {
-          if !sent {
-            self.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_ROOT_READ,
-                            status: VAULT_SETTINGS_WORK_RESULT_FAILED, revision: revision)
-          }
-        }
+        RustOwnerRelay.withRoot(self.effects.readRoot, report: { root in
+          self.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_ROOT_READ,
+                          status: VAULT_SETTINGS_WORK_RESULT_OK, revision: revision, bytes: root)
+        }, failed: { _ in
+          self.reportWork(ticket: ticket, work: VAULT_SETTINGS_WORK_ROOT_READ,
+                          status: VAULT_SETTINGS_WORK_RESULT_FAILED, revision: revision)
+        })
       }
     case VAULT_SETTINGS_ACTION_PROBE:
       worker.async { [weak self] in
@@ -605,10 +568,10 @@ final class IOSRustSettingsRelay {
   private func finalizeOnMain(_ flow: ActiveFlow, outcome: UInt32, revision: UInt32) {
     guard active === flow, !flow.settling else { return }
     flow.settling = true
-    setPendingPIN(nil); clearRetryTimer()
-    if revision != 0 { _ = vault_settings_ack_action(flow.ticket, revision, nowMs()) }
-    let confirmed = outcome != VAULT_SETTINGS_OUTCOME_STORAGE && outcome != VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN
-    if !confirmed { flow.storageUse?.block() }
+    setPendingPIN(nil)
+    let confirmed = relay.retire(outcome, revision: revision, gate: storageGate,
+      ack: { vault_settings_ack_action(flow.ticket, revision, nowMs()) },
+      apply: effects.applyResult)
     flow.storageUse?.close()
     flow.storageOwner?.close()
     let workSettled = flow.work.end(confirmed: confirmed)
@@ -648,8 +611,7 @@ final class IOSRustSettingsRelay {
   }
 
   private func applyResult(_ result: VaultLifecycleResult) {
-    if Thread.isMainThread { applyResultOnMain(result) }
-    else { DispatchQueue.main.async { [weak self] in self?.applyResultOnMain(result) } }
+    RustOwnerRelay.deliver(result, to: self) { $0.applyResultOnMain($1) }
   }
 
   private func applyResultOnMain(_ result: VaultLifecycleResult) {
@@ -670,7 +632,7 @@ final class IOSRustPresentationRelay {
     let wake: () -> Void
   }
 
-  private final class ActiveFlow {
+  private final class ActiveFlow: RustSlotFlow {
     let ticket: UInt64
     let work: IOSPrivateWorkRegistration
     let storageOwner: IOSVaultStorageGate.Owner
@@ -692,10 +654,7 @@ final class IOSRustPresentationRelay {
   private let nowMs: () -> UInt64
   private let effects: Effects
   private var active: ActiveFlow?
-  private var cancelRetryTimer: (() -> Void)?
-  private var scheduledRetryRevision: UInt32?
-  private var syncing = false
-  private var syncAgain = false
+  private let relay = RustOwnerRelay(.presentation)
 
   init(worker: DispatchQueue, workEffects: IOSPrivateWorkEffects, storageGate: IOSVaultStorageGate,
        nowMs: @escaping () -> UInt64 = IOSMonotonicClock.milliseconds, effects: Effects) {
@@ -703,7 +662,6 @@ final class IOSRustPresentationRelay {
     self.nowMs = nowMs; self.effects = effects
   }
 
-  deinit { cancelRetryTimer?() }
   var isBusy: Bool { precondition(Thread.isMainThread); return active != nil }
 
   func begin(
@@ -748,7 +706,7 @@ final class IOSRustPresentationRelay {
       }
     }
     guard res.status == 0, res.reply == VAULT_PRESENTATION_WRITE_OUTCOME_NONE else {
-      let confirmed = res.reply != VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE && res.reply != VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
+      let confirmed = !relay.outcomes.failed(res.reply)
       if !confirmed { use.block() }
       use.close(); owner.close()
       work.end(confirmed: confirmed)
@@ -774,60 +732,27 @@ final class IOSRustPresentationRelay {
   }
 
   func sync() {
-    precondition(Thread.isMainThread)
-    if syncing { syncAgain = true; return }
-    syncing = true; defer { syncing = false }
-    repeat {
-      syncAgain = false
-      guard let flow = active, !flow.settling else { break }
-      let snap = vault_presentation_write_snapshot(flow.ticket)
-      if snap.ticket != flow.ticket {
-        finalizeOnMain(flow, outcome: VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT, revision: 0); break
-      }
-      if (snap.flags & VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING) != 0 {
-        cancelRetryTimer?(); cancelRetryTimer = nil; scheduledRetryRevision = nil; break
-      }
-      if snap.outcome != VAULT_PRESENTATION_WRITE_OUTCOME_NONE {
-        finalizeOnMain(flow, outcome: snap.outcome, revision: snap.revision); break
-      }
-      guard snap.action != 0 else { break }
-      if snap.retry_delay_ms > 0 {
-        if scheduledRetryRevision != snap.revision {
-          cancelRetryTimer?(); scheduledRetryRevision = snap.revision
-          let item = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.scheduledRetryRevision = nil; self.cancelRetryTimer = nil
-            self.effects.wake(); self.sync()
-          }
-          cancelRetryTimer = { item.cancel() }
-          DispatchQueue.main.asyncAfter(deadline: .now() + Double(snap.retry_delay_ms) / 1000.0, execute: item)
-        }
-        break
-      }
-      cancelRetryTimer?(); cancelRetryTimer = nil; scheduledRetryRevision = nil
-      if flow.dispatchedRevision == snap.revision { break }
-      flow.dispatchedRevision = snap.revision
+    relay.drive(
+      active: { active }, read: vault_presentation_write_snapshot, releasePending: VAULT_PRESENTATION_WRITE_FLAG_RELEASE_PENDING,
+      wake: { [weak self] in self?.effects.wake(); self?.sync() },
+      missing: { finalizeOnMain($0, outcome: VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT, revision: 0) },
+      terminal: { finalizeOnMain($0, outcome: $1.outcome, revision: $1.revision) }
+    ) { flow, snap in
       let ticket = snap.ticket, revision = snap.revision
       if (snap.action & VAULT_PRESENTATION_WRITE_ACTION_ROOT_READ) != 0 {
         worker.async { [weak self] in
           guard let self else { return }
-          var sent = false
-          do {
-            try self.effects.readRoot { root in
-              sent = true
-              self.applyResult(vault_presentation_write_work_done(
-                ticket, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ,
-                VAULT_PRESENTATION_WRITE_WORK_RESULT_OK, revision,
-                root.baseAddress, root.count, self.nowMs()))
-            }
-          } catch {
-            if !sent {
-              self.applyResult(vault_presentation_write_work_done(
-                ticket, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ,
-                VAULT_PRESENTATION_WRITE_WORK_RESULT_FAILED, revision,
-                nil, 0, self.nowMs()))
-            }
-          }
+          RustOwnerRelay.withRoot(self.effects.readRoot, report: { root in
+            self.applyResult(vault_presentation_write_work_done(
+              ticket, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ,
+              VAULT_PRESENTATION_WRITE_WORK_RESULT_OK, revision,
+              root.baseAddress, root.count, self.nowMs()))
+          }, failed: { _ in
+            self.applyResult(vault_presentation_write_work_done(
+              ticket, VAULT_PRESENTATION_WRITE_WORK_ROOT_READ,
+              VAULT_PRESENTATION_WRITE_WORK_RESULT_FAILED, revision,
+              nil, 0, self.nowMs()))
+          })
         }
       } else if (snap.action & VAULT_PRESENTATION_WRITE_ACTION_STEP) != 0 {
         worker.async { [weak self] in
@@ -837,7 +762,7 @@ final class IOSRustPresentationRelay {
       } else if (snap.action & VAULT_PRESENTATION_WRITE_ACTION_CANCEL) != 0 {
         cancel(ticket: ticket, reason: VAULT_PRESENTATION_WRITE_REASON_USER)
       }
-    } while syncAgain
+    }
   }
 
   private static func failure(_ outcome: UInt32) -> IOSVaultFailure {
@@ -856,10 +781,9 @@ final class IOSRustPresentationRelay {
   private func finalizeOnMain(_ flow: ActiveFlow, outcome: UInt32, revision: UInt32) {
     guard active === flow, !flow.settling else { return }
     flow.settling = true
-    cancelRetryTimer?(); cancelRetryTimer = nil; scheduledRetryRevision = nil
-    if revision != 0 { _ = vault_presentation_write_ack_action(flow.ticket, revision, nowMs()) }
-    let confirmed = outcome != VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE && outcome != VAULT_PRESENTATION_WRITE_OUTCOME_CLEANUP_UNCERTAIN
-    if !confirmed { flow.storageUse.block() }
+    let confirmed = relay.retire(outcome, revision: revision, gate: storageGate,
+      ack: { vault_presentation_write_ack_action(flow.ticket, revision, nowMs()) },
+      apply: effects.applyResult)
     flow.storageUse.close(); flow.storageOwner.close()
     let settled = flow.work.end(confirmed: confirmed)
     active = nil
@@ -880,8 +804,7 @@ final class IOSRustPresentationRelay {
   }
 
   private func applyResult(_ result: VaultLifecycleResult) {
-    if Thread.isMainThread { applyResultOnMain(result) }
-    else { DispatchQueue.main.async { [weak self] in self?.applyResultOnMain(result) } }
+    RustOwnerRelay.deliver(result, to: self) { $0.applyResultOnMain($1) }
   }
 
   private func applyResultOnMain(_ result: VaultLifecycleResult) {

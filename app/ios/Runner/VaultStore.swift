@@ -38,8 +38,9 @@ final class IOSVaultCoordinator {
     effects: .init(
       applyResult: { [weak self] result in self?.lifecycleDriver.apply(result) },
       wake: { [weak self] in _ = self?.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) },
+      blockStorage: { [weak self] in self?.storageGate.block() },
       observeOutcome: { [weak self] ticket, outcome in
-        let fault = outcome == VAULT_PROTECTED_OUTCOME_STORAGE || outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+        let fault = RustOwnerRelay.Outcomes.protected.failed(outcome)
         guard fault || outcome == VAULT_PROTECTED_OUTCOME_EXPIRED else { return }
         if fault { self?.storageGate.block() }
         DispatchQueue.main.async { self?.protectedFailed(ticket, fault ? .storage : .expired) }
