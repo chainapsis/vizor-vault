@@ -27,6 +27,7 @@ CREDENTIALS = {
     "passcode-change-durable-lock": "testWalletJourneyDurableLock",
     "phrase-biometric-and-pq-reveal": "testWalletJourneyPhraseAndPQ",
     "pq-reveal": "testWalletJourneyPQ",
+    "pq-reveal-testnet": "testWalletJourneyPQTestnet",
 }
 
 
@@ -38,21 +39,37 @@ CORE = {
 }
 
 
+LIFECYCLE = {
+    "lifecycle-interruption": "testWalletJourneyLifecycle",
+    "phrase-exposure": "testWalletJourneyPhraseExposure",
+    "quiz-background": "testWalletJourneyQuizExposure",
+    "signing-round-lifetime": "testCanonicalSigningRoundReviewBackgroundDrain",
+}
+
+
 def instrument(phase):
+    if phase == "signing-round-lifetime":
+        return ["-e", "lane", phase]
     if phase == "hidden-wallet":
         return ["-e", "lane", "signing-round", "-e", "signingRoundProfile", "hidden"]
     return ["-e", "lane", "wallet-coverage", "-e", "case", phase]
 
 
 def signing_evidence(case, lines):
-    key = "signingRoundEvidence"
+    lifetime = case == "signing-round-lifetime"
+    key = "signingRoundLifetimeEvidence" if lifetime else "signingRoundEvidence"
     prefix = "INSTRUMENTATION_RESULT: " + key + "="
     records = [line[len(prefix):] for line in lines if line.startswith(prefix)]
     if len(records) != 1:
         return False
     evidence = json.loads(records[0])
+    if lifetime:
+        return (evidence["reviewBackgroundOwnerAbsent"] is True
+                and evidence["responseBackgroundOwnerAbsent"] is True
+                and evidence["doneRetainedResponse"] is True and bool(evidence["signedCases"]))
     return (evidence["profile"] == "hidden" and evidence["hiddenOpen"]["normalization"] == "NFKD-equivalent"
-            and bool(evidence["cases"]) and bool(evidence["hiddenBackground"]))
+            and bool(evidence["cases"]) and evidence["hiddenBackground"]["restoredBase"] is True
+            and evidence["hiddenBackground"]["ownerAbsent"] is True)
 
 
 def phases(case):
@@ -68,12 +85,15 @@ def phases(case):
 def check_android(case, raw):
     lines = raw.splitlines()
     if ([line for line in lines if line.startswith("INSTRUMENTATION_CODE:")] != ["INSTRUMENTATION_CODE: -1"]
-            or (not signing_evidence(case, lines) if case == "hidden-wallet" else
+            or (not signing_evidence(case, lines) if case in ("hidden-wallet", "signing-round-lifetime") else
                 [line for line in lines if line.startswith("INSTRUMENTATION_RESULT: coverageCase=")]
                 != ["INSTRUMENTATION_RESULT: coverageCase=" + case])
             or any("INSTRUMENTATION_FAILED" in line or "shortMsg=" in line for line in lines)):
         detail = next((line for line in lines if re.fullmatch(
             r"INSTRUMENTATION_RESULT: failure=[\w /,$.]+", line)), "")
+        location = re.search(r" at ([A-Za-z_$]+:[0-9]+); detail ", raw)
+        if location and not detail:
+            detail = location[1]
         raise RuntimeError(f"{case} did not complete exactly once. {detail}")
 
 
@@ -119,6 +139,9 @@ def ios(args, cases, output):
     if manifest.is_dir():
         manifest, = (manifest / "Build/Products").glob("RunnerAppE2E_*.xctestrun")
     subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, timeout=180)
+    if "signing-round-lifetime" in cases:
+        cases = {**cases, "retained-response": "testCanonicalSigningRoundRetainedResponseBackgroundDrain"}
+    failures = []
     for case, leaf in cases.items():
         folder = output / case
         folder.mkdir(mode=0o700)
@@ -128,13 +151,20 @@ def ios(args, cases, output):
         bundle = folder / "result.xcresult"
         command = IOS["test_command"](selected, args.destination, selector, bundle)
         # XCTest's action log can contain individual keyboard events. Keep only the result.
-        subprocess.run(command, cwd=HERE.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       check=True, timeout=1800)
+        result = subprocess.run(command, cwd=HERE.parent, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=1800)
+        if result.returncode:
+            # Review and retained-response drain are independent XCTest processes.
+            # Run both and fail the entire gate if either lacks a passing result.
+            failures.append(case)
+            continue
         def read(kind):
             return json.loads(subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results",
                                                        kind, "--path", str(bundle), "--compact"], timeout=60))
         IOS["xcresult_counts"](read("summary"), read("tests"), device, leaf)
         yield case, [digest]
+    if failures:
+        raise RuntimeError("Failed XCTest cases: " + ", ".join(failures))
 
 
 def main(catalog, platform=None):

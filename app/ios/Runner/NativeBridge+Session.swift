@@ -259,8 +259,20 @@ extension NativeBridge {
         recordSigningRoundBackgroundDrain()
         IOSAppE2E.postSigningRoundBackgroundDrainComplete()
       }
-    } else {
-      recordSigningRoundBackgroundDrain()
+    } else if IOSAppE2E.observesSigningBackground {
+      // Rust's background drain can finish asynchronously. Observe it without
+      // cancelling the operation or synthesizing a successful retirement.
+      let deadline = ProcessInfo.processInfo.systemUptime + 10
+      func observe() {
+        if self.signingRounds.hasOwner && !self.signingRounds.hasCleanupFault &&
+            ProcessInfo.processInfo.systemUptime < deadline {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { observe() }
+          return
+        }
+        recordSigningRoundBackgroundDrain()
+        IOSAppE2E.postSigningRoundBackgroundDrainComplete()
+      }
+      observe()
     }
   }
   #endif

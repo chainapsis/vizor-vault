@@ -1896,6 +1896,14 @@ final class CameraHostDeviceTests: XCTestCase {
   }
 
   func testCameraNonAsciiThenGoodScan() throws {
+    try refusedUnicodeThenGoodScan("vizor-non-ascii-é")
+  }
+
+  func testCameraUnicodeFoldThenGoodScan() throws {
+    for text in ["UR:\u{212A}", "UR:\u{0130}"] { try refusedUnicodeThenGoodScan(text) }
+  }
+
+  private func refusedUnicodeThenGoodScan(_ text: String) throws {
     let f = try CameraHostFixture()
     defer { f.cleanup() }
     let id = randomId()
@@ -1903,7 +1911,7 @@ final class CameraHostDeviceTests: XCTestCase {
     let handle = try XCTUnwrap(started["handle"] as? String)
     let h = try reserveHost(f, handle: handle)
     startHost(f, h)
-    inject(h, "vizor-non-ascii-é")
+    inject(h, text)
     let refused = waitForCameraResult(f, h)
     XCTAssertEqual(refused["ok"] as? Bool, false, "\(refused)")
     XCTAssertEqual(refused["error"] as? String, "camera_invalid_frame", "\(refused)")

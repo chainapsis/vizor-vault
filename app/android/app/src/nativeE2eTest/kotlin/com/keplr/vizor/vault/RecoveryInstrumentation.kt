@@ -233,6 +233,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(cameraViewCase in setOf(
                 "unified_address_start_to_result", "direct_address_check", "direct_signing_scan_hidden_ack",
                 "multipart_request_scan_ready", "ingress_opens_only_at_active", "non_ascii_then_good_scan",
+                "kelvin_then_good_scan", "dotted_i_then_good_scan", "pause_frame_resume",
                 "failed_close_covered_fault", "second_scan_same_process", "resume_refused_start",
             )) { "Unknown camera-view case" }
         } else check(cameraViewCase == null)
@@ -394,7 +395,15 @@ class RecoveryInstrumentation : Instrumentation() {
                 report.putString("coverageCase", name)
                 finish(Activity.RESULT_OK, report)
             } catch (failure: Throwable) {
-                report.putString("failure", failure.javaClass.simpleName + " at " +
+                // Restrict failure receipts to the screen ID and call sites. Never
+                // copy a credential, an accessibility tree or a Throwable message.
+                fun screen(node: AccessibilityNodeInfo): String? {
+                    node.viewIdResourceName?.takeIf { it.matches(Regex("vault[.]screen[.][a-z_]+")) }?.let { return it }
+                    repeat(node.childCount) { node.getChild(it)?.let(::screen)?.let { id -> return id } }
+                    return null
+                }
+                val visible = runCatching { uiAutomation.rootInActiveWindow?.let(::screen) }.getOrNull()
+                report.putString("failure", failure.javaClass.simpleName + " " + visible + " at " +
                     failure.stackTrace.take(6).joinToString(",") { it.methodName + "/" + it.lineNumber })
                 finish(Activity.RESULT_CANCELED, report)
             }
@@ -707,6 +716,8 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (signingRoundPath || signingRoundLifetimePath) {
                 runCatching {
+                    report.putString("failure", error.javaClass.simpleName + " at " +
+                        error.stackTrace.take(6).joinToString(",") { it.methodName + "/" + it.lineNumber })
                     report.putString("signingRoundCompletedCases", (signingRoundCompletedCases ?: org.json.JSONArray()).toString())
                     var previewDiagnostic: JSONObject? = null
                     currentActivity?.let { activity -> mainNow {
@@ -2187,18 +2198,23 @@ class RecoveryInstrumentation : Instrumentation() {
         val reads = E2EVaultKeys.protectedReads.get()
         val auth = activity.testAuth.snapshot().length()
         openFlutterSettings()
-        revealFlutter("Open hidden vault")
+        revealFlutter("Open with extra word")
         clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         val extraWord = ExtraWordUi(this, activity)
-        extraWord.fill("Café", "Cafe\u0301")
-        extraWord.submit()
-        awaitFlutter("The entries do not match. Enter the extra word again.")
+        extraWord.awaitReady()
+        extraWord.type(ExtraWordUi.PRIMARY, "Café")
+        extraWord.type(ExtraWordUi.CONFIRMATION, "Cafe\u0301")
+        check(extraWord.assertValueFreePurposeNodes() == 2)
         check(!extraWord.submitEnabled() && E2EVaultKeys.protectedReads.get() == reads)
+        extraWord.back()
+        awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        clickFlutter(FlutterControlId.PASSPHRASE_ENTRY)
         extraWord.fill("Cafe\u0301", "Cafe\u0301")
         check(extraWord.assertValueFreePurposeNodes() == 2)
         check(flutterNode("Café") == null && flutterNode("Cafe\u0301") == null)
         extraWord.submit()
-        awaitFlutter("Close hidden vault")
+        await { !extraWord.isVisible() }
+        awaitFlutterScreen(FlutterScreenId.SETTINGS)
         awaitFlutterActions(FlutterControlId.PASSPHRASE_ENTRY)
         check(flutterNode("Hidden vault opened.") == null)
         check(!extraWord.isVisible())
@@ -2210,9 +2226,10 @@ class RecoveryInstrumentation : Instrumentation() {
         check(E2EVaultKeys.protectedReads.get() == reads + 1)
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitLockedHome()
-        check(flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString() == "Hidden vault")
+        val derived = checkNotNull(flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription).toString()
+        check(derived.isNotBlank() && derived != baseWalletName && derived != "Hidden vault")
         check(flutterNode(baseWalletName) == null)
-        check(flutterNode("Close hidden vault now")?.let { it.isVisibleToUser && it.isEnabled && it.isClickable } == true)
+        check(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) != null)
         return JSONObject()
             .put("protectedReads", 1)
             .put("passcodePresentations", 0)
@@ -2977,20 +2994,27 @@ class RecoveryInstrumentation : Instrumentation() {
                 settings()
                 tap("testnet")
                 ui.awaitPrompt("Enter your PIN")
-                ui.cancel()
-                awaitFlutterScreen(FlutterScreenId.SETTINGS)
-                await { !activity.nativeOperationActive && !ui.isVisible() }
-                check(!network.get() && NativeBridge.signerNetwork() == 1)
-                back()
-                home()
-                settings()
-                tap("testnet")
-                ui.awaitPrompt("Enter your PIN")
                 ui.enterPin()
                 await { network.get() && NativeBridge.signerNetwork() == 2 && !ui.isVisible() }
                 tap("testnet")
                 await { NativeBridge.signerNetwork() == 1 }
                 check(!ui.isVisible())
+                await { !activity.nativeOperationActive && !activity.nativeVault.isBusy }
+                back()
+                home()
+                settings()
+                network.set(false)
+                tap("testnet")
+                ui.awaitPrompt("Enter your PIN")
+                ui.cancel()
+                awaitFlutterScreen(FlutterScreenId.SETTINGS)
+                await { !activity.nativeOperationActive && !ui.isVisible() }
+                check(!network.get() && NativeBridge.signerNetwork() == 1)
+                await { !activity.nativeVault.isBusy && flutterNode(WalletRole("testnet"), action = true) != null }
+                uiAutomation.waitForIdle(250, 5000)
+                back()
+                home()
+                check(NativeBridge.signerNetwork() == 1)
             } finally { ProtectedRelay.observedAck = null }
         }
 
@@ -3054,6 +3078,63 @@ class RecoveryInstrumentation : Instrumentation() {
             awaitFlutter("Vault removed")
         }
 
+        private fun showPhrase(): WordDisplayUi {
+            clickFlutter(FlutterControlId.PHRASE_ENTRY)
+            ui.awaitPrompt("Enter your PIN")
+            ui.enterPin()
+            return WordDisplayUi(this@RecoveryInstrumentation).also {
+                it.awaitVisible()
+                check(it.assertPositionsOnly() == 24)
+                check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+            }
+        }
+
+        private fun background(delay: Int) {
+            check(AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK) == (VaultStatusCode.OK to delay))
+            check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
+            await { !activity.hasWindowFocus() && activity.coverageHeld() }
+            if (delay > 0) SystemClock.sleep((delay + 1L) * 1000)
+            targetContext.startActivity(Intent(activity.intent).removeExtraForReturn())
+            await { activity.hasWindowFocus() && ui.isPin() }
+            check(!WordDisplayUi(this@RecoveryInstrumentation).isVisible())
+            ui.enterPin()
+            home()
+        }
+
+        private fun Intent.removeExtraForReturn() = apply {
+            removeExtra("coverageFresh")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+
+        private fun lifecycle() {
+            tap("auto_lock")
+            tap("auto_lock.immediately")
+            back()
+            background(0)
+            settings()
+            tap("auto_lock")
+            tap("auto_lock.thirtySeconds")
+            back()
+            showPhrase()
+            background(30)
+        }
+
+        private fun quizBackground() {
+            launch(false, empty = true)
+            launchFlutterCreation(activity)
+            val backup = SetupBackupUi(this@RecoveryInstrumentation)
+            backup.revealWords()
+            val words = WordDisplayUi(this@RecoveryInstrumentation)
+            words.awaitVisible()
+            check(words.assertPositionsOnly() == 24)
+            words.continueBackup()
+            await { backup.quizReady() }
+            check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+            check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
+            await { !activity.hasWindowFocus() && activity.coverageHeld() }
+            check(!words.isVisible() && !backup.quizVisible())
+        }
+
         private fun disclosures() {
             toggle(true)
             signing(true)
@@ -3070,58 +3151,56 @@ class RecoveryInstrumentation : Instrumentation() {
             check(policy() == (WalletSigningPolicy.CREDENTIAL to false))
         }
 
-        private fun pq() {
+        private fun pq(network: Int) {
             back()
             home()
-            for (network in 1..2) {
-                if (network == 2) {
-                    settings()
-                    tap("testnet")
-                    ui.awaitPrompt("Enter your PIN")
-                    ui.enterPin()
-                    await { NativeBridge.signerNetwork() == network && !ui.isVisible() }
-                    back()
-                    home()
-                }
-                check(NativeBridge.signerNetwork() == network)
-                dismissHomeIntroduction()
-                clickFlutter(FlutterControlId.HOME_SHOW_MY_ADDRESS)
-                await { flutterNode(FlutterControlId.RECEIVE_ADDRESS_QR) != null }
-                val reads = E2EVaultKeys.protectedReads.get()
-                tap("vault.receive.address.kind.quantum_safe")
-                await { flutterNode(FlutterControlId.RECEIVE_ADDRESS_QR) != null }
-                await { flutterNode(WalletRole("vault.receive.address.kind.quantum_safe"))?.isSelected == true }
-                check(!ui.isVisible() && E2EVaultKeys.protectedReads.get() == reads)
-                waitForIdleSync()
-                val address = decodedQr(checkNotNull(flutterNode(FlutterControlId.RECEIVE_ADDRESS_QR)))
-                check(address.isNotEmpty() && flutterNode(FlutterControlId.RECEIVE_ADDRESS_VALUE)?.contentDescription?.toString()?.contains(address) == true)
-                clickFlutterLabel("Done")
-                home()
-                clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-                awaitAccountExportReady()
-                tap("vault.account_export.quantum_safe")
-                clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+            if (network == 2) {
+                settings()
+                tap("testnet")
                 ui.awaitPrompt("Enter your PIN")
-                check(flutterScreenNode(FlutterScreenId.ACCOUNT_QR) == null)
                 ui.enterPin()
-                awaitFlutterScreen(FlutterScreenId.ACCOUNT_QR)
-                val pattern = Regex("Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor Wallet\\.")
-                await { currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern) != null }
-                val count = checkNotNull(currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern)).second
-                check(count in 1..12)
-                val frames = mutableSetOf<String>()
-                val deadline = SystemClock.elapsedRealtime() + 30_000
-                while (frames.size < count && SystemClock.elapsedRealtime() < deadline) {
-                    val qr = checkNotNull(currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern))
-                    val payload = decodedQr(qr.third)
-                    check(payload.startsWith("ur:", ignoreCase = true))
-                    frames.add(payload)
-                    Thread.sleep(100)
-                }
-                check(frames.size == count)
-                clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
+                await { NativeBridge.signerNetwork() == network && !ui.isVisible() }
+                back()
                 home()
             }
+            check(NativeBridge.signerNetwork() == network)
+            dismissHomeIntroduction()
+            clickFlutter(FlutterControlId.HOME_SHOW_MY_ADDRESS)
+            await { flutterNode(FlutterControlId.RECEIVE_ADDRESS_QR) != null }
+            val reads = E2EVaultKeys.protectedReads.get()
+            tap("vault.receive.address.kind.quantum_safe")
+            await { flutterNode(FlutterControlId.RECEIVE_ADDRESS_QR) != null }
+            await { flutterNode(WalletRole("vault.receive.address.kind.quantum_safe"))?.isSelected == true }
+            check(!ui.isVisible() && E2EVaultKeys.protectedReads.get() == reads)
+            waitForIdleSync()
+            val address = decodedQr(checkNotNull(flutterNode(FlutterControlId.RECEIVE_ADDRESS_QR)))
+            check(address.isNotEmpty() && flutterNode(FlutterControlId.RECEIVE_ADDRESS_VALUE)?.contentDescription?.toString()?.contains(address) == true)
+            clickFlutterLabel("Done")
+            home()
+            clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
+            awaitAccountExportReady()
+            tap("vault.account_export.quantum_safe")
+            clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+            ui.awaitPrompt("Enter your PIN")
+            check(flutterScreenNode(FlutterScreenId.ACCOUNT_QR) == null)
+            ui.enterPin()
+            awaitFlutterScreen(FlutterScreenId.ACCOUNT_QR)
+            val pattern = Regex("Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with Vizor Wallet\\.")
+            await { currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern) != null }
+            val count = checkNotNull(currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern)).second
+            check(count in 1..12)
+            val frames = mutableSetOf<String>()
+            val deadline = SystemClock.elapsedRealtime() + 30_000
+            while (frames.size < count && SystemClock.elapsedRealtime() < deadline) {
+                val qr = checkNotNull(currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, pattern))
+                val payload = decodedQr(qr.third)
+                check(payload.startsWith("ur:", ignoreCase = true))
+                frames.add(payload)
+                Thread.sleep(100)
+            }
+            check(frames.size == count)
+            clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
+            home()
         }
 
 
@@ -3163,6 +3242,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(!activity.nativeVault.hasCleanupFault)
                 return
             }
+            if (name == "quiz-background") return quizBackground()
             launch(name != "multi-wallet-reopen")
             ui.enterPin()
             home()
@@ -3191,7 +3271,18 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(policy() == (WalletSigningPolicy.CREDENTIAL to false))
                 }
                 "phrase-biometric-and-pq-reveal" -> disclosures()
-                "pq-reveal" -> pq()
+                "pq-reveal" -> pq(1)
+                "pq-reveal-testnet" -> pq(2)
+                "lifecycle-interruption" -> lifecycle()
+                "phrase-exposure" -> {
+                    val words = showPhrase()
+                    // Android blocks screenshots with FLAG_SECURE. Inject only the
+                    // exposure event at the live owner, never capture word pixels.
+                    val owner = mainNowResult { checkNotNull(EntryWaitingCapture.field(activity, "wordDisplay") as? WordDisplayOwner) }
+                    mainNow { owner.close(WordDisplayEnd.EXPOSURE) }
+                    await { owner.isTerminal && !words.isVisible() }
+                    check(!owner.cleanupUncertain)
+                }
                 "protected-reveal-switch" -> protectedFlows()
                 "multi-wallet-lifecycle" -> multiWallet()
                 "multi-wallet-reopen" -> inventory(1)
@@ -3250,6 +3341,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         awaitSharedSpendHome()
         val hiddenOnly = signingRoundProfile == "hidden"
+        val originalName = currentBaseWalletName
         val hiddenOpenEvidence = if (hiddenOnly) {
             E2EVaultKeys.protectedReads.set(0)
             mainNow { activity.appFaultCounters.reset(); activity.testAuth.resetEvidence() }
@@ -3267,15 +3359,18 @@ class RecoveryInstrumentation : Instrumentation() {
             verifySigningRoundPairing(activity)
         }
         val hiddenPairingEvidence = if (hiddenOnly) {
-            check(E2EVaultKeys.protectedReads.get() == pairingReads)
+            // Hidden pairing requires the same verified credential as ordinary pairing.
+            check(E2EVaultKeys.protectedReads.get() == pairingReads + 2)
             val events = activity.testAuth.snapshot()
-            check(events.length() == pairingAuth)
+            check(events.length() == pairingAuth + 2)
+            check(events.getJSONObject(pairingAuth).getString("event") == "presented")
+            check(events.getJSONObject(pairingAuth + 1).getString("event") == "resolved")
             mainNow {
                 check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.PASSPHRASE)
             }
             JSONObject()
-                .put("protectedReads", 0)
-                .put("passcodePresentations", 0)
+                .put("protectedReads", 2)
+                .put("passcodePresentations", 1)
         } else null
         E2EVaultKeys.protectedReads.set(0)
         activity.selectedPayloadReads.set(0)
@@ -3374,6 +3469,7 @@ class RecoveryInstrumentation : Instrumentation() {
             awaitSigningRoundHome(expectedOwners = 0)
             check(activity.selectedPayloadReads.get() == selectedReads)
             check(activity.testAuth.snapshot().toString() == authentication)
+            check(flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString() == originalName)
             hiddenBackgroundEvidence = JSONObject()
                 .put("restoredBase", true)
                 .put("ownerAbsent", true)
@@ -3951,6 +4047,13 @@ class RecoveryInstrumentation : Instrumentation() {
         verifyAppNavigation(activity)
         enterAndRestore(activity)
         awaitSharedSpendHome()
+        openFlutterSettings()
+        clickFlutter(WalletRole("auto_lock"))
+        clickFlutter(WalletRole("auto_lock.immediately"))
+        clickFlutter(FlutterControlId.ACTION_BACK)
+        clickFlutter(FlutterControlId.ACTION_BACK)
+        awaitSharedSpendHome()
+        check(AndroidPolicySettings.readCached(PolicySetting.AUTO_LOCK) == (VaultStatusCode.OK to 0))
         val pairingSha256 = verifySigningRoundPairing(activity)
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.appFaultCounters.reset(); activity.testAuth.resetEvidence() }
@@ -3966,6 +4069,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
 
         fun backgroundAndReturn() {
+            val eventsBefore = activity.testAuth.snapshot()
             val rootLoads = E2EVaultKeys.protectedReads.get()
             val selectedReads = activity.selectedPayloadReads.get()
             check(uiAutomation.performGlobalAction(
@@ -3979,12 +4083,20 @@ class RecoveryInstrumentation : Instrumentation() {
             await { activity.hasWindowFocus() }
             await { CredentialUi(this).isPin() }
             assertNativeOwnerAbsent()
+            check(activity.testAuth.snapshot().toString() == eventsBefore.toString())
             check(activity.selectedPayloadReads.get() == selectedReads)
             enterPublicTestWalletPasscode(activity, setPasscode = false, unlock = true)
             awaitSigningRoundHome(expectedOwners = 0)
             assertNativeOwnerAbsent()
             check(E2EVaultKeys.protectedReads.get() == rootLoads + 1)
             check(activity.selectedPayloadReads.get() == selectedReads)
+            val afterUnlock = activity.testAuth.snapshot()
+            check(afterUnlock.length() == eventsBefore.length() + 2)
+            check(afterUnlock.getJSONObject(eventsBefore.length()).getString("event") == "presented")
+            check(afterUnlock.getJSONObject(eventsBefore.length() + 1).getString("event") == "resolved")
+            repeat(eventsBefore.length()) { index ->
+                check(afterUnlock.getJSONObject(index).toString() == eventsBefore.getJSONObject(index).toString())
+            }
         }
 
         stage = "signing-round review closes on actual Home background"
@@ -3996,6 +4108,9 @@ class RecoveryInstrumentation : Instrumentation() {
         check(activity.testAuth.snapshot().length() == 0)
         backgroundAndReturn()
         check(E2EVaultKeys.protectedReads.get() == 1)
+        check(activity.testAuth.snapshot().length() == 2)
+        // Isolate signing events after verifying the exact viewing unlock above.
+        mainNow { activity.testAuth.resetEvidence() }
         check(activity.testAuth.snapshot().length() == 0)
 
         stage = "signing-round synthetic credential signs while active"
@@ -4020,7 +4135,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "signing-round visible response closes on actual Home background"
         backgroundAndReturn()
         check(E2EVaultKeys.protectedReads.get() == 4)
-        check(activity.testAuth.snapshot().toString() == authentication.toString())
+        check(activity.testAuth.snapshot().length() == authentication.length() + 2)
 
         report.putString(
             "signingRoundLifetimeEvidence",

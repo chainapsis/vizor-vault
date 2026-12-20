@@ -2294,6 +2294,8 @@ private final class IOSCreationModeRecoveryNative: IOSRecoveryNative {
 }
 
 enum IOSAppE2E {
+  static var observesSigningBackground: Bool { IOSSigningRoundE2E.lifecycleCase != nil }
+
   static var waitsForSigningRoundBackgroundDrain: Bool {
     IOSSigningRoundE2E.usesHiddenContext
   }
@@ -6487,6 +6489,28 @@ enum CoverageDevice {
   static func install(_ bridge: NativeBridge, store: IOSMultiWalletStore) {
     guard enabled else { return }
     precondition(!IOSSigningRoundE2E.enabled && !IOSSystemKeychainE2E.enabled)
+    coverObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+    ) { _ in
+      let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .flatMap { $0.windows }.filter { $0.isKeyWindow }
+      guard windows.count == 1, let window = windows.first,
+            let cover = window.viewWithTag(IOSScanPreviewHost.privacyCoverTag),
+            cover.superview === window, !cover.isHidden, cover.alpha == 1,
+            cover.isOpaque, cover.frame.contains(window.bounds) else { return }
+      post("covered")
+    }
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      { _, _, _, _, _ in
+        DispatchQueue.main.async {
+          guard let scene = UIApplication.shared.connectedScenes.first?.delegate as? SceneDelegate else { return }
+          // Exercise the unconfirmed-shield branch without taking a screenshot.
+          scene.testScreenshotShieldConfirmed = { false }
+          defer { scene.testScreenshotShieldConfirmed = nil }
+          NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
+          CoverageDevice.post("exposed")
+        }
+      }, (prefix + "screenshot") as CFString, nil, .deliverImmediately)
     if fresh { IOSVaultBiometrics.shared.resetCoverageEnrollment() }
     for request in ["single", "double", "disabled", "first", "second", "survivor", "full"] {
       CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
@@ -6531,6 +6555,7 @@ enum CoverageDevice {
       { _, _, _, _, _ in DispatchQueue.main.async { CoverageDevice.aliasCheck?() } },
       (prefix + "alias") as CFString, nil, .deliverImmediately)
   }
+  private static var coverObserver: NSObjectProtocol?
   private static var readback: ((String) -> Void)?
   private static var aliasCheck: (() -> Void)?
 }

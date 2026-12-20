@@ -28,6 +28,8 @@ CASES = (
     "multipart_request_scan_ready",
     "ingress_opens_only_at_active",
     "non_ascii_then_good_scan",
+    "kelvin_then_good_scan", "dotted_i_then_good_scan",
+    "pause_frame_resume",
     "failed_close_covered_fault",
     "second_scan_same_process",
     "resume_refused_start",

@@ -109,6 +109,9 @@ internal class CameraViewDeviceLane(
             "multipart_request_scan_ready" -> multipartRequestScanReady()
             "ingress_opens_only_at_active" -> ingressOpensOnlyAtActive()
             "non_ascii_then_good_scan" -> nonAsciiThenGoodScan()
+            "kelvin_then_good_scan" -> nonAsciiThenGoodScan("kelvin")
+            "dotted_i_then_good_scan" -> nonAsciiThenGoodScan("dotted-i")
+            "pause_frame_resume" -> resumeRefusedStart(checkPausedFrame = true)
             "failed_close_covered_fault" -> failedCloseCoveredFault()
             "second_scan_same_process" -> secondScanSameProcess()
             "resume_refused_start" -> resumeRefusedStart()
@@ -472,13 +475,13 @@ internal class CameraViewDeviceLane(
         assertClean()
     }
 
-    private fun nonAsciiThenGoodScan() {
+    private fun nonAsciiThenGoodScan(matrix: String = "non-ascii") {
         val id = randomId()
         val started = callMap("startSigningScan", mapOf("version" to 1, "id" to id))
         val handle = started["handle"] as String
         val view = createView(handle)
         startView(view)
-        inject(view, "non-ascii")
+        inject(view, matrix)
         val refused = awaitResult(view, 0, "non-ascii refusal")
         check(!refused.optBoolean("ok") && refused.optString("error") == "camera_invalid_frame") { "Bad frame result: $refused" }
         awaitCamera("ordinary camera close without cleanup fault") {
@@ -544,7 +547,7 @@ internal class CameraViewDeviceLane(
     }
 
 
-    private fun resumeRefusedStart() {
+    private fun resumeRefusedStart(checkPausedFrame: Boolean = false) {
         val id = randomId()
         val started = callMap("startUnifiedScan", mapOf("version" to 2, "id" to id, "purpose" to "any"))
         val handle = started["handle"] as String
@@ -561,12 +564,23 @@ internal class CameraViewDeviceLane(
             val snapshot = mainValue { RustCameraAdapter.currentSnapshot() }
             snapshot.phase == CameraPhase.RESERVED && snapshot.actions == 0
         }
+        if (checkPausedFrame) {
+            val count = resultCount(view)
+            val prior = lastAcceptedFrameTimestamp(view.view)
+            attemptAnalyzerFrame(view, "request-0")
+            check(lastAcceptedFrameTimestamp(view.view) == prior)
+            check(resultCount(view) == count)
+        }
         // Returning to foreground must resend START with FOREGROUND and reach
         // the running camera instead of spinning in CAMERA_CHANGED.
         mainNow { instrumentation.callActivityOnResume(activity) }
         check(mainValue { activity.foregroundNow() }) { "Activity did not return to foreground" }
         awaitCamera("resumed start reaches streaming") {
             it.phase == CameraPhase.STREAMING && it.actions == 0
+        }
+        if (checkPausedFrame) {
+            inject(view, "request-0")
+            awaitAccountEvent("unifiedScanEvent") { it["id"] == id && it["phase"] == "candidate" }
         }
         val command = mapOf("version" to 1, "id" to id, "handle" to handle, "generation" to generation)
         val cancelled = callMap("cancelUnifiedScan", command)
