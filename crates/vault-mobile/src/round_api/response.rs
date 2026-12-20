@@ -9,7 +9,7 @@ pub fn redisplay(
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
-    let (response, claim) = {
+    let (response, claim, first_display_deadline) = {
         let mut viewing = viewing_api::healthy_lock()?;
         viewing.round.clock.observe(now_ms);
         let accepted = viewing
@@ -54,12 +54,13 @@ pub fn redisplay(
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        if let Some(deadline) = value.undisplayed {
+        let first_display_deadline = value.undisplayed;
+        if let Some(deadline) = first_display_deadline {
             viewing.round.clock.check(deadline)?;
         }
         let response = Arc::clone(&value.response);
         let claim = arm_worker(&mut viewing, identity, None)?;
-        (response, claim)
+        (response, claim, first_display_deadline)
     };
     let worker = RedisplayWorker::new(response, claim);
     let mut bytes = Zeroizing::new(Vec::new());
@@ -103,6 +104,11 @@ pub fn redisplay(
             || !Arc::ptr_eq(&current.response, worker.response())
         {
             return Err(VaultNativeStatus::ViewingStale);
+        }
+        // A lifecycle clock update or a concurrent first display may have
+        // occurred while copying metadata. This worker still owes its deadline.
+        if let Some(deadline) = first_display_deadline {
+            viewing.round.clock.check(deadline)?;
         }
         current.undisplayed = None;
     };

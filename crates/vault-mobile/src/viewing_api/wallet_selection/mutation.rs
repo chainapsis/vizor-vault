@@ -6,11 +6,13 @@ use vault_store::multi_wallet::{Attempt, Passcode, PasscodeChange, PendingWrite,
 pub struct PreparedRemoval {
     action: WalletAction,
     write: PendingWrite,
+    last_slot: bool,
 }
 pub struct CommittedRemoval {
     action: WalletAction,
     drain: Option<SwitchTicket>,
     completed: bool,
+    last_slot: bool,
 }
 impl CommittedRemoval {
     pub(crate) fn into_drain(self) -> Option<SwitchTicket> {
@@ -37,6 +39,7 @@ impl PreparedRemoval {
             action: self.action,
             drain: None,
             completed: false,
+            last_slot: self.last_slot,
         })
     }
 }
@@ -59,6 +62,7 @@ pub fn prepare_remove(
     Ok(PreparedRemoval {
         action,
         write: document.prepare_write(root)?,
+        last_slot: document.occupied() == 0,
     })
 }
 
@@ -76,6 +80,11 @@ pub fn commit_remove(removal: &mut CommittedRemoval) -> VaultNativeStatus {
     let ticket = removal.drain.as_ref().expect("installed removal drain");
     let status = poll_switch(ticket);
     if status != VaultNativeStatus::Ok {
+        return status;
+    }
+    if removal.last_slot {
+        let status = network::complete_wallet_removal(Some(ticket.epoch));
+        removal.completed = status == VaultNativeStatus::Ok;
         return status;
     }
     let mut owner = match healthy_lock() {

@@ -181,6 +181,7 @@ fn wallet_selection_delete_commit_revokes_owner_before_reporting_drain_complete(
         commit_switch(ticket, opened, &receipt(&doc, &root)),
         VaultNativeStatus::Ok
     );
+    let activation = network::activation_epoch();
     let action = begin_action().unwrap();
     let read = read_selected(&doc).unwrap();
     let mut attempt = reserve(&mut budget, &root, AttemptKind::Delete, 3);
@@ -195,6 +196,7 @@ fn wallet_selection_delete_commit_revokes_owner_before_reporting_drain_complete(
     drop(read);
     assert_eq!(commit_remove(&mut removal), VaultNativeStatus::Ok);
     assert!(begin_action().is_err());
+    assert_eq!(network::activation_epoch(), activation);
     assert_eq!(doc.occupied(), 1);
     assert_eq!(
         commit_remove(&mut removal),
