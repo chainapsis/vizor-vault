@@ -4,6 +4,12 @@ import XCTest
 
 @MainActor
 final class AppPrivacyCoverTests: XCTestCase {
+  func testActivityFlagsAgreeWithSessionSnapshot() {
+    let mask = VAULT_SNAPSHOT_PRIVATE_PRESENTATION | VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE
+    XCTAssertEqual(vault_activity_flags(), vault_session_snapshot(0).flags & mask)
+    XCTAssertEqual(mask & (VAULT_SNAPSHOT_LOCK_FAILED | VAULT_SNAPSHOT_ADDITION), 0)
+  }
+
 
   func testReadyWaitsForActualRemovalAndCannotReleaseANewerCover() throws {
     let h = PrivacyHarness(); h.bind(); h.deferRemoval = true

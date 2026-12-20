@@ -17,6 +17,8 @@ internal object SessionCommand {
 internal object SnapshotFlag {
     const val LOCK_FAILED = 1
     const val ADDITION = 2
+    const val RUST_OPERATION_ACTIVE = 4
+    const val PRIVATE_PRESENTATION = 8
 }
 
 internal object LifecycleEvent {

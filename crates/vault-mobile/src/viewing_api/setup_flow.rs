@@ -908,6 +908,10 @@ pub(crate) struct SetupFlows {
 }
 
 impl SetupFlows {
+    pub(super) fn busy(&self) -> bool {
+        self.flow.as_ref().is_some_and(SetupFlow::active) || self.addition_running()
+    }
+
     pub(super) fn addition_running(&self) -> bool {
         self.addition.running()
     }

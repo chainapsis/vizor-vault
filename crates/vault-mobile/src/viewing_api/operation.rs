@@ -1244,7 +1244,7 @@ fn begin_inner(
         }
     }
     let admission = if parent == 0 {
-        crate::viewing_api::admission::decide_start(&owner, facts)
+        crate::viewing_api::admission::credential_start(&owner, facts, ticket)
     } else {
         crate::viewing_api::admission::decide_child(&owner, facts)
     };

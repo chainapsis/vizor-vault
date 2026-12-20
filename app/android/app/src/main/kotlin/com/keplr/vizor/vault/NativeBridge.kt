@@ -199,6 +199,7 @@ internal object NativeBridge {
     external fun workEnd(ticket: Long): Int
     external fun workFault(kind: Int): Int
     external fun workFaults(): Int
+    external fun activityFlags(): Int
     external fun admission(purpose: Int, facts: Int): Int
     external fun workRetained(ticket: Long, facts: Int): Int
     external fun qrDisplay(facts: Int): Int

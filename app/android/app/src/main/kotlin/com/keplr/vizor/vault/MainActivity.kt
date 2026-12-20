@@ -410,12 +410,12 @@ open class MainActivity : FlutterActivity() {
     private val accountHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val custodyFault get() = scanSession.currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || wordDisplay?.cleanupUncertain == true || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     /** Native work that Rust's registry cannot describe on its own. */
-    internal val nativeOperationActive get() = credentialOperations?.hasPrivateWork == true || otherNativeOperationActive
+    internal val nativeOperationActive get() = otherNativeOperationActive ||
+        NativeBridge.activityFlags() and SnapshotFlag.RUST_OPERATION_ACTIVE != 0
+    // Native launch and delivery windows can outlive the Rust ticket.
     private val otherNativeOperationActive get() =
         walletFlow != null || nativeVault.isBusy || recoveryStarting || setupBeginPending ||
-            setupFlow != null || phraseStarting || wordDisplay?.isTerminal == false ||
-            extraWordInput?.hasWork == true || additionFlow != null || accountRevealId != null ||
-            accountDisplayId != null
+            phraseStarting || accountDisplayId != null || accountRevealId != null
     internal val previewPending get() = scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
     internal fun admissionFacts(): Int = admissionFacts(nativeOperationActive)
 

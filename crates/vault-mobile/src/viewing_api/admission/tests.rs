@@ -133,6 +133,11 @@ fn a_live_round_or_scan_refuses_every_user_wallet_change() {
     ] {
         let ticket = vault_work_begin(kind);
         assert_ne!(ticket, 0);
+        assert_ne!(vault_activity_flags() & SNAPSHOT_PRIVATE_PRESENTATION, 0);
+        assert_eq!(
+            crate::vault_session_snapshot(0).flags & SNAPSHOT_PRIVATE_PRESENTATION,
+            SNAPSHOT_PRIVATE_PRESENTATION
+        );
         for ((purpose, code), refused) in PURPOSES.into_iter().zip(refused) {
             let expected = if refused {
                 VAULT_ADMISSION_BUSY
@@ -299,4 +304,22 @@ fn only_a_current_id_shows_a_qr_and_only_a_response_brightens_it() {
         assert_eq!(vault_qr_display(facts | VAULT_QR_HELD), 0, "{facts} held");
         assert_eq!(vault_qr_display(facts | 16), 0, "{facts} unknown");
     }
+}
+
+#[test]
+fn activity_flags_deny_on_fault_and_follow_the_selected_transition() {
+    let _guard = crate::lock_process_owner_for_test();
+    foreground();
+    assert_eq!(vault_activity_flags(), 0);
+    owner().lock().unwrap().wallet_transition = true;
+    let both = SNAPSHOT_PRIVATE_PRESENTATION | SNAPSHOT_RUST_OPERATION_ACTIVE;
+    assert_eq!(vault_activity_flags(), both);
+    assert_eq!(
+        vault_admission(VAULT_ADMIT_START, VAULT_FACT_FOREGROUND),
+        VAULT_ADMISSION_BUSY
+    );
+    owner().lock().unwrap().wallet_transition = false;
+    assert_eq!(vault_activity_flags(), 0);
+    vault_work_fault(VAULT_WORK_CREDENTIAL);
+    assert_eq!(vault_activity_flags(), both);
 }

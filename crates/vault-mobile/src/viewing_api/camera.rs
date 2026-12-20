@@ -883,6 +883,10 @@ pub(super) struct CameraOwner {
 }
 
 impl CameraOwner {
+    pub(super) fn occupied(&self) -> bool {
+        self.slot.is_some()
+    }
+
     fn snapshot(&self, camera: u64) -> VaultCameraSnapshot {
         let Some(slot) = self.slot.as_ref() else {
             return VaultCameraSnapshot::default();

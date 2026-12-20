@@ -494,6 +494,10 @@ pub(crate) struct UnifiedFlows {
 }
 
 impl UnifiedFlows {
+    pub(super) fn occupied(&self) -> bool {
+        self.current.is_some()
+    }
+
     fn exact(&mut self, ticket: u64) -> Option<&mut UnifiedFlow> {
         self.current.as_mut().filter(|flow| flow.ticket == ticket)
     }

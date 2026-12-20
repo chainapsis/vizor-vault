@@ -451,7 +451,14 @@ final class NativeBridge {
   var hasPhrasePresentation: Bool { phrasePresenter != nil }
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
-  var hasPrivatePresentation: Bool { rustCredentialRelay.hasActiveFlow || rustSettingsRelay.isBusy || rustPresentationRelay.isBusy || setupFlow?.isSettled == false || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
+  var hasPrivatePresentation: Bool {
+    vault_activity_flags() & VAULT_SNAPSHOT_PRIVATE_PRESENTATION != 0 ||
+      nativePresentationPending || sessionNativeCleanupFault
+  }
+  private var nativePresentationPending: Bool {
+    phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
+      responseDisplayId != nil || recoveryAdmission.isBusy || vault.isBusy
+  }
   var hasRecoveryInput: Bool { recoveryPresenter?.restoreInputActive == true }
   /// Bound by the scene; owners with their own screenshot observers consult it
   /// so a confirmed shield keeps their flow.
@@ -494,10 +501,7 @@ final class NativeBridge {
        phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault ||
        cameraAdapter.hasCleanupFault() { facts |= VAULT_PRIVACY_NATIVE_FAULT }
     guard protectedDataAvailable, privacyWindow != nil, !sessionLockPending, !sessionNativeCleanupFault,
-          !nativeOperationActive, !cameraAdapter.hasCamera, !signingRounds.hasOwner,
-          !addressScans.hasOwner, !unifiedScans.hasOwner, !rustCredentialRelay.isBusy,
-          !rustSettingsRelay.isBusy, !rustPresentationRelay.isBusy,
-          setupFlow?.isTerminal != false else { return facts }
+          !hasPrivatePresentation, !storageGate.removalPending else { return facts }
     let observation: IOSVaultStorageGate.Observation
     do { observation = try storageGate.acquireObservation() }
     catch IOSVaultFailure.busy { return facts }
@@ -595,8 +599,8 @@ final class NativeBridge {
 
   /// Native work that Rust's registry cannot describe on its own.
   private var nativeOperationActive: Bool {
-    vault.isBusy || storageGate.removalPending || recoveryAdmission.isBusy ||
-      phraseAdmission.isBusy || passphraseAdmission.isBusy || hasAccountReveal
+    vault_activity_flags() & VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE != 0 ||
+      storageGate.removalPending || nativePresentationPending
   }
   /// Rust's one admission decision; nil admits. Native adds only facts it alone can see.
   func admissionFailure(_ purpose: UInt32, stale: Bool = false) -> IOSVaultFailure? {
@@ -621,7 +625,6 @@ final class NativeBridge {
   private var lifecycleFacts: UInt32 {
     nativeFacts(foreground: lifecycleGate.foregroundActive) | Self.facts([
       (VAULT_FACT_ROOT_REGISTERED, storageGate.currentOwner.map(privateWorkEffects.ownsRoot) ?? false),
-      (VAULT_FACT_OPERATION, rustSettingsRelay.isBusy || rustPresentationRelay.isBusy || responseDisplayId != nil),
       (VAULT_FACT_EXCLUSIVE, storageGate.removalPending || storageGate.hasObservations),
       (VAULT_FACT_UNCOVERED, lifecycleGate.foregroundActive && !privacyCover.requiresCover),
     ])
