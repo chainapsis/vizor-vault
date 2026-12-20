@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Verify the complete current round-only native Simulator test gate."""
 
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 import argparse
 import hashlib
 import json

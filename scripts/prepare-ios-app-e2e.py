@@ -103,11 +103,12 @@ def _copy_frozen_tree(root, indexed, relative, destination):
 
 
 output = Path(os.environ["TARGET_BUILD_DIR"]) / os.environ["UNLOCALIZED_RESOURCES_FOLDER_PATH"] / "vault-app-e2e"
-enabled = os.environ.get("VAULT_APP_TEST_CONDITIONS") == "VAULT_APP_E2E"
-if enabled:
-    assert os.environ["CONFIGURATION"] == "Debug"
-    assert os.environ["PLATFORM_NAME"] == "iphonesimulator"
-    assert os.environ["PRODUCT_BUNDLE_IDENTIFIER"] == "com.keplr.vizor.vault.e2e"
+conditions = os.environ.get("VAULT_APP_TEST_CONDITIONS", "")
+enabled = conditions == "VAULT_APP_E2E"
+if conditions and (not enabled or os.environ.get("CONFIGURATION") != "Debug"
+                   or os.environ.get("PLATFORM_NAME") != "iphonesimulator"
+                   or os.environ.get("PRODUCT_BUNDLE_IDENTIFIER") != "com.keplr.vizor.vault.e2e"):
+    raise RuntimeError("Fixtures require the isolated Debug simulator app")
 if output.is_symlink():
     raise RuntimeError("Test fixture output must not be a symlink")
 if output.exists():
