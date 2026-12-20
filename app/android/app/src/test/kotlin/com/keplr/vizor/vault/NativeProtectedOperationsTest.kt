@@ -15,6 +15,8 @@ class NativeProtectedOperationsTest {
         var stored: ByteArray? = null
         var readCount = 0
         var ackCalls = 0
+        var dirtyOwners = 0
+        val acknowledged = mutableListOf<Int>()
         var onAck: () -> LifecycleResult = { LifecycleResult(status = VaultStatusCode.OK) }
 
         override fun begin(ticket: Long, intent: Int, nowMs: Long, facts: Int) = LifecycleResult(status = VaultStatusCode.OK)
@@ -35,9 +37,22 @@ class NativeProtectedOperationsTest {
             return if (body != null) RevealReadResult(VaultStatusCode.OK, ProtectedOutcome.COMPLETED, 1, body)
             else RevealReadResult(VaultStatusCode.OK, ProtectedOutcome.CANCELLED, 2, ByteArray(0))
         }
-        override fun cancel(ticket: Long, reason: Int, nowMs: Long) = LifecycleResult(status = VaultStatusCode.OK)
+        override fun cancel(ticket: Long, reason: Int, nowMs: Long): LifecycleResult {
+            if (lastSnap.ticket == ticket && lastSnap.phase == RevealPhase.READY) {
+                stored?.fill(0)
+                stored = null
+                lastSnap = lastSnap.copy(phase = RevealPhase.TERMINAL, action = RevealAction.RETIRE,
+                    revision = lastSnap.revision + 1, outcome = ProtectedOutcome.CANCELLED, flags = 0)
+                dirtyOwners = DirtyOwner.REVEAL
+            }
+            return LifecycleResult(status = VaultStatusCode.OK, ticket = ticket, dirtyOwners = dirtyOwners)
+        }
         override fun ack(ticket: Long, revision: Int, nowMs: Long): LifecycleResult {
             ackCalls++
+            acknowledged.add(revision)
+            if (ticket == lastSnap.ticket && revision == lastSnap.revision && lastSnap.action == RevealAction.RETIRE) {
+                dirtyOwners = dirtyOwners and DirtyOwner.REVEAL.inv()
+            }
             return onAck()
         }
     }
@@ -88,6 +103,45 @@ class NativeProtectedOperationsTest {
         }
         assertEquals(1, backend.readCount)
         assertEquals(2, backend.ackCalls)
+    }
+
+    @Test fun closeUnreadRevealAcknowledgesOnlyItsTerminalRevisionAndFencesDelivery() {
+        val engine = Any()
+        val backend = FakeRevealBackend()
+        backend.lastSnap = ProtectedSnapshot(11L, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.READY,
+            RevealAction.SHOW, 7, 0, RevealFlag.READY, 0, 0)
+        lateinit var relay: NativeRevealRelay
+        var shown = 0
+        var reentrantRead = false
+        relay = NativeRevealRelay("01".repeat(32), 11L, engine, { 100L }, apply = {
+            if (it.dirtyOwners and DirtyOwner.REVEAL != 0) {
+                relay.nativeChanged()
+                reentrantRead = runCatching { relay.read(engine) }.exceptionOrNull() is VaultFailure
+            }
+        }, current = { true }, onShow = { shown++ }, backend = backend)
+        relay.store(byteArrayOf(1, 2))
+        repeat(2) { relay.close() }
+        assertTrue(reentrantRead)
+        assertEquals(listOf(7, 8), backend.acknowledged)
+        assertEquals(0, backend.dirtyOwners and DirtyOwner.REVEAL)
+        assertEquals(1, shown)
+        assertTrue(runCatching { relay.read(engine) }.exceptionOrNull() is VaultFailure)
+        assertTrue(runCatching { relay.readRaw(engine) }.exceptionOrNull() is VaultFailure)
+        val late = byteArrayOf(3)
+        assertTrue(runCatching { relay.store(late) }.exceptionOrNull() is VaultFailure)
+        assertArrayEquals(byteArrayOf(0), late)
+        assertEquals(0, backend.readCount)
+        assertTrue(backend.stored == null)
+    }
+
+    @Test fun closeNeverAcknowledgesForeignOrUnreleasedRetire() {
+        for ((ticket, flags) in listOf(12L to 0, 11L to RevealFlag.RELEASE_PENDING)) {
+            val backend = FakeRevealBackend()
+            backend.lastSnap = ProtectedSnapshot(ticket, ProtectedIntent.ACCOUNT_REVEAL, RevealPhase.TERMINAL,
+                RevealAction.RETIRE, 8, ProtectedOutcome.CLEANUP_UNCERTAIN, flags, 0, 0)
+            NativeRevealRelay("01".repeat(32), 11L, Any(), { 100L }, {}, { true }, backend = backend).close()
+            assertTrue(backend.acknowledged.isEmpty())
+        }
     }
 
     @Test fun failedReadAcknowledgesTerminalWithoutExternalNotification() {
