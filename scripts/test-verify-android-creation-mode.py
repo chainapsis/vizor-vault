@@ -45,6 +45,10 @@ def raw_phase(phase, value=None):
 
 
 class PhaseEvidenceTests(unittest.TestCase):
+    def test_duplicate_phase_receipts_are_ambiguous(self):
+        with self.assertRaisesRegex(RuntimeError, "ambiguous"):
+            lane["parse_phase"](raw_phase("create") * 2, "create")
+
     def test_exact_phase_contracts_pass(self):
         for phase in lane["PHASES"]:
             with self.subTest(phase=phase):

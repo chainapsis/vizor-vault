@@ -85,38 +85,38 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.check-wallet-parity python3 -I -B scripts/check-wallet-parity.py
   run_check host.name-boundary python3 -I -B scripts/test-account-qr-name-boundary.py -v
   run_check host.wire-protocol cargo test --locked -p vault-protocol
-  run_check host.test-verify-java-prerequisite python3 scripts/test-verify-java-prerequisite.py
+  run_check host.test-verify-java-prerequisite python3 scripts/test-verify-java-prerequisite.py -v
   run_check host.test-native-vault-catalog python3 scripts/test-native-vault-catalog.py
   run_check host.generate-vault-icons python3 -I -B scripts/generate-vault-icons.py --check
   run_check host.subset-material-symbols python3 -I -B scripts/subset-material-symbols.py --check
-  run_check host.test-check-clean-source python3 scripts/test-check-clean-source.py
+  run_check host.test-check-clean-source python3 scripts/test-check-clean-source.py -v
   run_check host.test-crate-boundaries python3 scripts/test-crate-boundaries.py
-  run_check host.test-verify-ios-native-vault python3 scripts/test-verify-ios-native-vault.py
+  run_check host.test-verify-ios-native-vault python3 scripts/test-verify-ios-native-vault.py -v
   run_check host.test-mobile-abi-harness python3 scripts/test-mobile-abi-harness.py
   run_check host.test-account-export-evidence python3 scripts/test-account-export-evidence.py
   run_check host.test-check-native-status-table python3 scripts/test-check-native-status-table.py
   run_check host.check-native-status-table python3 scripts/check-native-status-table.py --check
-  run_check host.test-check-native-refusal-names python3 scripts/test-check-native-refusal-names.py
+  run_check host.test-check-native-refusal-names python3 scripts/test-check-native-refusal-names.py -v
   run_check host.check-native-refusal-names python3 scripts/check-native-refusal-names.py
-  run_check host.test-check-zakura-dependencies python3 scripts/test-check-zakura-dependencies.py
+  run_check host.test-check-zakura-dependencies python3 scripts/test-check-zakura-dependencies.py -v
   run_check host.check-zakura-dependencies python3 scripts/check-zakura-dependencies.py
   run_check host.test-check-hash-domains python3 scripts/test-check-hash-domains.py
   run_check host.check-hash-domains python3 scripts/check-hash-domains.py
   run_check host.test-verify-signing-ui-gate python3 scripts/test-verify-signing-ui-gate.py
   run_check host.test-capture-preflight python3 scripts/test-capture-preflight.py
-  run_check host.test-device-lock python3 scripts/test-device-lock.py
+  run_check host.test-device-lock python3 scripts/test-device-lock.py -v
   run_check host.test-native-build-rustc python3 scripts/test-native-build-rustc.py
-  run_check host.test-verify-android-creation-mode python3 scripts/test-verify-android-creation-mode.py
+  run_check host.test-verify-android-creation-mode python3 scripts/test-verify-android-creation-mode.py -v
   run_check host.test-verify-android-recovery python3 scripts/test-verify-android-recovery.py
-  run_check host.test-verify-android-last-wallet-removal python3 scripts/test-verify-android-last-wallet-removal.py
-  run_check host.test-verify-ios-last-wallet-removal python3 scripts/test-verify-ios-last-wallet-removal.py
+  run_check host.test-verify-android-last-wallet-removal python3 scripts/test-verify-android-last-wallet-removal.py -v
+  run_check host.test-verify-ios-last-wallet-removal python3 scripts/test-verify-ios-last-wallet-removal.py -v
   run_check host.test-verify-ios-app python3 scripts/test-verify-ios-app.py
-  run_check host.test-verify-ios-creation-mode python3 scripts/test-verify-ios-creation-mode.py
-  run_check host.test-verify-android-source-parts python3 scripts/test-verify-android-source-parts.py
+  run_check host.test-verify-ios-creation-mode python3 scripts/test-verify-ios-creation-mode.py -v
+  run_check host.test-verify-android-source-parts python3 scripts/test-verify-android-source-parts.py -v
   run_check host.test-verify-ios-source-parts python3 scripts/test-verify-ios-source-parts.py
-  run_check host.test-verify-android-intake-budgets python3 scripts/test-verify-android-intake-budgets.py
+  run_check host.test-verify-android-intake-budgets python3 scripts/test-verify-android-intake-budgets.py -v
   run_check host.test-verify-ios-intake-budgets python3 scripts/test-verify-ios-intake-budgets.py
-  run_check host.test-verify-android-byte-boundaries python3 scripts/test-verify-android-byte-boundaries.py
+  run_check host.test-verify-android-byte-boundaries python3 scripts/test-verify-android-byte-boundaries.py -v
   run_check host.test-verify-ios-byte-boundaries python3 scripts/test-verify-ios-byte-boundaries.py
   run_check host.rust-format cargo fmt --all -- --check
   unset VAULT_WRITE_RESPONSE_LIMITS_FIXTURE VAULT_WRITE_ADAPTER_CONTRACTS

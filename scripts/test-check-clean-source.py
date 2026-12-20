@@ -39,6 +39,16 @@ class CleanSourceRoundInputsTests(unittest.TestCase):
         ), patch.object(CLEAN.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()):
             CLEAN.main()
 
+    def test_symlink_is_rejected_before_any_build(self):
+        source = self.root / "fixture.txt"
+        target = self.root / "other.txt"
+        source.rename(target)
+        source.symlink_to(target)
+        with self.assertRaisesRegex(RuntimeError, "Unexpected source entry"):
+            self.run_snapshot()
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.root / "artifacts/clean-source.json").exists())
+
     def test_current_round_constructor_runs_before_the_abi_check(self):
         self.run_snapshot()
         commands = [call[0] for call in self.calls]

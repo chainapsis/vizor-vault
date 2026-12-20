@@ -201,6 +201,13 @@ def validate_registry(registry):
             raise ValueError("missing check argv: " + row["id"])
         if any(not isinstance(arg, str) or not arg for arg in row["argv"]):
             raise ValueError("invalid argv: " + row["id"])
+        if row.get("format") == "unittest-methods":
+            anchors = row.get("anchorSuffixes")
+            if not isinstance(anchors, list) or not anchors or "-v" not in row["argv"]:
+                raise ValueError("method evidence requires verbose output and anchors: " + row["id"])
+            if (any(not isinstance(name, str) or not re.fullmatch(r"\w+/test\w+", name) for name in anchors)
+                    or len(set(anchors)) != len(anchors)):
+                raise ValueError("invalid method anchors: " + row["id"])
         if not set(row.get("prerequisites", [])).issubset(seen):
             raise ValueError("unknown or later prerequisite: " + row["id"])
         if not set(row.get("contracts", [])).issubset(registry["contracts"]):
@@ -701,7 +708,7 @@ def collect_step(directory, check_id, specification, receipt):
         complete = sorted(labels) == sorted(specification["expectedLabels"])
         return {"outcomes": [{"id": label, "status": "PASSED", "cause": ""} for label in labels],
                 "complete": complete, "gaps": [] if complete else ["missing_duplicate_or_unknown_labels"]}
-    if kind == "unittest":
+    if kind in ("unittest", "unittest-methods"):
         totals = re.findall(r"Ran (\d+) tests? in ", raw)
         complete = bool(totals and int(totals[-1]) > 0 and re.search(r"^(OK|FAILED)\b", raw, re.MULTILINE))
         outcomes = []
@@ -710,7 +717,19 @@ def collect_step(directory, check_id, specification, receipt):
             outcomes.append({"id": container + "/" + name,
                              "status": "PASSED" if result == "ok" else "SKIPPED" if result.startswith("skipped") else "FAILED",
                              "cause": raw.partition("======================================================================")[2] if result in ("FAIL", "ERROR") else ""})
-        return {"outcomes": outcomes, "complete": complete, "gaps": [] if complete else ["missing_unittest_summary"],
+        gaps = [] if complete else ["missing_unittest_summary"]
+        if kind == "unittest-methods":
+            # A suite summary alone cannot establish which methods actually ran.
+            if len(totals) != 1 or len(outcomes) != int(totals[0]):
+                gaps.append("unittest_count_mismatch")
+            if len({row["id"] for row in outcomes}) != len(outcomes):
+                gaps.append("duplicate_unittest_method")
+            if not re.search(r"^OK(?: \(skipped=\d+\))?\s*\Z", raw, re.MULTILINE):
+                gaps.append("missing_unittest_success")
+            for anchor in specification["anchorSuffixes"]:
+                if check_coverage(outcomes, [anchor])["status"] != "PASSED":
+                    gaps.append("unverified_method:" + anchor)
+        return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps,
                 "testCount": int(totals[-1]) if totals else 0,
                 "evidenceLevel": "per_method" if outcomes else "unfiltered_unittest_summary"}
     raise ValueError("unknown artifact format: " + kind)

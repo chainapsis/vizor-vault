@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 
+import contextlib
 import importlib.util
+import io
 import json
 import re
 import subprocess
@@ -80,6 +82,13 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
                 return json.dumps(cls.skip_details(test_id))
             return json.dumps(cls.passed_details(test_id))
         return output
+
+    def test_capture_skip_cannot_hide_a_failed_retry(self):
+        details = self.capture_skip_details()
+        details["testRuns"].append({"result": "Failed"})
+        with mock.patch.object(MODULE.subprocess, "check_output", return_value=json.dumps(details)):
+            with self.assertRaises(AssertionError):
+                MODULE.verify_skip_policy({"skippedTests": 1}, Path("result"))
 
     def test_zero_skips_requires_no_catalog_lookup(self):
         with mock.patch.object(MODULE.subprocess, "check_output") as output:
@@ -353,7 +362,8 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
                  network="mainnet", xcresult=root, expect_no_recovery_design_attachments=False)), \
              mock.patch.object(MODULE, "source_identity", side_effect=[source, {**source, "tree": "changed"} if changed else source]), \
              mock.patch.object(MODULE.subprocess, "check_output", side_effect=result):
-            MODULE.main()
+            with contextlib.redirect_stdout(io.StringIO()):
+                MODULE.main()
 
     def test_missing_native_case_cannot_publish_partial_pass_reports(self):
         summary, tree = self.inventory()

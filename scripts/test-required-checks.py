@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Required-check results must describe execution, not only a parent exit."""
+import ast
 import contextlib
 import functools
 import importlib.util
@@ -211,6 +212,37 @@ class FrameworkEvidence(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-evidence-")
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
+
+    def test_method_inventory_rejects_incomplete_or_ambiguous_logs(self):
+        spec = {"format": "unittest-methods", "anchorSuffixes": ["Suite/test_required"]}
+        log = self.directory / "methods.log"
+
+        def collect(text):
+            log.write_text(text)
+            return checks.collect_step(self.directory, "suite", spec, {"log": log.name})
+
+        method = "test_required (__main__.Suite.test_required) ... ok\n"
+        summary = "Ran 1 test in 0.001s\n\nOK\n"
+        self.assertTrue(collect(method + summary)["complete"])
+        self.assertTrue(collect(method.replace(".test_required)", ")") + summary)["complete"])
+        for invalid in (
+            summary, method, method + summary * 2, method + summary.replace("OK", "FAILED"),
+            method + summary.replace("1 test", "2 tests"),
+            method * 2 + summary.replace("1 test", "2 tests"),
+            method.replace("Suite", "OtherSuite") + summary,
+            method.replace("ok", "skipped 'optional'") + summary.replace("OK", "OK (skipped=1)"),
+            method.replace("ok", "FAIL") + summary,
+        ):
+            with self.subTest(log=invalid):
+                self.assertFalse(collect(invalid)["complete"])
+
+    def test_method_registry_requires_explicit_unique_anchors_and_verbose_output(self):
+        row = {"id": "suite", "argv": ["python3", "suite.py", "-v"],
+               "format": "unittest-methods", "anchorSuffixes": ["Suite/test_required"]}
+        for edit in ({"argv": row["argv"][:-1]}, {"anchorSuffixes": []},
+                     {"anchorSuffixes": row["anchorSuffixes"] * 2}, {"anchorSuffixes": ["test"]}):
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                checks.validate_registry({"schema": 1, "contracts": {}, "checks": [{**row, **edit}]})
 
     def flutter(self, *, complete=True, finish=True, duplicate=False, failure=False):
         events = [
@@ -707,6 +739,22 @@ class AnchorsMatchSources(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         rows = checks.load_registry(root)["checks"]
         self.assertEqual(anchor_sources.unresolved_anchors(root, rows), [])
+
+    def test_method_anchors_match_declared_tests_and_registered_commands(self):
+        root = Path(__file__).resolve().parents[1]
+        commands = (root / "scripts/verify.sh").read_text().splitlines()
+        for row in checks.load_registry(root)["checks"]:
+            if row.get("format") != "unittest-methods":
+                continue
+            with self.subTest(check=row["id"]):
+                self.assertIn("  run_check " + row["id"] + " " + " ".join(row["argv"]), commands)
+                source = root / row["argv"][-2]
+                declared = {
+                    suite.name + "/" + method.name
+                    for suite in ast.parse(source.read_text()).body if isinstance(suite, ast.ClassDef)
+                    for method in suite.body if isinstance(method, ast.FunctionDef)
+                }
+                self.assertFalse(set(row["anchorSuffixes"]) - declared)
 
     def test_commented_and_unreached_dart_declarations_do_not_count(self):
         self.assert_dart("""void main() {
