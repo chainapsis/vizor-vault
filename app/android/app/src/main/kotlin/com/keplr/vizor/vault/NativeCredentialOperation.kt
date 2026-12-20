@@ -203,6 +203,7 @@ internal interface NativeCredentialEffects {
     fun wake()
     fun worker(block: () -> Unit)
     fun apply(result: LifecycleResult)
+    fun blockStorage() = Unit
     fun ensureStorage(): Boolean
     fun releaseGrant(token: ByteArray): Boolean
     fun readRoot(profile: AndroidVaultProfile?): ByteArray
@@ -347,17 +348,16 @@ internal class NativeCredentialOperation(
     private var request: NativeCredentialRequest? = null
     private var started = false
     private var issuedToken: ByteArray? = null
-    private var dispatching = false
-    private var workerBusy = false
+    private val relay = RustOwnerRelay<SlotSnapshot>(
+        CredentialOutcome.STORAGE, CredentialOutcome.CLEANUP_UNCERTAIN,
+        { cleanupFailed = true; effects.blockStorage() }, effects::apply,
+    )
     private var terminalScheduled = false
     private var terminalDelivered = false
     private var unlockSucceeded = false
     internal val awaitingUnlockInspection: Boolean
         get() = unlockSucceeded && hasPrivateWork && !retiring && !cleanupFailed
     private var deferredTerminal: CredentialOperationStep? = null
-    private var retryTimer: AutoCloseable? = null
-    private var retryWaitMs = 0L
-    private var terminalAcked = false
     private var cancelInFlight = false
     private var cancelHint: Int? = null
     override var explicitUserRevoke: Boolean = false
@@ -431,35 +431,8 @@ internal class NativeCredentialOperation(
     }
 
     private fun applyAndDispatch(result: LifecycleResult) {
-        effects.apply(result)
+        relay.apply(result)
         dispatch()
-    }
-
-    private fun clearRetry() {
-        runCatching { retryTimer?.close() }
-        retryTimer = null
-        retryWaitMs = 0L
-    }
-
-    private fun scheduleRetry(delayMs: Long) {
-        retryWaitMs = delayMs
-        try {
-            retryTimer = effects.schedule(delayMs) {
-                retryTimer = null
-                retryWaitMs = 0L
-                if (disposed) return@schedule
-                effects.wake()
-                dispatch()
-            }
-        } catch (_: Exception) {
-            clearRetry()
-            effects.main {
-                if (!disposed) {
-                    effects.wake()
-                    dispatch()
-                }
-            }
-        }
     }
 
     fun submit(command: CredentialOperationCommand.Submit, reply: (CredentialOperationStep) -> Unit) {
@@ -539,7 +512,7 @@ internal class NativeCredentialOperation(
                 result.reply != CredentialOutcome.NONE) {
                 if (pending === reply) pending = null
                 reply(failed(credentialFailureForReply(result.reply)))
-                effects.apply(result)
+                relay.apply(result)
                 credential.clear(); candidate.clear()
                 return
             }
@@ -582,7 +555,7 @@ internal class NativeCredentialOperation(
             runCatching { backend.prompt(ticket).purpose }.getOrNull() == CredentialPurpose.CONFIRM) {
             rewindSetupChild(active); return
         }
-        if (!workerBusy) { credential.clear(); candidate.clear() }
+        if (!relay.workerBusy) { credential.clear(); candidate.clear() }
         if (!terminalDelivered && !terminalScheduled) startCancel(CredentialReason.USER)
     }
 
@@ -598,11 +571,8 @@ internal class NativeCredentialOperation(
                 finish(failed(CredentialOperationFailure.CLEANUP_UNCERTAIN)); return
             }
             terminalDelivered = true
-            if (!terminalAcked) {
-                terminalAcked = true
-                effects.apply(cancelled)
-                effects.apply(backend.ackAction(ticket, snap.revision, effects.now()))
-            }
+            relay.apply(cancelled)
+            relay.acknowledge(snap.revision) { backend.ackAction(ticket, it, effects.now()) }
         } catch (_: Exception) {
             finish(failed(CredentialOperationFailure.CLEANUP_UNCERTAIN)); return
         }
@@ -619,7 +589,7 @@ internal class NativeCredentialOperation(
         if (retireReason == null || reason == "lock") retireReason = reason
         if (retiring) return
         retiring = true
-        if (!workerBusy) { credential.clear(); candidate.clear() }
+        if (!relay.workerBusy) { credential.clear(); candidate.clear() }
         try { protect() } finally {
             try { revoked(operation, reason) } finally {
                 if (interruptCredential) {
@@ -692,55 +662,34 @@ internal class NativeCredentialOperation(
         }
     }
 
-    private fun dispatch() {
-        if (disposed) return
-        if (dispatching) return
-        if (!started) return
-        dispatching = true
-        try {
-            if (workerBusy || terminalScheduled || terminalDelivered) return
-            val snap = try { backend.snapshot(ticket) } catch (_: Exception) {
-                failFlow(); return
-            }
-            if (snap.ticket != ticket) {
-                // A missing flow cannot advance; end with an explicit refusal.
-                val active = request
-                if (active != null) deliverTerminal(active, CredentialOutcome.STORAGE, null)
-                else finish(failed(CredentialOperationFailure.UNAVAILABLE))
-                return
-            }
-            if (snap.action != 0 && snap.outcome == CredentialOutcome.NONE && snap.retryDelayMs > 0) {
-                if (retryTimer != null && retryWaitMs == snap.retryDelayMs) return
-                clearRetry()
-                scheduleRetry(snap.retryDelayMs)
-                return
-            }
-            clearRetry()
-            if (snap.action == 0) {
-                if (snap.outcome != CredentialOutcome.NONE) {
-                    if (snap.releasePending) return
-                    if (!terminalAcked) {
-                        terminalAcked = true
-                        val ack = try { backend.ackAction(ticket, snap.revision, effects.now()) }
-                        catch (_: Exception) { LifecycleResult.lost }
-                        effects.apply(ack)
-                    }
-                    scheduleTerminal(snap.outcome)
-                }
-                return
-            }
-            when (snap.action) {
-                CredentialAction.PROMPT -> issuePrompt(snap.revision)
-                CredentialAction.BIOMETRIC -> presentBiometric(snap.revision)
-                CredentialAction.PROBE -> runProbe(snap.revision)
-                CredentialAction.ROOT_READ, CredentialAction.POLICY_READ,
-                CredentialAction.RETIRE_BIOMETRIC, CredentialAction.STEP,
-                CredentialAction.REMOVE_ENROLLMENT -> runWork(snap.action, snap.revision)
-                CredentialAction.CANCEL -> startCancel(cancelHint ?: CredentialReason.EXPIRED)
-                else -> failFlow()
-            }
-        } finally {
-            dispatching = false
+    private fun dispatch(): Unit = relay.driveSlot(
+        ticket, effects,
+        active = { !disposed && started && !relay.workerBusy && !terminalScheduled && !terminalDelivered },
+        snapshot = {
+            try {
+                val s = backend.snapshot(ticket)
+                SlotSnapshot(s.ticket, s.action, s.revision, s.outcome, s.releasePending, s.retryDelayMs)
+            } catch (_: Exception) { failFlow(); null }
+        },
+        missing = {
+            val active = request
+            if (active != null) deliverTerminal(active, CredentialOutcome.STORAGE, null)
+            else finish(failed(CredentialOperationFailure.UNAVAILABLE))
+        },
+        waitForRetry = { it.action != 0 && it.outcome == CredentialOutcome.NONE && it.retryDelayMs > 0 },
+        wake = { if (!disposed) { effects.wake(); nativeChanged() } },
+        ack = { backend.ackAction(ticket, it, effects.now()) },
+        finish = ::scheduleTerminal,
+    ) { snap ->
+        when (snap.action) {
+            CredentialAction.PROMPT -> issuePrompt(snap.revision)
+            CredentialAction.BIOMETRIC -> presentBiometric(snap.revision)
+            CredentialAction.PROBE -> runProbe()
+            CredentialAction.ROOT_READ, CredentialAction.POLICY_READ,
+            CredentialAction.RETIRE_BIOMETRIC, CredentialAction.STEP,
+            CredentialAction.REMOVE_ENROLLMENT -> runWork(snap.action, snap.revision)
+            CredentialAction.CANCEL -> startCancel(cancelHint ?: CredentialReason.EXPIRED)
+            else -> failFlow()
         }
     }
 
@@ -796,7 +745,7 @@ internal class NativeCredentialOperation(
         }
         val ack = try { backend.ackAction(ticket, revision, effects.now()) }
         catch (_: Exception) { LifecycleResult.lost }
-        effects.apply(ack)
+        relay.apply(ack)
     }
 
     private fun presentBiometric(revision: Int) {
@@ -829,117 +778,60 @@ internal class NativeCredentialOperation(
         }) refusedDispatch()
     }
 
-    private fun runProbe(revision: Int) {
-        workerBusy = true
-        if (!submitWorker {
-            val result = try {
-                backend.probe(
-                    ticket, credential.buffer, credential.length,
-                    candidate.buffer, candidate.length, effects.now(),
-                )
-            } catch (_: Exception) {
-                LifecycleResult.lost
-            }
-            effects.main {
-                workerBusy = false
-                val snap = try { backend.snapshot(ticket) } catch (_: Exception) { null }
-                if (snap == null || snap.ticket != ticket || snap.outcome != CredentialOutcome.NONE ||
-                    snap.action != CredentialAction.PROBE) {
-                    credential.clear(); candidate.clear()
-                }
-                applyAndDispatch(result)
-            }
-        }) {
-            workerBusy = false
-            refusedDispatch()
+    private fun runProbe() = relay.runWorker(effects, ::refusedDispatch, {
+        backend.probe(
+            ticket, credential.buffer, credential.length,
+            candidate.buffer, candidate.length, effects.now(),
+        )
+    }) { result ->
+        val snap = try { backend.snapshot(ticket) } catch (_: Exception) { null }
+        if (snap == null || snap.ticket != ticket || snap.outcome != CredentialOutcome.NONE ||
+            snap.action != CredentialAction.PROBE) {
+            credential.clear(); candidate.clear()
         }
+        applyAndDispatch(result)
     }
 
-    private fun runWork(action: Int, revision: Int) {
-        workerBusy = true
-        if (!submitWorker {
-            var result: LifecycleResult
-            try {
-                val work = backend.work(ticket)
-                work.use {
-                    val status = work.status
-                    val workBytes = work.bytes
-                    val revisionMatches = work.revision == revision
-                    result = when (action) {
-                        CredentialAction.ROOT_READ -> {
-                            if (status == VaultStatusCode.OK && work.work == CredentialWork.ROOT_READ && revisionMatches) {
-                                try {
-                                    val root = effects.readRoot(request?.rootProfile)
-                                    try {
-                                        backend.workDone(
-                                            ticket, work.work, CredentialWorkResult.OK, revision, root, effects.now(),
-                                        )
-                                    } finally { root.fill(0) }
-                                } catch (_: Exception) {
-                                    failedWork(work.work, revision)
-                                }
-                            } else failedWork(work.work, revision)
-                        }
-                        CredentialAction.POLICY_READ -> {
-                            if (status == VaultStatusCode.OK && work.work == CredentialWork.POLICY_READ &&
-                                revisionMatches && workBytes.size == 17) {
-                                try {
-                                    val policy = effects.readPolicy(workBytes)
-                                    try {
-                                        backend.workDone(
-                                            ticket, work.work, CredentialWorkResult.OK, revision, policy, effects.now(),
-                                        )
-                                    } finally { policy.fill(0) }
-                                } catch (_: Exception) {
-                                    failedWork(work.work, revision)
-                                }
-                            } else failedWork(work.work, revision)
-                        }
-                        CredentialAction.RETIRE_BIOMETRIC -> {
-                            if (status == VaultStatusCode.OK && work.work == CredentialWork.BIOMETRIC_RETIRE &&
-                                revisionMatches) {
-                                val ok = runCatching { effects.retireBiometric() }.getOrDefault(false)
-                                backend.workDone(
-                                    ticket, work.work,
-                                    if (ok) CredentialWorkResult.OK else CredentialWorkResult.FAILED,
-                                    revision, ByteArray(0), effects.now(),
-                                )
-                            } else failedWork(work.work, revision)
-                        }
-                        CredentialAction.REMOVE_ENROLLMENT -> {
-                            if (status == VaultStatusCode.OK && work.work == CredentialWork.ENROLLMENT_REMOVE &&
-                                revisionMatches && workBytes.size == 17) {
-                                val ok = runCatching { effects.removeEnrollment(workBytes) }.getOrDefault(false)
-                                backend.workDone(
-                                    ticket, work.work,
-                                    if (ok) CredentialWorkResult.OK else CredentialWorkResult.FAILED,
-                                    revision, ByteArray(0), effects.now(),
-                                )
-                            } else failedWork(work.work, revision)
-                        }
-                        CredentialAction.STEP -> {
-                            if (!effects.ensureStorage()) {
-                                backend.cancel(ticket, CredentialReason.USER, effects.now())
-                            } else if (request?.kind == CredentialKind.DELETE && !effects.ensureSecurityLog()) {
-                                removalRefused = true
-                                backend.cancel(ticket, CredentialReason.USER, effects.now())
-                            } else backend.step(ticket, effects.now())
-                        }
-                        else -> failedWork(work.work, revision)
-                    }
+    private fun runWork(action: Int, revision: Int) = relay.runWorker(effects, ::refusedDispatch, {
+        backend.work(ticket).use { work ->
+            val workBytes = work.bytes
+            fun matches(kind: Int) = work.status == VaultStatusCode.OK &&
+                work.work == kind && work.revision == revision
+            fun read(load: () -> ByteArray) = try {
+                relay.withErasedBytes(load()) {
+                    backend.workDone(ticket, work.work, CredentialWorkResult.OK, revision, it, effects.now())
                 }
-            } catch (_: Exception) {
-                result = LifecycleResult.lost
+            } catch (_: Exception) { failedWork(work.work, revision) }
+            fun report(ok: Boolean) = backend.workDone(
+                ticket, work.work, if (ok) CredentialWorkResult.OK else CredentialWorkResult.FAILED,
+                revision, ByteArray(0), effects.now(),
+            )
+            when (action) {
+                CredentialAction.ROOT_READ ->
+                    if (matches(CredentialWork.ROOT_READ)) read { effects.readRoot(request?.rootProfile) }
+                    else failedWork(work.work, revision)
+                CredentialAction.POLICY_READ ->
+                    if (matches(CredentialWork.POLICY_READ) && workBytes.size == 17) read { effects.readPolicy(workBytes) }
+                    else failedWork(work.work, revision)
+                CredentialAction.RETIRE_BIOMETRIC ->
+                    if (matches(CredentialWork.BIOMETRIC_RETIRE)) report(runCatching { effects.retireBiometric() }.getOrDefault(false))
+                    else failedWork(work.work, revision)
+                CredentialAction.REMOVE_ENROLLMENT ->
+                    if (matches(CredentialWork.ENROLLMENT_REMOVE) && workBytes.size == 17)
+                        report(runCatching { effects.removeEnrollment(workBytes) }.getOrDefault(false))
+                    else failedWork(work.work, revision)
+                CredentialAction.STEP -> {
+                    if (!effects.ensureStorage()) {
+                        backend.cancel(ticket, CredentialReason.USER, effects.now())
+                    } else if (request?.kind == CredentialKind.DELETE && !effects.ensureSecurityLog()) {
+                        removalRefused = true
+                        backend.cancel(ticket, CredentialReason.USER, effects.now())
+                    } else backend.step(ticket, effects.now())
+                }
+                else -> failedWork(work.work, revision)
             }
-            effects.main {
-                workerBusy = false
-                applyAndDispatch(result)
-            }
-        }) {
-            workerBusy = false
-            refusedDispatch()
         }
-    }
+    }, ::applyAndDispatch)
 
     private fun failedWork(work: Int, revision: Int): LifecycleResult = try {
         backend.workDone(
@@ -1063,8 +955,8 @@ internal class NativeCredentialOperation(
 
     private fun finish(result: CredentialOperationStep) {
         deferredTerminal = null
-        clearRetry()
-        if (!workerBusy) { credential.clear(); candidate.clear() }
+        relay.clearRetry()
+        if (!relay.workerBusy) { credential.clear(); candidate.clear() }
         terminal = result
         val cleanupConfirmed = !cleanupFailed &&
             (terminal as? CredentialOperationStep.Failed)?.code != CredentialOperationFailure.CLEANUP_UNCERTAIN
@@ -1087,7 +979,7 @@ internal class NativeCredentialOperation(
 
     override fun close() {
         check(terminal != null) { "Native credential operation has not settled" }
-        clearRetry()
+        relay.clearRetry()
         disposed = true
         CredentialOperationProtocol.erase(ownedValue)
         ownedValue = null

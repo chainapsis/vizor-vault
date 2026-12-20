@@ -119,8 +119,6 @@ internal class NativePresentationWriteOperation(
     override fun readSnapshot(): SlotSnapshot = backend.snapshot(ticket).toSlot()
     override fun ackTerminal(revision: Int) = backend.ackAction(ticket, revision, effects.now())
     override fun cancelCall(reason: Int) = backend.cancel(ticket, reason, effects.now())
-    override fun isConfirmedOutcome(outcome: Int) =
-        outcome != PresentationWriteOutcome.CLEANUP_UNCERTAIN && outcome != PresentationWriteOutcome.STORAGE
     override fun onFinish(outcome: Int) = onTerminal(outcome)
 
     override fun dispatchAction(snap: SlotSnapshot) {
@@ -133,18 +131,10 @@ internal class NativePresentationWriteOperation(
                     } else {
                         val root = runCatching { effects.readRoot(null) }.getOrNull()
                         if (root == null) backend.workDone(ticket, w.work, PresentationWriteWorkResult.FAILED, snap.revision, ByteArray(0), effects.now())
-                        else try { backend.workDone(ticket, w.work, PresentationWriteWorkResult.OK, snap.revision, root, effects.now()) }
-                        finally { root.fill(0) }
+                        else relay.withErasedBytes(root) { backend.workDone(ticket, w.work, PresentationWriteWorkResult.OK, snap.revision, it, effects.now()) }
                     }
                 }
-            }) { res ->
-                val queued = pendingCancelReason.also { pendingCancelReason = null }
-                if (res.status != VaultStatusCode.OK && res.reply == PresentationWriteOutcome.NONE) dispatch()
-                else {
-                    effects.apply(res)
-                    if (queued != null && !terminalDone) startCancel(queued) else dispatch()
-                }
-            }
+            }, ::completeWorker)
             PresentationWriteAction.CANCEL -> startCancel(PresentationWriteReason.EXPIRED)
             else -> startCancel(PresentationWriteReason.USER)
         }

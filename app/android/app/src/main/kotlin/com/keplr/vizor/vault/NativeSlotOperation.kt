@@ -57,14 +57,11 @@ internal abstract class NativeSlotOperation(
 
     protected var started = false
     protected var disposed = false
-    protected var workerBusy = false
-    private var dispatching = false
-    private var recheckPending = false
+    protected val relay = RustOwnerRelay<SlotSnapshot>(
+        outcomeStorage, outcomeUncertain, effects::blockStorage, effects::apply,
+    )
     protected var terminalDone = false
     private var terminalConfirmed = true
-    private var terminalAcked = false
-    private var retryTimer: AutoCloseable? = null
-    private var retryWaitMs = 0L
     protected var pendingCancelReason: Int? = null
 
     override val hasPrivateWork: Boolean get() = !terminalDone && !disposed
@@ -76,34 +73,16 @@ internal abstract class NativeSlotOperation(
     protected abstract fun ackTerminal(revision: Int): LifecycleResult
     protected abstract fun cancelCall(reason: Int): LifecycleResult
     protected abstract fun dispatchAction(snap: SlotSnapshot)
-    protected abstract fun isConfirmedOutcome(outcome: Int): Boolean
     protected abstract fun onFinish(outcome: Int)
     protected open fun onCleanup() = Unit
 
     override fun close() {
         if (disposed) return
         disposed = true
-        clearRetry()
+        relay.clearRetry()
         onCleanup()
         runCatching { work.end(terminalConfirmed) }
         onSettled(this)
-    }
-
-    private fun clearRetry() {
-        runCatching { retryTimer?.close() }
-        retryTimer = null
-        retryWaitMs = 0L
-    }
-
-    private fun scheduleRetry(delayMs: Long) {
-        if (retryTimer != null && retryWaitMs == delayMs) return
-        clearRetry()
-        retryWaitMs = delayMs
-        retryTimer = effects.schedule(delayMs) {
-            retryTimer = null
-            retryWaitMs = 0L
-            if (!disposed) { effects.wake(); dispatch() }
-        }
     }
 
     protected open fun onSnapshot(snap: SlotSnapshot) = Unit
@@ -111,7 +90,7 @@ internal abstract class NativeSlotOperation(
     protected fun handleBegin(result: LifecycleResult, invalid: Int, refusals: IntRange) {
         // A refused begin has no snapshot for this ticket. Keep reentrant effects
         // from reading another owner's slot.
-        effects.apply(result)
+        relay.apply(result)
         when {
             result.status == VaultStatusCode.INTERNAL -> finish(outcomeStorage)
             result.reply in refusals -> finish(result.reply)
@@ -121,64 +100,38 @@ internal abstract class NativeSlotOperation(
         }
     }
 
-    protected fun dispatch() {
-        if (disposed || !started || workerBusy || terminalDone) return
-        if (dispatching) { recheckPending = true; return }
-        dispatching = true
-        try {
-            do {
-                recheckPending = false
-                val snap = try { readSnapshot() } catch (_: Exception) {
-                    startCancel(cancelReasonFor("user")); return
-                }
-                if (snap.ticket != ticket) {
-                    finish(if (snap.outcome != outcomeNone) snap.outcome else outcomeStorage)
-                    return
-                }
-                onSnapshot(snap)
-                if (snap.retryDelayMs > 0L) {
-                    scheduleRetry(snap.retryDelayMs)
-                    return
-                }
-                clearRetry()
-                if (snap.action == 0) {
-                    if (snap.outcome != outcomeNone) {
-                        if (snap.releasePending) return
-                        if (!terminalAcked) {
-                            terminalAcked = true
-                            val ack = try { ackTerminal(snap.revision) } catch (_: Exception) { LifecycleResult.lost }
-                            effects.apply(ack)
-                            if (recheckPending && !disposed && !workerBusy && !terminalDone) continue
-                        }
-                        finish(snap.outcome)
-                    }
-                    return
-                }
-                dispatchAction(snap)
-            } while (recheckPending && !disposed && !workerBusy && !terminalDone)
-        } finally { dispatching = false }
-    }
+    protected fun dispatch(): Unit = relay.driveSlot(
+        ticket, effects,
+        active = { !disposed && started && !relay.workerBusy && !terminalDone },
+        snapshot = {
+            try { readSnapshot() } catch (_: Exception) { startCancel(cancelReasonFor("user")); null }
+        },
+        missing = { finish(if (it.outcome != outcomeNone) it.outcome else outcomeStorage) },
+        onSnapshot = ::onSnapshot,
+        wake = { if (!disposed) { effects.wake(); nativeChanged() } },
+        ack = ::ackTerminal, finish = ::finish, action = ::dispatchAction,
+    )
 
-    protected fun runWorker(block: () -> LifecycleResult, onDone: (LifecycleResult) -> Unit) {
-        workerBusy = true
-        val ok = runCatching {
-            effects.worker {
-                val res = try { block() } catch (_: Exception) { LifecycleResult.lost }
-                effects.main { workerBusy = false; onDone(res) }
-            }
-        }.isSuccess
-        if (!ok) {
-            workerBusy = false
-            finish(outcomeUncertain)
+    protected fun runWorker(block: () -> LifecycleResult, onDone: (LifecycleResult) -> Unit) =
+        relay.runWorker(effects, { finish(outcomeUncertain) }, block, onDone)
+
+    protected fun completeWorker(result: LifecycleResult) {
+        val queued = pendingCancelReason.also { pendingCancelReason = null }
+        if (result.status != VaultStatusCode.OK && result.reply == outcomeNone) {
+            relay.observe(result.reply, result.status)
+            dispatch()
+            return
         }
+        relay.apply(result)
+        if (queued != null && !terminalDone) startCancel(queued) else dispatch()
     }
 
     protected fun startCancel(reason: Int) {
         if (disposed || terminalDone) return
-        if (workerBusy) { pendingCancelReason = reason; return }
+        if (relay.workerBusy) { pendingCancelReason = reason; return }
         runWorker({ cancelCall(reason) }) { res ->
             pendingCancelReason = null
-            effects.apply(res)
+            relay.apply(res)
             dispatch()
         }
     }
@@ -186,10 +139,11 @@ internal abstract class NativeSlotOperation(
     protected fun finish(outcome: Int) {
         if (terminalDone) return
         terminalDone = true
-        terminalConfirmed = isConfirmedOutcome(outcome)
-        clearRetry()
+        relay.observe(outcome)
+        terminalConfirmed = !relay.storageFault
+        relay.clearRetry()
         onCleanup()
-        onFinish(outcome)
+        onFinish(relay.terminal(outcome))
         close()
     }
 }

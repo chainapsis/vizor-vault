@@ -44,6 +44,7 @@ internal class AndroidNativeCredentialEffects(
     override fun wake() = activity.lifecycleDriver.wake()
     override fun worker(block: () -> Unit) = AndroidCredentialWork.execute(block)
     override fun apply(result: LifecycleResult) = activity.credentialApply(result)
+    override fun blockStorage() = AndroidVaultStorageGate.process.block()
     override fun ensureStorage(): Boolean = AndroidWalletStorage.ensureInstalled(activity)
     override fun ensureSecurityLog(): Boolean =
         WalletSecurityLog.forApp(activity).ensureInstalled()
