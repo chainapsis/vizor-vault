@@ -40,6 +40,10 @@ mod secret_memory;
 mod spend_api;
 mod storage;
 mod unified_scan_api;
+#[cfg(any(test, target_os = "android"))]
+#[path = "vault_android/generated_packets.rs"]
+#[rustfmt::skip]
+mod generated_packets;
 #[cfg(target_os = "android")]
 mod vault_android;
 mod vault_api;

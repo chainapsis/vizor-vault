@@ -100,13 +100,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_workFaults(
 }
 
 pub(super) fn lifecycle_packet(env: &JNIEnv<'_>, result: &VaultLifecycleResult) -> jbyteArray {
-    let mut payload = [0_u8; 28];
-    payload[..4].copy_from_slice(&result.effects.to_be_bytes());
-    payload[4..8].copy_from_slice(&result.reply.to_be_bytes());
-    payload[8..12].copy_from_slice(&result.flags.to_be_bytes());
-    payload[12..20].copy_from_slice(&result.ticket.to_be_bytes());
-    payload[20..].copy_from_slice(&result.wake_ms.to_be_bytes());
-    native_packet(env, result.status, &payload).unwrap_or_else(|_| {
+    native_packet(env, result.status, &result.android_packet()[4..]).unwrap_or_else(|_| {
         crate::viewing_api::lifecycle_delivery_failed();
         ptr::null_mut()
     })
@@ -388,13 +382,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_policySettingLogg
 }
 
 fn security_packet(env: &JNIEnv<'_>, result: &VaultLifecycleResult) -> jbyteArray {
-    let mut payload = [0_u8; 28];
-    payload[..4].copy_from_slice(&result.effects.to_be_bytes());
-    payload[4..8].copy_from_slice(&result.reply.to_be_bytes());
-    payload[8..12].copy_from_slice(&result.flags.to_be_bytes());
-    payload[12..20].copy_from_slice(&result.ticket.to_be_bytes());
-    payload[20..].copy_from_slice(&result.wake_ms.to_be_bytes());
-    native_packet(env, result.status, &payload).unwrap_or(ptr::null_mut())
+    native_packet(env, result.status, &result.android_packet()[4..]).unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]

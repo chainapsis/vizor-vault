@@ -1,0 +1,372 @@
+{
+  "normalized_fields": [],
+  "packets": [
+    {
+      "c_size": 32,
+      "fields": [
+        {
+          "name": "status",
+          "offset": 0,
+          "value": 1,
+          "width": 4
+        },
+        {
+          "name": "effects",
+          "offset": 4,
+          "value": 270544961,
+          "width": 4
+        },
+        {
+          "name": "reply",
+          "offset": 8,
+          "value": 270544962,
+          "width": 4
+        },
+        {
+          "name": "flags",
+          "offset": 12,
+          "value": 270544963,
+          "width": 4
+        },
+        {
+          "name": "ticket",
+          "offset": 16,
+          "value": 1234605616436508420,
+          "width": 8
+        },
+        {
+          "name": "wake_ms",
+          "offset": 24,
+          "value": 1234605616436508421,
+          "width": 8
+        }
+      ],
+      "hex": "0000000110203041102030421020304311223344556677041122334455667705",
+      "name": "LifecycleResult"
+    },
+    {
+      "c_size": 48,
+      "fields": [
+        {
+          "name": "ticket",
+          "offset": 0,
+          "value": 1234605616436508416,
+          "width": 8
+        },
+        {
+          "name": "intent",
+          "offset": 8,
+          "value": 270544961,
+          "width": 4
+        },
+        {
+          "name": "phase",
+          "offset": 12,
+          "value": 270544962,
+          "width": 4
+        },
+        {
+          "name": "action",
+          "offset": 16,
+          "value": 270544963,
+          "width": 4
+        },
+        {
+          "name": "revision",
+          "offset": 20,
+          "value": 270544964,
+          "width": 4
+        },
+        {
+          "name": "outcome",
+          "offset": 24,
+          "value": 270544965,
+          "width": 4
+        },
+        {
+          "name": "flags",
+          "offset": 28,
+          "value": 270544966,
+          "width": 4
+        },
+        {
+          "name": "deadline_ms",
+          "offset": 32,
+          "value": 1234605616436508423,
+          "width": 8
+        },
+        {
+          "name": "retry_delay_ms",
+          "offset": 40,
+          "value": 1234605616436508424,
+          "width": 8
+        }
+      ],
+      "hex": "112233445566770010203041102030421020304310203044102030451020304611223344556677071122334455667708",
+      "name": "ProtectedSnapshot"
+    },
+    {
+      "c_size": 48,
+      "fields": [
+        {
+          "name": "ticket",
+          "offset": 0,
+          "value": 1234605616436508416,
+          "width": 8
+        },
+        {
+          "name": "target",
+          "offset": 8,
+          "value": 270544961,
+          "width": 4
+        },
+        {
+          "name": "phase",
+          "offset": 12,
+          "value": 270544962,
+          "width": 4
+        },
+        {
+          "name": "action",
+          "offset": 16,
+          "value": 270544963,
+          "width": 4
+        },
+        {
+          "name": "revision",
+          "offset": 20,
+          "value": 270544964,
+          "width": 4
+        },
+        {
+          "name": "outcome",
+          "offset": 24,
+          "value": 270544965,
+          "width": 4
+        },
+        {
+          "name": "flags",
+          "offset": 28,
+          "value": 270544966,
+          "width": 4
+        },
+        {
+          "name": "deadline_ms",
+          "offset": 32,
+          "value": 1234605616436508423,
+          "width": 8
+        },
+        {
+          "name": "retry_delay_ms",
+          "offset": 40,
+          "value": 1234605616436508424,
+          "width": 8
+        }
+      ],
+      "hex": "112233445566770010203041102030421020304310203044102030451020304611223344556677071122334455667708",
+      "name": "SwitchSnapshot"
+    },
+    {
+      "c_size": 48,
+      "fields": [
+        {
+          "name": "ticket",
+          "offset": 0,
+          "value": 1234605616436508416,
+          "width": 8
+        },
+        {
+          "name": "intent",
+          "offset": 8,
+          "value": 270544961,
+          "width": 4
+        },
+        {
+          "name": "phase",
+          "offset": 12,
+          "value": 270544962,
+          "width": 4
+        },
+        {
+          "name": "action",
+          "offset": 16,
+          "value": 270544963,
+          "width": 4
+        },
+        {
+          "name": "revision",
+          "offset": 20,
+          "value": 270544964,
+          "width": 4
+        },
+        {
+          "name": "outcome",
+          "offset": 24,
+          "value": 270544965,
+          "width": 4
+        },
+        {
+          "name": "flags",
+          "offset": 28,
+          "value": 270544966,
+          "width": 4
+        },
+        {
+          "name": "deadline_ms",
+          "offset": 32,
+          "value": 1234605616436508423,
+          "width": 8
+        },
+        {
+          "name": "retry_delay_ms",
+          "offset": 40,
+          "value": 1234605616436508424,
+          "width": 8
+        }
+      ],
+      "hex": "112233445566770010203041102030421020304310203044102030451020304611223344556677071122334455667708",
+      "name": "RevealSnapshot"
+    },
+    {
+      "c_size": 40,
+      "fields": [
+        {
+          "name": "ticket",
+          "offset": 0,
+          "value": 1234605616436508416,
+          "width": 8
+        },
+        {
+          "name": "consumer_epoch",
+          "offset": 8,
+          "value": 1234605616436508417,
+          "width": 8
+        },
+        {
+          "name": "phase",
+          "offset": 16,
+          "value": 270544962,
+          "width": 4
+        },
+        {
+          "name": "purpose",
+          "offset": 20,
+          "value": 270544963,
+          "width": 4
+        },
+        {
+          "name": "actions",
+          "offset": 24,
+          "value": 270544964,
+          "width": 4
+        },
+        {
+          "name": "refusal",
+          "offset": 28,
+          "value": 270544965,
+          "width": 4
+        },
+        {
+          "name": "revision",
+          "offset": 32,
+          "value": 270544966,
+          "width": 4
+        },
+        {
+          "name": "fault",
+          "offset": 36,
+          "value": 270544967,
+          "width": 4
+        }
+      ],
+      "hex": "11223344556677001122334455667701102030421020304310203044102030451020304610203047",
+      "name": "CameraSnapshot"
+    },
+    {
+      "c_size": 64,
+      "fields": [
+        {
+          "name": "status",
+          "offset": 0,
+          "value": 270544960,
+          "width": 4
+        },
+        {
+          "name": "effects",
+          "offset": 4,
+          "value": 270544961,
+          "width": 4
+        },
+        {
+          "name": "reply",
+          "offset": 8,
+          "value": 270544962,
+          "width": 4
+        },
+        {
+          "name": "flags",
+          "offset": 12,
+          "value": 270544963,
+          "width": 4
+        },
+        {
+          "name": "ticket",
+          "offset": 16,
+          "value": 1234605616436508420,
+          "width": 8
+        },
+        {
+          "name": "wake_ms",
+          "offset": 24,
+          "value": 1234605616436508421,
+          "width": 8
+        },
+        {
+          "name": "outcome",
+          "offset": 32,
+          "value": 270544966,
+          "width": 4
+        },
+        {
+          "name": "error",
+          "offset": 36,
+          "value": 270544967,
+          "width": 4
+        },
+        {
+          "name": "error_status",
+          "offset": 40,
+          "value": 270544968,
+          "width": 4
+        },
+        {
+          "name": "purpose",
+          "offset": 44,
+          "value": 270544969,
+          "width": 4
+        },
+        {
+          "name": "claim",
+          "offset": 48,
+          "value": 1234605616436508426,
+          "width": 8
+        },
+        {
+          "name": "unique_fragments",
+          "offset": 56,
+          "value": 270544971,
+          "width": 4
+        },
+        {
+          "name": "expected_fragments",
+          "offset": 60,
+          "value": 270544972,
+          "width": 4
+        }
+      ],
+      "hex": "102030401020304110203042102030431122334455667704112233445566770510203046102030471020304810203049112233445566770a1020304b1020304c",
+      "name": "CameraFrameResult"
+    }
+  ],
+  "public_fixture": true
+}

@@ -8,14 +8,9 @@ internal data class ProtectedSnapshot(
     val outcome: Int, val flags: Int, val deadlineMs: Long, val retryDelayMs: Long,
 ) {
     companion object {
-        fun decode(packet: ByteArray?): ProtectedSnapshot {
-            val bytes = packet ?: throw VaultFailure(VaultFailureCode.NATIVE)
-            try {
-                if (bytes.size != 48) throw VaultFailure(VaultFailureCode.NATIVE)
-                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-                return ProtectedSnapshot(b.long, b.int, b.int, b.int, b.int, b.int, b.int, b.long, b.long)
-            } finally { bytes.fill(0) }
-        }
+        fun decode(packet: ByteArray?) = ProtectedSnapshotPacket.decode(packet)?.let {
+            ProtectedSnapshot(it.ticket, it.intent, it.phase, it.action, it.revision, it.outcome, it.flags, it.deadlineMs, it.retryDelayMs)
+        } ?: throw VaultFailure(VaultFailureCode.NATIVE)
     }
 }
 
@@ -60,7 +55,9 @@ internal interface RevealBackend {
 
 internal object RustRevealBackend : RevealBackend {
     override fun begin(ticket: Long, intent: Int, nowMs: Long, facts: Int) = decodeProtectedLifecycle(NativeBridge.protectedRevealBegin(ticket, intent, nowMs, facts))
-    override fun snapshot(ticket: Long) = ProtectedSnapshot.decode(NativeBridge.protectedRevealSnapshot(ticket))
+    override fun snapshot(ticket: Long) = RevealSnapshotPacket.decode(NativeBridge.protectedRevealSnapshot(ticket))?.let {
+        ProtectedSnapshot(it.ticket, it.intent, it.phase, it.action, it.revision, it.outcome, it.flags, it.deadlineMs, it.retryDelayMs)
+    } ?: throw VaultFailure(VaultFailureCode.NATIVE)
     override fun step(ticket: Long, step: Int, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedRevealStep(ticket, step, nowMs))
     override fun store(ticket: Long, bytes: ByteArray, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedRevealStore(ticket, bytes, nowMs))
     override fun read(ticket: Long, nowMs: Long) = RevealReadResult.decode(NativeBridge.protectedRevealRead(ticket, nowMs))
@@ -78,7 +75,9 @@ internal interface SwitchBackend {
 
 internal object RustSwitchBackend : SwitchBackend {
     override fun begin(ticket: Long, target: Int, nowMs: Long, facts: Int) = decodeProtectedLifecycle(NativeBridge.protectedSwitchBegin(ticket, target, nowMs, facts))
-    override fun snapshot(ticket: Long) = ProtectedSnapshot.decode(NativeBridge.protectedSwitchSnapshot(ticket))
+    override fun snapshot(ticket: Long) = SwitchSnapshotPacket.decode(NativeBridge.protectedSwitchSnapshot(ticket))?.let {
+        ProtectedSnapshot(it.ticket, it.target, it.phase, it.action, it.revision, it.outcome, it.flags, it.deadlineMs, it.retryDelayMs)
+    } ?: throw VaultFailure(VaultFailureCode.NATIVE)
     override fun step(ticket: Long, step: Int, status: Int, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedSwitchStep(ticket, step, status, nowMs))
     override fun cancel(ticket: Long, reason: Int, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedSwitchCancel(ticket, reason, nowMs))
     override fun ack(ticket: Long, revision: Int, nowMs: Long) = decodeProtectedLifecycle(NativeBridge.protectedSwitchAck(ticket, revision, nowMs))

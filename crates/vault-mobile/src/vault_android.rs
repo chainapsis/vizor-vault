@@ -393,3 +393,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultAbort<'local
     }))
     .unwrap_or(VaultNativeStatus::Internal) as jint
 }
+
+fn fixed_packet(env: &JNIEnv<'_>, bytes: &[u8]) -> jbyteArray {
+    env.byte_array_from_slice(bytes)
+        .map_or(ptr::null_mut(), |output| output.into_raw())
+}

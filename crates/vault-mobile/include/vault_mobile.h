@@ -8,6 +8,81 @@
 extern "C" {
 #endif
 
+/* BEGIN generated packets */
+typedef struct VaultLifecycleResult {
+  uint32_t status;
+  uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */
+  uint32_t reply; /* VAULT_LIFECYCLE_REPLY_* for the asked ticket, 0 while it waits */
+  uint32_t flags; /* VAULT_LIFECYCLE_FLAG_* */
+  uint64_t ticket; /* a USER_LOCK, CLOSE_HIDDEN or SETTLE that waits; else 0 */
+  uint64_t wake_ms; /* 0: keep the timer; else replace it with WAKE in this many ms */
+} VaultLifecycleResult;
+
+typedef struct VaultProtectedSnapshot {
+  uint64_t ticket;
+  uint32_t intent;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultProtectedSnapshot;
+
+typedef struct VaultSwitchSnapshot {
+  uint64_t ticket;
+  uint32_t target;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultSwitchSnapshot;
+
+typedef struct VaultRevealSnapshot {
+  uint64_t ticket;
+  uint32_t intent;
+  uint32_t phase;
+  uint32_t action;
+  uint32_t revision;
+  uint32_t outcome;
+  uint32_t flags;
+  uint64_t deadline_ms;
+  uint64_t retry_delay_ms;
+} VaultRevealSnapshot;
+
+typedef struct VaultCameraSnapshot {
+  uint64_t ticket; /* camera id; zero without a capture */
+  uint64_t consumer_epoch;
+  uint32_t phase; /* VAULT_CAMERA_PHASE_* */
+  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* */
+  uint32_t actions; /* ordered VAULT_CAMERA_ACTION_* bits */
+  uint32_t refusal; /* VaultNativeStatus value or 0 */
+  uint32_t revision; /* action revision acknowledged by CAMERA_EFFECTS_DONE */
+  uint32_t fault; /* VAULT_CAMERA_FAULT_* */
+} VaultCameraSnapshot;
+
+typedef struct VaultCameraFrameResult {
+  uint32_t status; /* VaultNativeStatus value */
+  uint32_t effects; /* lifecycle effects for the routed flow */
+  uint32_t reply; /* lifecycle reply */
+  uint32_t flags; /* lifecycle flags */
+  uint64_t ticket; /* lifecycle ticket, when any */
+  uint64_t wake_ms; /* lifecycle wake */
+  uint32_t outcome; /* VAULT_CAMERA_FRAME_*; 1 ignored, 2 paused, 3 progress, 4 terminal, 5 busy, 6 duplicate, 7 unsupported, 8 fatal, 9 error */
+  uint32_t error; /* VAULT_CAMERA_FRAME_ERROR_* for FATAL */
+  uint32_t error_status; /* VaultNativeStatus for round ERROR */
+  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* admitted purpose or 0 */
+  uint64_t claim; /* nonzero exact in-flight delivery claim */
+  uint32_t unique_fragments; /* request-review progress when routed */
+  uint32_t expected_fragments; /* request-review progress when routed */
+} VaultCameraFrameResult;
+
+/* END generated packets */
+
 typedef struct VaultMobileBuffer {
   uint8_t *data;
   size_t len;
@@ -1466,14 +1541,6 @@ uint32_t vault_viewing_status(void);
  * takes no argument, and the other permission events carry the permission
  * ticket. Call it on the main thread, except ADMISSION, which any thread may ask, and
  * DRAIN, which the native worker runs. Any status but 0 admits nothing. */
-typedef struct VaultLifecycleResult {
-  uint32_t status;
-  uint32_t effects; /* VAULT_LIFECYCLE_EFFECT_* */
-  uint32_t reply; /* VAULT_LIFECYCLE_REPLY_* for the asked ticket, 0 while it waits */
-  uint32_t flags; /* VAULT_LIFECYCLE_FLAG_* */
-  uint64_t ticket; /* a USER_LOCK, CLOSE_HIDDEN or SETTLE that waits; else 0 */
-  uint64_t wake_ms; /* 0: keep the timer; else replace it with WAKE in this many ms */
-} VaultLifecycleResult;
 VaultLifecycleResult vault_lifecycle_event(uint32_t event, uint64_t now_ms,
     uint32_t facts, uint64_t arg);
 
@@ -1655,16 +1722,6 @@ VaultCredentialWork vault_credential_authorized_read(uint64_t ticket,
  * old or unknown acknowledgement is ignored. A cleanup fault is sticky for the
  * process; an ordinary or handoff fault releases only after closed, hidden and
  * host release. */
-typedef struct VaultCameraSnapshot {
-  uint64_t ticket; /* camera id; zero without a capture */
-  uint64_t consumer_epoch;
-  uint32_t phase; /* VAULT_CAMERA_PHASE_* */
-  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* */
-  uint32_t actions; /* ordered VAULT_CAMERA_ACTION_* bits */
-  uint32_t refusal; /* VaultNativeStatus value or 0 */
-  uint32_t revision; /* action revision acknowledged by CAMERA_EFFECTS_DONE */
-  uint32_t fault; /* VAULT_CAMERA_FAULT_* */
-} VaultCameraSnapshot;
 VaultCameraSnapshot vault_camera_snapshot(uint64_t camera);
 VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
     uint64_t now_ms, uint32_t facts);
@@ -1681,21 +1738,6 @@ VaultLifecycleResult vault_camera_reserve(uint64_t ticket, int64_t view_id,
  * or emits the result. Delivery failure releases the duplicate hash so the same
  * static QR can be read again. The first 32 bytes match VaultLifecycleResult
  * and feed the same native lifecycle driver. */
-typedef struct VaultCameraFrameResult {
-  uint32_t status; /* VaultNativeStatus value */
-  uint32_t effects; /* lifecycle effects for the routed flow */
-  uint32_t reply; /* lifecycle reply */
-  uint32_t flags; /* lifecycle flags */
-  uint64_t ticket; /* lifecycle ticket, when any */
-  uint64_t wake_ms; /* lifecycle wake */
-  uint32_t outcome; /* VAULT_CAMERA_FRAME_*; 1 ignored, 2 paused, 3 progress, 4 terminal, 5 busy, 6 duplicate, 7 unsupported, 8 fatal, 9 error */
-  uint32_t error; /* VAULT_CAMERA_FRAME_ERROR_* for FATAL */
-  uint32_t error_status; /* VaultNativeStatus for round ERROR */
-  uint32_t purpose; /* VAULT_CAMERA_PURPOSE_* admitted purpose or 0 */
-  uint64_t claim; /* nonzero exact in-flight delivery claim */
-  uint32_t unique_fragments; /* request-review progress when routed */
-  uint32_t expected_fragments; /* request-review progress when routed */
-} VaultCameraFrameResult;
 /* Optional read-only prefilter. Only 1 suppresses a consecutive duplicate;
  * 0 must take the full admitted frame path. Does not create a delivery claim. */
 uint32_t vault_camera_frame_duplicate(uint64_t camera,
@@ -2064,17 +2106,6 @@ VaultLifecycleResult vault_addition_effects_done(uint64_t ticket, uint32_t revis
  * or the setup addition decision runs; credential, settings, rename, setup,
  * extra-word and addition refuse while the slot is busy, except the credential
  * belonging to the active slot ticket. */
-typedef struct VaultProtectedSnapshot {
-  uint64_t ticket;
-  uint32_t intent;
-  uint32_t phase;
-  uint32_t action;
-  uint32_t revision;
-  uint32_t outcome;
-  uint32_t flags;
-  uint64_t deadline_ms;
-  uint64_t retry_delay_ms;
-} VaultProtectedSnapshot;
 VaultLifecycleResult vault_protected_begin(uint64_t ticket, uint32_t intent,
     uint64_t now_ms, uint32_t facts);
 VaultProtectedSnapshot vault_protected_snapshot(uint64_t ticket);
@@ -2097,17 +2128,6 @@ uint32_t vault_protected_is_slot_free(void);
  * post-retirement commit window. First cancel reason wins. Lost native work at
  * the total limit ends CLEANUP_UNCERTAIN with Lock and a free slot; a durable
  * commit settles as COMPLETED. */
-typedef struct VaultSwitchSnapshot {
-  uint64_t ticket;
-  uint32_t target;
-  uint32_t phase;
-  uint32_t action;
-  uint32_t revision;
-  uint32_t outcome;
-  uint32_t flags;
-  uint64_t deadline_ms;
-  uint64_t retry_delay_ms;
-} VaultSwitchSnapshot;
 VaultLifecycleResult vault_protected_switch_begin(uint64_t ticket,
     uint32_t target, uint64_t now_ms, uint32_t facts);
 VaultSwitchSnapshot vault_protected_switch_snapshot(uint64_t ticket);
@@ -2129,17 +2149,6 @@ VaultLifecycleResult vault_protected_switch_ack(uint64_t ticket,
  * VAULT_REVEAL_ACTION_CANCEL even when nothing started. Plain account QR output
  * is capped at 1,536 bytes; receive-address and Quantum-Safe display JSON are
  * capped at 96 KiB. */
-typedef struct VaultRevealSnapshot {
-  uint64_t ticket;
-  uint32_t intent;
-  uint32_t phase;
-  uint32_t action;
-  uint32_t revision;
-  uint32_t outcome;
-  uint32_t flags;
-  uint64_t deadline_ms;
-  uint64_t retry_delay_ms;
-} VaultRevealSnapshot;
 typedef struct VaultRevealReadResult {
   uint32_t status;
   uint32_t outcome;

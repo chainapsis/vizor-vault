@@ -14,83 +14,6 @@ fn u32_arg(value: jint) -> Option<u32> {
     u32::try_from(value).ok()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn snapshot_packet(
-    env: &JNIEnv<'_>,
-    ticket: u64,
-    kind: u32,
-    phase: u32,
-    action: u32,
-    revision: u32,
-    outcome: u32,
-    flags: u32,
-    deadline_ms: u64,
-    retry_delay_ms: u64,
-) -> jbyteArray {
-    let mut payload = [0_u8; 48];
-    payload[0..8].copy_from_slice(&ticket.to_be_bytes());
-    payload[8..12].copy_from_slice(&kind.to_be_bytes());
-    payload[12..16].copy_from_slice(&phase.to_be_bytes());
-    payload[16..20].copy_from_slice(&action.to_be_bytes());
-    payload[20..24].copy_from_slice(&revision.to_be_bytes());
-    payload[24..28].copy_from_slice(&outcome.to_be_bytes());
-    payload[28..32].copy_from_slice(&flags.to_be_bytes());
-    payload[32..40].copy_from_slice(&deadline_ms.to_be_bytes());
-    payload[40..48].copy_from_slice(&retry_delay_ms.to_be_bytes());
-    let Ok(output) = env.new_byte_array(48) else {
-        return ptr::null_mut();
-    };
-    match env.set_byte_array_region(&output, 0, &payload.map(|b| b as i8)) {
-        Ok(()) => output.into_raw(),
-        Err(_) => ptr::null_mut(),
-    }
-}
-
-fn protected_bytes(env: &JNIEnv<'_>, s: VaultProtectedSnapshot) -> jbyteArray {
-    snapshot_packet(
-        env,
-        s.ticket,
-        s.intent,
-        s.phase,
-        s.action,
-        s.revision,
-        s.outcome,
-        s.flags,
-        s.deadline_ms,
-        s.retry_delay_ms,
-    )
-}
-
-fn switch_bytes(env: &JNIEnv<'_>, s: VaultSwitchSnapshot) -> jbyteArray {
-    snapshot_packet(
-        env,
-        s.ticket,
-        s.target,
-        s.phase,
-        s.action,
-        s.revision,
-        s.outcome,
-        s.flags,
-        s.deadline_ms,
-        s.retry_delay_ms,
-    )
-}
-
-fn reveal_bytes(env: &JNIEnv<'_>, s: VaultRevealSnapshot) -> jbyteArray {
-    snapshot_packet(
-        env,
-        s.ticket,
-        s.intent,
-        s.phase,
-        s.action,
-        s.revision,
-        s.outcome,
-        s.flags,
-        s.deadline_ms,
-        s.retry_delay_ms,
-    )
-}
-
 // --- Protected single-slot owner ---
 
 #[unsafe(no_mangle)]
@@ -123,7 +46,10 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedSnapshot
     ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        protected_bytes(&env, vault_protected_snapshot(u64_arg(ticket).unwrap_or(0)))
+        fixed_packet(
+            &env,
+            &vault_protected_snapshot(u64_arg(ticket).unwrap_or(0)).android_packet(),
+        )
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -240,9 +166,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedSwitchSn
     ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        switch_bytes(
+        fixed_packet(
             &env,
-            vault_protected_switch_snapshot(u64_arg(ticket).unwrap_or(0)),
+            &vault_protected_switch_snapshot(u64_arg(ticket).unwrap_or(0)).android_packet(),
         )
     }))
     .unwrap_or(ptr::null_mut())
@@ -339,9 +265,9 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_protectedRevealSn
     ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        reveal_bytes(
+        fixed_packet(
             &env,
-            vault_protected_reveal_snapshot(u64_arg(ticket).unwrap_or(0)),
+            &vault_protected_reveal_snapshot(u64_arg(ticket).unwrap_or(0)).android_packet(),
         )
     }))
     .unwrap_or(ptr::null_mut())

@@ -3,8 +3,6 @@ package com.keplr.vizor.vault
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 internal enum class CameraPurpose(val rust: Int) {
     RECEIVE_ADDRESS(1),
@@ -46,13 +44,8 @@ internal data class CameraSnapshot(
 ) {
     companion object {
         val EMPTY = CameraSnapshot(0, 0, CameraPhase.NONE, 0, 0, 0, 0, CameraFault.NONE)
-        fun decode(packet: ByteArray?): CameraSnapshot? {
-            if (packet == null || packet.size != 40) return null
-            val fields = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            return CameraSnapshot(
-                fields.long, fields.long, fields.int, fields.int, fields.int, fields.int,
-                fields.int, fields.int,
-            )
+        fun decode(packet: ByteArray?): CameraSnapshot? = CameraSnapshotPacket.decode(packet)?.let {
+            CameraSnapshot(it.ticket, it.consumerEpoch, it.phase, it.purpose, it.actions, it.refusal, it.revision, it.fault)
         }
     }
 }
