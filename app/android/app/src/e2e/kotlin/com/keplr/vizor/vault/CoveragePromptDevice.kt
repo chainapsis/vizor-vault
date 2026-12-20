@@ -15,9 +15,10 @@ internal class CoveragePromptDevice(private val activity: E2EMainActivity) : Bio
     override fun createKey(alias: String): SecretKey =
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setKeySize(256)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
-            generateKey()
+            generateKey().also { verifyKey(alias, it) }
         }
 
     // Only the emulator prompt is simulated. The challenge key must still

@@ -4193,11 +4193,19 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     journeyToggle(true)
     journeyPolicy(true)
+    reveal(identifier: "vault.phrase.entry")
+    XCTAssertTrue(waitForStableAction(identifier: "vault.phrase.entry"))
     let factor = journeySignal("factor")
+    let authorized = journeySignal("phrase-authorized")
     let published = journeySignal("phrase-published")
     tap(identifier: "vault.phrase.entry")
     enterSelectedWalletPIN(expectedPrompt: nil)
-    wait(for: [factor.expectation, published.expectation], timeout: 30, enforceOrder: true)
+    // Darwin observers are unretained. Keep all registered until the
+    // credential and private-display callbacks have arrived in order.
+    withExtendedLifetime((factor, authorized, published)) {
+      wait(for: [factor.expectation, authorized.expectation, published.expectation],
+           timeout: 30, enforceOrder: true)
+    }
     wait(identifier: "vault.wordDisplay.position.1")
     wait(identifier: "vault.wordDisplay.done", requireEnabled: true)
     assertJourneyWordDisplay()

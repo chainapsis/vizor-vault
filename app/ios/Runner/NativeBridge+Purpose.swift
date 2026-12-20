@@ -557,6 +557,9 @@ extension NativeBridge {
           self.routing.phraseAuthorizationReady = nil
           guard root.privateWork?.phase(VAULT_WORK_PHASE_PRIVATE) == true else { return }
           authenticated = true
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+          if CoverageDevice.enabled { CoverageDevice.post("phrase-authorized") }
+          #endif
           result(["version": 1, "id": id, "status": "readAuthorized"])
         }
         self.routing.phraseAuthorizationReady?()
