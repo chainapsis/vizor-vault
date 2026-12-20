@@ -16,10 +16,28 @@ internal class QrFrameDecoder {
     private val fast = BarcodeReader(qrReaderOptions(thorough = false))
     private val thorough = BarcodeReader(qrReaderOptions())
 
-    // CameraX owns the image until both passes return. Never skip the
-    // recovery pass for a rotated, inverted or unusually dense symbol.
+    private val cadence = LiveQrCadence()
+
+    // A single capture always gets the full recovery pass. Only the serial
+    // CameraX analyzer has another frame on which to retry a fast miss.
     fun decode(image: ImageProxy): String? = fast.qr(image) ?: thorough.qr(image)
+
+    fun decodeLive(image: ImageProxy): String? =
+        cadence.decode(fast.qr(image)) { thorough.qr(image) }
 
     private fun BarcodeReader.qr(image: ImageProxy): String? =
         read(image).firstOrNull { it.format == BarcodeReader.Format.QR_CODE }?.text
+}
+
+internal class LiveQrCadence {
+    private var missed = false
+
+    fun decode(fast: String?, recover: () -> String?): String? {
+        if (fast != null) {
+            missed = false
+            return fast
+        }
+        missed = !missed
+        return if (missed) null else recover()
+    }
 }
