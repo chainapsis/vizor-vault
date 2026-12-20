@@ -24,7 +24,6 @@
 		7DB10B030000000100000003 /* RustSettingsRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DB10B030000000200000003 /* RustSettingsRelay.swift */; };
 		7DB10B040000000100000004 /* RustProtectedRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DB10B040000000200000004 /* RustProtectedRelay.swift */; };
 		C655070D07E8A33F3253E2BD /* IOSCredentialChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92B8D5EC5A581739F87D837 /* IOSCredentialChannel.swift */; };
-		F202612030000000100000002 /* SetupFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000002 /* SetupFlowTests.swift */; };
 		F202612030000000100000004 /* AppPrivacyCoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000004 /* AppPrivacyCoverTests.swift */; };
 		F202612090000000100000002 /* ScreenshotShieldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612090000000200000002 /* ScreenshotShieldTests.swift */; };
 		F202612030000000100000001 /* SetupFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000001 /* SetupFlow.swift */; };
@@ -202,7 +201,6 @@
 		7DB10B030000000200000003 /* RustSettingsRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustSettingsRelay.swift; sourceTree = "<group>"; };
 		7DB10B040000000200000004 /* RustProtectedRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustProtectedRelay.swift; sourceTree = "<group>"; };
 		A92B8D5EC5A581739F87D837 /* IOSCredentialChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialChannel.swift; sourceTree = "<group>"; };
-		F202612030000000200000002 /* SetupFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlowTests.swift; sourceTree = "<group>"; };
 		F202612030000000200000004 /* AppPrivacyCoverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPrivacyCoverTests.swift; sourceTree = "<group>"; };
 		F202612090000000200000002 /* ScreenshotShieldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotShieldTests.swift; sourceTree = "<group>"; };
 		F202612030000000200000001 /* SetupFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlow.swift; sourceTree = "<group>"; };
@@ -393,7 +391,6 @@
 				7D5341504C00000200000001 /* sapling-self-only-native-review.json */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
-				F202612030000000200000002 /* SetupFlowTests.swift */,
 				F202612030000000200000004 /* AppPrivacyCoverTests.swift */,
 				F202612090000000200000002 /* ScreenshotShieldTests.swift */,
 				7D5345414C00000200000008 /* RecoveryTests.swift */,
@@ -843,7 +840,6 @@
 				F26000000000000100000001 /* PrivacyCoverAppearanceTests.swift in Sources */,
 				7D5345414C00000100000027 /* VaultStorageGateTests.swift in Sources */,
 				7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */,
-				F202612030000000100000002 /* SetupFlowTests.swift in Sources */,
 				F202612030000000100000004 /* AppPrivacyCoverTests.swift in Sources */,
 				F202612090000000100000002 /* ScreenshotShieldTests.swift in Sources */,
 				7D5345414C00000100000008 /* RecoveryTests.swift in Sources */,

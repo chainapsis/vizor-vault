@@ -116,6 +116,7 @@ final class IOSRecoverySession {
   private(set) var selectedCount = 0
 
   private let mode: Mode
+  private let rustOwnsDraft: Bool
   private let native: IOSRecoveryNative
   private let cleanupFailure: () -> Void
   private let indices = IOSRecoveryBytes(48)
@@ -128,10 +129,11 @@ final class IOSRecoverySession {
   private var token: VaultNativeToken?
   private var terminalFailure: IOSVaultFailure?
 
-  init(mode: Mode, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
+  init(mode: Mode, rustOwnsDraft: Bool = false, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
        now _: @escaping () -> TimeInterval = IOSMonotonicClock.now,
        cleanupFailure: @escaping () -> Void = {}) throws {
     self.mode = mode
+    self.rustOwnsDraft = rustOwnsDraft
     self.native = native
     self.cleanupFailure = cleanupFailure
     switch mode {
@@ -139,7 +141,7 @@ final class IOSRecoverySession {
     case .restore: phase = .entering
     }
     dictionary = try IOSRecoveryDictionary.load(native.dictionary())
-    if mode == .create {
+    if mode == .create && !rustOwnsDraft {
       do {
         var result = native.create()
         try takeDraft(&result)

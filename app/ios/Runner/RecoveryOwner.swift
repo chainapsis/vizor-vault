@@ -6,6 +6,7 @@ import UIKit
 final class IOSRecoveryOwner {
   private let workEffects: IOSPrivateWorkEffects
   private let mode: IOSRecoverySession.Mode
+  private let rustOwnsDraft: Bool
   private let native: IOSRecoveryNative
   private let committer: IOSRecoveryCommitter
   private let cleanupFailure: () -> Void
@@ -30,12 +31,12 @@ final class IOSRecoveryOwner {
   private var inputWork: IOSPrivateWorkRegistration?
   private var observers: [NSObjectProtocol] = []
 
-  init(workEffects: IOSPrivateWorkEffects, mode: IOSRecoverySession.Mode, native: IOSRecoveryNative,
+  init(workEffects: IOSPrivateWorkEffects, mode: IOSRecoverySession.Mode, rustOwnsDraft: Bool = false, native: IOSRecoveryNative,
        committer: IOSRecoveryCommitter, screenshotShielded: @escaping () -> Bool = { false },
        safe: @escaping () -> Bool,
        cleanupFailure: @escaping () -> Void, idle: IOSIdlePreferenceController = .shared,
        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-    self.mode = mode; self.native = native; self.committer = committer
+    self.mode = mode; self.rustOwnsDraft = rustOwnsDraft; self.native = native; self.committer = committer
     self.workEffects = workEffects
     self.safe = safe; self.screenshotShielded = screenshotShielded; self.cleanupFailure = cleanupFailure
     self.idle = idle; self.completion = completion
@@ -98,7 +99,7 @@ final class IOSRecoveryOwner {
     guard readyForRecovery else { return }
     readyForRecovery = false
     do {
-      let session = try IOSRecoverySession(mode: mode, native: native, cleanupFailure: cleanupFailure)
+      let session = try IOSRecoverySession(mode: mode, rustOwnsDraft: rustOwnsDraft, native: native, cleanupFailure: cleanupFailure)
       self.session = session
       submission = IOSRecoverySubmission(session: session, committer: committer)
       publicDetached = true
