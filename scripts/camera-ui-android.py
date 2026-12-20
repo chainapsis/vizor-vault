@@ -80,7 +80,9 @@ def run_build(output: Path) -> None:
     if not wrapper.is_file():
         raise AdapterError("Gradle wrapper is missing")
     command_line = [
-        str(wrapper), "--console=plain", "--no-daemon", "--max-workers=4",
+        str(wrapper), "--console=plain",
+        "--daemon" if os.environ.get("VAULT_GRADLE_DAEMON") == "1" else "--no-daemon",
+        "--max-workers=8",
         "-PvaultNativeE2e=true", ":app:assembleE2e", ":app:assembleE2eAndroidTest",
     ]
     log = output / "build.log"

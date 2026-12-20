@@ -154,11 +154,11 @@ fi
 if [[ "$lane" == android || "$lane" == all ]]; then
   (cd app && run_check android.pub fvm flutter pub get --enforce-lockfile)
   run_check android.native-preflight bash scripts/build-mobile-native.sh android clippy
-  (cd app/android && run_check android.jvm.debug ./gradlew "$task_gradle_daemon" --max-workers=4 :app:assembleInspection testDebugUnitTest)
+  (cd app/android && run_check android.jvm.debug ./gradlew "$task_gradle_daemon" --max-workers=8 :app:assembleInspection testDebugUnitTest)
   run_check android.inspection python3 scripts/inspect-android-artifact.py --profile inspection
 fi
 if [[ "$lane" == android-e2e || "$lane" == all ]]; then
-  (cd app/android && run_check android.jvm.e2e ./gradlew "$task_gradle_daemon" --max-workers=4 -PvaultNativeE2e=true :app:testE2eUnitTest)
+  (cd app/android && run_check android.jvm.e2e ./gradlew "$task_gradle_daemon" --max-workers=8 -PvaultNativeE2e=true :app:testE2eUnitTest)
 fi
 if [[ "$lane" == ios || "$lane" == all ]]; then
   (cd app && run_check ios.simulator-build fvm flutter build ios --simulator --debug)
