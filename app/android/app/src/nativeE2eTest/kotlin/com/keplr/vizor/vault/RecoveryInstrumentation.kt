@@ -2533,8 +2533,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun signingRoundFrameSnapshot(activity: E2EMainActivity): JSONObject? {
-        val serialObserver = signingRoundPath && signingRoundProfile in
-            setOf(null, "independent", "pq16", "voting-single", "voting-multi")
+        val serialObserver = signingRoundPath || signingRoundLifetimePath
         var resumePlayback = false
         fun nativeFrameIdle() = activity.signingRoundFrameIdle() == true
         if (serialObserver) {
@@ -2994,6 +2993,18 @@ class RecoveryInstrumentation : Instrumentation() {
                 settings()
                 tap("testnet")
                 ui.awaitPrompt("Enter your PIN")
+                ui.cancel()
+                awaitFlutterScreen(FlutterScreenId.SETTINGS)
+                await { !activity.nativeOperationActive && !ui.isVisible() }
+                check(!network.get() && NativeBridge.signerNetwork() == 1)
+                await { !activity.nativeVault.isBusy && flutterNode(WalletRole("testnet"), action = true) != null }
+                uiAutomation.waitForIdle(250, 5000)
+                back()
+                home()
+                check(NativeBridge.signerNetwork() == 1)
+                settings()
+                tap("testnet")
+                ui.awaitPrompt("Enter your PIN")
                 ui.enterPin()
                 await { network.get() && NativeBridge.signerNetwork() == 2 && !ui.isVisible() }
                 tap("testnet")
@@ -3003,17 +3014,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 back()
                 home()
                 settings()
-                network.set(false)
-                tap("testnet")
-                ui.awaitPrompt("Enter your PIN")
-                ui.cancel()
-                awaitFlutterScreen(FlutterScreenId.SETTINGS)
-                await { !activity.nativeOperationActive && !ui.isVisible() }
-                check(!network.get() && NativeBridge.signerNetwork() == 1)
-                await { !activity.nativeVault.isBusy && flutterNode(WalletRole("testnet"), action = true) != null }
-                uiAutomation.waitForIdle(250, 5000)
-                back()
-                home()
                 check(NativeBridge.signerNetwork() == 1)
             } finally { ProtectedRelay.observedAck = null }
         }
@@ -4118,13 +4118,21 @@ class RecoveryInstrumentation : Instrumentation() {
         check(activity.testAuth.snapshot().length() == 0)
 
         stage = "signing-round synthetic credential signs while active"
+        val beforeSign = E2EVaultKeys.protectedReads.get()
+        val beforeCredential = activity.credentialKeyReads.get()
+        val beforePayload = activity.selectedPayloadReads.get()
         cases.put(presentSigningRound(
             activity,
             ordinary,
             replay = false,
             completeResponse = false,
         ))
-        check(E2EVaultKeys.protectedReads.get() == 3)
+        // The credential owner loads its own root once. Signing still gets
+        // exactly two key accesses (prepare and grant) and one payload.
+        val credentialReads = activity.credentialKeyReads.get() - beforeCredential
+        val signingReads = E2EVaultKeys.protectedReads.get() - beforeSign - credentialReads
+        check(credentialReads == 1 && signingReads == 2)
+        check(activity.selectedPayloadReads.get() == beforePayload + 1)
         val authentication = activity.testAuth.snapshot()
         check(authentication.length() == 2)
         check(authentication.getJSONObject(0).getString("event") == "presented")
@@ -4138,7 +4146,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "signing-round visible response closes on actual Home background"
         backgroundAndReturn()
-        check(E2EVaultKeys.protectedReads.get() == 4)
+        check(E2EVaultKeys.protectedReads.get() == beforeSign + credentialReads + signingReads + 1)
         check(activity.testAuth.snapshot().length() == authentication.length() + 2)
 
         report.putString(
@@ -4154,7 +4162,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("reviewBackgroundProtectedReads", 1)
                 .put("reviewBackgroundAuthenticationEvents", 0)
                 .put("signedCases", cases)
-                .put("signProtectedReads", 2)
+                .put("signProtectedReads", signingReads)
+                .put("credentialKeyReads", credentialReads)
                 .put("signAuthenticationEvents", authentication)
                 .put("doneRetainedResponse", true)
                 .put("responseBackgroundOwnerAbsent", true)

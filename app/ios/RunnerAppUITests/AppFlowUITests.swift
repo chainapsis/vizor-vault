@@ -1964,8 +1964,12 @@ final class AppFlowUITests: XCTestCase {
     // The page compares the raw entries. Rust normalizes the word they share.
     rejectMismatchedExtraWords(nfkd: true)
     fillFlutterExtraWordFixture(nfkd: true)
+    wait(identifier: "vault.extraWord.submit", requireEnabled: true)
+    let opened = journeySignal("hidden-opened")
     tap(identifier: "vault.extraWord.submit")
+    wait(for: [opened.expectation], timeout: 15)
     waitForExtraWordVaultSettings()
+    wait(identifier: "vault.passphrase.entry", requireEnabled: true)
 
     tap(identifier: "vault.action.back")
     waitForPassphraseHome(baseVaultID: baseVaultID)
@@ -4063,16 +4067,28 @@ final class AppFlowUITests: XCTestCase {
     return try XCTUnwrap(features.first)
   }
 
-  private func toggleJourneyNetwork() throws {
+  private func journeyNetworkSwitch(_ expected: String) throws -> XCUIElement {
     let id = "vault.settings.testnet"
+    wait(identifier: "vault.screen.settings")
     reveal(identifier: id)
     // A tap during scroll deceleration only stops the Settings list.
-    RunLoop.current.run(until: Date().addingTimeInterval(1))
-    let settled = expectation(for: NSPredicate { _, _ in
-      self.identifiedSettingsSwitch(identifier: id) != nil
+    var previous: CGRect?
+    var settled: XCUIElement?
+    let ready = expectation(for: NSPredicate { _, _ in
+      guard let control = self.identifiedSettingsSwitch(identifier: id),
+            control.value as? String == expected else { previous = nil; return false }
+      let frame = control.frame
+      defer { previous = frame }
+      guard frame == previous else { return false }
+      settled = control
+      return true
     }, evaluatedWith: app)
-    wait(for: [settled], timeout: 10)
-    let control = try XCTUnwrap(identifiedSettingsSwitch(identifier: id))
+    wait(for: [ready], timeout: 15)
+    return try XCTUnwrap(settled)
+  }
+
+  private func toggleJourneyNetwork(from expected: String = "0") throws {
+    let control = try journeyNetworkSwitch(expected)
     control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
   }
 
@@ -4116,7 +4132,7 @@ final class AppFlowUITests: XCTestCase {
     enterSelectedWalletPIN(expectedPrompt: nil)
     wait(for: [network.expectation], timeout: 10)
     assertNetwork("1")
-    try toggleJourneyNetwork()
+    try toggleJourneyNetwork(from: "1")
     assertNetwork("0")
     XCTAssertFalse(element(identifier: "vault.screen.credential").exists)
   }
@@ -4178,8 +4194,12 @@ final class AppFlowUITests: XCTestCase {
     journeyToggle(true)
     journeyPolicy(true)
     let factor = journeySignal("factor")
-    showJourneyPhrase()
-    wait(for: [factor.expectation], timeout: 10)
+    tap(identifier: "vault.phrase.entry")
+    enterSelectedWalletPIN(expectedPrompt: nil)
+    wait(for: [factor.expectation], timeout: 15)
+    wait(identifier: "vault.wordDisplay.position.1")
+    wait(identifier: "vault.wordDisplay.done", requireEnabled: true)
+    assertFlutterWordDisplay()
     tap(identifier: "vault.wordDisplay.done")
     wait(identifier: "vault.screen.settings")
     journeyToggle(false)
@@ -4193,15 +4213,13 @@ final class AppFlowUITests: XCTestCase {
     journeyHome()
     if testnet {
       openSettings()
-      reveal(identifier: "vault.settings.testnet")
-      XCTAssertEqual(identifiedSettingsSwitch(identifier: "vault.settings.testnet")?.value as? String, "0")
+      XCTAssertEqual(try journeyNetworkSwitch("0").value as? String, "0")
       let network = journeySignal("switch-acked")
       try toggleJourneyNetwork()
       enterSelectedWalletPIN(expectedPrompt: nil)
       wait(for: [network.expectation], timeout: 10)
       wait(identifier: "vault.screen.settings")
-      reveal(identifier: "vault.settings.testnet")
-      XCTAssertEqual(identifiedSettingsSwitch(identifier: "vault.settings.testnet")?.value as? String, "1")
+      XCTAssertEqual(try journeyNetworkSwitch("1").value as? String, "1")
       tap(identifier: "vault.action.back")
     }
     tap(identifier: "vault.home.show_my_address")

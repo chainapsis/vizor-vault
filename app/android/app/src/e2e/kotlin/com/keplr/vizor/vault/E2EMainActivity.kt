@@ -1440,9 +1440,17 @@ class E2EMainActivity : MainActivity() {
     private val multiWalletKeys: MultiWalletRootKeys
         get() = if (actualSystemStoreMode) actualSystemKeys else testKeys
 
+    internal val credentialKeyReads = java.util.concurrent.atomic.AtomicInteger()
+    private val credentialKeys by lazy {
+        object : MultiWalletRootKeys by multiWalletKeys {
+            override fun load(form: AndroidVaultStorageForm): VaultWrappingKey =
+                multiWalletKeys.load(form).also { credentialKeyReads.incrementAndGet() }
+        }
+    }
+
     internal override fun credentialStore(owner: AndroidVaultStorageGate.Owner): AndroidMultiWalletStore =
         AndroidMultiWalletStore(
-            applicationContext, owner, keys = multiWalletKeys,
+            applicationContext, owner, keys = credentialKeys,
             ensureStorage = ::ensureE2EWalletStorage,
         )
 
