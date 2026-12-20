@@ -846,6 +846,7 @@ fn sentinel_lifecycleresult() {
 }
 
 impl crate::VaultProtectedSnapshot {
+    #[cfg(test)]
     pub(crate) fn android_packet(&self) -> [u8; 48] {
         let mut out = [0; 48];
         let value: u64 = self.ticket;

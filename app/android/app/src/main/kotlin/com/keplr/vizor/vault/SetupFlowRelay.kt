@@ -44,7 +44,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private var saveStore: AndroidMultiWalletStore? = null
     private var terminalPublished = false
     private var terminalMap: Map<String, Any>? = null
-    private var cancellationAllowsAdditionRetry = false
     private var acceptedSave = false
     private var restoreInputOperation: String? = null
     private var suspendedRevision: Long? = null
@@ -72,8 +71,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     val acceptedCreateSave: Boolean get() = mode == RecoveryMode.CREATE && acceptedSave
     val hasCredentialAuthorization: Boolean
         get() = !retired && credentialAdmission == null && credentialChild == null && snapshot()["phase"] in setOf("backupIntroduction", "restoreInput", "wordsReady", "quizReady", "backupExhausted", "backupConfirmed", "saving")
-    val expectedTerminalOutcome: Result<Unit>?
-        get() = terminalMap?.let { map -> terminalResult(map) }
     val restoreInputActive: Boolean
         get() = !retired && credentialAdmission == null && snapshot()["phase"] == SetupBackupPhase.RESTORE_INPUT.wire
     val isPubliclyDetached: Boolean
@@ -228,7 +225,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         refresh()
         processSnapshot()
         admission.success(publicMap(snapshot ?: refresh())) }
-    private fun requestForCurrentRev(): SetupFlowRequest = SetupFlowRequest(id, generation, publicRevision)
     private var rewindPending = false
     private fun continueCredential(request: SetupFlowRequest, admission: CredentialOperationAdmission) { if (request.revision != publicRevision) throw VaultFailure(VaultFailureCode.CANCELLED)
         if (!host.isForeground || host.credentialFlutterEngine == null || !scope.owner.isCurrent || activity.isDestroyed || activity.isFinishing) throw VaultFailure(VaultFailureCode.INACTIVE)
@@ -330,12 +326,12 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         admission.success(map) }
     private fun disposed() = retired
     fun onNativeChanged() = processSnapshot()
-    fun credentialNativeChanged() { credentialChild?.nativeChanged() }
     private fun processSnapshot() { if (retired) return
         if (dispatching) { dirty = true; return }
         dispatching = true
         try { var rounds = 0
             while (rounds++ < 64) { val snap = refresh()
+                if (isTerminalPhase(snap.phase) && snap.retryDelayMs > 0) break
                 if (isTerminalPhase(snap.phase)) publishTerminalIfReady(snap)
                 when { snap.action and SetupAction.PROMPT != 0 -> { apply(backend.ack(ticket, snap.revision))
                         refresh() }
@@ -468,7 +464,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val done = try { backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime()) } catch (_: Exception) { LifecycleResult.lost }
         apply(done)
         val cleanupClean = verified && done.status == VaultStatusCode.OK && !host.custodyFault
-        host.finishScope(scope, cleanupClean) { finalizeRetire(cleanupClean) } }
+        host.finishScope(scope, cleanupClean) { finalizeRetire() } }
     private fun prepareNativeRetire(): Boolean { var clean = wipeWordBuffer()
         if (!displayTerminalDelivered()) { deliverDisplayTerminal(WordDisplayEnd.CANCELLED, uncertain = false) }
         displayRequest = null; displayAwaitRequest = null; pendingConsume = null; pendingAdvance = null
@@ -476,7 +472,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         biometricEnrollment = null; biometricBound = false
         saveStore = null
         return clean }
-    private fun finalizeRetire(cleanupClean: Boolean) { if (retired) return
+    private fun finalizeRetire() { if (retired) return
         retired = true; retireInFlight = false
         val snap = refresh()
         observeSnapshot()
@@ -509,7 +505,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             "wordDisplay.setup.consume" -> receiveConsume(request, reply)
             "wordDisplay.setup.advance" -> receiveAdvance(request, reply)
             "quizDisplay.setup.choose" -> receiveChoose(request, reply) else -> reply(WordDisplayReply.Failed(request, WordDisplayFailure.INVALID_REQUEST)) } }
-    private fun currentDisplayIdentity(round: Int?): WordDisplayRequest = WordDisplayRequest(id, generation, publicRevision, round)
     private fun identityMatches(request: WordDisplayRequest): Boolean { if (request.id != id || request.generation != generation) return false
         if (request.revision != publicRevision) return false
         val snap = snapshot ?: refresh()
@@ -615,10 +610,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         displayDelivered = false; displayConsumed = false; pendingConsume = null; pendingAdvance = null
         pendingAdvanceKind = 0; pendingAdvanceRequest = null; quizAnswered = false
         wipeWordBuffer() }
-    private fun resetDisplayForNewFrameIfPhaseChanges() { val snap = snapshot ?: refresh()
-        if (snap.phase != SetupPhase.WORDS_READY && snap.phase != SetupPhase.QUIZ_READY) { displayRequest = null; displayAwaitRequest = null; displayDelivered = false; displayConsumed = false
-            quizAnswered = false
-            wipeWordBuffer() } }
     fun recoveryInputBegin(engine: Any?, request: RecoveryInputRequest): Map<String, Any?> { fun failed(code: VaultFailureCode) = request.reply("failed", mapOf("code" to if (code in setOf(VaultFailureCode.BUSY, VaultFailureCode.INACTIVE, VaultFailureCode.CANCELLED, VaultFailureCode.EXPIRED, VaultFailureCode.DENIED, VaultFailureCode.UNAVAILABLE)) androidVaultChannelCode(code) else "vault_storage"))
         try { val snap = refresh()
             if (!matches(SetupFlowRequest(request.id, request.generation)) || snap.phase != SetupPhase.RESTORE_INPUT || request.revision != publicRevision || !scope.owner.isCurrent || host.credentialFlutterEngine !== engine || activity.recoveryCustodyFault() || !host.isForeground || host.nativeWindowFocused.not() || host.appPrivacyCover.held || displaySuspended)
@@ -672,13 +663,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         if (isTerminal) { cancelWaiters += completion; processSnapshot(); return }
         cancelWaiters += completion
         val snap = snapshot ?: refresh()
-        val result = apply(backend.action(ticket, SetupCommand.CANCEL, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
-        if (result.reply != SetupOutcome.NONE && result.reply != SetupOutcome.CANCELLED) {
-        }
-        cancellationAllowsAdditionRetry = result.reply == SetupOutcome.CANCELLED
-        processSnapshot() }
-    fun requestCancelReason(reason: VaultFailureCode, completion: ((Map<String, Any>) -> Unit)? = null) { if (reason == VaultFailureCode.CANCELLED) { if (completion != null) cancelFlow(completion); else cancelFlow({}); return }
-        completion?.let { awaitTermination(it) }
+        apply(backend.action(ticket, SetupCommand.CANCEL, snap.revision, 0, SystemClock.elapsedRealtime(), host.setupFacts()))
         processSnapshot() }
     fun onCoverSuspended() { if (retired || !isActive()) return
         val snap = refresh()
@@ -702,4 +687,4 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         processSnapshot() }
     fun onLifecycleEnd() { flowEnd() }
     private fun isActive(): Boolean = snapshot?.let { !isTerminalPhase(it.phase) } ?: true
-    private fun isRetiredOrGone(): Boolean = retired }
+}

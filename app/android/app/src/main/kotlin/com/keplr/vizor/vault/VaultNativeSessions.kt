@@ -15,7 +15,6 @@ internal interface VaultNativeSessions {
     fun closeHidden(reply: (Int) -> Unit)
     fun lifecycleWake() = Unit
     fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(14).putInt(0).putLong(0).array()
-    fun abortDraft(token: ByteArray): Int
     fun cancelHandle(handle: ByteArray): Int
     fun reset(): Boolean
 }
@@ -39,7 +38,6 @@ internal class ActivityVaultNativeSessions(private val activity: Activity) : Vau
     override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)
     override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
     override fun passphraseStatus() = NativeBridge.passphraseStatus()
-    override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
     override fun reset() = NativeBridge.resetOwner()
 }

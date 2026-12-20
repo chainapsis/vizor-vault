@@ -7318,9 +7318,11 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(cancelled["quizEnd"] as? String, "cancelled", "cancelled=\(cancelled)")
     XCTAssertEqual(cancelled["cleanup"] as? String, "settled", "cancelled=\(cancelled)")
     let nextID = String(repeating: "a", count: 64)
-    let next = bridgeCall(messenger, "beginSetupFlow", [
+    let nextReply = bridgeCall(messenger, "beginSetupFlow", [
       "version": 1, "id": nextID, "mode": "create", "profile": "ios-keychain-device-passcode",
-    ]) as? [String: Any]
+    ])
+    if let failure = nextReply as? FlutterError { XCTFail("Unexpected setup rejection \(failure.code) \(failure.message ?? "")") }
+    let next = nextReply as? [String: Any]
     XCTAssertEqual(next?["phase"] as? String, "lockChoice", "next=\(String(describing: next))")
     _ = bridgeCall(messenger, "cancelSetupFlow", [
       "version": 1, "id": nextID, "generation": next?["generation"] ?? 0,

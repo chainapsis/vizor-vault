@@ -41,33 +41,7 @@ internal interface VaultWordRead : VaultSelectedRead {
     fun consumeWords(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray
 }
 
-internal interface VaultProtectedCreation : AutoCloseable {
-    val cipher: Cipher
-    val commitsViewing: Boolean
-    val durableMutation: Boolean get() = false
-    fun attachSetupBiometric(enrollment: AndroidVaultBiometrics.PendingEnrollment): Unit {
-        throw VaultFailure(VaultFailureCode.NATIVE)
-    }
-
-    fun confirmAndPersist(
-        authenticated: Cipher?,
-        token: ByteArray,
-        answers: ByteArray,
-        lifetime: AndroidVaultLifetime,
-        ticket: AndroidVaultLifetime.Ticket,
-        viewingToken: ByteArray? = null
-    ): ByteArray
-
-    fun completeRestoreAndPersist(
-        authenticated: Cipher?, token: ByteArray,
-        lifetime: AndroidVaultLifetime,
-        ticket: AndroidVaultLifetime.Ticket, viewingToken: ByteArray? = null
-    ): ByteArray
-}
-
 internal interface VaultProtectedStore {
-    fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation =
-        throw VaultFailure(VaultFailureCode.NATIVE)
     fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization =
         throw VaultFailure(VaultFailureCode.UNAVAILABLE)
     /** A fresh purpose-6 read whose commit returns only the account QR display with Quantum-Safe keys. */

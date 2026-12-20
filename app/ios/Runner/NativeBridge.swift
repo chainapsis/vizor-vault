@@ -598,9 +598,8 @@ final class NativeBridge {
   }
 
   /// Native work that Rust's registry cannot describe on its own.
-  private var nativeOperationActive: Bool {
-    vault_activity_flags() & VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE != 0 ||
-      storageGate.removalPending || vault.isBusy || recoveryAdmission.isBusy ||
+  private var osOperationActive: Bool {
+    storageGate.removalPending || vault.isBusy || recoveryAdmission.isBusy ||
       phraseAdmission.isBusy || passphraseAdmission.isBusy || hasAccountReveal
   }
   /// Rust's one admission decision; nil admits. Native adds only facts it alone can see.
@@ -613,18 +612,21 @@ final class NativeBridge {
     default: return .storage
     }
   }
-  private func nativeFacts(foreground: Bool) -> UInt32 {
+  private func nativeFacts(foreground: Bool, lifecycle: Bool = false) -> UInt32 {
     Self.facts([
       (VAULT_FACT_FOREGROUND, foreground),
       (VAULT_FACT_CLEANUP_FAULT, sessionNativeCleanupFault),
       (VAULT_FACT_ROOT, storageGate.currentOwner != nil || storageGate.removalPending),
-      (VAULT_FACT_OPERATION, nativeOperationActive),
+      // A Rust fault must block admission without inventing an unregistered
+      // OS worker that would prevent Lock from erasing the selected wallet.
+      (VAULT_FACT_OPERATION, osOperationActive ||
+        (!lifecycle && vault_activity_flags() & VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE != 0)),
     ])
   }
   static func facts(_ seen: [(UInt32, Bool)]) -> UInt32 { seen.reduce(0) { $1.1 ? $0 | $1.0 : $0 } }
   /// What a user Lock may join. It needs the OS foreground, not an admission.
   private var lifecycleFacts: UInt32 {
-    nativeFacts(foreground: lifecycleGate.foregroundActive) | Self.facts([
+    nativeFacts(foreground: lifecycleGate.foregroundActive, lifecycle: true) | Self.facts([
       (VAULT_FACT_ROOT_REGISTERED, storageGate.currentOwner.map(privateWorkEffects.ownsRoot) ?? false),
       (VAULT_FACT_EXCLUSIVE, storageGate.removalPending || storageGate.hasObservations),
       (VAULT_FACT_UNCOVERED, lifecycleGate.foregroundActive && !privacyCover.requiresCover),

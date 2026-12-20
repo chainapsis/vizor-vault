@@ -185,12 +185,28 @@ class ArtifactBoundaryTests(unittest.TestCase):
         original_root = lane["verify_source_boundary"].__globals__["ROOT"]
         with tempfile.TemporaryDirectory() as directory:
             fixture_root = Path(directory)
-            paths = [lane["MAIN_SOURCE"], lane["E2E_SOURCE"], lane["INSTRUMENTATION_SOURCE"],
+            paths = [lane["MAIN_SOURCE"], lane["E2E_SOURCE"], lane["INSTRUMENTATION_SOURCE"], *lane["SETUP_SOURCES"],
                      "app/android/app/build.gradle.kts"]
             for name in paths:
                 destination = fixture_root / name
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_text((original_root / name).read_text())
+            with mock.patch.dict(lane["verify_source_boundary"].__globals__, ROOT=fixture_root):
+                lane["verify_source_boundary"]()
+                for name, tokens in lane["SETUP_SOURCES"].items():
+                    target = fixture_root / name
+                    original = target.read_text()
+                    for token in tokens:
+                        with self.subTest(source=name, missing=token), self.assertRaises(RuntimeError):
+                            target.write_text(original.replace(token, ""))
+                            lane["verify_source_boundary"]()
+                    target.write_text(original)
+                main = fixture_root / lane["MAIN_SOURCE"]
+                original = main.read_text()
+                with self.assertRaises(RuntimeError):
+                    main.write_text(original + "\nfun createRecoveryNative() {}")
+                    lane["verify_source_boundary"]()
+                main.write_text(original)
             adapter = fixture_root / lane["E2E_SOURCE"]
             source = adapter.read_text()
             # Removing the native-only relay or replacing generated creation by

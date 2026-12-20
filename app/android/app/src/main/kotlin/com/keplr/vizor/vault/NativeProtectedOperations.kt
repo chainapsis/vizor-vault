@@ -98,6 +98,7 @@ internal abstract class ProtectedRelay(
         private set
     private var dispatching = false
     private var recheck = false
+    var onFailure: ((Long, VaultFailureCode) -> Unit)? = null
     private var terminalRevision: Int? = null
     private var lastActionRevision: Int? = null
     protected abstract fun readSnapshot(): ProtectedSnapshot
@@ -114,7 +115,13 @@ internal abstract class ProtectedRelay(
             do {
                 recheck = false
                 val snap = runCatching(::readSnapshot).getOrNull() ?: return
-                if (snap.ticket != ticket || snap.retryDelayMs > 0L) return
+                if (snap.ticket != ticket) return
+                if (snap.outcome == ProtectedOutcome.EXPIRED || snap.outcome == ProtectedOutcome.STORAGE ||
+                    snap.outcome == ProtectedOutcome.CLEANUP_UNCERTAIN) {
+                    onFailure?.invoke(ticket, protectedFailureCode(snap.outcome))
+                    onFailure = null
+                }
+                if (snap.retryDelayMs > 0L) return
                 onAction(snap)
                 val retiring = snap.action == retireAction
                 if (retiring && (snap.flags and releasePendingFlag) != 0) return

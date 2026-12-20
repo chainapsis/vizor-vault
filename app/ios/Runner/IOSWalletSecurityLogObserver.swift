@@ -72,7 +72,7 @@ final class IOSWalletSecurityLogObserver {
   }
 
   /// The admitted native setup invokes this once after durable completion.
-  func recordCompletedSetup(mode: IOSRecoverySession.Mode) {
+  func recordCompletedSetup(mode: IOSRecoveryMode) {
     guard let bridge else { return }
     let source = mode == .create ? VAULT_SECURITY_SOURCE_SETUP_CREATED : VAULT_SECURITY_SOURCE_SETUP_RESTORED
     _ = event(VAULT_SECURITY_EVENT_RECORD, facts: bridge.securityLogFacts(), arg: UInt64(source),

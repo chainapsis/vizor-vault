@@ -35,20 +35,15 @@ final class IOSVaultCoordinator {
   private let lifecycle = OperationLifecycle()
   private var viewingBootstrap: ViewingBootstrapState = .unattempted
   private(set) lazy var protectedRelay = IOSRustProtectedRelay(
-    worker: worker,
     effects: .init(
-      acquireRoot: { [weak self] in
-        guard let self else { throw IOSVaultFailure.unavailable }
-        let owner = try self.storageGate.reserveOwner()
-        do {
-          let use = try owner.acquireUse()
-          return (owner, use)
-        } catch {
-          owner.close(); throw error
-        }
-      },
       applyResult: { [weak self] result in self?.lifecycleDriver.apply(result) },
-      wake: { [weak self] in _ = self?.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) }
+      wake: { [weak self] in _ = self?.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) },
+      observeOutcome: { [weak self] ticket, outcome in
+        let fault = outcome == VAULT_PROTECTED_OUTCOME_STORAGE || outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+        guard fault || outcome == VAULT_PROTECTED_OUTCOME_EXPIRED else { return }
+        if fault { self?.storageGate.block() }
+        DispatchQueue.main.async { self?.protectedFailed(ticket, fault ? .storage : .expired) }
+      }
     ))
   private var networkActivation: NetworkActivation?
 
@@ -278,9 +273,6 @@ final class IOSVaultCoordinator {
           [weak self, weak scope] snap in
           if snap.outcome != VAULT_PROTECTED_OUTCOME_NONE, let scope, self?.networkActivation === scope {
             self?.resumeNetworkActivation(active: false)
-          }
-          if snap.outcome == VAULT_PROTECTED_OUTCOME_STORAGE || snap.outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN {
-            self?.storageGate.block()
           }
         }
         guard begun.status == 0, begun.ticket == work.ticket, begun.reply == VAULT_PROTECTED_OUTCOME_NONE else {

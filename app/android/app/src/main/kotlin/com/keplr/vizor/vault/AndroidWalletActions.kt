@@ -229,6 +229,8 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             result.error(androidVaultChannelCode(protectedFailureCode(begun.reply)), null, null)
             return
         }
+        revealWork.protectedDeadline = true
+        relay.onFailure = { ticket, code -> activity.window.decorView.post { activity.nativeVault.protectedFailed(ticket, code) } }
         scope = try { reserveScope(ScopeKind.ACCOUNT, id, Admit.OWNED, existingWork = revealWork) }
             catch (error: Exception) {
                 relay.close()

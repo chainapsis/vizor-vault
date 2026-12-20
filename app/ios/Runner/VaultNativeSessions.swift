@@ -36,7 +36,6 @@ protocol IOSVaultNativeSessions {
   func networkWalletRemoved() -> UInt32
   func viewingStatus() -> UInt32
   func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32
-  func abortDraft(_ token: VaultNativeToken) -> UInt32
   func cancelHandle(_ handle: VaultNativeToken) -> UInt32
   func reset() -> Bool
   func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultNativeLeaseResult

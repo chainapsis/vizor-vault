@@ -256,7 +256,7 @@ pub(super) fn contracts(root: &Path) {
         let mut align = 4;
         writeln!(kt, "\ninternal data class {name}Packet(").unwrap();
         // Android consumes only phase/refusal from FlowSnapshot as a single jlong.
-        let cfg = if *name == "FlowSnapshot" {
+        let cfg = if matches!(*name, "FlowSnapshot" | "ProtectedSnapshot") {
             "#[cfg(test)]\n    "
         } else {
             ""

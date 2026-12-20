@@ -149,7 +149,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     override fun lifecycleFacts(): Int {
         val gate = AndroidVaultStorageGate.process
         fun bit(fact: Int, set: Boolean) = if (set) fact else 0
-        return activity.admissionFacts() or bit(AdmissionFact.FOREGROUND, activity.userCanLock()) or
+        return activity.osLifecycleFacts() or bit(AdmissionFact.FOREGROUND, activity.userCanLock()) or
             bit(AdmissionFact.ROOT_REGISTERED, gate.currentOwner?.let(privateWorkEffects::ownsRoot) == true) or
             bit(AdmissionFact.EXCLUSIVE, gate.removalPending || gate.hasObservations) or
             bit(AdmissionFact.UNREGISTERED, credentialOperations?.hasPrivateWork == true && !privateWorkEffects.hasWork) or
@@ -248,6 +248,8 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             result.error(androidVaultChannelCode(protectedFailureCode(begun.reply)), null, null)
             return
         }
+        switchWork.protectedDeadline = true
+        relay.onFailure = { ticket, code -> activity.window.decorView.post { activity.nativeVault.protectedFailed(ticket, code) } }
         fun advance(step: Int) = relay.step(step, SwitchStepStatus.OK).acceptedFor(relay.ticket)
         val scope = try { reserveScope(ScopeKind.NETWORK, credentialAdmission.operation, Admit.OWNED, existingWork = switchWork) }
             catch (error: Exception) {
@@ -339,7 +341,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             activity.nativeVault.cancel { cleanup ->
                 if (cleanup.isFailure) finish(VaultFailure(VaultFailureCode.STORAGE))
             }
-        }) } catch (failure: Exception) {
+        }, sharedWork = switchWork) } catch (failure: Exception) {
             finish(failure); return
         }
         probeExecutor.execute {

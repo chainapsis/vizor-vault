@@ -79,6 +79,8 @@
 		C016CA014C00000100000002 /* QRCameraRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016CA014C00000200000002 /* QRCameraRegistration.swift */; };
 		7D5345414C00000100000003 /* VaultStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000003 /* VaultStore.swift */; };
 		EA3D726D4C00000100000003 /* VaultOperationLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA3D726D4C00000200000003 /* VaultOperationLifecycle.swift */; };
+		F930AE114C00000100000003 /* VaultSelectedRead.swift in Sources */ = {isa = PBXBuildFile; fileRef = F930AE114C00000200000003 /* VaultSelectedRead.swift */; };
+		F930AE124C00000100000003 /* VaultOperationDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = F930AE124C00000200000003 /* VaultOperationDelivery.swift */; };
 		C016BA454C00000100000003 /* VaultProtectedRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016BA454C00000200000003 /* VaultProtectedRequests.swift */; };
 		C016BA414C00000100000003 /* VaultProtectedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016BA414C00000200000003 /* VaultProtectedStore.swift */; };
 		C016BA424C00000100000003 /* VaultOperationOwners.swift in Sources */ = {isa = PBXBuildFile; fileRef = C016BA424C00000200000003 /* VaultOperationOwners.swift */; };
@@ -126,6 +128,7 @@
 		7D5345414C00000100000055 /* testnet-manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000055 /* testnet-manifest.json */; };
 		7D5345414C00000100000007 /* RecoverySession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000007 /* RecoverySession.swift */; };
 		7D5345414C00000100000008 /* RecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000008 /* RecoveryTests.swift */; };
+		E04D12824C00000100000008 /* DraftInputFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = E04D12824C00000200000008 /* DraftInputFixture.swift */; };
 		7D5345414C00000100000009 /* RecoverySubmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000009 /* RecoverySubmission.swift */; };
 		7D5253544F574E4552000001 /* RecoveryOwner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5253544F574E4552000002 /* RecoveryOwner.swift */; };
 		7D5345414C0000010000000A /* NativeSecretPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000A /* NativeSecretPresentation.swift */; };
@@ -259,6 +262,8 @@
 		C016CA014C00000200000002 /* QRCameraRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCameraRegistration.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000003 /* VaultStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultStore.swift; sourceTree = "<group>"; };
 		EA3D726D4C00000200000003 /* VaultOperationLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultOperationLifecycle.swift; sourceTree = "<group>"; };
+		F930AE114C00000200000003 /* VaultSelectedRead.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultSelectedRead.swift; sourceTree = "<group>"; };
+		F930AE124C00000200000003 /* VaultOperationDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultOperationDelivery.swift; sourceTree = "<group>"; };
 		C016BA454C00000200000003 /* VaultProtectedRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultProtectedRequests.swift; sourceTree = "<group>"; };
 		C016BA414C00000200000003 /* VaultProtectedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultProtectedStore.swift; sourceTree = "<group>"; };
 		C016BA424C00000200000003 /* VaultOperationOwners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultOperationOwners.swift; sourceTree = "<group>"; };
@@ -313,6 +318,7 @@
 		7D5345414C00000200000055 /* testnet-manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault-v2/testnet/testnet-manifest.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000007 /* RecoverySession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySession.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000008 /* RecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryTests.swift; sourceTree = "<group>"; };
+		E04D12824C00000200000008 /* DraftInputFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftInputFixture.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000009 /* RecoverySubmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySubmission.swift; sourceTree = "<group>"; };
 		7D5253544F574E4552000002 /* RecoveryOwner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryOwner.swift; sourceTree = "<group>"; };
 		7D5345414C0000020000000A /* NativeSecretPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSecretPresentation.swift; sourceTree = "<group>"; };
@@ -394,6 +400,7 @@
 				F202612030000000200000004 /* AppPrivacyCoverTests.swift */,
 				F202612090000000200000002 /* ScreenshotShieldTests.swift */,
 				7D5345414C00000200000008 /* RecoveryTests.swift */,
+				E04D12824C00000200000008 /* DraftInputFixture.swift */,
 				7D4D57414C00000200000003 /* MultiWalletTests.swift */,
 				5F01A9A28EC60479198220A1 /* KeyboardToolbarHandlerTests.swift */,
 				7DB10B010000000200000002 /* RustCredentialUnlockTests.swift */,
@@ -418,6 +425,7 @@
 			isa = PBXGroup;
 			children = (
 				86B51BC9965DFE35BBBAE3CF /* IOSAppE2E.swift */,
+				7D5345414C00000200000007 /* RecoverySession.swift */,
 				A84C11F010174A2B8C2A0002 /* IOSSigningFaultE2E.swift */,
 				0938C3F9644F4C6CB38D71D8 /* IOSCurrentSharedPairingE2E.swift */,
 			);
@@ -532,6 +540,8 @@
 				7D5345434C00000200000001 /* WalletSecurityLog.swift */,
 				7D5345414C00000200000003 /* VaultStore.swift */,
 				EA3D726D4C00000200000003 /* VaultOperationLifecycle.swift */,
+				F930AE114C00000200000003 /* VaultSelectedRead.swift */,
+				F930AE124C00000200000003 /* VaultOperationDelivery.swift */,
 				C016BA454C00000200000003 /* VaultProtectedRequests.swift */,
 				C016BA414C00000200000003 /* VaultProtectedStore.swift */,
 				C016BA424C00000200000003 /* VaultOperationOwners.swift */,
@@ -556,7 +566,6 @@
 				7D5345414C0000020000000A /* NativeSecretPresentation.swift */,
 				7D5345414C00000200000009 /* RecoverySubmission.swift */,
 				F202612030000000200000001 /* SetupFlow.swift */,
-				7D5345414C00000200000007 /* RecoverySession.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -843,6 +852,7 @@
 				F202612030000000100000004 /* AppPrivacyCoverTests.swift in Sources */,
 				F202612090000000100000002 /* ScreenshotShieldTests.swift in Sources */,
 				7D5345414C00000100000008 /* RecoveryTests.swift in Sources */,
+				E04D12824C00000100000008 /* DraftInputFixture.swift in Sources */,
 				7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */,
 				83CDED8BEC3CEBD072706EBC /* KeyboardToolbarHandlerTests.swift in Sources */,
 				7DB10B010000000100000002 /* RustCredentialUnlockTests.swift in Sources */,
@@ -909,6 +919,8 @@
 				7D5345434C00000100000001 /* WalletSecurityLog.swift in Sources */,
 				7D5345414C00000100000003 /* VaultStore.swift in Sources */,
 				EA3D726D4C00000100000003 /* VaultOperationLifecycle.swift in Sources */,
+				F930AE114C00000100000003 /* VaultSelectedRead.swift in Sources */,
+				F930AE124C00000100000003 /* VaultOperationDelivery.swift in Sources */,
 				C016BA454C00000100000003 /* VaultProtectedRequests.swift in Sources */,
 				C016BA414C00000100000003 /* VaultProtectedStore.swift in Sources */,
 				C016BA424C00000100000003 /* VaultOperationOwners.swift in Sources */,

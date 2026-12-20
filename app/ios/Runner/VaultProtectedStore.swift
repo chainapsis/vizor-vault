@@ -87,14 +87,12 @@ final class IOSVaultDisplayBuffer {
 /// A viewing handle has no spending authority. Its protected-read owner keeps
 /// exact cleanup responsibility until the native camera/review owner takes it.
 enum IOSVaultReadResult {
-  case created
   case inventory(IOSVaultInventoryObservation)
   case display(IOSVaultDisplayBuffer)
   case phrase(IOSPhraseWords)
   case signingRoundReview(IOSSigningRoundReview)
   case signingRoundResponse(IOSNativeHandle<VaultRoundResponseHandle>)
   case viewingPrepared(IOSViewingInstallOwner, IOSVaultInventoryObservation)
-  case creationViewingPrepared(IOSViewingInstallOwner)
 
   func closePresentation(_: IOSVaultCoordinator.StoreAccess) {
     if case .display(let buffer) = self { buffer.close() }
@@ -102,7 +100,6 @@ enum IOSVaultReadResult {
     if case .signingRoundReview(let review) = self { review.close() }
     if case .signingRoundResponse(let response) = self { response.close() }
     if case .viewingPrepared(let owner, _) = self { owner.cancel() }
-    if case .creationViewingPrepared(let owner) = self { owner.cancel() }
   }
 }
 
@@ -518,7 +515,6 @@ private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
   func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
     vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
   }
-  func abortDraft(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
   func cancelHandle(_ handle: VaultNativeToken) -> UInt32 { vault_native_cancel_handle(handle) }
   func reset() -> Bool { IOSNativeOwner.reset() }
 }

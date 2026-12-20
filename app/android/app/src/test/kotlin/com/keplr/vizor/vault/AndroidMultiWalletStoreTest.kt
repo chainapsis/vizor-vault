@@ -1257,7 +1257,7 @@ class AndroidMultiWalletStoreTest {
             gate.reserveOwner().close()
         }
 
-        private fun createStore() = AndroidMultiWalletStore(
+        private fun createStore() = DraftStoreFixture(
             activity,
             owner,
             keys,

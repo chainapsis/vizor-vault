@@ -308,8 +308,6 @@ open class MainActivity : FlutterActivity() {
             walletId.fill(0)
         }
     }
-    internal open fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative =
-        DirectRecoveryNative(resetIfOwned)
     internal open fun resetNativeOwner(): Boolean = NativeBridge.resetOwner()
     internal open fun inspectNativeInventory(): AndroidVaultInventory = MultiWalletInventory.read(this)
     internal open fun inspectNativeCapacityReached(): Boolean =
@@ -418,6 +416,8 @@ open class MainActivity : FlutterActivity() {
             phraseStarting || accountDisplayId != null || accountRevealId != null
     internal val previewPending get() = scanSession.addressPrivacyPending || scanSession.unifiedPrivacyPending
     internal fun admissionFacts(): Int = admissionFacts(nativeOperationActive)
+    // Lock joins actual OS owners. Never report a Rust fault as an unregistered OS worker.
+    internal fun osLifecycleFacts(): Int = admissionFacts(otherNativeOperationActive)
 
     // Rust tracks the credential itself. Only this same unlock's final READ
     // may proceed while its completed credential is waiting for the reply.

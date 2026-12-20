@@ -8,17 +8,13 @@ enum IOSSetupBackupAction: String {
   case revealWords, showWordsAgain, beginQuiz, save, resumeDisplay
 }
 
-enum IOSSetupQuizState {
-  case ready(round: Int, triesLeft: Int), confirmed, exhausted
-}
-
 /// Public UI correlation only. Custody tokens, credentials and word data are
 /// owned by the native recovery presentation and never enter these maps.
 struct IOSSetupFlowRequest {
   let id: String
   let generation: Int64?
   let revision: Int64?
-  let mode: IOSRecoverySession.Mode?
+  let mode: IOSRecoveryMode?
   let method: IOSWalletCredentialMethod?
   let useBiometrics: Bool?
   let action: IOSSetupBackupAction?
@@ -39,7 +35,7 @@ struct IOSSetupFlowRequest {
           integer(source["version"]) == 1,
           let id = source["id"] as? String, id.utf8.count == 64,
           id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
-    var mode: IOSRecoverySession.Mode?
+    var mode: IOSRecoveryMode?
     var method: IOSWalletCredentialMethod?
     var biometrics: Bool?
     var action: IOSSetupBackupAction?
@@ -96,7 +92,7 @@ final class IOSSetupFlowOwner {
   let id: String
   let generation: Int64
   var ticket: UInt64 { work.ticket }
-  private let mode: IOSRecoverySession.Mode
+  private let mode: IOSRecoveryMode
   private let lifecycle: IOSLifecycleDriver?
   private let capability: IOSVaultBiometrics.SetupCapability
   private let idle: IOSIdlePreferenceController
@@ -114,7 +110,8 @@ final class IOSSetupFlowOwner {
   private var quizReadAnsweredLocal = false
   private var effectsReported = false
   private var settledLocal = false
-  var isSettled: Bool { settledLocal }
+  private var waitingForAddition = false
+  var isSettled: Bool { settledLocal && !waitingForAddition }
   private var beginRefused = false
   private var quizWakeOwner: String { "setupQuiz:\(id):\(generation)" }
   private var rawSnapshot: VaultSetupSnapshot { vault_setup_snapshot(ticket) }
@@ -147,13 +144,7 @@ final class IOSSetupFlowOwner {
       && (s.flags & VAULT_SETUP_FLAG_CREDENTIAL_REWOUND) == 0
       && pendingContinue != nil
   }
-  var cancellationAllowsAdditionRetry: Bool {
-    let s = rawSnapshot
-    return (s.phase == VAULT_SETUP_PHASE_CANCELLED || s.outcome == VAULT_SETUP_OUTCOME_CANCELLED)
-      && s.cleanup != 2
-  }
-
-  init(work: IOSPrivateWorkRegistration, id: String, generation: Int64, mode: IOSRecoverySession.Mode,
+  init(work: IOSPrivateWorkRegistration, id: String, generation: Int64, mode: IOSRecoveryMode,
        lifecycle: IOSLifecycleDriver? = nil,
        credentialChildTicket: @escaping () -> UInt64 = { 0 },
        capability: IOSVaultBiometrics.SetupCapability,
@@ -182,7 +173,14 @@ final class IOSSetupFlowOwner {
   func drain(workHandler: ((VaultSetupWork) -> Void)? = nil) {
     precondition(Thread.isMainThread)
     let snap = rawSnapshot
-    guard snap.ticket == ticket, snap.retry_delay_ms == 0, snap.action != 0 else { return }
+    guard snap.ticket == ticket, snap.retry_delay_ms == 0 else { return }
+    if waitingForAddition {
+      waitingForAddition = false
+      lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+      deliverTerminal(snapshot)
+      return
+    }
+    guard snap.action != 0 else { return }
     let now = IOSMonotonicClock.milliseconds()
     if (snap.action & VAULT_SETUP_ACTION_PROMPT) != 0 {
       lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
@@ -244,8 +242,6 @@ final class IOSSetupFlowOwner {
     }
   }
 
-  func reportCurrentPhase() -> Bool { work.phase(VAULT_WORK_PHASE_RETAINED) }
-
   func suspendDisplay() {
     let s = rawSnapshot
     guard !isTerminal,
@@ -259,12 +255,11 @@ final class IOSSetupFlowOwner {
     !isTerminal && displaySuspended && request.id == id && request.generation == generation
   }
 
-  func resumeDisplay(_ request: IOSSetupFlowRequest,
-                     refresh: () throws -> IOSSetupQuizState?, reply: Reply) throws {
+  func resumeDisplay(_ request: IOSSetupFlowRequest, reply: Reply) throws {
     guard work.live, matches(request), let old = request.revision, old > 0 else {
       throw IOSVaultFailure.cancelled
     }
-    _ = try refresh()
+    guard rawSnapshot.permitted_actions & (1 << VAULT_SETUP_COMMAND_RESUME_DISPLAY) != 0 else { throw IOSVaultFailure.cancelled }
     let res = vault_setup_action(ticket, VAULT_SETUP_COMMAND_RESUME_DISPLAY,
       UInt32(old), 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND)
     lifecycle?.apply(res)
@@ -281,10 +276,14 @@ final class IOSSetupFlowOwner {
       && request.id == id && request.generation == generation && request.revision == Int64(s.public_revision)
   }
 
-  func deliveredWords(_ request: IOSWordDisplayRequest) {
-    guard matchesWords(request) else { return }
-    lifecycle?.apply(vault_setup_action(ticket, VAULT_SETUP_COMMAND_ADVANCE_WORDS,
-      UInt32(request.revision ?? 0), 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
+  func finishDisplayRead(_ item: VaultSetupWork, packet: IOSWordDisplayPacket) throws {
+    let result = vault_setup_work_done(ticket, item.work, VAULT_SETUP_WORK_RESULT_OK,
+      item.revision, nil, 0, IOSMonotonicClock.milliseconds())
+    lifecycle?.apply(result)
+    guard result.status == 0, result.ticket == ticket, result.reply == VAULT_SETUP_OUTCOME_NONE else {
+      packet.close()
+      throw IOSVaultFailure.cancelled
+    }
   }
 
   func displayReadStarted(_ request: IOSWordDisplayRequest) {
@@ -297,7 +296,18 @@ final class IOSSetupFlowOwner {
     idle.beginSecret(owner: quizWakeOwner)
   }
 
-  func continuedWords(_ request: IOSWordDisplayRequest) {}
+  /// Called only after the OS borrow has closed and its buffer has been erased.
+  func advanceDisplay(_ request: IOSWordDisplayRequest) -> Bool {
+    let quiz = request.round != nil
+    guard quiz ? matchesQuiz(request) && quizReadAnsweredLocal : matchesWords(request) else { return false }
+    let command = quiz ? VAULT_SETUP_COMMAND_ADVANCE_QUIZ : VAULT_SETUP_COMMAND_ADVANCE_WORDS
+    let result = vault_setup_action(ticket, command, UInt32(request.revision ?? 0), 0,
+      IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND)
+    lifecycle?.apply(result)
+    guard result.status == 0, result.ticket == ticket, result.reply == VAULT_SETUP_OUTCOME_NONE else { return false }
+    quizReadAnsweredLocal = false
+    return true
+  }
 
   func matchesQuiz(_ request: IOSWordDisplayRequest) -> Bool {
     let s = rawSnapshot
@@ -306,19 +316,16 @@ final class IOSSetupFlowOwner {
       && request.revision == Int64(s.public_revision) && request.round == Int64(s.round)
   }
 
-  func reserveQuizAnswer(_ request: IOSWordDisplayRequest) throws {
-    guard matchesQuiz(request), !quizReadAnsweredLocal else { throw IOSVaultFailure.cancelled }
+  func chooseQuiz(_ request: IOSWordDisplayRequest, slot: Int64) throws -> (correct: Bool, triesLeft: Int) {
+    guard matchesQuiz(request), !quizReadAnsweredLocal, (1...5).contains(slot) else { throw IOSVaultFailure.cancelled }
+    let result = vault_setup_action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, UInt32(request.revision ?? 0),
+      UInt64(slot - 1), IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND)
+    lifecycle?.apply(result)
+    guard result.status == 0, result.ticket == ticket,
+          result.reply == VAULT_SETUP_OUTCOME_CHOICE_CORRECT || result.reply == VAULT_SETUP_OUTCOME_CHOICE_WRONG
+      else { throw IOSVaultFailure.cancelled }
     quizReadAnsweredLocal = true
-  }
-
-  func publishQuiz(_ state: IOSSetupQuizState, advancing: Bool = false) throws {
-    quizReadAnsweredLocal = false
-    if advancing {
-      lifecycle?.apply(vault_setup_action(ticket, VAULT_SETUP_COMMAND_ADVANCE_QUIZ,
-        rawSnapshot.revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
-    }
-    let reply = pendingContinue; pendingContinue = nil
-    reply?(snapshot)
+    return (result.reply == VAULT_SETUP_OUTCOME_CHOICE_CORRECT, Int(rawSnapshot.tries_left))
   }
 
   func noteQuizFailure(_ value: IOSVaultFailure) {
@@ -356,15 +363,16 @@ final class IOSSetupFlowOwner {
       guard rawSnapshot.permitted_actions & (1 << cmd) != 0 else { throw IOSVaultFailure.invalidInput }
       admitted()
       pendingContinue = reply
-      if action == .revealWords || action == .showWordsAgain {
-        lifecycle?.apply(vault_setup_action(ticket, cmd, UInt32(rev), 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
-        let cb = pendingContinue; pendingContinue = nil
-        cb?(snapshot)
-        return
-      }
-      lifecycle?.apply(vault_setup_action(ticket, cmd, UInt32(rev), 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
       do {
         try continueBackup(action)
+        let result = vault_setup_action(ticket, cmd, UInt32(rev), 0,
+          IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND)
+        lifecycle?.apply(result)
+        guard result.status == 0, result.ticket == ticket, result.reply == VAULT_SETUP_OUTCOME_NONE
+          else { throw IOSVaultFailure.cancelled }
+        if action == .save { acceptedCreateSave = true }
+        let cb = pendingContinue; pendingContinue = nil
+        cb?(snapshot)
       } catch { interrupt((error as? IOSVaultFailure) ?? .native) }
       return
     }
@@ -402,7 +410,6 @@ final class IOSSetupFlowOwner {
     reply?(["version": 1, "id": id, "generation": generation, "revision": revision, "status": "rewound"])
   }
 
-  func acceptCreateSave() { acceptedCreateSave = true }
 
   func presentBackup(_ next: IOSSetupBackupPhase) {
     precondition(Thread.isMainThread)
@@ -413,7 +420,7 @@ final class IOSSetupFlowOwner {
   func awaitCompletion(_ request: IOSSetupFlowRequest, reply: @escaping Reply) throws {
     precondition(Thread.isMainThread)
     guard matches(request), request.revision != nil, acceptedCreateSave else { throw IOSVaultFailure.invalidInput }
-    if isTerminal { reply(snapshot); return }
+    if isSettled { reply(snapshot); return }
     guard completionWaiter == nil else { throw IOSVaultFailure.busy }
     completionWaiter = reply
   }
@@ -421,15 +428,16 @@ final class IOSSetupFlowOwner {
   func awaitTermination(_ request: IOSSetupFlowRequest, reply: @escaping Reply) throws {
     precondition(Thread.isMainThread)
     guard matches(request) else { throw IOSVaultFailure.invalidInput }
-    if isTerminal { reply(snapshot); return }
+    if isSettled { reply(snapshot); return }
     guard terminationWaiter == nil else { throw IOSVaultFailure.busy }
     terminationWaiter = reply
   }
 
   func cancel(reply: @escaping Reply) {
     precondition(Thread.isMainThread)
-    guard !settledLocal else { reply(snapshot); return }
+    guard !isSettled else { reply(snapshot); return }
     cancellationWaiters.append(reply)
+    if waitingForAddition { return }
     if !isTerminal {
       lifecycle?.apply(vault_setup_action(ticket, VAULT_SETUP_COMMAND_CANCEL,
         rawSnapshot.revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
@@ -455,9 +463,11 @@ final class IOSSetupFlowOwner {
       if case .failure(.storage) = result { fault = UInt32(VAULT_FACT_CLEANUP_FAULT) } else { fault = 0 }
       lifecycle?.apply(vault_setup_effects_done(ticket, fault, IOSMonotonicClock.milliseconds()))
     }
-    let final = snapshot
-    if !beginRefused, let r = lifecycle?.send(VAULT_LIFECYCLE_SETUP_FLOW_END, ticket) { lifecycle?.apply(r) }
-    deliverTerminal(final)
+    if !beginRefused { lifecycle?.send(VAULT_LIFECYCLE_SETUP_FLOW_END, ticket) }
+    // A cancelled addition can still be renewing its one-use setup permission.
+    // Rust schedules the wake and publishes a fresh revision after that decision.
+    waitingForAddition = rawSnapshot.retry_delay_ms != 0
+    if !waitingForAddition { deliverTerminal(snapshot) }
   }
 
   private func deliverTerminal(_ final: Snapshot) {

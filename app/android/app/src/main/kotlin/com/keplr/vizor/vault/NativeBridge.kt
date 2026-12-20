@@ -115,13 +115,6 @@ internal object NativeBridge {
     external fun networkSwitchCancel(token: ByteArray): Int
 
     // Rust-owned protected slot, network switch, and reveal coordinators.
-    external fun protectedBegin(ticket: Long, intent: Int, nowMs: Long, facts: Int): ByteArray?
-    external fun protectedSnapshot(ticket: Long): ByteArray?
-    external fun protectedBeginWork(ticket: Long, commitSent: Int, nowMs: Long): ByteArray?
-    external fun protectedWorkDone(ticket: Long, result: Int, nowMs: Long): ByteArray?
-    external fun protectedCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
-    external fun protectedAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
-    external fun protectedIsSlotFree(): Int
     external fun protectedSwitchBegin(ticket: Long, target: Int, nowMs: Long, facts: Int): ByteArray?
     external fun protectedSwitchSnapshot(ticket: Long): ByteArray?
     external fun protectedSwitchStep(ticket: Long, step: Int, status: Int, nowMs: Long): ByteArray?

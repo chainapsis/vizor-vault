@@ -213,10 +213,6 @@ enum IOSWalletNative {
                             authorization: Data = Data(), kind: Data) throws -> IOSWalletReply {
     try invoke(2, root: root, field5: clock, field6: authorization, field7: kind)
   }
-  static func reserveRead(root: UnsafeBufferPointer<UInt8>, intent: UnsafeBufferPointer<UInt8>,
-                          clock: Data, session: Data, kind: Data) throws -> IOSWalletReply {
-    try invoke(2, root: root, field4: intent, field5: clock, field6: session, field7: kind)
-  }
   static func probe(root: UnsafeBufferPointer<UInt8>, pin: UnsafeBufferPointer<UInt8>,
                     material: UnsafeBufferPointer<UInt8>, clock: Data, token: Data) throws -> IOSWalletReply {
     try invoke(3, root: root, field3: pin, field4: material, field5: clock, field6: token)
@@ -256,7 +252,10 @@ enum IOSWalletNative {
   }
   static func selectionSession() throws -> IOSWalletReply { try invoke(15) }
   static func capacityHint() throws -> IOSWalletReply { try invoke(16) }
+  #if DEBUG
   static func beginAdditionTransfer() throws -> IOSWalletReply { try invoke(17) }
+  #endif
+
   static func claimAdditionRecovery() throws -> IOSWalletReply { try invoke(18) }
   static func selectedWalletSummary(session: Data) throws -> IOSWalletReply {
     try invoke(21, field6: session)
@@ -807,16 +806,6 @@ final class IOSMultiWalletStore {
     }
   }
 
-  private func validateStoredRoot(
-    _ root: UnsafeBufferPointer<UInt8>, clockValue: Data = Data()
-  ) throws {
-    let checked = try IOSWalletNative.validate(root: root, clock: clockValue)
-    defer { checked.close() }
-    guard checked.outcome == IOSWalletOutcome.ok.rawValue else {
-      throw IOSVaultFailure.custodyCorrupt
-    }
-  }
-
   private func requireDocument() throws {
     let observed = try observe(1)
     if observed.flags & 0x02 != 0 { return }
@@ -1149,6 +1138,7 @@ final class IOSMultiWalletStore {
     return policy
   }
 
+  #if DEBUG
   /// Durably settle one duplicate check, returning an exact process-local
   /// continuation. An interactive setup keeps no raw PIN or Root64 after this call.
   func authorizeDraftPIN(
@@ -1229,6 +1219,7 @@ final class IOSMultiWalletStore {
       throw primaryFailure
     }
   }
+  #endif
 
   /// Executes one Rust-ordered `VAULT_SETUP_WORK_*` step and returns `(status, bytes)`.
   /// Native never chooses the next step or folds a settlement byte into failure.
@@ -1531,29 +1522,12 @@ final class IOSMultiWalletStore {
     }
   }
 
-  /// Transfers the exact selected-wallet action into Rust's post-lock setup
-  /// permission. A pending reply only polls the switch started by this call;
-  /// every other refusal is terminal and cannot begin a replacement intent.
-  func beginAdditionTransfer(current: () -> Bool) throws {
+  #if DEBUG
+  func additionFixtureDeadline() throws -> TimeInterval {
     try requireStorage()
-    let deadline = IOSMonotonicClock.now() + ackDeadline
-    while true {
-      guard current() else { throw IOSVaultFailure.cancelled }
-      let reply = try IOSWalletNative.beginAdditionTransfer()
-      let outcome = IOSWalletOutcome(rawValue: reply.outcome)
-      reply.close()
-      guard let outcome else { throw IOSVaultFailure.storage }
-      switch outcome {
-      case .ok: return
-      case .pending where IOSMonotonicClock.now() < deadline:
-        Thread.sleep(forTimeInterval: 0.01)
-      case .pending:
-        throw IOSVaultFailure.storage
-      default:
-        throw Self.failure(for: outcome)
-      }
-    }
+    return IOSMonotonicClock.now() + ackDeadline
   }
+  #endif
 
   /// Claims the one pending Rust setup permission for this occupied-store
   /// recovery entry. Rust remains the authority for later kind-6 reservation.

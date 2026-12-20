@@ -757,11 +757,7 @@ extension NativeBridge {
     // S6d rule (a): begin the Rust protected slot BEFORE acquiring VAULT_FACT_ROOT.
     let relay = routing.rustProtectedRelay
     let plain = revealIntent == VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL
-    let slotStart = relay.beginReveal(ticket: slotTicket, intent: revealIntent, facts: facts) { [weak self] snap in
-          if snap.outcome == VAULT_PROTECTED_OUTCOME_STORAGE || snap.outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN {
-            self?.storageGate.block()
-          }
-        }
+    let slotStart = relay.beginReveal(ticket: slotTicket, intent: revealIntent, facts: facts) { _ in }
     func cancelSlot() {
       _ = relay.cancelReveal(ticket: slotTicket, reason: VAULT_PROTECTED_REASON_USER)
     }
