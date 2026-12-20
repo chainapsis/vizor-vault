@@ -1979,6 +1979,10 @@ typedef struct VaultSetupWork {
 } VaultSetupWork;
 VaultSetupSnapshot vault_setup_snapshot(uint64_t ticket);
 VaultSetupWork vault_setup_work(uint64_t ticket);
+VaultSetupWork vault_setup_work_native(uint64_t ticket);
+VaultMobileBuffer vault_setup_save(uint64_t ticket, uint32_t revision,
+    uint32_t work, const uint8_t *root, size_t root_len,
+    const uint8_t *os, size_t os_len);
 VaultLifecycleResult vault_setup_begin(uint64_t ticket, uint32_t mode,
     uint64_t now_ms, uint32_t facts);
 VaultLifecycleResult vault_setup_action(uint64_t ticket, uint32_t action,

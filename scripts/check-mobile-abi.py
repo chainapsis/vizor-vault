@@ -816,6 +816,10 @@ def check_setup_abi(library):
     functions = {
         "vault_setup_snapshot": ([ctypes.c_uint64], SetupSnapshot),
         "vault_setup_work": ([ctypes.c_uint64], SetupWork),
+        "vault_setup_work_native": ([ctypes.c_uint64], SetupWork),
+        "vault_setup_save": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
+                              pointer, ctypes.c_size_t, pointer, ctypes.c_size_t],
+                             Buffer),
         "vault_setup_begin": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64,
                                ctypes.c_uint32], LifecycleResult),
         "vault_setup_action": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint32,
@@ -850,6 +854,9 @@ def check_setup_abi(library):
     assert (unknown.ticket, unknown.phase, unknown.action, unknown.revision,
             unknown.outcome, unknown.retry_delay_ms) == (0, 0, 0, 0, 0, 0)
     assert library.vault_setup_work(0xDEAD).status == 2
+    assert library.vault_setup_work_native(0xDEAD).status == 2
+    save_empty = library.vault_setup_save(0xDEAD, 1, 6, None, 0, None, 0)
+    assert save_empty.len == 0 and not save_empty.data
     assert library.vault_setup_ack(0xDEAD, 1).status == 0
     assert library.vault_setup_action(0xDEAD, 1, 1, 0, 1_000_000, 1).reply == 16  # ABSENT
     assert library.vault_setup_erased(0xDEAD, 1, 0, 1, 1_000_000).reply == 16

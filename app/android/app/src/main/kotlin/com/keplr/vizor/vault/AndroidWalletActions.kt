@@ -557,13 +557,8 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
     ) {
         probeExecutor.execute {
             val locked = try {
-                var ok = WalletNative.lock()
-                val deadline = android.os.SystemClock.elapsedRealtime() + VaultLimits.PROTECTED_ACTION_MS
-                while (!ok && android.os.SystemClock.elapsedRealtime() < deadline) {
-                    Thread.sleep(10)
-                    ok = WalletNative.lock()
-                }
-                if (ok) Result.success(Unit) else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+                WalletNative.lockUntilSettled()
+                Result.success(Unit)
             } catch (_: Exception) { Result.failure(VaultFailure(VaultFailureCode.STORAGE)) }
             activity.runOnUiThread {
                 if (inspectionInterrupted(requestEpoch, result)) return@runOnUiThread

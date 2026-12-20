@@ -17,7 +17,7 @@ internal sealed class VaultOperationExecution(
     protected fun start(
         intent: Intent, completion: (Result<ByteArray?>) -> Unit,
         reserved: Reservation? = null,
-        deadline: Long = scheduler.now() + VaultLimits.PROTECTED_ACTION_MS,
+        deadline: Long = protectedActionDeadline(scheduler.now()) ?: Long.MIN_VALUE,
     ): Boolean {
         if (hasCleanupFault || cleanupsPending != 0 ||
             phraseDisplay != null || sessionState().closePending) {

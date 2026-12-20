@@ -371,8 +371,8 @@ extension NativeBridge {
             }
             guard controller.isCurrent else { throw IOSVaultFailure.cancelled }
           },
-          workExecutor: { kind, rev, input, done in
-            committer.executeRustSetupWork(work: kind, input: input, mode: mode, completion: done)
+          workExecutor: { ticket, kind, rev, input, done in
+            committer.executeRustSetupWork(ticket: ticket, revision: rev, work: kind, input: input, completion: done)
           },
           cancel: { controller.close() })
         owner.requireRootDrain()

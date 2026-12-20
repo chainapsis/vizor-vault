@@ -218,9 +218,12 @@ final class IOSVaultCoordinator {
     catch { completion(.failure((error as? IOSVaultFailure) ?? .busy)); return }
     let admissionFacts = facts ?? (lifetime.admissionFailure == nil ? VAULT_FACT_FOREGROUND : 0)
     diagnostics?.mark("inventory")
+    guard let deadline = IOSProtectedAction.deadline(now: now()) else {
+      root.close(); completion(.failure(.expired)); return
+    }
     let scope = NetworkActivation(
       target: target, owner: root, epoch: vault_network_state().epoch,
-      selectionSession: expectedSelectionSession, current: current, deadline: now() + IOSProtectedAction.seconds)
+      selectionSession: expectedSelectionSession, current: current, deadline: deadline)
     networkActivation = scope
     let use: IOSVaultStorageGate.Use
     do { use = try root.acquireUse() }

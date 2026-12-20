@@ -472,8 +472,7 @@ final class NativeBridge {
   private var blocksPrivacyCoverRemoval: Bool {
     let guidance = privacyCover.isPublicGuidance
     return !protectedDataAvailable || wordDisplayCleanupFault ||
-      (!guidance && (multiWalletCleanupFault || sessionLockPending ||
-        recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault)) ||
+      (!guidance && (sessionLockPending || nonWordCoreCleanupFault)) ||
       // An admitted account display is private content, not pending cleanup.
       // hasAccountReveal retains lifecycle/capture revocation for that content.
       cameraAdapter.requiresPrivacyCover || cameraAdapter.hasCleanupFault() || accountCleanup.isBusy || signingRounds.requiresPrivacyCover ||
@@ -500,10 +499,12 @@ final class NativeBridge {
     default: return facts | 3
     }
   }
+  private var nonWordCoreCleanupFault: Bool {
+    multiWalletCleanupFault || recoveryAdmission.hasFault ||
+      phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
+  }
   private var coreCleanupFault: Bool {
-    wordDisplayCleanupFault || multiWalletCleanupFault || recoveryAdmission.hasFault ||
-      phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault ||
-      cameraAdapter.hasCleanupFault()
+    wordDisplayCleanupFault || nonWordCoreCleanupFault || cameraAdapter.hasCleanupFault()
   }
   private var sessionNativeCleanupFault: Bool {
     coreCleanupFault || storageGate.hasCleanupFault ||

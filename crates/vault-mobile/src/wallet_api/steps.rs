@@ -293,12 +293,10 @@ pub(crate) fn cancel(token: &[u8]) -> StepReply {
     call(10, [&[], &[], &[], &[], &[], &[], token, &[]])
 }
 
-#[cfg(any(target_os = "android", test))]
 pub(crate) fn setup_prepare(root: &[u8], clock: &[u8]) -> StepReply {
     call(8, [root, &[], &[], &[], &[], clock, &[], &[]])
 }
 
-#[cfg(any(target_os = "android", test))]
 pub(crate) fn setup_stage(root: &[u8], draft: &[u8], grant: &[u8], metadata: &[u8]) -> StepReply {
     call(14, [root, &[], &[], &[], draft, &[], grant, metadata])
 }

@@ -451,6 +451,11 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                 advance?.invoke(WordDisplayReply.Failed(request, WordDisplayFailure.CLEANUP_UNCERTAIN))
             }
             prepareNativeRetire()
+            val facts = host.setupFacts() or AdmissionFact.CLEANUP_FAULT
+            if (!isTerminal) {
+                runCatching { host.setupLifecycleEvent(LifecycleEvent.SETUP_FLOW_END, ticket, facts) }
+            }
+            runCatching { apply(backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime())) }
             host.finishScope(scope, false) { finalizeRetire() }
         })
     }
@@ -492,9 +497,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         return clean }
     private fun finalizeRetire() { if (retired) return
         retired = true; retireInFlight = false
-        val current = refresh()
-        val snap = if (eraseFailed) current.copy(phase = SetupPhase.FAILED, publicPhase = SetupPhase.FAILED, action = 0,
-            outcome = SetupOutcome.CLEANUP_UNCERTAIN, cleanup = 2) else current
+        val snap = refresh()
         snapshot = snap
         observeSnapshot()
         val map = publicMap(snap).also { terminalMap = it; terminalPublished = true }

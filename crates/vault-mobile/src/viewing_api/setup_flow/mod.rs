@@ -502,7 +502,6 @@ mod quiz;
 use quiz::*;
 
 mod save;
-#[cfg(any(target_os = "android", test))]
 pub(crate) use save::execute_save;
 #[cfg(target_os = "android")]
 pub(crate) fn android_panic_lock() {

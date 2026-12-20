@@ -266,7 +266,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 return
             }
         val epoch = runtimeNetworkState()["epoch"] as Long
-        val deadline = android.os.SystemClock.elapsedRealtime() + VaultLimits.PROTECTED_ACTION_MS
+        val deadline = protectedActionDeadline(android.os.SystemClock.elapsedRealtime()) ?: Long.MIN_VALUE
         var token: ByteArray? = null
         var generation: ByteArray? = null
         var cancelled = false

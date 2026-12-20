@@ -165,10 +165,11 @@ pub use viewing_api::{
     vault_protected_switch_ack, vault_protected_switch_begin, vault_protected_switch_cancel,
     vault_protected_switch_snapshot, vault_protected_switch_step, vault_protected_work_done,
     vault_session_snapshot, vault_session_transition, vault_setup_ack, vault_setup_action,
-    vault_setup_begin, vault_setup_effects_done, vault_setup_erased, vault_setup_snapshot,
-    vault_setup_submit, vault_setup_token, vault_setup_work, vault_setup_work_done,
-    vault_viewing_install_begin, vault_viewing_install_cancel, vault_viewing_install_commit,
-    vault_viewing_invalidate, vault_viewing_status, vault_wallet_context_check,
+    vault_setup_begin, vault_setup_effects_done, vault_setup_erased, vault_setup_save,
+    vault_setup_snapshot, vault_setup_submit, vault_setup_token, vault_setup_work,
+    vault_setup_work_done, vault_setup_work_native, vault_viewing_install_begin,
+    vault_viewing_install_cancel, vault_viewing_install_commit, vault_viewing_invalidate,
+    vault_viewing_status, vault_wallet_context_check,
 };
 pub use wallet_api::biometric_settings::*;
 pub use wallet_api::presentation::*;
