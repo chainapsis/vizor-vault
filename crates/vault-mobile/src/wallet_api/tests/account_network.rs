@@ -382,7 +382,7 @@ fn plain_verification_and_keyed_reads_are_separate_for_each_selected_account() {
             // its native name, and the host's two independently derived keys.
             let keys = PqWallet::public_on(network, word)
                 .unwrap()
-                .public_keys(0, 2)
+                .public_keys(0, 1)
                 .unwrap();
             let phrase = (!word.is_empty()).then(|| {
                 NativePassphrase::from_utf8(Zeroizing::new(word.as_bytes().to_vec())).unwrap()

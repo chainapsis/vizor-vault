@@ -16,8 +16,7 @@ fn a_coin_paid_to_an_account_qr_key_can_be_spent() {
         let keys = account_keys(wallet.seed(), &account).unwrap();
         assert_eq!(account.account_index.value(), 0);
         assert_eq!(keys.start_index(), 0);
-        assert_eq!(keys.public_keys().len(), 2);
-        assert_ne!(keys.public_keys()[0], keys.public_keys()[1]);
+        assert_eq!(keys.public_keys().len(), 1);
         for (key_index, key) in (keys.start_index()..).zip(keys.public_keys()) {
             let mut spend = wallet.payment().unwrap();
             spend.inputs[0] = wallet.input(key_index).unwrap();
@@ -149,10 +148,10 @@ fn another_seed_cannot_export_keys_or_receive_addresses() {
     }
 }
 
-/// An account QR carries keys 0 and 1. The receive address commits to key 0.
+/// An account QR carries key 0 (ZIP 333 `[0, 1)` restriction). The receive address commits to key 0.
 #[test]
 fn the_account_qr_keys_and_receive_address_follow_the_selected_network() {
-    assert_eq!(ACCOUNT_QR_PQ_KEYS, 2);
+    assert_eq!(ACCOUNT_QR_PQ_KEYS, 1);
     let [main, test] = [
         (
             NetworkId::Mainnet,
@@ -170,7 +169,7 @@ fn the_account_qr_keys_and_receive_address_follow_the_selected_network() {
     .map(|(network, expected, opposite, prefix)| {
         let (wallet, account) = selected(network);
         let keys = account_keys(wallet.seed(), &account).unwrap();
-        assert!(keys.public_keys() == wallet.public_keys(0, 2).unwrap());
+        assert!(keys.public_keys() == wallet.public_keys(0, 1).unwrap());
         assert_eq!(
             (keys.scheme(), keys.profile(), keys.start_index()),
             (1, 0, 0)

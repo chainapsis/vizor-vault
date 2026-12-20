@@ -805,6 +805,17 @@ Zero or a height above 499,999,999 is refused as out of range. The same floors a
 Signer-side NU7 and NU8 support does not establish support in the pinned online
 voting producer.
 
+NU8 v7 transactions (ZIP 374 PCZT v3) enforce an explicit `(bundleType, bundleVariant)`
+whitelist of `(0, 0)`, `(2, 0)`, `(3, 0)`, `(4, 0)`, `(5, 0)`, and `(6, 0)` — rejecting
+`(1, 0)` (Coinbase) and any unknown pair — together with `sighash variant 0`. The
+explicit fee bundle `(5, 0)` is bound into `Hreview` and `total leaving`. Vault fails
+closed on ZIP 233 NSM (`zip233_amount != 0` → `PqError::Unsupported` /
+`vault_unsupported_request`), v4 (Sprout) transactions, `dummy_sk`, and unsupported
+OrchardZSA asset fields. Connect QR PQ export follows the ZIP 333 initial `[0, 1)`
+single-key restriction (`ACCOUNT_QR_PQ_KEYS = 1`, index 0 only); `MAX_PQ_KEYS = 10`
+remains for decoder extensibility, and enabling scope 1 or additional indices requires
+a future `vv-account` version bump.
+
 Reference-vector shape does not limit the current validator to one input,
 recipient or change output. Ordinary self/Max and multiple-owned-output cases,
 Immediate migration and ordered rounds have explicit local policies. Preserve
