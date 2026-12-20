@@ -2,16 +2,21 @@ use super::*;
 use vault_store::native_vault::{VaultDraft, WORD_COUNT};
 
 fn payload() -> Zeroizing<Vec<u8>> {
-    let mut words = Zeroizing::new([0u16; WORD_COUNT]);
-    words[23] = 102;
-    let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
-
+    static PUBLIC: std::sync::OnceLock<[u8; 80]> = std::sync::OnceLock::new();
     Zeroizing::new(
-        draft
-            .complete_restore()
-            .unwrap()
-            .protected_payload()
-            .unwrap()
+        PUBLIC
+            .get_or_init(|| {
+                let mut words = Zeroizing::new([0u16; WORD_COUNT]);
+                words[23] = 102;
+                let draft =
+                    VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
+
+                *draft
+                    .complete_restore()
+                    .unwrap()
+                    .protected_payload()
+                    .unwrap()
+            })
             .to_vec(),
     )
 }

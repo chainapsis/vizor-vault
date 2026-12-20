@@ -492,7 +492,7 @@ fn setup_child_accessor_queues_refused_grant_for_release_after_lock() {
             if !records.is_empty() || std::time::Instant::now() >= deadline {
                 break records;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(std::time::Duration::from_millis(1));
         };
         assert_eq!(records.len(), 1, "{label}");
         assert_eq!(records[0].0, token, "{label}: exact token");

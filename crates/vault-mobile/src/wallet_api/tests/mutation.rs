@@ -516,10 +516,7 @@ fn expired_authorizations_do_not_block_a_fresh_reservation() {
 fn presentation_input_errors_use_invalid_outcome_without_locking_wallet() {
     let _serial = crate::global_c_abi_test_guard();
     call(6, [&[]; 8]);
-    let root = call(0, [&[]; 8]).extra;
-    let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
-    let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
-    assert_eq!(done.code, OK);
+    let (root, added) = install_seeded_single_wallet();
     let bad = call(
         12,
         [
@@ -1884,10 +1881,10 @@ fn commit_publish_failure_after_durable_document_returns_result_byte() {
     assert_eq!(staged.code, PENDING);
     // The document write completes after this short deadline; publish then
     // fails and must still return one explicit settlement byte.
-    gate().unwrap().entry_deadline = Some(Instant::now() + Duration::from_millis(250));
+    gate().unwrap().entry_deadline = Some(Instant::now() + Duration::from_millis(50));
     use crate::storage::files::{FaultStage, arm_fault_after};
     arm_fault_after(FaultStage::AfterRename, 1, || {
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(100));
         Ok(())
     });
     let committed = raw_call(33, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);

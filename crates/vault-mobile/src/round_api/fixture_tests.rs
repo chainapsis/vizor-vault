@@ -660,24 +660,31 @@ pub(super) fn nfkd_hidden_request(selection: &InstalledSelection) -> SigningRequ
         .account_export_with_passphrase(&passphrase)
         .unwrap();
     assert_eq!(account.account_commitment, selection.account_commitment);
-    let seed = hex::decode(concat!(
-        "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
-        "a6bb0904839814b4ea9dabed4f88f532c92209c2dcde33ce7161d89b2095df1"
-    ))
-    .unwrap();
-    let fixture = vault_test_host::fixture::build_independent_batch_item_for_seed_and_network(
-        &seed,
-        0,
-        true,
-        crate::selected_network(),
-    )
-    .unwrap();
-    assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
-    SigningRequest::new(
-        RequestId::new([0xc8; 32]),
-        crate::selected_network(),
-        account.account_commitment,
-        fixture.signer_pczt,
-    )
-    .unwrap()
+    static REQUESTS: [std::sync::OnceLock<SigningRequest>; 2] =
+        [const { std::sync::OnceLock::new() }; 2];
+    REQUESTS[crate::selected_network() as usize - 1]
+        .get_or_init(|| {
+            let seed = hex::decode(concat!(
+                "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
+                "a6bb0904839814b4ea9dabed4f88f532c92209c2dcde33ce7161d89b2095df1"
+            ))
+            .unwrap();
+            let fixture =
+                vault_test_host::fixture::build_independent_batch_item_for_seed_and_network(
+                    &seed,
+                    0,
+                    true,
+                    crate::selected_network(),
+                )
+                .unwrap();
+            assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
+            SigningRequest::new(
+                RequestId::new([0xc8; 32]),
+                crate::selected_network(),
+                account.account_commitment,
+                fixture.signer_pczt,
+            )
+            .unwrap()
+        })
+        .clone()
 }

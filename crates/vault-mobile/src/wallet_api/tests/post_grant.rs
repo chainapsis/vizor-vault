@@ -196,7 +196,7 @@ fn wait_for_cancel_records(expected: usize) -> Vec<(Vec<u8>, bool)> {
         if records.len() >= expected || std::time::Instant::now() >= deadline {
             return records;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 
@@ -277,7 +277,7 @@ fn hook_panic() {
 #[test]
 fn phrase_authorized_read_uses_grant_once_and_releases_command10() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let (session, intent) = purpose_phrase();
     let ticket = ticket();
     grant_phrase(ticket, &root, &session, &intent, NOW);
@@ -302,7 +302,7 @@ fn phrase_authorized_read_uses_grant_once_and_releases_command10() {
 #[test]
 fn phrase_access_asks_enrolled_factor_and_opens_the_phrase_borrow_seam() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let (session, intent) = purpose_phrase();
     let ticket = ticket();
     assert_eq!(
@@ -413,7 +413,7 @@ fn phrase_access_asks_enrolled_factor_and_opens_the_phrase_borrow_seam() {
 #[test]
 fn authorized_read_refuses_foreign_intent_and_releases_grant_once() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let (session, intent) = purpose_phrase();
     let ticket = ticket();
     grant_phrase(ticket, &root, &session, &intent, NOW);
@@ -434,7 +434,7 @@ fn authorized_read_refuses_foreign_intent_and_releases_grant_once() {
 fn authorized_read_endings_before_read_release_grant_and_refuse() {
     for ending in ["lock", "cancel", "background", "expiry", "ended", "panic"] {
         let _global = crate::global_c_abi_test_guard();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let (session, intent) = purpose_phrase();
         let ticket = ticket();
         grant_phrase(ticket, &root, &session, &intent, NOW);
@@ -503,7 +503,7 @@ fn authorized_read_endings_before_read_release_grant_and_refuse() {
 fn authorized_read_endings_during_read_release_grant_and_refuse() {
     for ending in ["lock", "cancel", "background", "expiry", "ended", "panic"] {
         let _global = crate::global_c_abi_test_guard();
-        let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+        let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let (session, intent) = purpose_phrase();
         let ticket = ticket();
         grant_phrase(ticket, &root, &session, &intent, NOW);
@@ -543,7 +543,7 @@ fn authorized_read_endings_during_read_release_grant_and_refuse() {
 #[test]
 fn signing_finish_authorized_read_returns_record_without_opening_phrase_borrow() {
     let _global = crate::global_c_abi_test_guard();
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
     let session = {
         let reply = call(15, [&[]; 8]);
         assert_eq!(reply.code, OK);
