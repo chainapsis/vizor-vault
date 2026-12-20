@@ -77,7 +77,7 @@ void main() {
       AppMessage.setupCompleted,
       AppMessage.walletRemoved,
       AppMessage.passphraseExpired,
-      AppMessage.accountQrExpired,
+      AppMessage.accountDisplayExpired,
       AppMessage.passphraseUnavailable,
       AppMessage.walletChangeFailed,
       AppMessage.walletChangeBusy,

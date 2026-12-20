@@ -33,13 +33,12 @@ MINIMUM_SUITE_PASSES = {
     "PrivateWorkRootDrainTests": 7,
     "ProtectionCallbackTests": 2,
     "QrCameraTeardownTests": 6,
-    "RecoveryTests": 38,
+    "RecoveryTests": 37,
     "RunnerTests": 21,
     "ScanPreviewPresentationTests": 6,
     "ScreenshotShieldTests": 13,
     "SecurityLogTests": 13,
     "SelectedScanStateTests": 1,
-    "SetupFlowTests": 13,
     "SharedSpendTests": 53,
     "UnifiedScanTests": 14,
     # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
@@ -62,8 +61,6 @@ SELECTED_PIN_TESTS = [
     "PrivacyCoverAppearanceTests/testInstallUsesVaultGroundAndIsSynchronouslyOpaqueAndTopmost()",
     "PrivacyCoverAppearanceTests/testUnsafePredicatesNeverStartFadeAndRestoreOpaqueTopmostCover()",
     "PrivacyCoverAppearanceTests/testFreshUnsafeStateAtFadeCompletionRestoresOpaqueCover()",
-    "SetupFlowTests/testQuizHandoffRequiresObservedSettledWordsAndAnswersPublishOnlyThroughAdvance()",
-    "SetupFlowTests/testQuizTerminalKeepsSpecificCauseAndActualUncertainCleanupBeforeParentReply()",
     "VaultTests/testExplicitLockConsumesDeferredForegroundResumeBeforeFreshProtectedOperations()",
     "VaultTests/testEngineReplacementRetainsAcceptedWorkerUntilDrainForLiveAndDetachedRoots()",
     "VaultTests/testBridgePhraseAuthorizationRequiresObservedOneUseConsumeWithoutNativeRenderer()",
@@ -251,18 +248,10 @@ RETIREMENT_FLOW_TESTS = [
 ]
 
 SETUP_FLOW_TESTS = [
-    "SetupFlowTests/testAllSetupCommandsRejectExpandedMissingAndWrongTypedIdentityFields()",
-    "SetupFlowTests/testSetBackRetainsEnabledBiometricsAndMethodAcrossFreshContinuation()",
-    "SetupFlowTests/testUnavailableBiometricAndExpandedRequestCannotEnterNativeWork()",
-    "SetupFlowTests/testNativeContinueNeedsExactParentRevisionAndRunsOnlyOnceWithoutPaintAck()",
+    # SetupFlowTests were removed when S5a moved setup flow decisions to Rust
+    # (covered by wallet_api::tests::setup::* and wallet_api::tests::credential::*).
     "AppPrivacyCoverTests/testAttachPublishesOneAppTupleAndOnlyMatchingReadyReleases()",
-    "SetupFlowTests/testSetBackRetainsOwnerAndChoicesAndRejectsEarlierNativeReturn()",
-    "SetupFlowTests/testAcceptedSaveCompletionAndCancellationWaitForActualNativeSettlement()",
-    "SetupFlowTests/testBackgroundRetiresIdleParentOnlyAfterCleanupAndStorageFailureWins()",
     "AppPrivacyCoverTests/testFreshNativeFaultCannotBeReleasedByAnEarlierLockedReady()",
-    "SetupFlowTests/testPublicBackupActionsRequireExactNativeCheckpointWithoutFrameTimers()",
-    "SetupFlowTests/testRestoreCannotPublishOrContinueCreateBackup()",
-    "SetupFlowTests/testAcceptedSaveMayCompleteBeforePublishingSaving()",
     "VaultTests/testSetupFlowSetBackRetainsAdmissionUntilExactCancellation()",
     "VaultTests/testSetupFlowActualBackgroundRetiresPublicOwner()",
     "AppPrivacyCoverTests/testExpandedMalformedAndBooleanEpochPacketsNeverRelease()",
@@ -295,7 +284,6 @@ RECOVERY_TESTS = [
     "RecoveryTests/testInvalidChecksumRetainsWordsUntilStartOver()",
     "RecoveryTests/testLateCloseWithoutCurrentAdmissionCannotResetAReplacementDraft()",
     "RecoveryTests/testLateQuizResultCannotReviveClosedEditorOrResetReplacement()",
-    "RecoveryTests/testNativeQuizKeepsVisibleSetupAwakeWithoutCountdownAndRestoresPriorPolicy()",
     "RecoveryTests/testOldEntryCanCreateAndCommitDraftAfterFormerInputDeadline()",
     "RecoveryTests/testQuizFailureClosesExactDraftRatherThanEnablingSave()",
     "RecoveryTests/testQuizOptionsAreRetiredWhenClosing()",

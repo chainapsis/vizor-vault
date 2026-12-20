@@ -795,7 +795,7 @@ class E2EMainActivity : MainActivity() {
         if (creationMode) creationModeLaunches.incrementAndGet()
         intent.getStringExtra("vaultPreseededSigningProfile")?.let {
             check(savedInstanceState == null)
-            check(it in setOf("independent", "pq16", "voting-single", "voting-multi"))
+            check(it in setOf("independent", "pq16", "voting-single", "voting-multi", "camera-view"))
             installPublicWallet()
         }
         if (intent.getBooleanExtra("coverageFresh", false)) {

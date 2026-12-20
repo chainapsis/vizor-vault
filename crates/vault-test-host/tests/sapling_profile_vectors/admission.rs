@@ -41,7 +41,7 @@ fn restored_pin_accepts_both_modes_and_all_metadata_shapes() {
         let max_name = "é".repeat(32);
         for (mode, keys, size) in [
             (Mode::Plain, None, 446),
-            (Mode::Quantum, Some(&issued), 608),
+            (Mode::Quantum, Some(&issued), 566),
         ] {
             for name in [None, Some(""), Some(max_name.as_str())] {
                 let frame = local.encode(name, keys).unwrap();
@@ -222,8 +222,7 @@ fn missing_signature_or_reordered_receivers_are_rejected() {
     let mut partial = frame[..signature].to_vec();
     partial[0] = 0xa6;
     assert!(Admission::verify(&partial, &pin, Mode::Quantum).is_err());
-    let (first, second) = frame[signature - 84..signature].split_at_mut(42);
-    first.swap_with_slice(second);
+    frame[signature - 1] ^= 1;
     assert!(matches!(
         Admission::verify(&frame, &pin, Mode::Quantum),
         Err(Error::Binding)

@@ -17,11 +17,11 @@ fn checksums(network: NetworkId) -> (&'static str, &'static str) {
     match network {
         NetworkId::Mainnet => (
             "81d2563beced50100e0728ea7421b28f43de01b179dd369587d1ce0d7e8ef819",
-            "48dadb15b33ad9d0c4ad441738137d23b4fa31aff02f6f97bab74b264b71fa01",
+            "e54728163d3e47a533497deb9dfe08529cec182518df3a72a28dd6e6749fb894",
         ),
         NetworkId::Testnet => (
             "8c3d442d8eb1de403918433fd89865813b2795dffb679a15252e0a306eac446d",
-            "03b80911f66587e756a294a37d4eea0752f401ffc7f56bf605ca5611b5687839",
+            "7fc88a58008edc30ad63a88439c6b523afea974fc73e9d7e5da1d77ceaeed68e",
         ),
     }
 }
@@ -105,7 +105,11 @@ fn pq_reissue_preserves_receivers_but_requires_the_new_account_binding() {
         assert!(verifies(&issued, &commitment, &key));
         assert!(!verifies(&issued, &export.account_commitment, &key));
         let binding = issued.binding_digest(&commitment).unwrap();
-        assert!(hex::encode(Sha256::digest(binding)) == checksums(network).1);
+        assert_eq!(
+            hex::encode(Sha256::digest(binding)),
+            checksums(network).1,
+            "{network:?}"
+        );
 
         // Swapping scopes leaves the transparent verifier intact. Binding to
         // the recomputed ID still rejects the unchanged signature.
@@ -115,11 +119,11 @@ fn pq_reissue_preserves_receivers_but_requires_the_new_account_binding() {
         assert!(verifier(&changed) == key);
         assert!(!verifies(&issued, &candidate_id(&changed), &key));
 
-        let mut reversed = issued.public_keys().to_vec();
-        reversed.reverse();
+        let mut mutated = issued.public_keys().to_vec();
+        mutated[0][0] ^= 1;
         let unsigned = AccountPqKeys::new(issued.public_keys().to_vec()).unwrap();
         assert!(!verifies(&unsigned, &commitment, &key));
-        let swapped = AccountPqKeys::new(reversed)
+        let swapped = AccountPqKeys::new(mutated)
             .unwrap()
             .with_binding_signature(*issued.binding_signature().unwrap());
         assert!(!verifies(&swapped, &commitment, &key));

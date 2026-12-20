@@ -469,7 +469,11 @@ fn complete_delete_cleanup(ticket: u64, now_ms: u64) {
 }
 
 fn delete_flow_at_remove_enrollment() -> u64 {
-    let (root, _current) = open_account_wallet(NetworkId::Mainnet);
+    delete_on_network(NetworkId::Mainnet)
+}
+
+fn delete_on_network(network: NetworkId) -> u64 {
+    let (root, _current) = open_account_wallet(network);
     let (ticket, result) = begin(
         VAULT_CREDENTIAL_KIND_DELETE,
         VAULT_CREDENTIAL_PURPOSE_DELETE,
@@ -1322,9 +1326,53 @@ fn reach_phrase_commit(ticket: u64, root: &[u8]) {
 }
 
 #[test]
+fn last_wallet_removal_resets_testnet_only_after_exact_cleanup() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = delete_on_network(NetworkId::Testnet);
+    let before = crate::vault_network_state();
+    assert_eq!(before.network, NetworkId::Testnet as u32);
+    complete_delete_cleanup(ticket, NOW);
+    assert_eq!(crate::vault_network_state().epoch, before.epoch);
+    assert_eq!(
+        crate::vault_credential_step(ticket, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+    );
+    end_ticket(ticket);
+    let after = crate::vault_network_state();
+    assert_eq!(after.network, NetworkId::Mainnet as u32);
+    assert_eq!(after.epoch, before.epoch + 1);
+    let setup = selection::begin_setup().unwrap();
+    assert!(selection::setup_is_current(&setup));
+    assert_eq!(crate::selected_network(), NetworkId::Mainnet);
+}
+
+#[test]
+fn uncertain_storage_at_removal_ack_does_not_reset_network() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = delete_on_network(NetworkId::Testnet);
+    let before = crate::vault_network_state();
+    complete_delete_cleanup(ticket, NOW);
+    crate::storage::with_wallet(|files| {
+        files.latch_uncertainty();
+        Ok(())
+    })
+    .unwrap();
+    // The durable write still happened. Its outcome alone cannot authorize a reset.
+    assert_eq!(
+        crate::vault_credential_step(ticket, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_COMPLETED_CHANGED
+    );
+    end_ticket(ticket);
+    let after = crate::vault_network_state();
+    assert_eq!(after.network, NetworkId::Testnet as u32);
+    assert_eq!(after.epoch, before.epoch);
+}
+
+#[test]
 fn failed_enrollment_removal_after_committed_delete_ends_cleanup_uncertain() {
     let _guard = crate::lock_process_owner_for_test();
-    let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
+    let (root, _current) = open_seeded_wallet(NetworkId::Testnet);
+    let epoch = crate::vault_network_state().epoch;
     let (ticket, result) = begin(
         VAULT_CREDENTIAL_KIND_DELETE,
         VAULT_CREDENTIAL_PURPOSE_DELETE,
@@ -1364,6 +1412,8 @@ fn failed_enrollment_removal_after_committed_delete_ends_cleanup_uncertain() {
         crate::viewing_api::wallet_locked_for_test(),
         "a failed enrollment removal after a committed delete locks the wallet"
     );
+    assert_eq!(crate::selected_network(), NetworkId::Testnet);
+    assert_eq!(crate::vault_network_state().epoch, epoch);
     end_ticket(ticket);
 }
 

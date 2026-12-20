@@ -166,13 +166,15 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                     ? null
                     : Opacity(
                         opacity: widget.frameOpacity,
-                        child: CustomPaint(
-                          painter: QrMatrixPainter(
-                            widget.frames[_index],
-                            quietZoneOutside: widget.quietZoneInPlate
-                                ? widget.platePadding
-                                : 0,
-                            background: context.qrPlate,
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: QrMatrixPainter(
+                              widget.frames[_index],
+                              quietZoneOutside: widget.quietZoneInPlate
+                                  ? widget.platePadding
+                                  : 0,
+                              background: context.qrPlate,
+                            ),
                           ),
                         ),
                       ),

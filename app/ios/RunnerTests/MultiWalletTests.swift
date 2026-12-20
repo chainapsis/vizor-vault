@@ -2062,3 +2062,44 @@ final class MultiWalletTests: XCTestCase {
 
   #endif
 }
+
+extension IOSMultiWalletStore {
+  func addDraft(
+    pin: IOSWalletPIN, draftToken: VaultNativeToken, answers: IOSVaultAnswers,
+    metadata: Data, current: @escaping () -> Bool
+  ) throws -> IOSWalletAttemptResult {
+    let checked = try authorizeDraftPIN(pin, interactiveSetup: false, current: current)
+    guard checked.outcome == .ok else { return checked }
+    var stageInput = withUnsafeBytes(of: draftToken) { Data($0) }
+    stageInput.append(checked.continuation)
+    let staged = executeSetupSaveWork(
+      work: VAULT_SETUP_WORK_SAVE_STAGE, input: stageInput, answers: answers,
+      biometricEnrollment: nil, current: current)
+    guard staged.status == VAULT_SETUP_WORK_RESULT_OK, staged.bytes.count >= 32 else {
+      throw IOSVaultFailure.storage
+    }
+    let stagedToken = Data(staged.bytes.prefix(32))
+    let identity: IOSWalletCredentialIdentity? = staged.bytes.count == 49
+      ? try staged.bytes.suffix(17).withUnsafeBytes { try IOSWalletCredentialIdentity($0.bindMemory(to: UInt8.self)) }
+      : nil
+    for step in [VAULT_SETUP_WORK_SAVE_COMMIT, VAULT_SETUP_WORK_SAVE_ACK] {
+      var res = executeSetupSaveWork(
+        work: step, input: stagedToken, answers: answers,
+        biometricEnrollment: nil, current: current)
+      while res.status == VAULT_SETUP_WORK_RESULT_PENDING {
+        Thread.sleep(forTimeInterval: 0.01)
+        res = executeSetupSaveWork(
+          work: step, input: stagedToken, answers: answers,
+          biometricEnrollment: nil, current: current)
+      }
+      if res.status != VAULT_SETUP_WORK_RESULT_OK {
+        _ = executeSetupSaveWork(
+          work: VAULT_SETUP_WORK_SAVE_RELEASE, input: stagedToken, answers: answers,
+          biometricEnrollment: nil, current: current)
+        throw IOSVaultFailure.storage
+      }
+    }
+    return IOSWalletAttemptResult(
+      outcome: .ok, delayMilliseconds: 0, continuation: Data(), credentialIdentity: identity)
+  }
+}

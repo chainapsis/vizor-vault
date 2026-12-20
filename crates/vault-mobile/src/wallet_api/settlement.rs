@@ -34,13 +34,15 @@ pub(super) fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     let handle_bytes = handle.bytes;
     let retirement_result = settlement_state(&prepared);
     let cleared_failures = prepared.cleared_failures;
-    let must_lock_on_failure = matches!(
+    let removal = matches!(
         &prepared.publication,
-        Publication::Changed(..) | Publication::Removal(_) | Publication::RemovalDraining(_)
+        Publication::Removal(_) | Publication::RemovalDraining(_)
     );
+    let must_lock_on_failure = removal || matches!(&prepared.publication, Publication::Changed(..));
     let acknowledged = match prepared.receipt.as_ref() {
         Some(receipt)
-            if receipt.counter[..] == prepared.counter[..]
+            if (!removal || retirement_result == SettlementResult::CommittedChanged)
+                && receipt.counter[..] == prepared.counter[..]
                 && receipt.document[..] == prepared.document[..] =>
         {
             receipt.document.clone()

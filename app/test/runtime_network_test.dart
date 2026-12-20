@@ -413,8 +413,85 @@ void main() {
     },
   );
 
+  for (final retired in [false, true]) {
+    test(
+      'confirmed last removal refreshes Mainnet before ${retired ? "Welcome" : "close"}',
+      () async {
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'ios-keychain-device-passcode',
+        );
+        final retirement = RecordingRetirementService();
+        final app = controller(vault, retirement: retirement);
+        await app.refreshInventory();
+        await app.switchNetwork(true);
+        expect(kSignerNetwork, 'testnet');
+        vault.onVerifyNetwork = verifyNativeSignerNetwork;
+        vault.onInventory = () async {
+          expect(kSignerNetwork, 'mainnet');
+          expect(signerNetworkState.epoch, epoch);
+          return VaultInventory.fromNative({
+            'version': 1,
+            'state': 'empty',
+            'recoveryEligible': false,
+          });
+        };
+        final reads = vault.inspections;
+        retirement.onLaunch = (_) async {
+          if (retired) vault.sessions.retire(1);
+          vault.state = VaultState.empty;
+          vault.profile = null;
+          vault.recoveryEligible = false;
+          network = 1;
+          epoch++;
+          return RetirementStatus.removed;
+        };
+        app.openRetirement();
+        await app.launchRetirement();
+        expect(app.stage, retired ? AppStage.welcome : AppStage.walletRemoved);
+        expect(vault.inspections, reads + (retired ? 1 : 0));
+        expect(kSignerNetwork, 'mainnet');
+        expect(signerNetworkState.epoch, epoch);
+        expect(app.canSwitchNetwork, isFalse);
+        expect(
+          calls.where((call) => call.method == 'networkState'),
+          hasLength(1),
+        );
+      },
+    );
+  }
+
+  test('failed network refresh keeps the removal receipt for retry', () async {
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'ios-keychain-device-passcode',
+    );
+    final retirement = RecordingRetirementService();
+    final app = controller(vault, retirement: retirement);
+    await app.refreshInventory();
+    await app.switchNetwork(true);
+    final reads = vault.inspections;
+    retirement.onLaunch = (_) async {
+      network = 1;
+      epoch++;
+      return RetirementStatus.removed;
+    };
+    vault.onVerifyNetwork = () =>
+        throw const NativeFailure('vault_network_mismatch');
+    app.openRetirement();
+    await app.launchRetirement();
+    expect(app.stage, AppStage.retirement);
+    expect(app.canSwitchNetwork, isFalse);
+    vault.onVerifyNetwork = verifyNativeSignerNetwork;
+    await app.checkRetirementAgain();
+    expect(app.stage, AppStage.walletRemoved);
+    expect(kSignerNetwork, 'mainnet');
+    expect(signerNetworkState.epoch, epoch);
+    expect(vault.inspections, reads);
+  });
+
   test(
-    'confirmed selected-slot removal hides every wallet until restart',
+    'removal with remaining wallets keeps the verified Testnet selection',
     () async {
       final vault = MemoryVaultService(
         state: VaultState.locked,
@@ -424,21 +501,19 @@ void main() {
       final app = controller(vault, retirement: retirement);
       await app.refreshInventory();
       await app.switchNetwork(true);
-      expect(kSignerNetwork, 'testnet');
-      retirement.onLaunch = (_) async {
-        vault.state = VaultState.empty;
-        vault.profile = null;
-        vault.recoveryEligible = false;
-        network = 1;
-        epoch++;
-        return RetirementStatus.removed;
-      };
+      vault.onVerifyNetwork = verifyNativeSignerNetwork;
+      final reads = vault.inspections;
+      retirement.onLaunch = (_) async => RetirementStatus.removed;
       app.openRetirement();
       await app.launchRetirement();
       expect(app.stage, AppStage.walletRemoved);
+      expect(vault.inspections, reads);
       expect(kSignerNetwork, 'testnet');
-      expect(app.canSwitchNetwork, isFalse);
-      expect(calls.where((call) => call.method == 'networkState'), isEmpty);
+      expect(signerNetworkState.epoch, epoch);
+      expect(
+        calls.where((call) => call.method == 'networkState'),
+        hasLength(1),
+      );
     },
   );
 
@@ -453,6 +528,7 @@ void main() {
       final app = controller(vault, retirement: retirement);
       await app.refreshInventory();
       await app.switchNetwork(true);
+      vault.onVerifyNetwork = verifyNativeSignerNetwork;
       app.openRetirement();
       await app.launchRetirement();
       expect(kSignerNetwork, 'testnet');

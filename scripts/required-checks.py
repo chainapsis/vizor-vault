@@ -252,8 +252,11 @@ def match_argv(template, argv, root, directory):
             path = Path(actual).resolve()
             if not path.is_relative_to((root / "artifacts").resolve()):
                 return False
+        elif expected == "@derived-data":
+            if actual != (os.environ.get("VAULT_IOS_DERIVED_DATA") or str(root / "artifacts/DerivedData-ios")):
+                return False
         elif expected == "@target":
-            if actual != str(root / "target"):
+            if actual != (os.environ.get("CARGO_TARGET_DIR") or str(root / "target")):
                 return False
         elif expected == "@flutter-concurrency":
             if not re.fullmatch(r"--concurrency=[1-9][0-9]*", actual):
@@ -474,7 +477,46 @@ def parse_junit(paths, variant):
     return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps}
 
 
+def parse_mobile_nextest(raw):
+    """Keep libtest identities so historical evidence remains comparable."""
+    outcomes, gaps, seen = [], [], set()
+    start = summary = None
+    for line in raw.splitlines():
+        line = line.strip()
+        header = re.fullmatch(r"Starting (\d+) tests? across (\d+) binar(?:y|ies)(?: \((\d+) tests? skipped\))?", line)
+        if header:
+            if start is not None:
+                gaps.append("duplicate_start")
+            start = tuple(int(n or 0) for n in header.groups())
+        result = re.fullmatch(r"(PASS|FAIL|SKIP) \[[^]]*\] \([^)]+\) vault-mobile(?:::(\w+))? (\S+)", line)
+        if result:
+            if not start or summary:
+                gaps.append("outcome_outside_run")
+            state, target, name = result.groups()
+            binary = "Running tests/" + target + ".rs" if target else "Running unittests src/lib.rs"
+            identity = binary + "::" + name
+            if identity in seen:
+                gaps.append("duplicate:" + identity)
+            seen.add(identity)
+            outcomes.append({"id": identity, "status": {"PASS": "PASSED", "FAIL": "FAILED", "SKIP": "SKIPPED"}[state],
+                             "cause": raw if state == "FAIL" else ""})
+        end = re.fullmatch(r"Summary \[[^]]*\] (\d+) tests? run: (\d+) passed(?: \(\d+ slow\))?(?:, (\d+) failed)?, (\d+) skipped", line)
+        if end:
+            if summary is not None:
+                gaps.append("duplicate_summary")
+            summary = tuple(int(n or 0) for n in end.groups())
+    counts = Counter(row["status"] for row in outcomes)
+    ran = counts["PASSED"] + counts["FAILED"]
+    if not ran or not start or start[0] != ran or start[2] != counts["SKIPPED"]:
+        gaps.append("nextest_count_mismatch")
+    if summary != (ran, counts["PASSED"], counts["FAILED"], counts["SKIPPED"]):
+        gaps.append("nextest_summary_mismatch")
+    return {"outcomes": outcomes, "complete": not gaps, "gaps": gaps}
+
+
 def parse_rust(raw):
+    if "Nextest run ID " in raw:
+        return parse_mobile_nextest(raw)
     outcomes, gaps = [], []
     binary, pending, summaries = "unknown", [], 0
     opened, declared = False, None

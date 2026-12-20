@@ -262,9 +262,6 @@ enum IOSWalletNative {
     try invoke(21, field6: session)
   }
   static func selectedCredentialIdentity() throws -> IOSWalletReply { try invoke(22) }
-  static func renewAddition(attempt: Data) throws -> IOSWalletReply {
-    try invoke(26, field6: attempt)
-  }
   static func selectedDisplayIdentity(session: Data, generation: Data) throws -> IOSWalletReply {
     try invoke(27, field6: session, field7: generation)
   }
@@ -1233,130 +1230,108 @@ final class IOSMultiWalletStore {
     }
   }
 
-  func commitAuthorizedDraft(
-    authorization: Data, draftToken: VaultNativeToken, answers: IOSVaultAnswers,
-    metadata: Data,
-    biometricEnrollment: IOSVaultBiometrics.PendingEnrollment? = nil,
+  /// Executes one Rust-ordered `VAULT_SETUP_WORK_*` step and returns `(status, bytes)`.
+  /// Native never chooses the next step or folds a settlement byte into failure.
+  func executeSetupSaveWork(
+    work: UInt32,
+    input: Data,
+    answers: IOSVaultAnswers,
+    biometricEnrollment: IOSVaultBiometrics.PendingEnrollment?,
     current: @escaping () -> Bool
-  ) throws -> IOSWalletAttemptResult {
-    guard current() else { throw IOSVaultFailure.cancelled }
-    guard withUnsafeBytes(of: draftToken, { $0.count == 32 && $0.contains { $0 != 0 } }),
-          authorization.count == 32, authorization.contains(where: { $0 != 0 }) else {
-      throw IOSVaultFailure.invalidInput
+  ) -> (status: UInt32, bytes: Data) {
+    func settlementByte(_ reply: IOSWalletReply) -> UInt8? {
+      if reply.extraCount == 0 { return nil }
+      guard reply.extraCount == 1 else { return nil }
+      return try? reply.withExtra { $0[0] }
     }
-    try requireDocument()
-    var pendingToken = authorization
-    var boundBiometricIdentity: IOSWalletCredentialIdentity?
-    var commitAttempted = false
-    var committedSettlement: IOSWalletSettlement?
-    do {
-      return try roots.withFreshRoot { root in
-        guard current() else { throw IOSVaultFailure.cancelled }
-        try authenticateStoredDocument(root: root)
-        let staged = try answers.withDraftAnswers { answerBytes in
-          try withUnsafeBytes(of: draftToken) { draftBytes in
-            try IOSWalletNative.stageDraft(
-              root: root, answers: answerBytes,
-              draft: draftBytes.bindMemory(to: UInt8.self),
-              checked: authorization, metadata: metadata)
-          }
-        }
-        defer { staged.close() }
-        guard staged.outcome == IOSWalletOutcome.pending.rawValue, staged.hasToken else {
-          throw IOSVaultFailure.storage
-        }
-        pendingToken = staged.token
-        let identity: IOSWalletCredentialIdentity?
-        if staged.extraCount == 0 {
-          identity = nil
-        } else {
-          guard staged.extraCount == 17 else { throw IOSVaultFailure.storage }
-          identity = try staged.withExtra(IOSWalletCredentialIdentity.init)
-        }
-        if let biometricEnrollment {
-          guard let identity else { throw IOSVaultFailure.storage }
-          do {
-            try bindBiometricEnrollment(biometricEnrollment, identity, current)
-            boundBiometricIdentity = identity
-          } catch {
-            do { try retireBiometricEnrollment(identity) }
-            catch { throw IOSVaultFailure.storage }
-            throw (error as? IOSVaultFailure) ?? IOSVaultFailure.storage
-          }
-        }
-        guard current() else {
-          if let identity = boundBiometricIdentity {
-            try retireBiometricEnrollment(identity)
-            boundBiometricIdentity = nil
-          }
-          throw IOSVaultFailure.cancelled
-        }
-        commitAttempted = true
-        let committed = try commitStaged(token: staged.token, current: current)
-        committedSettlement = committed.settlement
-        if committed.outcome != .ok {
-          guard committed.settlement == .unchanged else {
-            pendingToken.removeAll(keepingCapacity: false)
-            lockAfterUncertainMutation()
-            throw IOSVaultFailure.storage
-          }
-          if committed.outcome == .storage {
-            throw IOSWalletDraftAdditionError.retryablePrecommitStorage
-          }
-          throw commitFailure(committed)
-        }
-        guard committed.settlement == .unchanged || committed.settlement == .committedChanged else {
-          pendingToken.removeAll(keepingCapacity: false)
-          lockAfterUncertainMutation()
-          throw IOSVaultFailure.storage
-        }
-        let changed = committed.settlement == .committedChanged
-        #if DEBUG
-        testAfterSetupDocumentCommit?()
-        #endif
-        let result = try acknowledge(
-          token: staged.token, current: current, documentChanged: changed)
-        pendingToken.removeAll(keepingCapacity: false)
-        // The occupied document is already durable. Every terminal ACK result
-        // transfers the factor; only a proved no-write path may retire it.
-        boundBiometricIdentity = nil
-        return IOSWalletAttemptResult(
-          outcome: result.outcome, delayMilliseconds: result.delayMilliseconds,
-          continuation: result.continuation, credentialIdentity: identity)
+    switch work {
+    case VAULT_SETUP_WORK_SAVE_PREPARE:
+      return (VAULT_SETUP_WORK_RESULT_OK, Data())
+    case VAULT_SETUP_WORK_SAVE_STAGE:
+      guard input.count == 64 else { return (VAULT_SETUP_WORK_RESULT_FAILED, Data()) }
+      let draftBytes = Array(input.prefix(32))
+      var auth = Data(input.suffix(32))
+      defer { auth.resetBytes(in: auth.startIndex..<auth.endIndex) }
+      guard draftBytes.contains(where: { $0 != 0 }), auth.contains(where: { $0 != 0 }) else {
+        return (VAULT_SETUP_WORK_RESULT_FAILED, Data())
       }
-    } catch {
-      let primaryFailure = error
-      var cleanupFailed = false
-      let settlement = pendingToken.isEmpty ? .unchanged : cancelSettlement(pendingToken)
-      let unknownSafe = settlement == .unknown && !commitAttempted
-      let exactNoWrite = settlement == .unchanged &&
-        (committedSettlement == .unchanged || !commitAttempted)
-      if let identity = boundBiometricIdentity, exactNoWrite {
-        do { try retireBiometricEnrollment(identity); boundBiometricIdentity = nil }
-        catch { cleanupFailed = true }
+      do {
+        return try roots.withFreshRoot { root in
+          guard current() else { return (VAULT_SETUP_WORK_RESULT_FAILED, Data()) }
+          try authenticateStoredDocument(root: root)
+          let metadata = answers.additionMetadata
+          let staged = try answers.withDraftAnswers { answerBytes in
+            try draftBytes.withUnsafeBufferPointer { draftPtr in
+              try IOSWalletNative.stageDraft(
+                root: root, answers: answerBytes, draft: draftPtr,
+                checked: auth, metadata: metadata)
+            }
+          }
+          defer { staged.close() }
+          guard staged.outcome == IOSWalletOutcome.pending.rawValue, staged.hasToken else {
+            return (VAULT_SETUP_WORK_RESULT_STORAGE, Data())
+          }
+          var out = staged.token
+          if staged.extraCount == 17 {
+            let idBytes: Data = try staged.withExtra { Data($0) }
+            out.append(idBytes)
+          }
+          return (VAULT_SETUP_WORK_RESULT_OK, out)
+        }
+      } catch {
+        return (VAULT_SETUP_WORK_RESULT_STORAGE, Data())
       }
-      if !pendingToken.isEmpty && settlement != .unchanged && !unknownSafe {
-        lockAfterUncertainMutation()
-        cleanupFailed = true
+    case VAULT_SETUP_WORK_BIOMETRIC_BIND:
+      guard input.count == 17 else { return (VAULT_SETUP_WORK_RESULT_FAILED, Data()) }
+      guard let biometricEnrollment else { return (VAULT_SETUP_WORK_RESULT_SKIPPED, Data()) }
+      do {
+        let identity = try input.withUnsafeBytes { try IOSWalletCredentialIdentity($0.bindMemory(to: UInt8.self)) }
+        try bindBiometricEnrollment(biometricEnrollment, identity, current)
+        return (VAULT_SETUP_WORK_RESULT_OK, Data())
+      } catch {
+        return (VAULT_SETUP_WORK_RESULT_FAILED, Data())
       }
-      if cleanupFailed { throw IOSVaultFailure.storage }
-      throw primaryFailure
+    case VAULT_SETUP_WORK_SAVE_COMMIT, VAULT_SETUP_WORK_SAVE_ACK:
+      guard input.count == 32 else { return (VAULT_SETUP_WORK_RESULT_FAILED, Data()) }
+      do {
+        let reply = work == VAULT_SETUP_WORK_SAVE_COMMIT
+          ? try IOSWalletNative.commit(token: input)
+          : try IOSWalletNative.acknowledge(token: input)
+        defer { reply.close() }
+        let sb = settlementByte(reply)
+        let out = sb.map { Data([$0]) } ?? Data([0])
+        if reply.outcome == IOSWalletOutcome.pending.rawValue {
+          return (VAULT_SETUP_WORK_RESULT_PENDING, out)
+        }
+        if reply.outcome == IOSWalletOutcome.ok.rawValue {
+          onClearedFailures?()
+          return (VAULT_SETUP_WORK_RESULT_OK, out)
+        }
+        if sb == 2 || sb == 3 { return (VAULT_SETUP_WORK_RESULT_UNCERTAIN, out) }
+        return (VAULT_SETUP_WORK_RESULT_STORAGE, out)
+      } catch {
+        return (VAULT_SETUP_WORK_RESULT_UNCERTAIN, Data([3]))
+      }
+    case VAULT_SETUP_WORK_BIOMETRIC_RETIRE:
+      guard input.count == 17 else { return (VAULT_SETUP_WORK_RESULT_FAILED, Data()) }
+      do {
+        let identity = try input.withUnsafeBytes { try IOSWalletCredentialIdentity($0.bindMemory(to: UInt8.self)) }
+        try retireBiometricEnrollment(identity)
+        return (VAULT_SETUP_WORK_RESULT_OK, Data())
+      } catch {
+        return (VAULT_SETUP_WORK_RESULT_STORAGE, Data())
+      }
+    case VAULT_SETUP_WORK_SAVE_RELEASE, VAULT_SETUP_WORK_RELEASE_GRANT:
+      guard input.count == 32 else { return (VAULT_SETUP_WORK_RESULT_OK, Data()) }
+      if let settlement = cancelSettlement(input) {
+        let ok = settlement == .unchanged || settlement == .committedChanged
+        return (ok ? VAULT_SETUP_WORK_RESULT_OK : VAULT_SETUP_WORK_RESULT_UNCERTAIN, Data([settlement.rawValue]))
+      }
+      return (VAULT_SETUP_WORK_RESULT_UNCERTAIN, Data([3]))
+    default:
+      return (VAULT_SETUP_WORK_RESULT_FAILED, Data())
     }
   }
-
-  #if DEBUG
-  /// Exercise the same reservation/ACK and staging path with a bounded fixture.
-  func addDraft(
-    pin: IOSWalletPIN, draftToken: VaultNativeToken, answers: IOSVaultAnswers,
-    metadata: Data, current: @escaping () -> Bool
-  ) throws -> IOSWalletAttemptResult {
-    let checked = try authorizeDraftPIN(pin, interactiveSetup: false, current: current)
-    guard checked.outcome == .ok else { return checked }
-    return try commitAuthorizedDraft(
-      authorization: checked.continuation, draftToken: draftToken, answers: answers,
-      metadata: metadata, current: current)
-  }
-  #endif
 
   func selectedPresentation() throws -> IOSWalletPresentation {
     try requireStorage()
@@ -1592,14 +1567,6 @@ final class IOSMultiWalletStore {
     guard outcome == .ok else { throw Self.failure(for: outcome) }
     guard reply.extraCount == 8 else { throw IOSVaultFailure.storage }
     return try reply.withExtra { Data($0) }
-  }
-
-  func renewAdditionRecovery(_ attempt: Data) throws {
-    guard attempt.count == 8 else { throw IOSVaultFailure.storage }
-    try requireStorage()
-    let reply = try IOSWalletNative.renewAddition(attempt: attempt)
-    defer { reply.close() }
-    guard reply.outcome == IOSWalletOutcome.ok.rawValue else { throw IOSVaultFailure.storage }
   }
 
   private func lockAfterUncertainMutation() {

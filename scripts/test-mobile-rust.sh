@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local accelerator. The evidence gate still needs libtest's individual anchors.
+# Local runner. verify.sh also records skipped tests and runs doctests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "${VAULT_USE_NEXTEST:-1}" == 1 ]] && command -v cargo-nextest >/dev/null; then

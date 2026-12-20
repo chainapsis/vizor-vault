@@ -124,6 +124,11 @@ final class IOSRustCredentialRelay {
   private var syncAgain = false
 
   #if DEBUG
+  // Queue behind the current biometric evaluation and its Rust completion.
+  func testAfterBiometricEvaluation(_ resume: @escaping () -> Void) {
+    biometricQueue.async { DispatchQueue.main.async(execute: resume) }
+  }
+
   var testBeforeProbeCall: ((IOSWalletPIN) -> Void)?
   private(set) var testLastObservedPIN: IOSWalletPIN?
   #endif
@@ -154,6 +159,7 @@ final class IOSRustCredentialRelay {
   }
 
   var hasActiveFlow: Bool { precondition(Thread.isMainThread); return active != nil }
+  var activeWorkTicket: UInt64 { precondition(Thread.isMainThread); return active?.ticket ?? 0 }
   var isBusy: Bool { precondition(Thread.isMainThread); return active != nil || pendingParent != nil }
   var pendingParentID: String? { precondition(Thread.isMainThread); return pendingParent?.id }
   var currentPromptPurpose: UInt32 { precondition(Thread.isMainThread); return active?.lastPromptPurpose ?? 0 }
@@ -1302,7 +1308,7 @@ final class IOSRustCredentialRelay {
       }
       if Self.isCompleted(outcome), wasCancelled == nil, finalConfirmed,
          let parent = pendingParent, parent.id == flow.id,
-         (flow.verificationOnly || handedGrant.count == 32) {
+         (flow.verificationOnly || flow.kind == VAULT_CREDENTIAL_KIND_SETUP || handedGrant.count == 32) {
         parent.reply = flow.pendingReply
         flow.pendingReply = nil
         parent.revocationWaiters.append(contentsOf: flow.revocationWaiters)

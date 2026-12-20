@@ -444,11 +444,17 @@ pub(super) fn permits_selected_read(owner: &ViewingOwner, token: &VaultNativeTok
         .is_ok_and(|pending| !pending.preparing && pending.identity.is_none())
 }
 
-/// Completes native-confirmed whole-wallet removal after platform storage is
-/// absent and every public/private owner has drained. Never call on cancellation
+/// Completes native-confirmed whole-wallet removal after the last slot is
+/// empty and every public/private owner has drained. Never call on cancellation
 /// or uncertain cleanup. This operation carries no wire or signing authority.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_network_wallet_removed() -> VaultNativeStatus {
+    complete_wallet_removal(None)
+}
+
+/// Check the exact removal ticket and release its transition under the same
+/// exclusive network lease. Setup must never observe the old network in between.
+pub(super) fn complete_wallet_removal(transition: Option<u64>) -> VaultNativeStatus {
     if ENTRY_DEPTH.with(|depth| depth.get() != 0) {
         return VaultNativeStatus::Pending;
     }
@@ -457,6 +463,13 @@ pub extern "C" fn vault_network_wallet_removed() -> VaultNativeStatus {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
+        if owner.session_control.lock_or_fault()
+            || owner.wallet.is_some()
+            || owner.wallet_transition != transition.is_some()
+            || transition.is_some_and(|epoch| owner.wallet_epoch != epoch)
+        {
+            return Err(VaultNativeStatus::ViewingStale);
+        }
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         quiescent(&owner, &session)?;
@@ -481,6 +494,7 @@ pub extern "C" fn vault_network_wallet_removed() -> VaultNativeStatus {
             .ok_or(VaultNativeStatus::ResourceLimit)?;
         ACTIVE_NETWORK.store(NetworkId::Mainnet as u8, Ordering::Release);
         ACTIVATION_EPOCH.store(epoch, Ordering::Release);
+        owner.wallet_transition = false;
         Ok(VaultNativeStatus::Ok)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal))

@@ -323,7 +323,7 @@ fn quantum_storage_keys_round_trip_after_the_display_name() {
             );
         }
     }
-    assert_eq!(ACCOUNT_QR_PQ_KEYS, 2);
+    assert_eq!(ACCOUNT_QR_PQ_KEYS, 1);
     for count in [0, MAX_PQ_KEYS + 1] {
         assert_eq!(
             AccountPqKeys::new(vec![[1; PQ_PUBLIC_KEY_BYTES]; count]),

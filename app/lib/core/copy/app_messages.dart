@@ -4,8 +4,8 @@ import '../native/biometric_policy_change.dart';
 enum AppMessage {
   nativeCapabilityInspectionUnavailable,
 
-  accountQrExpired,
-  accountQrChoiceExpired,
+  accountDisplayExpired,
+  accountDisplayChoiceExpired,
   setupCompleted,
   appSettingsUnavailable,
   setupUnverified,
@@ -38,7 +38,7 @@ enum AppMessage {
   phraseUnavailable,
   phraseIncompleteActive,
   phraseIncompleteStorage,
-  accountQrPresentationFailed,
+  accountDisplayFailed,
   accountRevealStorage,
   accountRevealActive,
   biometricPolicyChangedFaceId,

@@ -358,7 +358,7 @@ extension NativeBridge {
     session.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_CAPTURE)
     session.rustSettingsRelay.cancel(reason: VAULT_SETTINGS_REASON_CAPTURE)
     session.rustPresentationRelay.cancel(reason: VAULT_PRESENTATION_WRITE_REASON_CAPTURE)
-    if session.setupFlow?.isPublicChoice == true {
+    if session.setupFlow?.isSettled == false {
       session.setupFlow?.interrupt(cause == .screenshot ? .screenshotTaken : .screenCaptureActive)
     }
     revokePrivatePresentation(closePhrase: true)

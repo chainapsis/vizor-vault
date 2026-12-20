@@ -2,7 +2,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+
+import 'support/material_symbols_glyphs.g.dart';
 
 Future<List<int>> _pixels(IconData icon) async {
   final painter = TextPainter(
@@ -41,14 +42,7 @@ void main() {
         );
         final tofu = await _pixels(missing);
         final known = <List<int>>[];
-        for (final icon in [
-          VaultIcons.back,
-          VaultIcons.shield,
-          VaultIcons.warnLine,
-          VaultIcons.infoI,
-          VaultIcons.alert,
-          VaultIcons.close,
-        ]) {
+        for (final icon in materialSymbolsGlyphs) {
           final pixels = await _pixels(icon);
           expect(pixels, contains(isNonZero), reason: 'Glyph must paint ink');
           expect(pixels, isNot(orderedEquals(tofu)));

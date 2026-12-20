@@ -2207,6 +2207,43 @@ fn frame_inner(
     )
 }
 
+/// Read-only rejection on the metadata queue. A miss grants no admission:
+/// it must still pass the platform owner and the entire frame path. Never
+/// suppress a paused, busy, invalid or stale callback here.
+///
+/// # Safety
+/// A non-null pointer must be readable and unchanged for `len` bytes until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_camera_frame_duplicate(
+    camera: u64,
+    consumer_epoch: u64,
+    bytes: *const u8,
+    len: usize,
+) -> u32 {
+    std::panic::catch_unwind(|| {
+        if camera == 0
+            || consumer_epoch == 0
+            || bytes.is_null()
+            || len == 0
+            || len > vault_protocol::MAX_UR_FRAGMENT_BYTES
+        {
+            return 0;
+        }
+        let _entry = crate::network_api::entry();
+        // SAFETY: Borrow only for this call under the caller's contract.
+        // normalize_frame owns and erases its bounded normalized copy.
+        let frame = normalize_frame(unsafe { std::slice::from_raw_parts(bytes, len) });
+        let Ok(owner) = healthy_lock() else { return 0 };
+        u32::from(owner.camera.slot.as_ref().is_some_and(|slot| {
+            frame_slot_state(slot, camera, consumer_epoch) == 0
+                && slot.frame_claim.is_none()
+                && matches!(decide_frame(slot.purpose, &frame), FrameAction::Submit)
+                && slot.frame_hash == Some(frame.hash)
+        }))
+    })
+    .unwrap_or(0)
+}
+
 /// One decoded QR frame for the exact live camera id and consumer epoch.
 ///
 /// The return is the complete S8d decision: slot/epoch admission, the explicit

@@ -212,6 +212,25 @@ pub fn sign_coin_member(
     approval: crate::signing_round_verification::ApprovedPaymentMember,
     seed: &[u8],
 ) -> Result<Vec<ActionSignature>, PqError> {
+    sign_member(member, approval, seed, None)
+}
+
+impl ProvenPqOwnKeys<'_> {
+    pub fn sign_coin_member(
+        &self,
+        member: crate::spend::ValidatedSpend,
+        approval: crate::signing_round_verification::ApprovedPaymentMember,
+    ) -> Result<Vec<ActionSignature>, PqError> {
+        sign_member(member, approval, self.seed, Some(self))
+    }
+}
+
+fn sign_member(
+    member: crate::spend::ValidatedSpend,
+    approval: crate::signing_round_verification::ApprovedPaymentMember,
+    seed: &[u8],
+    proven: Option<&ProvenPqOwnKeys<'_>>,
+) -> Result<Vec<ActionSignature>, PqError> {
     if member.review_hash() != &approval.0 {
         return Err(PqError::ReviewChanged);
     }
@@ -236,7 +255,17 @@ pub fn sign_coin_member(
     let params = account.params();
     let mut pczt = Pczt::parse(member.pczt(), &params, nu8_target(params)?).map_err(map_parse)?;
     let review = member.review();
-    prove_own_keys(seed, &account, member.pq_own_key_claims())?;
+    let claims = member.pq_own_key_claims();
+    if let Some(proven) = proven {
+        if proven.account != account {
+            return Err(PqError::WrongAccount);
+        }
+        if !claims.iter().all(|claim| proven.claims.contains(claim)) {
+            return Err(PqError::NotOwned);
+        }
+    } else {
+        prove_own_keys(seed, &account, claims)?;
+    }
     if !review.quantum_safe_inputs.is_empty() {
         let rows = &review.quantum_safe_inputs;
         let messages = signing_messages(&mut pczt)?;
