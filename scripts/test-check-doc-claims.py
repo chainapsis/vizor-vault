@@ -80,6 +80,7 @@ class DocClaims(unittest.TestCase):
         self.drift(C.ARCH, "`vault_busy`,", "`vault_busy`, `vault_busy`,")
 
     def test_platform_specific_order(self):
+        self.drift(C.ANDROID, "relay.admitBound(", "relay.begin(")
         self.drift(C.ARCH, "precedes the OS root borrow", "follows the OS root borrow")
         for path, first, second in (
             (C.ANDROID, "relay.admitBound(", "reserveScope(ScopeKind.NETWORK,"),

@@ -165,7 +165,8 @@ class ExecutionReceipts(unittest.TestCase):
             "scripts/test-verify-lifecycle-e2e.py",  # Device E2E verifier harness.
         }
         discovered = {path.relative_to(root).as_posix() for path in (root / "scripts").glob("test-*.py")}
-        self.assertEqual(discovered - registered, standalone)
+        self.assertFalse(registered & standalone, "registered suites must leave the standalone list")
+        self.assertEqual(discovered, registered | standalone)
 
     def test_command_filter_and_other_report_path_are_refused(self):
         argv = ["fvm", "flutter", "test", "--no-pub", "--file-reporter", "@flutter-reporter"]
@@ -228,6 +229,17 @@ class FrameworkEvidence(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="vault-check-evidence-")
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
+
+    def test_plain_unittest_requires_executed_tests(self):
+        log = self.directory / "summary.log"
+        for total, outcome, passed in ((0, "OK", False), (2, "OK (skipped=2)", False),
+                                       (1, "OK (skipped=2)", False), (2, "FAILED", False),
+                                       (2, "OK (skipped=1)", True), (2, "OK", True)):
+            with self.subTest(total=total, outcome=outcome):
+                log.write_text(f"Ran {total} tests in 0.001s\n\n{outcome}\n")
+                result = checks.collect_step(self.directory, "suite", {"format": "unittest"}, {"log": log.name})
+                self.assertEqual(result["complete"], passed)
+                self.assertEqual(checks.check_coverage(result["outcomes"], [])["status"] == "PASSED", passed)
 
     def test_method_inventory_rejects_incomplete_or_ambiguous_logs(self):
         spec = {"format": "unittest-methods", "anchorSuffixes": ["Suite/test_required"]}
