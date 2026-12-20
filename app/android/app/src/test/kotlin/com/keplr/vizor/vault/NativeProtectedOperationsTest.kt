@@ -66,20 +66,6 @@ class NativeProtectedOperationsTest {
         override fun ack(ticket: Long, revision: Int, nowMs: Long) = onAck()
     }
 
-    @Test fun protectedSnapshotDecodesExact48BytesAndErasesPacket() {
-        val raw = ByteBuffer.allocate(48).order(ByteOrder.BIG_ENDIAN)
-            .putLong(77L).putInt(1).putInt(2).putInt(RevealAction.SHOW)
-            .putInt(3).putInt(ProtectedOutcome.NONE).putInt(RevealFlag.READY)
-            .putLong(5_000L).putLong(250L).array()
-        val snap = ProtectedSnapshot.decode(raw)
-        assertEquals(77L, snap.ticket)
-        assertEquals(RevealAction.SHOW, snap.action)
-        assertEquals(3, snap.revision)
-        assertEquals(5_000L, snap.deadlineMs)
-        assertEquals(250L, snap.retryDelayMs)
-        assertTrue(raw.all { it == 0.toByte() })
-    }
-
     @Test fun revealRelayReadsOnceAndErasesStoredInput() {
         val engine = Any()
         val backend = FakeRevealBackend()

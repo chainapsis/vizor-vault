@@ -152,30 +152,12 @@ internal sealed class AndroidCameraSession(
         return record
     }
 
-    internal fun acquireCaptureUse(record: ScanCaptureRecord): AndroidVaultStorageGate.Use? {
-        val scope = host.nativeScope ?: return null
-        if (currentCapture !== record || scope.captureRootGeneration != record.source.rootGeneration || !scope.owner.isCurrent) return null
-        return scope.owner.acquireUse()
-    }
-
     internal fun cancelCaptureConsumer(record: ScanCaptureRecord, admission: CameraAdmission, reason: VaultFailureCode) {
         if (currentCapture !== record || host.nativeScope?.captureRootGeneration != record.source.rootGeneration) return
         when (admission.purpose) {
             CameraPurpose.UNIFIED -> activity.unifiedScans.cameraFailure(admission.handle, reason)
             CameraPurpose.REQUEST_REVIEW -> activity.sharedSpends.cancelHandle(admission.handle)
             CameraPurpose.RECEIVE_ADDRESS -> activity.addressScans.cancelHandle(admission.handle)
-        }
-    }
-
-    internal fun captureCleanupFailed(record: ScanCaptureRecord) {
-        if (currentCapture !== record) return
-        host.nativeScope?.takeIf { it.captureRootGeneration == record.source.rootGeneration }?.owner?.block()
-        val recipient = WeakReference(activity)
-        val exactRecord = WeakReference(record)
-        activity.runOnUiThread {
-            val owner = recipient.get()
-            val capture = exactRecord.get()
-            if (owner != null && capture != null) owner.scanSession.deliverCaptureFault(capture)
         }
     }
 

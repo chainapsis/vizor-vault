@@ -123,7 +123,6 @@ internal object RustCameraAdapter {
         } else -1L
 
     fun leaseFor(cameraId: Long): RustCameraLease? = lease?.takeIf { it.cameraId == cameraId }
-    fun leaseForHandle(handle: String): RustCameraLease? = lease?.takeIf { it.handle == handle }
     fun presentation(cameraId: Long): CameraPresentation? =
         presentation?.takeIf { it.cameraId == cameraId }
 
