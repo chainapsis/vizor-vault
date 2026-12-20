@@ -3259,6 +3259,11 @@ final class VaultTests: XCTestCase {
         }
       }
       awaitCleanup(vault)
+      // The Rust round can already be empty while the main-thread close receipt
+      // still owns the private work ticket. Do not reset beneath that callback.
+      waitForVaultCondition(timeout: 8) {
+        self.onMainValue { !rounds.hasOwner && !workEffects.hasWork }
+      }
       withExtendedLifetime(bridge) {}
       onMain { production = nil; bridge = nil; rounds = nil }
     }
