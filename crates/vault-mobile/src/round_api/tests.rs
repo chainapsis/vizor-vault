@@ -5330,6 +5330,54 @@ fn an_approve_whose_window_overflows_returns_without_deadlock() {
 }
 
 #[test]
+fn first_display_rechecks_approval_at_the_publication_fence() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let begun = prepare_request(
+        retained_round_fixture(RetainedRoundCase::Ordinary).request,
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let binding = review(begun.review()).unwrap().review_binding();
+    let lease = approve(begun.review(), binding, NOW_MS).unwrap().lease;
+    let signed = finish(lease, &selection.payload, NOW_MS).unwrap();
+    let response = signed.response.clone();
+    arm_redisplay_pause();
+    let worker = std::thread::spawn(move || redisplay(&response, NOW_MS));
+    wait_for_redisplay_pause();
+    viewing_api::healthy_lock()
+        .unwrap()
+        .round
+        .observe_clock(NOW_MS + 3_600_000);
+    release_redisplay_pause();
+    assert_eq!(
+        worker.join().unwrap().err(),
+        Some(VaultNativeStatus::Expired)
+    );
+    {
+        let session = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &session.state else {
+            panic!("expected a retained round");
+        };
+        let RoundSession::Responded(responded) = round.as_ref() else {
+            panic!("expected a retained response");
+        };
+        assert!(responded.value.undisplayed.is_some());
+    }
+    // Neither metadata retries nor frame reads may treat it as already shown.
+    assert_eq!(
+        redisplay(&signed.response, NOW_MS).err(),
+        Some(VaultNativeStatus::Expired)
+    );
+    assert_eq!(
+        response_frame(&signed.response, 0).err(),
+        Some(VaultNativeStatus::ViewingStale)
+    );
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+}
+
+#[test]
 fn a_shown_response_has_no_deadline() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
