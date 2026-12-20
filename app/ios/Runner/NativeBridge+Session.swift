@@ -362,16 +362,11 @@ extension NativeBridge {
     if unsafe { session.privacyCover.require(republish: true) }
     signingRounds.notifyPrivacyRevocation(cause: .capture)
     if unsafe {
+      if let setup = session.setupFlow, !setup.isSettled { setup.interrupt(.screenCaptureActive) }
       session.extraWordInput?.cancel()
       session.rustCredentialRelay.cancel(reason: VAULT_CREDENTIAL_REASON_CAPTURE)
       session.rustSettingsRelay.cancel(reason: VAULT_SETTINGS_REASON_CAPTURE)
       session.rustPresentationRelay.cancel(reason: VAULT_PRESENTATION_WRITE_REASON_CAPTURE)
-    }
-    // Secret editors retain their own OS-prompt inactivity handling. Public
-    // Lock still owns admission, and active capture revokes that exact owner.
-    if session.setupFlow?.isPublicChoice == true,
-       UIApplication.shared.applicationState == .active, !accountDisplayIsSafe {
-      session.setupFlow?.interrupt(.screenCaptureActive)
     }
     revokePrivatePresentation(closePhrase: false)
     if !accountDisplayIsSafe { session.wordDisplayBorrow?.end("capture") }

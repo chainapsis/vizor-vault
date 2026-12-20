@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Link synthetic host frames through the actual native scan-to-review C ABI."""
 
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 import ctypes
 import hashlib
 import importlib.util

@@ -91,8 +91,16 @@ final class ConnectionStateController extends ChangeNotifier {
         _hasObservation = false;
         notifyListeners();
       }
-    } else if (_foreground && service.support == ConnectionSupport.observed) {
-      unawaited(_read(generation));
+    } else if (service.support == ConnectionSupport.observed) {
+      if (_foreground) {
+        unawaited(_read(generation));
+      } else if (_hasObservation) {
+        _observation = const ConnectionObservation.unknown(
+          ConnectionSupport.observed,
+        );
+        _hasObservation = false;
+        notifyListeners();
+      }
     }
   }
 

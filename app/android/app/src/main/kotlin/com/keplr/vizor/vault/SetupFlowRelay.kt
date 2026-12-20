@@ -33,6 +33,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private var wordBufferQuiz = false
     private var workInFlight = false
     private var eraseInFlight = false
+    private var eraseFailed = false
     private var retireInFlight = false
     private var retired = false
     private var dispatching = false
@@ -353,7 +354,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private fun disposed() = retired
     fun onNativeChanged() = processSnapshot()
     fun credentialNativeChanged() { credentialChild?.nativeChanged() }
-    private fun processSnapshot() { if (retired) return
+    private fun processSnapshot() { if (retired || eraseFailed) return
         if (dispatching) { dirty = true; return }
         dispatching = true
         try { var rounds = 0
@@ -365,7 +366,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                         break }
                     snap.action and SetupAction.SECRET_ERASE != 0 -> { if (eraseInFlight) break
                         eraseInFlight = true
-                        try { handleErase(snap) } finally { eraseInFlight = false }
+                        try { if (!handleErase(snap)) return } finally { eraseInFlight = false }
                         if (dirty) dirty = false }
                     snap.action and SetupAction.RETIRE != 0 -> { if (!retireInFlight && !retired) { retireInFlight = true
                             handleRetire(snap) }
@@ -458,12 +459,30 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val created = activity.createSetupStore(scope.owner)
         saveStore = created
         return created }
-    private fun handleErase(snap: NativeSetupSnapshot) { val clean = wipeWordBuffer() && clearDisplayAfterErase(snap)
-        val cause = eraseCause(snap)
-        val erased = apply(backend.erased(ticket, snap.revision, cause, if (clean) 1 else 0, SystemClock.elapsedRealtime()))
-        if (erased.status != VaultStatusCode.OK || erased.reply == SetupOutcome.STORAGE || erased.reply == SetupOutcome.CLEANUP_UNCERTAIN) {
-        }
-        resolvePendingDisplay() }
+    private fun handleErase(snap: NativeSetupSnapshot): Boolean {
+        val wiped = wipeWordBuffer()
+        val delivered = clearDisplayAfterErase(snap)
+        val clean = wiped && delivered && !host.custodyFault
+        return settleSetupErase(clean, report = { verdict ->
+            apply(backend.erased(ticket, snap.revision, eraseCause(snap), verdict, SystemClock.elapsedRealtime()))
+        }, advanced = { reply ->
+            val next = refresh()
+            (next.action and SetupAction.SECRET_ERASE == 0 || next.revision != snap.revision) &&
+                (reply == SetupOutcome.NONE || (isTerminalPhase(next.phase) && reply == next.outcome))
+        }, fault = {
+            eraseFailed = true
+            retireInFlight = true
+            host.custodyMarkFault()
+            val request = pendingAdvanceRequest ?: displayRequest
+            val advance = pendingAdvance
+            pendingAdvance = null
+            if (request != null) runCatching {
+                advance?.invoke(WordDisplayReply.Failed(request, WordDisplayFailure.CLEANUP_UNCERTAIN))
+            }
+            prepareNativeRetire()
+            host.finishScope(scope, false) { finalizeRetire(false) }
+        })
+    }
     private fun eraseCause(snap: NativeSetupSnapshot): Int { if (snap.quizEnd in 1..6) return snap.quizEnd
         return when (snap.outcome) { SetupOutcome.CANCELLED, SetupOutcome.BACKUP_EXHAUSTED -> SetupCause.CANCELLED
             SetupOutcome.EXPIRED -> SetupCause.EXPIRED
@@ -474,7 +493,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     private fun wipeWordBuffer(): Boolean { val bytes = wordBuffer
         if (bytes != null) bytes.fill(0)
         wordBuffer = null; wordBufferQuiz = false
-        return true }
+        return bytes == null || bytes.all { it == 0.toByte() } }
     private fun clearDisplayAfterErase(snap: NativeSetupSnapshot): Boolean { val active = displayRequest != null || displayObserver != null || displayAwaitRequest != null
         if (!active && pendingAdvance == null) return true
         val reason = when { (snap.flags and SetupFlag.SUSPENDED) != 0 -> WordDisplayEnd.SUSPENDED
@@ -484,9 +503,9 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             snap.outcome == SetupOutcome.CANCELLED || snap.outcome == SetupOutcome.BACKUP_EXHAUSTED -> WordDisplayEnd.CANCELLED
             snap.outcome == SetupOutcome.SCREEN_CAPTURE -> WordDisplayEnd.CAPTURE
             snap.outcome == SetupOutcome.SCREENSHOT_EXPOSURE -> WordDisplayEnd.EXPOSURE else -> WordDisplayEnd.INTERRUPTED }
-        deliverDisplayTerminal(reason, uncertain = snap.cleanup == 2 && isTerminalPhase(snap.phase))
+        val delivered = deliverDisplayTerminal(reason, uncertain = snap.cleanup == 2 && isTerminalPhase(snap.phase))
         displayConsumed = false
-        return true }
+        return delivered }
     private fun handleRetire(snap: NativeSetupSnapshot) { val verified = prepareNativeRetire() && snap.cleanup != 2 && !host.custodyFault
         val facts = host.setupFacts() or (if (verified) 0 else AdmissionFact.CLEANUP_FAULT)
         val done = try { backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime()) } catch (_: Exception) { LifecycleResult.lost }
@@ -502,7 +521,10 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         return clean }
     private fun finalizeRetire(cleanupClean: Boolean) { if (retired) return
         retired = true; retireInFlight = false
-        val snap = refresh()
+        val current = refresh()
+        val snap = if (eraseFailed) current.copy(phase = SetupPhase.FAILED, action = 0,
+            outcome = SetupOutcome.CLEANUP_UNCERTAIN, cleanup = 2) else current
+        snapshot = snap
         observeSnapshot()
         publicPhase = phaseWire(snap.phase)
         val map = publicMap(snap).also { terminalMap = it; terminalPublished = true }
@@ -630,15 +652,21 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                     if (offset + 1 >= bytes.size) null else ((bytes[offset].toInt() and 255) shl 8) or (bytes[offset + 1].toInt() and 255) }
             }, { wipeWordBuffer() }, triesLeft) }
     private fun displayTerminalDelivered(): Boolean = displayTerminal != null
-    private fun deliverDisplayTerminal(reason: WordDisplayEnd, uncertain: Boolean) { val request = displayRequest ?: displayAwaitRequest ?: return
+    private fun deliverDisplayTerminal(reason: WordDisplayEnd, uncertain: Boolean): Boolean {
+        val request = displayRequest ?: displayAwaitRequest ?: pendingAdvanceRequest ?: return false
         val terminal = WordDisplayReply.Ended(request, reason, uncertain)
         displayTerminal = terminal
         displayDelivered = false; displayConsumed = false
         val observer = displayObserver
         displayObserver = null
-        observer?.let { runCatching { it(terminal) } }
-        pendingConsume?.let { cb -> pendingConsume = null
-            runCatching { cb(WordDisplayReply.Failed(request, if (uncertain) WordDisplayFailure.CLEANUP_UNCERTAIN else WordDisplayFailure.INACTIVE)) } } }
+        val notified = runCatching { observer?.invoke(terminal) }.isSuccess
+        val consume = pendingConsume
+        pendingConsume = null
+        val settled = runCatching {
+            consume?.invoke(WordDisplayReply.Failed(request, if (uncertain) WordDisplayFailure.CLEANUP_UNCERTAIN else WordDisplayFailure.INACTIVE))
+        }.isSuccess
+        return notified && settled
+    }
     private fun resetDisplayForNewFrame() { displayRequest = null; displayAwaitRequest = null; displayObserver = null; displayTerminal = null
         displayDelivered = false; displayConsumed = false; pendingConsume = null; pendingAdvance = null
         pendingAdvanceKind = 0; pendingAdvanceRequest = null; pendingAdvanceBumped = false; quizAnswered = false
@@ -731,3 +759,15 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
     fun onLifecycleEnd() { flowEnd() }
     private fun isActive(): Boolean = snapshot?.let { !isTerminalPhase(it.phase) } ?: true
     private fun isRetiredOrGone(): Boolean = retired }
+
+internal fun settleSetupErase(
+    clean: Boolean, report: (Int) -> LifecycleResult, advanced: (Int) -> Boolean, fault: () -> Unit,
+): Boolean {
+    val accepted = try {
+        val result = report(if (clean) 1 else 0)
+        clean && result.status == VaultStatusCode.OK && result.reply != SetupOutcome.STORAGE &&
+            result.reply != SetupOutcome.CLEANUP_UNCERTAIN && advanced(result.reply)
+    } catch (_: Exception) { false }
+    if (!accepted) fault()
+    return accepted
+}

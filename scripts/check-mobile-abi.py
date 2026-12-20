@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the real host-built mobile C ABI with frozen synthetic bytes."""
 
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 import argparse
 import atexit
 import ctypes

@@ -98,6 +98,11 @@ final class IOSRecoveryOwner {
     }
     guard readyForRecovery else { return }
     readyForRecovery = false
+    if rustOwnsDraft && mode == .create {
+      publicDetached = true
+      transition?(.backupIntroduction)
+      return
+    }
     do {
       let session = try IOSRecoverySession(mode: mode, rustOwnsDraft: rustOwnsDraft, native: native, cleanupFailure: cleanupFailure)
       self.session = session

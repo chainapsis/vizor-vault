@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the native address ABI with the public confirmed vault fixture."""
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 import argparse
 import ctypes
 import hashlib

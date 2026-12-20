@@ -783,7 +783,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "python3 \"$SRCROOT/../../scripts/prepare-ios-app-e2e.py\"";
+			shellScript = "env -u PYTHONOPTIMIZE python3 -I \"$SRCROOT/../../scripts/prepare-ios-app-e2e.py\"";
 		};
 		7D5345414C00000300000001 /* Build Vault Mobile Native */ = {
 			isa = PBXShellScriptBuildPhase;
