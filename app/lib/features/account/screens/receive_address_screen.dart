@@ -70,12 +70,12 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
   final _shieldedTextKey = GlobalKey();
   Size? _concealedSize;
   double? _concealedTextHeight;
-  static const _pageCurve = Cubic(0.32, 0.72, 0, 1);
+  static const _pageCurve = VaultMotion.drawer;
 
   /// 0 is the shielded page and 1 the Quantum-Safe one, also under a finger.
   late final _page = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 300),
+    duration: VaultMotion.addressPage,
     value: controller.receiveQuantumSafe ? 1 : 0,
   );
   bool _rotating = false;

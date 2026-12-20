@@ -58,8 +58,8 @@ abstract final class VaultSheetTokens {
   static const avatarSize = 52.0;
   static const inputRadius = 12.0;
   static const scrim = Color(0x80141818);
-  static const enter = Duration(milliseconds: 200);
-  static const exit = Duration(milliseconds: 160);
+  static const enter = VaultMotion.disclosure;
+  static const exit = VaultMotion.shortFade;
   static const title = TextStyle(
     fontSize: 22,
     height: 28 / 22,
@@ -162,6 +162,15 @@ abstract final class VaultMotion {
     final damp = 4 * math.pi * damping * mass / response;
     return SpringDescription(mass: mass, stiffness: stiffness, damping: damp);
   }
+
+  static const drawer = Cubic(0.32, 0.72, 0, 1);
+  static const shortFade = Duration(milliseconds: 160);
+  static const swap = Duration(milliseconds: 240);
+  static const quizEntry = Duration(milliseconds: 280);
+  static const addressPage = Duration(milliseconds: 300);
+  static const pinShuffle = Duration(milliseconds: 340);
+  static const toastEnter = Duration(milliseconds: 350);
+  static const stepProgress = Duration(milliseconds: 520);
 
   static const loadingDelay = Duration(milliseconds: 300);
   static const feedback = Duration(milliseconds: 140);

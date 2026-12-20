@@ -7,13 +7,13 @@ import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 /// Motion pieces the home padlock brings over from the padlock prototype.
 abstract final class HomeMotion {
   /// iOS-like sheet curve: the key rising in.
-  static const Curve drawer = Cubic(0.32, 0.72, 0, 1);
+  static const Curve drawer = VaultMotion.drawer;
 
   /// Page-level fades.
   static const Duration page = Duration(milliseconds: 320);
 
   /// Exits are quicker than entrances.
-  static const Duration pageExit = Duration(milliseconds: 200);
+  static const Duration pageExit = VaultMotion.disclosure;
 
   /// Gap between staggered items entering together.
   static const Duration stagger = Duration(milliseconds: 50);

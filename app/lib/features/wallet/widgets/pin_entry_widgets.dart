@@ -73,7 +73,7 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
   static const _standard = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0];
   late final _settle = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 340),
+    duration: VaultMotion.pinShuffle,
     value: 1,
   );
   List<int>? _digits;

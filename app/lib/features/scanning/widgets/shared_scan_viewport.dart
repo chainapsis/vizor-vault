@@ -455,7 +455,7 @@ class SharedScanViewport extends StatelessWidget {
                               key: const ValueKey('shared-scan-message-slot'),
                               duration: VaultMotion.reduced(context)
                                   ? Duration.zero
-                                  : const Duration(milliseconds: 140),
+                                  : VaultMotion.feedback,
                               child: Text(
                                 label,
                                 key: ValueKey(label),

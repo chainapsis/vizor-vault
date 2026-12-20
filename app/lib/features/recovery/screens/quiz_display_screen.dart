@@ -59,7 +59,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
         widget.controller.frame.triesLeft!;
     _wordsEntrance = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 280),
+      duration: VaultMotion.quizEntry,
       value: _visibleChoices == null ? 0 : 1,
     );
     _wordsOpacity = _wordsEntrance.drive(
@@ -260,7 +260,7 @@ class _QuizTries extends StatelessWidget {
             ? Duration.zero
             : alert
             ? VaultMotion.press
-            : const Duration(milliseconds: 420),
+            : VaultMotion.entrance,
         curve: VaultMotion.easeOut,
         style: context.type.headline.copyWith(
           color: alert ? context.colors.danger : context.colors.inkSecondary,

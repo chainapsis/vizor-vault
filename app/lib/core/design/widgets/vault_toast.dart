@@ -57,8 +57,8 @@ class _VaultToastHostState extends State<VaultToastHost>
   late final _ToastNavigation _navigation = _ToastNavigation(_routeChanged);
   late final AnimationController _motion = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 350),
-    reverseDuration: const Duration(milliseconds: 200),
+    duration: VaultMotion.toastEnter,
+    reverseDuration: VaultMotion.disclosure,
   );
   late final CurvedAnimation _curve = CurvedAnimation(
     parent: _motion,
@@ -174,8 +174,10 @@ class _VaultToastHostState extends State<VaultToastHost>
       _visible = next;
       _leaving = false;
       final reduced = VaultMotion.reduced(context);
-      _motion.duration = Duration(milliseconds: reduced ? 180 : 350);
-      _motion.reverseDuration = Duration(milliseconds: reduced ? 180 : 200);
+      _motion.duration = reduced ? VaultMotion.quick : VaultMotion.toastEnter;
+      _motion.reverseDuration = reduced
+          ? VaultMotion.quick
+          : VaultMotion.disclosure;
       setState(() {});
       unawaited(_enter(next));
     });

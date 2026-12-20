@@ -56,19 +56,19 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _pulse = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 180),
+    duration: VaultMotion.quick,
   )..addStatusListener(_pulseStatus);
   late final AnimationController _backdrop = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 160),
+    duration: VaultMotion.shortFade,
   );
   late final AnimationController _exit = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 160),
+    duration: VaultMotion.shortFade,
   )..addStatusListener(_exitStatus);
   late final AnimationController _entry = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 220),
+    duration: VaultMotion.page,
   )..addStatusListener(_entryStatus);
   Timer? _verificationTimer;
   (String, String)? _owner;
@@ -182,7 +182,7 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
 
   void _startVerificationDelay() {
     final epoch = _epoch;
-    _verificationTimer = Timer(const Duration(milliseconds: 300), () {
+    _verificationTimer = Timer(VaultMotion.loadingDelay, () {
       if (!mounted ||
           epoch != _epoch ||
           _background ||

@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/design_tokens.dart';
 
-const _progressDuration = Duration(milliseconds: 120);
+const _progressDuration = VaultMotion.press;
 
 /// The monotonic camera progress follower with a linear, draft-sized surface.
 /// Completion remains post-frame, once per keyed scan, including reduced motion.

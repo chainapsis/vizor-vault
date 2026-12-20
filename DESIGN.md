@@ -668,6 +668,13 @@ radius and a 3-point stroke.
 | Feedback | 140 ms |
 | Disclosure | 200 ms |
 | Page | 220 ms |
+| Short fade | 160 ms |
+| Swap | 240 ms |
+| Quiz entry | 280 ms |
+| Address page | 300 ms |
+| PIN shuffle | 340 ms |
+| Toast entry | 350 ms |
+| Step progress | 520 ms |
 | Scan fade entry / return | 220 / 200 ms |
 | Scan presentation wait bound | 440 ms |
 | Paper reveal | 1200 ms |
@@ -777,8 +784,8 @@ name, ID and picture update under their existing bindings. Private profile
 or setting values are replaced immediately under their current bindings;
 never crossfade retained hidden data. Credential page entry fades
 the complete opaque canvas and header over the still-painted current page in
-280 ms with ease-in-out and a 24-point rise. The emptied outgoing page sinks
-24 points while fading out on the same gentle curve. Do not fade the destination underneath on entry
+200 ms with ease-out and a 24-point rise. On return, the emptied page
+fades in place over 220 ms. Do not fade the destination underneath on entry
 or return. After input retirement, fade an empty public CredentialMethodShape
 page out over the fully painted destination: no live form, input, count, focus,
 semantics or pointer action survives. Dispose live inputs at their existing

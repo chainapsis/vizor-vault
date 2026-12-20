@@ -30,7 +30,7 @@ class Shaker extends StatefulWidget {
 class ShakerState extends State<Shaker> with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 420),
+    duration: VaultMotion.entrance,
   );
 
   void shake() {
