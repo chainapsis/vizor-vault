@@ -617,9 +617,14 @@ pub(super) fn owner() -> &'static Mutex<ViewingOwner> {
     VIEWING.get_or_init(|| Mutex::new(ViewingOwner::default()))
 }
 
+#[cfg(test)]
+thread_local! {static LOCK_COUNT:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};}
+
 pub(super) fn healthy_lock()
 -> Result<std::sync::MutexGuard<'static, ViewingOwner>, VaultNativeStatus> {
     crate::ensure_custody_healthy()?;
+    #[cfg(test)]
+    LOCK_COUNT.with(|count| count.set(count.get() + 1));
     let mut guard = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
     if guard
         .pending_hidden

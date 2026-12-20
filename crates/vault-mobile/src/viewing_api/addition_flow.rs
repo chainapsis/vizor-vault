@@ -463,10 +463,7 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
     owner.addition.observe(event, now_ms, lock);
 }
 
-pub(super) fn detached(now_ms: u64) -> bool {
-    let Ok(mut owner) = healthy_lock() else {
-        return false;
-    };
+pub(super) fn detached_locked(owner: &mut crate::viewing_api::ViewingOwner, now_ms: u64) -> bool {
     let Some(flow) = owner.addition.flow.as_mut() else {
         return false;
     };
@@ -477,11 +474,12 @@ pub(super) fn detached(now_ms: u64) -> bool {
     flow.pending_effect()
 }
 
-pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        return;
-    };
-    let ViewingOwner { addition, .. } = &mut *owner;
+pub(super) fn follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
+    let ViewingOwner { addition, .. } = owner;
     let Some(flow) = addition.flow.as_mut() else {
         return;
     };
@@ -524,7 +522,7 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
             flow.bump();
         }
     }
-    merge_owner_result(&mut owner, now_ms, result);
+    merge_owner_result(owner, now_ms, result);
 }
 
 pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {

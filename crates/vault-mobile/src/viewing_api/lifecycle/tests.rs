@@ -403,10 +403,24 @@ fn fixed_expected_no_slot_results() {
 }
 
 fn without_camera_follow(event: u32, now: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
-    let mut result = lifecycle_event(event, now, facts, arg);
-    address_flow::follow(now, &mut result);
-    camera_permission::follow(event, &mut result);
-    crate::viewing_api::unified_flow::follow(now, &mut result);
+    let mut post = PostLockActions::default();
+    let Ok(mut owner) = transition_lock() else {
+        let mut result = VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+        if result.effects != 0 {
+            result.effects |= address_flow::CLOSE_EFFECTS
+                | address_flow::LIFECYCLE_EFFECT_FLOW_CHANGED
+                | super::super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_COVER
+                | super::super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_RETIRE
+                | super::super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CHANGED;
+        }
+        return result;
+    };
+    let mut result = lifecycle_event(&mut owner, &mut post, event, now, facts, arg);
+    address_flow::follow_locked(&mut owner, &mut post, now, &mut result);
+    camera_permission::follow_locked(&mut owner, event, &mut result);
+    crate::viewing_api::unified_flow::follow_locked(&mut owner, now, &mut result);
+    drop(owner);
+    post.run(now, &mut result);
     if result.status != VaultNativeStatus::Ok
         && matches!(event, LIFECYCLE_ACTIVE..=LIFECYCLE_LOCK_NOW)
     {
@@ -1663,4 +1677,31 @@ fn a_close_that_expires_after_it_began_fails_and_retires_the_owner() {
     let state = vault_session_snapshot(0);
     assert_eq!(state.hidden, 0);
     assert_ne!(state.fault, 0);
+}
+
+#[test]
+fn detach_and_report_each_use_one_viewing_transition() {
+    let _global = crate::global_c_abi_test_guard();
+    for event in [LIFECYCLE_ACTIVE, LIFECYCLE_WAKE, LIFECYCLE_DETACHED] {
+        LOCK_COUNT.with(|count| count.set(0));
+        let result = vault_lifecycle_event(event, 100, FRONT, 0);
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        assert_eq!(LOCK_COUNT.with(|count| count.get()), 1);
+    }
+}
+
+#[test]
+fn timeout_request_is_consumed_after_unlock_on_early_exit() {
+    let _global = crate::global_c_abi_test_guard();
+    {
+        let mut guard = transition_lock().unwrap();
+        guard.protected.lock_requested = true;
+        assert!(owner().try_lock().is_err());
+    }
+    assert!(!owner().try_lock().unwrap().protected.lock_requested);
+    PostLockActions {
+        session: Some(crate::SessionState::Idle),
+        ..Default::default()
+    }
+    .run(0, &mut VaultLifecycleResult::new(0, 0));
 }

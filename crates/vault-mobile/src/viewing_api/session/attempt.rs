@@ -254,14 +254,30 @@ fn claim(
 /// A user Lock: its ticket, or the refusal. It joins the running attempt unless
 /// live work was admitted since, which needs a fresh fence. `painted` says the
 /// public frame already replaced the wallet on screen.
+#[cfg(test)]
 pub(in crate::viewing_api) fn user_lock(now: u64, facts: u32, painted: bool) -> Result<u64, u32> {
+    let mut owner = healthy_lock().map_err(|_| LIFECYCLE_REPLY_STORAGE)?;
+    let mut post = PostLockActions::default();
+    let result = user_lock_locked(&mut owner, &mut post, now, facts, painted);
+    drop(owner);
+    post.run(now, &mut VaultLifecycleResult::new(0, 0));
+    result
+}
+
+pub(in crate::viewing_api) fn user_lock_locked(
+    owner: &mut ViewingOwner,
+    post: &mut PostLockActions,
+    now: u64,
+    facts: u32,
+    painted: bool,
+) -> Result<u64, u32> {
     let begun = (|| -> Result<Result<u64, u32>, VaultNativeStatus> {
         // Publish the fence under Viewing only. The worker's lock step takes
         // Gate when it drains, so a USER_LOCK during a durable commit returns
         // without waiting on the main thread. No new secret use can start
         // after the fence; a read already past its last check can still return
         // its record, as with automatic Lock. The worker locks behind the commit.
-        let mut owner = healthy_lock()?;
+
         if user_lock_refused(facts, owner.private_work.kinds()) || owner.camera_permission.busy() {
             let fault =
                 facts & VAULT_FACT_CLEANUP_FAULT != 0 || owner.session_control.cleanup_faulted();
@@ -288,7 +304,7 @@ pub(in crate::viewing_api) fn user_lock(now: u64, facts: u32, painted: bool) -> 
             });
         let id = match joined {
             Some(id) => id,
-            None => claim(&mut owner, now, true, keep_frame)?,
+            None => claim(owner, now, true, keep_frame)?,
         };
         let policy = &mut owner.session_control.policy;
         policy.due = false;
@@ -300,7 +316,7 @@ pub(in crate::viewing_api) fn user_lock(now: u64, facts: u32, painted: bool) -> 
         Err(if status == VaultNativeStatus::Pending {
             LIFECYCLE_REPLY_BUSY
         } else {
-            retire_failed_lock(None);
+            post.failed_lock = true;
             LIFECYCLE_REPLY_STORAGE
         })
     })
@@ -368,11 +384,8 @@ pub(in crate::viewing_api) fn drain(now: u64) -> bool {
 /// Settles the running attempt if its answer is known, and returns the effects
 /// of that answer. The deadline faults cleanup that is still owed; it never
 /// attests it.
-pub(in crate::viewing_api) fn settle(now: u64, facts: u32) -> u32 {
+pub(in crate::viewing_api) fn settle(owner: &mut ViewingOwner, now: u64, facts: u32) -> u32 {
     {
-        let Ok(mut owner) = healthy_lock() else {
-            return 0;
-        };
         let receipt = (owner.generation, owner.wallet_epoch);
         let foreground = owner.auto_lock.is_foreground();
         let Some((id, user, keep_frame, drained, expired, owed)) =

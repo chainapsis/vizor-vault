@@ -2766,11 +2766,12 @@ pub extern "C" fn vault_settings_ack_action(
 }
 
 /// Follows the settings deadline after an ordinary lifecycle event.
-pub(crate) fn settings_follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        return;
-    };
-    let foreground = crate::viewing_api::wallet_settings_foreground(&owner);
+pub(crate) fn settings_follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
+    let foreground = crate::viewing_api::wallet_settings_foreground(owner);
     if owner.biometric_settings.follow(now_ms, foreground) {
         result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }

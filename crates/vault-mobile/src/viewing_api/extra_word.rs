@@ -1023,10 +1023,7 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
     owner.extra_word.observe(event, now_ms, lock);
 }
 
-pub(super) fn detached(now_ms: u64) -> bool {
-    let Ok(mut owner) = healthy_lock() else {
-        return false;
-    };
+pub(super) fn detached_locked(owner: &mut crate::viewing_api::ViewingOwner, now_ms: u64) -> bool {
     let Some(flow) = owner.extra_word.flow.as_mut() else {
         return false;
     };
@@ -1079,18 +1076,20 @@ fn drain_orphaned_closing(owner: &mut ViewingOwner, now_ms: u64) {
     }
 }
 
-pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
+pub(super) fn follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    post: &mut super::lifecycle::PostLockActions,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
     let mut work: Option<(u64, bool, bool)> = None;
     let mut active = false;
     {
-        let Ok(mut owner) = healthy_lock() else {
-            return;
-        };
         if owner.extra_word.orphan.is_some() {
             active = true;
-            drain_orphaned_closing(&mut owner, now_ms);
+            drain_orphaned_closing(owner, now_ms);
         }
-        let ViewingOwner { extra_word, .. } = &mut *owner;
+        let ViewingOwner { extra_word, .. } = owner;
         if let Some(flow) = extra_word.flow.as_mut() {
             active = true;
             if !flow.phase.terminal() {
@@ -1131,19 +1130,21 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     if !active {
         return;
     }
-    if let Some((ticket, drain_due, check_close)) = work {
-        if drain_due {
-            drain_context_step(ticket, now_ms);
-        }
-        maybe_advance_after_cleanup(ticket, now_ms);
-        if check_close {
-            handle_close_reply(ticket);
-        }
+    post.extra = work;
+    if post.extra.is_none() {
+        merge_owner_result(owner, now_ms, result);
     }
-    let Ok(mut owner) = healthy_lock() else {
-        return;
-    };
-    merge_owner_result(&mut owner, now_ms, result);
+}
+
+pub(super) fn run_follow(work: (u64, bool, bool), now_ms: u64) {
+    let (ticket, drain_due, check_close) = work;
+    if drain_due {
+        drain_context_step(ticket, now_ms);
+    }
+    maybe_advance_after_cleanup(ticket, now_ms);
+    if check_close {
+        handle_close_reply(ticket);
+    }
 }
 
 fn pending_has_claims(pending: &PendingHiddenContext) -> bool {

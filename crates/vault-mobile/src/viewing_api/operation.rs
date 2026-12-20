@@ -1520,7 +1520,15 @@ fn report_credential_cleanup_uncertain(ticket: u64) {
     }
 }
 
-fn release_credential_grants_off_main(ticket: u64, grants: Vec<Zeroizing<Vec<u8>>>) {
+pub(super) fn take_grants_locked(
+    owner: &mut ViewingOwner,
+) -> Option<(u64, Vec<Zeroizing<Vec<u8>>>)> {
+    let flow = owner.operation.flow.as_mut()?;
+    let grants = flow.release.take_grants();
+    (!grants.is_empty()).then_some((flow.ticket, grants))
+}
+
+pub(super) fn release_credential_grants_off_main(ticket: u64, grants: Vec<Zeroizing<Vec<u8>>>) {
     release_tokens_off_main("vault-credential-grants", grants, move || {
         report_credential_cleanup_uncertain(ticket)
     });
@@ -3668,28 +3676,22 @@ fn credential_ack_action_impl(ticket: u64, revision: u32, now_ms: u64) -> VaultL
 
 /// Repeats the pending credential effect after any ordinary lifecycle event
 /// and adds the credential deadline to the single wake when due.
-pub(super) fn credential_follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let (ticket, dropped) = {
-        let Ok(mut owner) = healthy_lock() else {
-            return;
+pub(super) fn credential_follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
+    if owner.operation.follow(now_ms) {
+        result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
+    }
+    let wake = owner.operation.wake(now_ms);
+    if let Some(wake) = wake {
+        result.wake_ms = if result.wake_ms == 0 {
+            wake
+        } else {
+            result.wake_ms.min(wake)
         };
-        if owner.operation.follow(now_ms) {
-            result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
-        }
-        let wake = owner.operation.wake(now_ms);
-        if let Some(wake) = wake {
-            result.wake_ms = if result.wake_ms == 0 {
-                wake
-            } else {
-                result.wake_ms.min(wake)
-            };
-        }
-        owner.operation.flow.as_mut().map_or_else(
-            || (0, Vec::new()),
-            |flow| (flow.ticket, flow.release.take_grants()),
-        )
-    };
-    release_credential_grants_off_main(ticket, dropped);
+    }
 }
 
 /// Bounded authorized read for a completed selected-wallet re-authorization

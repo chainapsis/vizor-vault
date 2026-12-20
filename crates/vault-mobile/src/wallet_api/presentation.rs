@@ -2316,10 +2316,11 @@ pub extern "C" fn vault_presentation_write_ack_action(
     })
 }
 
-pub(crate) fn presentation_follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        return;
-    };
+pub(crate) fn presentation_follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
     if owner.presentation_write.follow(now_ms) {
         result.effects |= LIFECYCLE_EFFECT_CREDENTIAL_CHANGED;
     }

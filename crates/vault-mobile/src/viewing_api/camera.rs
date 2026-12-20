@@ -1621,7 +1621,7 @@ fn mark_unhealthy(result: &mut VaultLifecycleResult) {
 
 /// Follow entries must leave an unhealthy result untouched when no slot is
 /// held: today's apps only understand bit 17 as closing an existing camera.
-fn mark_unhealthy_if_slot(result: &mut VaultLifecycleResult) {
+pub(super) fn mark_unhealthy_if_slot(result: &mut VaultLifecycleResult) {
     if super::cleanup_lock().camera.slot.is_some() {
         mark_unhealthy(result);
     }
@@ -1642,10 +1642,16 @@ fn augment_locked(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifec
 }
 
 /// One camera event through the shared lifecycle entry.
-pub(super) fn event(event_num: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
-    let _network_entry = crate::network_api::entry();
+pub(super) fn event_locked(
+    owner: Option<&mut ViewingOwner>,
+    post: &mut super::lifecycle::PostLockActions,
+    event_num: u32,
+    now_ms: u64,
+    facts: u32,
+    arg: u64,
+) -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
-    let Ok(mut owner) = healthy_lock() else {
+    let Some(owner) = owner else {
         mark_unhealthy(&mut result);
         return result;
     };
@@ -1661,9 +1667,9 @@ pub(super) fn event(event_num: u32, now_ms: u64, facts: u32, arg: u64) -> VaultL
         && result.status == VaultNativeStatus::Ok
         && let Some((ticket, scan)) = capture
     {
-        extra_effects |= super::unified_flow::capture_closed_locked(&mut owner, ticket);
+        extra_effects |= super::unified_flow::capture_closed_locked(owner, ticket);
         if let Some(scan) = scan {
-            let (_stopped, retirement) = crate::round_api::camera_stopped_locked(&mut owner, &scan);
+            let (_stopped, retirement) = crate::round_api::camera_stopped_locked(owner, &scan);
             deferred = retirement;
         }
     }
@@ -1680,21 +1686,20 @@ pub(super) fn event(event_num: u32, now_ms: u64, facts: u32, arg: u64) -> VaultL
         result.effects |= LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE;
     }
     if owner.camera.has_wait() {
-        super::lifecycle::wait(&mut owner, now_ms, &mut result);
+        super::lifecycle::wait(owner, now_ms, &mut result);
     }
-    drop(owner);
-    drop(deferred);
+    post.round = deferred;
     result
 }
 
 /// Runs last after every ordinary lifecycle result and every other direct
 /// entry, adding pending camera effects and wait so none is lost.
-pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        mark_unhealthy_if_slot(result);
-        return;
-    };
-    augment_locked(&mut owner, now_ms, result);
+pub(super) fn follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
+    augment_locked(owner, now_ms, result);
 }
 
 /// Same as [`follow`] for direct entries that carry no native clock.

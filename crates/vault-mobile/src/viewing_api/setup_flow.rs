@@ -1440,53 +1440,56 @@ fn maybe_issue_erase(owner: &mut ViewingOwner, cause: u32, after: AfterErase) ->
 /// work has finished, then records the explicit result in the snapshot. Wallet
 /// work runs on the shared cleanup worker with no Viewing lock held so a
 /// lifecycle event never waits on the wallet gate.
-pub(super) fn finalize_deferred(now_ms: u64) {
-    loop {
-        let pending = {
-            let Ok(mut owner) = healthy_lock() else {
-                return;
-            };
-            let Some(flow) = owner.setup.flow.as_mut() else {
-                return;
-            };
-            if !flow.active()
-                && flow.terminal_plan.is_empty()
-                && (flow.action == VAULT_SETUP_ACTION_RETIRE || flow.action == 0)
-                && let Some(next) = flow.addition_pending.take()
-            {
-                let ticket = flow.ticket;
-                owner.setup.addition.start(None);
-                owner.setup.addition_ticket = Some(ticket);
-                Some((ticket, next))
-            } else {
-                None
-            }
-        };
-        let Some((ticket, (attempt, allow_renew, lock_reason))) = pending else {
-            return;
-        };
-        let started = crate::wallet_api::spawn_cleanup_worker(
-            "vault-setup-addition",
-            move || {
-                let decision =
-                    crate::wallet_api::setup_finish_addition(attempt, allow_renew, lock_reason);
-                apply_addition_result(ticket, now_ms, decision);
-            },
-            move || {
-                apply_addition_result(
-                    ticket,
-                    now_ms,
-                    crate::wallet_api::WalletSetupAddition::Locked,
-                );
-            },
-        );
-        if started.is_err() {
+pub(super) struct DeferredWork(u64, ([u8; 8], bool, bool));
+pub(super) fn take_deferred(owner: &mut ViewingOwner) -> Option<DeferredWork> {
+    let flow = owner.setup.flow.as_mut()?;
+    if !flow.active()
+        && flow.terminal_plan.is_empty()
+        && (flow.action == VAULT_SETUP_ACTION_RETIRE || flow.action == 0)
+        && let Some(next) = flow.addition_pending.take()
+    {
+        let ticket = flow.ticket;
+        owner.setup.addition.start(None);
+        owner.setup.addition_ticket = Some(ticket);
+        Some(DeferredWork(ticket, next))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+fn finalize_deferred(now_ms: u64) {
+    let pending = healthy_lock()
+        .ok()
+        .and_then(|mut owner| take_deferred(&mut owner));
+    if let Some(work) = pending {
+        run_deferred(work, now_ms);
+    }
+}
+
+pub(super) fn run_deferred(work: DeferredWork, now_ms: u64) {
+    let DeferredWork(ticket, (attempt, allow_renew, lock_reason)) = work;
+    let started = crate::wallet_api::spawn_cleanup_worker(
+        "vault-setup-addition",
+        move || {
+            let decision =
+                crate::wallet_api::setup_finish_addition(attempt, allow_renew, lock_reason);
+            apply_addition_result(ticket, now_ms, decision);
+        },
+        move || {
             apply_addition_result(
                 ticket,
                 now_ms,
                 crate::wallet_api::WalletSetupAddition::Locked,
             );
-        }
+        },
+    );
+    if started.is_err() {
+        apply_addition_result(
+            ticket,
+            now_ms,
+            crate::wallet_api::WalletSetupAddition::Locked,
+        );
     }
 }
 
@@ -1635,6 +1638,11 @@ fn poll_child(now_ms: u64) {
     let Ok(mut owner) = healthy_lock() else {
         return;
     };
+    poll_child_locked(&mut owner, now_ms);
+    drop(owner);
+    crate::viewing_api::operation::release_pending_grants();
+}
+fn poll_child_locked(owner: &mut ViewingOwner, now_ms: u64) {
     let pending = owner.setup.flow.as_ref().and_then(|flow| {
         if flow.phase != Phase::Credential {
             return None;
@@ -1645,7 +1653,7 @@ fn poll_child(now_ms: u64) {
     let Some((parent, child, now)) = pending else {
         return;
     };
-    let taken = crate::viewing_api::operation::take_setup_child(&mut owner, parent, child, now);
+    let taken = crate::viewing_api::operation::take_setup_child(owner, parent, child, now);
     let (outcome, authorization) = match taken {
         crate::viewing_api::operation::SetupChildTaken::Active => return,
         crate::viewing_api::operation::SetupChildTaken::Foreign => {
@@ -1672,9 +1680,7 @@ fn poll_child(now_ms: u64) {
             (seam::map_outcome(outcome), None)
         }
     };
-    let _ = seam::finished(&mut owner, parent, child, outcome, authorization, now);
-    drop(owner);
-    crate::viewing_api::operation::release_pending_grants();
+    let _ = seam::finished(owner, parent, child, outcome, authorization, now);
 }
 
 #[cfg(test)]
@@ -1778,7 +1784,13 @@ fn setup_effects_done_inner(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecy
     result_for(flow, reply, now_ms)
 }
 
-pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLifecycleResult {
+pub(super) fn event_locked(
+    owner: Option<&mut ViewingOwner>,
+    event: u32,
+    now_ms: u64,
+    facts: u32,
+    ticket: u64,
+) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
@@ -1787,10 +1799,10 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
             if facts & !KNOWN_FACTS != 0 {
                 return invalid_input_result();
             }
-            let Ok(mut owner) = healthy_lock() else {
+            let Some(owner) = owner else {
                 return refused_result(VAULT_SETUP_OUTCOME_STORAGE);
             };
-            let ViewingOwner { setup, words, .. } = &mut *owner;
+            let ViewingOwner { setup, words, .. } = owner;
             let Some(flow) = setup.flow.as_mut() else {
                 return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
             };
@@ -1808,7 +1820,7 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
             if facts & !KNOWN_FACTS != 0 {
                 return invalid_input_result();
             }
-            let Ok(mut owner) = healthy_lock() else {
+            let Some(owner) = owner else {
                 return refused_result(VAULT_SETUP_OUTCOME_STORAGE);
             };
             let borrow_open = owner.words.view_for(ticket).is_some();
@@ -1844,8 +1856,7 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
                         flow.suspended_phase = Some(phase);
                     }
                     if borrow_open && !awaiting {
-                        let _ =
-                            maybe_issue_erase(&mut owner, SETUP_CAUSE_NONE, AfterErase::Suspended);
+                        let _ = maybe_issue_erase(owner, SETUP_CAUSE_NONE, AfterErase::Suspended);
                     } else if !was_covered {
                         flow.bump();
                     }
@@ -1871,7 +1882,7 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
             if facts & !KNOWN_FACTS != 0 || facts & VAULT_FACT_FOREGROUND == 0 {
                 return invalid_input_result();
             }
-            let Ok(mut owner) = healthy_lock() else {
+            let Some(owner) = owner else {
                 return refused_result(VAULT_SETUP_OUTCOME_STORAGE);
             };
             let Some(flow) = owner.setup.flow.as_mut() else {
@@ -1904,11 +1915,8 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
 
 /// Revokes the open setup flow when the screen is replaced or destroyed.
 /// Returns whether a setup effect bit is owed.
-pub(super) fn detached(now_ms: u64, _destroyed: bool) -> bool {
-    let Ok(mut owner) = healthy_lock() else {
-        return false;
-    };
-    let ViewingOwner { setup, words, .. } = &mut *owner;
+pub(super) fn detached_locked(owner: &mut crate::viewing_api::ViewingOwner, now_ms: u64) -> bool {
+    let ViewingOwner { setup, words, .. } = owner;
     let Some(flow) = setup.flow.as_mut() else {
         return false;
     };
@@ -1923,16 +1931,18 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
     setup.observe(words, event, now_ms, lock);
 }
 
-pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    poll_child(0);
-    let Ok(mut owner) = healthy_lock() else {
-        return;
-    };
+pub(super) fn follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
+    poll_child_locked(owner, 0);
+
     let ViewingOwner {
         setup,
         session_control,
         ..
-    } = &mut *owner;
+    } = owner;
     let pending = setup.follow(now_ms);
     if pending {
         result.effects |= LIFECYCLE_EFFECT_SETUP_CHANGED;

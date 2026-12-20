@@ -627,10 +627,15 @@ fn start(owner: &mut ViewingOwner, facts: u32, ticket: u64) -> Result<(), VaultN
 }
 
 /// One unified flow event. A stale or foreign ticket changes nothing.
-pub(crate) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLifecycleResult {
-    let _network_entry = crate::network_api::entry();
+pub(crate) fn event_locked(
+    owner: Option<&mut ViewingOwner>,
+    event: u32,
+    now_ms: u64,
+    facts: u32,
+    ticket: u64,
+) -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
-    let Ok(mut owner) = healthy_lock() else {
+    let Some(owner) = owner else {
         result.status = VaultNativeStatus::Internal;
         result.effects = LIFECYCLE_EFFECT_UNIFIED_CHANGED;
         if event != LIFECYCLE_UNIFIED_EFFECTS_DONE {
@@ -639,32 +644,40 @@ pub(crate) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
         return result;
     };
     if event == LIFECYCLE_UNIFIED_SCAN_START {
-        match start(&mut owner, facts, ticket) {
+        match start(owner, facts, ticket) {
             Ok(()) => {}
             Err(status) => result.status = status,
         }
         return result;
     }
     if event == LIFECYCLE_UNIFIED_EFFECTS_DONE {
-        result.effects = effects_done(&mut owner, facts, ticket, &mut result);
+        result.effects = effects_done(owner, facts, ticket, &mut result);
         return result;
     }
     if event == LIFECYCLE_UNIFIED_SELECTION_SEEN {
-        let status = selection_seen(&mut owner, facts, ticket);
+        let status = selection_seen(owner, facts, ticket);
         result.status = status;
         return result;
     }
     if event == LIFECYCLE_UNIFIED_CANCELLED_HIDDEN {
-        result.effects = cancelled_hidden(&mut owner, facts, ticket, &mut result);
+        result.effects = cancelled_hidden(owner, facts, ticket, &mut result);
         return result;
     }
     if event == LIFECYCLE_UNIFIED_SELECTED_RETIRED {
-        let status = selected_retired(&mut owner, facts, ticket);
+        let status = selected_retired(owner, facts, ticket);
         result.status = status;
         return result;
     }
-    step(&mut owner, event, now_ms, facts, ticket, &mut result);
+    step(owner, event, now_ms, facts, ticket, &mut result);
     result
+}
+
+#[cfg(test)]
+pub(super) fn event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
+    let _network_entry = crate::network_api::entry();
+
+    let mut owner = healthy_lock().ok();
+    event_locked(owner.as_deref_mut(), event, now_ms, facts, arg)
 }
 
 fn step(
@@ -941,15 +954,11 @@ pub(crate) fn close_camera_after_follow_for_test() {
 
 /// Every other lifecycle event ends here. A retired ticket closes the flow and
 /// lost effects are repeated.
-pub(crate) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        if result.effects != 0 {
-            result.effects |= LIFECYCLE_EFFECT_UNIFIED_COVER
-                | LIFECYCLE_EFFECT_UNIFIED_RETIRE
-                | LIFECYCLE_EFFECT_UNIFIED_CHANGED;
-        }
-        return;
-    };
+pub(crate) fn follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
     #[cfg(test)]
     if CLOSE_CAMERA_AFTER_FOLLOW_FOR_TEST.with(|flag| flag.replace(false)) {
         owner.camera.close_for_test();
@@ -963,12 +972,7 @@ pub(crate) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     let closing = flow.phase == UNIFIED_PHASE_CLOSING;
     if resend {
         if open {
-            result.effects |= close_flow(
-                &mut owner,
-                VaultNativeStatus::Internal,
-                false,
-                FLOW_CODE_NONE,
-            );
+            result.effects |= close_flow(owner, VaultNativeStatus::Internal, false, FLOW_CODE_NONE);
         } else if closing && !flow.effects_done {
             result.effects |= LIFECYCLE_EFFECT_UNIFIED_COVER
                 | LIFECYCLE_EFFECT_UNIFIED_RETIRE
@@ -990,7 +994,7 @@ pub(crate) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     if let Some(refusal) = refusal
         && open
     {
-        result.effects |= close_flow(&mut owner, refusal, false, FLOW_CODE_NONE);
+        result.effects |= close_flow(owner, refusal, false, FLOW_CODE_NONE);
     }
     let _ = now_ms;
 }

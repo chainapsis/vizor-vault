@@ -178,72 +178,114 @@ pub extern "C" fn vault_lifecycle_event(
     arg: u64,
 ) -> VaultLifecycleResult {
     let mut result = catch_unwind(|| {
-        if (setup_flow::LIFECYCLE_SETUP_FLOW_END..=setup_flow::LIFECYCLE_SETUP_RESUME)
-            .contains(&event)
+        let setup = (setup_flow::LIFECYCLE_SETUP_FLOW_END..=setup_flow::LIFECYCLE_SETUP_RESUME)
+            .contains(&event);
+        if !setup
+            && (facts & !KNOWN_FACTS != 0 || crate::round_api::validate_now_ms(now_ms).is_err())
         {
-            let mut result = setup_flow::event(event, now_ms, facts, arg);
-            merge_setup_result(now_ms, &mut result);
-            return result;
-        }
-        if facts & !KNOWN_FACTS != 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
         }
-        let mut result = if event == LIFECYCLE_EFFECTS_DONE {
+        // Drain owns a Gate-backed worker phase. Never run it under Viewing.
+        let drained = (event == LIFECYCLE_DRAIN).then(|| drain(now_ms));
+        if matches!(event, LIFECYCLE_USER_LOCK | LIFECYCLE_CLOSE_HIDDEN) && cleanup_if_poisoned() {
+            if event == LIFECYCLE_USER_LOCK {
+                crate::wallet_api::invalidate_pending();
+            }
+            let mut result = VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
+            unhealthy_follow(&mut result);
+            return result;
+        }
+        let mut post = PostLockActions::default();
+        let network_entry = (matches!(
+            event,
+            LIFECYCLE_BACKGROUND | LIFECYCLE_WAKE | LIFECYCLE_USER_LOCK | LIFECYCLE_CLOSE_HIDDEN
+        ) || (LIFECYCLE_SCAN_START..=LIFECYCLE_EFFECTS_DONE).contains(&event)
+            || (super::unified_flow::LIFECYCLE_UNIFIED_SCAN_START
+                ..=super::unified_flow::LIFECYCLE_UNIFIED_EFFECTS_DONE)
+                .contains(&event)
+            || (camera::LIFECYCLE_CAMERA_START..=camera::LIFECYCLE_CAMERA_EFFECTS_DONE)
+                .contains(&event))
+        .then(crate::network_api::entry);
+        let mut guard = transition_lock().ok();
+        let mut full = false;
+        let mut camera_event = false;
+        let mut result = if setup {
+            setup_flow::event_locked(guard.as_deref_mut(), event, now_ms, facts, arg)
+        } else if event == LIFECYCLE_EFFECTS_DONE {
             if camera_permission::is_effect_ack(arg) {
-                camera_permission::event(event, now_ms, facts, arg)
+                camera_permission::event_locked(guard.as_deref_mut(), event, now_ms, facts, arg)
             } else {
-                address_flow::event(event, now_ms, facts, arg)
+                address_flow::event_locked(
+                    guard.as_deref_mut(),
+                    &mut post,
+                    event,
+                    now_ms,
+                    facts,
+                    arg,
+                )
             }
         } else if (LIFECYCLE_SCAN_START..LIFECYCLE_EFFECTS_DONE).contains(&event) {
-            address_flow::event(event, now_ms, facts, arg)
+            address_flow::event_locked(guard.as_deref_mut(), &mut post, event, now_ms, facts, arg)
         } else if (super::unified_flow::LIFECYCLE_UNIFIED_SCAN_START
             ..=super::unified_flow::LIFECYCLE_UNIFIED_EFFECTS_DONE)
             .contains(&event)
         {
-            super::unified_flow::event(event, now_ms, facts, arg)
+            super::unified_flow::event_locked(guard.as_deref_mut(), event, now_ms, facts, arg)
         } else if (camera_permission::LIFECYCLE_PERMISSION_REQUEST
             ..=camera_permission::LIFECYCLE_USER_LEAVE)
             .contains(&event)
         {
-            camera_permission::event(event, now_ms, facts, arg)
+            camera_permission::event_locked(guard.as_deref_mut(), event, now_ms, facts, arg)
         } else if (camera::LIFECYCLE_CAMERA_START..=camera::LIFECYCLE_CAMERA_EFFECTS_DONE)
             .contains(&event)
         {
-            let mut value = camera::event(event, now_ms, facts, arg);
-            crate::wallet_api::biometric_settings::settings_follow(now_ms, &mut value);
-            crate::wallet_api::presentation::presentation_follow(now_ms, &mut value);
-            return value;
+            camera_event = true;
+            camera::event_locked(guard.as_deref_mut(), &mut post, event, now_ms, facts, arg)
         } else {
-            let mut value = lifecycle_event(event, now_ms, facts, arg);
-            let ready_wake = if matches!(
-                event,
-                LIFECYCLE_DRAIN | LIFECYCLE_CLOSE_HIDDEN | LIFECYCLE_SETTLE
-            ) {
-                value.wake_ms
+            full = true;
+            if let Some(value) = drained {
+                value
+            } else if let Some(owner) = guard.as_deref_mut() {
+                lifecycle_event(owner, &mut post, event, now_ms, facts, arg)
             } else {
-                0
-            };
-            address_flow::follow(now_ms, &mut value);
-            camera_permission::follow(event, &mut value);
-            super::unified_flow::follow(now_ms, &mut value);
-            operation::credential_follow(now_ms, &mut value);
-            protected::follow(now_ms, &mut value);
-            reveal_flow::follow(now_ms, &mut value);
-            network::protected_switch::follow(now_ms, &mut value);
-            setup_flow::finalize_deferred(now_ms);
-            setup_flow::follow(now_ms, &mut value);
-            extra_word::follow(now_ms, &mut value);
-            addition_flow::follow(now_ms, &mut value);
-            keep_earlier_wake(&mut value, ready_wake);
-            value
+                VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal)
+            }
         };
-        camera::follow(now_ms, &mut result);
-        crate::wallet_api::biometric_settings::settings_follow(now_ms, &mut result);
-        crate::wallet_api::presentation::presentation_follow(now_ms, &mut result);
+        if let Some(owner) = guard.as_deref_mut() {
+            if full || setup {
+                follow_locked(owner, &mut post, event, now_ms, &mut result, full);
+            }
+            if !camera_event {
+                camera::follow_locked(owner, now_ms, &mut result);
+            }
+            if !setup {
+                crate::wallet_api::biometric_settings::settings_follow_locked(
+                    owner,
+                    now_ms,
+                    &mut result,
+                );
+                crate::wallet_api::presentation::presentation_follow_locked(
+                    owner,
+                    now_ms,
+                    &mut result,
+                );
+            } else {
+                finalize_envelope_locked(owner, now_ms, &mut result);
+            }
+        } else {
+            if full || setup {
+                unhealthy_follow(&mut result);
+            } else {
+                camera::mark_unhealthy_if_slot(&mut result);
+            }
+        }
+        drop(guard);
+        drop(network_entry);
+        post.run(now_ms, &mut result);
         result
     })
     .unwrap_or_else(|_| VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal));
-    crate::viewing_api::protected::apply_timeout_lock();
+
     // An owner that cannot answer still may not leave private work running.
     if result.status != VaultNativeStatus::Ok
         && matches!(event, LIFECYCLE_ACTIVE..=LIFECYCLE_LOCK_NOW)
@@ -253,54 +295,167 @@ pub extern "C" fn vault_lifecycle_event(
     result
 }
 
-fn lifecycle_event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
+fn unhealthy_follow(result: &mut VaultLifecycleResult) {
+    if result.effects != 0 {
+        result.effects |= address_flow::CLOSE_EFFECTS
+            | address_flow::LIFECYCLE_EFFECT_FLOW_CHANGED
+            | super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_COVER
+            | super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_RETIRE
+            | super::unified_flow::LIFECYCLE_EFFECT_UNIFIED_CHANGED;
+    }
+    camera::mark_unhealthy_if_slot(result);
+}
+
+/// A direct export or lifecycle call owns its timeout request, including early
+/// returns and unwinding. Take the request before releasing Viewing and only
+/// then enter the wallet gate. No unrelated thread can consume the request.
+pub(super) struct TransitionLock(Option<std::sync::MutexGuard<'static, ViewingOwner>>);
+pub(super) fn transition_lock() -> Result<TransitionLock, VaultNativeStatus> {
+    healthy_lock().map(|guard| TransitionLock(Some(guard)))
+}
+impl std::ops::Deref for TransitionLock {
+    type Target = ViewingOwner;
+    fn deref(&self) -> &ViewingOwner {
+        self.0.as_deref().expect("live transition")
+    }
+}
+impl std::ops::DerefMut for TransitionLock {
+    fn deref_mut(&mut self) -> &mut ViewingOwner {
+        self.0.as_deref_mut().expect("live transition")
+    }
+}
+impl Drop for TransitionLock {
+    fn drop(&mut self) {
+        let lock = std::mem::take(&mut self.protected.lock_requested);
+        drop(self.0.take());
+        if lock {
+            let _ = wallet_selection::lock();
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct PostLockActions {
+    pub(super) session: Option<crate::SessionState>,
+    pub(super) round: Option<crate::round_api::RoundRetirement>,
+    grants: Option<(u64, Vec<zeroize::Zeroizing<Vec<u8>>>)>,
+    setup: Option<setup_flow::DeferredWork>,
+    pub(super) extra: Option<(u64, bool, bool)>,
+    pub(super) failed_lock: bool,
+}
+impl PostLockActions {
+    pub(super) fn run(self, now_ms: u64, result: &mut VaultLifecycleResult) {
+        #[cfg(test)]
+        if self.session.is_some() {
+            assert!(
+                owner().try_lock().is_ok(),
+                "detached session still under Viewing"
+            );
+        }
+        drop(self.session);
+        drop(self.round);
+        if self.failed_lock {
+            session::retire_failed_user_lock();
+        }
+        if let Some((ticket, grants)) = self.grants {
+            operation::release_credential_grants_off_main(ticket, grants);
+        }
+        if let Some(work) = self.setup {
+            setup_flow::run_deferred(work, now_ms);
+        }
+        if let Some(work) = self.extra {
+            extra_word::run_follow(work, now_ms);
+            if let Ok(mut owner) = healthy_lock() {
+                extra_word::merge_owner_result(&mut owner, now_ms, result);
+                finalize_envelope_locked(&owner, now_ms, result);
+            }
+        }
+    }
+}
+
+fn follow_locked(
+    owner: &mut ViewingOwner,
+    post: &mut PostLockActions,
+    event: u32,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+    full: bool,
+) {
+    let ready_wake = if matches!(
+        event,
+        LIFECYCLE_DRAIN | LIFECYCLE_CLOSE_HIDDEN | LIFECYCLE_SETTLE
+    ) {
+        result.wake_ms
+    } else {
+        0
+    };
+    address_flow::follow_locked(owner, post, now_ms, result);
+    camera_permission::follow_locked(owner, event, result);
+    super::unified_flow::follow_locked(owner, now_ms, result);
+    if full {
+        operation::credential_follow_locked(owner, now_ms, result);
+        protected::follow_locked(owner, now_ms, result);
+        reveal_flow::follow_locked(owner, now_ms, result);
+        network::protected_switch::follow_locked(owner, now_ms, result);
+    }
+    post.setup = setup_flow::take_deferred(owner);
+    setup_flow::follow_locked(owner, now_ms, result);
+    post.grants = operation::take_grants_locked(owner);
+    extra_word::follow_locked(owner, post, now_ms, result);
+    addition_flow::follow_locked(owner, now_ms, result);
+    keep_earlier_wake(result, ready_wake);
+}
+
+fn lifecycle_event(
+    owner: &mut ViewingOwner,
+    post: &mut PostLockActions,
+    event: u32,
+    now_ms: u64,
+    facts: u32,
+    arg: u64,
+) -> VaultLifecycleResult {
     match event {
-        LIFECYCLE_ACTIVE => report(AutoLockEvent::Active, now_ms, facts, 0),
-        LIFECYCLE_INACTIVE => report(AutoLockEvent::Inactive, now_ms, facts, 0),
+        LIFECYCLE_ACTIVE => report(owner, AutoLockEvent::Active, now_ms, facts, 0),
+        LIFECYCLE_INACTIVE => report(owner, AutoLockEvent::Inactive, now_ms, facts, 0),
         LIFECYCLE_BACKGROUND => {
-            let _network_entry = crate::network_api::entry();
             let event = AutoLockEvent::Background;
-            let mut result = report(event, now_ms, facts, 0);
+            let mut result = report(owner, event, now_ms, facts, 0);
             // A Lock retires the extra-word vault itself. Grace does not keep it.
             if result.effects & (LIFECYCLE_EFFECT_STOP | LIFECYCLE_EFFECT_PUBLISH)
                 == LIFECYCLE_EFFECT_STOP
-                && session::request_close(now_ms).is_ok()
-                && let Ok(mut owner) = healthy_lock()
+                && session::request_close_locked(owner, now_ms).is_ok()
             {
-                hold(&mut owner, now_ms, facts, &mut result);
-                wait(&mut owner, now_ms, &mut result);
+                hold(owner, now_ms, facts, &mut result);
+                wait(owner, now_ms, &mut result);
             }
             result
         }
-        LIFECYCLE_LOCK_NOW => report(AutoLockEvent::LockNow, now_ms, facts, arg),
-        LIFECYCLE_ADMISSION => report(AutoLockEvent::Admission, now_ms, facts, 0),
+        LIFECYCLE_LOCK_NOW => report(owner, AutoLockEvent::LockNow, now_ms, facts, arg),
+        LIFECYCLE_ADMISSION => report(owner, AutoLockEvent::Admission, now_ms, facts, 0),
         LIFECYCLE_WAKE => {
-            let _network_entry = crate::network_api::entry();
-            let settled = session::settle(now_ms, facts);
-            let mut result = report(AutoLockEvent::Wake, now_ms, facts, arg);
+            let settled = session::settle(owner, now_ms, facts);
+            let mut result = report(owner, AutoLockEvent::Wake, now_ms, facts, arg);
             result.effects |= settled;
             result
         }
-        LIFECYCLE_DRAIN => drain(now_ms),
-        LIFECYCLE_ROUND_CANCEL..=LIFECYCLE_ROUND_SETTLED => round(event, now_ms, arg),
-        LIFECYCLE_USER_LOCK => user_lock(now_ms, facts, arg != 0),
-        LIFECYCLE_CLOSE_HIDDEN => close_hidden(now_ms),
-        LIFECYCLE_SETTLE => settled(now_ms),
+
+        LIFECYCLE_ROUND_CANCEL..=LIFECYCLE_ROUND_SETTLED => round(owner, event, now_ms, arg),
+        LIFECYCLE_USER_LOCK => user_lock(owner, post, now_ms, facts, arg != 0),
+        LIFECYCLE_CLOSE_HIDDEN => close_hidden(owner, now_ms),
+        LIFECYCLE_SETTLE => settled(owner, now_ms),
         // Native already covered the screen it is replacing. A held camera
         // still closes, whatever the argument.
         LIFECYCLE_DETACHED => {
-            let protected_changed = if let Ok(mut owner) = healthy_lock() {
+            let protected_changed = {
                 owner.camera.close_for_lifecycle();
-                let a = network::protected_switch::detached(&mut owner, now_ms);
-                let b = reveal_flow::detached(&mut owner, now_ms);
-                let c = protected::ProtectedSlot::detached(&mut owner, now_ms);
+                let a = network::protected_switch::detached(owner, now_ms);
+                let b = reveal_flow::detached(owner, now_ms);
+                let c = protected::ProtectedSlot::detached(owner, now_ms);
                 a || b || c
-            } else {
-                false
             };
-            let setup_changed = setup_flow::detached(now_ms, arg != 0);
-            let extra_changed = extra_word::detached(now_ms);
-            let addition_changed = addition_flow::detached(now_ms);
+            let setup_changed = setup_flow::detached_locked(owner, now_ms);
+            let extra_changed = extra_word::detached_locked(owner, now_ms);
+            let addition_changed = addition_flow::detached_locked(owner, now_ms);
             VaultLifecycleResult::new(
                 LIFECYCLE_EFFECT_END_OWNERS
                     | if arg != 0 {
@@ -326,15 +481,14 @@ fn lifecycle_event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecy
 }
 
 /// `arg` is the ticket of a `Wake`, or whether a `LockNow` also lost its screen.
-fn report(event: AutoLockEvent, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
-    if crate::ensure_custody_healthy().is_err() {
-        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
-    }
-    let Ok(mut owner) = owner().lock() else {
-        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
-    };
+fn report(
+    owner: &mut ViewingOwner,
+    event: AutoLockEvent,
+    now_ms: u64,
+    facts: u32,
+    arg: u64,
+) -> VaultLifecycleResult {
     FAILED_REPORT_LOCK.store(false, Ordering::SeqCst);
-    let owner = &mut *owner;
     owner.round.observe_clock(now_ms);
     let device_safe = facts & VAULT_FACT_DEVICE_SAFE != 0;
     let was_foreground = owner.auto_lock.is_foreground();
@@ -501,17 +655,19 @@ pub(super) fn keep_earlier_wake(result: &mut VaultLifecycleResult, earlier: u64)
 /// and the single earliest wake, because native keeps one timer across all
 /// owners.
 pub(crate) fn merge_credential_result(now_ms: u64, result: &mut VaultLifecycleResult) {
-    setup_flow::finalize_deferred(now_ms);
-    address_flow::follow(now_ms, result);
-    camera_permission::follow(u32::MAX, result);
-    super::unified_flow::follow(now_ms, result);
-    setup_flow::follow(now_ms, result);
-    extra_word::follow(now_ms, result);
-    addition_flow::follow(now_ms, result);
-    camera::follow(now_ms, result);
-    let Ok(owner) = healthy_lock() else {
+    let mut post = PostLockActions::default();
+    let Ok(mut owner) = transition_lock() else {
+        unhealthy_follow(result);
         return;
     };
+    follow_locked(&mut owner, &mut post, u32::MAX, now_ms, result, false);
+    camera::follow_locked(&mut owner, now_ms, result);
+    finalize_envelope_locked(&owner, now_ms, result);
+    drop(owner);
+    post.run(now_ms, result);
+}
+
+fn finalize_envelope_locked(owner: &ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult) {
     if owner.operation.pending_effect()
         || owner.protected.pending_effect()
         || owner.reveal.pending_effect()
@@ -530,7 +686,7 @@ pub(crate) fn merge_credential_result(now_ms: u64, result: &mut VaultLifecycleRe
     if owner.camera_permission.has_pending_effect() {
         result.effects |= LIFECYCLE_EFFECT_PERMISSION_CHANGED;
     }
-    if let Some(wake) = next_wake(&owner, now_ms) {
+    if let Some(wake) = next_wake(owner, now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
             wake
         } else {
@@ -642,33 +798,26 @@ fn drain(now_ms: u64) -> VaultLifecycleResult {
     result
 }
 
-fn round(event: u32, now_ms: u64, arg: u64) -> VaultLifecycleResult {
-    if crate::ensure_custody_healthy().is_err() {
-        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
-    }
-    let Ok(mut owner) = owner().lock() else {
-        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
-    };
-    let report = crate::round_api::flow::report(&mut owner, event, now_ms, arg);
+fn round(owner: &mut ViewingOwner, event: u32, now_ms: u64, arg: u64) -> VaultLifecycleResult {
+    let report = crate::round_api::flow::report(owner, event, now_ms, arg);
     let mut result = VaultLifecycleResult {
         reply: report.reply,
         ticket: report.ticket,
         ..VaultLifecycleResult::new(report.effects, 0)
     };
-    wait(&mut owner, now_ms, &mut result);
+    wait(owner, now_ms, &mut result);
     result
 }
 
-fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
-    let _network_entry = crate::network_api::entry();
-    if cleanup_if_poisoned() {
-        crate::wallet_api::invalidate_pending();
-        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
-    }
-    if let Ok(mut owner) = healthy_lock() {
-        owner.camera.close_for_lifecycle();
-    }
-    let ticket = match session::user_lock(now_ms, facts, painted) {
+fn user_lock(
+    owner: &mut ViewingOwner,
+    post: &mut PostLockActions,
+    now_ms: u64,
+    facts: u32,
+    painted: bool,
+) -> VaultLifecycleResult {
+    owner.camera.close_for_lifecycle();
+    let ticket = match session::user_lock_locked(owner, post, now_ms, facts, painted) {
         Ok(ticket) => ticket,
         Err(reply) => {
             // A cleanup that is not confirmed keeps the wallet covered.
@@ -687,13 +836,13 @@ fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
         ticket,
         ..VaultLifecycleResult::new(LIFECYCLE_EFFECT_COVER | LIFECYCLE_EFFECT_RETIRE, 0)
     };
-    if let Ok(mut owner) = healthy_lock() {
+    {
         owner
             .operation
             .revoke(operation::VAULT_CREDENTIAL_REASON_LOCK);
-        network::protected_switch::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
-        reveal_flow::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
-        protected::ProtectedSlot::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
+        network::protected_switch::observe(owner, AutoLockEvent::LockNow, now_ms, true);
+        reveal_flow::observe(owner, AutoLockEvent::LockNow, now_ms, true);
+        protected::ProtectedSlot::observe(owner, AutoLockEvent::LockNow, now_ms, true);
         if owner.protected.pending_effect()
             || owner.reveal.pending_effect()
             || owner.network.switch_flow.pending_effect()
@@ -709,27 +858,23 @@ fn user_lock(now_ms: u64, facts: u32, painted: bool) -> VaultLifecycleResult {
         if owner.session_control.keeps_frame() {
             result.effects = LIFECYCLE_EFFECT_RETIRE;
         }
-        setup_flow::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
-        extra_word::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
-        addition_flow::observe(&mut owner, AutoLockEvent::LockNow, now_ms, true);
+        setup_flow::observe(owner, AutoLockEvent::LockNow, now_ms, true);
+        extra_word::observe(owner, AutoLockEvent::LockNow, now_ms, true);
+        addition_flow::observe(owner, AutoLockEvent::LockNow, now_ms, true);
         if owner.setup.pending_effect()
             || owner.extra_word.pending_effect()
             || owner.addition.pending_effect()
         {
             result.effects |= setup_flow::LIFECYCLE_EFFECT_SETUP_CHANGED;
         }
-        wait(&mut owner, now_ms, &mut result);
+        wait(owner, now_ms, &mut result);
     }
     result
 }
 
-fn close_hidden(now_ms: u64) -> VaultLifecycleResult {
-    let _network_entry = crate::network_api::entry();
-    if cleanup_if_poisoned() {
-        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
-    }
+fn close_hidden(owner: &mut ViewingOwner, now_ms: u64) -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
-    match session::request_close(now_ms) {
+    match session::request_close_locked(owner, now_ms) {
         Ok((ticket, _)) => result.ticket = ticket,
         Err(status) => {
             result.status = status;
@@ -737,9 +882,9 @@ fn close_hidden(now_ms: u64) -> VaultLifecycleResult {
             return result;
         }
     }
-    if let Ok(mut owner) = healthy_lock() {
+    {
         owner.session_control.close_granted(result.ticket);
-        wait(&mut owner, now_ms, &mut result);
+        wait(owner, now_ms, &mut result);
         if owner.session_control.reply(result.ticket, owner.generation) != 0 {
             // Nothing was open, so the next wake already has the answer.
             result.wake_ms = 1;
@@ -748,15 +893,13 @@ fn close_hidden(now_ms: u64) -> VaultLifecycleResult {
     result
 }
 
-fn settled(now_ms: u64) -> VaultLifecycleResult {
+fn settled(owner: &mut ViewingOwner, now_ms: u64) -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
-    let Ok(mut owner) = healthy_lock() else {
-        return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
-    };
+
     match owner.session_control.await_settled() {
         Ok(Some(ticket)) => {
             result.ticket = ticket;
-            wait(&mut owner, now_ms, &mut result);
+            wait(owner, now_ms, &mut result);
             // Only an uncollected answer is left, and the next wake collects it.
             result.wake_ms = result.wake_ms.max(1);
         }

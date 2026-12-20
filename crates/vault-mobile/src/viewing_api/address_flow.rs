@@ -265,10 +265,16 @@ fn start(owner: &mut ViewingOwner, facts: u32, ticket: u64) -> Result<(), VaultN
 }
 
 /// One flow event. A stale or foreign ticket changes nothing and locks nothing.
-pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLifecycleResult {
-    let _network_entry = crate::network_api::entry();
+pub(super) fn event_locked(
+    owner: Option<&mut ViewingOwner>,
+    post: &mut super::lifecycle::PostLockActions,
+    event: u32,
+    now_ms: u64,
+    facts: u32,
+    ticket: u64,
+) -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
-    let Ok(mut owner) = healthy_lock() else {
+    let Some(owner) = owner else {
         // Native must still conceal what it shows. Its report asks for no more.
         result.status = VaultNativeStatus::Internal;
         result.effects = LIFECYCLE_EFFECT_FLOW_CHANGED;
@@ -278,19 +284,26 @@ pub(super) fn event(event: u32, now_ms: u64, facts: u32, ticket: u64) -> VaultLi
         return result;
     };
     if event == LIFECYCLE_SCAN_START {
-        match start(&mut owner, facts, ticket) {
+        match start(owner, facts, ticket) {
             Ok(()) => {}
             Err(status) => result.status = status,
         }
         return result;
     }
-    let session = step(&mut owner, event, now_ms, facts, ticket, &mut result);
+    let session = step(owner, event, now_ms, facts, ticket, &mut result);
     if result.effects & LIFECYCLE_EFFECT_ADDRESS_VERIFY != 0 {
-        wait(&mut owner, now_ms, &mut result);
+        wait(owner, now_ms, &mut result);
     }
-    drop(owner);
-    drop(session);
+    post.session = Some(session);
     result
+}
+
+#[cfg(test)]
+pub(super) fn event(event: u32, now_ms: u64, facts: u32, arg: u64) -> VaultLifecycleResult {
+    let _network_entry = crate::network_api::entry();
+    let mut post = super::lifecycle::PostLockActions::default();
+    let mut owner = healthy_lock().ok();
+    event_locked(owner.as_deref_mut(), &mut post, event, now_ms, facts, arg)
 }
 
 fn step(
@@ -410,13 +423,12 @@ fn settle(owner: &mut ViewingOwner, fault: bool, result: &mut VaultLifecycleResu
 
 /// Every other lifecycle event ends with this. It closes a flow whose ticket
 /// that event retired or whose deadline passed, and repeats lost effects.
-pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
-    let Ok(mut owner) = healthy_lock() else {
-        if result.effects != 0 {
-            result.effects |= CLOSE_EFFECTS | LIFECYCLE_EFFECT_FLOW_CHANGED;
-        }
-        return;
-    };
+pub(super) fn follow_locked(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    post: &mut super::lifecycle::PostLockActions,
+    now_ms: u64,
+    result: &mut VaultLifecycleResult,
+) {
     let resend = std::mem::take(&mut owner.address_flows.resend);
     if resend {
         result.effects |= LIFECYCLE_EFFECT_FLOW_CHANGED;
@@ -433,14 +445,13 @@ pub(super) fn follow(now_ms: u64, result: &mut VaultLifecycleResult) {
     };
     let session = match refusal {
         // Lost effects leave native in an unknown place, so start over.
-        _ if resend && flow.open() => close(&mut owner, VaultNativeStatus::Internal, true),
+        _ if resend && flow.open() => close(owner, VaultNativeStatus::Internal, true),
         _ if resend => (CLOSE_EFFECTS, SessionState::Idle),
-        Some(refusal) if flow.open() => close(&mut owner, refusal, true),
+        Some(refusal) if flow.open() => close(owner, refusal, true),
         _ => return,
     };
     result.effects |= session.0;
-    drop(owner);
-    drop(session);
+    post.session = Some(session.1);
 }
 
 /// The ticket's every resource drained, so no flow can outlive it.
