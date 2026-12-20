@@ -72,28 +72,20 @@ class ReviewAddressBadge extends StatelessWidget {
         tint.withValues(alpha: 0.06),
         Theme.of(context).colorScheme.surface,
       ),
-      borderRadius: BorderRadius.circular(VaultRadii.pill),
+      borderRadius: BorderRadius.circular(VaultRadius.pill),
     ),
     child: Padding(
       padding: const EdgeInsets.symmetric(
-        horizontal: VaultSpacing.xs,
-        vertical: VaultSpacing.xxs,
+        horizontal: VaultSpace.xs,
+        vertical: VaultSpace.xxs,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           ExcludeSemantics(child: icon),
-          const SizedBox(width: VaultSpacing.xxs),
+          const SizedBox(width: VaultSpace.xxs),
           Flexible(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.3,
-                fontWeight: FontWeight.w500,
-                color: tint,
-              ),
-            ),
+            child: Text(label, style: VaultType.badge.copyWith(color: tint)),
           ),
         ],
       ),

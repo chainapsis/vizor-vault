@@ -23,6 +23,12 @@ class VaultTheme extends ThemeExtension<VaultTheme> {
 
 extension VaultThemeContext on BuildContext {
   VaultTheme get vault => Theme.of(this).extension<VaultTheme>()!;
-  VaultColors get colors => vault.colors;
+  // QR plates can also be hosted in a plain Material theme.
+  VaultColors get colors {
+    final theme = Theme.of(this);
+    return theme.extension<VaultTheme>()?.colors ??
+        VaultColors.forBrightness(theme.brightness);
+  }
+
   VaultType get type => vault.text;
 }

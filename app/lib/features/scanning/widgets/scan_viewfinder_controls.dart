@@ -19,11 +19,15 @@ class _ScanTorchHint extends StatelessWidget {
   static const glyphSize = 24.0;
 
   /// The bracket stroke plus a small gap above the frame's bottom edge.
-  static const bottomInset = 4 + VaultSpacing.xs;
+  static const bottomInset = 4 + VaultSpace.xs;
 
   /// Keeps the bare hint legible over bright camera content.
   static const shadows = [
-    Shadow(color: Color(0x8C000000), offset: Offset(0, 1), blurRadius: 6),
+    Shadow(
+      color: VaultColors.viewfinderShadow,
+      offset: Offset(0, 1),
+      blurRadius: 6,
+    ),
   ];
 
   @override
@@ -40,7 +44,7 @@ class _ScanTorchHint extends StatelessWidget {
                 shape: CircleBorder(),
                 shadows: [
                   BoxShadow(
-                    color: Color(0x59000000),
+                    color: VaultColors.viewfinderShade,
                     offset: Offset(0, 1),
                     blurRadius: 6,
                   ),
@@ -122,7 +126,7 @@ class _ScanTorchHint extends StatelessWidget {
                             children: [
                               glyph,
                               if (!compact) ...[
-                                const SizedBox(width: VaultSpacing.xs),
+                                const SizedBox(width: VaultSpace.xs),
                                 Text(
                                   on
                                       ? ScreenCopy.scanFlashlightHintOn
@@ -183,19 +187,11 @@ class _ScanCloseControl extends StatelessWidget {
               onPressed: onPressed,
             ),
           )
-        : IconButton(
+        : VaultCircularButton.action(
             onPressed: onPressed,
-            icon: VaultCircularButton(
-              targetSize: 44,
-              child: Opacity(opacity: onPressed == null ? .38 : 1, child: icon),
-            ),
-            style: IconButton.styleFrom(
-              foregroundColor: foreground,
-              padding: EdgeInsets.zero,
-              minimumSize: const Size.square(44),
-              maximumSize: const Size.square(44),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
+            foreground: foreground,
+            targetSize: 44,
+            child: Opacity(opacity: onPressed == null ? .38 : 1, child: icon),
           ),
   );
 }

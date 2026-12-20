@@ -4,6 +4,8 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/widgets/vault_text_link.dart';
+
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
@@ -333,7 +335,7 @@ class _SecurityChoices extends StatelessWidget {
                     color: c.hairline,
                   ),
                 if (shuffleError == PinShuffleCopy.readError)
-                  TextButton(
+                  VaultTextLink(
                     onPressed: onShuffleRetry,
                     child: const Text(
                       'Couldn’t load the PIN keypad setting. Try again',

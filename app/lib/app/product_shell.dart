@@ -339,7 +339,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                   identifier: 'vault.setup.discard.keep',
                   onPressed: () => Navigator.of(promptContext).pop(false),
                 ),
-                const SizedBox(height: VaultSpacing.xs),
+                const SizedBox(height: VaultSpace.xs),
                 VaultIdentifiedSemantics(
                   identifier: 'vault.setup.discard.confirm',
                   child: VaultTextLink(

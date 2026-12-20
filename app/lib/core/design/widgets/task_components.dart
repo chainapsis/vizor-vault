@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'vault_text_link.dart';
 
-import '../theme/app_theme.dart';
 import '../theme/theme.dart';
 import '../theme/vault_icons.dart';
 import '../../copy/screen_copy.dart';
@@ -52,18 +51,18 @@ class VaultQrPlate extends StatelessWidget {
           dimension: extent,
           child: Container(
             decoration: BoxDecoration(
-              color: context.qrPlate,
-              borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
+              color: context.colors.qrPlate,
+              borderRadius: BorderRadius.circular(VaultRadius.card),
             ),
             child: Padding(
               padding: EdgeInsets.all(padding),
               child:
                   child ??
                   ColoredBox(
-                    color: context.raisedSurface,
+                    color: context.colors.surfaceSunken,
                     child: Center(
                       child: Padding(
-                        padding: const EdgeInsets.all(VaultSpacing.sm),
+                        padding: const EdgeInsets.all(VaultSpace.sm),
                         child: Text(
                           ScreenCopy.preparingQr,
                           textAlign: TextAlign.center,

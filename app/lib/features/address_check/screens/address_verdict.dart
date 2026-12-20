@@ -72,7 +72,7 @@ class _AddressVerdictHeading extends StatelessWidget {
                   result.verdict == AddressVerdict.foreign &&
                       !_shieldedOwnershipUnconfirmed(result)
                   ? 20
-                  : VaultSpacing.xs,
+                  : VaultSpace.xs,
             ),
             Text(
               body,
@@ -84,7 +84,9 @@ class _AddressVerdictHeading extends StatelessWidget {
                       color: context.colors.ink,
                       fontWeight: FontWeight.w500,
                     )
-                  : context.type.body.copyWith(color: context.secondaryText),
+                  : context.type.body.copyWith(
+                      color: context.colors.inkSecondary,
+                    ),
             ),
           ],
         ],
@@ -217,7 +219,7 @@ class _AddressWell extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(VaultRadii.surface),
+        borderRadius: BorderRadius.circular(VaultRadius.row),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -226,11 +228,11 @@ class _AddressWell extends StatelessWidget {
             label: ScreenCopy.checkedAddress,
             value: kind,
             labelStyle: Theme.of(context).textTheme.bodyLarge
-                ?.copyWith(color: context.secondaryText),
+                ?.copyWith(color: context.colors.inkSecondary),
             valueStyle: Theme.of(context).textTheme.bodyLarge
-                ?.copyWith(color: context.secondaryText),
+                ?.copyWith(color: context.colors.inkSecondary),
           ),
-          const SizedBox(height: VaultSpacing.xs),
+          const SizedBox(height: VaultSpace.xs),
           text,
         ],
       ),

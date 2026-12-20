@@ -26,8 +26,8 @@ class VaultChunkedValue extends StatelessWidget {
             for (var i = 0; i < parts.length; i++)
               TextSpan(
                 text: i == parts.length - 1 ? parts[i] : '${parts[i]} ',
-                style: TextStyle(
-                  color: i.isOdd ? context.secondaryText : primary,
+                style: VaultType.value.copyWith(
+                  color: i.isOdd ? context.colors.inkSecondary : primary,
                 ),
               ),
           ],

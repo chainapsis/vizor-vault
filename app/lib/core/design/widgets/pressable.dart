@@ -3,6 +3,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../theme/design_tokens.dart';
+import '../theme/tokens.dart' show VaultColors;
 
 typedef PressedBuilder = Widget Function(BuildContext context, bool pressed);
 
@@ -108,7 +109,7 @@ class _PressableState extends State<Pressable> {
                       ? Border.all(
                           color:
                               DefaultTextStyle.of(context).style.color ??
-                              const Color(0xff858686),
+                              VaultColors.focusOutline,
                           width: 2,
                         )
                       : null,

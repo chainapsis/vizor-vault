@@ -94,7 +94,7 @@ class _VaultRowPressState extends State<VaultRowPress> {
   @override
   Widget build(BuildContext context) {
     final inCard = VaultCardPressScope.maybeOf(context) != null;
-    final radius = inCard ? 12.0 : VaultRadii.surface;
+    final radius = inCard ? 12.0 : VaultRadius.row;
     return VaultFocusRing(
       enabled: widget.onTap != null,
       shape: RoundedRectangleBorder(

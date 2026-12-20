@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/design/widgets/vault_circular_button.dart';
 
 import '../../../app/app_controller.dart';
-import '../../../core/design/theme/app_theme.dart';
+import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/vault_components.dart';
@@ -71,12 +71,9 @@ class RecoveryGuide extends StatelessWidget {
           leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
           leading: VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.actionBack,
-            child: IconButton(
+            child: VaultCircularButton.action(
               onPressed: controller.closeRecoveryGuide,
-              padding: EdgeInsets.zero,
-              icon: const VaultCircularButton(
-                child: VaultIcon.headerBack(semanticLabel: ScreenCopy.back),
-              ),
+              child: const VaultIcon.headerBack(semanticLabel: ScreenCopy.back),
             ),
           ),
           title: const Text(ScreenCopy.recovery),
@@ -91,8 +88,8 @@ class RecoveryGuide extends StatelessWidget {
                 padding: EdgeInsets.only(
                   top: 20,
                   bottom: controller.guideFromStorage
-                      ? VaultSpacing.lg
-                      : VaultSpacing.md,
+                      ? VaultSpace.lg
+                      : VaultSpace.md,
                 ),
                 children: [
                   if (controller.guideProblem case final problem?) ...[
@@ -111,15 +108,15 @@ class RecoveryGuide extends StatelessWidget {
                               ? ScreenCopy.restoredWordsRemainExposed
                               : ScreenCopy.keepUntilRestoredVerified,
                           style: Theme.of(context).textTheme.bodyLarge
-                              ?.copyWith(color: context.secondaryText),
+                              ?.copyWith(color: context.colors.inkSecondary),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: VaultSpacing.md),
+                  const SizedBox(height: VaultSpace.md),
                   VaultSurface(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: VaultSpacing.md,
+                      horizontal: VaultSpace.md,
                     ),
                     child: Column(
                       children: [
@@ -130,12 +127,12 @@ class RecoveryGuide extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: VaultSpacing.md),
+                  const SizedBox(height: VaultSpace.md),
                   const Note.caution(ScreenCopy.keepRecoveryWordsOffline),
-                  const SizedBox(height: VaultSpacing.md),
+                  const SizedBox(height: VaultSpace.md),
                   VaultSurface(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: VaultSpacing.md,
+                      horizontal: VaultSpace.md,
                     ),
                     child: Column(
                       children: [
@@ -185,12 +182,12 @@ class RecoveryGuide extends StatelessWidget {
                     Text(
                       ScreenCopy.danger,
                       style: Theme.of(context).textTheme.bodyLarge
-                          ?.copyWith(color: context.secondaryText),
+                          ?.copyWith(color: context.colors.inkSecondary),
                     ),
                     const SizedBox(height: 4),
                     VaultSurface(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: VaultSpacing.md,
+                        horizontal: VaultSpace.md,
                       ),
                       child: VaultListRow(
                         label: ScreenCopy.removeWalletFromPhone,
@@ -256,7 +253,7 @@ class _RecoveryStep extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 52),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: VaultSpacing.sm),
+          padding: const EdgeInsets.symmetric(vertical: VaultSpace.sm),
           child: Row(
             children: [
               Container(
@@ -278,7 +275,7 @@ class _RecoveryStep extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: VaultSpacing.sm),
+              const SizedBox(width: VaultSpace.sm),
               Expanded(
                 child: Text(
                   title,

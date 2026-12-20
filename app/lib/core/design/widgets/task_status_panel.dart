@@ -41,10 +41,10 @@ class VaultStatusPanel extends StatelessWidget {
           ),
         ),
       ),
-      const SizedBox(height: VaultSpacing.lg),
+      const SizedBox(height: VaultSpace.lg),
       if (supplement != null) ...[
         supplement!,
-        const SizedBox(height: VaultSpacing.lg),
+        const SizedBox(height: VaultSpace.lg),
       ],
       VaultSupportActions(
         details: supportDetails,
@@ -55,7 +55,7 @@ class VaultStatusPanel extends StatelessWidget {
             children: [
               primary,
               if (secondary case final secondary?) ...[
-                const SizedBox(height: VaultSpacing.xs),
+                const SizedBox(height: VaultSpace.xs),
                 secondary,
               ],
             ],
@@ -66,7 +66,7 @@ class VaultStatusPanel extends StatelessWidget {
     if (centerContent) {
       return VaultShortStatusLayout(
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: VaultSpacing.md),
+          padding: const EdgeInsets.symmetric(vertical: VaultSpace.md),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -80,7 +80,7 @@ class VaultStatusPanel extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: bounds.maxHeight),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: VaultSpacing.md),
+            padding: const EdgeInsets.symmetric(vertical: VaultSpace.md),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MediaQuery.sizeOf(context).height < 640

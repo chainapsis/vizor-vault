@@ -15,7 +15,6 @@ import '../../../core/native/presentation_preferences_client.dart';
 import '../native/signing_round_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
 import '../../../core/design/widgets/action_dock.dart';
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/screen_copy.dart';
@@ -117,7 +116,7 @@ class ResponseExitSurface extends StatelessWidget {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(VaultSpacing.lg),
+            padding: const EdgeInsets.all(VaultSpace.lg),
             child: Semantics(
               liveRegion: true,
               child: Text(
@@ -567,7 +566,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         ),
         bottomNavigationBar: VaultActionDock(
           child: Column(
-            spacing: VaultSpacing.xs,
+            spacing: VaultSpace.xs,
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -771,7 +770,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             ? ScreenCopy.saplingResponseWarning
             : ScreenCopy.responseInstruction,
         textAlign: TextAlign.center,
-        style: context.type.body.copyWith(color: context.secondaryText),
+        style: context.type.body.copyWith(color: context.colors.inkSecondary),
       );
 
       Widget transition(Widget Function(bool) contentBuilder) =>
@@ -868,11 +867,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   child: SafeArea(
                     child: LayoutBuilder(
                       builder: (context, bounds) {
-                        final inset = showingResponse
-                            ? 24.0
-                            : VaultSpacing.pageInset(
-                                MediaQuery.sizeOf(context).width,
-                              );
+                        const inset = VaultSpace.page;
                         final contentPadding = EdgeInsets.fromLTRB(
                           inset,
                           showingResponse ? 8 : 16,
@@ -1194,7 +1189,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   context,
                   54,
                   fixedHeight:
-                      kToolbarHeight + VaultSizing.slider + VaultSpacing.md,
+                      kToolbarHeight + VaultSizing.slider + VaultSpace.md,
                 ),
           child: page,
         );

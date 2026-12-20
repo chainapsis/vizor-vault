@@ -24,7 +24,6 @@ import 'review_presentation.dart' show memoDirectionalText;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/widgets/disclosure_row.dart';
-import '../../../core/design/theme/app_theme.dart';
 import 'review_pool_flow.dart';
 import 'owned_move_presentation.dart';
 

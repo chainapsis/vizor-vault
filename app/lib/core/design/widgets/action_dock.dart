@@ -40,19 +40,19 @@ class VaultActionDock extends StatelessWidget {
                 padding: EdgeInsets.fromLTRB(
                   0,
                   usesCompactConsentLayout(context)
-                      ? VaultSpacing.xs
-                      : VaultSpacing.sm,
+                      ? VaultSpace.xs
+                      : VaultSpace.sm,
                   0,
                   usesCompactConsentLayout(context)
-                      ? VaultSpacing.sm
-                      : VaultSpacing.md,
+                      ? VaultSpace.sm
+                      : VaultSpace.md,
                 ),
                 child: SizedBox(
                   width: double.infinity,
                   child: VaultEntryRegion(
                     index: 2,
                     child: VaultKeyboardDismissDock(
-                      horizontalPadding: VaultSpacing.md,
+                      horizontalPadding: VaultSpace.md,
                       child: child,
                     ),
                   ),

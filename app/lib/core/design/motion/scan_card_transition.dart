@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/design_tokens.dart';
+import '../theme/tokens.dart' show VaultColors;
 
 /// The ordinary Home is never part of either animated layer. Native camera
 /// and QR surfaces are removed before their card exits.
@@ -110,7 +111,7 @@ class ScanCardTransitionState extends State<ScanCardTransition>
       FadeTransition(
         key: const ValueKey('scan-card-scrim'),
         opacity: _opacity,
-        child: const ColoredBox(color: Color(0x33141818)),
+        child: const ColoredBox(color: VaultColors.scanBackdrop),
       ),
       AnimatedBuilder(
         animation: _controller,

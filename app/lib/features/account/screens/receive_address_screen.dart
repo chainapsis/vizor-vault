@@ -10,7 +10,6 @@ import 'package:flutter/rendering.dart';
 import '../native/account_client.dart';
 import '../../../core/native/presentation_preferences_client.dart';
 import '../../../app/app_controller.dart';
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/screen_copy.dart';
@@ -414,7 +413,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                 VaultIcon(
                   VaultGlyph.poolQuantumSafe,
                   size: 18,
-                  color: context.secondaryText,
+                  color: context.colors.inkSecondary,
                 )
               else
                 const PoolIcon(shielded: true),
@@ -426,7 +425,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                       : ScreenCopy.shieldedReceiveWallet(wallet),
                   textAlign: TextAlign.center,
                   style: context.type.callout.copyWith(
-                    color: context.secondaryText,
+                    color: context.colors.inkSecondary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),

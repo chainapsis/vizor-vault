@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/design_tokens.dart';
+import '../../../core/design/theme/tokens.dart' show VaultColors;
 
 const _progressDuration = Duration(milliseconds: 120);
 
@@ -122,7 +123,7 @@ class _ScanProgressBarState extends State<ScanProgressBar>
         painter: ScanProgressBarPainter(
           progress: _value,
           strokeWidth: widget.strokeWidth,
-          trackColor: const Color(0x66FFFFFF),
+          trackColor: VaultColors.cameraTrack,
           progressColor: Colors.white,
         ),
       ),

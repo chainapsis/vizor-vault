@@ -355,7 +355,7 @@ class _NetworkStrip extends StatelessWidget {
     children: [
       TextSpan(
         text: held ? ScreenCopy.connectedToNetwork : ScreenCopy.online,
-        style: TextStyle(
+        style: context.type.callout.copyWith(
           color: context.colors.ink,
           fontWeight: FontWeight.w600,
         ),

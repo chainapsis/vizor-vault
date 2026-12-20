@@ -176,10 +176,10 @@ class VaultSupportActions extends StatelessWidget {
     children: [
       if (details case final details?) ...[
         VaultSupportDetails(details: details),
-        if (actions.isNotEmpty) const SizedBox(height: VaultSpacing.md),
+        if (actions.isNotEmpty) const SizedBox(height: VaultSpace.md),
       ],
       for (var i = 0; i < actions.length; i++) ...[
-        if (i > 0) const SizedBox(height: VaultSpacing.sm),
+        if (i > 0) const SizedBox(height: VaultSpace.sm),
         actions[i],
       ],
     ],

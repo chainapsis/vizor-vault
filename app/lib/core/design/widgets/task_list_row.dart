@@ -54,7 +54,7 @@ class VaultListRow extends StatelessWidget {
         ),
         child: Padding(
           padding: EdgeInsets.symmetric(
-            vertical: settingsStyle ? 12 : VaultSpacing.sm,
+            vertical: settingsStyle ? 12 : VaultSpace.sm,
           ),
           child: LayoutBuilder(
             builder: (context, bounds) {
@@ -69,14 +69,14 @@ class VaultListRow extends StatelessWidget {
                       focused &&
                       Theme.of(context).brightness == Brightness.dark
                   ? VaultColors.onDestructiveButton
-                  : context.plumForeground;
+                  : context.colors.dangerInk;
               final labelText = Text(
                 label,
                 style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                   color: destructive
                       ? destructiveColor
                       : !settingsStyle && onTap == null && showChevron == false
-                      ? context.secondaryText
+                      ? context.colors.inkSecondary
                       : Theme.of(context).colorScheme.onSurface,
                   fontSize: 16,
                   height: 22 / 16,
@@ -97,11 +97,11 @@ class VaultListRow extends StatelessWidget {
                             ? destructive
                                   ? destructiveColor
                                   : Theme.of(context).colorScheme.onSurface
-                            : context.secondaryText,
+                            : context.colors.inkSecondary,
                       ),
                       child: leading,
                     ),
-                    const SizedBox(width: VaultSpacing.sm),
+                    const SizedBox(width: VaultSpace.sm),
                   ],
                   Expanded(
                     child: stacked && value != null
@@ -109,7 +109,7 @@ class VaultListRow extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               labelText,
-                              const SizedBox(height: VaultSpacing.xxs),
+                              const SizedBox(height: VaultSpace.xxs),
                               Align(
                                 alignment: AlignmentDirectional.centerStart,
                                 child: _value(
@@ -123,7 +123,7 @@ class VaultListRow extends StatelessWidget {
                         : labelText,
                   ),
                   if (!stacked && value != null) ...[
-                    const SizedBox(width: VaultSpacing.sm),
+                    const SizedBox(width: VaultSpace.sm),
                     ConstrainedBox(
                       constraints: BoxConstraints(
                         maxWidth: settingsStyle
@@ -134,11 +134,11 @@ class VaultListRow extends StatelessWidget {
                     ),
                   ],
                   if (trailing != null) ...[
-                    const SizedBox(width: VaultSpacing.sm),
+                    const SizedBox(width: VaultSpace.sm),
                     trailing!,
                   ],
                   if (reservesTrailingSlot) ...[
-                    const SizedBox(width: VaultSpacing.xs),
+                    const SizedBox(width: VaultSpace.xs),
                     SizedBox(
                       width: settingsStyle ? 20 : 16,
                       child: hasChevron
@@ -147,7 +147,7 @@ class VaultListRow extends StatelessWidget {
                                     VaultGlyph.chevronForward,
                                     key: const ValueKey('vault-chevron'),
                                     size: 20,
-                                    color: context.mutedIcon,
+                                    color: context.colors.inkTertiary,
                                   )
                                 : const _VaultChevron()
                           : null,
@@ -170,7 +170,7 @@ class VaultListRow extends StatelessWidget {
         fontFamily: settingsStyle ? VaultType.uiFamily : null,
         color: settingsStyle
             ? Theme.of(context).colorScheme.onSurface
-            : context.secondaryText,
+            : context.colors.inkSecondary,
         fontSize: 16,
         height: 22 / 16,
         fontWeight: settingsStyle ? FontWeight.w500 : FontWeight.w400,

@@ -55,7 +55,7 @@ class VaultStatusBlock extends StatelessWidget {
                 style: text.bodyMedium?.copyWith(
                   fontSize: 16,
                   height: 24 / 16,
-                  color: context.secondaryText,
+                  color: context.colors.inkSecondary,
                 ),
               ),
             ],

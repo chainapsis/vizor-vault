@@ -66,7 +66,7 @@ void main() {
         22,
         52 + 74 + 54 + 12 + scaler.scale(22),
       );
-      check(bar + 2 * VaultSpacing.md, 58, 52 + 2 * 16 + scaler.scale(58));
+      check(bar + 2 * VaultSpace.md, 58, 52 + 2 * 16 + scaler.scale(58));
       check(bar + 84, 54, 52 + 84 + scaler.scale(54));
       check(dock + 68 + 22, 54, 52 + 74 + 68 + 22 + scaler.scale(54));
       check(dock + 56, 76, 52 + 74 + 56 + scaler.scale(76));
@@ -76,7 +76,7 @@ void main() {
         2 * 54 + 12 + scaler.scale(54),
       );
       check(
-        kToolbarHeight + VaultSizing.slider + VaultSpacing.md,
+        kToolbarHeight + VaultSizing.slider + VaultSpace.md,
         54,
         56 + 56 + 16 + scaler.scale(54),
       );

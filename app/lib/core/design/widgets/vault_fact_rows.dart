@@ -49,7 +49,7 @@ class VaultFactRow extends StatelessWidget {
             style:
                 valueStyle ??
                 Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: context.secondaryText,
+                  color: context.colors.inkSecondary,
                   fontSize: 16,
                   height: 22 / 16,
                 ),
@@ -60,7 +60,7 @@ class VaultFactRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   labelWidget,
-                  const SizedBox(height: VaultSpacing.xxs),
+                  const SizedBox(height: VaultSpace.xxs),
                   valueWidget,
                 ],
               )
@@ -68,7 +68,7 @@ class VaultFactRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(child: labelWidget),
-                  const SizedBox(width: VaultSpacing.md),
+                  const SizedBox(width: VaultSpace.md),
                   ConstrainedBox(
                     constraints: BoxConstraints(
                       maxWidth: bounds.maxWidth * 0.6,
@@ -108,7 +108,7 @@ class VaultRequestFactRow extends StatelessWidget {
       final labelWidget = Text(
         _keepAccountOrdinalTogether(label),
         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: context.secondaryText,
+          color: context.colors.inkSecondary,
           fontSize: 16,
           height: 21 / 16,
           fontWeight: FontWeight.w400,
@@ -130,7 +130,7 @@ class VaultRequestFactRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   labelWidget,
-                  const SizedBox(height: VaultSpacing.xxs),
+                  const SizedBox(height: VaultSpace.xxs),
                   valueWidget,
                 ],
               )
@@ -138,7 +138,7 @@ class VaultRequestFactRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Flexible(child: labelWidget),
-                  const SizedBox(width: VaultSpacing.md),
+                  const SizedBox(width: VaultSpace.md),
                   Expanded(child: valueWidget),
                 ],
               ),

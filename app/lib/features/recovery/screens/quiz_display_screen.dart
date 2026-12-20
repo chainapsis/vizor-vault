@@ -187,7 +187,7 @@ class _QuizDisplayScreenState extends State<QuizDisplayScreen>
       minimum: VaultTaskMinimum.withContent(
         context,
         58,
-        fixedHeight: VaultTaskMinimum.bar + 2 * VaultSpacing.md,
+        fixedHeight: VaultTaskMinimum.bar + 2 * VaultSpace.md,
       ),
       child: page,
     );

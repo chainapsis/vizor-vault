@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../theme/app_theme.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
@@ -136,7 +135,7 @@ class VaultCloseButton extends StatelessWidget {
 class VaultPage extends StatelessWidget {
   const VaultPage({
     required this.child,
-    this.verticalInset = VaultSpacing.md,
+    this.verticalInset = VaultSpace.md,
     this.maxWidth = VaultSizing.contentWidth,
     this.horizontalInset,
     super.key,
@@ -153,8 +152,7 @@ class VaultPage extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, bounds) => Padding(
           padding: EdgeInsets.symmetric(
-            horizontal:
-                horizontalInset ?? VaultSpacing.pageInset(bounds.maxWidth),
+            horizontal: horizontalInset ?? VaultSpace.page,
             vertical: verticalInset,
           ),
           child: VaultEntryRegion(index: 1, child: child),
@@ -168,8 +166,8 @@ class VaultSurface extends StatelessWidget {
   const VaultSurface({
     required this.child,
     this.color,
-    this.padding = const EdgeInsets.all(VaultSpacing.lg),
-    this.radius = VaultRadii.surface,
+    this.padding = const EdgeInsets.all(VaultSpace.lg),
+    this.radius = VaultRadius.row,
     super.key,
   });
   final Widget child;

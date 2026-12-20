@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     show CloseButtonRound, Dock;
@@ -517,7 +518,7 @@ void main() {
       final label = find.text('Remove vault from this phone');
       expect(t.widget<Text>(label).style!.color, expected);
       final context = t.element(label);
-      expect(context.plumForeground, expected);
+      expect(context.colors.dangerInk, expected);
       final theme = Theme.of(context);
       for (final background in [
         theme.scaffoldBackgroundColor,
