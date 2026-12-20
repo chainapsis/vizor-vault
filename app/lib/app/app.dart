@@ -209,9 +209,20 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   /// route above the current screen, so no flow, owner or deadline changes.
   /// Events during PIN/password entry or the privacy cover are dropped rather
   /// than replayed over the screen the person reaches afterward.
+  bool get _effectiveCover => AppPrivacyHost.effectiveCover(
+    nativeCovered: _privacy.covered,
+    failure:
+        _appController.privacyLockFailure ||
+        _appController.failureRetryChecking ||
+        _appController.failureRetryFailed,
+    preparingExplicitLock:
+        _appController.preparingExplicitLock &&
+        !_credentials.hasOpaquePresentation,
+  );
+
   void _showScreenshotBlocked() {
     if (_screenshotSheetOpen ||
-        _privacy.covered ||
+        _effectiveCover ||
         _credentials.hasOpaquePresentation) {
       return;
     }
@@ -294,8 +305,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   Future<bool> didPopRoute() async {
     if (!_credentials.hasOpaquePresentation) {
-      if (_privacy.covered) return true;
-      return false;
+      return _effectiveCover;
     }
     for (final action in [CredentialAction.back, CredentialAction.cancel]) {
       if (!_credentials.canPerform(action)) continue;
