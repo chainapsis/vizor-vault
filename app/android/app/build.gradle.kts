@@ -163,6 +163,9 @@ android {
 
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Production release never falls back to the Android debug identity.
             signingConfig = if (releaseSigningInputsComplete) {
                 signingConfigs.getByName("release")

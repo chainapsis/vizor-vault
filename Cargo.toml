@@ -58,3 +58,39 @@ opt-level = 2
 
 [profile.release]
 overflow-checks = true
+# Native entry points contain panics with catch_unwind.
+panic = "unwind"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+opt-level = "s"
+
+# Preserve throughput for custody, signature generation and QR rendering.
+[profile.release.package.argon2]
+opt-level = 3
+[profile.release.package.blake2]
+opt-level = 3
+[profile.release.package.blake2b_simd]
+opt-level = 3
+[profile.release.package.blake2s_simd]
+opt-level = 3
+[profile.release.package.chacha20]
+opt-level = 3
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+[profile.release.package.secp256k1]
+opt-level = 3
+[profile.release.package.zakura-orchard]
+opt-level = 3
+[profile.release.package.zakura-pasta-curves]
+opt-level = 3
+[profile.release.package.zakura-sapling-crypto]
+opt-level = 3
+[profile.release.package.zakura-pq-keys]
+opt-level = 3
+[profile.release.package.zakura-transparent]
+opt-level = 3
+[profile.release.package.zpq-blake2-160]
+opt-level = 3
+[profile.release.package.qrcode]
+opt-level = 3
