@@ -39,8 +39,7 @@ use crate::viewing_api::{
         VAULT_PROTECTED_REASON_DETACHED, VAULT_PROTECTED_REASON_EXPIRED,
         VAULT_PROTECTED_REASON_LOCK, VAULT_PROTECTED_REASON_USER, VAULT_PROTECTED_RESULT_FAILED,
         VAULT_PROTECTED_RESULT_OK_COMMITTED, VAULT_PROTECTED_RESULT_OK_PRE_COMMIT,
-        VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN, next_retry_delay,
-        reason_outcome,
+        VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN, reason_outcome,
     },
 };
 
@@ -126,7 +125,10 @@ pub(in crate::viewing_api) struct SwitchFlowState {
     entry: Option<SwitchEntry>,
 }
 
+use crate::viewing_api::protected::core::ProtectedFlowCore;
+
 struct SwitchEntry {
+    core: ProtectedFlowCore,
     ticket: u64,
     target: NetworkId,
     source_network: NetworkId,
@@ -135,10 +137,7 @@ struct SwitchEntry {
     source_wallet_epoch: u64,
     custody_generation: [u8; 32],
     phase: SwitchPhase,
-    action: u32,
-    revision: u32,
     outcome: u32,
-    unacked: bool,
     deadline_ms: u64,
     last_now_ms: u64,
     requires_read: bool,
@@ -147,12 +146,9 @@ struct SwitchEntry {
     prepare_in_flight: bool,
     commit_in_flight: bool,
     commit_completed: bool,
-    cancel_reason: Option<u32>,
     cleanup_uncertain: bool,
     hidden_closing: bool,
     awaiting_active: bool,
-    retry_delay_ms: u64,
-    retry_at_ms: u64,
 }
 
 struct SwitchBinding {
@@ -172,6 +168,7 @@ impl SwitchEntry {
             (SwitchPhase::Staging, VAULT_SWITCH_ACTION_BEGIN)
         };
         Self {
+            core: ProtectedFlowCore::new(action),
             ticket,
             target,
             source_network: binding.source_network,
@@ -180,10 +177,7 @@ impl SwitchEntry {
             source_wallet_epoch: binding.source_wallet_epoch,
             custody_generation: binding.custody_generation,
             phase,
-            action,
-            revision: 1,
             outcome: VAULT_PROTECTED_OUTCOME_NONE,
-            unacked: true,
             deadline_ms: now_ms.saturating_add(crate::viewing_api::protected::PROTECTED_TIMEOUT_MS),
             last_now_ms: now_ms,
             requires_read: false,
@@ -192,12 +186,9 @@ impl SwitchEntry {
             prepare_in_flight: false,
             commit_in_flight: false,
             commit_completed: false,
-            cancel_reason: None,
             cleanup_uncertain: false,
             hidden_closing: false,
             awaiting_active: false,
-            retry_delay_ms: 0,
-            retry_at_ms: 0,
         }
     }
 
@@ -207,32 +198,6 @@ impl SwitchEntry {
 
     fn is_busy(&self) -> bool {
         self.phase != SwitchPhase::Terminal || self.release_pending()
-    }
-
-    fn touch(&mut self, action: u32) {
-        self.action = action;
-        self.revision = self.revision.saturating_add(1);
-        self.unacked = true;
-    }
-
-    fn clear_retry(&mut self) {
-        self.retry_delay_ms = 0;
-        self.retry_at_ms = 0;
-    }
-
-    fn schedule_retry(&mut self, now_ms: u64) {
-        let next = next_retry_delay(self.retry_delay_ms);
-        self.retry_delay_ms = next;
-        self.retry_at_ms = now_ms.saturating_add(next);
-    }
-
-    fn record_reason(&mut self, reason: u32) -> bool {
-        // First reason wins, matching the shared release state.
-        let upgraded = self.cancel_reason.is_none();
-        if upgraded {
-            self.cancel_reason = Some(reason);
-        }
-        upgraded
     }
 
     fn flags(&self) -> u32 {
@@ -259,17 +224,17 @@ impl SwitchEntry {
         if self.awaiting_active && self.phase == SwitchPhase::Staging && now_ms < self.deadline_ms {
             return self.deadline_ms - now_ms;
         }
-        if self.phase == SwitchPhase::Settling && self.retry_at_ms > now_ms {
-            return self.retry_at_ms - now_ms;
+        if self.phase == SwitchPhase::Settling && self.core.retry_at_ms > now_ms {
+            return self.core.retry_at_ms - now_ms;
         }
-        if self.action != VAULT_SWITCH_ACTION_NONE {
+        if self.core.action != VAULT_SWITCH_ACTION_NONE {
             return 0;
         }
         if self.release_pending() {
-            if self.retry_at_ms == 0 {
+            if self.core.retry_at_ms == 0 {
                 return RETRY_FIRST_MS;
             }
-            return self.retry_at_ms.saturating_sub(now_ms).max(1);
+            return self.core.retry_at_ms.saturating_sub(now_ms).max(1);
         }
         0
     }
@@ -279,8 +244,8 @@ impl SwitchEntry {
             ticket: self.ticket,
             target: self.target as u32,
             phase: self.phase.public(),
-            action: self.action,
-            revision: self.revision,
+            action: self.core.action,
+            revision: self.core.revision,
             outcome: self.outcome,
             flags: self.flags(),
             deadline_ms: self.deadline_ms,
@@ -294,8 +259,8 @@ impl SwitchEntry {
         self.commit_in_flight = false;
         self.awaiting_active = false;
         self.outcome = outcome;
-        self.clear_retry();
-        self.touch(VAULT_SWITCH_ACTION_RETIRE);
+        self.core.clear_retry();
+        self.core.touch(VAULT_SWITCH_ACTION_RETIRE);
     }
 
     fn wake_ms(&self, now_ms: u64) -> Option<u64> {
@@ -309,15 +274,15 @@ impl SwitchEntry {
         {
             wake = Some(self.deadline_ms - now_ms);
         }
-        if self.phase == SwitchPhase::Settling && self.retry_at_ms > now_ms {
-            let settle_wait = self.retry_at_ms - now_ms;
+        if self.phase == SwitchPhase::Settling && self.core.retry_at_ms > now_ms {
+            let settle_wait = self.core.retry_at_ms - now_ms;
             wake = Some(wake.map_or(settle_wait, |cur| cur.min(settle_wait)));
         }
-        if self.release_pending() && self.action == VAULT_SWITCH_ACTION_NONE {
-            let retry_wait = if self.retry_at_ms == 0 {
+        if self.release_pending() && self.core.action == VAULT_SWITCH_ACTION_NONE {
+            let retry_wait = if self.core.retry_at_ms == 0 {
                 RETRY_FIRST_MS
             } else {
-                self.retry_at_ms.saturating_sub(now_ms).max(1)
+                self.core.retry_at_ms.saturating_sub(now_ms).max(1)
             };
             wake = Some(wake.map_or(retry_wait, |cur| cur.min(retry_wait)));
         }
@@ -327,7 +292,7 @@ impl SwitchEntry {
 
 impl SwitchFlowState {
     pub(in crate::viewing_api) fn pending_effect(&self) -> bool {
-        self.entry.as_ref().is_some_and(|e| e.unacked)
+        self.entry.as_ref().is_some_and(|e| e.core.unacked)
     }
 
     pub(in crate::viewing_api) fn wake(&self, now_ms: u64) -> Option<u64> {
@@ -337,35 +302,38 @@ impl SwitchFlowState {
     #[cfg(any(test, target_os = "android"))]
     pub(in crate::viewing_api) fn undelivered(&mut self) {
         if let Some(entry) = self.entry.as_mut()
-            && (entry.phase != SwitchPhase::Terminal || entry.action != VAULT_SWITCH_ACTION_NONE)
+            && (entry.phase != SwitchPhase::Terminal
+                || entry.core.action != VAULT_SWITCH_ACTION_NONE)
         {
-            entry.unacked = true;
+            entry.core.unacked = true;
         }
     }
 }
 
 fn drop_unused_network_state(owner: &mut ViewingOwner, source_epoch: u64) {
     if owner
+        .flows
         .network
         .authorization
         .as_ref()
         .is_some_and(|auth| auth.source_epoch == source_epoch)
     {
-        owner.network.authorization = None;
+        owner.flows.network.authorization = None;
     }
     if owner
+        .flows
         .network
         .pending
         .as_ref()
         .is_some_and(|p| p.source_epoch == source_epoch && !p.preparing)
     {
-        owner.network.pending = None;
+        owner.flows.network.pending = None;
     }
 }
 
 fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
     let (ticket, in_flight, commit_completed, changed) = {
-        let Some(entry) = owner.network.switch_flow.entry.as_mut() else {
+        let Some(entry) = owner.flows.network.switch_flow.entry.as_mut() else {
             return false;
         };
         entry.last_now_ms = now_ms;
@@ -376,14 +344,14 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
             // Once committed, settle honestly as COMPLETED.
             return false;
         }
-        let upgraded = entry.record_reason(reason);
+        let upgraded = entry.core.record_reason(reason);
         let in_flight = entry.release_pending();
         let changed = if in_flight {
             let was_cancelling = entry.phase == SwitchPhase::Cancelling;
             entry.phase = SwitchPhase::Cancelling;
             if !was_cancelling || upgraded {
-                entry.clear_retry();
-                entry.touch(VAULT_SWITCH_ACTION_CANCEL);
+                entry.core.clear_retry();
+                entry.core.touch(VAULT_SWITCH_ACTION_CANCEL);
                 true
             } else {
                 false
@@ -392,7 +360,7 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
             let outcome = if entry.cleanup_uncertain {
                 VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
             } else {
-                reason_outcome(entry.cancel_reason.unwrap_or(reason))
+                reason_outcome(entry.core.cancel_reason.unwrap_or(reason))
             };
             entry.finish_terminal(outcome);
             true
@@ -400,35 +368,37 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
         (entry.ticket, in_flight, entry.commit_completed, changed)
     };
     if !commit_completed {
-        if let Some(entry_snapshot) = owner.network.switch_flow.entry.as_ref()
+        if let Some(entry_snapshot) = owner.flows.network.switch_flow.entry.as_ref()
             && entry_snapshot.ticket == ticket
         {
             let source_epoch = entry_snapshot.source_epoch;
             if in_flight {
                 // B2: cancel pending switch in flight (COMMIT_BEGIN or PREPARING)
                 // so real commit / command-5 seed read are refused immediately.
-                if let Some(pending) = owner.network.pending.as_mut()
+                if let Some(pending) = owner.flows.network.pending.as_mut()
                     && pending.source_epoch == source_epoch
                 {
                     pending.cancelled = true;
                 }
             } else {
                 if owner
+                    .flows
                     .network
                     .authorization
                     .as_ref()
                     .is_some_and(|auth| auth.source_epoch == source_epoch)
                 {
-                    owner.network.authorization = None;
+                    owner.flows.network.authorization = None;
                 }
                 if owner
+                    .flows
                     .network
                     .pending
                     .as_ref()
                     .is_some_and(|p| p.source_epoch == source_epoch && !p.preparing)
                 {
-                    owner.network.pending = None;
-                } else if let Some(pending) = owner.network.pending.as_mut()
+                    owner.flows.network.pending = None;
+                } else if let Some(pending) = owner.flows.network.pending.as_mut()
                     && pending.source_epoch == source_epoch
                 {
                     pending.cancelled = true;
@@ -436,11 +406,11 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
             }
         }
         let _ = ProtectedSlot::cancel_locked(owner, ticket, reason, now_ms);
-        if let Some(entry) = owner.network.switch_flow.entry.as_mut()
+        if let Some(entry) = owner.flows.network.switch_flow.entry.as_mut()
             && entry.ticket == ticket
             && reason == VAULT_PROTECTED_REASON_EXPIRED
         {
-            let hidden_closing = owner.protected.snapshot(ticket).flags
+            let hidden_closing = owner.flows.protected.snapshot(ticket).flags
                 & crate::viewing_api::protected::VAULT_PROTECTED_FLAG_HIDDEN_CLOSING
                 != 0;
             if hidden_closing {
@@ -466,39 +436,39 @@ pub(in crate::viewing_api) fn observe(
             // Transient inactivity (OS prompt) waits inside the original deadline.
             AutoLockEvent::Inactive | AutoLockEvent::Admission => None,
             AutoLockEvent::Active => {
-                if let Some(entry) = owner.network.switch_flow.entry.as_mut() {
+                if let Some(entry) = owner.flows.network.switch_flow.entry.as_mut() {
                     entry.last_now_ms = now_ms;
                     if entry.awaiting_active
                         && entry.phase == SwitchPhase::Staging
-                        && entry.cancel_reason.is_none()
+                        && entry.core.cancel_reason.is_none()
                         && now_ms < entry.deadline_ms
                     {
                         entry.awaiting_active = false;
-                        entry.touch(VAULT_SWITCH_ACTION_BEGIN);
+                        entry.core.touch(VAULT_SWITCH_ACTION_BEGIN);
                     }
                 }
                 None
             }
             AutoLockEvent::Wake => {
-                if let Some(entry) = owner.network.switch_flow.entry.as_mut() {
+                if let Some(entry) = owner.flows.network.switch_flow.entry.as_mut() {
                     entry.last_now_ms = now_ms;
                     if entry.phase == SwitchPhase::Settling
-                        && entry.retry_at_ms != 0
-                        && now_ms >= entry.retry_at_ms
+                        && entry.core.retry_at_ms != 0
+                        && now_ms >= entry.core.retry_at_ms
                     {
                         // F4: an early ACK clears a held SETTLE action; raise
                         // it again when its delay is over.
-                        if entry.action == VAULT_SWITCH_ACTION_NONE {
-                            entry.touch(VAULT_SWITCH_ACTION_SETTLE);
+                        if entry.core.action == VAULT_SWITCH_ACTION_NONE {
+                            entry.core.touch(VAULT_SWITCH_ACTION_SETTLE);
                         } else {
-                            entry.unacked = true;
+                            entry.core.unacked = true;
                         }
                     } else if entry.release_pending()
-                        && entry.action == VAULT_SWITCH_ACTION_NONE
-                        && (entry.retry_at_ms == 0 || now_ms >= entry.retry_at_ms)
+                        && entry.core.action == VAULT_SWITCH_ACTION_NONE
+                        && (entry.core.retry_at_ms == 0 || now_ms >= entry.core.retry_at_ms)
                     {
-                        entry.schedule_retry(now_ms);
-                        entry.unacked = true;
+                        entry.core.schedule_retry(now_ms);
+                        entry.core.unacked = true;
                     }
                 }
                 None
@@ -517,6 +487,7 @@ pub(in crate::viewing_api) fn detached(owner: &mut ViewingOwner, now_ms: u64) ->
 
 pub(in crate::viewing_api) fn revoke_locked(owner: &mut ViewingOwner, reason: u32) {
     if let Some(now_ms) = owner
+        .flows
         .network
         .switch_flow
         .entry
@@ -529,6 +500,7 @@ pub(in crate::viewing_api) fn revoke_locked(owner: &mut ViewingOwner, reason: u3
 
 pub(in crate::viewing_api) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
     let Some(now_ms) = owner
+        .flows
         .network
         .switch_flow
         .entry
@@ -547,10 +519,10 @@ pub(in crate::viewing_api) fn follow_locked(
     result: &mut VaultLifecycleResult,
 ) {
     let expired = expire_if_due(owner, now_ms);
-    if owner.network.switch_flow.pending_effect() || expired {
+    if owner.flows.network.switch_flow.pending_effect() || expired {
         result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_SWITCH;
     }
-    if let Some(wake) = owner.network.switch_flow.wake(now_ms) {
+    if let Some(wake) = owner.flows.network.switch_flow.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
             wake
         } else {
@@ -560,13 +532,20 @@ pub(in crate::viewing_api) fn follow_locked(
 }
 
 fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
-    let due = owner.network.switch_flow.entry.as_ref().is_some_and(|e| {
-        e.phase != SwitchPhase::Terminal && !e.commit_completed && now_ms >= e.deadline_ms
-    });
+    let due = owner
+        .flows
+        .network
+        .switch_flow
+        .entry
+        .as_ref()
+        .is_some_and(|e| {
+            e.phase != SwitchPhase::Terminal && !e.commit_completed && now_ms >= e.deadline_ms
+        });
     if !due {
         return false;
     }
     let lost_work = owner
+        .flows
         .network
         .switch_flow
         .entry
@@ -577,7 +556,7 @@ fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
     }
     // 120 s total limit with native work lost: CLEANUP_UNCERTAIN, Lock, slot free.
     let (source_epoch, ticket) = {
-        let Some(entry) = owner.network.switch_flow.entry.as_mut() else {
+        let Some(entry) = owner.flows.network.switch_flow.entry.as_mut() else {
             return false;
         };
         let source_epoch = entry.source_epoch;
@@ -585,31 +564,31 @@ fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
         entry.finish_terminal(VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN);
         (source_epoch, entry.ticket)
     };
-    if let Some(pending) = owner.network.pending.as_ref()
+    if let Some(pending) = owner.flows.network.pending.as_ref()
         && pending.source_epoch == source_epoch
     {
-        owner.network.pending = None;
+        owner.flows.network.pending = None;
     }
     drop_unused_network_state(owner, source_epoch);
     let _ = ProtectedSlot::expire_if_due(owner, now_ms);
-    if owner.protected.snapshot(ticket).flags
+    if owner.flows.protected.snapshot(ticket).flags
         & crate::viewing_api::protected::VAULT_PROTECTED_FLAG_HIDDEN_CLOSING
         != 0
-        && let Some(entry) = owner.network.switch_flow.entry.as_mut()
+        && let Some(entry) = owner.flows.network.switch_flow.entry.as_mut()
     {
         entry.hidden_closing = true;
     }
-    owner.session_control.request_lock();
-    owner.protected.lock_requested = true;
+    owner.lifecycle.session_control.request_lock();
+    owner.flows.protected.lock_requested = true;
     true
 }
 
 fn binding_matches_source(owner: &ViewingOwner, entry: &SwitchEntry) -> bool {
     selected_network() == entry.source_network
         && activation_epoch() == entry.source_epoch
-        && owner.generation == entry.source_generation
-        && owner.wallet_epoch == entry.source_wallet_epoch
-        && owner.network.active_custody_generation == Some(entry.custody_generation)
+        && owner.selection.generation == entry.source_generation
+        && owner.selection.wallet_epoch == entry.source_wallet_epoch
+        && owner.flows.network.active_custody_generation == Some(entry.custody_generation)
 }
 
 fn maybe_panic_for_test() {
@@ -637,10 +616,10 @@ fn result_for(owner: &ViewingOwner, ticket: u64, reply: u32, now_ms: u64) -> Vau
         ticket,
         ..VaultLifecycleResult::new(0, 0)
     };
-    if owner.network.switch_flow.pending_effect() {
+    if owner.flows.network.switch_flow.pending_effect() {
         result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_SWITCH;
     }
-    if let Some(wake) = owner.network.switch_flow.wake(now_ms) {
+    if let Some(wake) = owner.flows.network.switch_flow.wake(now_ms) {
         result.wake_ms = wake;
     }
     result
@@ -680,16 +659,23 @@ pub extern "C" fn vault_protected_switch_begin(
         if target == source_network {
             return refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
         }
-        if owner.active_hidden.is_some()
-            || owner.pending_hidden.is_some()
-            || owner.closing_hidden.is_some()
+        if owner.selection.active_hidden.is_some()
+            || owner.selection.pending_hidden.is_some()
+            || owner.selection.closing_hidden.is_some()
         {
             return refused(VAULT_PROTECTED_OUTCOME_DENIED);
         }
-        if owner.wallet.is_none() || owner.base_ready.is_none() {
+        if owner.selection.wallet.is_none() || owner.selection.base_ready.is_none() {
             return refused(VAULT_PROTECTED_OUTCOME_DENIED);
         }
-        let Some(custody_generation) = owner.network.active_custody_generation else {
+        // Reservation captures the selected identity. Staging and proof consumption
+        // still require the explicit storage binding to match it.
+        let Some(custody_generation) = owner
+            .flows
+            .network
+            .active_custody_generation
+            .or_else(|| crate::viewing_api::wallet_selection::selected_binding(&owner).ok())
+        else {
             return refused(VAULT_PROTECTED_OUTCOME_DENIED);
         };
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
@@ -705,7 +691,7 @@ pub extern "C" fn vault_protected_switch_begin(
             });
         }
         drop(session);
-        if mutation_pending(&owner) || owner.network.authorization.is_some() {
+        if mutation_pending(&owner) || owner.flows.network.authorization.is_some() {
             return refused(VAULT_PROTECTED_OUTCOME_BUSY);
         }
         if let Err(reply) = ProtectedSlot::try_begin_locked(
@@ -723,13 +709,13 @@ pub extern "C" fn vault_protected_switch_begin(
             SwitchBinding {
                 source_network,
                 source_epoch: activation_epoch(),
-                source_generation: owner.generation,
-                source_wallet_epoch: owner.wallet_epoch,
+                source_generation: owner.selection.generation,
+                source_wallet_epoch: owner.selection.wallet_epoch,
                 custody_generation,
             },
             now_ms,
         );
-        owner.network.switch_flow.entry = Some(entry);
+        owner.flows.network.switch_flow.entry = Some(entry);
         let result = result_for(&owner, ticket, VAULT_PROTECTED_OUTCOME_NONE, now_ms);
         drop(owner);
         merge_result(now_ms, result)
@@ -757,6 +743,7 @@ pub extern "C" fn vault_protected_switch_snapshot(ticket: u64) -> VaultSwitchSna
             };
         };
         match owner
+            .flows
             .network
             .switch_flow
             .entry
@@ -766,7 +753,7 @@ pub extern "C" fn vault_protected_switch_snapshot(ticket: u64) -> VaultSwitchSna
             Some(entry) => entry.snapshot(entry.last_now_ms),
             None => VaultSwitchSnapshot {
                 phase: VAULT_SWITCH_PHASE_NONE,
-                flags: if owner.protected.slot_busy() {
+                flags: if owner.flows.protected.slot_busy() {
                     0
                 } else {
                     VAULT_SWITCH_FLAG_SLOT_FREE
@@ -820,6 +807,7 @@ pub extern "C" fn vault_protected_switch_step(
         };
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(phase) = owner
+            .flows
             .network
             .switch_flow
             .entry
@@ -835,7 +823,7 @@ pub extern "C" fn vault_protected_switch_step(
                 if status == VAULT_SWITCH_STEP_STATUS_PANIC
                     || status == VAULT_SWITCH_STEP_STATUS_UNCERTAIN
                 {
-                    let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                    let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                     let source_epoch = entry.source_epoch;
                     entry.cleanup_uncertain = true;
                     entry.finish_terminal(VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN);
@@ -852,7 +840,7 @@ pub extern "C" fn vault_protected_switch_step(
                     );
                     VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
                 } else if status != VAULT_SWITCH_STEP_STATUS_OK {
-                    let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                    let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                     let source_epoch = entry.source_epoch;
                     entry.finish_terminal(VAULT_PROTECTED_OUTCOME_FAILED);
                     drop_unused_network_state(&mut owner, source_epoch);
@@ -864,18 +852,23 @@ pub extern "C" fn vault_protected_switch_step(
                     );
                     VAULT_PROTECTED_OUTCOME_FAILED
                 } else {
-                    let entry_ref = owner.network.switch_flow.entry.as_ref().unwrap();
+                    let entry_ref = owner.flows.network.switch_flow.entry.as_ref().unwrap();
                     let proof_valid = binding_matches_source(&owner, entry_ref)
-                        && owner.active_hidden.is_none()
-                        && owner.network.authorization.as_ref().is_some_and(|auth| {
-                            auth.verified
-                                && auth.custody_generation == entry_ref.custody_generation
-                                && auth.source_epoch == entry_ref.source_epoch
-                                && auth.source_generation == entry_ref.source_generation
-                                && auth.source_wallet_epoch == entry_ref.source_wallet_epoch
-                        });
+                        && owner.selection.active_hidden.is_none()
+                        && owner
+                            .flows
+                            .network
+                            .authorization
+                            .as_ref()
+                            .is_some_and(|auth| {
+                                auth.verified
+                                    && auth.custody_generation == entry_ref.custody_generation
+                                    && auth.source_epoch == entry_ref.source_epoch
+                                    && auth.source_generation == entry_ref.source_generation
+                                    && auth.source_wallet_epoch == entry_ref.source_wallet_epoch
+                            });
                     if !proof_valid {
-                        let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                        let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                         let source_epoch = entry.source_epoch;
                         entry.finish_terminal(VAULT_PROTECTED_OUTCOME_DENIED);
                         // N3: release unused authorization so next switch is not BUSY.
@@ -888,13 +881,13 @@ pub extern "C" fn vault_protected_switch_step(
                         );
                         VAULT_PROTECTED_OUTCOME_DENIED
                     } else {
-                        let is_active = owner.auto_lock.is_foreground();
-                        let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                        let is_active = owner.lifecycle.auto_lock.is_foreground();
+                        let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                         entry.last_now_ms = now_ms;
                         entry.proof_verified = true;
                         entry.awaiting_active = !is_active;
                         entry.phase = SwitchPhase::Staging;
-                        entry.touch(VAULT_SWITCH_ACTION_BEGIN);
+                        entry.core.touch(VAULT_SWITCH_ACTION_BEGIN);
                         VAULT_PROTECTED_OUTCOME_NONE
                     }
                 }
@@ -922,29 +915,30 @@ pub extern "C" fn vault_protected_switch_step(
                             VAULT_PROTECTED_RESULT_FAILED,
                         )
                     };
-                    let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                    let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                     let source_epoch = entry.source_epoch;
                     if outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN {
                         entry.cleanup_uncertain = true;
                     }
                     entry.finish_terminal(outcome);
                     if owner
+                        .flows
                         .network
                         .pending
                         .as_ref()
                         .is_some_and(|p| p.source_epoch == source_epoch && !p.preparing)
                     {
-                        owner.network.pending = None;
+                        owner.flows.network.pending = None;
                     }
                     let _ =
                         ProtectedSlot::finish_work_locked(&mut owner, ticket, slot_code, now_ms);
                     outcome
                 } else {
                     // Enforce that the Testnet proof was actually consumed by begin.
-                    let proof_consumed = owner.network.authorization.is_none();
-                    let entry_ref = owner.network.switch_flow.entry.as_ref().unwrap();
+                    let proof_consumed = owner.flows.network.authorization.is_none();
+                    let entry_ref = owner.flows.network.switch_flow.entry.as_ref().unwrap();
                     let needs_proof = entry_ref.proof_required && !entry_ref.proof_verified;
-                    let pending_matches = owner.network.pending.as_ref().is_some_and(|p| {
+                    let pending_matches = owner.flows.network.pending.as_ref().is_some_and(|p| {
                         p.target == entry_ref.target
                             && p.custody_generation == entry_ref.custody_generation
                             && p.source_epoch == entry_ref.source_epoch
@@ -952,9 +946,9 @@ pub extern "C" fn vault_protected_switch_step(
                             && p.source_wallet_epoch == entry_ref.source_wallet_epoch
                     });
                     if needs_proof || !proof_consumed || !pending_matches {
-                        let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                        let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                         entry.finish_terminal(VAULT_PROTECTED_OUTCOME_DENIED);
-                        owner.network.pending = None;
+                        owner.flows.network.pending = None;
                         let _ = ProtectedSlot::cancel_locked(
                             &mut owner,
                             ticket,
@@ -964,25 +958,26 @@ pub extern "C" fn vault_protected_switch_step(
                         VAULT_PROTECTED_OUTCOME_DENIED
                     } else if step == VAULT_SWITCH_STEP_STAGED_READ {
                         let _ = ProtectedSlot::begin_work_locked(&mut owner, ticket, false, now_ms);
-                        let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                        let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                         entry.last_now_ms = now_ms;
                         entry.requires_read = true;
                         entry.prepare_in_flight = true;
                         entry.phase = SwitchPhase::Preparing;
-                        entry.touch(VAULT_SWITCH_ACTION_PREPARE);
+                        entry.core.touch(VAULT_SWITCH_ACTION_PREPARE);
                         VAULT_PROTECTED_OUTCOME_NONE
                     } else {
-                        let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                        let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                         entry.last_now_ms = now_ms;
                         entry.requires_read = false;
                         entry.phase = SwitchPhase::Committing;
-                        entry.touch(VAULT_SWITCH_ACTION_COMMIT);
+                        entry.core.touch(VAULT_SWITCH_ACTION_COMMIT);
                         VAULT_PROTECTED_OUTCOME_NONE
                     }
                 }
             }
             (SwitchPhase::Preparing | SwitchPhase::Cancelling, VAULT_SWITCH_STEP_PREPARED) => {
                 let entry_is_preparing = owner
+                    .flows
                     .network
                     .switch_flow
                     .entry
@@ -1000,31 +995,33 @@ pub extern "C" fn vault_protected_switch_step(
                 if status == VAULT_SWITCH_STEP_STATUS_OK
                     && phase == SwitchPhase::Preparing
                     && owner
+                        .flows
                         .network
                         .switch_flow
                         .entry
                         .as_ref()
-                        .is_some_and(|e| e.cancel_reason.is_none())
+                        .is_some_and(|e| e.core.cancel_reason.is_none())
                     && owner
+                        .flows
                         .network
                         .pending
                         .as_ref()
                         .is_some_and(|p| p.identity.is_some() && !p.cancelled)
                 {
                     ProtectedSlot::finish_prepare_locked(&mut owner, ticket, now_ms);
-                    let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                    let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                     entry.last_now_ms = now_ms;
                     entry.prepare_in_flight = false;
-                    entry.clear_retry();
+                    entry.core.clear_retry();
                     entry.phase = SwitchPhase::Committing;
-                    entry.touch(VAULT_SWITCH_ACTION_COMMIT);
+                    entry.core.touch(VAULT_SWITCH_ACTION_COMMIT);
                     VAULT_PROTECTED_OUTCOME_NONE
                 } else {
-                    owner.network.pending = None;
+                    owner.flows.network.pending = None;
                     let (slot_res, slot_lock) =
                         ProtectedSlot::finish_work_locked(&mut owner, ticket, result_code, now_ms);
                     should_lock |= slot_lock;
-                    let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                    let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                     entry.prepare_in_flight = false;
                     let outcome = match status {
                         VAULT_SWITCH_STEP_STATUS_PANIC | VAULT_SWITCH_STEP_STATUS_UNCERTAIN => {
@@ -1049,21 +1046,21 @@ pub extern "C" fn vault_protected_switch_step(
                 if let Err(reply) =
                     ProtectedSlot::begin_work_locked(&mut owner, ticket, true, now_ms)
                 {
-                    let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                    let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                     if !entry.prepare_in_flight {
                         entry.finish_terminal(reply);
                     }
                     reply
                 } else {
-                    let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                    let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                     entry.last_now_ms = now_ms;
                     entry.commit_in_flight = true;
-                    entry.touch(VAULT_SWITCH_ACTION_NONE);
+                    entry.core.touch(VAULT_SWITCH_ACTION_NONE);
                     VAULT_PROTECTED_OUTCOME_NONE
                 }
             }
             (SwitchPhase::Committing | SwitchPhase::Cancelling, VAULT_SWITCH_STEP_COMMITTED) => {
-                let entry_ref = owner.network.switch_flow.entry.as_ref().unwrap();
+                let entry_ref = owner.flows.network.switch_flow.entry.as_ref().unwrap();
                 let actually_switched = selected_network() == entry_ref.target
                     && activation_epoch() != entry_ref.source_epoch;
                 let result_code = if actually_switched {
@@ -1077,23 +1074,23 @@ pub extern "C" fn vault_protected_switch_step(
                     }
                 };
                 if !actually_switched {
-                    owner.network.pending = None;
+                    owner.flows.network.pending = None;
                 }
                 let (slot_res, slot_lock) =
                     ProtectedSlot::finish_work_locked(&mut owner, ticket, result_code, now_ms);
                 should_lock |= slot_lock;
-                let settle_needed = owner.session_control.presentation_flags().1
-                    || owner.session_control.lock_pending();
-                let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                let settle_needed = owner.lifecycle.session_control.presentation_flags().1
+                    || owner.lifecycle.session_control.lock_pending();
+                let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                 entry.prepare_in_flight = false;
                 entry.commit_in_flight = false;
                 if actually_switched {
                     entry.commit_completed = true;
                     entry.outcome = VAULT_PROTECTED_OUTCOME_COMPLETED;
-                    entry.clear_retry();
+                    entry.core.clear_retry();
                     if settle_needed {
                         entry.phase = SwitchPhase::Settling;
-                        entry.touch(VAULT_SWITCH_ACTION_SETTLE);
+                        entry.core.touch(VAULT_SWITCH_ACTION_SETTLE);
                         VAULT_PROTECTED_OUTCOME_NONE
                     } else {
                         entry.finish_terminal(VAULT_PROTECTED_OUTCOME_COMPLETED);
@@ -1120,15 +1117,15 @@ pub extern "C" fn vault_protected_switch_step(
                 }
             }
             (SwitchPhase::Settling, VAULT_SWITCH_STEP_SETTLED) => {
-                if owner.session_control.presentation_flags().1
-                    || owner.session_control.lock_pending()
+                if owner.lifecycle.session_control.presentation_flags().1
+                    || owner.lifecycle.session_control.lock_pending()
                 {
-                    let entry = owner.network.switch_flow.entry.as_mut().unwrap();
-                    entry.schedule_retry(now_ms);
-                    entry.touch(VAULT_SWITCH_ACTION_SETTLE);
+                    let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
+                    entry.core.schedule_retry(now_ms);
+                    entry.core.touch(VAULT_SWITCH_ACTION_SETTLE);
                     VAULT_PROTECTED_OUTCOME_NONE
                 } else {
-                    let entry = owner.network.switch_flow.entry.as_mut().unwrap();
+                    let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                     entry.finish_terminal(VAULT_PROTECTED_OUTCOME_COMPLETED);
                     VAULT_PROTECTED_OUTCOME_COMPLETED
                 }
@@ -1184,6 +1181,7 @@ pub extern "C" fn vault_protected_switch_cancel(
             return result;
         };
         if !owner
+            .flows
             .network
             .switch_flow
             .entry
@@ -1195,13 +1193,14 @@ pub extern "C" fn vault_protected_switch_cancel(
         let _ = expire_if_due(&mut owner, now_ms);
         let _ = abort_entry(&mut owner, reason, now_ms);
         let reply = owner
+            .flows
             .network
             .switch_flow
             .entry
             .as_ref()
             .map_or(VAULT_PROTECTED_OUTCOME_ABSENT, |e| e.outcome);
         let mut lifecycle = result_for(&owner, ticket, reply, now_ms);
-        if owner.session_control.next_wake(now_ms).is_some() {
+        if owner.lifecycle.session_control.next_wake(now_ms).is_some() {
             crate::viewing_api::lifecycle::wait(&mut owner, now_ms, &mut lifecycle);
         }
         drop(owner);
@@ -1238,6 +1237,7 @@ pub extern "C" fn vault_protected_switch_ack(
         };
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(entry) = owner
+            .flows
             .network
             .switch_flow
             .entry
@@ -1247,12 +1247,7 @@ pub extern "C" fn vault_protected_switch_ack(
             return refused(VAULT_PROTECTED_OUTCOME_ABSENT);
         };
         entry.last_now_ms = now_ms;
-        if entry.revision == revision {
-            entry.unacked = false;
-            entry.action = VAULT_SWITCH_ACTION_NONE;
-            if entry.release_pending() && entry.retry_at_ms == 0 {
-                entry.schedule_retry(now_ms);
-            }
+        if entry.core.ack(revision, entry.release_pending(), now_ms) {
             ProtectedSlot::ack_for_flow_locked(&mut owner, ticket, now_ms);
         }
         let lifecycle = result_for(&owner, ticket, VAULT_PROTECTED_OUTCOME_NONE, now_ms);
@@ -1283,7 +1278,7 @@ fn take_export_panic_for_test() -> bool {
 #[cfg(test)]
 pub(crate) fn reset_for_test() {
     if let Ok(mut owner) = healthy_lock() {
-        owner.network.switch_flow = SwitchFlowState::default();
+        owner.flows.network.switch_flow = SwitchFlowState::default();
     }
 }
 

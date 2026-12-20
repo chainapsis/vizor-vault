@@ -2,7 +2,6 @@ package com.keplr.vizor.vault
 
 import android.content.Context
 import android.os.Looper
-import java.nio.ByteBuffer
 import java.time.LocalDate
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -77,7 +76,7 @@ internal class WalletSecurityLog(
                             if (packet == null || packet.size < 4) {
                                 Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE))
                             } else {
-                                val status = ByteBuffer.wrap(packet, 0, 4).int
+                                val status = packet.packetReader(0, 4).int
                                 when (status) {
                                     VaultStatusCode.OK -> {
                                         val plain = packet.copyOfRange(4, packet.size)
@@ -142,7 +141,7 @@ internal class WalletSecurityLog(
             require(plain.size >= 2 && plain[0] == 1.toByte())
             val count = plain[1].toInt() and 255
             require(plain.size == 2 + count * 6)
-            val buffer = ByteBuffer.wrap(plain, 2, plain.size - 2)
+            val buffer = plain.packetReader(2, plain.size - 2)
             List(count) {
                 val kind = buffer.get().toInt() and 255
                 SecurityLogEvent(

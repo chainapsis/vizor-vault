@@ -236,7 +236,6 @@ final class NativeBridge {
   private var recoveryPresenter: IOSRecoveryOwner?
   private var setupFlow: IOSSetupFlowOwner?
   #if DEBUG
-  private var testRecoveryCommitter: IOSMultiWalletRecoveryCommitter?
   #endif
   private let phraseAdmission = IOSRecoveryAdmission()
   private var phrasePresenter: IOSPhraseDisplayOwner?
@@ -376,7 +375,7 @@ final class NativeBridge {
     var phrasePresenter: IOSPhraseDisplayOwner? { owner.phrasePresenter }
     var wordDisplayBorrow: IOSWordDisplayBorrow? { owner.wordDisplayBorrow }
     var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
-    var accountRevealObservation: (id: String, value: [String: Any], current: () -> Bool)? {
+    var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)? {
       get { owner.accountRevealObservation }
       nonmutating set { owner.accountRevealObservation = newValue }
     }
@@ -401,7 +400,7 @@ final class NativeBridge {
 
   func sessionContext(_: SessionAccess) -> SessionContext { SessionContext(owner: self) }
 
-  private var accountRevealObservation: (id: String, value: [String: Any], current: () -> Bool)?
+  private var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)?
   private var accountRevealId: String?
   private var accountDisplayId: String?
   private var responseDisplayId: String?
@@ -441,7 +440,14 @@ final class NativeBridge {
   var hasPhrasePresentation: Bool { phrasePresenter != nil }
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
-  var hasPrivatePresentation: Bool { rustCredentialRelay.hasActiveFlow || rustSettingsRelay.isBusy || rustPresentationRelay.isBusy || setupFlow?.isSettled == false || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
+  var hasPrivatePresentation: Bool {
+    vault_activity_flags() & VAULT_SNAPSHOT_PRIVATE_PRESENTATION != 0 ||
+      nativePresentationPending || sessionNativeCleanupFault
+  }
+  private var nativePresentationPending: Bool {
+    phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
+      responseDisplayId != nil || recoveryAdmission.isBusy || vault.isBusy
+  }
   var hasRecoveryInput: Bool { recoveryPresenter?.restoreInputActive == true }
   /// Bound by the scene; owners with their own screenshot observers consult it
   /// so a confirmed shield keeps their flow.
@@ -480,14 +486,9 @@ final class NativeBridge {
     if lifecycleGate.foregroundActive, protectedDataAvailable,
        privacyWindow != nil, accountDisplayIsSafe { facts |= VAULT_PRIVACY_OS_SAFE }
     if wordDisplayBorrow?.isOpen == true || setupFlow?.quizDisplayActive == true { facts |= VAULT_PRIVACY_WORD_BORROW }
-    if wordDisplayCleanupFault || multiWalletCleanupFault || recoveryAdmission.hasFault ||
-       phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault ||
-       cameraAdapter.hasCleanupFault() { facts |= VAULT_PRIVACY_NATIVE_FAULT }
+    if coreCleanupFault { facts |= VAULT_PRIVACY_NATIVE_FAULT }
     guard protectedDataAvailable, privacyWindow != nil, !sessionLockPending, !sessionNativeCleanupFault,
-          !nativeOperationActive, !cameraAdapter.hasCamera, !signingRounds.hasOwner,
-          !addressScans.hasOwner, !unifiedScans.hasOwner, !rustCredentialRelay.isBusy,
-          !rustSettingsRelay.isBusy, !rustPresentationRelay.isBusy,
-          setupFlow?.isTerminal != false else { return facts }
+          !hasPrivatePresentation, !storageGate.removalPending else { return facts }
     let observation: IOSVaultStorageGate.Observation
     do { observation = try storageGate.acquireObservation() }
     catch IOSVaultFailure.busy { return facts }
@@ -499,11 +500,15 @@ final class NativeBridge {
     default: return facts | 3
     }
   }
+  private var coreCleanupFault: Bool {
+    wordDisplayCleanupFault || multiWalletCleanupFault || recoveryAdmission.hasFault ||
+      phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault ||
+      cameraAdapter.hasCleanupFault()
+  }
   private var sessionNativeCleanupFault: Bool {
-    wordDisplayCleanupFault || multiWalletCleanupFault || storageGate.hasCleanupFault ||
-      recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault ||
-      vault.hasCleanupFault || signingRounds.hasCleanupFault || addressScans.hasCleanupFault ||
-      unifiedScans.hasCleanupFault || cameraAdapter.hasCleanupFault()
+    coreCleanupFault || storageGate.hasCleanupFault ||
+      signingRounds.hasCleanupFault || addressScans.hasCleanupFault ||
+      unifiedScans.hasCleanupFault
   }
 
   // Transport failure is terminal for this bridge, not a session revision.
@@ -584,8 +589,8 @@ final class NativeBridge {
   }
 
   /// Native work that Rust's registry cannot describe on its own.
-  private var nativeOperationActive: Bool {
-    vault.isBusy || storageGate.removalPending || recoveryAdmission.isBusy ||
+  private var osOperationActive: Bool {
+    storageGate.removalPending || vault.isBusy || recoveryAdmission.isBusy ||
       phraseAdmission.isBusy || passphraseAdmission.isBusy || hasAccountReveal
   }
   /// Rust's one admission decision; nil admits. Native adds only facts it alone can see.
@@ -598,20 +603,22 @@ final class NativeBridge {
     default: return .storage
     }
   }
-  private func nativeFacts(foreground: Bool) -> UInt32 {
+  private func nativeFacts(foreground: Bool, lifecycle: Bool = false) -> UInt32 {
     Self.facts([
       (VAULT_FACT_FOREGROUND, foreground),
       (VAULT_FACT_CLEANUP_FAULT, sessionNativeCleanupFault),
       (VAULT_FACT_ROOT, storageGate.currentOwner != nil || storageGate.removalPending),
-      (VAULT_FACT_OPERATION, nativeOperationActive),
+      // A Rust fault must block admission without inventing an unregistered
+      // OS worker that would prevent Lock from erasing the selected wallet.
+      (VAULT_FACT_OPERATION, osOperationActive ||
+        (!lifecycle && vault_activity_flags() & VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE != 0)),
     ])
   }
   static func facts(_ seen: [(UInt32, Bool)]) -> UInt32 { seen.reduce(0) { $1.1 ? $0 | $1.0 : $0 } }
   /// What a user Lock may join. It needs the OS foreground, not an admission.
   private var lifecycleFacts: UInt32 {
-    nativeFacts(foreground: lifecycleGate.foregroundActive) | Self.facts([
+    nativeFacts(foreground: lifecycleGate.foregroundActive, lifecycle: true) | Self.facts([
       (VAULT_FACT_ROOT_REGISTERED, storageGate.currentOwner.map(privateWorkEffects.ownsRoot) ?? false),
-      (VAULT_FACT_OPERATION, rustSettingsRelay.isBusy || rustPresentationRelay.isBusy || responseDisplayId != nil),
       (VAULT_FACT_EXCLUSIVE, storageGate.removalPending || storageGate.hasObservations),
       (VAULT_FACT_UNCOVERED, lifecycleGate.foregroundActive && !privacyCover.requiresCover),
     ])
@@ -750,10 +757,6 @@ final class NativeBridge {
     registerSigningRoundHiddenResult(value)
   }
 
-  func testLockMultiWalletForRecoveryEntry() throws {
-    try lockMultiWalletForRecoveryEntry()
-  }
-
   func testUpdateSelectedWalletPresentation(
     name: String?,
     avatar: UInt8?,
@@ -771,49 +774,6 @@ final class NativeBridge {
   var testRecoveryAdmissionHasFault: Bool { recoveryAdmission.hasFault }
   var testRecoveryAdmissionIsBusy: Bool { recoveryAdmission.isBusy }
   var testRecoveryOwner: IOSRecoveryOwner? { recoveryPresenter }
-
-  func testBeginRestoredMultiWalletRecovery(
-    token: @escaping () -> VaultNativeToken,
-    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
-  ) -> Bool {
-    precondition(Thread.isMainThread)
-    precondition(testRecoveryCommitter == nil)
-    let root: IOSVaultStorageGate.Owner
-    do { root = try storageGate.reserveOwner() }
-    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return false }
-    if let failure = recoveryAdmission.reserve() {
-      root.close(); completion(.failure(failure)); return false
-    }
-    let committer = IOSMultiWalletRecoveryCommitter(
-      store: multiWallet, storageOwner: root, worker: rustQueue,
-      authorizeSetup: { [weak self] method, ready in
-        guard let self, let setupTicket = root.privateWork?.ticket else {
-          ready(.failure(.inactive)); return
-        }
-        self.rustCredentialRelay.beginSetup(
-          parent: setupTicket, method: method,
-          facts: self.nativeFacts(foreground: self.lifecycleGate.ticketIfActive() != nil),
-          completion: ready)
-      })
-    testRecoveryCommitter = committer
-    let finish: (Result<Void, IOSVaultFailure>) -> Void = { [weak self] result in
-      guard let self else {
-        root.abandon(); completion(.failure(.storage)); return
-      }
-      self.testRecoveryCommitter = nil
-      self.recoveryAdmission.finish(result)
-      if case .failure(.storage) = result { root.block() }
-      completion(result)
-      root.close()
-    }
-    committer.beginSetup { result in
-      if case .failure = result { finish(result); return }
-      _ = committer.completeRestoredDraft(
-        token: token(), deadline: IOSMonotonicClock.now() + 30,
-        completion: finish)
-    }
-    return true
-  }
 
   var testMultiWalletBackgroundLockIsPending: Bool {
     precondition(Thread.isMainThread)
@@ -846,7 +806,6 @@ final class NativeBridge {
     setupFlow = nil
     return true
   }
-  var testEntrySelectionSession: (() throws -> IOSWalletSelectionSession)?
 
   var testPrepareSetupBiometricEnrollment: ((
     @escaping () -> Bool,
@@ -1285,7 +1244,7 @@ final class NativeBridge {
     var completedPhraseParents: [String] { owner.completedPhraseParents }
     var passphraseAdmission: IOSRecoveryAdmission { owner.passphraseAdmission }
     var extraWordInput: IOSExtraWordInputOwner? { owner.extraWordInput }
-    var accountRevealObservation: (id: String, value: [String: Any], current: () -> Bool)? {
+    var accountRevealObservation: (id: String, value: IOSWalletBytes, current: () -> Bool)? {
       get { owner.accountRevealObservation }
       nonmutating set { owner.accountRevealObservation = newValue }
     }

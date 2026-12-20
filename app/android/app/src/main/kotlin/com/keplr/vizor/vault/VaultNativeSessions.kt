@@ -15,7 +15,6 @@ internal interface VaultNativeSessions {
     fun closeHidden(reply: (Int) -> Unit)
     fun lifecycleWake() = Unit
     fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(14).putInt(0).putLong(0).array()
-    fun abortDraft(token: ByteArray): Int
     fun cancelHandle(handle: ByteArray): Int
     fun reset(): Boolean
 }
@@ -39,7 +38,6 @@ internal class ActivityVaultNativeSessions(private val activity: Activity) : Vau
     override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)
     override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
     override fun passphraseStatus() = NativeBridge.passphraseStatus()
-    override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
     override fun reset() = NativeBridge.resetOwner()
 }
@@ -47,7 +45,7 @@ internal class ActivityVaultNativeSessions(private val activity: Activity) : Vau
 internal fun consumeNativeBeginPacket(packet: ByteArray): ByteArray {
     try {
         if (packet.size != 36) throw VaultFailure(VaultFailureCode.NATIVE)
-        val status = ByteBuffer.wrap(packet).int
+        val status = packet.packetReader().int
         if (status != 0) {
             if ((4 until packet.size).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
             throw VaultBeginRejection(status)
@@ -97,7 +95,7 @@ internal fun decodeAccountExportIntent(id: String): ByteArray {
 internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): ByteArray {
     try {
         if (packet.size !in 4..(4 + maximumSize)) throw VaultFailure(VaultFailureCode.NATIVE)
-        val status = ByteBuffer.wrap(packet).int
+        val status = packet.packetReader().int
         if (status != 0) {
             if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
             throw VaultFailure(vaultProductPacketFailure(status))

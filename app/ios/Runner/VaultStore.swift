@@ -35,22 +35,23 @@ final class IOSVaultCoordinator {
   private let lifecycle = OperationLifecycle()
   private var viewingBootstrap: ViewingBootstrapState = .unattempted
   private(set) lazy var protectedRelay = IOSRustProtectedRelay(
-    worker: worker,
     effects: .init(
-      acquireRoot: { [weak self] in
-        guard let self else { throw IOSVaultFailure.unavailable }
-        let owner = try self.storageGate.reserveOwner()
-        do {
-          let use = try owner.acquireUse()
-          return (owner, use)
-        } catch {
-          owner.close(); throw error
-        }
-      },
       applyResult: { [weak self] result in self?.lifecycleDriver.apply(result) },
-      wake: { [weak self] in _ = self?.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) }
+      wake: { [weak self] in _ = self?.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE) },
+      observeOutcome: { [weak self] ticket, outcome in
+        let fault = outcome == VAULT_PROTECTED_OUTCOME_STORAGE || outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
+        guard fault || outcome == VAULT_PROTECTED_OUTCOME_EXPIRED else { return }
+        if fault { self?.storageGate.block() }
+        DispatchQueue.main.async { self?.protectedFailed(ticket, fault ? .storage : .expired) }
+      }
     ))
   private var networkActivation: NetworkActivation?
+
+  func resumeNetworkActivation(active: Bool) {
+    let pending = networkActivation?.resume
+    networkActivation?.resume = nil
+    pending?(active)
+  }
   private var selectedReauthorization: SelectedReauthorizationHandler?
   private var selectedVerification: SelectedVerificationHandler?
 
@@ -102,6 +103,7 @@ final class IOSVaultCoordinator {
   }
 
   #if DEBUG
+  var testAfterNetworkCommit: (() -> Void)?
   private var capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)?
 
   init(admission: IOSRustAdmission = IOSRustAdmission(),
@@ -269,12 +271,12 @@ final class IOSVaultCoordinator {
           _ = self.protectedRelay.cancelSwitch(ticket: ticket, reason: VAULT_PROTECTED_REASON_BACKGROUND)
         }) else { finish(.failure(.busy)); return }
         let begun = self.protectedRelay.beginSwitch(ticket: work.ticket, target: target.rawValue, facts: admissionFacts) {
-          [weak self] snap in
-          if snap.outcome == VAULT_PROTECTED_OUTCOME_STORAGE || snap.outcome == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN {
-            self?.storageGate.block()
+          [weak self, weak scope] snap in
+          if snap.phase == VAULT_SWITCH_PHASE_TERMINAL, let scope, self?.networkActivation === scope {
+            self?.resumeNetworkActivation(active: false)
           }
         }
-        guard begun.status == 0, begun.reply == VAULT_PROTECTED_OUTCOME_NONE else {
+        guard begun.status == 0, begun.ticket == work.ticket, begun.reply == VAULT_PROTECTED_OUTCOME_NONE else {
           let fault = begun.reply == VAULT_PROTECTED_OUTCOME_STORAGE || begun.reply == VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
           if !work.end(confirmed: !fault) { root.block() }
           finish(.failure(fault ? .storage : .busy)); return
@@ -287,7 +289,9 @@ final class IOSVaultCoordinator {
           // LocalAuthentication may finish before the scene's active callback.
           // Keep the original owner/deadline; target custody starts on return.
           if self.lifetime.admissionFailure == .inactive {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50), execute: beginTarget)
+            scope.resume = { active in
+              if active { beginTarget() } else { finish(.failure(.cancelled)) }
+            }
             return
           }
           var authorization = scope.token.map { token in withUnsafeBytes(of: token) { Data($0) } } ?? Data()
@@ -361,6 +365,7 @@ final class IOSVaultCoordinator {
                                        diagnostics: IOSPhraseDiagnosticTrace?, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     guard networkActivation === scope else { return }
+    scope.resume = nil
     var outcome = outcome
     let work = scope.owner.privateWork
     if let work {
@@ -392,6 +397,9 @@ final class IOSVaultCoordinator {
         }) else { throw IOSVaultFailure.custodyCorrupt }
         guard advanceSwitch(scope, VAULT_SWITCH_STEP_COMMIT_BEGIN) else { throw IOSVaultFailure.cancelled }
         let status = admission.transition { vault_network_switch_commit(token) }
+        #if DEBUG
+        if status == 0 { testAfterNetworkCommit?() }
+        #endif
         let reported = advanceSwitch(scope, VAULT_SWITCH_STEP_COMMITTED,
           status: status == 0 ? VAULT_SWITCH_STEP_STATUS_OK : VAULT_SWITCH_STEP_STATUS_FAILED)
         if status == 0 && !reported { scope.owner.block(); throw IOSVaultFailure.storage }
@@ -418,12 +426,14 @@ final class IOSVaultCoordinator {
     }
     networkActivation = nil
     scope.owner.close()
-    lifecycleDriver.answer(lifecycleDriver.send(VAULT_LIFECYCLE_SETTLE)) { _ in
-      if let work {
-        let snap = vault_protected_switch_snapshot(work.ticket)
-        if snap.phase == VAULT_SWITCH_PHASE_SETTLING {
-          _ = self.advanceSwitch(scope, VAULT_SWITCH_STEP_SETTLED)
-        }
+    lifecycleDriver.answer(lifecycleDriver.send(VAULT_LIFECYCLE_SETTLE)) { reply in
+      guard let work else {
+        if reply != VAULT_LIFECYCLE_REPLY_SETTLED { self.storageGate.block(); completion(.failure(.storage)) }
+        else { completion(outcome) }
+        return
+      }
+      self.protectedRelay.settleSwitch(ticket: work.ticket, lifecycleReply: reply) { settled in
+        if !settled { self.storageGate.block(); outcome = .failure(.storage) }
         let final = vault_protected_switch_snapshot(work.ticket)
         let clean = final.ticket == work.ticket && final.phase == VAULT_SWITCH_PHASE_TERMINAL &&
           final.outcome != VAULT_PROTECTED_OUTCOME_STORAGE && final.outcome != VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
@@ -433,8 +443,8 @@ final class IOSVaultCoordinator {
         if case .success = outcome, final.outcome != VAULT_PROTECTED_OUTCOME_COMPLETED {
           completion(.failure(.cancelled)); return
         }
+        completion(outcome)
       }
-      completion(outcome)
     }
   }
 

@@ -54,8 +54,7 @@ use super::{
         VAULT_PROTECTED_REASON_BACKGROUND, VAULT_PROTECTED_REASON_DETACHED,
         VAULT_PROTECTED_REASON_EXPIRED, VAULT_PROTECTED_REASON_LOCK, VAULT_PROTECTED_REASON_USER,
         VAULT_PROTECTED_RESULT_FAILED, VAULT_PROTECTED_RESULT_OK_PRE_COMMIT,
-        VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN, next_retry_delay,
-        reason_outcome,
+        VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN, reason_outcome,
     },
 };
 use crate::{NetworkId, VaultNativeStatus};
@@ -137,7 +136,10 @@ impl RevealPhase {
     }
 }
 
+use crate::viewing_api::protected::core::ProtectedFlowCore;
+
 struct RevealEntry {
+    core: ProtectedFlowCore,
     ticket: u64,
     intent: u32,
     network: NetworkId,
@@ -145,22 +147,16 @@ struct RevealEntry {
     wallet_epoch: u64,
     viewing_generation: u64,
     phase: RevealPhase,
-    action: u32,
-    revision: u32,
     outcome: u32,
-    unacked: bool,
     deadline_ms: u64,
     last_now_ms: u64,
     render_in_flight: bool,
-    cancel_reason: Option<u32>,
     cleanup_uncertain: bool,
     hidden_closing: bool,
     awaiting_active: bool,
     consumed: bool,
     /// One-time zeroizing payload buffer; never exposed in snapshots or Debug.
     payload: Option<Zeroizing<Vec<u8>>>,
-    retry_delay_ms: u64,
-    retry_at_ms: u64,
 }
 
 impl Drop for RevealEntry {
@@ -186,6 +182,7 @@ impl RevealEntry {
             (RevealPhase::Rendering, VAULT_REVEAL_ACTION_RENDER)
         };
         Self {
+            core: ProtectedFlowCore::new(action),
             ticket,
             intent,
             network,
@@ -193,21 +190,15 @@ impl RevealEntry {
             wallet_epoch,
             viewing_generation,
             phase,
-            action,
-            revision: 1,
             outcome: VAULT_PROTECTED_OUTCOME_NONE,
-            unacked: true,
             deadline_ms: now_ms.saturating_add(PROTECTED_TIMEOUT_MS),
             last_now_ms: now_ms,
             render_in_flight: false,
-            cancel_reason: None,
             cleanup_uncertain: false,
             hidden_closing: false,
             awaiting_active: false,
             consumed: false,
             payload: None,
-            retry_delay_ms: 0,
-            retry_at_ms: 0,
         }
     }
 
@@ -227,35 +218,9 @@ impl RevealEntry {
         self.phase != RevealPhase::Terminal || self.release_pending()
     }
 
-    fn touch(&mut self, action: u32) {
-        self.action = action;
-        self.revision = self.revision.saturating_add(1);
-        self.unacked = true;
-    }
-
     fn clear_payload(&mut self) {
         // Explicit drop zeroizes the inner `Zeroizing<Vec<u8>>`.
         let _ = self.payload.take();
-    }
-
-    fn clear_retry(&mut self) {
-        self.retry_delay_ms = 0;
-        self.retry_at_ms = 0;
-    }
-
-    fn schedule_retry(&mut self, now_ms: u64) {
-        let next = next_retry_delay(self.retry_delay_ms);
-        self.retry_delay_ms = next;
-        self.retry_at_ms = now_ms.saturating_add(next);
-    }
-
-    fn record_reason(&mut self, reason: u32) -> bool {
-        // First reason wins, matching the shared release state.
-        let upgraded = self.cancel_reason.is_none();
-        if upgraded {
-            self.cancel_reason = Some(reason);
-        }
-        upgraded
     }
 
     fn flags(&self) -> u32 {
@@ -286,14 +251,14 @@ impl RevealEntry {
         {
             return self.deadline_ms - now_ms;
         }
-        if self.action != VAULT_REVEAL_ACTION_NONE {
+        if self.core.action != VAULT_REVEAL_ACTION_NONE {
             return 0;
         }
         if self.release_pending() {
-            if self.retry_at_ms == 0 {
+            if self.core.retry_at_ms == 0 {
                 return RETRY_FIRST_MS;
             }
-            return self.retry_at_ms.saturating_sub(now_ms).max(1);
+            return self.core.retry_at_ms.saturating_sub(now_ms).max(1);
         }
         0
     }
@@ -303,8 +268,8 @@ impl RevealEntry {
             ticket: self.ticket,
             intent: self.intent,
             phase: self.phase.public(),
-            action: self.action,
-            revision: self.revision,
+            action: self.core.action,
+            revision: self.core.revision,
             outcome: self.outcome,
             flags: self.flags(),
             deadline_ms: self.deadline_ms,
@@ -318,8 +283,8 @@ impl RevealEntry {
         self.render_in_flight = false;
         self.awaiting_active = false;
         self.outcome = outcome;
-        self.clear_retry();
-        self.touch(VAULT_REVEAL_ACTION_RETIRE);
+        self.core.clear_retry();
+        self.core.touch(VAULT_REVEAL_ACTION_RETIRE);
     }
 
     fn wake_ms(&self, now_ms: u64) -> Option<u64> {
@@ -330,11 +295,11 @@ impl RevealEntry {
         if self.phase != RevealPhase::Terminal && now_ms < self.deadline_ms {
             wake = Some(self.deadline_ms - now_ms);
         }
-        if self.release_pending() && self.action == VAULT_REVEAL_ACTION_NONE {
-            let retry_wait = if self.retry_at_ms == 0 {
+        if self.release_pending() && self.core.action == VAULT_REVEAL_ACTION_NONE {
+            let retry_wait = if self.core.retry_at_ms == 0 {
                 RETRY_FIRST_MS
             } else {
-                self.retry_at_ms.saturating_sub(now_ms).max(1)
+                self.core.retry_at_ms.saturating_sub(now_ms).max(1)
             };
             wake = Some(wake.map_or(retry_wait, |cur| cur.min(retry_wait)));
         }
@@ -349,7 +314,7 @@ pub(crate) struct RevealFlowState {
 
 impl RevealFlowState {
     pub(super) fn pending_effect(&self) -> bool {
-        self.entry.as_ref().is_some_and(|e| e.unacked)
+        self.entry.as_ref().is_some_and(|e| e.core.unacked)
     }
 
     pub(super) fn keeps_on_inactive(&self, ticket: u64) -> bool {
@@ -367,9 +332,10 @@ impl RevealFlowState {
     #[cfg(any(test, target_os = "android"))]
     pub(super) fn undelivered(&mut self) {
         if let Some(entry) = self.entry.as_mut()
-            && (entry.phase != RevealPhase::Terminal || entry.action != VAULT_REVEAL_ACTION_NONE)
+            && (entry.phase != RevealPhase::Terminal
+                || entry.core.action != VAULT_REVEAL_ACTION_NONE)
         {
-            entry.unacked = true;
+            entry.core.unacked = true;
         }
     }
 }
@@ -386,15 +352,15 @@ fn valid_reveal_intent(intent: u32) -> bool {
 fn binding_matches(owner: &ViewingOwner, entry: &RevealEntry) -> bool {
     selected_network() == entry.network
         && activation_epoch() == entry.activation_epoch
-        && owner.wallet_epoch == entry.wallet_epoch
-        && owner.generation == entry.viewing_generation
-        && owner.wallet.is_some()
+        && owner.selection.wallet_epoch == entry.wallet_epoch
+        && owner.selection.generation == entry.viewing_generation
+        && owner.selection.wallet.is_some()
         && super::selected_identity(owner).is_some()
 }
 
 fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
     let (ticket, changed) = {
-        let Some(entry) = owner.reveal.entry.as_mut() else {
+        let Some(entry) = owner.flows.reveal.entry.as_mut() else {
             return false;
         };
         entry.last_now_ms = now_ms;
@@ -403,13 +369,13 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
             return false;
         }
         entry.clear_payload();
-        let upgraded = entry.record_reason(reason);
+        let upgraded = entry.core.record_reason(reason);
         let changed = if entry.render_in_flight {
             let was_cancelling = entry.phase == RevealPhase::Cancelling;
             entry.phase = RevealPhase::Cancelling;
             if !was_cancelling || upgraded {
-                entry.clear_retry();
-                entry.touch(VAULT_REVEAL_ACTION_CANCEL);
+                entry.core.clear_retry();
+                entry.core.touch(VAULT_REVEAL_ACTION_CANCEL);
                 true
             } else {
                 false
@@ -418,7 +384,7 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
             let outcome = if entry.cleanup_uncertain {
                 VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN
             } else {
-                reason_outcome(entry.cancel_reason.unwrap_or(reason))
+                reason_outcome(entry.core.cancel_reason.unwrap_or(reason))
             };
             entry.finish_terminal(outcome);
             true
@@ -426,10 +392,10 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
         (entry.ticket, changed)
     };
     let _ = ProtectedSlot::cancel_locked(owner, ticket, reason, now_ms);
-    if let Some(entry) = owner.reveal.entry.as_mut()
+    if let Some(entry) = owner.flows.reveal.entry.as_mut()
         && entry.ticket == ticket
         && reason == VAULT_PROTECTED_REASON_EXPIRED
-        && owner.protected.snapshot(ticket).flags
+        && owner.flows.protected.snapshot(ticket).flags
             & crate::viewing_api::protected::VAULT_PROTECTED_FLAG_HIDDEN_CLOSING
             != 0
     {
@@ -440,13 +406,18 @@ fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
 
 fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
     let (due, lost_work, entry_ticket) =
-        owner.reveal.entry.as_ref().map_or((false, false, 0), |e| {
-            (
-                e.phase != RevealPhase::Terminal && now_ms >= e.deadline_ms,
-                e.render_in_flight,
-                e.ticket,
-            )
-        });
+        owner
+            .flows
+            .reveal
+            .entry
+            .as_ref()
+            .map_or((false, false, 0), |e| {
+                (
+                    e.phase != RevealPhase::Terminal && now_ms >= e.deadline_ms,
+                    e.render_in_flight,
+                    e.ticket,
+                )
+            });
     if !due {
         return false;
     }
@@ -454,22 +425,22 @@ fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
         return abort_entry(owner, VAULT_PROTECTED_REASON_EXPIRED, now_ms);
     }
     // 120 s total limit with native work lost: CLEANUP_UNCERTAIN, Lock, slot free.
-    if let Some(entry) = owner.reveal.entry.as_mut() {
+    if let Some(entry) = owner.flows.reveal.entry.as_mut() {
         entry.clear_payload();
         entry.cleanup_uncertain = true;
         entry.finish_terminal(VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN);
         entry.hidden_closing = false;
     }
     let _ = ProtectedSlot::expire_if_due(owner, now_ms);
-    if owner.protected.snapshot(entry_ticket).flags
+    if owner.flows.protected.snapshot(entry_ticket).flags
         & crate::viewing_api::protected::VAULT_PROTECTED_FLAG_HIDDEN_CLOSING
         != 0
-        && let Some(entry) = owner.reveal.entry.as_mut()
+        && let Some(entry) = owner.flows.reveal.entry.as_mut()
     {
         entry.hidden_closing = true;
     }
-    owner.session_control.request_lock();
-    owner.protected.lock_requested = true;
+    owner.lifecycle.session_control.request_lock();
+    owner.flows.protected.lock_requested = true;
     true
 }
 
@@ -481,7 +452,7 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
             // Keep reveal alive while still asking for credential (B1, e.g. Face ID);
             // discard immediately in RENDERING and READY.
             AutoLockEvent::Inactive => {
-                let keep = owner.reveal.entry.as_ref().is_some_and(|e| {
+                let keep = owner.flows.reveal.entry.as_ref().is_some_and(|e| {
                     e.phase == RevealPhase::Authorizing
                         || (e.phase == RevealPhase::Rendering && e.awaiting_active)
                 });
@@ -496,44 +467,44 @@ pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u6
             AutoLockEvent::Active => {
                 // R1: a held RENDER owns no worker yet; start the protected
                 // work and mark render_in_flight only when ACTIVE releases it.
-                let release = owner.reveal.entry.as_ref().and_then(|e| {
+                let release = owner.flows.reveal.entry.as_ref().and_then(|e| {
                     (e.awaiting_active
                         && e.phase == RevealPhase::Rendering
-                        && e.cancel_reason.is_none()
+                        && e.core.cancel_reason.is_none()
                         && now_ms < e.deadline_ms)
                         .then_some(e.ticket)
                 });
                 if let Some(ticket) = release {
                     match ProtectedSlot::begin_work_locked(owner, ticket, false, now_ms) {
                         Ok(()) => {
-                            if let Some(entry) = owner.reveal.entry.as_mut() {
+                            if let Some(entry) = owner.flows.reveal.entry.as_mut() {
                                 entry.last_now_ms = now_ms;
                                 entry.awaiting_active = false;
                                 entry.render_in_flight = true;
-                                entry.touch(VAULT_REVEAL_ACTION_RENDER);
+                                entry.core.touch(VAULT_REVEAL_ACTION_RENDER);
                             }
                         }
                         Err(reply) => {
-                            if let Some(entry) = owner.reveal.entry.as_mut() {
+                            if let Some(entry) = owner.flows.reveal.entry.as_mut() {
                                 entry.last_now_ms = now_ms;
                                 entry.finish_terminal(reply);
                             }
                         }
                     }
-                } else if let Some(entry) = owner.reveal.entry.as_mut() {
+                } else if let Some(entry) = owner.flows.reveal.entry.as_mut() {
                     entry.last_now_ms = now_ms;
                 }
                 None
             }
             AutoLockEvent::Wake => {
-                if let Some(entry) = owner.reveal.entry.as_mut() {
+                if let Some(entry) = owner.flows.reveal.entry.as_mut() {
                     entry.last_now_ms = now_ms;
                     if entry.release_pending()
-                        && entry.action == VAULT_REVEAL_ACTION_NONE
-                        && (entry.retry_at_ms == 0 || now_ms >= entry.retry_at_ms)
+                        && entry.core.action == VAULT_REVEAL_ACTION_NONE
+                        && (entry.core.retry_at_ms == 0 || now_ms >= entry.core.retry_at_ms)
                     {
-                        entry.schedule_retry(now_ms);
-                        entry.unacked = true;
+                        entry.core.schedule_retry(now_ms);
+                        entry.core.unacked = true;
                     }
                 }
                 None
@@ -552,13 +523,14 @@ pub(super) fn detached(owner: &mut ViewingOwner, now_ms: u64) -> bool {
 }
 
 pub(super) fn revoke_locked(owner: &mut ViewingOwner, reason: u32) {
-    if let Some(now_ms) = owner.reveal.entry.as_ref().map(|e| e.last_now_ms) {
+    if let Some(now_ms) = owner.flows.reveal.entry.as_ref().map(|e| e.last_now_ms) {
         let _ = abort_entry(owner, reason, now_ms);
     }
 }
 
 pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
     let Some(now_ms) = owner
+        .flows
         .reveal
         .entry
         .as_ref()
@@ -576,10 +548,10 @@ pub(super) fn follow_locked(
     result: &mut VaultLifecycleResult,
 ) {
     let expired = expire_if_due(owner, now_ms);
-    if owner.reveal.pending_effect() || expired {
+    if owner.flows.reveal.pending_effect() || expired {
         result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_REVEAL;
     }
-    if let Some(wake) = owner.reveal.wake(now_ms) {
+    if let Some(wake) = owner.flows.reveal.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
             wake
         } else {
@@ -608,10 +580,10 @@ fn result_for(owner: &ViewingOwner, ticket: u64, reply: u32, now_ms: u64) -> Vau
         ticket,
         ..VaultLifecycleResult::new(0, 0)
     };
-    if owner.reveal.pending_effect() {
+    if owner.flows.reveal.pending_effect() {
         result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_REVEAL;
     }
-    if let Some(wake) = owner.reveal.wake(now_ms) {
+    if let Some(wake) = owner.flows.reveal.wake(now_ms) {
         result.wake_ms = wake;
     }
     result
@@ -648,7 +620,7 @@ pub extern "C" fn vault_protected_reveal_begin(
             result.status = VaultNativeStatus::Internal;
             return result;
         };
-        if owner.wallet.is_none() || super::selected_identity(&owner).is_none() {
+        if owner.selection.wallet.is_none() || super::selected_identity(&owner).is_none() {
             return refused(VAULT_PROTECTED_OUTCOME_DENIED);
         }
         if let Err(reply) =
@@ -661,15 +633,15 @@ pub extern "C" fn vault_protected_reveal_begin(
             intent,
             selected_network(),
             activation_epoch(),
-            owner.wallet_epoch,
-            owner.generation,
+            owner.selection.wallet_epoch,
+            owner.selection.generation,
             now_ms,
         );
         if intent == VAULT_PROTECTED_INTENT_RECEIVE_ADDRESS_REVEAL {
             let _ = ProtectedSlot::begin_work_locked(&mut owner, ticket, false, now_ms);
             entry.render_in_flight = true;
         }
-        owner.reveal.entry = Some(entry);
+        owner.flows.reveal.entry = Some(entry);
         let result = result_for(&owner, ticket, VAULT_PROTECTED_OUTCOME_NONE, now_ms);
         drop(owner);
         merge_result(now_ms, result)
@@ -697,6 +669,7 @@ pub extern "C" fn vault_protected_reveal_snapshot(ticket: u64) -> VaultRevealSna
             };
         };
         match owner
+            .flows
             .reveal
             .entry
             .as_ref()
@@ -705,7 +678,7 @@ pub extern "C" fn vault_protected_reveal_snapshot(ticket: u64) -> VaultRevealSna
             Some(entry) => entry.snapshot(entry.last_now_ms),
             None => VaultRevealSnapshot {
                 phase: VAULT_REVEAL_PHASE_NONE,
-                flags: if owner.protected.slot_busy() {
+                flags: if owner.flows.protected.slot_busy() {
                     0
                 } else {
                     VAULT_REVEAL_FLAG_SLOT_FREE
@@ -750,6 +723,7 @@ pub extern "C" fn vault_protected_reveal_step(
         };
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(phase) = owner
+            .flows
             .reveal
             .entry
             .as_ref()
@@ -761,8 +735,8 @@ pub extern "C" fn vault_protected_reveal_step(
         let mut should_lock = false;
         let reply = match (phase, step) {
             (RevealPhase::Authorizing, VAULT_REVEAL_STEP_AUTHORIZED) => {
-                let valid = binding_matches(&owner, owner.reveal.entry.as_ref().unwrap());
-                let proof_valid = match owner.reveal.entry.as_ref().unwrap().intent {
+                let valid = binding_matches(&owner, owner.flows.reveal.entry.as_ref().unwrap());
+                let proof_valid = match owner.flows.reveal.entry.as_ref().unwrap().intent {
                     VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL => {
                         crate::export_api::account_reveal_proof_valid(&owner)
                     }
@@ -772,7 +746,7 @@ pub extern "C" fn vault_protected_reveal_step(
                     _ => false,
                 };
                 if !valid || !proof_valid {
-                    let entry = owner.reveal.entry.as_mut().unwrap();
+                    let entry = owner.flows.reveal.entry.as_mut().unwrap();
                     entry.finish_terminal(VAULT_PROTECTED_OUTCOME_DENIED);
                     let _ = ProtectedSlot::cancel_locked(
                         &mut owner,
@@ -782,21 +756,21 @@ pub extern "C" fn vault_protected_reveal_step(
                     );
                     VAULT_PROTECTED_OUTCOME_DENIED
                 } else {
-                    let is_active = owner.auto_lock.is_foreground();
+                    let is_active = owner.lifecycle.auto_lock.is_foreground();
                     let started = !is_active
                         || ProtectedSlot::begin_work_locked(&mut owner, ticket, false, now_ms)
                             .is_ok();
                     if started {
-                        let entry = owner.reveal.entry.as_mut().unwrap();
+                        let entry = owner.flows.reveal.entry.as_mut().unwrap();
                         entry.last_now_ms = now_ms;
                         // R1: while RENDER is held for ACTIVE no worker owns it.
                         entry.render_in_flight = is_active;
                         entry.awaiting_active = !is_active;
                         entry.phase = RevealPhase::Rendering;
-                        entry.touch(VAULT_REVEAL_ACTION_RENDER);
+                        entry.core.touch(VAULT_REVEAL_ACTION_RENDER);
                         VAULT_PROTECTED_OUTCOME_NONE
                     } else {
-                        let entry = owner.reveal.entry.as_mut().unwrap();
+                        let entry = owner.flows.reveal.entry.as_mut().unwrap();
                         entry.finish_terminal(VAULT_PROTECTED_OUTCOME_DENIED);
                         VAULT_PROTECTED_OUTCOME_DENIED
                     }
@@ -816,7 +790,7 @@ pub extern "C" fn vault_protected_reveal_step(
                 let (slot_res, slot_lock) =
                     ProtectedSlot::finish_work_locked(&mut owner, ticket, code, now_ms);
                 should_lock = slot_lock;
-                let entry = owner.reveal.entry.as_mut().unwrap();
+                let entry = owner.flows.reveal.entry.as_mut().unwrap();
                 entry.render_in_flight = false;
                 let outcome = match step {
                     VAULT_REVEAL_STEP_RENDER_UNCERTAIN | VAULT_REVEAL_STEP_RENDER_PANIC => {
@@ -875,15 +849,21 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
             return result;
         };
         let _ = expire_if_due(&mut owner, now_ms);
-        let Some(entry_ref) = owner.reveal.entry.as_ref().filter(|e| e.ticket == ticket) else {
+        let Some(entry_ref) = owner
+            .flows
+            .reveal
+            .entry
+            .as_ref()
+            .filter(|e| e.ticket == ticket)
+        else {
             return refused(VAULT_PROTECTED_OUTCOME_ABSENT);
         };
         let max_bytes = entry_ref.max_bytes();
         let phase = entry_ref.phase;
-        let cancelled = entry_ref.cancel_reason.is_some();
+        let cancelled = entry_ref.core.cancel_reason.is_some();
         let awaiting_active = entry_ref.awaiting_active;
         let binding_ok = binding_matches(&owner, entry_ref);
-        let is_active = owner.auto_lock.is_foreground();
+        let is_active = owner.lifecycle.auto_lock.is_foreground();
 
         // N5: never overwrite a finished reveal's outcome on a late/second store.
         if phase == RevealPhase::Terminal {
@@ -897,7 +877,7 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
                 VAULT_PROTECTED_RESULT_FAILED,
                 now_ms,
             );
-            let entry = owner.reveal.entry.as_mut().unwrap();
+            let entry = owner.flows.reveal.entry.as_mut().unwrap();
             entry.finish_terminal(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
             let mut lifecycle = result_for(
                 &owner,
@@ -921,7 +901,7 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
                 VAULT_PROTECTED_RESULT_OK_PRE_COMMIT,
                 now_ms,
             );
-            let entry = owner.reveal.entry.as_mut().unwrap();
+            let entry = owner.flows.reveal.entry.as_mut().unwrap();
             let outcome = if (!is_active || awaiting_active) && !cancelled {
                 VAULT_PROTECTED_OUTCOME_INACTIVE
             } else if !binding_ok && !cancelled {
@@ -944,13 +924,13 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
         // readable immutable bytes for the duration of this synchronous call.
         let owned = Zeroizing::new(unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec());
         ProtectedSlot::finish_prepare_locked(&mut owner, ticket, now_ms);
-        let entry = owner.reveal.entry.as_mut().unwrap();
+        let entry = owner.flows.reveal.entry.as_mut().unwrap();
         entry.last_now_ms = now_ms;
         entry.render_in_flight = false;
         entry.payload = Some(owned);
         entry.phase = RevealPhase::Ready;
         entry.outcome = VAULT_PROTECTED_OUTCOME_NONE;
-        entry.touch(VAULT_REVEAL_ACTION_SHOW);
+        entry.core.touch(VAULT_REVEAL_ACTION_SHOW);
         let lifecycle = result_for(&owner, ticket, VAULT_PROTECTED_OUTCOME_NONE, now_ms);
         drop(owner);
         merge_result(now_ms, lifecycle)
@@ -1005,7 +985,13 @@ pub unsafe extern "C" fn vault_protected_reveal_read(
             };
         };
         let _ = expire_if_due(&mut owner, now_ms);
-        let Some(entry_ref) = owner.reveal.entry.as_ref().filter(|e| e.ticket == ticket) else {
+        let Some(entry_ref) = owner
+            .flows
+            .reveal
+            .entry
+            .as_ref()
+            .filter(|e| e.ticket == ticket)
+        else {
             return VaultRevealReadResult {
                 status: VaultNativeStatus::InvalidHandle,
                 outcome: VAULT_PROTECTED_OUTCOME_ABSENT,
@@ -1014,11 +1000,12 @@ pub unsafe extern "C" fn vault_protected_reveal_read(
             };
         };
         let binding_ok = binding_matches(&owner, entry_ref);
-        let entry = owner.reveal.entry.as_mut().unwrap();
+        let entry = owner.flows.reveal.entry.as_mut().unwrap();
         // Always consume/erase on every exit from Ready.
         let taken = entry.payload.take();
         entry.last_now_ms = now_ms;
-        if entry.phase != RevealPhase::Ready || entry.consumed || entry.cancel_reason.is_some() {
+        if entry.phase != RevealPhase::Ready || entry.consumed || entry.core.cancel_reason.is_some()
+        {
             let outcome = if entry.outcome != VAULT_PROTECTED_OUTCOME_NONE {
                 entry.outcome
             } else {
@@ -1027,14 +1014,14 @@ pub unsafe extern "C" fn vault_protected_reveal_read(
             return VaultRevealReadResult {
                 status: VaultNativeStatus::InvalidHandle,
                 outcome,
-                revision: entry.revision,
+                revision: entry.core.revision,
                 bytes_written: 0,
             };
         }
         if !binding_ok {
             entry.consumed = true;
             entry.finish_terminal(VAULT_PROTECTED_OUTCOME_DENIED);
-            let rev = entry.revision;
+            let rev = entry.core.revision;
             let _ = ProtectedSlot::cancel_locked(
                 &mut owner,
                 ticket,
@@ -1054,14 +1041,14 @@ pub unsafe extern "C" fn vault_protected_reveal_read(
             return VaultRevealReadResult {
                 status: VaultNativeStatus::InvalidHandle,
                 outcome: VAULT_PROTECTED_OUTCOME_ABSENT,
-                revision: entry.revision,
+                revision: entry.core.revision,
                 bytes_written: 0,
             };
         };
         if payload.len() > out_cap {
             entry.consumed = true;
             entry.finish_terminal(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
-            let rev = entry.revision;
+            let rev = entry.core.revision;
             let _ = ProtectedSlot::finish_work_locked(
                 &mut owner,
                 ticket,
@@ -1084,7 +1071,7 @@ pub unsafe extern "C" fn vault_protected_reveal_read(
         drop(payload); // Zeroizes immediately.
         entry.consumed = true;
         entry.finish_terminal(VAULT_PROTECTED_OUTCOME_COMPLETED);
-        let rev = entry.revision;
+        let rev = entry.core.revision;
         let _ = ProtectedSlot::finish_work_locked(
             &mut owner,
             ticket,
@@ -1142,6 +1129,7 @@ pub extern "C" fn vault_protected_reveal_cancel(
             return result;
         };
         if !owner
+            .flows
             .reveal
             .entry
             .as_ref()
@@ -1152,12 +1140,13 @@ pub extern "C" fn vault_protected_reveal_cancel(
         let _ = expire_if_due(&mut owner, now_ms);
         let _ = abort_entry(&mut owner, reason, now_ms);
         let reply = owner
+            .flows
             .reveal
             .entry
             .as_ref()
             .map_or(VAULT_PROTECTED_OUTCOME_ABSENT, |e| e.outcome);
         let mut lifecycle = result_for(&owner, ticket, reply, now_ms);
-        if owner.session_control.next_wake(now_ms).is_some() {
+        if owner.lifecycle.session_control.next_wake(now_ms).is_some() {
             super::lifecycle::wait(&mut owner, now_ms, &mut lifecycle);
         }
         drop(owner);
@@ -1193,16 +1182,17 @@ pub extern "C" fn vault_protected_reveal_ack(
             return result;
         };
         let _ = expire_if_due(&mut owner, now_ms);
-        let Some(entry) = owner.reveal.entry.as_mut().filter(|e| e.ticket == ticket) else {
+        let Some(entry) = owner
+            .flows
+            .reveal
+            .entry
+            .as_mut()
+            .filter(|e| e.ticket == ticket)
+        else {
             return refused(VAULT_PROTECTED_OUTCOME_ABSENT);
         };
         entry.last_now_ms = now_ms;
-        if entry.revision == revision {
-            entry.unacked = false;
-            entry.action = VAULT_REVEAL_ACTION_NONE;
-            if entry.release_pending() && entry.retry_at_ms == 0 {
-                entry.schedule_retry(now_ms);
-            }
+        if entry.core.ack(revision, entry.release_pending(), now_ms) {
             ProtectedSlot::ack_for_flow_locked(&mut owner, ticket, now_ms);
         }
         let lifecycle = result_for(&owner, ticket, VAULT_PROTECTED_OUTCOME_NONE, now_ms);
@@ -1233,7 +1223,7 @@ fn take_export_panic_for_test() -> bool {
 #[cfg(test)]
 pub(crate) fn reset_for_test() {
     if let Ok(mut owner) = healthy_lock() {
-        owner.reveal = RevealFlowState::default();
+        owner.flows.reveal = RevealFlowState::default();
     }
 }
 

@@ -6708,3 +6708,36 @@ fn addition_decision_retries_busy_renew_with_shared_backoff_instead_of_locking()
     retire_setup_for_next(successor, NOW + 5);
     assert_eq!(call(6, [&[]; 8]).code, OK);
 }
+
+#[test]
+fn android_save_claim_hides_grants_and_rejects_stale_or_duplicate_execution() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = begin_create();
+    prepare_through_quiz(ticket, NOW);
+    start_save(ticket, NOW, false);
+    work_done(
+        ticket,
+        VAULT_SETUP_WORK_SAVE_PREPARE,
+        VAULT_SETUP_WORK_RESULT_OK,
+        &[],
+        NOW,
+    );
+    let claim = android_work(ticket);
+    assert_eq!(claim.work, VAULT_SETUP_WORK_SAVE_STAGE);
+    assert_eq!(claim.bytes.len, 0);
+    let stage = |revision| execute_save(ticket, revision, claim.work, &[0; 64], b"2026-01");
+    assert!(stage(claim.revision - 1).is_none());
+    assert!(
+        execute_save(
+            ticket,
+            claim.revision,
+            VAULT_SETUP_WORK_SAVE_COMMIT,
+            &[],
+            &[]
+        )
+        .is_none()
+    );
+    let refused = stage(claim.revision).unwrap();
+    assert_ne!(refused[..4], VAULT_SETUP_WORK_RESULT_OK.to_be_bytes());
+    assert!(stage(claim.revision).is_none());
+}

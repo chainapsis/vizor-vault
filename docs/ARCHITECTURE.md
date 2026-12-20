@@ -75,8 +75,9 @@ Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
 - `VaultStore` owns the protected queue, custody admission and network activation
   in `IOSVaultCoordinator`. Its `VaultProtectedRequests` extension admits and
   dispatches signing, export, passphrase, phrase and address requests.
-  `VaultOperationLifecycle` tracks the active operation, selected reauthorization,
-  delivery, interruption and cleanup on the same coordinator.
+  `VaultOperationLifecycle` tracks OS work and interruption. `VaultSelectedRead`
+  borrows the selected authorization and `VaultOperationDelivery` drains the
+  worker before delivering a result or returning the storage root.
   `VaultViewingReads` handles review
   and address reads. `AddressVerificationData` holds verification
   inputs and results. `VaultReadStatus` maps read statuses and `VaultFailure`
@@ -89,12 +90,39 @@ Under [iOS Runner](../app/ios/Runner), file names below omit `.swift`.
   handles presentation reads. `SettingsGuidance` and `AppVersionMetadata`
   isolate OS settings and bundle queries.
 
+### Shared operation ownership
+
+`packet_schema.rs` generates the fixed-byte packet layouts and field sentinels.
+Lifecycle results carry `dirty_owners` independently of effects. Schedule the
+wake first, read each dirty snapshot and acknowledge its exact ticket and
+revision. RETIRE releases the adapter after cleanup. A stale acknowledgement
+cannot retire a successor.
+
+One VIEWING mutex protects `CustodySelection`, `SessionLifecycle`, `FlowOwners`,
+`WalletSettingsOwners` and `ScanOwners`. The lock order is Gate → Viewing →
+Session → Draft. `PostLockActions` runs deferred work outside the viewing lock.
+The activity flags (`vault_activity_flags`) project busy operation and private
+presentation together. Adapters add OS facts such as pending UI and worker drain.
+Rust checks admission again for each action.
+
+S4c–S8d share this boundary across credentials, setup, protected operations,
+settings, scanning and camera delivery. Rust publishes setup phase, revision and
+permitted actions. The adapters perform biometric prompts, protected storage
+and bounded display transfers. The specialized switch and reveal flows use
+`ProtectedFlowCore` for ticket ownership. On Android, switch reservation
+precedes the OS root borrow; on iOS, `VaultStore.swift` reserves
+`storageGate.reserveOwner()` and binds the base cache before starting
+`protectedRelay.beginSwitch`. A selected generation must be bound before proof
+and the adapter waits for settlement before reporting success.
+
+### Android adapters
+
 Under the [Android vault package](../app/android/app/src/main/kotlin/com/keplr/vizor/vault),
 file names below omit `.kt`.
 
 - `MainActivity` wires `AndroidScanSession`, `AndroidSetupSession` and
-  `VaultObservationChannel`. Setup drives `AndroidRecoverySession` in
-  `RecoverySession`.
+  `VaultObservationChannel`. Setup uses `SetupFlowRelay` to forward
+  Rust snapshots and perform device work.
 - `AndroidWalletSession` coordinates scopes, network changes and lock settlement.
   `AndroidWalletActions` extends it with wallet entry, authenticated actions,
   disclosure and wallet command handling. The private adapter in `MainActivity`
@@ -327,10 +355,10 @@ authority. The secret channel continues to reject every error envelope.
 
 | Pre-admission code group | Allowed codes |
 | --- | --- |
-| Shared admission/storage | `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty`, `vault_wallet_full` |
+| Shared admission/storage | `vault_native_status`, `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty`, `vault_wallet_full` |
 | Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_screenshot_taken`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
 | Biometric policy | All exact entries of `biometricPolicyChangeCodes` in `biometric_policy_change.dart` |
-| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_retired_request`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `unsupported_request`, `unsupported_version`, `retired_request`, `one_time_address_verification_disabled` |
+| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_retired_request`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `vault_multiple_external_recipients`, `unsupported_request`, `unsupported_version`, `retired_request`, `one_time_address_verification_disabled` |
 
 `finishSharedSpend` also retains its exact pre-admission sharedSpend error map
 in a success envelope; its existing closed purpose error decoder runs before
@@ -941,7 +969,12 @@ foreground return resets a session that nothing owns on both platforms.
 A finished network switch asks the same entry before it replies. Rust answers
 once no Lock or hidden close is still draining, so the caller's next request is
 not refused as busy. It does not wait for a Lock's own answer, which may be
-waiting for the switch's cleanup.
+waiting for the switch's cleanup. Switch reservation order differs by platform:
+Android (`AndroidWalletSession.kt`) begins the credential work ticket and calls
+`relay.begin` before reserving `ScopeKind.NETWORK`, whereas iOS
+(`VaultStore.swift`) reserves `storageGate.reserveOwner()` first, binds the
+current base cache via `vault_network_bind_current` on its worker queue, and
+then begins the credential work ticket and calls `protectedRelay.beginSwitch`.
 
 A receive-address check uses the same entry, from its scan to the hidden
 acknowledgement.

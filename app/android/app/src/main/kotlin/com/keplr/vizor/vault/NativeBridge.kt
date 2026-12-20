@@ -74,6 +74,7 @@ internal object NativeBridge {
     external fun setupEffectsDone(ticket: Long, facts: Int, nowMs: Long): ByteArray?
     external fun setupToken(ticket: Long): ByteArray?
     external fun setupSubmit(ticket: Long, token: ByteArray, indices: ByteBuffer, indicesLength: Int, nowMs: Long): ByteArray?
+    external fun setupSave(ticket: Long, revision: Int, work: Int, root: ByteArray, os: ByteArray): ByteArray?
     external fun setupWork(ticket: Long): ByteArray?
     external fun setupWorkDone(ticket: Long, work: Int, status: Int, revision: Int, bytes: ByteArray, nowMs: Long): ByteArray?
     external fun setupErased(ticket: Long, revision: Int, cause: Int, clean: Int, nowMs: Long): ByteArray?
@@ -114,13 +115,6 @@ internal object NativeBridge {
     external fun networkSwitchCancel(token: ByteArray): Int
 
     // Rust-owned protected slot, network switch, and reveal coordinators.
-    external fun protectedBegin(ticket: Long, intent: Int, nowMs: Long, facts: Int): ByteArray?
-    external fun protectedSnapshot(ticket: Long): ByteArray?
-    external fun protectedBeginWork(ticket: Long, commitSent: Int, nowMs: Long): ByteArray?
-    external fun protectedWorkDone(ticket: Long, result: Int, nowMs: Long): ByteArray?
-    external fun protectedCancel(ticket: Long, reason: Int, nowMs: Long): ByteArray?
-    external fun protectedAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
-    external fun protectedIsSlotFree(): Int
     external fun protectedSwitchBegin(ticket: Long, target: Int, nowMs: Long, facts: Int): ByteArray?
     external fun protectedSwitchSnapshot(ticket: Long): ByteArray?
     external fun protectedSwitchStep(ticket: Long, step: Int, status: Int, nowMs: Long): ByteArray?
@@ -135,12 +129,6 @@ internal object NativeBridge {
     external fun protectedRevealAck(ticket: Long, revision: Int, nowMs: Long): ByteArray?
     // Post-grant bounded authorized read (kinds 4..=7, including phrase borrow seam).
     external fun credentialAuthorizedRead(ticket: Long, root: ByteArray, intent: ByteArray, nowMs: Long): ByteArray?
-
-    fun signerNetworkName(): String = when (signerNetwork()) {
-        1 -> "mainnet"
-        2 -> "testnet"
-        else -> throw VaultFailure(VaultFailureCode.NATIVE)
-    }
 
     // Closed signing-round custody. All capabilities remain in Kotlin/native
     // memory and must never be serialized over a Flutter channel.
@@ -199,6 +187,7 @@ internal object NativeBridge {
     external fun workEnd(ticket: Long): Int
     external fun workFault(kind: Int): Int
     external fun workFaults(): Int
+    external fun activityFlags(): Int
     external fun admission(purpose: Int, facts: Int): Int
     external fun workRetained(ticket: Long, facts: Int): Int
     external fun qrDisplay(facts: Int): Int

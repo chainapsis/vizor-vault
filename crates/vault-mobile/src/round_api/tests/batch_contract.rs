@@ -50,7 +50,7 @@ fn capture_batch_with_authority_faults(authority_faults: bool) -> Value {
     .response;
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.round.accepted.as_ref().unwrap();
+        let accepted = viewing.scans.round.accepted.as_ref().unwrap();
         assert_eq!(
             hex::encode(accepted.accepted.binding.request.request_digest.as_bytes()),
             predecessor["request_digest"]

@@ -87,14 +87,12 @@ final class IOSVaultDisplayBuffer {
 /// A viewing handle has no spending authority. Its protected-read owner keeps
 /// exact cleanup responsibility until the native camera/review owner takes it.
 enum IOSVaultReadResult {
-  case created
   case inventory(IOSVaultInventoryObservation)
   case display(IOSVaultDisplayBuffer)
   case phrase(IOSPhraseWords)
   case signingRoundReview(IOSSigningRoundReview)
   case signingRoundResponse(IOSNativeHandle<VaultRoundResponseHandle>)
   case viewingPrepared(IOSViewingInstallOwner, IOSVaultInventoryObservation)
-  case creationViewingPrepared(IOSViewingInstallOwner)
 
   func closePresentation(_: IOSVaultCoordinator.StoreAccess) {
     if case .display(let buffer) = self { buffer.close() }
@@ -102,7 +100,6 @@ enum IOSVaultReadResult {
     if case .signingRoundReview(let review) = self { review.close() }
     if case .signingRoundResponse(let response) = self { response.close() }
     if case .viewingPrepared(let owner, _) = self { owner.cancel() }
-    if case .creationViewingPrepared(let owner) = self { owner.cancel() }
   }
 }
 
@@ -270,7 +267,8 @@ final class IOSVaultStore {
     now: @escaping () -> TimeInterval,
     diagnostics: IOSPhraseDiagnosticTrace? = nil,
     authorizationIntent: Data = Data(),
-    authorizationGrant: Data = Data()
+    authorizationGrant: Data = Data(),
+    authorizeQuantumDisplay: () -> Bool = { true }
   ) -> Result<IOSVaultReadResult, IOSVaultFailure> {
     func failed(_ failure: IOSVaultFailure, reason: String? = nil)
       -> Result<IOSVaultReadResult, IOSVaultFailure> {
@@ -398,6 +396,9 @@ final class IOSVaultStore {
         // Rust reads the borrowed record only during this call, which uses up the
         // grant its read left; the selected payload owner erases it when this
         // closure returns.
+        // The selected read creates the purpose-6 proof. Check it immediately
+        // before the seed consumer takes that one-use proof.
+        guard authorizeQuantumDisplay() else { return failed(.cancelled) }
         let display = IOSNativeVaultBuffer(seedDisplay(
           UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)))
         guard isCurrent(), admission.isCurrent(admissionTicket) else {
@@ -514,7 +515,6 @@ private struct IOSDirectVaultSessions: IOSVaultNativeSessions {
   func revealPhrase(_ handle: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>, _ output: UnsafeMutableBufferPointer<UInt8>) -> UInt32 {
     vault_custody_reveal_phrase(handle, protected.baseAddress, protected.count, output.baseAddress, output.count)
   }
-  func abortDraft(_ token: VaultNativeToken) -> UInt32 { vault_custody_abort(token) }
   func cancelHandle(_ handle: VaultNativeToken) -> UInt32 { vault_native_cancel_handle(handle) }
   func reset() -> Bool { IOSNativeOwner.reset() }
 }

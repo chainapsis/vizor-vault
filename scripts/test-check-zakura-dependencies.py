@@ -27,6 +27,12 @@ class DependencyFamilyTests(unittest.TestCase):
             )
         ]}
 
+    def test_path_dependency_cannot_replace_the_registry_source(self):
+        package = self.graph["packages"][0]
+        package["source"] = None
+        self.assertEqual(CHECK.violations(self.graph, False),
+                         ["uncoordinated source: zakura-protocol 7.0.0"])
+
     def test_coordinated_graph_is_accepted(self):
         self.assertEqual(CHECK.violations(self.graph, False), [])
 

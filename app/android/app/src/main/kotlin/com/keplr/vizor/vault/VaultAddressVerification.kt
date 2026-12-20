@@ -1,7 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.SecureRandom
 
 internal data class VaultAddressClassification(
@@ -11,7 +9,7 @@ internal data class VaultAddressClassification(
     companion object {
         fun parse(packet: ByteArray): VaultAddressClassification {
             if (packet.size != 20) failClosed()
-            val fields = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+            val fields = packet.packetReader()
             return VaultAddressClassification(fields.int, fields.int, fields.int, fields.int, fields.int)
         }
     }
@@ -47,7 +45,7 @@ internal class VaultAddressVerification private constructor(
         /** Rust binds the address and network to the check; this bounds the copy. */
         fun parse(packet: ByteArray): VaultAddressVerification {
             if (packet.size != PACKET_BYTES) failClosed()
-            val fields = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+            val fields = packet.packetReader()
             val status = fields.int
             val values = IntArray(11) { fields.int }
             if (status != 0) throw VaultFailure(addressVerificationFailure(status))
@@ -136,15 +134,6 @@ internal class AndroidVaultAddressScan(
     fun owns(id: String, handle: String) = flow?.let { it.id == id && it.alias == handle && phase(it) < FlowPhase.CLOSING } == true
     fun allowsCamera(handle: String) = flow?.let { it.alias == handle && foreground() && phase(it) == FlowPhase.SCANNING } == true
 
-    fun acceptCandidate(handle: String, text: String): Boolean {
-        scheduler.requireMain()
-        val current = flow?.takeIf { it.alias == handle } ?: return false
-        val bytes = text.toByteArray()
-        try {
-            val result = native.fragment(current.ticket, bytes)
-            return result.status == VaultStatusCode.OK && result.reply == CameraFrame.TERMINAL && phase(current) == FlowPhase.STOPPING
-        } finally { bytes.fill(0) }
-    }
     fun cameraStopped(handle: String): Boolean {
         scheduler.requireMain()
         val current = flow?.takeIf { it.alias == handle } ?: return false

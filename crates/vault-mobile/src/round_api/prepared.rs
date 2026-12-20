@@ -23,6 +23,7 @@ pub(super) fn check_predecessor(
     request: RoundRequestIdentity,
 ) -> Result<(), VaultNativeStatus> {
     let accepted = viewing
+        .scans
         .round
         .accepted
         .as_ref()
@@ -33,7 +34,7 @@ pub(super) fn check_predecessor(
         || !Arc::ptr_eq(&accepted.accepted, &predecessor.published)
         || accepted.request_retire != predecessor.value.request_retire
         || accepted.terminal_cancel != predecessor.value.terminal_cancel
-        || predecessor.value.generation != viewing.generation
+        || predecessor.value.generation != viewing.selection.generation
     {
         return Err(VaultNativeStatus::ViewingStale);
     }
@@ -80,6 +81,7 @@ fn current_candidate<'a>(
         return Err(VaultNativeStatus::InvalidHandle);
     }
     if viewing
+        .scans
         .round
         .abort_receipt
         .as_ref()
@@ -87,8 +89,8 @@ fn current_candidate<'a>(
     {
         return Err(VaultNativeStatus::Pending);
     }
-    if value.generation != viewing.generation
-        || viewing.round.closing.is_some()
+    if value.generation != viewing.selection.generation
+        || viewing.scans.round.closing.is_some()
         || viewing_api::selection_mutation_pending(viewing)
         || viewing_api::selected_origin(viewing) != Some(candidate.origin)
         || !viewing_api::selected_identity(viewing)
@@ -161,8 +163,8 @@ impl RoundCommitReceipt {
     }
 
     fn is_current(&self, viewing: &viewing_api::ViewingOwner, session: &SessionOwner) -> bool {
-        if self.generation != viewing.generation
-            || viewing.round.closing.is_some()
+        if self.generation != viewing.selection.generation
+            || viewing.scans.round.closing.is_some()
             || viewing_api::selection_mutation_pending(viewing)
             || viewing_api::selected_origin(viewing) != Some(self.origin)
             || !viewing_api::selected_identity(viewing)
@@ -184,10 +186,15 @@ impl RoundCommitReceipt {
                 value.value.request_retire == self.request_retire
                     && value.value.terminal_cancel == self.terminal_cancel
                     && value.value.binding == self.binding
-                    && viewing.round.accepted.as_ref().is_some_and(|accepted| {
-                        accepted.is_current(viewing)
-                            && Arc::ptr_eq(&accepted.accepted, &value.published)
-                    })
+                    && viewing
+                        .scans
+                        .round
+                        .accepted
+                        .as_ref()
+                        .is_some_and(|accepted| {
+                            accepted.is_current(viewing)
+                                && Arc::ptr_eq(&accepted.accepted, &value.published)
+                        })
             }
             _ => false,
         }
@@ -200,19 +207,19 @@ pub fn prepared_state(
     token: &RoundCandidateHandle,
 ) -> Result<RoundPreparedState, VaultNativeStatus> {
     let viewing = viewing_api::healthy_lock()?;
-    if viewing.round.worker_faulted() {
+    if viewing.scans.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
     let session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?;
-    if let Some(receipt) = &viewing.round.abort_receipt
+    if let Some(receipt) = &viewing.scans.round.abort_receipt
         && receipt.candidate == token.0
     {
         return receipt.state(&viewing, &session);
     }
-    if let Some(receipt) = &viewing.round.commit_receipt
+    if let Some(receipt) = &viewing.scans.round.commit_receipt
         && receipt.candidate == token.0
         && receipt.is_current(&viewing, &session)
     {
@@ -239,14 +246,14 @@ pub fn commit_prepared(
 ) -> Result<RoundBegin, VaultNativeStatus> {
     let (predecessor, retired_accepted, claim, result) = {
         let mut viewing = viewing_api::healthy_lock()?;
-        if viewing.round.worker_faulted() {
+        if viewing.scans.round.worker_faulted() {
             return Err(VaultNativeStatus::Internal);
         }
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
             .map_err(|_| VaultNativeStatus::Internal)?;
-        if let Some(receipt) = &viewing.round.commit_receipt
+        if let Some(receipt) = &viewing.scans.round.commit_receipt
             && receipt.candidate == token.0
             && receipt.is_current(&viewing, &session)
         {
@@ -267,10 +274,10 @@ pub fn commit_prepared(
         if candidate.binding.review.as_bytes() != observed {
             return Err(VaultNativeStatus::BindingMismatch);
         }
-        if viewing.round.worker_faulted() {
+        if viewing.scans.round.worker_faulted() {
             return Err(VaultNativeStatus::Internal);
         }
-        if viewing.round.workers_pending() {
+        if viewing.scans.round.workers_pending() {
             return Err(VaultNativeStatus::Pending);
         }
         let identity = Arc::clone(&candidate.identity);
@@ -306,7 +313,7 @@ pub fn commit_prepared(
             .take()
             .expect("validated prepared candidate");
         let retired_accepted = if predecessor.is_some() {
-            viewing.round.accepted.take()
+            viewing.scans.round.accepted.take()
         } else {
             None
         };
@@ -323,7 +330,7 @@ pub fn commit_prepared(
             settled: false,
         };
         let result = receipt.begin();
-        viewing.round.commit_receipt = Some(receipt);
+        viewing.scans.round.commit_receipt = Some(receipt);
         session.state = SessionState::Round(Box::new(RoundSession::Active(ActiveRoundSession {
             phase: ActiveRoundPhase::Reviewing(Box::new(RoundReviewing {
                 handle: value.handle,
@@ -344,7 +351,7 @@ pub fn commit_prepared(
     drop(retired_accepted);
     drop(claim);
     let mut viewing = viewing_api::healthy_lock()?;
-    if viewing.round.worker_faulted() {
+    if viewing.scans.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
     let session = OWNER
@@ -352,6 +359,7 @@ pub fn commit_prepared(
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?;
     let receipt = viewing
+        .scans
         .round
         .commit_receipt
         .as_ref()
@@ -360,6 +368,7 @@ pub fn commit_prepared(
         return Err(VaultNativeStatus::ViewingStale);
     }
     viewing
+        .scans
         .round
         .commit_receipt
         .as_mut()
@@ -381,14 +390,14 @@ pub fn abort_prepared(token: &RoundCandidateHandle) -> Result<bool, VaultNativeS
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
             .map_err(|_| VaultNativeStatus::Internal)?;
-        if let Some(receipt) = &viewing.round.abort_receipt
+        if let Some(receipt) = &viewing.scans.round.abort_receipt
             && receipt.candidate == token.0
         {
             if let Ok(RoundPreparedState::Aborted { retained }) = receipt.state(&viewing, &session)
             {
                 return Ok(retained);
             }
-            if receipt.generation != viewing.generation {
+            if receipt.generation != viewing.selection.generation {
                 return Err(VaultNativeStatus::ViewingStale);
             }
             if let SessionState::Round(round) = &session.state
@@ -401,7 +410,7 @@ pub fn abort_prepared(token: &RoundCandidateHandle) -> Result<bool, VaultNativeS
             } else {
                 Cleanup::Scan(receipt.scan.clone())
             }
-        } else if let Some(receipt) = &viewing.round.commit_receipt
+        } else if let Some(receipt) = &viewing.scans.round.commit_receipt
             && receipt.candidate == token.0
             && receipt.is_current(&viewing, &session)
         {
@@ -421,7 +430,7 @@ pub fn abort_prepared(token: &RoundCandidateHandle) -> Result<bool, VaultNativeS
                 }
                 _ => None,
             };
-            viewing.round.abort_receipt = Some(RoundAbortReceipt {
+            viewing.scans.round.abort_receipt = Some(RoundAbortReceipt {
                 candidate: token.0.clone(),
                 scan: scan.clone(),
                 generation: value.generation,
@@ -455,25 +464,25 @@ impl RoundAbortReceipt {
         viewing: &viewing_api::ViewingOwner,
         session: &SessionOwner,
     ) -> Result<RoundPreparedState, VaultNativeStatus> {
-        if self.generation != viewing.generation
+        if self.generation != viewing.selection.generation
             || viewing_api::selected_origin(viewing) != Some(self.origin)
             || !viewing_api::selected_identity(viewing)
                 .is_some_and(|identity| self.identity.ptr_eq(&Arc::downgrade(&identity)))
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        if viewing.round.worker_faulted() {
+        if viewing.scans.round.worker_faulted() {
             return Err(VaultNativeStatus::Internal);
         }
-        if viewing.round.workers_pending() {
+        if viewing.scans.round.workers_pending() {
             return Err(VaultNativeStatus::Pending);
         }
         match &session.state {
-            SessionState::Idle if viewing.round.closing.is_none() => {
+            SessionState::Idle if viewing.scans.round.closing.is_none() => {
                 Ok(RoundPreparedState::Aborted { retained: false })
             }
             SessionState::Idle
-                if viewing.round.closing.as_ref().is_some_and(|closing| {
+                if viewing.scans.round.closing.as_ref().is_some_and(|closing| {
                     closing.request_retire == self.request_retire
                         && closing.terminal_cancel == self.terminal_cancel
                 }) =>
@@ -487,12 +496,17 @@ impl RoundAbortReceipt {
                             .predecessor
                             .as_ref()
                             .is_some_and(|anchor| anchor.matches(value))
-                        && viewing.round.accepted.as_ref().is_some_and(|accepted| {
-                            accepted.is_current(viewing)
-                                && accepted.delivery
-                                    == RoundDeliveryState::AwaitingExplicitAcknowledgement
-                                && Arc::ptr_eq(&accepted.accepted, &value.published)
-                        }) =>
+                        && viewing
+                            .scans
+                            .round
+                            .accepted
+                            .as_ref()
+                            .is_some_and(|accepted| {
+                                accepted.is_current(viewing)
+                                    && accepted.delivery
+                                        == RoundDeliveryState::AwaitingExplicitAcknowledgement
+                                    && Arc::ptr_eq(&accepted.accepted, &value.published)
+                            }) =>
                 {
                     Ok(RoundPreparedState::Aborted { retained: true })
                 }
@@ -538,6 +552,7 @@ pub(super) fn committed_scan_terminal(
     scan: &VaultNativeToken,
 ) -> Option<VaultNativeToken> {
     viewing
+        .scans
         .round
         .commit_receipt
         .as_ref()
@@ -545,13 +560,14 @@ pub(super) fn committed_scan_terminal(
         .map(|receipt| receipt.terminal_cancel.clone())
         .or_else(|| {
             viewing
+                .scans
                 .round
                 .abort_receipt
                 .as_ref()
                 .filter(|receipt| {
                     &receipt.scan == scan
                         && receipt.terminal
-                        && viewing.round.closing.as_ref().is_some_and(|closing| {
+                        && viewing.scans.round.closing.as_ref().is_some_and(|closing| {
                             closing.request_retire == receipt.request_retire
                                 && closing.terminal_cancel == receipt.terminal_cancel
                                 && closing.generation == receipt.generation

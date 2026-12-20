@@ -197,10 +197,14 @@ android {
     }
     listOf("debug", "profile", "release", "inspection").forEach { variant ->
         sourceSets.getByName(variant).java.srcDir("src/production/kotlin")
+        sourceSets.maybeCreate("test" + variant.replaceFirstChar { it.uppercase() })
+            .java.srcDir("src/recoveryFixtures/kotlin")
     }
+    sourceSets.getByName("e2e").java.srcDir("src/recoveryFixtures/kotlin")
     if (nativeE2e.get()) {
         testBuildType = "e2e"
         sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")
+        sourceSets.getByName("androidTest").java.srcDir("src/testE2e/device")
         sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("../../fixtures/android-e2e"))
     }
 }
@@ -806,6 +810,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle") { version { strictly("1.6.2") } }
     implementation("androidx.camera:camera-view") { version { strictly("1.6.2") } }
     implementation("io.github.zxing-cpp:android") { version { strictly("3.1.1") } }
+    if (nativeE2e.get()) androidTestImplementation("junit:junit:4.13.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.17")
 }

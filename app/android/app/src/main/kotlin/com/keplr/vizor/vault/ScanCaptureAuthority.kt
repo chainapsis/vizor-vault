@@ -170,26 +170,6 @@ internal class ScanCaptureRecord(
         progress()
         return true
     }
-    fun cancelSelected(expected: SelectedScanBinding, completion: (Result<Unit>) -> Unit) {
-        val stop: ScanCaptureResources?
-        synchronized(gate) {
-            if (cleanupFault || expected.id != source.id || expected.captureToken != cameraId) {
-                throw VaultFailure(VaultFailureCode.CANCELLED)
-            }
-            stop = requestClose(completion)
-        }
-        stop(stop)
-        progress()
-    }
-    fun cancelSelectedAddress(expected: ScanCaptureSource, completion: (Result<Unit>) -> Unit) {
-        val stop: ScanCaptureResources?
-        synchronized(gate) {
-            if (expected != source || cleanupFault) throw VaultFailure(VaultFailureCode.CANCELLED)
-            stop = requestClose(completion)
-        }
-        stop(stop)
-        progress()
-    }
     fun close(completion: (Result<Unit>) -> Unit) {
         val stop = synchronized(gate) { requestClose(completion) }
         stop(stop)
@@ -269,9 +249,6 @@ internal class ScanCaptureRecord(
             resources = null
         }
         true
-    }
-    private fun checkSource(expected: ScanCaptureSource) {
-        if (expected != source || cleanupFault) throw VaultFailure(VaultFailureCode.CANCELLED)
     }
     private fun progress() {
         val actions = mutableListOf<() -> Unit>()

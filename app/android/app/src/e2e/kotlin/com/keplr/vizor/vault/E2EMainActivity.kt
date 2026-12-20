@@ -818,7 +818,7 @@ class E2EMainActivity : MainActivity() {
         if (walkthroughR3 || creationMode) generatedWordRelay.clear()
     }
 
-    internal override fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative {
+    internal fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative {
         if (publicRecoveryFixtureMode) {
             check(!walkthroughR3 && !creationMode)
             val direct = DirectRecoveryNative(resetIfOwned)
@@ -1711,7 +1711,6 @@ class E2EMainActivity : MainActivity() {
                 }
             override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
             override fun passphraseStatus() = NativeBridge.passphraseStatus()
-            override fun abortDraft(token: ByteArray) = NativeBridge.vaultAbort(token)
             override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
             override fun reset() = NativeBridge.resetOwner()
         }

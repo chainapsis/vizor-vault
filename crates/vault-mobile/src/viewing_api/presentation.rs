@@ -12,6 +12,8 @@ struct Context {
 /// `VaultSessionSnapshotResult::flags`.
 pub(crate) const SNAPSHOT_LOCK_FAILED: u32 = 1;
 pub(crate) const SNAPSHOT_ADDITION: u32 = 1 << 1;
+pub(crate) const SNAPSHOT_RUST_OPERATION_ACTIVE: u32 = 1 << 2;
+pub(crate) const SNAPSHOT_PRIVATE_PRESENTATION: u32 = 1 << 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Facts {
@@ -87,10 +89,10 @@ impl VaultWalletContextCheckResult {
 
 fn context(owner: &ViewingOwner) -> Context {
     if selection_mutation_pending(owner)
-        || owner.session_control.cleanup_faulted()
-        || owner.privacy_cover.inventory_unavailable()
+        || owner.lifecycle.session_control.cleanup_faulted()
+        || owner.lifecycle.privacy_cover.inventory_unavailable()
         || selected_identity(owner).is_none()
-        || owner.generation == 0
+        || owner.selection.generation == 0
     {
         Context {
             kind: 0,
@@ -98,44 +100,49 @@ fn context(owner: &ViewingOwner) -> Context {
         }
     } else {
         Context {
-            kind: if owner.active_hidden.is_some() { 2 } else { 1 },
-            generation: owner.generation,
+            kind: if owner.selection.active_hidden.is_some() {
+                2
+            } else {
+                1
+            },
+            generation: owner.selection.generation,
         }
     }
 }
 
 fn facts(owner: &ViewingOwner) -> Facts {
-    let (failed, close_pending) = owner.session_control.presentation_flags();
-    let fault = owner.session_control.cleanup_faulted();
+    let (failed, close_pending) = owner.lifecycle.session_control.presentation_flags();
+    let fault = owner.lifecycle.session_control.cleanup_faulted();
     Facts {
-        selection: if owner.session_control.lock_pending() {
+        selection: if owner.lifecycle.session_control.lock_pending() {
             4
-        } else if owner.wallet_transition || network::mutation_pending(owner) {
+        } else if owner.selection.wallet_transition || network::mutation_pending(owner) {
             3
-        } else if owner.base_ready.is_some() {
+        } else if owner.selection.base_ready.is_some() {
             2
         } else {
             1
         },
-        hidden: if close_pending || owner.closing_hidden.is_some() {
+        hidden: if close_pending || owner.selection.closing_hidden.is_some() {
             3
-        } else if owner.pending_hidden.is_some() {
+        } else if owner.selection.pending_hidden.is_some() {
             1
-        } else if owner.active_hidden.is_some() {
+        } else if owner.selection.active_hidden.is_some() {
             2
         } else {
             0
         },
         fault: u32::from(fault),
         context: context(owner),
-        flags: if failed { SNAPSHOT_LOCK_FAILED } else { 0 }
-            | if owner.wallet_addition.is_some() {
+        flags: owner.activity_summary().flags()
+            | if failed { SNAPSHOT_LOCK_FAILED } else { 0 }
+            | if owner.selection.wallet_addition.is_some() {
                 SNAPSHOT_ADDITION
             } else {
                 0
             },
-        generation: owner.generation,
-        wallet_epoch: owner.wallet_epoch,
+        generation: owner.selection.generation,
+        wallet_epoch: owner.selection.wallet_epoch,
     }
 }
 
@@ -148,17 +155,17 @@ pub extern "C" fn vault_session_snapshot(native_fault: u32) -> VaultSessionSnaps
         }
         let mut owner = healthy_lock()?;
         if native_fault != 0 {
-            owner.session_control.report_cleanup_fault();
+            owner.lifecycle.session_control.report_cleanup_fault();
         }
         let current = facts(&owner);
-        let projection = &mut owner.presentation;
+        let projection = &mut owner.lifecycle.presentation;
         if projection.previous != Some(current) {
             let Some(revision) = projection
                 .revision
                 .checked_add(1)
                 .filter(|revision| *revision <= i64::MAX as u64)
             else {
-                owner.session_control.report_cleanup_fault();
+                owner.lifecycle.session_control.report_cleanup_fault();
                 return Err(VaultNativeStatus::Internal);
             };
             projection.revision = revision;
@@ -272,6 +279,7 @@ fn check(
     let request = id(input.id)?;
     if method != Method::Start
         && !owner
+            .lifecycle
             .presentation
             .data_owner
             .as_ref()
@@ -298,7 +306,7 @@ fn check(
             }
         }
         if let Some(id) = next {
-            owner.presentation.data_owner = Some(BoundData {
+            owner.lifecycle.presentation.data_owner = Some(BoundData {
                 id,
                 context: current,
             });

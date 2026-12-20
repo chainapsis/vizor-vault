@@ -1158,7 +1158,7 @@ impl RoundRuntime {
 
 impl PublishedRequestOwner {
     fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
-        self.generation == viewing.generation
+        self.generation == viewing.selection.generation
             && viewing_api::selected_origin(viewing) == Some(self.origin)
             && self.selected_identity.as_ref().is_some_and(|expected| {
                 viewing_api::selected_identity(viewing)
@@ -1218,7 +1218,7 @@ struct RoundDrainClaim;
 
 impl RoundDrainClaim {
     fn acquire(viewing: &mut viewing_api::ViewingOwner) -> Result<Self, VaultNativeStatus> {
-        viewing.round.work.acquire()?;
+        viewing.scans.round.work.acquire()?;
         Ok(Self)
     }
 
@@ -1230,7 +1230,7 @@ impl RoundDrainClaim {
 
 impl Drop for RoundDrainClaim {
     fn drop(&mut self) {
-        viewing_api::cleanup_lock().round.work.release();
+        viewing_api::cleanup_lock().scans.round.work.release();
         viewing_api::pay_retirement_owed();
     }
 }
@@ -1345,7 +1345,7 @@ fn expire_round_locked(
             Err(_) => return (Err(VaultNativeStatus::Internal), None),
         };
         let expired = match &session.state {
-            SessionState::Round(round) => round.is_expired(viewing.round.clock.now()),
+            SessionState::Round(round) => round.is_expired(viewing.scans.round.clock.now()),
             _ => false,
         };
         if !expired {
@@ -1356,6 +1356,7 @@ fn expire_round_locked(
             Err(status) => return (Err(status), None),
         };
         let expected = viewing
+            .scans
             .round
             .closing
             .as_ref()
@@ -1364,8 +1365,8 @@ fn expire_round_locked(
     };
     if let Some(expected) = expected
         && matches!(expected.owner, ClosingRoundOwner::Intake(_))
-        && viewing.round.worker_count() == 0
-        && !viewing.round.worker_faulted()
+        && viewing.scans.round.worker_count() == 0
+        && !viewing.scans.round.worker_faulted()
         && let Err(status) = finish_exact_retirement(viewing, expected)
     {
         return (Err(status), retirement);
@@ -1523,15 +1524,20 @@ fn begin_stage_rollback_locked(
     if matches!(staging.phase, RoundStagePhase::Closing(_)) {
         return Err(VaultNativeStatus::Pending);
     }
-    if viewing.round.worker_faulted() {
+    if viewing.scans.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
-    let accepted_current = viewing.round.accepted.as_ref().is_some_and(|accepted| {
-        accepted.is_current(viewing)
-            && accepted.request_retire == staging.predecessor.value.request_retire
-            && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
-            && Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
-    });
+    let accepted_current = viewing
+        .scans
+        .round
+        .accepted
+        .as_ref()
+        .is_some_and(|accepted| {
+            accepted.is_current(viewing)
+                && accepted.request_retire == staging.predecessor.value.request_retire
+                && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
+                && Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
+        });
     if accepted_owner_replaced(viewing, &staging.predecessor.published) {
         let cleanup_identity =
             viewing_api::selected_identity(viewing).ok_or(VaultNativeStatus::ViewingUnavailable)?;
@@ -1545,6 +1551,7 @@ fn begin_stage_rollback_locked(
         let retirement =
             retire_for_lifecycle(viewing, session)?.ok_or(VaultNativeStatus::Internal)?;
         let expected = viewing
+            .scans
             .round
             .closing
             .as_ref()
@@ -1621,8 +1628,9 @@ fn accepted_owner_replaced(
     viewing: &viewing_api::ViewingOwner,
     published: &Arc<PublishedRequest>,
 ) -> bool {
-    viewing.round.closing.is_none()
+    viewing.scans.round.closing.is_none()
         && viewing
+            .scans
             .round
             .accepted
             .as_ref()
@@ -1633,10 +1641,10 @@ fn finish_stage_rollback(
     expected: &RoundStageClosing,
 ) -> Result<StageRollbackFinish, VaultNativeStatus> {
     let mut viewing = viewing_api::healthy_lock()?;
-    if viewing.round.worker_faulted() {
+    if viewing.scans.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
-    if viewing.round.worker_count() != 0 {
+    if viewing.scans.round.worker_count() != 0 {
         return Ok(StageRollbackFinish::Pending);
     }
     let mut session = OWNER
@@ -1667,15 +1675,21 @@ fn finish_stage_rollback(
             CountedDetachedStaging::new(staging, cleanup_claim),
         ));
     }
-    let current = viewing.round.accepted.as_ref().is_some_and(|accepted| {
-        accepted.is_current(&viewing)
-            && accepted.request_retire == staging.predecessor.value.request_retire
-            && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
-            && Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
-    });
+    let current = viewing
+        .scans
+        .round
+        .accepted
+        .as_ref()
+        .is_some_and(|accepted| {
+            accepted.is_current(&viewing)
+                && accepted.request_retire == staging.predecessor.value.request_retire
+                && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
+                && Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
+        });
     if !current {
         let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
         let marker = viewing
+            .scans
             .round
             .closing
             .as_ref()
@@ -1701,7 +1715,7 @@ fn finish_stage_rollback(
 
 fn finish_stage_escalation(expected: RoundStageClosing) -> Result<bool, VaultNativeStatus> {
     let mut viewing = viewing_api::healthy_lock()?;
-    let Some(current) = viewing.round.closing.as_ref() else {
+    let Some(current) = viewing.scans.round.closing.as_ref() else {
         return Ok(false);
     };
     if current.generation != expected.generation
@@ -1710,10 +1724,10 @@ fn finish_stage_escalation(expected: RoundStageClosing) -> Result<bool, VaultNat
     {
         return Ok(false);
     }
-    if viewing.round.worker_faulted() {
+    if viewing.scans.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
-    Ok(viewing.round.clear_matched_marker_if_drained())
+    Ok(viewing.scans.round.clear_matched_marker_if_drained())
 }
 
 fn finalize_stage_cleanup(expected: RoundStageClosing) -> Result<bool, VaultNativeStatus> {
@@ -1804,6 +1818,7 @@ impl ExactStageGuard {
             return Err(VaultNativeStatus::ViewingStale);
         }
         let accepted = viewing
+            .scans
             .round
             .accepted
             .as_ref()
@@ -1905,30 +1920,36 @@ impl Drop for ExactStageGuard {
                     detach_exact_staging_session(&mut session),
                 ));
             }
-            let current = viewing.round.closing.is_none()
-                && self.generation == viewing.generation
-                && staging.predecessor.value.generation == viewing.generation
-                && viewing.round.accepted.as_ref().is_some_and(|accepted| {
-                    accepted.generation == viewing.generation
-                        && accepted.origin == self.origin
-                        && Some(accepted.origin) == origin
-                        && accepted.request_retire == staging.predecessor.value.request_retire
-                        && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
-                        && Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
-                        && accepted.selected_identity.as_ref().is_some_and(|identity| {
-                            self.selected_identity
-                                .as_ref()
-                                .is_some_and(|expected| Arc::ptr_eq(identity, expected))
-                                && selected
+            let current = viewing.scans.round.closing.is_none()
+                && self.generation == viewing.selection.generation
+                && staging.predecessor.value.generation == viewing.selection.generation
+                && viewing
+                    .scans
+                    .round
+                    .accepted
+                    .as_ref()
+                    .is_some_and(|accepted| {
+                        accepted.generation == viewing.selection.generation
+                            && accepted.origin == self.origin
+                            && Some(accepted.origin) == origin
+                            && accepted.request_retire == staging.predecessor.value.request_retire
+                            && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
+                            && Arc::ptr_eq(&accepted.accepted, &staging.predecessor.published)
+                            && accepted.selected_identity.as_ref().is_some_and(|identity| {
+                                self.selected_identity
                                     .as_ref()
-                                    .is_some_and(|selected| Arc::ptr_eq(selected, identity))
-                        })
-                });
+                                    .is_some_and(|expected| Arc::ptr_eq(identity, expected))
+                                    && selected
+                                        .as_ref()
+                                        .is_some_and(|selected| Arc::ptr_eq(selected, identity))
+                            })
+                    });
             if !current {
                 let retirement = retire_for_lifecycle(&mut viewing, &mut session)
                     .ok()
                     .flatten()?;
                 let expected = viewing
+                    .scans
                     .round
                     .closing
                     .as_ref()
@@ -1998,25 +2019,30 @@ impl Drop for ExactStageGuard {
 }
 
 fn independent_owner_is_current(viewing: &viewing_api::ViewingOwner) -> bool {
-    (viewing.round.accepted.is_none()
-        || viewing.round.accepted.as_ref().is_some_and(|accepted| {
-            accepted.delivery == RoundDeliveryState::AwaitingExplicitAcknowledgement
-                && accepted.is_current(viewing)
-        }))
-        && viewing.round.closing.is_none()
+    (viewing.scans.round.accepted.is_none()
+        || viewing
+            .scans
+            .round
+            .accepted
+            .as_ref()
+            .is_some_and(|accepted| {
+                accepted.delivery == RoundDeliveryState::AwaitingExplicitAcknowledgement
+                    && accepted.is_current(viewing)
+            }))
+        && viewing.scans.round.closing.is_none()
         && !viewing_api::selection_mutation_pending(viewing)
 }
 
 /// Native must end the credential work of an approval whose window has closed.
 pub(super) fn approval_expired(viewing: &viewing_api::ViewingOwner) -> bool {
-    approval_deadline().is_some_and(|deadline| viewing.round.clock.check(deadline).is_err())
+    approval_deadline().is_some_and(|deadline| viewing.scans.round.clock.check(deadline).is_err())
 }
 
 /// When to look at the running approval again.
 pub(super) fn approval_wake(viewing: &viewing_api::ViewingOwner) -> Option<u64> {
     const REPEAT_MS: u64 = 1_000;
     approval_deadline().map(|deadline| {
-        let left = deadline.saturating_sub(viewing.round.clock.now());
+        let left = deadline.saturating_sub(viewing.scans.round.clock.now());
         if left == 0 { REPEAT_MS } else { left }
     })
 }
@@ -2040,7 +2066,7 @@ fn approval_deadline() -> Option<u64> {
 pub(super) fn can_retain_display(viewing: &viewing_api::ViewingOwner) -> bool {
     if viewing_api::selected_origin(viewing) != Some(viewing_api::SelectedOrigin::Base)
         || viewing_api::selection_mutation_pending(viewing)
-        || viewing.round.closing.is_some()
+        || viewing.scans.round.closing.is_some()
     {
         return false;
     }
@@ -2053,18 +2079,25 @@ pub(super) fn can_retain_display(viewing: &viewing_api::ViewingOwner) -> bool {
     match round.as_ref() {
         RoundSession::Active(active) => {
             active.is_current(viewing)
-                && matches!(&active.phase, ActiveRoundPhase::Reviewing(review) if review.generation == viewing.generation)
+                && matches!(&active.phase, ActiveRoundPhase::Reviewing(review) if review.generation == viewing.selection.generation)
         }
         RoundSession::Responded(response) => {
-            viewing.round.accepted.as_ref().is_some_and(|accepted| {
-                accepted.is_current(viewing) && Arc::ptr_eq(&accepted.accepted, &response.published)
-            }) && response
-                .value
-                .response
-                .response
-                .response()
-                .sapling_proof_keys()
-                .is_empty()
+            viewing
+                .scans
+                .round
+                .accepted
+                .as_ref()
+                .is_some_and(|accepted| {
+                    accepted.is_current(viewing)
+                        && Arc::ptr_eq(&accepted.accepted, &response.published)
+                })
+                && response
+                    .value
+                    .response
+                    .response
+                    .response()
+                    .sapling_proof_keys()
+                    .is_empty()
         }
         _ => false,
     }

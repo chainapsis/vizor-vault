@@ -100,17 +100,5 @@ final class IOSCredentialNativeSurface {
     return true
   }
 
-  func completeRelease() {
-    precondition(Thread.isMainThread)
-    guard suspended, restoreOpaqueSuccessor(), sameHierarchy,
-          let parent = parent as? IOSCredentialNativeParent,
-          parent.credentialSuccessorIsCurrent, let parentView, let container else { return }
-    container.accessibilityElementsHidden = containerAccessibility
-    container.isUserInteractionEnabled = containerInteraction
-    parentView.isUserInteractionEnabled = parentInteraction
-    suspended = false
-    parent.resumeAfterCredential()
-  }
-
 
 }

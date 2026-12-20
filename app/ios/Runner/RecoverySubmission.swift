@@ -7,11 +7,13 @@ protocol IOSRecoveryCommitter {
   func resumeSetupCredential() throws
   func returnToSetupChoice() -> Bool
   func rewindCredentialConfirmation() -> Bool
+  #if DEBUG
   func protectRecovery(token: VaultNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool
   func completeRestoredDraft(token: VaultNativeToken,
                              deadline: TimeInterval,
                              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool
+  #endif
   func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
 }
 
@@ -54,14 +56,12 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private var proof: IOSVaultAnswers?
   private var token: IOSNativeHandle<VaultNativeToken>?
   private var consumed = false
-  private var firstPIN: IOSWalletPIN?
   private var terminal: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var started = false
   private var running = false
   private var closed = false
   private var cleanupResult: Result<Void, IOSVaultFailure>?
-  private var deferredPINFailure: IOSVaultFailure?
   private var pendingBiometricEnrollment: IOSVaultBiometrics.PendingEnrollment?
   private var setupWantsBiometrics = false
   private var setupMethod: IOSWalletCredentialMethod = .pin
@@ -126,7 +126,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         case .success(let grant):
           self.authorization = grant.isEmpty ? nil : grant
           guard self.lifetime.isCurrent, self.use?.isCurrent == true else {
-            self.finish(.failure(self.deferredPINFailure ?? .cancelled)); return
+            self.finish(.failure(.cancelled)); return
           }
           guard (grant.isEmpty || (grant.count == 32 && grant.contains(where: { $0 != 0 }))),
                 let ready = self.setupReady else {
@@ -136,7 +136,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
           else { self.finishBiometricChoice(ready: ready) }
         case .failure(let failure):
           guard self.lifetime.isCurrent, self.use?.isCurrent == true else {
-            self.finish(.failure(self.deferredPINFailure ?? failure)); return
+            self.finish(.failure(failure)); return
           }
           self.finish(.failure(failure))
         }
@@ -175,7 +175,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     setupAttemptGeneration &+= 1
     waitingOnRustSetup = false
     running = false
-    firstPIN?.erase(); firstPIN = nil
     setupMethodBack()
     return true
   }
@@ -188,10 +187,10 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     setupAttemptGeneration &+= 1
     waitingOnRustSetup = false
     running = false
-    firstPIN?.erase(); firstPIN = nil
     return true
   }
 
+  #if DEBUG
   func protectRecovery(
     token: VaultNativeToken,
     answers: UnsafeRawBufferPointer,
@@ -210,15 +209,11 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     begin(token: token, proof: .restoredDraft(),
           deadline: deadline, completion: completion)
   }
-
-  /// Rust setup flow drives `VAULT_SETUP_WORK_SAVE_*` when it owns the grant.
-  var rustOwnsSaveGrant: Bool { authorization == nil && authorizeSetup != nil }
-  var currentBiometricEnrollment: IOSVaultBiometrics.PendingEnrollment? { pendingBiometricEnrollment }
-
+  #endif
   func executeRustSetupWork(
     work: UInt32,
     input: IOSWalletBytes,
-    mode: IOSRecoverySession.Mode,
+    mode: IOSRecoveryMode,
     completion: @escaping (UInt32, Data) -> Void
   ) {
     precondition(Thread.isMainThread)
@@ -246,6 +241,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     }
   }
 
+  #if DEBUG
   private func begin(
     token: VaultNativeToken,
     proof: IOSVaultAnswers,
@@ -266,7 +262,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     terminal = completion
     return true
   }
-
+  #endif
   private func prepareSetupBiometrics(
     ready: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
@@ -281,7 +277,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       DispatchQueue.main.async {
         guard self.lifetime.isCurrent, self.use?.isCurrent == true, !self.closed else {
           self.running = false
-          self.finish(.failure(self.deferredPINFailure ?? .cancelled)); return
+          self.finish(.failure(.cancelled)); return
         }
         switch result {
         case .success(let enrollment):
@@ -323,13 +319,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     ready(.success(()))
   }
 
-  private func deferPINFailureOrFinish(_ failure: IOSVaultFailure) {
-    precondition(Thread.isMainThread)
-    guard running else { finish(.failure(failure)); return }
-    deferredPINFailure = failure
-    lifetime.revoke()
-  }
-
   func cancelSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     cancelRecovery(completion: completion)
   }
@@ -354,7 +343,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     closed = true
     lifetime.revoke()
     setupMethodBack = nil
-    firstPIN?.erase(); firstPIN = nil
     proof?.erase()
     let draft = token
     token = nil
@@ -393,92 +381,5 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         waiters.forEach { $0(cleanupResult) }
       }
     }
-  }
-}
-
-/// Records accepted native ownership before any synchronous rejection callback
-/// can close the editor. Rejected recovery cannot cancel another vault read.
-final class IOSRecoverySubmission {
-  private static let workBudget = IOSProtectedAction.setupSeconds
-  private let session: IOSRecoverySession
-  private let committer: IOSRecoveryCommitter
-  private let now: () -> TimeInterval
-  private var ownsCustody = false
-  private var acceptedWork = false
-  private(set) var completedPublication = false
-  private var closing = false
-  private var delivered = false
-  private var closed: Result<Void, IOSVaultFailure>?
-  private var closeWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
-
-  init(session: IOSRecoverySession, committer: IOSRecoveryCommitter,
-       now: @escaping () -> TimeInterval = IOSMonotonicClock.now) {
-    self.session = session
-    self.committer = committer
-    self.now = now
-  }
-
-  var ownsAcceptedWork: Bool { ownsCustody && !closing && !delivered }
-
-  func submit(accepted onAcceptedWork: (() -> Void)? = nil,
-              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) throws {
-    guard !closing, !delivered, !ownsCustody else { throw IOSVaultFailure.cancelled }
-    var admissionKnown = false
-    var early: Result<Void, IOSVaultFailure>?
-    func deliver(_ result: Result<Void, IOSVaultFailure>) {
-      guard !delivered else { return }
-      delivered = true
-      ownsCustody = false
-      if acceptedWork, case .success = result { completedPublication = true }
-      // Cancellation still joins the accepted worker. Preserve its actual
-      // publication receipt for the closing controller instead of discarding it.
-      guard !closing else { return }
-      completion(result)
-    }
-    func callback(_ result: Result<Void, IOSVaultFailure>) {
-      if admissionKnown { deliver(result) } else { early = result }
-    }
-    let workDeadline = now() + Self.workBudget
-    let accepted = try session.commit(confirmed: { token, answers in
-      committer.protectRecovery(token: token, answers: answers, deadline: workDeadline) { result in
-        callback(result)
-      }
-    }, restored: { token in
-      committer.completeRestoredDraft(
-        token: token,
-        deadline: workDeadline, completion: callback)
-    })
-    ownsCustody = accepted
-    acceptedWork = accepted
-    admissionKnown = true
-    if accepted { onAcceptedWork?() }
-    if let early { deliver(early) }
-  }
-
-  func cancel(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-    if let closed { completion(closed); return }
-    closeWaiters.append(completion)
-    guard !closing else { return }
-    closing = true
-    if ownsCustody {
-      ownsCustody = false
-      committer.cancelRecovery { self.finishClose($0) }
-    } else {
-      // Retire the draft first. Setup retirement calls Lock, which may
-      // invalidate its token before the native session can abort it.
-      session.close()
-      committer.cancelSetup { self.finishClose($0) }
-    }
-  }
-
-  private func finishClose(_ cleanup: Result<Void, IOSVaultFailure>) {
-    let erased = session.close()
-    let result: Result<Void, IOSVaultFailure>
-    if case .success = cleanup, case .success = erased { result = .success(()) }
-    else { result = .failure(.storage) }
-    closed = result
-    let callbacks = closeWaiters
-    closeWaiters.removeAll()
-    callbacks.forEach { $0(result) }
   }
 }

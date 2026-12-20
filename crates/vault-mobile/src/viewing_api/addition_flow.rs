@@ -445,8 +445,8 @@ where
             if !cleanup_if_poisoned()
                 && let Ok(mut owner) = healthy_lock()
             {
-                owner.addition.flow = None;
-                owner.session_control.report_cleanup_fault();
+                owner.flows.addition.flow = None;
+                owner.lifecycle.session_control.report_cleanup_fault();
             }
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
         }
@@ -455,11 +455,11 @@ where
 }
 
 pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u64, lock: bool) {
-    owner.addition.observe(event, now_ms, lock);
+    owner.flows.addition.observe(event, now_ms, lock);
 }
 
 pub(super) fn detached_locked(owner: &mut crate::viewing_api::ViewingOwner, now_ms: u64) -> bool {
-    let Some(flow) = owner.addition.flow.as_mut() else {
+    let Some(flow) = owner.flows.addition.flow.as_mut() else {
         return false;
     };
     flow.now_ms = now_ms;
@@ -474,7 +474,10 @@ pub(super) fn follow_locked(
     now_ms: u64,
     result: &mut VaultLifecycleResult,
 ) {
-    let ViewingOwner { addition, .. } = owner;
+    let ViewingOwner {
+        flows: crate::viewing_api::FlowOwners { addition, .. },
+        ..
+    } = owner;
     let Some(flow) = addition.flow.as_mut() else {
         return;
     };
@@ -522,7 +525,7 @@ pub(super) fn follow_locked(
 
 pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
     let now_ms = {
-        let Some(flow) = owner.addition.flow.as_mut() else {
+        let Some(flow) = owner.flows.addition.flow.as_mut() else {
             return;
         };
         if flow.ticket != ticket {
@@ -530,20 +533,20 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
         }
         flow.retired = true;
         if flow.phase.terminal() {
-            owner.addition.flow = None;
+            owner.flows.addition.flow = None;
             return;
         }
         if !flow.transfer_started {
             // Capacity only read the document; no selection permission moved.
-            owner.addition.flow = None;
+            owner.flows.addition.flow = None;
             return;
         }
         flow.now_ms
     };
     // Ending the registered ticket after the transfer started cannot prove
     // that the transferred permission or lock settled.
-    owner.session_control.report_cleanup_fault();
-    let Some(flow) = owner.addition.flow.as_mut() else {
+    owner.lifecycle.session_control.report_cleanup_fault();
+    let Some(flow) = owner.flows.addition.flow.as_mut() else {
         return;
     };
     if flow.ticket == ticket && flow.active() {
@@ -553,7 +556,7 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
         flow.unacked = false;
         flow.resend = false;
     }
-    owner.addition.flow = None;
+    owner.flows.addition.flow = None;
 }
 
 // ---------------------------------------------------------------------------
@@ -585,7 +588,9 @@ pub extern "C" fn vault_addition_begin(
             Ok(value) => value,
             Err(_) => return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal),
         };
-        if facts & VAULT_FACT_CLEANUP_FAULT != 0 || owner.session_control.cleanup_faulted() {
+        if facts & VAULT_FACT_CLEANUP_FAULT != 0
+            || owner.lifecycle.session_control.cleanup_faulted()
+        {
             return refused_result(VAULT_ADDITION_OUTCOME_STORAGE);
         }
         match admission::decide_start(&owner, facts) {
@@ -594,26 +599,30 @@ pub extern "C" fn vault_addition_begin(
             VAULT_ADMISSION_INACTIVE => return refused_result(VAULT_ADDITION_OUTCOME_INACTIVE),
             _ => return refused_result(VAULT_ADDITION_OUTCOME_BUSY),
         }
-        if !owner.private_work.live_kind(ticket, VAULT_WORK_CREDENTIAL) {
+        if !owner
+            .lifecycle
+            .private_work
+            .live_kind(ticket, VAULT_WORK_CREDENTIAL)
+        {
             return refused_result(VAULT_ADDITION_OUTCOME_STALE);
         }
-        if owner.addition.active()
-            || owner.extra_word.active()
-            || owner.operation.active()
-            || owner.biometric_settings.active()
-            || owner.presentation_write.active()
-            || owner.protected.slot_busy()
-            || owner.wallet_transition
-            || owner.wallet_addition.is_some()
+        if owner.flows.addition.active()
+            || owner.flows.extra_word.active()
+            || owner.flows.operation.active()
+            || owner.settings.biometric_settings.active()
+            || owner.settings.presentation_write.active()
+            || owner.flows.protected.slot_busy()
+            || owner.selection.wallet_transition
+            || owner.selection.wallet_addition.is_some()
         {
             return refused_result(VAULT_ADDITION_OUTCOME_BUSY);
         }
-        if owner.wallet.is_none() {
+        if owner.selection.wallet.is_none() {
             return refused_result(VAULT_ADDITION_OUTCOME_STALE);
         }
         let flow = AdditionFlow::new(ticket, painted != 0, deadline_ms, now_ms);
         let result = result_for(&flow, VAULT_ADDITION_OUTCOME_NONE, now_ms);
-        owner.addition.flow = Some(flow);
+        owner.flows.addition.flow = Some(flow);
         result
     })
 }
@@ -625,6 +634,7 @@ pub extern "C" fn vault_addition_snapshot(ticket: u64) -> VaultAdditionSnapshot 
             return VaultAdditionSnapshot::default();
         };
         owner
+            .flows
             .addition
             .flow
             .as_ref()
@@ -687,9 +697,13 @@ pub extern "C" fn vault_addition_step(
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
             let ViewingOwner {
-                addition,
-                private_work,
-                session_control,
+                lifecycle:
+                    crate::viewing_api::SessionLifecycle {
+                        private_work,
+                        session_control,
+                        ..
+                    },
+                flows: crate::viewing_api::FlowOwners { addition, .. },
                 ..
             } = &mut *owner;
             let live = private_work.live(ticket);
@@ -764,9 +778,13 @@ pub extern "C" fn vault_addition_step(
                         return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
                     };
                     let ViewingOwner {
-                        addition,
-                        private_work,
-                        session_control,
+                        lifecycle:
+                            crate::viewing_api::SessionLifecycle {
+                                private_work,
+                                session_control,
+                                ..
+                            },
+                        flows: crate::viewing_api::FlowOwners { addition, .. },
                         ..
                     } = &mut *owner;
                     let live = private_work.live(ticket);
@@ -824,8 +842,8 @@ pub extern "C" fn vault_addition_step(
                         return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
                     };
                     let ViewingOwner {
-                        addition,
-                        private_work,
+                        lifecycle: crate::viewing_api::SessionLifecycle { private_work, .. },
+                        flows: crate::viewing_api::FlowOwners { addition, .. },
                         ..
                     } = &mut *owner;
                     let live = private_work.live(ticket);
@@ -857,8 +875,11 @@ pub extern "C" fn vault_addition_step(
                         return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
                     };
                     let ViewingOwner {
-                        addition,
-                        session_control,
+                        lifecycle:
+                            crate::viewing_api::SessionLifecycle {
+                                session_control, ..
+                            },
+                        flows: crate::viewing_api::FlowOwners { addition, .. },
                         ..
                     } = &mut *owner;
                     let Some(flow) = addition.flow.as_mut().filter(|flow| flow.ticket == ticket)
@@ -932,6 +953,7 @@ pub extern "C" fn vault_addition_cancel(ticket: u64, now_ms: u64) -> VaultLifecy
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
         };
         let Some(flow) = owner
+            .flows
             .addition
             .flow
             .as_mut()
@@ -960,6 +982,7 @@ pub extern "C" fn vault_addition_ack(
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
             let Some(flow) = owner
+                .flows
                 .addition
                 .flow
                 .as_mut()
@@ -980,8 +1003,8 @@ pub extern "C" fn vault_addition_ack(
         if !cleanup_if_poisoned()
             && let Ok(mut owner) = healthy_lock()
         {
-            owner.addition.flow = None;
-            owner.session_control.report_cleanup_fault();
+            owner.flows.addition.flow = None;
+            owner.lifecycle.session_control.report_cleanup_fault();
         }
         VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal)
     })
@@ -1010,8 +1033,11 @@ pub extern "C" fn vault_addition_effects_done(
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
         };
         let ViewingOwner {
-            addition,
-            session_control,
+            lifecycle:
+                crate::viewing_api::SessionLifecycle {
+                    session_control, ..
+                },
+            flows: crate::viewing_api::FlowOwners { addition, .. },
             ..
         } = &mut *owner;
         let Some(flow) = addition.flow.as_mut().filter(|flow| flow.ticket == ticket) else {

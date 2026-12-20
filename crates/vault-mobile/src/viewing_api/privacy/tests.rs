@@ -129,7 +129,14 @@ fn state_is_derived_from_rust_lock_and_os_inventory_not_an_open_hint() {
     assert_eq!(locking.state, State::LockUnconfirmed as u32);
     let fault = call(OBSERVE, bound.owner, NATIVE_FAULT, None);
     assert_eq!(fault.state, State::Unavailable as u32);
-    assert!(owner().lock().unwrap().session_control.lock_pending());
+    assert!(
+        owner()
+            .lock()
+            .unwrap()
+            .lifecycle
+            .session_control
+            .lock_pending()
+    );
 }
 
 #[test]

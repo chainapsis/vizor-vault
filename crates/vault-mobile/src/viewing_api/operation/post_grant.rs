@@ -33,7 +33,7 @@ struct AuthorizedReadGrant {
 impl Drop for AuthorizedReadGrant {
     fn drop(&mut self) {
         if let Ok(mut owner) = healthy_lock()
-            && let Some(flow) = owner.operation.current_mut(self.ticket)
+            && let Some(flow) = owner.flows.operation.current_mut(self.ticket)
         {
             flow.post_grant_read = false;
         }
@@ -53,7 +53,7 @@ fn begin_phrase_word_view(ticket: u64, payload: &[u8], now_ms: u64) -> VaultNati
         return VaultNativeStatus::Internal;
     };
     let revision = {
-        let Some(flow) = owner.operation.current(ticket) else {
+        let Some(flow) = owner.flows.operation.current(ticket) else {
             return VaultNativeStatus::InvalidHandle;
         };
         if flow.kind != VAULT_CREDENTIAL_KIND_PHRASE_VIEW
@@ -63,12 +63,13 @@ fn begin_phrase_word_view(ticket: u64, payload: &[u8], now_ms: u64) -> VaultNati
         {
             return VaultNativeStatus::ViewingStale;
         }
-        if owner.words.view_for(ticket).is_some() {
+        if owner.flows.words.view_for(ticket).is_some() {
             return VaultNativeStatus::ViewingStale;
         }
         flow.revision
     };
     let generation = match owner
+        .flows
         .words
         .open(ticket, revision, SETUP_BORROW_KIND_PHRASE, 0)
     {
@@ -81,8 +82,13 @@ fn begin_phrase_word_view(ticket: u64, payload: &[u8], now_ms: u64) -> VaultNati
             return VaultNativeStatus::Internal;
         }
     };
-    if owner.words.consume(ticket, revision, generation).is_err()
+    if owner
+        .flows
+        .words
+        .consume(ticket, revision, generation)
+        .is_err()
         || !owner
+            .flows
             .words
             .open_at(ticket, revision, SETUP_BORROW_KIND_PHRASE)
     {
@@ -125,8 +131,8 @@ pub(super) unsafe fn authorized_read(
         let Ok(mut owner) = healthy_lock() else {
             return empty_work(VaultNativeStatus::Internal);
         };
-        let live = owner.private_work.live(ticket);
-        let Some(flow) = owner.operation.current_mut(ticket) else {
+        let live = owner.lifecycle.private_work.live(ticket);
+        let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return empty_work(VaultNativeStatus::InvalidHandle);
         };
         flow.now_ms = now_ms;
@@ -186,8 +192,8 @@ pub(super) unsafe fn authorized_read(
         let Ok(owner) = healthy_lock() else {
             return empty_work(VaultNativeStatus::Internal);
         };
-        let live = owner.private_work.live(ticket);
-        let Some(flow) = owner.operation.current(ticket) else {
+        let live = owner.lifecycle.private_work.live(ticket);
+        let Some(flow) = owner.flows.operation.current(ticket) else {
             return empty_work(VaultNativeStatus::ViewingStale);
         };
         if !live
@@ -218,6 +224,7 @@ pub(super) unsafe fn authorized_read(
 pub(crate) fn phrase_borrow_for_test(ticket: u64) -> Option<(u32, u32, u32)> {
     let owner = healthy_lock().ok()?;
     owner
+        .flows
         .words
         .view_for(ticket)
         .map(|view| (view.kind, view.round, view.revision))

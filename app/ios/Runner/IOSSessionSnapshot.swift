@@ -33,7 +33,7 @@ struct IOSSessionSnapshot {
   static func decode(_ result: VaultSessionSnapshotResult) -> [String: Any]? {
     guard result.status == 0, result.revision > 0, result.revision <= UInt64(Int64.max),
           (1...4).contains(result.selection), result.hidden <= 3, result.fault <= 1,
-          result.flags & ~UInt32(3) == 0,
+          result.flags & ~(3 | VAULT_SNAPSHOT_RUST_OPERATION_ACTIVE | VAULT_SNAPSHOT_PRIVATE_PRESENTATION) == 0,
           result.kind == 0 || (result.selection == 2 && result.fault == 0),
           result.kind != 1 || result.hidden == 0,
           result.kind != 2 || result.hidden == 2,

@@ -112,7 +112,7 @@ fn snapshot_packet(env: &JNIEnv<'_>, payload: &[u8]) -> jbyteArray {
 // Setup owner.
 // ---------------------------------------------------------------------------
 
-fn setup_snapshot_bytes(value: crate::VaultSetupSnapshot) -> [u8; 80] {
+fn setup_snapshot_bytes(value: crate::VaultSetupSnapshot) -> [u8; 92] {
     value.android_packet()
 }
 
@@ -285,16 +285,20 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_setupWork<'local>
     ticket: jlong,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let value = match catch_unwind(AssertUnwindSafe(|| crate::vault_setup_work(ticket as u64)))
-        {
+        let value = match catch_unwind(AssertUnwindSafe(|| {
+            crate::viewing_api::setup_flow::android_work(ticket as u64)
+        })) {
             Ok(value) => value,
-            Err(_) => crate::VaultSetupWork {
-                status: VaultNativeStatus::Internal,
-                work: 0,
-                revision: 0,
-                reserved: 0,
-                bytes: VaultMobileBuffer::empty(),
-            },
+            Err(_) => {
+                crate::viewing_api::setup_flow::android_panic_lock();
+                crate::VaultSetupWork {
+                    status: VaultNativeStatus::Internal,
+                    work: 0,
+                    revision: 0,
+                    reserved: 0,
+                    bytes: VaultMobileBuffer::empty(),
+                }
+            }
         };
         work_packet(
             &env,
@@ -790,4 +794,29 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_additionEffectsDo
         lifecycle_result(&env, &result)
     }))
     .unwrap_or_else(|_| invalid_lifecycle(&env))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_setupSave<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    ticket: jlong,
+    revision: jint,
+    work: jint,
+    root: JByteArray<'local>,
+    os: JByteArray<'local>,
+) -> jbyteArray {
+    use crate::viewing_api::setup_flow;
+    catch_unwind(AssertUnwindSafe(|| {
+        let root = bounded_array(&env, &root, 64).ok()?;
+        let os = bounded_array(&env, &os, 24).ok()?;
+        let reply =
+            setup_flow::execute_save(ticket as u64, revision as u32, work as u32, &root, &os)?;
+        Some(raw_packet(&env, &reply))
+    }))
+    .unwrap_or_else(|_| {
+        setup_flow::android_panic_lock();
+        None
+    })
+    .unwrap_or(ptr::null_mut())
 }

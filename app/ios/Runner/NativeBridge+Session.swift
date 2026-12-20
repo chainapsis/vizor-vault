@@ -7,31 +7,9 @@ extension NativeBridge {
   struct SessionAccess { fileprivate init() {} }
   private var session: SessionContext { sessionContext(SessionAccess()) }
 
-  private enum EntrySelectionFence: Equatable {
-    case selected(IOSWalletSelectionSession)
-    case absent
-    case unavailable
-  }
-
-  private func readEntrySelectionFence() -> EntrySelectionFence {
-    do {
-      #if DEBUG
-      if let testEntrySelectionSession { return .selected(try testEntrySelectionSession()) }
-      #endif
-      return .selected(try session.multiWallet.selectionSession())
-    } catch IOSVaultFailure.cancelled { return .absent }
-    catch { return .unavailable }
-  }
-
   func installCredentialCover(_: SessionCall) {
     precondition(Thread.isMainThread)
     session.privacyCover.require(republish: true)
-  }
-
-  private func credentialPresentationFailed() {
-    session.multiWalletCleanupFault = true
-    session.privacyCover.require(selectionChanged: true)
-    NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
   }
 
   func publishMultiWalletRetirement(_: SessionCall, publicFramePainted: Bool = false) {

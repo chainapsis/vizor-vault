@@ -167,10 +167,13 @@ fn exhausted_signed_ticket_range_does_not_reissue_the_last_ticket() {
     let _guard = crate::lock_process_owner_for_test();
     let previous = {
         let mut viewing = owner().lock().unwrap();
-        std::mem::replace(&mut viewing.private_work.last_ticket, i64::MAX as u64)
+        std::mem::replace(
+            &mut viewing.lifecycle.private_work.last_ticket,
+            i64::MAX as u64,
+        )
     };
     let ticket = vault_work_begin(VAULT_WORK_ADDRESS_SCAN);
-    owner().lock().unwrap().private_work.last_ticket = previous;
+    owner().lock().unwrap().lifecycle.private_work.last_ticket = previous;
     assert_eq!(ticket, 0);
     assert_eq!(vault_work_pending(), 0);
 }
@@ -301,13 +304,13 @@ fn poisoned_secret_cleanup_preserves_registered_work_and_fault_receipts() {
     assert!(super::super::cleanup_if_poisoned());
     assert!(super::super::cleanup_if_poisoned());
     let viewing = super::super::cleanup_lock();
-    assert_eq!(viewing.private_work.pending.len(), 1);
-    assert_eq!(viewing.private_work.pending[0].ticket, ticket);
+    assert_eq!(viewing.lifecycle.private_work.pending.len(), 1);
+    assert_eq!(viewing.lifecycle.private_work.pending[0].ticket, ticket);
     assert_eq!(
-        viewing.private_work.pending[0].kind,
+        viewing.lifecycle.private_work.pending[0].kind,
         VAULT_WORK_ADDRESS_SCAN
     );
-    assert_eq!(viewing.session_control.cleanup_faults(), ADDRESS);
+    assert_eq!(viewing.lifecycle.session_control.cleanup_faults(), ADDRESS);
     drop(viewing);
     assert_eq!(vault_work_faults(), u32::MAX);
     assert_eq!(vault_work_begin(VAULT_WORK_ADDRESS_SCAN), 0);

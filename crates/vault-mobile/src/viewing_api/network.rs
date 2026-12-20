@@ -134,10 +134,10 @@ pub(super) struct ViewingNetworkState {
 
 pub(super) fn cache_installed(owner: &mut ViewingOwner) {
     if let (Some(custody_generation), Some(identity)) = (
-        owner.network.active_custody_generation,
-        owner.base_ready.as_ref(),
+        owner.flows.network.active_custody_generation,
+        owner.selection.base_ready.as_ref(),
     ) {
-        owner.network.caches[index(selected_network())] = Some(CachedBase {
+        owner.flows.network.caches[index(selected_network())] = Some(CachedBase {
             custody_generation,
             identity: Arc::clone(identity),
         });
@@ -146,34 +146,41 @@ pub(super) fn cache_installed(owner: &mut ViewingOwner) {
 
 pub(super) fn expire_pending(owner: &mut ViewingOwner) {
     if owner
+        .flows
         .network
         .authorization
         .as_ref()
         .is_some_and(|authorization| !authorization_is_current(owner, authorization))
     {
-        owner.network.expired = owner.network.authorization.take().map(|value| value.token);
+        owner.flows.network.expired = owner
+            .flows
+            .network
+            .authorization
+            .take()
+            .map(|value| value.token);
     }
-    if let Some(pending) = owner.network.pending.as_mut()
+    if let Some(pending) = owner.flows.network.pending.as_mut()
         && pending.opened_at.elapsed() >= INSTALL_TIMEOUT
     {
         pending.cancelled = true;
         if !pending.preparing {
-            owner.network.expired = owner.network.pending.take().map(|value| value.token);
+            owner.flows.network.expired =
+                owner.flows.network.pending.take().map(|value| value.token);
         }
     }
 }
 
 pub(super) fn mutation_pending(owner: &ViewingOwner) -> bool {
-    owner.network.pending.is_some()
+    owner.flows.network.pending.is_some()
 }
 
 pub(super) fn invalidate_active(owner: &mut ViewingOwner) {
-    owner.network.caches = [None, None];
-    owner.network.active_custody_generation = None;
-    if let Some(pending) = owner.network.pending.as_mut() {
+    owner.flows.network.caches = [None, None];
+    owner.flows.network.active_custody_generation = None;
+    if let Some(pending) = owner.flows.network.pending.as_mut() {
         pending.cancelled = true;
         if !pending.preparing {
-            owner.network.pending = None;
+            owner.flows.network.pending = None;
         }
     }
 }
@@ -257,14 +264,15 @@ pub unsafe extern "C" fn vault_network_bind_current(
             .try_into()
             .expect("validated generation length");
         if owner
+            .flows
             .network
             .active_custody_generation
             .is_some_and(|old| old != bytes)
-            && owner.base_ready.is_some()
+            && owner.selection.base_ready.is_some()
         {
             return VaultNativeStatus::ViewingStale;
         }
-        owner.network.active_custody_generation = Some(bytes);
+        owner.flows.network.active_custody_generation = Some(bytes);
         cache_installed(&mut owner);
         VaultNativeStatus::Ok
     })
@@ -272,16 +280,16 @@ pub unsafe extern "C" fn vault_network_bind_current(
 }
 
 fn quiescent(owner: &ViewingOwner, session: &SessionOwner) -> Result<(), VaultNativeStatus> {
-    if owner.round.worker_faulted() {
+    if owner.scans.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
     if vault_api::has_draft(Instant::now())
-        || owner.pending.is_some()
-        || owner.pending_hidden.is_some()
-        || owner.closing_hidden.is_some()
-        || owner.round.closing.is_some()
-        || owner.export_worker_claims != 0
-        || owner.round.worker_count() != 0
+        || owner.selection.pending.is_some()
+        || owner.selection.pending_hidden.is_some()
+        || owner.selection.closing_hidden.is_some()
+        || owner.scans.round.closing.is_some()
+        || owner.selection.export_worker_claims != 0
+        || owner.scans.round.worker_count() != 0
     {
         return Err(VaultNativeStatus::Pending);
     }
@@ -299,7 +307,7 @@ fn quiescent(owner: &ViewingOwner, session: &SessionOwner) -> Result<(), VaultNa
 /// A hidden vault never spans a network switch: close it first. Passphrase
 /// opening refuses while a switch is pending, so the two never overlap.
 fn refuse_hidden(owner: &ViewingOwner) -> Result<(), VaultNativeStatus> {
-    if owner.active_hidden.is_some() {
+    if owner.selection.active_hidden.is_some() {
         return Err(VaultNativeStatus::BindingMismatch);
     }
     Ok(())
@@ -308,9 +316,9 @@ fn refuse_hidden(owner: &ViewingOwner) -> Result<(), VaultNativeStatus> {
 fn authorization_is_current(owner: &ViewingOwner, authorization: &SwitchAuthorization) -> bool {
     selected_network() == NetworkId::Mainnet
         && authorization.source_epoch == activation_epoch()
-        && authorization.source_generation == owner.generation
-        && authorization.source_wallet_epoch == owner.wallet_epoch
-        && owner.network.active_custody_generation == Some(authorization.custody_generation)
+        && authorization.source_generation == owner.selection.generation
+        && authorization.source_wallet_epoch == owner.selection.wallet_epoch
+        && owner.flows.network.active_custody_generation == Some(authorization.custody_generation)
         && authorization.opened_at.elapsed() < INSTALL_TIMEOUT
 }
 
@@ -338,22 +346,22 @@ pub unsafe extern "C" fn vault_network_authorization_begin(
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         quiescent(&owner, &session)?;
         refuse_hidden(&owner)?;
-        if mutation_pending(&owner) || owner.network.authorization.is_some() {
+        if mutation_pending(&owner) || owner.flows.network.authorization.is_some() {
             return Err(VaultNativeStatus::Pending);
         }
-        if owner.wallet.is_none()
-            || owner.base_ready.is_none()
-            || owner.network.active_custody_generation != Some(generation)
+        if owner.selection.wallet.is_none()
+            || owner.selection.base_ready.is_none()
+            || owner.flows.network.active_custody_generation != Some(generation)
         {
             return Err(VaultNativeStatus::BindingMismatch);
         }
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
-        owner.network.authorization = Some(SwitchAuthorization {
+        owner.flows.network.authorization = Some(SwitchAuthorization {
             token: Zeroizing::new(token.bytes),
             opened_at: Instant::now(),
             source_epoch: activation_epoch(),
-            source_generation: owner.generation,
-            source_wallet_epoch: owner.wallet_epoch,
+            source_generation: owner.selection.generation,
+            source_wallet_epoch: owner.selection.wallet_epoch,
             custody_generation: generation,
             verified: false,
         });
@@ -377,6 +385,7 @@ pub(crate) fn capture_switch_authorization(
 ) -> Result<NetworkSwitchAuthorization, VaultNativeStatus> {
     let owner = healthy_lock()?;
     let authorization = owner
+        .flows
         .network
         .authorization
         .as_ref()
@@ -396,6 +405,7 @@ pub(crate) fn capture_switch_authorization(
 pub(crate) fn authorize_switch(proof: NetworkSwitchAuthorization) -> Result<(), VaultNativeStatus> {
     let mut owner = healthy_lock()?;
     let authorization = owner
+        .flows
         .network
         .authorization
         .as_ref()
@@ -408,6 +418,7 @@ pub(crate) fn authorize_switch(proof: NetworkSwitchAuthorization) -> Result<(), 
         return Err(VaultNativeStatus::InvalidLease);
     }
     owner
+        .flows
         .network
         .authorization
         .as_mut()
@@ -421,6 +432,7 @@ fn check_pending<'a>(
     token: &VaultNativeToken,
 ) -> Result<&'a PendingSwitch, VaultNativeStatus> {
     let pending = owner
+        .flows
         .network
         .pending
         .as_ref()
@@ -429,10 +441,10 @@ fn check_pending<'a>(
         return Err(VaultNativeStatus::InvalidLease);
     }
     if pending.cancelled
-        || owner.session_control.lock_pending()
+        || owner.lifecycle.session_control.lock_pending()
         || pending.source_epoch != ACTIVATION_EPOCH.load(Ordering::Acquire)
-        || pending.source_generation != owner.generation
-        || pending.source_wallet_epoch != owner.wallet_epoch
+        || pending.source_generation != owner.selection.generation
+        || pending.source_wallet_epoch != owner.selection.wallet_epoch
     {
         return Err(VaultNativeStatus::ViewingStale);
     }
@@ -475,24 +487,24 @@ pub(super) fn complete_wallet_removal(transition: Option<u64>) -> VaultNativeSta
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     catch_unwind(|| {
         let mut owner = healthy_lock()?;
-        if owner.session_control.lock_or_fault()
-            || owner.wallet.is_some()
-            || owner.wallet_transition != transition.is_some()
-            || transition.is_some_and(|epoch| owner.wallet_epoch != epoch)
+        if owner.lifecycle.session_control.lock_or_fault()
+            || owner.selection.wallet.is_some()
+            || owner.selection.wallet_transition != transition.is_some()
+            || transition.is_some_and(|epoch| owner.selection.wallet_epoch != epoch)
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         quiescent(&owner, &session)?;
-        if owner.base_ready.is_some()
-            || owner.active_hidden.is_some()
-            || owner.network.pending.is_some()
-            || owner.network.caches.iter().any(Option::is_some)
-            || owner.network.active_custody_generation.is_some()
+        if owner.selection.base_ready.is_some()
+            || owner.selection.active_hidden.is_some()
+            || owner.flows.network.pending.is_some()
+            || owner.flows.network.caches.iter().any(Option::is_some)
+            || owner.flows.network.active_custody_generation.is_some()
             || !session.is_idle()
-            || owner.round.accepted.is_some()
-            || owner.round.closing.is_some()
+            || owner.scans.round.accepted.is_some()
+            || owner.scans.round.closing.is_some()
         {
             return Err(VaultNativeStatus::Pending);
         }
@@ -500,13 +512,14 @@ pub(super) fn complete_wallet_removal(transition: Option<u64>) -> VaultNativeSta
             .load(Ordering::Acquire)
             .checked_add(1)
             .ok_or(VaultNativeStatus::ResourceLimit)?;
-        owner.generation = owner
+        owner.selection.generation = owner
+            .selection
             .generation
             .checked_add(1)
             .ok_or(VaultNativeStatus::ResourceLimit)?;
         ACTIVE_NETWORK.store(NetworkId::Mainnet as u8, Ordering::Release);
         ACTIVATION_EPOCH.store(epoch, Ordering::Release);
-        owner.wallet_transition = false;
+        owner.selection.wallet_transition = false;
         Ok(VaultNativeStatus::Ok)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal))
@@ -539,12 +552,12 @@ fn begin_with_verified_fixture_at(
     let proof = if target == NetworkId::Testnet as u32 {
         let mut owner = owner().lock().unwrap();
         let token = random_handle().unwrap();
-        owner.network.authorization = Some(SwitchAuthorization {
+        owner.flows.network.authorization = Some(SwitchAuthorization {
             token: Zeroizing::new(token.bytes),
             opened_at,
             source_epoch: activation_epoch(),
-            source_generation: owner.generation,
-            source_wallet_epoch: owner.wallet_epoch,
+            source_generation: owner.selection.generation,
+            source_wallet_epoch: owner.selection.wallet_epoch,
             custody_generation: *generation,
             verified: true,
         });

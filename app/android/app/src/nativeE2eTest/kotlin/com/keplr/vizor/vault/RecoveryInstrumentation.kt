@@ -231,7 +231,7 @@ class RecoveryInstrumentation : Instrumentation() {
         cameraViewCase = arguments?.getString("cameraCase")
         if (cameraViewPath) {
             check(cameraViewCase in setOf(
-                "unified_address_start_to_result", "direct_address_check", "direct_signing_scan_hidden_ack",
+                "linked_setup", "linked_lifecycle", "unified_address_start_to_result", "direct_address_check", "direct_signing_scan_hidden_ack",
                 "multipart_request_scan_ready", "ingress_opens_only_at_active", "non_ascii_then_good_scan",
                 "kelvin_then_good_scan", "dotted_i_then_good_scan", "pause_frame_resume",
                 "failed_close_covered_fault", "second_scan_same_process", "resume_refused_start",
@@ -6268,11 +6268,21 @@ class RecoveryInstrumentation : Instrumentation() {
         currentActivity = activity
         waitForIdleSync()
         stage = "camera-view public fixture restoration"
+        report.putString("cameraViewCase", checkNotNull(cameraViewCase))
+        if (cameraViewCase == "linked_setup") {
+            awaitFlutterScreen(FlutterScreenId.WELCOME)
+            check(activity.lastInventoryState == VaultInventoryState.EMPTY)
+            LinkedLifecycleTest.run(this, activity, report, beforeUnlock = true)
+            report.putString("cameraViewResult", "pass")
+            finish(Activity.RESULT_OK, report)
+            return
+        }
         preparePublicWallet(activity)
         awaitLockedHome()
-        report.putString("cameraViewCase", checkNotNull(cameraViewCase))
         stage = "camera-view ${cameraViewCase}"
-        CameraViewDeviceLane(this, activity).run(checkNotNull(cameraViewCase))
+        if (cameraViewCase == "linked_lifecycle") {
+            LinkedLifecycleTest.run(this, activity, report, beforeUnlock = false)
+        } else CameraViewDeviceLane(this, activity).run(checkNotNull(cameraViewCase))
         report.putString("cameraViewResult", "pass")
         finish(Activity.RESULT_OK, report)
     }

@@ -19,7 +19,7 @@ internal data class SessionSnapshot(
             val status = b.status; val selection = b.selection; val hidden = b.hidden; val fault = b.fault
             val revision = b.revision; val generation = b.generation.toULong(); val kind = b.kind; val flags = b.flags
             if (status != 0 || selection !in 1..4 || hidden !in 0..3 || fault !in 0..1 ||
-                revision <= 0 || kind !in 0..2 || (kind == 0) != (generation == 0uL) || flags and 3.inv() != 0 ||
+                revision <= 0 || kind !in 0..2 || (kind == 0) != (generation == 0uL) || flags and (3 or SnapshotFlag.RUST_OPERATION_ACTIVE or SnapshotFlag.PRIVATE_PRESENTATION).inv() != 0 ||
                 kind != 0 && (selection != 2 || fault != 0) || kind == 1 && hidden != 0 || kind == 2 && hidden != 2) return null
             return SessionSnapshot(selection, hidden, fault, revision, generation, kind, flags)
         }

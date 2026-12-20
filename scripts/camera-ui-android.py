@@ -21,6 +21,7 @@ LOCK_TIMEOUT_SECONDS = 30 * 60
 PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 INSTRUMENTATION = TEST_PACKAGE + "/com.keplr.vizor.vault.RecoveryInstrumentation"
+LINKED_CASES = {"linked_setup": 1, "linked_lifecycle": 4}
 CASES = (
     "unified_address_start_to_result",
     "direct_address_check",
@@ -153,6 +154,8 @@ def parse_result(case: str, raw: str, returncode: int, timed_out: bool) -> tuple
         details = [line for line in result_lines if line.startswith("INSTRUMENTATION_RESULT: stream=")]
         return False, (details[0].removeprefix("INSTRUMENTATION_RESULT: stream=")[:240]
                        if details else "missing case result")
+    if case in LINKED_CASES and f"INSTRUMENTATION_RESULT: linkedTests={LINKED_CASES[case]}" not in result_lines:
+        return False, "missing linked lifecycle tests"
     if "INSTRUMENTATION_RESULT: cameraViewResult=pass" not in result_lines:
         return False, "case did not report pass"
     return True, ""
@@ -164,7 +167,7 @@ def run_case(adb: Path, serial: str, case: str, output: Path) -> tuple[bool, str
     command_line = [
         str(adb), "-s", serial, "shell", "am", "instrument", "-r", "-w",
         "-e", "lane", "camera-view", "-e", "cameraCase", case,
-        "-e", "preseededWallet", "true", INSTRUMENTATION,
+        "-e", "preseededWallet", "false" if case == "linked_setup" else "true", INSTRUMENTATION,
     ]
     log = case_dir / "instrumentation.log"
     started = time.time()
@@ -197,7 +200,10 @@ def main() -> int:
     parser.add_argument("--app-apk", type=Path, help="prebuilt E2E app APK; skips Gradle when both APKs are given")
     parser.add_argument("--test-apk", type=Path, help="prebuilt E2E test APK")
     parser.add_argument("--copy-apks", action="store_true")
+    parser.add_argument("--linked-lifecycle", action="store_true",
+                        help="run the JNI lifecycle suite in separate empty and unlocked fixture processes")
     args = parser.parse_args()
+    cases = tuple(LINKED_CASES) if args.linked_lifecycle else CASES
     if not re.fullmatch(r"emulator-[0-9]+", args.serial):
         parser.error("explicit emulator required")
 
@@ -219,7 +225,7 @@ def main() -> int:
             lock.acquire()
         except LOCKS["DeviceLockTimeout"]:
             print("camera-ui-android: UI device lock wait timed out", file=sys.stderr)
-            for case in CASES:
+            for case in cases:
                 print(f"NOT_RUN {case}")
             return 1
         adb = find_adb()
@@ -229,20 +235,20 @@ def main() -> int:
         if run_adb(adb, args.serial, ["shell", "pm", "clear", PACKAGE], timeout=60).stdout.strip() != "Success":
             raise AdapterError("failed to clear camera fixture data")
         run_adb(adb, args.serial, ["shell", "pm", "grant", PACKAGE, "android.permission.CAMERA"], timeout=60)
-        for case in CASES:
+        for case in cases:
             ok, reason = run_case(adb, args.serial, case, output)
             lines.append((case, "PASS" if ok else "FAIL"))
             if reason:
                 print(f"  {case}: {reason}", file=sys.stderr)
         for case, state in lines:
             print(f"{state} {case}")
-        return 0 if len(lines) == len(CASES) and all(state == "PASS" for _, state in lines) else 1
+        return 0 if len(lines) == len(cases) and all(state == "PASS" for _, state in lines) else 1
     except (LOCKS["DeviceLockError"], AdapterError, OSError, subprocess.SubprocessError, ValueError) as error:
         print(f"camera-ui-android preflight failed: {error}", file=sys.stderr)
         done = {case for case, _ in lines}
         for case, state in lines:
             print(f"{state} {case}")
-        for case in CASES:
+        for case in cases:
             if case not in done:
                 print(f"NOT_RUN {case}")
         return 1

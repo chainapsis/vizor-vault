@@ -5,11 +5,11 @@ const FRONT: u32 = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
 
 fn clean_for(platform: Platform) {
     let mut state = owner().lock().unwrap();
-    state.camera_permission = CameraPermission {
+    state.scans.camera_permission = CameraPermission {
         platform,
         ..CameraPermission::default()
     };
-    state.auto_lock = AutoLock::default();
+    state.lifecycle.auto_lock = AutoLock::default();
     drop(state);
     let result = vault_lifecycle_event(LIFECYCLE_ACTIVE, 0, FRONT, 0);
     assert_eq!(result.status, VaultNativeStatus::Ok);
@@ -49,11 +49,12 @@ fn begin(now: u64) -> (u64, VaultLifecycleResult) {
     assert_ne!(result.scan_commands() & SCAN_SIGNAL_PERMISSION_CHANGED, 0);
     let snapshot = vault_permission_snapshot(0);
     assert_ne!(snapshot.ticket, 0);
-    let expected_phase = if owner().lock().unwrap().camera_permission.platform == Platform::Ios {
-        VAULT_PERMISSION_PHASE_PROMPT
-    } else {
-        VAULT_PERMISSION_PHASE_ARM
-    };
+    let expected_phase =
+        if owner().lock().unwrap().scans.camera_permission.platform == Platform::Ios {
+            VAULT_PERMISSION_PHASE_PROMPT
+        } else {
+            VAULT_PERMISSION_PHASE_ARM
+        };
     assert_eq!(snapshot.phase, expected_phase);
     assert_eq!(snapshot.outcome, 0);
     assert!((REQUEST_CODE_START..=REQUEST_CODE_END).contains(&snapshot.request_code));

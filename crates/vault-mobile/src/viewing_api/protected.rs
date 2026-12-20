@@ -36,6 +36,8 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+pub(super) mod core;
+
 use super::{
     ViewingOwner,
     admission::{
@@ -566,7 +568,7 @@ impl ProtectedSlot {
     /// itself instead of waiting for ever.
     pub(in crate::viewing_api) fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
         let (should_close_hidden, changed, timeout_lock) = {
-            let Some(entry) = owner.protected.entry.as_mut() else {
+            let Some(entry) = owner.flows.protected.entry.as_mut() else {
                 return false;
             };
             entry.last_now_ms = now_ms;
@@ -594,13 +596,13 @@ impl ProtectedSlot {
             }
         };
         if timeout_lock {
-            owner.session_control.request_lock();
-            owner.protected.lock_requested = true;
+            owner.lifecycle.session_control.request_lock();
+            owner.flows.protected.lock_requested = true;
         }
         if should_close_hidden {
             // Do not ask admission: same close path as background retirement.
             let closed = session::request_close_locked(owner, now_ms);
-            if let Some(entry) = owner.protected.entry.as_mut()
+            if let Some(entry) = owner.flows.protected.entry.as_mut()
                 && matches!(closed, Ok((_, true)))
             {
                 entry.hidden_closing = true;
@@ -614,16 +616,16 @@ impl ProtectedSlot {
     pub(super) fn observe(owner: &mut ViewingOwner, event: AutoLockEvent, now_ms: u64, lock: bool) {
         // F5: the extra hidden-close wait applies only while a hidden context is
         // still open, pending or closing, never to a later unrelated event.
-        if owner.active_hidden.is_none()
-            && owner.pending_hidden.is_none()
-            && owner.closing_hidden.is_none()
-            && owner.locked_hidden_close.is_none()
-            && let Some(entry) = owner.protected.entry.as_mut()
+        if owner.selection.active_hidden.is_none()
+            && owner.selection.pending_hidden.is_none()
+            && owner.selection.closing_hidden.is_none()
+            && owner.selection.locked_hidden_close.is_none()
+            && let Some(entry) = owner.flows.protected.entry.as_mut()
         {
             entry.hidden_closing = false;
         }
         let changed = {
-            let Some(entry) = owner.protected.entry.as_mut() else {
+            let Some(entry) = owner.flows.protected.entry.as_mut() else {
                 return;
             };
             entry.last_now_ms = now_ms;
@@ -642,7 +644,7 @@ impl ProtectedSlot {
                             entry.intent,
                             VAULT_PROTECTED_INTENT_NETWORK_SWITCH
                                 | VAULT_PROTECTED_INTENT_ROUND_SIGN
-                        ) || owner.reveal.keeps_on_inactive(entry.ticket)
+                        ) || owner.flows.reveal.keeps_on_inactive(entry.ticket)
                         {
                             false
                         } else {
@@ -667,7 +669,7 @@ impl ProtectedSlot {
         };
         let expired = Self::expire_if_due(owner, now_ms);
         if (changed || expired)
-            && let Some(entry) = owner.protected.entry.as_mut()
+            && let Some(entry) = owner.flows.protected.entry.as_mut()
         {
             entry.unacked = true;
         }
@@ -678,7 +680,7 @@ impl ProtectedSlot {
     }
 
     pub(super) fn detached(owner: &mut ViewingOwner, now_ms: u64) -> bool {
-        let Some(entry) = owner.protected.entry.as_mut() else {
+        let Some(entry) = owner.flows.protected.entry.as_mut() else {
             return false;
         };
         entry.last_now_ms = now_ms;
@@ -689,7 +691,7 @@ impl ProtectedSlot {
         let Some(reason) = CancelReason::from_public(reason) else {
             return;
         };
-        if let Some(entry) = owner.protected.entry.as_mut() {
+        if let Some(entry) = owner.flows.protected.entry.as_mut() {
             let now_ms = entry.last_now_ms;
             if entry.record_cancel(reason, now_ms) {
                 entry.unacked = true;
@@ -710,7 +712,7 @@ impl ProtectedSlot {
         if ticket == 0 || !valid_intent(intent) || facts & !KNOWN_FACTS != 0 {
             return Err(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
         }
-        if owner.protected.slot_busy() {
+        if owner.flows.protected.slot_busy() {
             return Err(VAULT_PROTECTED_OUTCOME_BUSY);
         }
         let expected_work = if intent == VAULT_PROTECTED_INTENT_ROUND_SIGN {
@@ -718,8 +720,8 @@ impl ProtectedSlot {
         } else {
             VAULT_WORK_CREDENTIAL
         };
-        if !owner.private_work.live(ticket)
-            || owner.private_work.kinds_of(&[ticket]) != 1 << expected_work
+        if !owner.lifecycle.private_work.live(ticket)
+            || owner.lifecycle.private_work.kinds_of(&[ticket]) != 1 << expected_work
         {
             return Err(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
         }
@@ -739,23 +741,23 @@ impl ProtectedSlot {
             return Err(VAULT_PROTECTED_OUTCOME_INACTIVE);
         }
         if intent != VAULT_PROTECTED_INTENT_ROUND_SIGN
-            && (owner.operation.busy()
-                || owner.biometric_settings.busy()
-                || owner.presentation_write.busy()
-                || owner.extra_word.active()
-                || owner.addition.active()
-                || owner.setup.addition_running())
+            && (owner.flows.operation.busy()
+                || owner.settings.biometric_settings.busy()
+                || owner.settings.presentation_write.busy()
+                || owner.flows.extra_word.active()
+                || owner.flows.addition.active()
+                || owner.flows.setup.addition_running())
         {
             return Err(VAULT_PROTECTED_OUTCOME_BUSY);
         }
         if intent == VAULT_PROTECTED_INTENT_NETWORK_SWITCH
-            && (owner.active_hidden.is_some()
-                || owner.pending_hidden.is_some()
-                || owner.closing_hidden.is_some())
+            && (owner.selection.active_hidden.is_some()
+                || owner.selection.pending_hidden.is_some()
+                || owner.selection.closing_hidden.is_some())
         {
             return Err(VAULT_PROTECTED_OUTCOME_DENIED);
         }
-        owner.protected.entry = Some(SlotEntry::new(ticket, intent, now_ms));
+        owner.flows.protected.entry = Some(SlotEntry::new(ticket, intent, now_ms));
         Ok(())
     }
 
@@ -767,6 +769,7 @@ impl ProtectedSlot {
     ) -> Result<(), u32> {
         let expired = Self::expire_if_due(owner, now_ms);
         let Some(entry) = owner
+            .flows
             .protected
             .entry
             .as_mut()
@@ -797,6 +800,7 @@ impl ProtectedSlot {
     /// keeping the slot live for its subsequent commit phase.
     pub(super) fn finish_prepare_locked(owner: &mut ViewingOwner, ticket: u64, now_ms: u64) {
         if let Some(entry) = owner
+            .flows
             .protected
             .entry
             .as_mut()
@@ -823,6 +827,7 @@ impl ProtectedSlot {
         let expired = Self::expire_if_due(owner, now_ms);
         let _ = expired;
         let Some(entry) = owner
+            .flows
             .protected
             .entry
             .as_mut()
@@ -852,6 +857,7 @@ impl ProtectedSlot {
         };
         let _ = Self::expire_if_due(owner, now_ms);
         let Some(entry) = owner
+            .flows
             .protected
             .entry
             .as_mut()
@@ -866,7 +872,7 @@ impl ProtectedSlot {
             let _ = entry.record_cancel(CancelReason::Expired, now_ms);
             if close {
                 let closed = session::request_close_locked(owner, now_ms);
-                if let Some(entry) = owner.protected.entry.as_mut()
+                if let Some(entry) = owner.flows.protected.entry.as_mut()
                     && matches!(closed, Ok((_, true)))
                 {
                     entry.hidden_closing = true;
@@ -876,7 +882,7 @@ impl ProtectedSlot {
         } else {
             let _ = entry.record_cancel(reason, now_ms);
         }
-        let entry = owner.protected.entry.as_ref().expect("entry present");
+        let entry = owner.flows.protected.entry.as_ref().expect("entry present");
         Ok(entry.outcome)
     }
 
@@ -888,6 +894,7 @@ impl ProtectedSlot {
     ) -> Result<(), u32> {
         let _ = Self::expire_if_due(owner, now_ms);
         let Some(entry) = owner
+            .flows
             .protected
             .entry
             .as_mut()
@@ -916,6 +923,7 @@ impl ProtectedSlot {
         now_ms: u64,
     ) {
         if let Some(entry) = owner
+            .flows
             .protected
             .entry
             .as_mut()
@@ -937,7 +945,7 @@ fn result_for(owner: &ViewingOwner, ticket: u64, reply: u32, now_ms: u64) -> Vau
         ticket,
         ..VaultLifecycleResult::new(0, 0)
     };
-    if owner.protected.pending_effect() {
+    if owner.flows.protected.pending_effect() {
         result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_PROTECTED;
     }
     with_wake(owner, now_ms, result)
@@ -948,7 +956,7 @@ fn with_wake(
     now_ms: u64,
     mut result: VaultLifecycleResult,
 ) -> VaultLifecycleResult {
-    if let Some(wake) = owner.protected.wake(now_ms) {
+    if let Some(wake) = owner.flows.protected.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
             wake
         } else {
@@ -976,18 +984,19 @@ pub(super) fn follow_locked(
     result: &mut VaultLifecycleResult,
 ) {
     let expired = ProtectedSlot::follow_locked(owner, now_ms);
-    if owner.protected.pending_effect() || expired {
+    if owner.flows.protected.pending_effect() || expired {
         result.dirty_owners |= crate::viewing_api::lifecycle::VAULT_DIRTY_PROTECTED;
     }
     if owner
+        .flows
         .protected
         .entry
         .as_ref()
         .is_some_and(|e| e.hidden_closing)
-        && owner.session_control.next_wake(now_ms).is_some()
+        && owner.lifecycle.session_control.next_wake(now_ms).is_some()
     {
         super::lifecycle::wait(owner, now_ms, result);
-    } else if let Some(wake) = owner.protected.wake(now_ms) {
+    } else if let Some(wake) = owner.flows.protected.wake(now_ms) {
         result.wake_ms = if result.wake_ms == 0 {
             wake
         } else {
@@ -1070,7 +1079,7 @@ pub extern "C" fn vault_protected_snapshot(ticket: u64) -> VaultProtectedSnapsho
                 ..VaultProtectedSnapshot::default()
             };
         };
-        owner.protected.snapshot(ticket)
+        owner.flows.protected.snapshot(ticket)
     }))
     .unwrap_or_else(|_| {
         lock_after_panic();
@@ -1154,11 +1163,12 @@ pub extern "C" fn vault_protected_work_done(
             };
         let mut lifecycle = result_for(&owner, ticket, reply, now_ms);
         if owner
+            .flows
             .protected
             .entry
             .as_ref()
             .is_some_and(|e| e.hidden_closing)
-            || owner.session_control.next_wake(now_ms).is_some()
+            || owner.lifecycle.session_control.next_wake(now_ms).is_some()
         {
             super::lifecycle::wait(&mut owner, now_ms, &mut lifecycle);
         }
@@ -1206,11 +1216,12 @@ pub extern "C" fn vault_protected_cancel(
         };
         let mut lifecycle = result_for(&owner, ticket, reply, now_ms);
         if owner
+            .flows
             .protected
             .entry
             .as_ref()
             .is_some_and(|e| e.hidden_closing)
-            || owner.session_control.next_wake(now_ms).is_some()
+            || owner.lifecycle.session_control.next_wake(now_ms).is_some()
         {
             super::lifecycle::wait(&mut owner, now_ms, &mut lifecycle);
         }
@@ -1270,7 +1281,7 @@ pub extern "C" fn vault_protected_is_slot_free() -> u32 {
         if crate::ensure_custody_healthy().is_err() {
             return 0;
         }
-        healthy_lock().map_or(0, |owner| u32::from(!owner.protected.slot_busy()))
+        healthy_lock().map_or(0, |owner| u32::from(!owner.flows.protected.slot_busy()))
     }))
     .unwrap_or(0)
 }
@@ -1293,7 +1304,7 @@ pub(crate) fn take_export_panic_for_test() -> bool {
 #[cfg(test)]
 pub(crate) fn reset_for_test() {
     if let Ok(mut owner) = healthy_lock() {
-        owner.protected = ProtectedSlot::default();
+        owner.flows.protected = ProtectedSlot::default();
     }
 }
 

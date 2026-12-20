@@ -1335,11 +1335,11 @@ private final class CameraHostFixture {
   private var outboundCalls: [FlutterMethodCall] = []
   private var nextViewId: Int64 = 940
 
-  init() throws {
+  init(lifecycleEvent: IOSLifecycleDriver.Report? = nil) throws {
     admission = IOSRustAdmission()
     storageGate = IOSVaultStorageGate()
     let fixture = try VaultTests.realUnifiedBridgeFixture(
-      admission: admission, storageGate: storageGate)
+      admission: admission, storageGate: storageGate, lifecycleEvent: lifecycleEvent)
     bridge = fixture.bridge
     vault = fixture.vault
     store = fixture.store
@@ -1700,6 +1700,66 @@ final class CameraHostDeviceTests: XCTestCase {
     assertClean(f)
   }
 
+  func testSigningRoundDelayedCloseNotifiesOnceWithoutCompletingBeforeDrain() throws {
+    let drain = DispatchSemaphore(value: 0)
+    let waiting = expectation(description: "native drain queued")
+    var closeTicket: UInt64 = 0
+    var startedAt: UInt64 = 0
+    let f = try CameraHostFixture { event, now, facts, arg in
+      if event == VAULT_LIFECYCLE_DRAIN {
+        waiting.fulfill()
+        _ = drain.wait(timeout: .now() + 10)
+      }
+      let result = vault_lifecycle_event(event, now, facts, arg)
+      if event == VAULT_LIFECYCLE_ROUND_END {
+        closeTicket = result.ticket
+        startedAt = now
+      }
+      return result
+    }
+    defer { drain.signal(); f.cleanup() }
+    let id = randomId()
+    let started = accountMap(f, "startSigningScan", ["version": 1, "id": id])
+    XCTAssertNotNil(started["handle"])
+    XCTAssertEqual(vault_round_phase(), VAULT_ROUND_PHASE_SCANNING)
+    let closed = expectation(description: "one terminal close after cleanup")
+    closed.assertForOverFulfill = true
+    var replies = 0
+    cameraOnMain {
+      f.messenger.call("terminateSigningOperation", arguments: ["version": 1, "id": id]) { response in
+        replies += 1
+        XCTAssertEqual((response as? [String: Any])?["status"] as? String, "closed")
+        closed.fulfill()
+      }
+    }
+    wait(for: [waiting], timeout: 4)
+    cameraOnMain {
+      XCTAssertNotEqual(closeTicket, 0)
+      let deadline = startedAt + 120_000
+      for now in [deadline - 1, deadline, deadline + 1] {
+        let wake = vault_lifecycle_event(VAULT_LIFECYCLE_WAKE, now,
+          VAULT_FACT_FOREGROUND | VAULT_FACT_DEVICE_SAFE, closeTicket)
+        XCTAssertEqual(wake.reply, 0)
+        XCTAssertEqual(wake.effects & VAULT_LIFECYCLE_EFFECT_CLEANUP_DELAYED != 0, now == deadline)
+        f.vault.lifecycleDriver.apply(wake, closeTicket)
+        XCTAssertEqual(replies, 0)
+        XCTAssertTrue(f.bridge.signingRounds.hasOwner)
+      }
+    }
+    let notices = f.outbound().filter {
+      $0.method == "sharedSpendEvent" && ($0.arguments as? [String: Any])?["phase"] as? String == "cleanupDelayed"
+    }
+    XCTAssertEqual(notices.count, 1)
+    let notice = notices.first?.arguments as? [String: Any]
+    XCTAssertEqual(notice?["id"] as? String, id)
+    XCTAssertEqual((notice?["result"] as? [String: Any])?.count, 0)
+    drain.signal()
+    cameraOnMain { _ = f.vault.lifecycleDriver.send(VAULT_LIFECYCLE_WAKE, closeTicket) }
+    wait(for: [closed], timeout: 5)
+    XCTAssertEqual(vault_round_phase(), VAULT_ROUND_PHASE_NONE)
+    assertClean(f)
+  }
+
   func testCameraFirstFrameDuringPausePublishedAfterResume() throws {
     let f = try CameraHostFixture()
     defer { f.cleanup() }
@@ -1719,6 +1779,9 @@ final class CameraHostDeviceTests: XCTestCase {
       return snap.phase == VAULT_CAMERA_PHASE_PAUSED && snap.actions == 0
     }
     waitFor("paused session stopped") { !h.host.testSessionRunning }
+    let paused = vault_camera_snapshot(h.lease.cameraId)
+    XCTAssertEqual(paused.ticket, h.lease.cameraId)
+    XCTAssertEqual(paused.phase, VAULT_CAMERA_PHASE_PAUSED)
     // Render during the pause, then stop rendering before the resume turn so
     // neither the RESUME action nor Rust's FIRST_FRAME action can publish.
     cameraOnMain { h.layer.setRendering(true) }
@@ -1743,7 +1806,17 @@ final class CameraHostDeviceTests: XCTestCase {
       cameraCalls(f, h).filter { $0.method == "firstVideoFrame" }.count == 1
     }
     let command = ["version": 1, "id": id, "handle": handle, "generation": generation] as [String: Any]
-    let cancelled = accountMap(f, "cancelUnifiedScan", command)
+    XCTAssertEqual(vault_camera_snapshot(h.lease.cameraId).phase, VAULT_CAMERA_PHASE_STREAMING)
+    let cancellation = expectation(description: "one cancellation through the native channel")
+    cancellation.assertForOverFulfill = true
+    var cancelled: [String: Any] = [:]
+    cameraOnMain {
+      f.messenger.call("cancelUnifiedScan", arguments: command) { reply in
+        cancelled = reply as? [String: Any] ?? [:]
+        cancellation.fulfill()
+      }
+    }
+    wait(for: [cancellation], timeout: 12)
     XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""), "\(cancelled)")
     let hidden = accountMap(f, "acknowledgeUnifiedScanCancelledHidden", command)
     XCTAssertTrue(["closed", "absent"].contains(hidden["status"] as? String ?? ""), "\(hidden)")

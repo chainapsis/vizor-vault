@@ -61,7 +61,7 @@ fn install(phase: StartPhase, now: u64) {
     flow.release
         .set_token(Some(Arc::new(Zeroizing::new(vec![0x5b; 32]))));
     let mut owner = crate::viewing_api::healthy_lock().unwrap();
-    owner.biometric_settings.flow = Some(flow);
+    owner.settings.biometric_settings.flow = Some(flow);
 }
 
 fn guarded_cancel(reason: u32, now: u64) -> VaultLifecycleResult {
@@ -87,6 +87,7 @@ impl Sim {
     fn check_pending_invariant(&self) {
         let owner = crate::viewing_api::healthy_lock().unwrap();
         let flow = owner
+            .settings
             .biometric_settings
             .current(TICKET)
             .expect("installed flow");
@@ -113,9 +114,10 @@ impl Sim {
     fn wake(&mut self) {
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
         owner
+            .settings
             .biometric_settings
             .observe(AutoLockEvent::Wake, self.now, false);
-        let _ = owner.biometric_settings.follow(self.now, true);
+        let _ = owner.settings.biometric_settings.follow(self.now, true);
         drop(owner);
         self.check_pending_invariant();
     }
@@ -190,33 +192,38 @@ impl Sim {
             EV_LOCK => {
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
                 owner
+                    .settings
                     .biometric_settings
                     .observe(AutoLockEvent::LockNow, self.now, true);
             }
             EV_BACKGROUND => {
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
-                owner
-                    .biometric_settings
-                    .observe(AutoLockEvent::Background, self.now, false);
+                owner.settings.biometric_settings.observe(
+                    AutoLockEvent::Background,
+                    self.now,
+                    false,
+                );
             }
             EV_TICKET_END => {
                 let ended = {
                     let mut owner = crate::viewing_api::healthy_lock().unwrap();
-                    owner.biometric_settings.ticket_ended(TICKET)
+                    owner.settings.biometric_settings.ticket_ended(TICKET)
                 };
                 release_ended_token(ended);
             }
             EV_WAKE => {
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
                 owner
+                    .settings
                     .biometric_settings
                     .observe(AutoLockEvent::Wake, self.now, false);
-                let _ = owner.biometric_settings.follow(self.now, true);
+                let _ = owner.settings.biometric_settings.follow(self.now, true);
             }
             EV_DEADLINE => {
                 let deadline = {
                     let owner = crate::viewing_api::healthy_lock().unwrap();
                     owner
+                        .settings
                         .biometric_settings
                         .current(TICKET)
                         .map_or(self.now, |flow| flow.deadline_ms)
@@ -224,9 +231,10 @@ impl Sim {
                 self.now = self.now.max(deadline);
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
                 owner
+                    .settings
                     .biometric_settings
                     .observe(AutoLockEvent::Wake, self.now, false);
-                let _ = owner.biometric_settings.follow(self.now, true);
+                let _ = owner.settings.biometric_settings.follow(self.now, true);
             }
             EV_RELEASE_OK
             | EV_RELEASE_PENDING
@@ -246,6 +254,7 @@ impl Sim {
             let state = {
                 let owner = crate::viewing_api::healthy_lock().unwrap();
                 let flow = owner
+                    .settings
                     .biometric_settings
                     .current(TICKET)
                     .expect("installed flow");
@@ -263,9 +272,10 @@ impl Sim {
                 self.complete_pending();
                 let mut owner = crate::viewing_api::healthy_lock().unwrap();
                 owner
+                    .settings
                     .biometric_settings
                     .observe(AutoLockEvent::Wake, self.now, false);
-                let _ = owner.biometric_settings.follow(self.now, true);
+                let _ = owner.settings.biometric_settings.follow(self.now, true);
                 drop(owner);
                 self.check_pending_invariant();
                 continue;
@@ -298,6 +308,7 @@ impl Sim {
         assert!(!control::job_pending());
         let owner = crate::viewing_api::healthy_lock().unwrap();
         let flow = owner
+            .settings
             .biometric_settings
             .current(TICKET)
             .expect("installed flow");
@@ -328,9 +339,9 @@ impl Sim {
         assert!(flow.unacked, "release end must raise revision/effect");
         drop(owner);
         let mut owner = crate::viewing_api::healthy_lock().unwrap();
-        assert!(owner.biometric_settings.follow(self.now, true));
-        assert!(!owner.biometric_settings.active());
-        owner.biometric_settings.flow = None;
+        assert!(owner.settings.biometric_settings.follow(self.now, true));
+        assert!(!owner.settings.biometric_settings.active());
+        owner.settings.biometric_settings.flow = None;
     }
 }
 

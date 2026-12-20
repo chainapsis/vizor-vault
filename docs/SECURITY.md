@@ -9,6 +9,22 @@ The [name projection](#wallet-custody-and-authorization) preserves access to
 names stored by TestFlight builds. [Old log cleanup](#local-security-activity)
 discards obsolete private data without importing it.
 
+## Lifecycle and display custody
+
+Rust computes activity under VIEWING. Observation never authorizes an action.
+A private-work registration can precede its own admission. Only its matching
+credential child may use the reserved parent slot. Uncertain cleanup blocks
+reuse. Native workers must drain before the storage root is released, including
+when a Rust deadline has already invalidated publication.
+
+Network switches bind the selected generation before proof. Reveal uses a
+purpose-bound ticket and one consuming read. The ordinary payload limit is
+1,536 bytes and the quantum account limit is 96 KiB. Erase raw bytes after
+transfer and separately retire the rendered view on cancellation or lock.
+Setup answers and display reads use the current Rust revision. A confirmed
+display erase precedes advancement. Retiring a stale display cannot authorize
+a later read.
+
 ## Threat model and evidence
 
 Use the [threat model and severity policy](../SECURITY.md#threat-model).
@@ -1071,6 +1087,10 @@ from Testnet to Mainnet needs no credential or biometric prompt.
 The choice is process-only and is never persisted. A hidden vault and a
 network switch never overlap: Rust refuses switch authorization and begin while
 a hidden vault is open and refuses opening one while a switch is pending.
+Android (`AndroidWalletSession.kt`) calls `relay.begin` before reserving
+`ScopeKind.NETWORK`, while iOS (`VaultStore.swift`) reserves
+`storageGate.reserveOwner()` and binds the base cache via
+`vault_network_bind_current` before starting `protectedRelay.beginSwitch`.
 Settings keeps the Testnet toggle visually available for an open hidden vault,
 but interaction opens the shared restriction sheet instead of switching networks.
 The switch also requires an open, idle viewing session with no live request,
@@ -1268,8 +1288,12 @@ use schema 2.
 Rust is the only validator of review content: it rereads the projected JSON
 against the typed facts before native receives it. Kotlin and Swift read only
 the identifiers, member count and projected response geometry they bind and
-bound. Flutter decodes shape and bounds for display without recomputing
-totals, topology or flags; the generated [review display
+bound. Flutter decodes shape and bounds and never recomputes admission,
+topology, flags or signing authority; for display only, it derives
+presentation-only aggregate getters (`shieldedValueIncreaseZat` in
+`SpendReview` and `NativeSigningRoundReview`, clamping net decrease to zero,
+and `internalOutputZat` in `NativeSigningRoundReview`) by folding the
+verified Rust pool balances or member values. The generated [review display
 fixtures](../fixtures/README.md) pin the presented values to the Rust review.
 Regenerate the shared review and response samples using the
 [adapter fixture instructions](../fixtures/README.md#adapter-contracts).

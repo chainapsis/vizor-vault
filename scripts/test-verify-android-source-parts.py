@@ -16,6 +16,12 @@ API = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 
 
 class AndroidSourcePartTests(unittest.TestCase):
+    def test_wrong_callback_cannot_claim_camera_delivery(self):
+        value = self.evidence()
+        value["callbackKind"] = "direct_intake"
+        with self.assertRaises(RuntimeError):
+            API["verify_evidence"](value)
+
     def test_checked_in_capture_and_account_are_bound_to_source_identity(self):
         root = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
         account = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.cbor"

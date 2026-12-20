@@ -129,14 +129,9 @@ internal class AndroidVaultStorageGate {
         private var running = false
         private var consumed = false
         private var closeRequested = false
-        fun belongsTo(gate: AndroidVaultStorageGate): Boolean = this@AndroidVaultStorageGate === gate
         fun requireCurrent() = synchronized(lock) {
             requireAvailable()
             if (removal !== this) throw VaultFailure(VaultFailureCode.CANCELLED)
-        }
-        fun requireUncommitted() = synchronized(lock) {
-            requireCurrent()
-            if (consumed || closeRequested) throw VaultFailure(VaultFailureCode.CANCELLED)
         }
         fun <T> commit(body: () -> T): T {
             synchronized(lock) {
@@ -257,6 +252,7 @@ internal class PrivateWorkRegistration(
     private val detach: (PrivateWorkRegistration) -> Unit,
 ) {
     private var retire: ((PrivateWorkRetirement) -> Unit)? = retire
+    var protectedDeadline = false
     private var retirementApplied = false
     private var ended = false
     private var cleanupConfirmed = false

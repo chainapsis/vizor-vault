@@ -479,6 +479,7 @@ fn assert_failed_managed_lock_erases_gate_and_draft(failure: u8) {
             crate::viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .set_worker_fault_for_test(true);
         }
@@ -513,6 +514,7 @@ fn assert_failed_managed_lock_erases_gate_and_draft(failure: u8) {
             crate::viewing_api::owner()
                 .lock()
                 .unwrap()
+                .scans
                 .round
                 .worker_faulted()
         );

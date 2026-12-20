@@ -17,11 +17,11 @@ pub(super) struct UnifiedSelection {
 impl UnifiedSelection {
     pub(super) fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
         !viewing_api::selection_mutation_pending(viewing)
-            && viewing.round.accepted.is_none()
-            && viewing.round.closing.is_none()
+            && viewing.scans.round.accepted.is_none()
+            && viewing.scans.round.closing.is_none()
             && selected_network() == self.network
             && network_api::activation_epoch() == self.activation_epoch
-            && viewing.generation == self.generation
+            && viewing.selection.generation == self.generation
             && viewing_api::selected_origin(viewing) == Some(self.origin)
             && viewing_api::selected_identity(viewing)
                 .is_some_and(|identity| Arc::ptr_eq(&identity, &self.identity))
@@ -150,12 +150,12 @@ pub(super) fn begin_neutral_locked(
     let now = Instant::now();
     let token = fresh_handle_distinct_from(&[])?;
     if viewing_api::selection_mutation_pending(viewing)
-        || viewing.round.accepted.is_some()
-        || viewing.round.closing.is_some()
+        || viewing.scans.round.accepted.is_some()
+        || viewing.scans.round.closing.is_some()
     {
         return Err(VaultNativeStatus::Pending);
     }
-    if viewing.round.worker_faulted() {
+    if viewing.scans.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
     let identity =
@@ -164,7 +164,7 @@ pub(super) fn begin_neutral_locked(
     let selection = UnifiedSelection {
         network: selected_network(),
         activation_epoch: network_api::activation_epoch(),
-        generation: viewing.generation,
+        generation: viewing.selection.generation,
         origin,
         identity,
     };

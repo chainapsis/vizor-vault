@@ -273,7 +273,7 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         val payload = if (pairingRenderStatus == 0) pairingDisplay.copyOf() else byteArrayOf()
         return ByteBuffer.allocate(4 + payload.size).putInt(pairingRenderStatus).put(payload).array()
     }
-    override fun abortDraft(token: ByteArray): Int {
+    fun abortDraft(token: ByteArray): Int {
         abortedDrafts.add(token.copyOf())
         if (abortThrows) throw IllegalStateException()
         return abortStatus
@@ -381,9 +381,7 @@ class VaultCoordinatorTest {
         var pqAccountRead: VaultSelectedAuthorization? = null
         val pqAccountOperations = mutableListOf<ByteArray>()
         val admission = AndroidRustAdmission()
-        var reportDurableCreation = false
         var authorizedCreationOverride: ((ByteArray) -> VaultProtectedCreation)? = null
-        val releasedSetupGrants = mutableListOf<ByteArray>()
         val sharedSpendAborts = mutableListOf<ByteArray>()
         val coordinator: AndroidVaultCoordinator = AndroidVaultCoordinator(
             store = { exact ->
@@ -422,13 +420,6 @@ class VaultCoordinatorTest {
                         pqAccountOperations.add(operation.copyOf())
                         return pqAccountRead ?: base.preparePqAccountQr(operation, onAuthorized)
                     }
-                    override fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation {
-                        val original = authorizedCreationOverride?.invoke(authorization)
-                            ?: base.prepareAuthorizedCreation(authorization)
-                        return object : VaultProtectedCreation by original {
-                            override val durableMutation get() = original.durableMutation || reportDurableCreation && blobs.contains()
-                        }
-                    }
                 }
             },
             admission = admission,
@@ -437,10 +428,6 @@ class VaultCoordinatorTest {
             owner = { owner },
             onCustodyAdmission = {},
             nativeAccess = native,
-            walletAuthorizationCancel = { token ->
-                releasedSetupGrants.add(token.copyOf())
-                true
-            },
             biometricPresenter = biometricPresenter,
             credentialOwner = { credentialDriver() },
         )
@@ -465,8 +452,12 @@ class VaultCoordinatorTest {
 
         init { sessions.addressCancel = native::cancelHandle; sessions.finishExport = native::exportFinish; coordinator.resume() }
 
+        val drafts = DraftCoordinatorFixture(scheduler, native, owner, sessions::abortDraft) { authorization ->
+            authorizedCreationOverride?.invoke(authorization) ?: store.prepareCreation(AndroidVaultProfile.STRONGBOX)
+        }
+
         fun create() {
-            coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, ByteArray(32) { 7 },
+            drafts.createConfirmedDraft(AndroidVaultProfile.STRONGBOX, ByteArray(32) { 7 },
                 byteArrayOf(), scheduler.now() + 300_000, ByteArray(32) { 9 }) { results.add(it) }
         }
         fun existingVault() {
@@ -494,9 +485,9 @@ class VaultCoordinatorTest {
 
     @Test fun inactiveRestoreCancelsViewingInstallWhenReservationThrows() {
         val f = fixture()
-        f.coordinator.stop()
+        f.drafts.stop()
 
-        assertFalse(f.coordinator.completeRestoredDraft(
+        assertFalse(f.drafts.completeRestoredDraft(
             AndroidVaultProfile.STRONGBOX, ByteArray(32) { 7 },
             f.scheduler.now() + 300_000, ByteArray(32) { 9 },
         ) { f.results.add(it) })
@@ -509,13 +500,13 @@ class VaultCoordinatorTest {
 
     @Test fun unconfirmedViewingInstallCancellationErasesTokenAndReportsStorage() {
         val f = fixture()
-        f.coordinator.stop()
+        f.drafts.stop()
         f.native.viewingCancelStatus = 9
 
         f.create()
 
         assertEquals(VaultFailureCode.STORAGE, f.failure())
-        assertTrue(f.coordinator.hasCleanupFault)
+        assertTrue(f.drafts.hasCleanupFault)
         assertArrayEquals(ByteArray(32), f.native.viewingCancelReferences.single())
     }
 
@@ -528,7 +519,7 @@ class VaultCoordinatorTest {
             blockCustody = { f.storageGate.block() },
         )
 
-        assertFalse(f.coordinator.createConfirmedDraft(
+        assertFalse(f.drafts.createConfirmedDraft(
             AndroidVaultProfile.STRONGBOX,
             byteArrayOf(1),
             ByteArray(0),
@@ -1426,14 +1417,14 @@ class VaultCoordinatorTest {
         val f = fixture(); f.create()
         f.scheduler.rejectNextWorker = true
         var cleanup: Result<Unit>? = null
-        f.coordinator.cancel { cleanup = it }
+        f.drafts.cancel { cleanup = it }
         assertEquals(VaultFailureCode.STORAGE, (cleanup!!.exceptionOrNull() as VaultFailure).code)
-        assertTrue(f.coordinator.hasCleanupFault)
+        assertTrue(f.drafts.hasCleanupFault)
         assertTrue(f.storageGate.hasCleanupFault)
         f.scheduler.drain()
         assertEquals(1, f.results.size)
         assertEquals(VaultFailureCode.STORAGE, f.failure())
-        assertFalse(f.coordinator.isBusy)
+        assertFalse(f.drafts.isBusy)
         assertEquals(0, f.native.confirmations)
     }
 
@@ -1676,7 +1667,7 @@ class VaultCoordinatorTest {
 
     @Test fun backgroundDuringConfirmationCannotCommitAndReturnsExactlyOneCancellation() {
         val f = fixture()
-        f.native.afterConfirmation = { f.scheduler.mainNow { f.coordinator.stop() } }
+        f.native.afterConfirmation = { f.scheduler.mainNow { f.drafts.stop() } }
         f.create()
         f.scheduler.drain()
         f.success()
@@ -1692,7 +1683,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertTrue(f.results.single().isSuccess)
         assertEquals(1, f.native.confirmations)
-        assertFalse(f.coordinator.isBusy)
+        assertFalse(f.drafts.isBusy)
     }
 
     @Test fun exportDisplayIsOwnedAndErasedOnPauseWithoutAnotherCompletion() {
@@ -1739,8 +1730,8 @@ class VaultCoordinatorTest {
         assertFalse(f.blobs.contains())
         assertFalse(f.native.viewingInstallPending)
         assertArrayEquals(ByteArray(32) { 7 }, f.sessions.abortedDrafts.single())
-        assertFalse(f.coordinator.isBusy)
-        assertFalse(f.coordinator.hasCleanupFault)
+        assertFalse(f.drafts.isBusy)
+        assertFalse(f.drafts.hasCleanupFault)
     }
 
 
@@ -1748,7 +1739,7 @@ class VaultCoordinatorTest {
         val f = fixture()
         val deadline = f.scheduler.now() + 50
         f.native.afterConfirmation = { f.scheduler.clock = deadline }
-        f.coordinator.createConfirmedDraft(AndroidVaultProfile.STRONGBOX,
+        f.drafts.createConfirmedDraft(AndroidVaultProfile.STRONGBOX,
             ByteArray(32), byteArrayOf(), deadline, ByteArray(32) { 9 }) { f.results.add(it) }
         f.scheduler.drain()
         f.success()
@@ -1764,28 +1755,6 @@ class VaultCoordinatorTest {
 /** Test-local protected-store adapter exercises generic coordinator ownership only. */
 private fun InMemoryProtectedVault.coordinatorFixture():VaultProtectedStore {
     val record=this
-    fun creation(prepared: VaultProtectedCreation) = object : VaultProtectedCreation by prepared {
-        override fun confirmAndPersist(
-            authenticated: Cipher?,
-            token: ByteArray,
-            answers: ByteArray,
-            lifetime: AndroidVaultLifetime,
-            ticket: AndroidVaultLifetime.Ticket,
-            viewingToken: ByteArray?,
-        ): ByteArray = prepared.confirmAndPersist(
-            prepared.cipher, token, answers, lifetime, ticket, viewingToken,
-        )
-
-        override fun completeRestoreAndPersist(
-            authenticated: Cipher?,
-            token: ByteArray,
-            lifetime: AndroidVaultLifetime,
-            ticket: AndroidVaultLifetime.Ticket,
-            viewingToken: ByteArray?,
-        ): ByteArray = prepared.completeRestoreAndPersist(
-            prepared.cipher, token, lifetime, ticket, viewingToken,
-        )
-    }
     fun plain(read: VaultProtectedRead) = object : VaultProtectedRead by read {
         override fun finish(
             authenticated: Cipher?,
@@ -1831,8 +1800,6 @@ private fun InMemoryProtectedVault.coordinatorFixture():VaultProtectedStore {
         override fun close() = read.close()
     }
     return object:VaultProtectedStore {
-        override fun prepareAuthorizedCreation(authorization: ByteArray) =
-            creation(record.prepareCreation(AndroidVaultProfile.STRONGBOX))
         override fun preparePhraseReveal(handle:ByteArray)=words(record.preparePhraseReveal(handle))
         override fun prepareRoundSigning(lease: ByteArray, beforeFinish: () -> Unit) =
             selected(record.prepareRoundSigning(lease, beforeFinish))

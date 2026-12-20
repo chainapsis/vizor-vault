@@ -8,17 +8,13 @@ enum IOSSetupBackupAction: String {
   case revealWords, showWordsAgain, beginQuiz, save, resumeDisplay
 }
 
-enum IOSSetupQuizState {
-  case ready(round: Int, triesLeft: Int), confirmed, exhausted
-}
-
 /// Public UI correlation only. Custody tokens, credentials and word data are
 /// owned by the native recovery presentation and never enter these maps.
 struct IOSSetupFlowRequest {
   let id: String
   let generation: Int64?
   let revision: Int64?
-  let mode: IOSRecoverySession.Mode?
+  let mode: IOSRecoveryMode?
   let method: IOSWalletCredentialMethod?
   let useBiometrics: Bool?
   let action: IOSSetupBackupAction?
@@ -39,7 +35,7 @@ struct IOSSetupFlowRequest {
           integer(source["version"]) == 1,
           let id = source["id"] as? String, id.utf8.count == 64,
           id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
-    var mode: IOSRecoverySession.Mode?
+    var mode: IOSRecoveryMode?
     var method: IOSWalletCredentialMethod?
     var biometrics: Bool?
     var action: IOSSetupBackupAction?
@@ -96,7 +92,7 @@ final class IOSSetupFlowOwner {
   let id: String
   let generation: Int64
   var ticket: UInt64 { work.ticket }
-  private let mode: IOSRecoverySession.Mode
+  private let mode: IOSRecoveryMode
   private let lifecycle: IOSLifecycleDriver?
   private let capability: IOSVaultBiometrics.SetupCapability
   private let idle: IOSIdlePreferenceController
@@ -138,11 +134,12 @@ final class IOSSetupFlowOwner {
     cancelPresentation()
   }
   private var settledLocal = false
-  var isSettled: Bool { settledLocal }
+  private var waitingForAddition = false
+  var isSettled: Bool { settledLocal && !waitingForAddition }
   private var beginRefused = false
   private var quizWakeOwner: String { "setupQuiz:\(id):\(generation)" }
   private var rawSnapshot: VaultSetupSnapshot { vault_setup_snapshot(ticket) }
-  var revision: Int64 { Int64(rawSnapshot.revision) }
+  var revision: Int64 { Int64(rawSnapshot.public_revision) }
   var displaySuspended: Bool { (rawSnapshot.flags & VAULT_SETUP_FLAG_SUSPENDED) != 0 }
   var quizScopeActive: Bool {
     let s = rawSnapshot
@@ -173,13 +170,8 @@ final class IOSSetupFlowOwner {
       && (s.flags & VAULT_SETUP_FLAG_CREDENTIAL_REWOUND) == 0
       && pendingContinue != nil
   }
-  var cancellationAllowsAdditionRetry: Bool {
-    let s = rawSnapshot
-    return (s.phase == VAULT_SETUP_PHASE_CANCELLED || s.outcome == VAULT_SETUP_OUTCOME_CANCELLED)
-      && s.cleanup != 2
-  }
 
-  init(work: IOSPrivateWorkRegistration, id: String, generation: Int64, mode: IOSRecoverySession.Mode,
+  init(work: IOSPrivateWorkRegistration, id: String, generation: Int64, mode: IOSRecoveryMode,
        lifecycle: IOSLifecycleDriver? = nil,
        credentialChildTicket: @escaping () -> UInt64 = { 0 },
        capability: IOSVaultBiometrics.SetupCapability,
@@ -208,7 +200,14 @@ final class IOSSetupFlowOwner {
   func drain(workHandler: ((VaultSetupWork) -> Void)? = nil) {
     precondition(Thread.isMainThread)
     let snap = rawSnapshot
-    guard !settledLocal, !erasePending, snap.ticket == ticket, snap.retry_delay_ms == 0, snap.action != 0 else { return }
+    guard snap.ticket == ticket, snap.retry_delay_ms == 0 else { return }
+    if waitingForAddition {
+      waitingForAddition = false
+      lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
+      deliverTerminal(snapshot)
+      return
+    }
+    guard !settledLocal, !erasePending, snap.action != 0 else { return }
     if (snap.action & VAULT_SETUP_ACTION_PROMPT) != 0 {
       lifecycle?.apply(vault_setup_ack(ticket, snap.revision))
       if snap.phase == VAULT_SETUP_PHASE_CHOICE
@@ -303,6 +302,7 @@ final class IOSSetupFlowOwner {
 
   func applySetupResult(_ result: VaultLifecycleResult) throws {
     let failure = Self.actionFailure(status: result.status, reply: result.reply)
+      ?? (result.ticket == ticket ? nil : IOSVaultFailure.cancelled)
     if failure == .storage { markFault() }
     lifecycle?.apply(result)
     if let failure {
@@ -316,8 +316,6 @@ final class IOSSetupFlowOwner {
       success ? VAULT_SETUP_WORK_RESULT_OK : VAULT_SETUP_WORK_RESULT_FAILED,
       item.revision, nil, 0, IOSMonotonicClock.milliseconds()))
   }
-
-  func reportCurrentPhase() -> Bool { work.phase(VAULT_WORK_PHASE_RETAINED) }
 
   func suspendDisplay() {
     let s = rawSnapshot
@@ -335,13 +333,15 @@ final class IOSSetupFlowOwner {
   func resumeDisplay(_ request: IOSSetupFlowRequest, reply: Reply) throws {
     guard work.live, matches(request), let old = request.revision, old > 0,
           let revision = UInt32(exactly: old) else { throw IOSVaultFailure.cancelled }
-    try applySetupResult(vault_setup_action(ticket, VAULT_SETUP_COMMAND_RESUME_DISPLAY,
-      revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
+    guard rawSnapshot.permitted_actions & (1 << VAULT_SETUP_COMMAND_RESUME_DISPLAY) != 0 else { throw IOSVaultFailure.invalidInput }
+    // ACTIVE alone leaves the setup ticket covered. Release it before revision admission.
     if let resume = lifecycle?.send(VAULT_LIFECYCLE_SETUP_RESUME, ticket),
        let failure = Self.actionFailure(status: resume.status, reply: resume.reply) {
       if failure == .storage { interrupt(failure) }
       throw failure
     }
+    try applySetupResult(vault_setup_action(ticket, VAULT_SETUP_COMMAND_RESUME_DISPLAY,
+      revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
     quizReadAnsweredLocal = false
     reply(snapshot)
   }
@@ -350,7 +350,7 @@ final class IOSSetupFlowOwner {
     let s = rawSnapshot
     return mode == .create && s.phase == VAULT_SETUP_PHASE_WORDS_READY
       && (s.flags & VAULT_SETUP_FLAG_SUSPENDED) == 0
-      && request.id == id && request.generation == generation && request.revision == Int64(s.revision)
+      && request.id == id && request.generation == generation && request.revision == Int64(s.public_revision)
   }
 
   func displayReadStarted(_ request: IOSWordDisplayRequest) {
@@ -382,7 +382,7 @@ final class IOSSetupFlowOwner {
     let s = rawSnapshot
     return s.phase == VAULT_SETUP_PHASE_QUIZ_READY && (s.flags & VAULT_SETUP_FLAG_SUSPENDED) == 0
       && request.id == id && request.generation == generation
-      && request.revision == Int64(s.revision) && request.round == Int64(s.round)
+      && request.revision == Int64(s.public_revision) && request.round == Int64(s.round)
   }
 
   func chooseQuiz(_ request: IOSWordDisplayRequest, slot: Int64) throws -> (correct: Bool, triesLeft: Int) {
@@ -391,7 +391,7 @@ final class IOSSetupFlowOwner {
     }
     let result = vault_setup_action(ticket, VAULT_SETUP_COMMAND_CHOOSE_QUIZ, rawSnapshot.revision,
       UInt64(slot - 1), IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND)
-    guard result.status == 0, result.reply == VAULT_SETUP_OUTCOME_CHOICE_CORRECT ||
+    guard result.status == 0, result.ticket == ticket, result.reply == VAULT_SETUP_OUTCOME_CHOICE_CORRECT ||
         result.reply == VAULT_SETUP_OUTCOME_CHOICE_WRONG else {
       try applySetupResult(result)
       throw IOSVaultFailure.native
@@ -415,10 +415,9 @@ final class IOSSetupFlowOwner {
     let current = rawSnapshot
     let released = request.action == .beginQuiz && releasedWordsRevision == rev &&
       current.flags & VAULT_SETUP_FLAG_WORDS_RELEASED != 0
-    guard rev == Int64(current.revision) || released else { throw IOSVaultFailure.invalidInput }
+    guard rev == Int64(current.public_revision) || released else { throw IOSVaultFailure.invalidInput }
     if let action = request.action {
       try continueBackup(action)
-      admitted()
       let cmd: UInt32
       switch action {
       case .revealWords: cmd = VAULT_SETUP_COMMAND_REVEAL_WORDS
@@ -427,10 +426,12 @@ final class IOSSetupFlowOwner {
       case .save: cmd = VAULT_SETUP_COMMAND_SAVE
       case .resumeDisplay: throw IOSVaultFailure.invalidInput
       }
+      guard current.permitted_actions & (1 << cmd) != 0 else { throw IOSVaultFailure.invalidInput }
+      admitted()
       try applySetupResult(vault_setup_action(ticket, cmd, current.revision, 0,
                                      IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
       releasedWordsRevision = nil
-      if action == .save { acceptCreateSave() }
+      if action == .save { acceptedCreateSave = true }
       reply(snapshot)
       return
     }
@@ -468,8 +469,6 @@ final class IOSSetupFlowOwner {
     reply?(["version": 1, "id": id, "generation": generation, "revision": revision, "status": "rewound"])
   }
 
-  func acceptCreateSave() { acceptedCreateSave = true }
-
   func presentBackup(_ next: IOSSetupBackupPhase) {
     precondition(Thread.isMainThread)
     let cb = pendingContinue; pendingContinue = nil
@@ -494,8 +493,9 @@ final class IOSSetupFlowOwner {
 
   func cancel(reply: @escaping Reply) {
     precondition(Thread.isMainThread)
-    guard !settledLocal else { reply(snapshot); return }
+    guard !isSettled else { reply(snapshot); return }
     cancellationWaiters.append(reply)
+    if waitingForAddition { return }
     if !isTerminal {
       lifecycle?.apply(vault_setup_action(ticket, VAULT_SETUP_COMMAND_CANCEL,
         rawSnapshot.revision, 0, IOSMonotonicClock.milliseconds(), VAULT_FACT_FOREGROUND))
@@ -557,7 +557,9 @@ final class IOSSetupFlowOwner {
     if !beginRefused, isTerminal, rawSnapshot.flags & VAULT_SETUP_FLAG_RETIRED != 0 {
       lifecycle?.send(VAULT_LIFECYCLE_SETUP_FLOW_END, ticket)
     }
-    deliverTerminal(final)
+    // Rust wakes us when renewal of the one-use addition permission completes.
+    waitingForAddition = rawSnapshot.retry_delay_ms != 0
+    if !waitingForAddition { deliverTerminal(final) }
   }
 
   private func deliverTerminal(_ final: Snapshot) {
@@ -571,7 +573,7 @@ final class IOSSetupFlowOwner {
   private static func mapSnapshot(_ s: VaultSetupSnapshot, id: String, generation: Int64,
                                   capability: IOSVaultBiometrics.SetupCapability) -> Snapshot {
     let phase: String
-    switch s.phase {
+    switch s.public_phase {
     case VAULT_SETUP_PHASE_CHOICE: phase = "lockChoice"
     case VAULT_SETUP_PHASE_CREDENTIAL: phase = "nativeFlow"
     case VAULT_SETUP_PHASE_INTRODUCTION: phase = "backupIntroduction"
@@ -587,8 +589,8 @@ final class IOSSetupFlowOwner {
     default: phase = "failed"
     }
     var value: Snapshot = ["version": 1, "id": id, "generation": generation,
-      "revision": Int64(s.revision), "phase": phase]
-    if s.phase == VAULT_SETUP_PHASE_CHOICE {
+      "revision": Int64(s.public_revision), "phase": phase]
+    if s.public_phase == VAULT_SETUP_PHASE_CHOICE {
       value["method"] = s.method == VAULT_SETUP_METHOD_PASSWORD ? "password" : "pin"
       value["useBiometrics"] = (s.flags & VAULT_SETUP_FLAG_BIOMETRICS) != 0
       let name = capability.presentation.displayName
@@ -600,7 +602,7 @@ final class IOSSetupFlowOwner {
       case .unavailable: value["biometricAvailability"] = "unavailable"
       case .noHardware: value["biometricAvailability"] = "noHardware"
       }
-    } else if s.phase == VAULT_SETUP_PHASE_QUIZ_READY {
+    } else if s.public_phase == VAULT_SETUP_PHASE_QUIZ_READY {
       value["round"] = Int(s.round); value["triesLeft"] = Int(s.tries_left)
     } else if phase == "failed" {
       value["code"] = refusalCode(s.refusal)

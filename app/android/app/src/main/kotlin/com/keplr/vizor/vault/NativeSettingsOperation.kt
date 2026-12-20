@@ -1,7 +1,6 @@
 package com.keplr.vizor.vault
 
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 internal data class NativeSettingsSnapshot(
     val ticket: Long,
@@ -81,7 +80,7 @@ internal object RustSettingsNative : NativeSettingsBackend {
         val p = NativeBridge.settingsToken(ticket) ?: throw VaultFailure(VaultFailureCode.NATIVE)
         try {
             if (p.size != 36) throw VaultFailure(VaultFailureCode.NATIVE)
-            val b = ByteBuffer.wrap(p).order(ByteOrder.BIG_ENDIAN)
+            val b = p.packetReader()
             if (b.int != VaultStatusCode.OK) throw VaultFailure(VaultFailureCode.NATIVE)
             val tok = ByteArray(32).also(b::get)
             if (tok.all { it == 0.toByte() }) { tok.fill(0); throw VaultFailure(VaultFailureCode.NATIVE) }

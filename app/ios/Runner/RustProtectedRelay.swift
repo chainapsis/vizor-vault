@@ -1,36 +1,24 @@
 import Foundation
 
-/// Thin Swift relay over S6d `vault_protected_*`, `vault_protected_switch_*`,
-/// and `vault_protected_reveal_*`. Begins the slot before acquiring VAULT_FACT_ROOT,
-/// stores/reads plain ACCOUNT_REVEAL (intent=1, <=1536B) once, and syncs on the dirty bit.
+/// Delivers only specialized switch and reveal effects. Rust owns the common slot.
 final class IOSRustProtectedRelay {
   struct Effects {
-    let acquireRoot: () throws -> (owner: IOSVaultStorageGate.Owner, use: IOSVaultStorageGate.Use)
     let applyResult: (VaultLifecycleResult) -> Void
     let wake: () -> Void
+    var observeOutcome: (UInt64, UInt32) -> Void = { _, _ in }
   }
 
   static let plainAccountRevealMaxBytes = 1536
   static let largeRevealMaxBytes = 96 * 1024
 
-  private final class ActiveSlot {
-    let ticket: UInt64
-    let intent: UInt32
-    var owner: IOSVaultStorageGate.Owner?
-    var use: IOSVaultStorageGate.Use?
-    var dispatchedRevision: UInt32 = 0
-    var settling = false
-    init(ticket: UInt64, intent: UInt32) { self.ticket = ticket; self.intent = intent }
-  }
-
-  private let worker: DispatchQueue
   private let nowMs: () -> UInt64
   private let effects: Effects
-  private var activeSlot: ActiveSlot?
   private var activeSwitchTicket: UInt64 = 0
   private var activeRevealTicket: UInt64 = 0
   private var revealDispatchedRevision: UInt32 = 0
   private var switchDispatchedRevision: UInt32 = 0
+  private var switchRetry: (() -> Void)?
+  private var switchRetryDue = false
   private var onSwitchSnapshot: ((VaultSwitchSnapshot) -> Void)?
   private var onRevealSnapshot: ((VaultRevealSnapshot) -> Void)?
   private var cancelRetryTimer: (() -> Void)?
@@ -39,68 +27,21 @@ final class IOSRustProtectedRelay {
   private var pendingOwners: UInt32 = 0
 
   init(
-    worker: DispatchQueue,
     nowMs: @escaping () -> UInt64 = IOSMonotonicClock.milliseconds,
     effects: Effects
   ) {
-    self.worker = worker; self.nowMs = nowMs; self.effects = effects
+    self.nowMs = nowMs; self.effects = effects
   }
 
   deinit { cancelRetryTimer?() }
 
-  var isSlotFree: Bool { vault_protected_is_slot_free() != 0 }
-  var activeTicket: UInt64 { activeSlot?.ticket ?? max(activeRevealTicket, activeSwitchTicket) }
+  var activeTicket: UInt64 { max(activeRevealTicket, activeSwitchTicket) }
 
-  /// Begins the Rust protected slot BEFORE acquiring `VAULT_FACT_ROOT`.
-  func beginSlot(ticket: UInt64, intent: UInt32, facts: UInt32) -> VaultLifecycleResult {
-    precondition(Thread.isMainThread)
-    let res = vault_protected_begin(ticket, intent, nowMs(), facts)
-    if res.status == 0 && res.reply == VAULT_PROTECTED_OUTCOME_NONE {
-      activeSlot = ActiveSlot(ticket: ticket, intent: intent)
-      applyResultOnMain(res)
-    }
-    return res
-  }
-
-  /// Acquires `VAULT_FACT_ROOT` only after the protected slot has already begun.
-  func acquireRootForActiveSlot(ticket: UInt64) throws -> (owner: IOSVaultStorageGate.Owner, use: IOSVaultStorageGate.Use) {
-    precondition(Thread.isMainThread)
-    guard let slot = activeSlot, slot.ticket == ticket else {
-      throw IOSVaultFailure.cancelled
-    }
-    if let owner = slot.owner, let use = slot.use { return (owner, use) }
-    let acquired = try effects.acquireRoot()
-    slot.owner = acquired.owner
-    slot.use = acquired.use
-    return acquired
-  }
-
-  func beginWork(ticket: UInt64, commitSent: Bool) -> VaultLifecycleResult {
-    let res = vault_protected_begin_work(ticket, commitSent ? 1 : 0, nowMs())
-    applyResult(res)
-    return res
-  }
-
-  func workDone(ticket: UInt64, result: UInt32) -> VaultLifecycleResult {
-    let res = vault_protected_work_done(ticket, result, nowMs())
-    applyResult(res)
-    return res
-  }
-
-  func cancelSlot(ticket: UInt64, reason: UInt32) -> VaultLifecycleResult {
-    let res = vault_protected_cancel(ticket, reason, nowMs()); applyResult(res); return res
-  }
-  func releaseSlotResources(ticket: UInt64, confirmed: Bool) {
-    precondition(Thread.isMainThread)
-    guard let slot = activeSlot, slot.ticket == ticket else { return }
-    if !confirmed { slot.use?.block() }
-    slot.use?.close(); slot.use = nil; slot.owner?.close(); slot.owner = nil; activeSlot = nil
-  }
   func beginSwitch(ticket: UInt64, target: UInt32, facts: UInt32,
                    onSnapshot: @escaping (VaultSwitchSnapshot) -> Void) -> VaultLifecycleResult {
     precondition(Thread.isMainThread)
     let res = vault_protected_switch_begin(ticket, target, nowMs(), facts)
-    if res.status == 0 && res.reply == VAULT_PROTECTED_OUTCOME_NONE {
+    if res.status == 0 && res.ticket == ticket && res.reply == VAULT_PROTECTED_OUTCOME_NONE {
       activeSwitchTicket = ticket; switchDispatchedRevision = 0
       onSwitchSnapshot = onSnapshot; applyResultOnMain(res)
     }
@@ -109,6 +50,34 @@ final class IOSRustProtectedRelay {
   func switchStep(ticket: UInt64, step: UInt32, status: UInt32) -> VaultLifecycleResult {
     let res = vault_protected_switch_step(ticket, step, status, nowMs()); applyResult(res); return res
   }
+  /// The lifecycle drain can finish before Rust has collected a pending Lock.
+  func settleSwitch(ticket: UInt64, lifecycleReply: UInt32, completion: @escaping (Bool) -> Void) {
+    precondition(Thread.isMainThread)
+    let snap = vault_protected_switch_snapshot(ticket)
+    guard snap.ticket == ticket else { completion(false); return }
+    let drained = lifecycleReply == VAULT_LIFECYCLE_REPLY_SETTLED
+    if snap.phase == VAULT_SWITCH_PHASE_TERMINAL {
+      completion(drained && snap.flags & VAULT_SWITCH_FLAG_RELEASE_PENDING == 0 && activeSwitchTicket != ticket)
+      return
+    }
+    guard activeSwitchTicket == ticket, snap.phase == VAULT_SWITCH_PHASE_SETTLING else {
+      completion(false); return
+    }
+    let result = switchStep(ticket: ticket, step: VAULT_SWITCH_STEP_SETTLED, status: VAULT_SWITCH_STEP_STATUS_OK)
+    guard result.status == 0, result.ticket == ticket else { completion(false); return }
+    if result.reply == VAULT_PROTECTED_OUTCOME_NONE && result.wake_ms > 0 {
+      let held = vault_protected_switch_snapshot(ticket)
+      if held.ticket == ticket, held.phase == VAULT_SWITCH_PHASE_SETTLING,
+         held.action == VAULT_SWITCH_ACTION_SETTLE, held.retry_delay_ms > 0 {
+        switchRetry = { [weak self] in
+          self?.settleSwitch(ticket: ticket, lifecycleReply: lifecycleReply, completion: completion)
+        }
+        return
+      }
+    }
+    completion(drained && result.reply == VAULT_PROTECTED_OUTCOME_COMPLETED && activeSwitchTicket != ticket)
+  }
+
   func cancelSwitch(ticket: UInt64, reason: UInt32) -> VaultLifecycleResult {
     let res = vault_protected_switch_cancel(ticket, reason, nowMs()); applyResult(res); return res
   }
@@ -176,17 +145,25 @@ final class IOSRustProtectedRelay {
 
   // MARK: - Snapshot and ACK delivery, including reentrant notifications
 
-  func sync(_ owners: UInt32 = VAULT_DIRTY_PROTECTED | VAULT_DIRTY_SWITCH | VAULT_DIRTY_REVEAL) {
+  func sync(_ owners: UInt32 = VAULT_DIRTY_SWITCH | VAULT_DIRTY_REVEAL) {
     precondition(Thread.isMainThread)
     pendingOwners |= owners & (VAULT_DIRTY_PROTECTED | VAULT_DIRTY_SWITCH | VAULT_DIRTY_REVEAL)
     if syncing { return }
-    syncing = true; defer { syncing = false }
+    syncing = true
     while pendingOwners != 0 {
       let current = pendingOwners
       pendingOwners = 0
-      if current & VAULT_DIRTY_PROTECTED != 0 { syncSlot() }
-      if current & VAULT_DIRTY_REVEAL != 0 { syncReveal() }
-      if current & VAULT_DIRTY_SWITCH != 0 { syncSwitch() }
+      // The shared slot is acknowledged through the exact specialized ticket.
+      if current & (VAULT_DIRTY_PROTECTED | VAULT_DIRTY_REVEAL) != 0 { syncReveal() }
+      if current & (VAULT_DIRTY_PROTECTED | VAULT_DIRTY_SWITCH) != 0 { syncSwitch() }
+    }
+    syncing = false
+    if switchRetryDue {
+      // ACK the wake revision before the next SETTLED can publish RETIRE.
+      switchRetryDue = false
+      let retry = switchRetry
+      switchRetry = nil
+      retry?()
     }
   }
 
@@ -205,31 +182,6 @@ final class IOSRustProtectedRelay {
     DispatchQueue.main.asyncAfter(deadline: .now() + Double(delayMs) / 1000.0, execute: item)
   }
 
-  private func syncSlot() {
-    guard let slot = activeSlot, !slot.settling else { return }
-    let snap = vault_protected_snapshot(slot.ticket)
-    guard snap.ticket == slot.ticket else {
-      releaseSlotResources(ticket: slot.ticket, confirmed: true); return
-    }
-    if (snap.flags & VAULT_PROTECTED_FLAG_RELEASE_PENDING) != 0 {
-      if snap.retry_delay_ms > 0 { scheduleWake(revision: snap.revision, delayMs: snap.retry_delay_ms) }
-      return
-    }
-    if snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
-      slot.settling = true
-      if snap.revision != 0 { applyResultOnMain(vault_protected_ack(slot.ticket, snap.revision, nowMs())) }
-      releaseSlotResources(ticket: slot.ticket, confirmed: snap.outcome != VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN && snap.outcome != VAULT_PROTECTED_OUTCOME_STORAGE)
-      return
-    }
-    if snap.retry_delay_ms > 0 {
-      scheduleWake(revision: snap.revision, delayMs: snap.retry_delay_ms); return
-    }
-    if snap.action != 0 && slot.dispatchedRevision != snap.revision {
-      slot.dispatchedRevision = snap.revision
-      applyResultOnMain(vault_protected_ack(slot.ticket, snap.revision, nowMs()))
-    }
-  }
-
   private func syncSwitch() {
     let ticket = activeSwitchTicket
     guard ticket != 0 else { return }
@@ -237,8 +189,13 @@ final class IOSRustProtectedRelay {
     guard snap.ticket == ticket else {
       activeSwitchTicket = 0; onSwitchSnapshot = nil; return
     }
+    effects.observeOutcome(ticket, snap.outcome)
     if (snap.flags & VAULT_SWITCH_FLAG_RELEASE_PENDING) != 0 {
       if snap.retry_delay_ms > 0 { scheduleWake(revision: snap.revision, delayMs: snap.retry_delay_ms) }
+      return
+    }
+    if snap.retry_delay_ms > 0 && snap.phase == VAULT_SWITCH_PHASE_SETTLING {
+      // The lifecycle envelope already armed the Rust WAKE. Leave this revision pending.
       return
     }
     if snap.retry_delay_ms > 0 && snap.outcome == VAULT_PROTECTED_OUTCOME_NONE {
@@ -246,20 +203,24 @@ final class IOSRustProtectedRelay {
     }
     if snap.revision != switchDispatchedRevision {
       switchDispatchedRevision = snap.revision
-      onSwitchSnapshot?(snap)
+      if snap.phase == VAULT_SWITCH_PHASE_SETTLING, snap.action == VAULT_SWITCH_ACTION_SETTLE,
+         switchRetry != nil { switchRetryDue = true }
+      let observe = onSwitchSnapshot
       if snap.revision != 0 {
         let ack = vault_protected_switch_ack(ticket, snap.revision, nowMs())
         applyResultOnMain(ack)
         #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-        if CoverageDevice.enabled && snap.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED &&
+        if CoverageDevice.enabled && snap.phase == VAULT_SWITCH_PHASE_TERMINAL &&
+            snap.action == VAULT_SWITCH_ACTION_RETIRE && snap.outcome == VAULT_PROTECTED_OUTCOME_COMPLETED &&
             ack.status == 0 && ack.dirty_owners & VAULT_DIRTY_SWITCH == 0 {
           CoverageDevice.post("switch-acked")
         }
         #endif
       }
-    }
-    if snap.action == VAULT_SWITCH_ACTION_RETIRE || snap.outcome != VAULT_PROTECTED_OUTCOME_NONE {
-      activeSwitchTicket = 0; onSwitchSnapshot = nil
+      if snap.phase == VAULT_SWITCH_PHASE_TERMINAL && snap.action == VAULT_SWITCH_ACTION_RETIRE {
+        activeSwitchTicket = 0; onSwitchSnapshot = nil
+      }
+      observe?(snap)
     }
   }
 
@@ -270,6 +231,7 @@ final class IOSRustProtectedRelay {
     guard snap.ticket == ticket else {
       activeRevealTicket = 0; onRevealSnapshot = nil; return
     }
+    effects.observeOutcome(ticket, snap.outcome)
     if (snap.flags & VAULT_REVEAL_FLAG_RELEASE_PENDING) != 0 {
       if snap.retry_delay_ms > 0 { scheduleWake(revision: snap.revision, delayMs: snap.retry_delay_ms) }
       return

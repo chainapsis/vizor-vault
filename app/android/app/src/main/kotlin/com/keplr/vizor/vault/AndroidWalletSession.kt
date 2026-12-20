@@ -149,7 +149,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     override fun lifecycleFacts(): Int {
         val gate = AndroidVaultStorageGate.process
         fun bit(fact: Int, set: Boolean) = if (set) fact else 0
-        return activity.admissionFacts() or bit(AdmissionFact.FOREGROUND, activity.userCanLock()) or
+        return activity.osLifecycleFacts() or bit(AdmissionFact.FOREGROUND, activity.userCanLock()) or
             bit(AdmissionFact.ROOT_REGISTERED, gate.currentOwner?.let(privateWorkEffects::ownsRoot) == true) or
             bit(AdmissionFact.EXCLUSIVE, gate.removalPending || gate.hasObservations) or
             bit(AdmissionFact.UNREGISTERED, credentialOperations?.hasPrivateWork == true && !privateWorkEffects.hasWork) or
@@ -190,6 +190,11 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     override fun lifecycleOwner(owner: Int) {
         when (owner) {
             DirtyOwner.CREDENTIAL -> activity.setupSession.dispatchNativeCredentialChanged()
+            // A shared-slot notification belongs to the current specialized owner.
+            DirtyOwner.PROTECTED -> {
+                accountObservation?.nativeChanged()
+                activeSwitch?.nativeChanged()
+            }
             DirtyOwner.REVEAL -> accountObservation?.nativeChanged()
             DirtyOwner.SWITCH -> activeSwitch?.nativeChanged()
             DirtyOwner.SETTINGS, DirtyOwner.PRESENTATION -> credentialOperations?.slotChanged(owner)
@@ -230,22 +235,29 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         }
         val switchWork = privateWorkEffects.begin(PrivateWorkCode.CREDENTIAL) {
             activeSwitch?.cancel(ProtectedReason.BACKGROUND)
+        } ?: run { expectedSession.fill(0); result.error("vault_busy", null, null); return }
+        val relay = switchWork.let { work ->
+            NativeSwitchRelay(
+                ticket = work.ticket,
+                nowMs = android.os.SystemClock::elapsedRealtime,
+                apply = { res -> activity.runOnUiThread { activity.lifecycleDriver.applyResult(res) } },
+            )
         }
-        if (switchWork == null) {
+        activeSwitch = relay
+        // Rust reserves the selected identity here. The storage binding is
+        // checked on the worker before either authorization or staging.
+        relay.admitBound(target.wire.toInt(), activity.admissionFacts(), switchWork.ticket)?.let { failure ->
+            relay.close()
+            if (activeSwitch === relay) activeSwitch = null
+            switchWork.end(failure != VaultFailureCode.STORAGE)
             expectedSession.fill(0)
-            result.error("vault_busy", "Finish the current step before switching networks.", null)
+            result.error(androidVaultChannelCode(failure), null, null)
             return
         }
-        // Capture admission before this operation owns the root. Binding the
-        // active custody generation must precede Rust's protected snapshot.
-        val facts = activity.admissionFacts()
-        val relay = NativeSwitchRelay(
-            ticket = switchWork.ticket,
-            nowMs = android.os.SystemClock::elapsedRealtime,
-            apply = { res -> activity.runOnUiThread { activity.lifecycleDriver.applyResult(res) } },
-        )
-        activeSwitch = relay
-        val scope = try { reserveScope(ScopeKind.NETWORK, credentialAdmission.operation, existingWork = switchWork) }
+        switchWork.protectedDeadline = true
+        relay.onFailure = { ticket, code -> activity.window.decorView.post { activity.nativeVault.protectedFailed(ticket, code) } }
+        fun advance(step: Int) = relay.step(step, SwitchStepStatus.OK).acceptedFor(relay.ticket)
+        val scope = try { reserveScope(ScopeKind.NETWORK, credentialAdmission.operation, Admit.OWNED, existingWork = switchWork) }
             catch (error: Exception) {
                 relay.close()
                 if (activeSwitch === relay) activeSwitch = null
@@ -265,7 +277,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
         }.getOrDefault(false)
         fun current() = !cancelled && activeSwitch === relay && nativeScope === scope && scope.owner.isCurrent && isForeground &&
             android.os.SystemClock.elapsedRealtime() < deadline && runtimeNetworkState()["epoch"] == epoch
+        var finishing = false
         fun finish(failure: Throwable?) {
+            if (finishing) return
+            finishing = true
             var terminal = failure
             if (terminal == null) try {
                 if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
@@ -278,17 +293,16 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 try {
                     if (!binding.contentEquals(expected)) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
                 } finally { binding.fill(0) }
-                if (!relay.advance(SwitchStep.COMMIT_BEGIN)) throw VaultFailure(VaultFailureCode.CANCELLED)
+                if (!advance(SwitchStep.COMMIT_BEGIN)) throw VaultFailure(VaultFailureCode.CANCELLED)
                 val status = activity.rustAdmission.transition { NativeBridge.networkSwitchCommit(checkNotNull(token)) }
                 if (status != 0) {
                     relay.step(SwitchStep.COMMITTED, SwitchStepStatus.FAILED)
                     throw VaultFailure(if (status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
                 }
                 token?.fill(0); token = null
-                if (!relay.advance(SwitchStep.COMMITTED)) {
-                    scope.owner.block()
-                    throw VaultFailure(VaultFailureCode.STORAGE)
-                }
+                val committed = relay.step(SwitchStep.COMMITTED, SwitchStepStatus.OK)
+                if (!committed.acceptedFor(relay.ticket) && (committed.status != 0 || committed.ticket != relay.ticket ||
+                        committed.reply != ProtectedOutcome.COMPLETED)) throw VaultFailure(VaultFailureCode.STORAGE)
             } catch (error: Exception) { terminal = error }
             var released = try {
                 token?.let { owned ->
@@ -301,10 +315,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             }
             if (!released) terminal = VaultFailure(VaultFailureCode.STORAGE)
             val error = terminal
-            if (error == null) relay.step(SwitchStep.SETTLED, SwitchStepStatus.OK)
-            else relay.cancel(ProtectedReason.USER)
-            relay.close()
-            if (activeSwitch === relay) activeSwitch = null
+            if (error != null) relay.cancel(ProtectedReason.USER)
             if (error != null) {
                 val code = AndroidVaultStore.failureCode(error as? Exception ?: Exception())
                 if (code in setOf(VaultFailureCode.CUSTODY_CORRUPT, VaultFailureCode.CUSTODY_MISSING,
@@ -312,12 +323,23 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                     if (NativeBridge.viewingInvalidate() != 0) { scope.owner.block(); released = false }
                 }
             }
-            finishScope(scope, released) {
-                activity.lifecycleDriver.request(LifecycleEvent.SETTLE) {
-                    if (error == null) result.success(runtimeNetworkState())
+            fun complete(clean: Boolean) {
+                if (!clean) {
+                    scope.owner.block()
+                    released = false
+                }
+                relay.close()
+                if (activeSwitch === relay) activeSwitch = null
+                finishScope(scope, released) {
+                    if (!released) result.error("vault_storage", null, null)
+                    else if (error == null) result.success(runtimeNetworkState())
                     else result.error("vault_${AndroidVaultStore.failureCode(error as? Exception ?: Exception()).name.lowercase(java.util.Locale.ROOT)}",
                         "The network could not be changed.", null)
                 }
+            }
+            activity.lifecycleDriver.request(LifecycleEvent.SETTLE) { reply ->
+                if (error == null) relay.settleCommitted(reply, ::complete)
+                else complete(reply == LifecycleReply.SETTLED)
             }
         }
         val credential = try { credentialAdmission.admitNative(::current, {
@@ -331,6 +353,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             finish(failure); return
         }
         scope.credential = credential
+        if (credential.ticket != relay.ticket) {
+            finish(VaultFailure(VaultFailureCode.CANCELLED))
+            return
+        }
         probeExecutor.execute {
             val staged = runCatching {
                 if (!scope.owner.isCurrent) throw VaultFailure(VaultFailureCode.CANCELLED)
@@ -341,7 +367,7 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 }
                 val identity = WalletPresentation.binding()
                 try {
-                    if (NativeBridge.networkBindCurrent(identity) != 0) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                    relay.bindCurrent(identity)
                     identity
                 } catch (failure: Exception) {
                     identity.fill(0)
@@ -352,39 +378,31 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 if (staged.isFailure) { finish(staged.exceptionOrNull()); return@runOnUiThread }
                 generation = staged.getOrNull()
                 if (!current()) { finish(VaultFailure(VaultFailureCode.CANCELLED)); return@runOnUiThread }
-                relay.admitBound(target.wire.toInt(), facts, credential.ticket)?.let {
-                    finish(VaultFailure(it))
-                    return@runOnUiThread
-                }
                 fun beginSwitch() {
                     if (!current()) { finish(VaultFailure(VaultFailureCode.CANCELLED)); return }
                     val packet = NativeBridge.networkSwitchBegin(target.wire.toInt(), checkNotNull(generation),
                         if (target == VaultNetwork.TESTNET) checkNotNull(token) else ByteArray(0))
                     val needsRead = try {
-                        val status = if (packet.size >= 4) java.nio.ByteBuffer.wrap(packet).int else -1
+                        val status = if (packet.size >= 4) packet.packetReader().int else -1
                         if (packet.size != 40 || status != 0) {
                             finish(VaultFailure(if (status == VaultStatusCode.PENDING) VaultFailureCode.BUSY else VaultFailureCode.NATIVE))
                             return
                         }
                         token?.fill(0)
                         token = packet.copyOfRange(4, 36)
-                        java.nio.ByteBuffer.wrap(packet, 36, 4).int
+                        packet.packetReader(36, 4).int
                     } finally {
                         packet.fill(0)
                     }
                     if (needsRead == 0) {
-                        finish(if (relay.advance(SwitchStep.STAGED_CACHED)) null else VaultFailure(VaultFailureCode.CANCELLED))
+                        finish(if (advance(SwitchStep.STAGED_CACHED)) null else VaultFailure(VaultFailureCode.CANCELLED))
                     } else if (needsRead == 1) {
-                        if (!relay.advance(SwitchStep.STAGED_READ)) {
-                            finish(VaultFailure(VaultFailureCode.CANCELLED)); return
-                        }
+                        if (!advance(SwitchStep.STAGED_READ)) { finish(VaultFailure(VaultFailureCode.CANCELLED)); return }
                         activity.nativeVault.prepareNetworkEntry(checkNotNull(token)) {
                             if (it.isFailure) {
                                 relay.step(SwitchStep.PREPARED, SwitchStepStatus.FAILED)
                                 finish(it.exceptionOrNull())
-                            } else {
-                                finish(if (relay.advance(SwitchStep.PREPARED)) null else VaultFailure(VaultFailureCode.CANCELLED))
-                            }
+                            } else finish(if (advance(SwitchStep.PREPARED)) null else VaultFailure(VaultFailureCode.CANCELLED))
                         }
                     } else finish(VaultFailure(VaultFailureCode.NATIVE))
                 }
@@ -394,15 +412,17 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
                 }
                 val authorization = NativeBridge.networkAuthorizationBegin(checkNotNull(generation))
                 try {
-                    if (authorization.size != 36 || java.nio.ByteBuffer.wrap(authorization).int != 0) {
+                    if (authorization.size != 36 || authorization.packetReader().int != 0) {
                         finish(VaultFailure(VaultFailureCode.NATIVE)); return@runOnUiThread
                     }
                     token = authorization.copyOfRange(4, 36)
                 } finally { authorization.fill(0) }
                 activity.nativeVault.authorizeNetworkSwitch(checkNotNull(token), deadline) { outcome ->
                     if (outcome.isFailure) finish(outcome.exceptionOrNull())
-                    else if (relay.advance(SwitchStep.AUTHORIZED)) beginSwitch()
-                    else finish(VaultFailure(VaultFailureCode.CANCELLED))
+                    else {
+                        if (!advance(SwitchStep.AUTHORIZED)) { finish(VaultFailure(VaultFailureCode.CANCELLED)); return@authorizeNetworkSwitch }
+                        beginSwitch()
+                    }
                 }
             }
         }
@@ -425,11 +445,9 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
             } else if (display == scope.id) finishScope(scope, true)
         }
         val relay = activeSwitch
-        activeSwitch = null
-        // The coordinator must still drain the credential and release its token.
+        // The switch completion owns listener removal, including after a committed Lock.
         if (scope?.kind == ScopeKind.NETWORK) scope.credential?.retire(reason)
         relay?.cancel(ProtectedReason.BACKGROUND)
-        relay?.close()
     }
 
     fun coverAccountDisplay() {
