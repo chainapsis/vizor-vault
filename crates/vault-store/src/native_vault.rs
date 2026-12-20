@@ -284,31 +284,19 @@ impl FreshVaultSigningContext {
 
     /// Derives each claimed own Quantum-Safe key from the seed and refuses any claim
     /// it does not own. Runs before signing keys are prepared, while the seed exists.
-    pub(crate) fn prove_pq_own_keys(
-        &self,
-        claims: &[vault_core::bonsai::PqOwnKeyClaim],
-    ) -> Result<(), vault_core::bonsai::PqError> {
-        if claims.is_empty() {
-            return Ok(());
-        }
+    pub(crate) fn prove_pq_own_keys<'a>(
+        &'a self,
+        claims: &'a [vault_core::bonsai::PqOwnKeyClaim],
+    ) -> Result<vault_core::bonsai::ProvenPqOwnKeys<'a>, vault_core::bonsai::PqError> {
         let seed = self
             .seed
             .as_ref()
             .ok_or(vault_core::bonsai::PqError::Signing)?;
-        let account = self.identity.pq_account()?;
-        vault_core::bonsai::prove_own_keys(seed.as_slice(), &account, claims)
-    }
-
-    pub(crate) fn sign_coin_member(
-        &self,
-        payment: vault_core::spend::ValidatedSpend,
-        approval: vault_core::signing_round_verification::ApprovedPaymentMember,
-    ) -> Result<Vec<vault_protocol::ActionSignature>, vault_core::bonsai::PqError> {
-        let seed = self
-            .seed
-            .as_ref()
-            .ok_or(vault_core::bonsai::PqError::Signing)?;
-        vault_core::bonsai::sign_coin_member(payment, approval, seed.as_slice())
+        vault_core::bonsai::ProvenPqOwnKeys::prove(
+            seed.as_slice(),
+            self.identity.pq_account()?,
+            claims,
+        )
     }
 
     pub(crate) fn prepare_signing_keys(
