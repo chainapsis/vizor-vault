@@ -102,6 +102,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.check-hash-domains python3 scripts/check-hash-domains.py
   run_check host.test-verify-signing-ui-gate python3 scripts/test-verify-signing-ui-gate.py
   run_check host.test-capture-preflight python3 scripts/test-capture-preflight.py
+  run_check host.test-device-lock python3 scripts/test-device-lock.py
   run_check host.test-native-build-rustc python3 scripts/test-native-build-rustc.py
   run_check host.test-verify-android-creation-mode python3 scripts/test-verify-android-creation-mode.py
   run_check host.test-verify-android-recovery python3 scripts/test-verify-android-recovery.py

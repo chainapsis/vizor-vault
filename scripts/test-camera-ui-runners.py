@@ -61,14 +61,14 @@ class CameraUIRunnerLockTests(unittest.TestCase):
             apk = root / "stub.apk"
             apk.write_bytes(b"stub apk")
             module = self.android
-            with mock.patch.object(module, "LOCK_PATH", lock), \
+            with mock.patch.object(module, "LOCK_DIR", root), \
                  mock.patch.object(module, "LOCK_TIMEOUT_SECONDS", 0.05), \
                  mock.patch.object(module, "git_head", return_value="123456789"), \
                  mock.patch.object(module, "run_build", side_effect=AssertionError("build ran")), \
                  mock.patch.object(module, "find_adb", side_effect=AssertionError("device touched")), \
                  mock.patch.object(module, "run_case", side_effect=AssertionError("case ran")):
                 result, stdout, stderr, error = run_main(module, [
-                    "camera-ui-android.py", "--serial", "serial-0",
+                    "camera-ui-android.py", "--serial", "emulator-5584",
                     "--output", str(root / "out"), "--app-apk", str(apk), "--test-apk", str(apk),
                 ])
             self.assertIsNone(error)
@@ -95,7 +95,7 @@ class CameraUIRunnerLockTests(unittest.TestCase):
                         raise RuntimeError("case exploded")
                     return (outcome == "success", "" if outcome == "success" else "failed")
 
-                with mock.patch.object(module, "LOCK_PATH", lock), \
+                with mock.patch.object(module, "LOCK_DIR", root), \
                      mock.patch.object(module, "LOCK_TIMEOUT_SECONDS", 0.05), \
                      mock.patch.object(module, "git_head", return_value="123456789"), \
                      mock.patch.object(module, "run_build", side_effect=AssertionError("build ran")), \
@@ -104,7 +104,7 @@ class CameraUIRunnerLockTests(unittest.TestCase):
                      mock.patch.object(module, "install", return_value=None), \
                      mock.patch.object(module, "run_case", side_effect=fake_case):
                     result, stdout, _stderr, error = run_main(module, [
-                        "camera-ui-android.py", "--serial", "serial-0",
+                        "camera-ui-android.py", "--serial", "emulator-5584",
                         "--output", str(root / "out"), "--app-apk", str(apk), "--test-apk", str(apk),
                     ])
                 self.assertFalse(lock.exists(), outcome)
@@ -128,15 +128,15 @@ class CameraUIRunnerLockTests(unittest.TestCase):
             manifest = root / "Runner_iphonesimulator27.0-arm64.xctestrun"
             manifest.write_bytes(b"stub manifest")
             module = self.ios
-            with mock.patch.object(module, "LOCK_PATH", lock), \
+            with mock.patch.object(module, "LOCK_DIR", root), \
                  mock.patch.object(module, "LOCK_TIMEOUT_SECONDS", 0.05), \
                  mock.patch.object(module, "git_head", return_value="123456789"), \
                  mock.patch.object(module, "run_build", side_effect=AssertionError("build ran")), \
                  mock.patch.object(module, "run_case", side_effect=AssertionError("case ran")):
                 result, stdout, stderr, error = run_main(module, [
                     "camera-ui-ios.py", "--destination",
-                    "platform=iOS Simulator,id=00000000-0000-0000-0000-000000000000",
-                    "--prebuilt", str(manifest), "--output", str(root / "out"),
+                    "platform=iOS Simulator,id=8CC0263E-C675-41E1-94C9-4C6FD1AA4277",
+                    "--isolated-per-case", "--prebuilt", str(manifest), "--output", str(root / "out"),
                 ])
             self.assertIsNone(error)
             self.assertEqual(result, 1)
@@ -162,7 +162,7 @@ class CameraUIRunnerLockTests(unittest.TestCase):
             with mock.patch.object(module, "parse_summary", return_value=(True, "")), \
                  mock.patch.object(module.subprocess, "run", side_effect=fake_run):
                 ok, reason = module.run_case(
-                    manifest, "platform=iOS Simulator,id=00000000-0000-0000-0000-000000000000",
+                    manifest, "platform=iOS Simulator,id=8CC0263E-C675-41E1-94C9-4C6FD1AA4277",
                     "failed_close_without_recursion", "testCameraFailedCloseWithoutRecursion", root)
             self.assertTrue(ok, reason)
             self.assertEqual(captured["env"].get("TEST_RUNNER_VIZOR_CAMERA_UI_CASE"),
@@ -187,15 +187,15 @@ class CameraUIRunnerLockTests(unittest.TestCase):
                         raise RuntimeError("case exploded")
                     return (outcome == "success", "" if outcome == "success" else "failed")
 
-                with mock.patch.object(module, "LOCK_PATH", lock), \
+                with mock.patch.object(module, "LOCK_DIR", root), \
                      mock.patch.object(module, "LOCK_TIMEOUT_SECONDS", 0.05), \
                      mock.patch.object(module, "git_head", return_value="123456789"), \
                      mock.patch.object(module, "run_build", side_effect=AssertionError("build ran")), \
                      mock.patch.object(module, "run_case", side_effect=fake_case):
                     result, stdout, _stderr, error = run_main(module, [
                         "camera-ui-ios.py", "--destination",
-                        "platform=iOS Simulator,id=00000000-0000-0000-0000-000000000000",
-                        "--prebuilt", str(manifest), "--output", str(root / "out"),
+                        "platform=iOS Simulator,id=8CC0263E-C675-41E1-94C9-4C6FD1AA4277",
+                        "--isolated-per-case", "--prebuilt", str(manifest), "--output", str(root / "out"),
                     ])
                 self.assertFalse(lock.exists(), outcome)
                 if outcome == "exception":

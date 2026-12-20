@@ -1195,7 +1195,7 @@ def run_case(args: argparse.Namespace) -> dict:
         CAPTURE_PREFLIGHT["preflight"](
             "ios", device=simulator, appearance="light",
             resources=args.resource_manifest, owner=args.resource_owner,
-            output=invocation / "capture-preflight", app=built["app"])
+            output=invocation / "capture-preflight", app=None, skip_app_container=True)
         # Preflight installs the fixture; let XCTest install it afresh rather
         # than hard-link an update to containermanagerd's retired bundle cache.
         reset_fixture_installation(
@@ -1293,7 +1293,13 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def main() -> int:
     try:
-        run_case(parse_args())
+        args = parse_args()
+        if args.build_only:
+            receipt = run_case(args)
+        else:
+            lock = runpy.run_path(str(ROOT / "scripts/device_lock.py"))["adapter_lock"]
+            with lock("ios", args.destination.removeprefix("platform=iOS Simulator,id="), "signing-ios"):
+                receipt = run_case(args)
         return 0
     except (AdapterError, CAPTURE_PREFLIGHT["PreflightError"], KeyError, OSError, ValueError, plistlib.InvalidFileException,
             subprocess.SubprocessError) as error:

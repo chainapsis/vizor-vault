@@ -265,8 +265,14 @@ def built_apks() -> tuple[Path, Path]:
     return app, test
 
 
+VERIFIER = ROOT / "target/debug/verify_signing_round_app_response"
+
+
 def prepare_build(output: Path, identity: dict) -> tuple[dict, Path, Path]:
     build, app, test = run_build(output)
+    command(["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
+             "--bin", VERIFIER.name, "--target-dir", ROOT / "target"], timeout=1800)
+    build["verifierSha256"] = digest(VERIFIER)
     if source_identity() != identity:
         raise AdapterError("source identity changed during Android signing UI build")
     build.update(appSha256=digest(app), testArtifactSha256=digest(test))
@@ -279,6 +285,7 @@ def load_prebuilt(output: Path, identity: dict) -> tuple[dict, Path, Path]:
     build = receipt["build"]
     app, test = built_apks()
     if (receipt.get("source") != identity or build["exitCode"] != 0
+            or build["verifierSha256"] != digest(VERIFIER)
             or build["appSha256"] != digest(app) or build["testArtifactSha256"] != digest(test)):
         raise AdapterError("Android preflight build does not match source or APKs")
     return build, app, test
@@ -387,19 +394,28 @@ def installed_apk(target: list[object], package: str, destination: Path,
             r"package:/data/app/[A-Za-z0-9_./=+~\-]+/base\.apk", paths[0]) is None:
         raise AdapterError(f"{package} does not have one bounded installed base APK")
     remote = paths[0].removeprefix("package:")
-    pull = subprocess.run(
-        [str(item) for item in target + ["pull", remote, destination]],
-        cwd=ROOT, capture_output=True, timeout=180,
-    )
-    if pull.returncode:
-        raise AdapterError(
-            f"failed to capture installed artifact for {package} "
-            f"(adb pull exit {pull.returncode}, {pull_error_context(pull.stderr)})"
-        )
-    bounded_regular(destination, 512 * 1024 * 1024, "installed APK")
-    if digest(destination) != expected_sha:
+    result = subprocess.run(
+        [str(item) for item in target + ["shell", "sha256sum", remote]],
+        cwd=ROOT, capture_output=True, timeout=180)
+    if result.returncode:
+        raise AdapterError(f"failed to hash installed artifact for {package} "
+                           f"(adb sha256sum exit {result.returncode}, {pull_error_context(result.stderr)})")
+    if result.stdout.split() != [expected_sha.encode(), remote.encode()] or result.stderr:
         raise AdapterError(f"installed APK differs from selected artifact for {package}")
     return {"package": package, "remotePath": remote, "sha256": expected_sha}
+
+
+def matches_installation(target, selected):
+    for apk, package in selected:
+        if not package_paths(target, package):
+            return False
+        try:
+            installed_apk(target, package, None, digest(apk))
+        except AdapterError as error:
+            if "differs from selected artifact" in str(error):
+                return False
+            raise
+    return True
 
 
 def install_build(target: list[object], aapt: Path, app: Path, test: Path,
@@ -408,12 +424,19 @@ def install_build(target: list[object], aapt: Path, app: Path, test: Path,
                 (test, TEST_PACKAGE, "installed-test.apk"))
     for apk, package, name in selected:
         verify_apk_package(aapt, apk, package)
-    for package in (TEST_PACKAGE, PACKAGE):
-        remove_existing_e2e_package(target, package)
+    reuse = matches_installation(target, [(apk, package) for apk, package, _ in selected])
+    if reuse:
+        for package in (TEST_PACKAGE, PACKAGE):
+            if command(target + ["shell", "pm", "clear", package]) != "Success":
+                raise AdapterError("failed to clear matching E2E installation")
+    else:
+        for package in (TEST_PACKAGE, PACKAGE):
+            remove_existing_e2e_package(target, package)
     records = []
     for apk, package, name in selected:
         sha = digest(apk)
-        install_e2e_package(target, package, apk)
+        if not reuse:
+            install_e2e_package(target, package, apk)
         records.append(installed_apk(target, package, output / name, sha))
     return ({"appSha256": records[0]["sha256"],
              "testArtifactSha256": records[1]["sha256"]},
@@ -903,8 +926,7 @@ def verify_original_pczt(rounds: list[dict], output: Path) -> tuple[list[dict], 
         stdout = output / f"{stem}-original-pczt.json"
         stderr = output / f"{stem}-original-pczt.stderr"
         command_line = [
-            "cargo", "run", "--locked", "--offline", "-p", "vault-test-host",
-            "--bin", "verify_signing_round_app_response", "--",
+            str(VERIFIER),
             item["case"], str(item["round"]), str(frames),
         ]
         with stdout.open("xb") as out, stderr.open("xb") as err:
@@ -1035,10 +1057,11 @@ def run_case(args: argparse.Namespace) -> Path:
     target, device = validate_owned_emulator(adb, args.serial, args.avd)
     wait_for_package_manager(target)
     output.mkdir(parents=True)
-    CAPTURE_PREFLIGHT["preflight"](
-        "android", device=args.serial, appearance="light",
-        resources=args.resource_manifest, owner=args.resource_owner,
-        output=output / "capture-preflight", adb=adb)
+    if not args.prebuilt:
+        CAPTURE_PREFLIGHT["preflight"](
+            "android", device=args.serial, appearance="light",
+            resources=args.resource_manifest, owner=args.resource_owner,
+            output=output / "capture-preflight", adb=adb)
     build_record, app, test = (load_prebuilt(args.prebuilt, identity) if args.prebuilt
                                else prepare_build(output, identity))
     build, installation = install_build(target, aapt, app, test, output)
@@ -1056,11 +1079,13 @@ def run_case(args: argparse.Namespace) -> Path:
             output=invocation_output / "capture-preflight", adb=adb)
         _, record = run_instrumentation(
             target, invocation, invocation_output, args.case_id,
-            definition["flow"], definition["completion"], identity, build, output / "installed-app.apk",
+            definition["flow"], definition["completion"], identity, build, app,
         )
         invocation_records.append(record)
         if source_identity() != identity:
             raise AdapterError("source identity changed during Android signing UI execution")
+    if digest(VERIFIER) != build_record["verifierSha256"]:
+        raise AdapterError("original-PCZT verifier changed")
     check_installed_unchanged(target, installation["artifacts"], output)
     if command(target + ["shell", "cat", "/proc/sys/kernel/random/boot_id"]) != device["bootId"]:
         raise AdapterError("Owned Android emulator restarted during the gate")
@@ -1097,7 +1122,12 @@ def main() -> int:
     phase.add_argument("--prebuilt", type=Path)
     args = parser.parse_args()
     try:
-        receipt = run_case(args)
+        if args.build_only:
+            receipt = run_case(args)
+        else:
+            lock = runpy.run_path(str(ROOT / "scripts/device_lock.py"))["adapter_lock"]
+            with lock("android", args.serial, "signing-android"):
+                receipt = run_case(args)
         print(f"PASS: Android signing UI case receipt {receipt}")
         return 0
     except (AdapterError, CAPTURE_PREFLIGHT["PreflightError"], OSError, ValueError, KeyError, subprocess.SubprocessError) as error:

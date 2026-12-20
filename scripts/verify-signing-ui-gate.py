@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import runpy
 import hashlib
 import json
 from pathlib import Path
@@ -20,7 +22,7 @@ CASE_IDS = {f"{platform}-{flow}-completion" for platform in ("android", "ios")
 PREFLIGHT_TARGETS = {
     "android": [":app:assembleE2e", ":app:assembleE2eAndroidTest"],
     "RunnerTests": ["RunnerTests"],
-    **{case_id: ["RunnerAppUITests"] for case_id in sorted(CASE_IDS) if case_id.startswith("ios-")},
+    "ios": ["RunnerAppUITests"],
 }
 HEX = set("0123456789abcdef")
 
@@ -263,6 +265,11 @@ def load_run_config(path: Path, cases: dict[str, dict]) -> list[dict]:
         seen_outputs.add(output)
     if seen_ids != CASE_IDS:
         raise GateError("run configuration omitted a required case")
+    # All destinations reuse the first simulator build, including its products path.
+    derived = next(row["arguments"][-1] for row in configured if cases[row["id"]]["platform"] == "ios")
+    for row in configured:
+        if cases[row["id"]]["platform"] == "ios":
+            row["arguments"][-1] = derived
     return configured
 
 
@@ -300,7 +307,7 @@ def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
             raise GateError(f"missing iOS adapter run identity: {case['id']}")
     else:
         build_keys = {"command", "exitCode", "startedNs", "finishedNs", "logSha256",
-                      "appSha256", "testArtifactSha256"}
+                      "appSha256", "testArtifactSha256", "verifierSha256"}
         invocation_keys = {"id", "command", "exitCode", "startedNs", "finishedNs",
                            "rawSha256", "resultPath", "resultSha256"}
         if set(build) != build_keys or receipt.get("platform") != "android" \
@@ -310,7 +317,7 @@ def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
         if not isinstance(receipt.get("resourceOwner"), str) or not receipt["resourceOwner"]:
             raise GateError(f"missing Android resource owner: {case['id']}")
     validate_execution_record(build, f"build {case['id']}")
-    for name in ("logSha256", "appSha256", "testArtifactSha256"):
+    for name in ("logSha256", "appSha256", "testArtifactSha256", "verifierSha256"):
         require_sha(build.get(name), f"adapter {name}")
     if case["platform"] == "ios":
         for name in ("xctestrunSha256", "verifierSha256"):
@@ -528,7 +535,7 @@ def build_runner_tests(destination: str, output: Path, identity: dict) -> tuple[
 
 
 def build_name(case: dict) -> str:
-    return "android" if case["platform"] == "android" else case["id"]
+    return case["platform"]
 
 
 def collect_preflight(directory: Path, configured: list[dict], cases: dict[str, dict], identity: dict) -> None:
@@ -612,7 +619,7 @@ def run_all(args: argparse.Namespace, cases: dict[str, dict]) -> None:
     validate_preflight(directory, identity)
     if source_identity() != identity:
         raise GateError("source identity changed during native build preflight")
-    for entry in configured:
+    def execute(entry):
         case = cases[entry["id"]]
         namespace = argparse.Namespace(
             manifest=args.manifest,
@@ -622,6 +629,24 @@ def run_all(args: argparse.Namespace, cases: dict[str, dict]) -> None:
             prebuilt=directory / build_name(case),
         )
         run_case(namespace, case)
+
+    if getattr(args, "parallel", False):
+        groups = {}
+        for entry in configured:
+            options = entry["arguments"]
+            key = options[1] if options[0] == "--destination" else options[5]
+            groups.setdefault(key, []).append(entry)
+
+        def lane(entries):
+            for entry in entries:
+                execute(entry)
+
+        locks = runpy.run_path(str(ROOT / "scripts/device_lock.py"))
+        with locks["parallel_bridge"](identity["head"][:9]), ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(lane, groups.values()))
+    else:
+        for entry in configured:
+            execute(entry)
     evaluation = argparse.Namespace(manifest=args.manifest, receipts=args.output)
     evaluate(evaluation, cases)
 
@@ -668,6 +693,7 @@ def main() -> int:
     run_parser.add_argument("--output", type=Path, required=True)
     run_parser.add_argument("adapter_arguments", nargs=argparse.REMAINDER)
     run_all_parser = subparsers.add_parser("run-all")
+    run_all_parser.add_argument("--parallel", action="store_true")
     run_all_parser.add_argument("--config", type=Path, required=True)
     run_all_parser.add_argument("--output", type=Path, required=True)
     evaluate_parser = subparsers.add_parser("evaluate")
