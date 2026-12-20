@@ -9,8 +9,8 @@ class RoundResponseFrameTest {
     private val operation = "44".repeat(32)
     private val metadata = RoundResponseMetadata("11".repeat(32), "22".repeat(32), 4, 4000, 12, listOf(20, 40), 440)
     private fun packet(index: Int = 0, count: Int = 12, side: Int = 21) =
-        ByteBuffer.allocate(16 + side * side).putInt(0).putInt(index).putInt(count).putInt(side)
-            .put(ByteArray(side * side) { 0x30 }).array()
+        ByteBuffer.allocate(16 + (side * side + 7) / 8).putInt(0).putInt(index).putInt(count).putInt(side)
+            .put(ByteArray((side * side + 7) / 8) { 0x80.toByte() }).array()
     private fun rejected(body: () -> Unit) {
         try { body(); fail("malformed native packet was accepted") }
         catch (failure: VaultFailure) { assertEquals(VaultFailureCode.NATIVE, failure.code) }
@@ -35,12 +35,13 @@ class RoundResponseFrameTest {
             val frame = parseRoundResponseFrame(source)
             assertEquals(index, frame.index)
             assertEquals(12, frame.count)
-            assertEquals(117 * 117, frame.modules.size)
+            assertEquals(1712, frame.modules.size)
             source.fill(0)
-            assertTrue(frame.modules.all { it == 0x30.toByte() })
+            assertTrue(frame.modules.all { it == 0x80.toByte() })
             frame.close()
             assertTrue(frame.modules.all { it == 0.toByte() })
         }
+        rejected { parseRoundResponseFrame(packet().apply { this[lastIndex] = 1 }) }
         rejected { parseRoundResponseFrame(packet().dropLast(1).toByteArray()) }
     }
 
@@ -67,7 +68,7 @@ class RoundResponseFrameTest {
                     val map = result as Map<*, *>
                     assertEquals(setOf("version", "id", "displayId", "index", "count", "size", "modules"), map.keys)
                     assertEquals(operation, map["id"])
-                    assertTrue((map["modules"] as ByteArray).all { it == 0x30.toByte() })
+                    assertTrue((map["modules"] as ByteArray).all { it == 0x80.toByte() })
                     if (throws) throw IllegalStateException("synthetic codec failure")
                 }
                 override fun error(code: String, message: String?, details: Any?) { errors++ }

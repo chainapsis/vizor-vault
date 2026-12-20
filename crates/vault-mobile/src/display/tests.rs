@@ -686,9 +686,9 @@ fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
             let second = signing_round_response_frame(&fixture.response, geometry, index).unwrap();
             assert_eq!(first.side, second.side);
             assert_eq!(first.modules.as_slice(), second.modules.as_slice());
-            assert_eq!(first.modules.len(), first.side * first.side);
+            assert_eq!(first.modules.len(), (first.side * first.side).div_ceil(8));
             total_module_bytes += first.modules.len();
-            assert!(first.modules.iter().all(|byte| matches!(byte, b'0' | b'1')));
+            assert_eq!(first.modules.last().unwrap() & 0x7f, 0);
         }
         assert_eq!(
             geometry.qr_payload_bytes,

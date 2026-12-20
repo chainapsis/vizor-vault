@@ -342,6 +342,7 @@ cycles are 40/118, with no 100-byte cycle. The primary player goes directly
 from its primary frames to the repair tail; coarser slots are selected only
 through the density action, not inserted into primary playback.
 
+Response matrices use row-major MSB-first packed bits with zero padding in the last byte.
 Flutter strictly parses native matrices for the immutable response. Deliberate
 scan acknowledgement/discard clears modules before exact revoke, rendered-hidden
 frame and matching ACK; only successful cleanup permits another request.

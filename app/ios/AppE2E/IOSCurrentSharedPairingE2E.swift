@@ -752,11 +752,16 @@ enum IOSCanonicalPairedE2E {
               frame.frame_count == UInt32(metadata.identity.frameCount),
               (21...117).contains(frame.side), frame.side % 4 == 1,
               frame.side <= UInt32(metadata.identity.maxSide),
-              frame.modules.len == Int(frame.side * frame.side),
+              frame.modules.len == (Int(frame.side * frame.side) + 7) / 8,
               let bytes = frame.modules.data else { return [] }
-        let modules = Data(bytes: bytes, count: frame.modules.len)
-        guard modules.allSatisfy({ $0 == 48 || $0 == 49 }),
-              let text = String(data: modules, encoding: .ascii) else { return [] }
+        guard bytes[frame.modules.len - 1] & 0x7f == 0 else { return [] }
+        // Only the synthetic pixel oracle needs the unpacked reference text.
+        var modules = Data(capacity: Int(frame.side * frame.side))
+        for bit in 0..<Int(frame.side * frame.side) {
+          let mask = UInt8(0x80) >> (bit % 8)
+          modules.append(bytes[bit / 8] & mask == 0 ? 48 : 49)
+        }
+        let text = String(decoding: modules, as: UTF8.self)
         frames.append(["index": index, "size": Int(frame.side), "modules": text,
                        "modulesSha256": sha256(modules)])
       }

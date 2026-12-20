@@ -53,18 +53,18 @@ void main() {
     'modules': modules,
   });
 
-  test('round ASCII buffer is owned in place and erased on close', () {
-    final bytes = Uint8List.fromList(List.filled(117 * 117, 49));
+  test('round packed buffer is owned in place and erased on close', () {
+    final bytes = Uint8List.fromList(List.filled(1712, 128));
     final frame = QrFrame.fromNativeBytes(117, bytes);
     expect(frame.size, 117);
     expect(frame.isDark(116, 116), isTrue);
-    expect(bytes.every((value) => value == 1), isTrue);
+    expect(bytes.every((value) => value == 128), isTrue);
     frame.close();
     expect(bytes.every((value) => value == 0), isTrue);
     expect(frame.isDark(116, 116), isFalse);
   });
 
-  test('invalid round shape and partially decoded ASCII erase the buffer', () {
+  test('invalid round shape and partially decoded packed erase the buffer', () {
     for (final size in [20, 22, 121, 21.0, null]) {
       final bytes = Uint8List.fromList(List.filled(441, 49));
       expect(
@@ -75,7 +75,7 @@ void main() {
     }
     for (final bytes in [
       Uint8List.fromList(List.filled(440, 49)),
-      Uint8List.fromList(List.filled(441, 49))..[220] = 50,
+      Uint8List.fromList(List.filled(56, 128))..[55] = 129,
       Uint8List.fromList(List.filled(441, 1)),
     ]) {
       expect(
@@ -129,7 +129,7 @@ void main() {
         final descriptor = await response();
         final envelope = frameEnvelope(
           descriptor,
-          Uint8List.fromList(List.filled(21 * 21, 49)),
+          Uint8List.fromList(List.filled(56, 128)),
         );
         messenger.setMockMessageHandler(channel.name, (message) async {
           final call = codec.decodeMethodCall(message);
@@ -157,14 +157,14 @@ void main() {
             (codec.decodeEnvelope(envelope.asUnmodifiableView())
                     as Map)['modules']
                 as Uint8List;
-        expect(original.every((value) => value == 49), isTrue);
+        expect(original.every((value) => value == 128), isTrue);
       },
     );
   }
 
   test('malformed read-only round bytes keep their typed failure', () async {
     final descriptor = await response();
-    final modules = Uint8List.fromList(List.filled(21 * 21, 49))..[220] = 50;
+    final modules = Uint8List.fromList(List.filled(56, 128))..[55] = 129;
     final envelope = frameEnvelope(descriptor, modules);
     messenger.setMockMessageHandler(
       channel.name,
@@ -189,15 +189,15 @@ void main() {
     final original =
         (codec.decodeEnvelope(envelope.asUnmodifiableView()) as Map)['modules']
             as Uint8List;
-    expect(original[220], 50);
-    expect(original.where((value) => value == 49), hasLength(440));
+    expect(original[55], 129);
+    expect(original.where((value) => value == 128), hasLength(55));
   });
 
   test('oversized read-only round bytes fail before ownership', () async {
     final descriptor = await response();
     final envelope = frameEnvelope(
       descriptor,
-      Uint8List.fromList(List.filled(121 * 121, 49)),
+      Uint8List.fromList(List.filled(121 * 121, 128)),
       size: 121,
     );
     messenger.setMockMessageHandler(
@@ -223,14 +223,14 @@ void main() {
         (codec.decodeEnvelope(envelope.asUnmodifiableView()) as Map)['modules']
             as Uint8List;
     expect(original, hasLength(121 * 121));
-    expect(original.every((value) => value == 49), isTrue);
+    expect(original.every((value) => value == 128), isTrue);
   });
 
   test('late read-only round frame is owned and erased after close', () async {
     final descriptor = await response();
     final envelope = frameEnvelope(
       descriptor,
-      Uint8List.fromList(List.filled(21 * 21, 49)),
+      Uint8List.fromList(List.filled(56, 128)),
     );
     final reply = Completer<ByteData?>();
     messenger.setMockMessageHandler(channel.name, (_) => reply.future);
@@ -257,7 +257,7 @@ void main() {
     final original =
         (codec.decodeEnvelope(envelope.asUnmodifiableView()) as Map)['modules']
             as Uint8List;
-    expect(original.every((value) => value == 49), isTrue);
+    expect(original.every((value) => value == 128), isTrue);
   });
 
   test(

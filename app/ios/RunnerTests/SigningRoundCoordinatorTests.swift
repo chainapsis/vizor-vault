@@ -281,7 +281,7 @@ extension SharedSpendTests {
       let display = response!["displayId"] as! String
       var frame: [String: Any]?
       func load() { f.rounds.frame(id: f.id, displayId: display, index: 0) { failure = $0.failure; frame = try? $0.get() } }
-      func modules() -> IOSSharedSpendFrame { .init(size: 21, count: 1, modules: [UInt8](repeating: 0x31, count: 441)) }
+      func modules() -> IOSSharedSpendFrame { .init(size: 21, count: 1, modules: [UInt8](repeating: 0x80, count: 56)) }
       f.foreground = false; load()
       XCTAssertEqual(failure, .inactive); XCTAssertTrue(f.frames.isEmpty)
       f.foreground = true; load(); f.foreground = false
@@ -310,12 +310,12 @@ extension SharedSpendTests {
       f.rounds.frame(id: f.id, displayId: display, index: 31) { replies += 1; first = try? $0.get() }
       f.rounds.frame(id: f.id, displayId: display, index: 30) { overlap = $0.failure }
       XCTAssertEqual(overlap, .native); XCTAssertEqual(f.frameIndexes, [31])
-      let frame = IOSSharedSpendFrame(size: 21, count: 32, modules: [UInt8](repeating: 0x31, count: 441))
+      let frame = IOSSharedSpendFrame(size: 21, count: 32, modules: [UInt8](repeating: 0x80, count: 56))
       f.frames.removeFirst()(.success(frame))
       XCTAssertEqual(Set(first!.keys), ["version", "id", "displayId", "index", "count", "size", "modules"])
       XCTAssertEqual(first?["index"] as? Int, 31); XCTAssertEqual(first?["count"] as? Int, 32)
-      XCTAssertEqual((first?["modules"] as? FlutterStandardTypedData)?.data, Data(repeating: 0x31, count: 441))
-      XCTAssertNil(frame.string(), "The borrowed matrix is erased after delivery"); XCTAssertEqual(replies, 1)
+      XCTAssertEqual((first?["modules"] as? FlutterStandardTypedData)?.data, Data(repeating: 0x80, count: 56))
+      XCTAssertNil(frame.typedData(), "The borrowed matrix is erased after delivery"); XCTAssertEqual(replies, 1)
 
       var stale: IOSVaultFailure?
       f.rounds.frame(id: f.id, displayId: display, index: 30) { stale = $0.failure }
@@ -324,9 +324,9 @@ extension SharedSpendTests {
       f.rounds.concealResponse(id: f.id, displayId: display) { hidden = try? $0.get()["status"] as? String }
       XCTAssertNil(hidden, "Hiding is answered only after the frame worker ends")
       XCTAssertTrue(f.rounds.hasPrivatePresentation)
-      let late = IOSSharedSpendFrame(size: 21, count: 32, modules: [UInt8](repeating: 0x30, count: 441))
+      let late = IOSSharedSpendFrame(size: 21, count: 32, modules: [UInt8](repeating: 0, count: 56))
       f.frames.removeFirst()(.success(late))
-      XCTAssertEqual(stale, .cancelled); XCTAssertNil(late.string())
+      XCTAssertEqual(stale, .cancelled); XCTAssertNil(late.typedData())
       XCTAssertFalse(f.rounds.hasPrivatePresentation)
       f.rounds.reportDelayedCleanup()
       XCTAssertEqual(f.events.last?["phase"] as? String, "cleanupDelayed"); XCTAssertNil(hidden)

@@ -283,7 +283,7 @@ internal class RoundNativeFake : SigningRoundNative {
         assertArrayEquals(pair.copyOfRange(0, 32), display)
         assertArrayEquals(pair.copyOfRange(32, 64), acknowledgement)
         return (responsePacketOverride?.copyOf() ?: packet(number(responseIndexOverride ?: index), number(responseCount), number(responseSide),
-            ByteArray(responseSide * responseSide) { if (it == 0) 0x31 else 0x30 })
+            ByteArray((responseSide * responseSide + 7) / 8) { if (it == 0) 0x80.toByte() else 0 })
             ).also { lastPacket = it }
     }
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) reviewProjectionOverride ?: mapOf(
