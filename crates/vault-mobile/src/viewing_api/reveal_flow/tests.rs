@@ -524,6 +524,10 @@ fn r1_reveal_cancelled_while_render_held_ends_without_worker() {
         assert!(held.retry_delay_ms > 0, "{name}: RENDER is held");
         // F3: a second transient INACTIVE must not cancel the held render.
         let _ = vault_lifecycle_event(LIFECYCLE_INACTIVE, NOW + 25, VAULT_FACT_DEVICE_SAFE, 0);
+        assert_eq!(
+            crate::vault_protected_snapshot(t).outcome,
+            VAULT_PROTECTED_OUTCOME_NONE
+        );
         let still = vault_protected_reveal_snapshot(t);
         assert_eq!(still.phase, VAULT_REVEAL_PHASE_RENDERING, "{name}");
         assert_eq!(still.outcome, VAULT_PROTECTED_OUTCOME_NONE, "{name}");

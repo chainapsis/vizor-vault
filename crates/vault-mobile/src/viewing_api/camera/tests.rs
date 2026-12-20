@@ -2376,6 +2376,19 @@ fn shared_mixed_case_body_is_passed_unchanged_for_rust_to_refuse() {
 }
 
 #[test]
+fn upper_case_ur_keeps_non_ascii_and_raw_length() {
+    for text in ["UR:K", "UR:İ"] {
+        let frame = normalize_frame(text.as_bytes());
+        assert!(frame.non_ascii);
+        assert_eq!(frame.bytes.len(), text.len());
+        assert_ne!(
+            decide_frame(VAULT_CAMERA_PURPOSE_REQUEST_REVIEW, &frame),
+            FrameAction::Submit
+        );
+    }
+}
+
+#[test]
 fn shared_non_ascii_length_vector_cannot_reach_native_parsing() {
     let _guard = crate::global_c_abi_test_guard();
     let text = boundary_vector("non_ascii");

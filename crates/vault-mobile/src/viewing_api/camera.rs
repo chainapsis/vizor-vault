@@ -1768,14 +1768,10 @@ struct NormalizedFrame {
 
 fn normalize_frame(raw: &[u8]) -> NormalizedFrame {
     let valid_utf8 = std::str::from_utf8(raw).is_ok();
-    let bytes = if raw.starts_with(b"UR:") {
-        match std::str::from_utf8(raw) {
-            Ok(text) => Zeroizing::new(text.to_lowercase().into_bytes()),
-            Err(_) => Zeroizing::new(raw.to_vec()),
-        }
-    } else {
-        Zeroizing::new(raw.to_vec())
-    };
+    let mut bytes = Zeroizing::new(raw.to_vec());
+    if raw.starts_with(b"UR:") {
+        bytes.make_ascii_lowercase();
+    }
     let empty = bytes.is_empty();
     let non_ascii = bytes.iter().any(|byte| !byte.is_ascii());
     let bounded = bytes.len() <= vault_protocol::MAX_UR_FRAGMENT_BYTES;

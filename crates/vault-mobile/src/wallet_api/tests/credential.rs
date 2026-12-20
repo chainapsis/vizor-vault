@@ -4066,6 +4066,44 @@ fn effect_repeats_until_acknowledged_old_and_unknown_acks_are_ignored() {
 }
 
 #[test]
+fn failed_biometric_retirement_releases_the_reservation_before_ending() {
+    let _guard = crate::lock_process_owner_for_test();
+    let (root, _session, ticket) = selected_phrase_flow();
+    drive_to_prompt(ticket, &root, &policy(true, 1));
+    drive_to_counter_write(ticket, &root, NOW);
+    complete_counter_write(ticket, NOW);
+    assert_eq!(
+        probe(ticket, PIN, &[], NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    complete_checkpoint(ticket, NOW);
+    complete_policy(ticket, &policy(true, 1), NOW);
+    biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED, NOW);
+    assert_eq!(
+        snapshot(ticket).action,
+        VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC
+    );
+    crate::wallet_api::steps::reset_cancel_records();
+    let result = work_done(
+        ticket,
+        VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE,
+        VAULT_CREDENTIAL_WORK_RESULT_FAILED,
+        &[],
+        NOW,
+    );
+    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN);
+    let records = crate::wallet_api::steps::cancel_records_for_test();
+    assert_eq!(records.len(), 1);
+    assert!(records[0].1);
+    assert_eq!(
+        snapshot(ticket).flags & VAULT_CREDENTIAL_FLAG_RELEASE_PENDING,
+        0
+    );
+    end_ticket(ticket);
+    crate::wallet_api::reset_cleanup_test_hooks();
+}
+
+#[test]
 fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected_action_unavailable()
  {
     // Phrase viewing: confirmed invalidation retires and continues the already

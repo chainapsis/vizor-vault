@@ -2110,17 +2110,35 @@ unsafe fn credential_probe_impl(
             || reply.document.len() != 1652
             || !matches!(reply.extra.len(), 0 | 17)
         {
-            let cleanup = (reply.token.len() == 32 && !reply.token_is_empty())
-                .then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
-            flow.release.set_token(cleanup.clone());
-            let outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
-            flow.complete(outcome);
-            let result = result_for(flow, outcome, now_ms);
-            drop(owner);
-            if cleanup.is_some() {
-                let _ = cancel_wallet(cleanup);
+            // A malformed probe must not replace the reservation. A distinct
+            // returned handle is also ours to release, outside the owner lock.
+            if !flow.release.start(None) {
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
             }
-            return result;
+            flow.generation = flow.generation.wrapping_add(1);
+            let reserved = flow.release.take_token();
+            let extra =
+                reply_grant_token(&reply.token).filter(|token| reserved.as_ref() != Some(token));
+            drop(owner);
+            let cancel = cancel_wallet(reserved);
+            let extra_failed = extra.is_some()
+                && !matches!(
+                    ReleaseTruth::from_cancel(cancel_wallet(extra), false),
+                    ReleaseTruth::Clean
+                );
+            let Ok(mut owner) = healthy_lock() else {
+                return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
+            };
+            let Some(flow) = owner.operation.current_mut(ticket) else {
+                return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
+            };
+            let truth = if extra_failed {
+                flow.release.fail()
+            } else {
+                flow.release.complete_cancel(cancel, false)
+            };
+            set_ended_outcome(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, truth);
+            return result_for(flow, flow.outcome, now_ms);
         }
         let identity = if reply.extra.len() == 17 {
             let mut value = [0u8; 17];
@@ -2296,9 +2314,14 @@ unsafe fn credential_work_done_impl(
                     return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
                 }
                 if status != VAULT_CREDENTIAL_WORK_RESULT_OK {
-                    let outcome = VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN;
-                    flow.complete(outcome);
-                    return result_for(flow, outcome, now_ms);
+                    drop(owner);
+                    let result = finish_storage_with_cleanup(
+                        ticket,
+                        now_ms,
+                        VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+                    );
+                    let _ = lock_wallet();
+                    return result;
                 }
                 if flow.retire_continue {
                     flow.biometric_retired = true;

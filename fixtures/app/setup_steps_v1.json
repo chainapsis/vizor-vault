@@ -671,6 +671,7 @@
             "cleanup": "NONE",
             "flags": [
               "SUSPENDED",
+              "INPUT_ACTIVE",
               "CREDENTIAL_ACCEPTED"
             ],
             "outcome": "NONE",
@@ -692,6 +693,7 @@
             "action": "PROMPT",
             "cleanup": "NONE",
             "flags": [
+              "INPUT_ACTIVE",
               "CREDENTIAL_ACCEPTED"
             ],
             "outcome": "NONE",
@@ -706,7 +708,7 @@
         {
           "effects": [],
           "op": "vault_setup_token",
-          "reply": "OK",
+          "reply": "PENDING",
           "snapshot": {
             "action": "PROMPT",
             "cleanup": "NONE",
