@@ -16,15 +16,15 @@ internal data class NativeCredentialSnapshot(
     companion object {
         const val FLAG_RELEASE_PENDING = 1
         fun decode(packet: ByteArray?): NativeCredentialSnapshot {
-            if (packet == null || packet.size != 32) throw IllegalStateException("credential snapshot")
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            val ticket = source.long
-            val action = source.int
-            val revision = source.int
-            val outcome = source.int
-            val flags = source.int
-            val retryDelayMs = source.long
-            return NativeCredentialSnapshot(ticket, action, revision, outcome, retryDelayMs, flags)
+            val b = CredentialSnapshotPacket.decode(packet) ?: throw IllegalStateException("credential snapshot")
+            return NativeCredentialSnapshot(
+                ticket = b.ticket,
+                action = b.action,
+                revision = b.revision,
+                outcome = b.outcome,
+                retryDelayMs = b.retryDelayMs,
+                flags = b.flags,
+            )
         }
     }
 }
@@ -37,13 +37,13 @@ internal data class NativeCredentialPrompt(
 ) {
     companion object {
         fun decode(packet: ByteArray?): NativeCredentialPrompt {
-            if (packet == null || packet.size != 24) throw IllegalStateException("credential prompt")
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-            val purpose = source.int
-            val method = source.int
-            val feedback = source.int
-            source.int
-            return NativeCredentialPrompt(purpose, method, feedback, source.long)
+            val b = CredentialPromptPacket.decode(packet) ?: throw IllegalStateException("credential prompt")
+            return NativeCredentialPrompt(
+                purpose = b.purpose,
+                method = b.method,
+                feedback = b.feedback,
+                delayMs = b.delayMs,
+            )
         }
     }
 }

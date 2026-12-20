@@ -27,8 +27,16 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_flowSnapshot(
     _object: JObject<'_>,
     ticket: jlong,
 ) -> jlong {
-    let flow = vault_flow_snapshot(ticket as u64);
-    jlong::from(flow.phase) << 32 | jlong::from(flow.refusal)
+    crate::ffi_guard(
+        || {
+            let flow = vault_flow_snapshot(ticket as u64);
+            jlong::from(flow.phase) << 32 | jlong::from(flow.refusal)
+        },
+        || {
+            (jlong::from(crate::viewing_api::address_flow::FLOW_DRAINED) << 32)
+                | jlong::from(crate::VaultNativeStatus::Internal as u32)
+        },
+    )
 }
 
 #[unsafe(no_mangle)]

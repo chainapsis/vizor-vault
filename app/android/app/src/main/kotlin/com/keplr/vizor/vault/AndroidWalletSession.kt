@@ -214,10 +214,10 @@ internal sealed class AndroidWalletSession(protected val activity: MainActivity)
     fun runtimeNetworkState(): Map<String, Any> {
         val bytes = NativeBridge.networkState()
         require(bytes.size == 16)
-        val packet = java.nio.ByteBuffer.wrap(bytes)
-        require(packet.int == 0)
-        val network = packet.int
-        val epoch = packet.long
+        val packet = requireNotNull(NetworkStateResultPacket.decode(bytes))
+        require(packet.status == 0)
+        val network = packet.network
+        val epoch = packet.epoch
         require(network in setOf(1, 2) && epoch > 0)
         return mapOf("version" to 1, "network" to network, "epoch" to epoch)
     }

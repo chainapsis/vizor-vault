@@ -1716,10 +1716,15 @@ pub(super) fn follow_clocked(result: &mut VaultLifecycleResult) {
 /// Reads the current slot when `camera` is zero, otherwise that exact camera id.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_camera_snapshot(camera: u64) -> VaultCameraSnapshot {
-    let Ok(owner) = healthy_lock() else {
-        return VaultCameraSnapshot::default();
-    };
-    owner.camera.snapshot(camera)
+    crate::ffi_guard(
+        || {
+            let Ok(owner) = healthy_lock() else {
+                return VaultCameraSnapshot::default();
+            };
+            owner.camera.snapshot(camera)
+        },
+        VaultCameraSnapshot::default,
+    )
 }
 
 /// Reserves the view for a registered flow by work ticket and view id. The
@@ -1731,36 +1736,41 @@ pub extern "C" fn vault_camera_reserve(
     now_ms: u64,
     facts: u32,
 ) -> VaultLifecycleResult {
-    let mut result = VaultLifecycleResult::new(0, 0);
-    if ticket == 0
-        || facts & !KNOWN_FACTS != 0
-        || crate::round_api::validate_now_ms(now_ms).is_err()
-    {
-        result.status = VaultNativeStatus::InvalidInput;
-        return result;
-    }
-    if crate::ensure_custody_healthy().is_err() {
-        mark_unhealthy(&mut result);
-        return result;
-    }
-    let Ok(mut owner) = owner().lock() else {
-        mark_unhealthy(&mut result);
-        return result;
-    };
-    let admission = super::admission::decide(&owner, VAULT_ADMIT_CAMERA, facts);
-    if admission != VAULT_ADMISSION_OK {
-        result.reply = match admission {
-            VAULT_ADMISSION_STORAGE => LIFECYCLE_REPLY_STORAGE,
-            VAULT_ADMISSION_INACTIVE => LIFECYCLE_REPLY_INTERRUPTED,
-            _ => LIFECYCLE_REPLY_BUSY,
-        };
-    } else if !owner.private_work.live(ticket) {
-        result.status = VaultNativeStatus::InvalidHandle;
-    } else {
-        result = owner.camera.reserve_registered(ticket, view_id);
-    }
-    augment_locked(&mut owner, now_ms, &mut result);
-    result
+    crate::ffi_guard(
+        || {
+            let mut result = VaultLifecycleResult::new(0, 0);
+            if ticket == 0
+                || facts & !KNOWN_FACTS != 0
+                || crate::round_api::validate_now_ms(now_ms).is_err()
+            {
+                result.status = VaultNativeStatus::InvalidInput;
+                return result;
+            }
+            if crate::ensure_custody_healthy().is_err() {
+                mark_unhealthy(&mut result);
+                return result;
+            }
+            let Ok(mut owner) = owner().lock() else {
+                mark_unhealthy(&mut result);
+                return result;
+            };
+            let admission = super::admission::decide(&owner, VAULT_ADMIT_CAMERA, facts);
+            if admission != VAULT_ADMISSION_OK {
+                result.reply = match admission {
+                    VAULT_ADMISSION_STORAGE => LIFECYCLE_REPLY_STORAGE,
+                    VAULT_ADMISSION_INACTIVE => LIFECYCLE_REPLY_INTERRUPTED,
+                    _ => LIFECYCLE_REPLY_BUSY,
+                };
+            } else if !owner.private_work.live(ticket) {
+                result.status = VaultNativeStatus::InvalidHandle;
+            } else {
+                result = owner.camera.reserve_registered(ticket, view_id);
+            }
+            augment_locked(&mut owner, now_ms, &mut result);
+            result
+        },
+        || VaultLifecycleResult::fail_closed(crate::VaultNativeStatus::Internal),
+    )
 }
 
 struct NormalizedFrame {

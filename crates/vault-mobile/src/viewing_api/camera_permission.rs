@@ -646,10 +646,15 @@ pub(super) fn follow_locked(
 /// Reads the current permission snapshot, or one exact ticket when nonzero.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_permission_snapshot(ticket: u64) -> VaultPermissionSnapshot {
-    let Ok(owner) = healthy_lock() else {
-        return zero_snapshot();
-    };
-    owner.camera_permission.snapshot(ticket)
+    crate::ffi_guard(
+        || {
+            let Ok(owner) = healthy_lock() else {
+                return zero_snapshot();
+            };
+            owner.camera_permission.snapshot(ticket)
+        },
+        zero_snapshot,
+    )
 }
 
 #[cfg(test)]

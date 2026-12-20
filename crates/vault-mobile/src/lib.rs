@@ -17,6 +17,24 @@ const _: () = assert!(
 #[cfg(test)]
 mod adapter_contracts;
 mod address_api;
+
+/// Contain panics before returning through C or JNI. Each export supplies
+/// the denial, empty owner, or fault sentinel defined by its wire contract.
+fn ffi_guard<T>(body: impl FnOnce() -> T, failure: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).unwrap_or_else(|_| failure())
+}
+
+#[test]
+fn panic_at_ffi_boundary_returns_the_selected_failure() {
+    assert_eq!(
+        ffi_guard(
+            || panic!("synthetic ABI panic"),
+            || VaultNativeStatus::Internal
+        ),
+        VaultNativeStatus::Internal
+    );
+}
+
 mod branch_admission;
 #[cfg(test)]
 #[path = "../../test-support/current_account.rs"]
@@ -207,19 +225,29 @@ use viewing_api::network as network_api;
 /// Returns the selected protocol `NetworkId` wire value (mainnet 1, testnet 2).
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_signer_network() -> u32 {
-    let _network_entry = crate::network_api::entry();
-    selected_network() as u32
+    crate::ffi_guard(
+        || {
+            let _network_entry = crate::network_api::entry();
+            selected_network() as u32
+        },
+        || 0,
+    )
 }
 
 /// Returns public core support metadata without a custody or request owner.
 /// Free the returned UTF-8 buffer with [`vault_mobile_free`].
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_supported_network_upgrade_name() -> VaultMobileBuffer {
-    into_buffer(
-        vault_core::SupportedConsensusBranch::latest()
-            .display_name()
-            .as_bytes()
-            .to_vec(),
+    crate::ffi_guard(
+        || {
+            into_buffer(
+                vault_core::SupportedConsensusBranch::latest()
+                    .display_name()
+                    .as_bytes()
+                    .to_vec(),
+            )
+        },
+        || crate::into_buffer(Vec::new()),
     )
 }
 
@@ -645,7 +673,7 @@ mod android {
         _env: JNIEnv<'local>,
         _object: JObject<'local>,
     ) -> jint {
-        vault_signer_network() as jint
+        crate::ffi_guard(|| vault_signer_network() as jint, || 0)
     }
 
     #[unsafe(no_mangle)]
@@ -655,9 +683,14 @@ mod android {
         env: JNIEnv<'local>,
         _object: JObject<'local>,
     ) -> jstring {
-        env.new_string(vault_core::SupportedConsensusBranch::latest().display_name())
-            .map(|value| value.into_raw())
-            .unwrap_or(std::ptr::null_mut())
+        crate::ffi_guard(
+            || {
+                env.new_string(vault_core::SupportedConsensusBranch::latest().display_name())
+                    .map(|value| value.into_raw())
+                    .unwrap_or(std::ptr::null_mut())
+            },
+            std::ptr::null_mut,
+        )
     }
 
     pub(super) fn fixed_bytes<const N: usize>(

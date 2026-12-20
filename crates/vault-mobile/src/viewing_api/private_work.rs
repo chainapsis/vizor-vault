@@ -148,87 +148,99 @@ fn kind_bit(kind: u32) -> Option<u32> {
 /// wallet-context authorization; callers still need their existing admission.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_begin(kind: u32) -> u64 {
-    let Some(_) = kind_bit(kind) else {
-        return 0;
-    };
-    if crate::ensure_custody_healthy().is_err() {
-        return 0;
-    }
-    let Ok(mut viewing) = owner().lock() else {
-        return 0;
-    };
-    if viewing.session_control.admission_blocked() || viewing.private_work.inactive {
-        return 0;
-    }
-    let registry = &mut viewing.private_work;
-    let ticket = registry.last_ticket.saturating_add(1);
-    if registry.pending.len() >= MAX_PENDING || ticket > i64::MAX as u64 {
-        return 0;
-    }
-    registry.last_ticket = ticket;
-    registry.pending.push(Work {
-        ticket,
-        kind,
-        phase: if matches!(
-            kind,
-            VAULT_WORK_SIGNING_ROUND | VAULT_WORK_UNIFIED_SCAN | VAULT_WORK_CREDENTIAL
-        ) {
-            VAULT_WORK_PHASE_RETAINED
-        } else {
-            VAULT_WORK_PHASE_PRIVATE
+    crate::ffi_guard(
+        || {
+            let Some(_) = kind_bit(kind) else {
+                return 0;
+            };
+            if crate::ensure_custody_healthy().is_err() {
+                return 0;
+            }
+            let Ok(mut viewing) = owner().lock() else {
+                return 0;
+            };
+            if viewing.session_control.admission_blocked() || viewing.private_work.inactive {
+                return 0;
+            }
+            let registry = &mut viewing.private_work;
+            let ticket = registry.last_ticket.saturating_add(1);
+            if registry.pending.len() >= MAX_PENDING || ticket > i64::MAX as u64 {
+                return 0;
+            }
+            registry.last_ticket = ticket;
+            registry.pending.push(Work {
+                ticket,
+                kind,
+                phase: if matches!(
+                    kind,
+                    VAULT_WORK_SIGNING_ROUND | VAULT_WORK_UNIFIED_SCAN | VAULT_WORK_CREDENTIAL
+                ) {
+                    VAULT_WORK_PHASE_RETAINED
+                } else {
+                    VAULT_WORK_PHASE_PRIVATE
+                },
+                retirement: 0,
+            });
+            ticket
         },
-        retirement: 0,
-    });
-    ticket
+        || 0,
+    )
 }
 
 /// Reports an actual owner phase. A retired ticket cannot become live again.
 /// Reveal/address work can never opt into transient retention.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_phase(ticket: u64, phase: u32) -> VaultNativeStatus {
-    if !matches!(
-        phase,
-        VAULT_WORK_PHASE_PRIVATE | VAULT_WORK_PHASE_RETAINED | VAULT_WORK_PHASE_SIGNING_DISPLAY
-    ) {
-        return VaultNativeStatus::InvalidInput;
-    }
-    let Ok(mut viewing) = owner().lock() else {
-        return VaultNativeStatus::Internal;
-    };
-    let inactive = viewing.private_work.inactive;
-    let Some(work) = viewing
-        .private_work
-        .pending
-        .iter_mut()
-        .find(|work| work.ticket == ticket && ticket != 0)
-    else {
-        return VaultNativeStatus::InvalidHandle;
-    };
-    if work.retirement != 0 {
-        return VaultNativeStatus::ViewingStale;
-    }
-    if phase == VAULT_WORK_PHASE_RETAINED
-        && matches!(
-            work.kind,
-            VAULT_WORK_ADDRESS_SCAN | VAULT_WORK_SECRET_REVEAL
-        )
-    {
-        return VaultNativeStatus::InvalidInput;
-    }
-    if phase == VAULT_WORK_PHASE_SIGNING_DISPLAY
-        && !matches!(
-            work.kind,
-            VAULT_WORK_SIGNING_ROUND | VAULT_WORK_UNIFIED_SCAN
-        )
-    {
-        return VaultNativeStatus::InvalidInput;
-    }
-    work.phase = phase;
-    if inactive && phase == VAULT_WORK_PHASE_PRIVATE {
-        work.retirement = VAULT_WORK_RETIRE_INACTIVE;
-        return VaultNativeStatus::ViewingStale;
-    }
-    VaultNativeStatus::Ok
+    crate::ffi_guard(
+        || {
+            if !matches!(
+                phase,
+                VAULT_WORK_PHASE_PRIVATE
+                    | VAULT_WORK_PHASE_RETAINED
+                    | VAULT_WORK_PHASE_SIGNING_DISPLAY
+            ) {
+                return VaultNativeStatus::InvalidInput;
+            }
+            let Ok(mut viewing) = owner().lock() else {
+                return VaultNativeStatus::Internal;
+            };
+            let inactive = viewing.private_work.inactive;
+            let Some(work) = viewing
+                .private_work
+                .pending
+                .iter_mut()
+                .find(|work| work.ticket == ticket && ticket != 0)
+            else {
+                return VaultNativeStatus::InvalidHandle;
+            };
+            if work.retirement != 0 {
+                return VaultNativeStatus::ViewingStale;
+            }
+            if phase == VAULT_WORK_PHASE_RETAINED
+                && matches!(
+                    work.kind,
+                    VAULT_WORK_ADDRESS_SCAN | VAULT_WORK_SECRET_REVEAL
+                )
+            {
+                return VaultNativeStatus::InvalidInput;
+            }
+            if phase == VAULT_WORK_PHASE_SIGNING_DISPLAY
+                && !matches!(
+                    work.kind,
+                    VAULT_WORK_SIGNING_ROUND | VAULT_WORK_UNIFIED_SCAN
+                )
+            {
+                return VaultNativeStatus::InvalidInput;
+            }
+            work.phase = phase;
+            if inactive && phase == VAULT_WORK_PHASE_PRIVATE {
+                work.retirement = VAULT_WORK_RETIRE_INACTIVE;
+                return VaultNativeStatus::ViewingStale;
+            }
+            VaultNativeStatus::Ok
+        },
+        || crate::VaultNativeStatus::Internal,
+    )
 }
 
 /// Zero means live. A nonzero reason requires the native owner to perform its
@@ -236,106 +248,132 @@ pub extern "C" fn vault_work_phase(ticket: u64, phase: u32) -> VaultNativeStatus
 /// tickets return UINT32_MAX; querying never claims cleanup has completed.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_retirement(ticket: u64) -> u32 {
-    // A healthy viewing mutex cannot attest live work if another custody
-    // owner is poisoned. Native must conceal and drain that exact work.
-    if crate::ensure_custody_healthy().is_err() {
-        return u32::MAX;
-    }
-    owner().lock().map_or(u32::MAX, |viewing| {
-        viewing
-            .private_work
-            .pending
-            .iter()
-            .find(|work| work.ticket == ticket && ticket != 0)
-            .map_or(u32::MAX, |work| work.retirement)
-    })
+    crate::ffi_guard(
+        || {
+            // A healthy viewing mutex cannot attest live work if another custody
+            // owner is poisoned. Native must conceal and drain that exact work.
+            if crate::ensure_custody_healthy().is_err() {
+                return u32::MAX;
+            }
+            owner().lock().map_or(u32::MAX, |viewing| {
+                viewing
+                    .private_work
+                    .pending
+                    .iter()
+                    .find(|work| work.ticket == ticket && ticket != 0)
+                    .map_or(u32::MAX, |work| work.retirement)
+            })
+        },
+        || u32::MAX,
+    )
 }
 
 /// Unregisters work once its exact cleanup settles. An unknown ticket is an unknown
 /// cleanup result and latches a fault.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_end(ticket: u64) -> VaultNativeStatus {
-    let Ok(mut viewing) = owner().lock() else {
-        return VaultNativeStatus::Internal;
-    };
-    let registry = &mut viewing.private_work;
-    let found = registry
-        .pending
-        .iter()
-        .position(|work| ticket != 0 && work.ticket == ticket);
-    match found {
-        Some(index) => {
-            registry.pending.swap_remove(index);
-            super::extra_word::work_ended(&mut viewing, ticket);
-            super::addition_flow::work_ended(&mut viewing, ticket);
-            super::network::protected_switch::work_ended(&mut viewing, ticket);
-            super::reveal_flow::work_ended(&mut viewing, ticket);
-            viewing.protected.work_ended(ticket);
-            let address_session = super::address_flow::ended(&mut viewing, ticket);
-            let unified_session = super::unified_flow::ended(&mut viewing, ticket);
-            super::camera::drop_registered(&mut viewing, ticket);
-            let settings_ended = viewing.biometric_settings.ticket_ended(ticket);
-            let presentation_identity = viewing.presentation_write.identity_for(ticket);
-            let presentation_session_current = presentation_identity.is_some_and(|identity| {
-                !viewing.session_control.lock_pending()
-                    && super::wallet_settings_identity_current(&viewing, &identity)
-            });
-            let presentation_ended = viewing
-                .presentation_write
-                .ticket_ended(ticket, presentation_session_current);
-            let _ = viewing.words.release_owner_gone(ticket);
-            let abandoned = super::setup_flow::work_ended(&mut viewing, ticket);
-            drop(viewing);
-            drop(address_session);
-            drop(unified_session);
-            crate::wallet_api::biometric_settings::release_ended_token(settings_ended);
-            crate::wallet_api::presentation::release_ended_token(presentation_ended);
-            super::operation::parent_work_ended(ticket);
-            super::setup_flow::release_abandoned(ticket, abandoned);
-            VaultNativeStatus::Ok
-        }
-        None => {
-            viewing.session_control.report_cleanup_fault();
-            VaultNativeStatus::InvalidHandle
-        }
-    }
+    crate::ffi_guard(
+        || {
+            let Ok(mut viewing) = owner().lock() else {
+                return VaultNativeStatus::Internal;
+            };
+            let registry = &mut viewing.private_work;
+            let found = registry
+                .pending
+                .iter()
+                .position(|work| ticket != 0 && work.ticket == ticket);
+            match found {
+                Some(index) => {
+                    registry.pending.swap_remove(index);
+                    super::extra_word::work_ended(&mut viewing, ticket);
+                    super::addition_flow::work_ended(&mut viewing, ticket);
+                    super::network::protected_switch::work_ended(&mut viewing, ticket);
+                    super::reveal_flow::work_ended(&mut viewing, ticket);
+                    viewing.protected.work_ended(ticket);
+                    let address_session = super::address_flow::ended(&mut viewing, ticket);
+                    let unified_session = super::unified_flow::ended(&mut viewing, ticket);
+                    super::camera::drop_registered(&mut viewing, ticket);
+                    let settings_ended = viewing.biometric_settings.ticket_ended(ticket);
+                    let presentation_identity = viewing.presentation_write.identity_for(ticket);
+                    let presentation_session_current =
+                        presentation_identity.is_some_and(|identity| {
+                            !viewing.session_control.lock_pending()
+                                && super::wallet_settings_identity_current(&viewing, &identity)
+                        });
+                    let presentation_ended = viewing
+                        .presentation_write
+                        .ticket_ended(ticket, presentation_session_current);
+                    let _ = viewing.words.release_owner_gone(ticket);
+                    let abandoned = super::setup_flow::work_ended(&mut viewing, ticket);
+                    drop(viewing);
+                    drop(address_session);
+                    drop(unified_session);
+                    crate::wallet_api::biometric_settings::release_ended_token(settings_ended);
+                    crate::wallet_api::presentation::release_ended_token(presentation_ended);
+                    super::operation::parent_work_ended(ticket);
+                    super::setup_flow::release_abandoned(ticket, abandoned);
+                    VaultNativeStatus::Ok
+                }
+                None => {
+                    viewing.session_control.report_cleanup_fault();
+                    VaultNativeStatus::InvalidHandle
+                }
+            }
+        },
+        || crate::VaultNativeStatus::Internal,
+    )
 }
 
 /// Latches uncertain cleanup observed by a native owner. An unknown kind still
 /// latches, as an unattributed fault.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_fault(kind: u32) -> VaultNativeStatus {
-    let Ok(mut viewing) = owner().lock() else {
-        return VaultNativeStatus::Internal;
-    };
-    viewing
-        .session_control
-        .report_work_fault(kind_bit(kind).unwrap_or(UNATTRIBUTED));
-    if kind_bit(kind).is_some() {
-        VaultNativeStatus::Ok
-    } else {
-        VaultNativeStatus::InvalidInput
-    }
+    crate::ffi_guard(
+        || {
+            let Ok(mut viewing) = owner().lock() else {
+                return VaultNativeStatus::Internal;
+            };
+            viewing
+                .session_control
+                .report_work_fault(kind_bit(kind).unwrap_or(UNATTRIBUTED));
+            if kind_bit(kind).is_some() {
+                VaultNativeStatus::Ok
+            } else {
+                VaultNativeStatus::InvalidInput
+            }
+        },
+        || crate::VaultNativeStatus::Internal,
+    )
 }
 
 /// Latched fault bits, `1 << kind` with bit 0 unattributed. Nonzero refuses
 /// private work for the rest of the process.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_faults() -> u32 {
-    if crate::ensure_custody_healthy().is_err() {
-        return u32::MAX;
-    }
-    owner()
-        .lock()
-        .map_or(u32::MAX, |viewing| viewing.session_control.cleanup_faults())
+    crate::ffi_guard(
+        || {
+            if crate::ensure_custody_healthy().is_err() {
+                return u32::MAX;
+            }
+            owner()
+                .lock()
+                .map_or(u32::MAX, |viewing| viewing.session_control.cleanup_faults())
+        },
+        || u32::MAX,
+    )
 }
 
 /// Kinds with registered work, `1 << kind`.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_work_pending() -> u32 {
-    owner()
-        .lock()
-        .map_or(u32::MAX, |viewing| viewing.private_work.kinds())
+    crate::ffi_guard(
+        || {
+            owner()
+                .lock()
+                .map_or(u32::MAX, |viewing| viewing.private_work.kinds())
+        },
+        || u32::MAX,
+    )
 }
 
 #[cfg(test)]

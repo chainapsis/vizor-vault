@@ -118,8 +118,13 @@ static TEST_FILE_SYNC_FAILURE: std::sync::atomic::AtomicBool =
 #[cfg(feature = "native-test-isolation")]
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_test_fail_next_file_sync() -> crate::native_api::VaultNativeStatus {
-    TEST_FILE_SYNC_FAILURE.store(true, std::sync::atomic::Ordering::SeqCst);
-    crate::native_api::VaultNativeStatus::Ok
+    crate::ffi_guard(
+        || {
+            TEST_FILE_SYNC_FAILURE.store(true, std::sync::atomic::Ordering::SeqCst);
+            crate::native_api::VaultNativeStatus::Ok
+        },
+        || crate::VaultNativeStatus::Internal,
+    )
 }
 
 #[cfg(test)]

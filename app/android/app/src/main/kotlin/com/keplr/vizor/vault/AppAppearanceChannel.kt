@@ -97,10 +97,10 @@ internal class AppAppearanceChannel(
         val context = currentActivity()?.applicationContext ?: return unavailable(result)
         val begun = appearanceTicketBackend.begin(SystemClock.elapsedRealtime())
         if (begun == null || begun.size != 20) return unavailable(result)
-        val b = java.nio.ByteBuffer.wrap(begun).order(java.nio.ByteOrder.BIG_ENDIAN)
-        val beginStatus = b.int
-        val ticket = b.long
-        val deadline = b.long
+        val b = requireNotNull(AppearanceTicketPacket.decode(begun))
+        val beginStatus = b.status
+        val ticket = b.ticket
+        val deadline = b.deadlineMs
         if (beginStatus != VaultStatusCode.OK || ticket == 0L) return unavailable(result)
         storage.execute {
             var workStatus = AppearanceWork.FAILED
@@ -127,15 +127,15 @@ internal class AppAppearanceChannel(
                 if (activity == null || finished == null || finished.size != 16) {
                     return@post unavailable(result)
                 }
-                val f = java.nio.ByteBuffer.wrap(finished).order(java.nio.ByteOrder.BIG_ENDIAN)
-                val status = f.int
-                val outcome = f.int
-                val approvedTheme = when (f.int) {
+                val f = requireNotNull(AppearanceResultPacket.decode(finished))
+                val status = f.status
+                val outcome = f.outcome
+                val approvedTheme = when (f.theme) {
                     AppearanceTheme.LIGHT -> AppTheme.LIGHT
                     AppearanceTheme.DARK -> AppTheme.DARK
                     else -> AppTheme.SYSTEM
                 }
-                val apply = f.int
+                val apply = f.apply
                 if (status != VaultStatusCode.OK || outcome != AppearanceOutcome.COMPLETED || apply != 1) {
                     return@post unavailable(result)
                 }

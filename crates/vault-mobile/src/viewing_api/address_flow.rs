@@ -517,20 +517,25 @@ fn empty_snapshot(phase: u32, refusal: u32) -> VaultFlowSnapshot {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_flow_snapshot(ticket: u64) -> VaultFlowSnapshot {
-    let Ok(mut owner) = healthy_lock() else {
-        return empty_snapshot(FLOW_DRAINED, VaultNativeStatus::Internal as u32);
-    };
-    if let Some(flow) = owner.address_flows.exact(ticket) {
-        return VaultFlowSnapshot {
-            phase: flow.phase,
-            refusal: flow.refusal as u32,
-            ..empty_snapshot(0, 0)
-        };
-    }
-    if let Some(snapshot) = owner.unified_flows.snapshot(ticket) {
-        return snapshot;
-    }
-    empty_snapshot(FLOW_NONE, 0)
+    crate::ffi_guard(
+        || {
+            let Ok(mut owner) = healthy_lock() else {
+                return empty_snapshot(FLOW_DRAINED, VaultNativeStatus::Internal as u32);
+            };
+            if let Some(flow) = owner.address_flows.exact(ticket) {
+                return VaultFlowSnapshot {
+                    phase: flow.phase,
+                    refusal: flow.refusal as u32,
+                    ..empty_snapshot(0, 0)
+                };
+            }
+            if let Some(snapshot) = owner.unified_flows.snapshot(ticket) {
+                return snapshot;
+            }
+            empty_snapshot(FLOW_NONE, 0)
+        },
+        || empty_snapshot(FLOW_DRAINED, VaultNativeStatus::Internal as u32),
+    )
 }
 
 #[cfg(test)]
@@ -550,13 +555,18 @@ pub unsafe extern "C" fn vault_flow_fragment(
     bytes: *const u8,
     len: usize,
 ) -> VaultLifecycleResult {
-    // SAFETY: This entry forwards the caller's pointer and length contract.
-    let mut result = unsafe { flow_fragment(ticket, bytes, len) };
-    super::camera::follow_clocked(&mut result);
-    if result.reply == 0 {
-        result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
-    }
-    result
+    crate::ffi_guard(
+        || {
+            // SAFETY: This entry forwards the caller's pointer and length contract.
+            let mut result = unsafe { flow_fragment(ticket, bytes, len) };
+            super::camera::follow_clocked(&mut result);
+            if result.reply == 0 {
+                result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
+            }
+            result
+        },
+        || VaultLifecycleResult::fail_closed(crate::VaultNativeStatus::Internal),
+    )
 }
 
 /// # Safety
@@ -705,38 +715,44 @@ pub(super) fn fragment_bytes(
 /// refuses its late result.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_address_verify(ticket: u64) -> address_api::VaultAddressVerificationResult {
-    let claimed = healthy_lock().and_then(|mut owner| {
-        let flow = owner
-            .address_flows
-            .exact(ticket)
-            .filter(|flow| flow.phase == FLOW_VERIFYING && !flow.claimed)
-            .ok_or(VaultNativeStatus::InvalidHandle)?;
-        flow.claimed = true;
-        let candidate =
-            native_api::with_owner(|session| session.address_take_candidate(&flow.handle))??;
-        Ok((flow.handle.clone(), flow.network, candidate))
-    });
-    let (handle, network, candidate) = match claimed {
-        Ok(claimed) => claimed,
-        Err(status) => return address_api::VaultAddressVerificationResult::failure(status),
-    };
-    let mut result = address_api::verify(&handle, &candidate);
-    drop(candidate);
-    let expected = match network {
-        NetworkId::Mainnet => 1,
-        NetworkId::Testnet => 2,
-    };
-    if result.status == VaultNativeStatus::Ok && result.active_network != expected {
-        result = address_api::VaultAddressVerificationResult::failure(
-            VaultNativeStatus::NetworkMismatch,
-        );
-    }
-    if let Ok(mut owner) = healthy_lock()
-        && let Some(flow) = owner.address_flows.exact(ticket)
-    {
-        flow.outcome = Some(result.status);
-    }
-    result
+    crate::ffi_guard(
+        || {
+            let claimed = healthy_lock().and_then(|mut owner| {
+                let flow = owner
+                    .address_flows
+                    .exact(ticket)
+                    .filter(|flow| flow.phase == FLOW_VERIFYING && !flow.claimed)
+                    .ok_or(VaultNativeStatus::InvalidHandle)?;
+                flow.claimed = true;
+                let candidate = native_api::with_owner(|session| {
+                    session.address_take_candidate(&flow.handle)
+                })??;
+                Ok((flow.handle.clone(), flow.network, candidate))
+            });
+            let (handle, network, candidate) = match claimed {
+                Ok(claimed) => claimed,
+                Err(status) => return address_api::VaultAddressVerificationResult::failure(status),
+            };
+            let mut result = address_api::verify(&handle, &candidate);
+            drop(candidate);
+            let expected = match network {
+                NetworkId::Mainnet => 1,
+                NetworkId::Testnet => 2,
+            };
+            if result.status == VaultNativeStatus::Ok && result.active_network != expected {
+                result = address_api::VaultAddressVerificationResult::failure(
+                    VaultNativeStatus::NetworkMismatch,
+                );
+            }
+            if let Ok(mut owner) = healthy_lock()
+                && let Some(flow) = owner.address_flows.exact(ticket)
+            {
+                flow.outcome = Some(result.status);
+            }
+            result
+        },
+        || address_api::VaultAddressVerificationResult::failure(crate::VaultNativeStatus::Internal),
+    )
 }
 
 #[cfg(test)]

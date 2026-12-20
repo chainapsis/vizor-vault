@@ -337,15 +337,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_settingsSnapshot<
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let s = crate::vault_settings_snapshot(ticket as u64);
-        let mut packet = [0u8; 40];
-        packet[0..8].copy_from_slice(&s.ticket.to_be_bytes());
-        packet[8..12].copy_from_slice(&s.operation.to_be_bytes());
-        packet[12..16].copy_from_slice(&s.action.to_be_bytes());
-        packet[16..20].copy_from_slice(&s.target.to_be_bytes());
-        packet[20..24].copy_from_slice(&s.revision.to_be_bytes());
-        packet[24..28].copy_from_slice(&s.outcome.to_be_bytes());
-        packet[28..32].copy_from_slice(&s.flags.to_be_bytes());
-        packet[32..40].copy_from_slice(&s.retry_delay_ms.to_be_bytes());
+        let packet = s.android_packet();
         raw_packet(&env, &packet)
     }))
     .unwrap_or(ptr::null_mut())
@@ -359,12 +351,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_settingsPrompt<'l
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let p = crate::vault_settings_prompt(ticket as u64);
-        let mut packet = [0u8; 24];
-        packet[0..4].copy_from_slice(&p.method.to_be_bytes());
-        packet[4..8].copy_from_slice(&p.feedback.to_be_bytes());
-        packet[8..12].copy_from_slice(&p.reserved.to_be_bytes());
-        packet[12..16].copy_from_slice(&p.reserved2.to_be_bytes());
-        packet[16..24].copy_from_slice(&p.delay_ms.to_be_bytes());
+        let packet = p.android_packet();
         raw_packet(&env, &packet)
     }))
     .unwrap_or(ptr::null_mut())
@@ -421,13 +408,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_presentationWrite
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let s = crate::vault_presentation_write_snapshot(ticket as u64);
-        let mut packet = [0u8; 32];
-        packet[0..8].copy_from_slice(&s.ticket.to_be_bytes());
-        packet[8..12].copy_from_slice(&s.action.to_be_bytes());
-        packet[12..16].copy_from_slice(&s.revision.to_be_bytes());
-        packet[16..20].copy_from_slice(&s.outcome.to_be_bytes());
-        packet[20..24].copy_from_slice(&s.flags.to_be_bytes());
-        packet[24..32].copy_from_slice(&s.retry_delay_ms.to_be_bytes());
+        let packet = s.android_packet();
         raw_packet(&env, &packet)
     }))
     .unwrap_or(ptr::null_mut())
@@ -544,10 +525,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_appearanceBegin<'
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let value = crate::vault_appearance_begin(now as u64);
-        let mut packet = [0u8; 20];
-        packet[0..4].copy_from_slice(&(value.status as u32).to_be_bytes());
-        packet[4..12].copy_from_slice(&value.ticket.to_be_bytes());
-        packet[12..20].copy_from_slice(&value.deadline_ms.to_be_bytes());
+        let packet = value.android_packet();
         raw_packet(&env, &packet)
     }))
     .unwrap_or(ptr::null_mut())
@@ -569,11 +547,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_appearanceFinish<
             theme as u32,
             now as u64,
         );
-        let mut packet = [0u8; 16];
-        packet[0..4].copy_from_slice(&(value.status as u32).to_be_bytes());
-        packet[4..8].copy_from_slice(&value.outcome.to_be_bytes());
-        packet[8..12].copy_from_slice(&value.theme.to_be_bytes());
-        packet[12..16].copy_from_slice(&value.apply.to_be_bytes());
+        let packet = value.android_packet();
         raw_packet(&env, &packet)
     }))
     .unwrap_or(ptr::null_mut())
@@ -588,10 +562,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_retirementResult<
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
         let value = crate::vault_retirement_result(outcome as u32, target_current as u32);
-        let mut packet = [0u8; 12];
-        packet[0..4].copy_from_slice(&(value.status as u32).to_be_bytes());
-        packet[4..8].copy_from_slice(&value.outcome.to_be_bytes());
-        packet[8..12].copy_from_slice(&value.reserved.to_be_bytes());
+        let packet = value.android_packet();
         raw_packet(&env, &packet)
     }))
     .unwrap_or(ptr::null_mut())

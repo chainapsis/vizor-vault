@@ -5,7 +5,6 @@ import android.content.Context
 import android.os.PowerManager
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.nio.ByteBuffer
 
 internal object AutoLockDelay {
     const val DEFAULT = 30
@@ -20,9 +19,8 @@ internal class PermissionSnapshot(
 ) {
     companion object {
         fun decode(packet: ByteArray?): PermissionSnapshot {
-            if (packet == null || packet.size != 20) return PermissionSnapshot()
-            val fields = ByteBuffer.wrap(packet).order(java.nio.ByteOrder.BIG_ENDIAN)
-            return PermissionSnapshot(fields.long, fields.int, fields.int, fields.int)
+            val fields = PermissionSnapshotPacket.decode(packet) ?: return PermissionSnapshot()
+            return PermissionSnapshot(fields.ticket, fields.phase, fields.requestCode, fields.outcome)
         }
     }
 }

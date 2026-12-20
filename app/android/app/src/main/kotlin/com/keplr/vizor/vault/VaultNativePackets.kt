@@ -4,6 +4,590 @@ package com.keplr.vizor.vault
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+internal data class CredentialSnapshotPacket(
+    val ticket: Long,
+    val action: Int,
+    val revision: Int,
+    val outcome: Int,
+    val flags: Int,
+    val retryDelayMs: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 32
+        fun decode(bytes: ByteArray?): CredentialSnapshotPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return CredentialSnapshotPacket(
+                    ticket = b.long,
+                    action = b.int,
+                    revision = b.int,
+                    outcome = b.int,
+                    flags = b.int,
+                    retryDelayMs = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class CredentialPromptPacket(
+    val purpose: Int,
+    val method: Int,
+    val feedback: Int,
+    val reserved: Int,
+    val delayMs: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 24
+        fun decode(bytes: ByteArray?): CredentialPromptPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return CredentialPromptPacket(
+                    purpose = b.int,
+                    method = b.int,
+                    feedback = b.int,
+                    reserved = b.int,
+                    delayMs = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class SettingsSnapshotPacket(
+    val ticket: Long,
+    val operation: Int,
+    val action: Int,
+    val target: Int,
+    val revision: Int,
+    val outcome: Int,
+    val flags: Int,
+    val retryDelayMs: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 40
+        fun decode(bytes: ByteArray?): SettingsSnapshotPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return SettingsSnapshotPacket(
+                    ticket = b.long,
+                    operation = b.int,
+                    action = b.int,
+                    target = b.int,
+                    revision = b.int,
+                    outcome = b.int,
+                    flags = b.int,
+                    retryDelayMs = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class SettingsPromptPacket(
+    val method: Int,
+    val feedback: Int,
+    val reserved: Int,
+    val reserved2: Int,
+    val delayMs: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 24
+        fun decode(bytes: ByteArray?): SettingsPromptPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return SettingsPromptPacket(
+                    method = b.int,
+                    feedback = b.int,
+                    reserved = b.int,
+                    reserved2 = b.int,
+                    delayMs = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class PresentationWriteSnapshotPacket(
+    val ticket: Long,
+    val action: Int,
+    val revision: Int,
+    val outcome: Int,
+    val flags: Int,
+    val retryDelayMs: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 32
+        fun decode(bytes: ByteArray?): PresentationWriteSnapshotPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return PresentationWriteSnapshotPacket(
+                    ticket = b.long,
+                    action = b.int,
+                    revision = b.int,
+                    outcome = b.int,
+                    flags = b.int,
+                    retryDelayMs = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class SetupSnapshotPacket(
+    val ticket: Long,
+    val phase: Int,
+    val action: Int,
+    val revision: Int,
+    val outcome: Int,
+    val mode: Int,
+    val method: Int,
+    val feedback: Int,
+    val round: Int,
+    val triesLeft: Int,
+    val quizEnd: Int,
+    val cleanup: Int,
+    val refusal: Int,
+    val flags: Int,
+    val savingRevision: Int,
+    val reserved: Int,
+    val retryDelayMs: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 80
+        fun decode(bytes: ByteArray?): SetupSnapshotPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return SetupSnapshotPacket(
+                    ticket = b.long,
+                    phase = b.int,
+                    action = b.int,
+                    revision = b.int,
+                    outcome = b.int,
+                    mode = b.int,
+                    method = b.int,
+                    feedback = b.int,
+                    round = b.int,
+                    triesLeft = b.int,
+                    quizEnd = b.int,
+                    cleanup = b.int,
+                    refusal = b.int,
+                    flags = b.int,
+                    savingRevision = b.int,
+                    reserved = b.int,
+                    retryDelayMs = b.apply { int }.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class ExtraWordSnapshotPacket(
+    val ticket: Long,
+    val phase: Int,
+    val action: Int,
+    val revision: Int,
+    val outcome: Int,
+    val feedback: Int,
+    val flags: Int,
+    val closeTicket: Long,
+    val reserved: Long,
+    val retryDelayMs: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 56
+        fun decode(bytes: ByteArray?): ExtraWordSnapshotPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return ExtraWordSnapshotPacket(
+                    ticket = b.long,
+                    phase = b.int,
+                    action = b.int,
+                    revision = b.int,
+                    outcome = b.int,
+                    feedback = b.int,
+                    flags = b.int,
+                    closeTicket = b.long,
+                    reserved = b.long,
+                    retryDelayMs = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class AdditionSnapshotPacket(
+    val ticket: Long,
+    val phase: Int,
+    val action: Int,
+    val revision: Int,
+    val outcome: Int,
+    val flags: Int,
+    val reserved: Int,
+    val retryDelayMs: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 40
+        fun decode(bytes: ByteArray?): AdditionSnapshotPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return AdditionSnapshotPacket(
+                    ticket = b.long,
+                    phase = b.int,
+                    action = b.int,
+                    revision = b.int,
+                    outcome = b.int,
+                    flags = b.int,
+                    reserved = b.int,
+                    retryDelayMs = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class PermissionSnapshotPacket(
+    val ticket: Long,
+    val phase: Int,
+    val requestCode: Int,
+    val outcome: Int,
+) {
+    companion object {
+        const val BYTE_SIZE = 20
+        fun decode(bytes: ByteArray?): PermissionSnapshotPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return PermissionSnapshotPacket(
+                    ticket = b.long,
+                    phase = b.int,
+                    requestCode = b.int,
+                    outcome = b.int,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class SessionSnapshotResultPacket(
+    val status: Int,
+    val selection: Int,
+    val hidden: Int,
+    val fault: Int,
+    val revision: Long,
+    val generation: Long,
+    val kind: Int,
+    val flags: Int,
+) {
+    companion object {
+        const val BYTE_SIZE = 40
+        fun decode(bytes: ByteArray?): SessionSnapshotResultPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return SessionSnapshotResultPacket(
+                    status = b.int,
+                    selection = b.int,
+                    hidden = b.int,
+                    fault = b.int,
+                    revision = b.long,
+                    generation = b.long,
+                    kind = b.int,
+                    flags = b.int,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class WalletContextCheckResultPacket(
+    val status: Int,
+    val required: Int,
+    val kind: Int,
+    val reserved: Int,
+    val generation: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 24
+        fun decode(bytes: ByteArray?): WalletContextCheckResultPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return WalletContextCheckResultPacket(
+                    status = b.int,
+                    required = b.int,
+                    kind = b.int,
+                    reserved = b.int,
+                    generation = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class PrivacyCoverResultPacket(
+    val status: Int,
+    val reply: Int,
+    val owner: Long,
+    val coverEpoch: Long,
+    val selectionEpoch: Long,
+    val state: Int,
+    val flags: Int,
+) {
+    companion object {
+        const val BYTE_SIZE = 40
+        fun decode(bytes: ByteArray?): PrivacyCoverResultPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return PrivacyCoverResultPacket(
+                    status = b.int,
+                    reply = b.int,
+                    owner = b.long,
+                    coverEpoch = b.long,
+                    selectionEpoch = b.long,
+                    state = b.int,
+                    flags = b.int,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class SessionTransitionResultPacket(
+    val status: Int,
+    val flags: Int,
+    val ticket: Long,
+    val revision: Long,
+    val generation: Long,
+    val walletEpoch: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 40
+        fun decode(bytes: ByteArray?): SessionTransitionResultPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return SessionTransitionResultPacket(
+                    status = b.int,
+                    flags = b.int,
+                    ticket = b.long,
+                    revision = b.long,
+                    generation = b.long,
+                    walletEpoch = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class FlowSnapshotPacket(
+    val status: Int,
+    val kind: Int,
+    val phase: Int,
+    val revision: Int,
+    val uniqueFragments: Int,
+    val expectedFragments: Int,
+    val guidance: Int,
+    val detectedNetwork: Int,
+    val refusal: Int,
+    val flags: Int,
+) {
+    companion object {
+        const val BYTE_SIZE = 40
+        fun decode(bytes: ByteArray?): FlowSnapshotPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return FlowSnapshotPacket(
+                    status = b.int,
+                    kind = b.int,
+                    phase = b.int,
+                    revision = b.int,
+                    uniqueFragments = b.int,
+                    expectedFragments = b.int,
+                    guidance = b.int,
+                    detectedNetwork = b.int,
+                    refusal = b.int,
+                    flags = b.int,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class PolicyResultPacket(
+    val status: Int,
+    val value: Int,
+    val flags: Int,
+) {
+    companion object {
+        const val BYTE_SIZE = 12
+        fun decode(bytes: ByteArray?): PolicyResultPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return PolicyResultPacket(
+                    status = b.int,
+                    value = b.int,
+                    flags = b.int,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class AppearanceTicketPacket(
+    val status: Int,
+    val ticket: Long,
+    val deadlineMs: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 20
+        fun decode(bytes: ByteArray?): AppearanceTicketPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return AppearanceTicketPacket(
+                    status = b.int,
+                    ticket = b.long,
+                    deadlineMs = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class AppearanceResultPacket(
+    val status: Int,
+    val outcome: Int,
+    val theme: Int,
+    val apply: Int,
+) {
+    companion object {
+        const val BYTE_SIZE = 16
+        fun decode(bytes: ByteArray?): AppearanceResultPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return AppearanceResultPacket(
+                    status = b.int,
+                    outcome = b.int,
+                    theme = b.int,
+                    apply = b.int,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class RetirementResultPacket(
+    val status: Int,
+    val outcome: Int,
+    val reserved: Int,
+) {
+    companion object {
+        const val BYTE_SIZE = 12
+        fun decode(bytes: ByteArray?): RetirementResultPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return RetirementResultPacket(
+                    status = b.int,
+                    outcome = b.int,
+                    reserved = b.int,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+internal data class NetworkStateResultPacket(
+    val status: Int,
+    val network: Int,
+    val epoch: Long,
+) {
+    companion object {
+        const val BYTE_SIZE = 16
+        fun decode(bytes: ByteArray?): NetworkStateResultPacket? {
+            if (bytes == null) return null
+            try {
+                if (bytes.size != BYTE_SIZE) return null
+                val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                return NetworkStateResultPacket(
+                    status = b.int,
+                    network = b.int,
+                    epoch = b.long,
+                )
+            } finally {
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
 internal data class LifecycleResultPacket(
     val status: Int,
     val effects: Int,
