@@ -336,6 +336,40 @@ class RustCameraAdapterTest {
         assertEquals(listOf(false), host.reportedClose)
     }
 
+    @Test fun focusLossAlonePausesTheSlotAndRevokesAwakeUntilResumedAndFocused() {
+        val (_, camera, _) = reserve()
+        val events = mutableListOf<Int>()
+        var awake = true
+        val host = object : AndroidLifecycleDriver.Host {
+            override fun lifecycleFacts() = 0
+            override fun lifecycleEffect(effect: Int) {
+                if (effect == LifecycleEffect.RETIRE) awake = false
+            }
+        }
+        val driver = AndroidLifecycleDriver({ true }, SystemVaultScheduler()) { event, _, _, _ ->
+            events += event
+            if (event == LifecycleEvent.INACTIVE) {
+                AdapterBridgeState.install(CameraAction.PAUSE, 11)
+                LifecycleResult(effects = LifecycleEffect.RETIRE, dirtyOwners = DirtyOwner.CAMERA)
+            } else LifecycleResult(flags = LifecycleFlag.ADMITTED)
+        }
+        driver.attach(host)
+        val window = WindowActivity()
+        val activate = { driver.active(); Unit }
+        val deactivate = { driver.pause(host) }
+        window.resume(activate)
+        assertTrue(events.isEmpty())
+        window.focus(true, activate, deactivate)
+        window.focus(false, activate, deactivate)
+        assertFalse(awake)
+        assertEquals(listOf(CameraAction.PAUSE), camera.actions)
+        window.pause(deactivate)
+        window.focus(true, activate, deactivate)
+        assertEquals(listOf(LifecycleEvent.ACTIVE, LifecycleEvent.INACTIVE), events)
+        window.resume(activate)
+        assertEquals(LifecycleEvent.ACTIVE, events.last())
+    }
+
     @Test fun pauseAndResumeEachAckOnceAfterTheirHardwareActionsFinish() {
         val (_, host, _) = reserve(CameraAction.PAUSE or CameraAction.TORCH, revision = 11)
         host.autoComplete = false

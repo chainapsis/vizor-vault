@@ -588,7 +588,8 @@ open class MainActivity : FlutterActivity() {
     private var credentialOperationChannel: CredentialOperationChannel? = null
     private var launchDrawHold: LaunchDrawHold? = null
     private var launchInventoryObserved = false
-    private var nativeWindowFocused = true
+    private val windowActivity = WindowActivity()
+    private val nativeWindowFocused get() = windowActivity.focused
     private var transientWordCover = false
     private fun protectTransientOsCover() {
         val prior = transientWordCover
@@ -863,11 +864,11 @@ open class MainActivity : FlutterActivity() {
     private fun coverReviewDisplay(userCancelled: Boolean = false) = scanSession.coverReviewDisplay(userCancelled)
     override fun onStart() {
         super.onStart()
-        lifecycleDriver.start(walletSession)
+        lifecycleDriver.start(walletSession, activate = false)
     }
     override fun onResume() {
         super.onResume()
-        resumeIfAdmitted()
+        windowActivity.resume(::resumeIfAdmitted)
     }
     private fun resumedHost() = !isDestroyed && !isFinishing &&
         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
@@ -880,7 +881,7 @@ open class MainActivity : FlutterActivity() {
         return state.status == 0 && state.lockPending && state.flags and SessionCommand.LOCK_FAILURE != 0
     }
     internal fun resumeAfterLifecycleLock() {
-        if (!isForeground && resumedHost()) {
+        if (!isForeground && resumedHost() && nativeWindowFocused) {
             resumeIfAdmitted()
         }
     }
@@ -911,11 +912,14 @@ open class MainActivity : FlutterActivity() {
     }
     override fun onPause() {
         launchDrawHold?.close()
+        windowActivity.pause(::deactivateWindow)
+        super.onPause()
+    }
+    private fun deactivateWindow() {
         homePresentationEffects?.pause()
         protectTransientOsCover()
         isForeground = false
         lifecycleDriver.pause(walletSession)
-        super.onPause()
     }
     override fun onStop() {
         appPrivacyCover.protectForOsTransition()
@@ -928,20 +932,20 @@ open class MainActivity : FlutterActivity() {
         lifecycleDriver.stop(walletSession)
         super.onStop()
     }
-    /**
-     * A focus-only interval, such as a notification shade that does not pause the
-     * Activity, still covers the scan in Flutter. Turn a lit torch off as for
-     * transient inactivity and report its state when focus returns.
-     */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
-        nativeWindowFocused = hasFocus
         if (!hasFocus) {
+            windowActivity.focus(false, ::resumeIfAdmitted, ::deactivateWindow)
             (RustCameraAdapter.activeHost as? QrCameraView)?.pauseTorchForFocus()
             protectTransientOsCover()
         } else if (setupFlow?.displaySuspended == true) protectTransientOsCover()
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) (RustCameraAdapter.activeHost as? QrCameraView)?.republishTorchForFocus()
-        if (hasFocus) restoreInputKeepAwakeIfSafe()
+        if (hasFocus) {
+            windowActivity.focus(true, ::resumeIfAdmitted, ::deactivateWindow)
+            if (isForeground) {
+                (RustCameraAdapter.activeHost as? QrCameraView)?.republishTorchForFocus()
+                restoreInputKeepAwakeIfSafe()
+            }
+        }
     }
     override fun onUserLeaveHint() {
         val leave = lifecycleDriver.permissionEvent(LifecycleEvent.USER_LEAVE)

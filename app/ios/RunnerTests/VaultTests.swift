@@ -2145,6 +2145,20 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(IOSSetupFlowOwner.actionFailure(status: 0, reply: 0))
   }
 
+  func testSetupUnconfirmedEffectsOverrideEarlierTerminalReceipt() {
+    for phase in ["saving", "completed", "cancelled"] {
+      var prior = VaultSetupSnapshot()
+      prior.quiz_end = VAULT_SETUP_CAUSE_CANCELLED
+      let failed = IOSSetupFlowOwner.failedReceipt(["phase": phase, "cleanup": "settled"], prior: prior)
+      XCTAssertEqual(failed["phase"] as? String, "failed")
+      XCTAssertEqual(failed["code"] as? String, "vault_storage")
+      XCTAssertEqual(failed["cleanup"] as? String, "uncertain")
+      prior.quiz_end = VAULT_SETUP_CAUSE_EXPOSURE
+      XCTAssertEqual(IOSSetupFlowOwner.failedReceipt(["phase": phase], prior: prior)["code"] as? String,
+                     "vault_recovery_screenshot_exposure")
+    }
+  }
+
   func testSetupFaultWaitsForRootAndKeepsAdmissionBlocked() {
     onMain {
       let gate = IOSVaultStorageGate()

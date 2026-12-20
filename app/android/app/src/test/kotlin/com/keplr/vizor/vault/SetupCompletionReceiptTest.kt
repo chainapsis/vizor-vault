@@ -11,6 +11,21 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class SetupCompletionReceiptTest {
+    @Test fun failedEffectsCannotPublishSavedOrCancelledReceipts() {
+        val saved = NativeSetupSnapshot(1, SetupPhase.COMPLETED, 0, 3, SetupOutcome.COMPLETED,
+            SetupMode.CREATE, 1, 0, 0, 0, SetupCause.NONE, 1, 0, SetupFlag.RETIRED, 2, 0)
+        assertTrue(setupRetirementConfirmed(LifecycleResult(), saved.flags, 1))
+        assertFalse(setupRetirementConfirmed(LifecycleResult.lost, saved.flags, 1))
+        assertFalse(setupRetirementConfirmed(LifecycleResult(reply = SetupOutcome.INVALID_REQUEST), saved.flags, 1))
+        assertFalse(setupRetirementConfirmed(LifecycleResult(), 0, 1))
+        for (outcome in listOf(SetupOutcome.CANCELLED, SetupOutcome.SCREEN_CAPTURE, SetupOutcome.SCREENSHOT_EXPOSURE)) {
+            val failed = failedSetupReceipt(saved, saved.copy(outcome = outcome))
+            assertEquals(SetupPhase.FAILED, failed.publicPhase)
+            assertEquals(2, failed.cleanup)
+            assertEquals(if (outcome == SetupOutcome.CANCELLED) SetupOutcome.CLEANUP_UNCERTAIN else outcome, failed.outcome)
+        }
+    }
+
     private val id = "ab".repeat(32)
     private class Reply : MethodChannel.Result {
         var value: Any? = null

@@ -88,6 +88,7 @@ internal class QrCameraView(
     private var previewObserver: Observer<PreviewView.StreamState>? = null
     @Volatile private var previewStreaming = false
     @Volatile private var paused = false
+    @Volatile private var pauseEpoch = 0L
     @Volatile private var fenced = false
     @Volatile private var disposed = false
     @Volatile private var closed = false
@@ -253,6 +254,7 @@ internal class QrCameraView(
         val current = lease
         if (current == null || paused || closed || disposed) { finish(); return }
         paused = true
+        pauseEpoch++
         analysis?.clearAnalyzer()
         torch.pauseTorch { postAfterWorker { finish() } }
     }
@@ -524,10 +526,13 @@ internal class QrCameraView(
 
     private fun analyze(image: ImageProxy) {
         try {
-            val current = currentLease()?.takeIf { !paused && !fenced } ?: return
+            val epoch = pauseEpoch
+            val current = currentLease()?.takeIf { !paused && !fenced && activity.foregroundNow() } ?: return
             val text = try { decoder.decodeLive(image) } catch (_: Throwable) {
                 postFatal("camera_decode"); return
             } ?: return
+            // A decoder can outlive a pause and its matching resume.
+            if (paused || fenced || !activity.foregroundNow() || pauseEpoch != epoch) return
             val raw = text.encodeToByteArray()
             val result = try { activity.submitCameraFrame(current.cameraId, current.consumerEpoch, raw) }
                 catch (_: Throwable) { null }

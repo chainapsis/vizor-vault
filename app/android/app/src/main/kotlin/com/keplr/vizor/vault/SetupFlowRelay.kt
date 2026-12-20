@@ -135,8 +135,8 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
             "vault_screen_capture_active" -> VaultFailureCode.SCREEN_CAPTURE_ACTIVE
             "vault_recovery_screenshot_exposure" -> VaultFailureCode.RECOVERY_SCREENSHOT_EXPOSURE else -> VaultFailureCode.STORAGE
         })) }
-    fun snapshot(): Map<String, Any> { return publicMap(refresh()) }
-    private fun publicMap(snap: NativeSetupSnapshot): Map<String, Any> = buildMap { val phase = phaseWire(snap.publicPhase)
+    fun snapshot(): Map<String, Any> = terminalMap ?: publicMap(refresh())
+    private fun publicMap(snap: NativeSetupSnapshot): Map<String, Any> = terminalMap ?: buildMap { val phase = phaseWire(snap.publicPhase)
         put("version", 1); put("id", id); put("generation", generation); put("revision", snap.publicRevision.toLong())
         put("phase", phase)
         when (phase) { "lockChoice" -> { put("method", if (snap.method == SetupMethod.PASSWORD) "password" else "pin")
@@ -475,7 +475,7 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
                 runCatching { host.setupLifecycleEvent(LifecycleEvent.SETUP_FLOW_END, ticket, facts) }
             }
             runCatching { apply(backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime())) }
-            host.finishScope(scope, false) { finalizeRetire() }
+            host.finishScope(scope, false) { finalizeRetire(false, snap) }
         })
     }
     private fun eraseCause(snap: NativeSetupSnapshot): Int { if (snap.quizEnd in 1..6) return snap.quizEnd
@@ -506,8 +506,11 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val done = relay.acknowledge(snap.revision) {
             backend.effectsDone(ticket, facts, SystemClock.elapsedRealtime())
         } ?: return
-        val cleanupClean = verified && done.status == VaultStatusCode.OK && !host.custodyFault
-        host.finishScope(scope, cleanupClean) { finalizeRetire() } }
+        val receipt = refresh()
+        val cleanupClean = verified && !host.custodyFault && isTerminalPhase(receipt.phase) &&
+            setupRetirementConfirmed(done, receipt.flags, receipt.cleanup)
+        if (!cleanupClean) host.custodyMarkFault()
+        host.finishScope(scope, cleanupClean) { finalizeRetire(cleanupClean, snap) } }
     private fun prepareNativeRetire(): Boolean { var clean = wipeWordBuffer()
         if (!displayTerminalDelivered()) { deliverDisplayTerminal(WordDisplayEnd.CANCELLED, uncertain = false) }
         displayRequest = null; displayAwaitRequest = null; pendingConsume = null; pendingAdvance = null
@@ -515,12 +518,13 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         biometricEnrollment = null; biometricBound = false
         saveStore = null
         return clean }
-    private fun finalizeRetire() { if (retired) return
+    private fun finalizeRetire(clean: Boolean, prior: NativeSetupSnapshot) { if (retired) return
         retired = true; retireInFlight = false
         val snap = refresh()
         snapshot = snap
         observeSnapshot()
-        val map = publicMap(snap).also { terminalMap = it; terminalPublished = true }
+        val final = if (clean && !host.custodyFault) snap else failedSetupReceipt(snap, prior)
+        val map = publicMap(final).also { terminalMap = it; terminalPublished = true }
         val admission = credentialAdmission
         credentialAdmission = null; credentialChild = null
         admission?.success(map)
@@ -749,4 +753,23 @@ internal fun settleSetupErase(
     } catch (_: Exception) { false }
     if (!accepted) fault()
     return accepted
+}
+
+internal fun setupRetirementConfirmed(done: LifecycleResult, flags: Int, cleanup: Int): Boolean =
+    done.status == VaultStatusCode.OK && flags and SetupFlag.RETIRED != 0 && cleanup == 1 &&
+        done.reply !in setOf(SetupOutcome.INVALID_REQUEST, SetupOutcome.ABSENT, SetupOutcome.STALE,
+            SetupOutcome.STORAGE, SetupOutcome.CLEANUP_UNCERTAIN)
+
+// Never replay a pre-ACK success when Rust could not confirm the cleanup.
+internal fun failedSetupReceipt(current: NativeSetupSnapshot, prior: NativeSetupSnapshot): NativeSetupSnapshot {
+    val cause = current.quizEnd.takeUnless { it == SetupCause.NONE } ?: prior.quizEnd
+    val outcome = when {
+        cause == SetupCause.EXPOSURE -> SetupOutcome.SCREENSHOT_EXPOSURE
+        cause == SetupCause.CAPTURE -> SetupOutcome.SCREEN_CAPTURE
+        else -> listOf(current.outcome, prior.outcome).firstOrNull {
+            it == SetupOutcome.SCREEN_CAPTURE || it == SetupOutcome.SCREENSHOT_EXPOSURE
+        } ?: SetupOutcome.CLEANUP_UNCERTAIN
+    }
+    return current.copy(phase = SetupPhase.FAILED, publicPhase = SetupPhase.FAILED,
+        quizEnd = cause, outcome = outcome, cleanup = 2)
 }

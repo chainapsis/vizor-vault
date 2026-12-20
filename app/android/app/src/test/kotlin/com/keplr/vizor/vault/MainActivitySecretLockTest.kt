@@ -179,7 +179,7 @@ class MainActivitySecretLockTest {
                 .apply { isAccessible = true }.get(activity) as BroadcastReceiver
             receiver.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
         }
-        fun showWindow() { controller.visible() }
+        fun showWindow() { controller.visible().windowFocusChanged(true) }
     }
 
     private fun setImeVisible(activity: MainActivity, visible: Boolean) {

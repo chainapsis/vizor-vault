@@ -72,7 +72,7 @@ class AndroidAutoLockFenceRoutingTest {
     @Test fun explicitRetryAfterExpiredReturnResumesOnlyWithTheCurrentReceiptAndFrame() {
         val controller = testMainActivityController()
         val activity = routedActivity(controller)
-        controller.visible()
+        controller.visible().windowFocusChanged(true)
         (activity.lifecycle as androidx.lifecycle.LifecycleRegistry).currentState =
             androidx.lifecycle.Lifecycle.State.RESUMED
         val privacy = ReflectionHelpers.callInstanceMethod<AppPrivacyCover>(activity, "getAppPrivacyCover")
