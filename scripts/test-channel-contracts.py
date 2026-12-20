@@ -1,4 +1,6 @@
 """Mutation tests for the production channel contract, including python -O."""
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import runpy
 import unittest
@@ -20,7 +22,9 @@ class ChannelContracts(unittest.TestCase):
             contract["check"](*files)
 
     def test_current_sources(self):
-        contract["check"](*self.sources)
+        with redirect_stdout(StringIO()) as summary:
+            contract["check"](*self.sources)
+        self.assertRegex(summary.getvalue(), r"^Verified [1-9]\d* channel names and [1-9]\d* method routes$")
 
     def test_one_sided_channel_rename(self):
         for index, owner in enumerate(contract["CHANNELS"]["native"]):

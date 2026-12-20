@@ -151,6 +151,17 @@ class ExecutionReceipts(unittest.TestCase):
         self.assertEqual(len(calls), len(set(calls)), "every registry command is wired once")
         self.assertIsNone(re.search(r"^\s*(?:cargo (?:test|fmt|build|clippy|run)|fvm |python3 scripts/)", entry_point, re.MULTILINE))
 
+    def test_host_registry_accounts_for_every_python_test_script(self):
+        root = Path(__file__).resolve().parents[1]
+        registered = {arg for row in checks.load_registry(root)["checks"] if row["lane"] == "host"
+                      for arg in row["argv"] if arg.startswith("scripts/test-") and arg.endswith(".py")}
+        standalone = {
+            "scripts/test-camera-ui-runners.py",  # Device runner harness.
+            "scripts/test-generate-vault-icons.py",  # Design tool dependencies.
+        }
+        discovered = {path.relative_to(root).as_posix() for path in (root / "scripts").glob("test-*.py")}
+        self.assertEqual(discovered - registered, standalone)
+
     def test_command_filter_and_other_report_path_are_refused(self):
         argv = ["fvm", "flutter", "test", "--no-pub", "--file-reporter", "@flutter-reporter"]
         actual = argv[:-1] + ["json:" + str(self.directory / "flutter-events.jsonl")]
