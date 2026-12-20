@@ -18,12 +18,20 @@ class SetupCompletionReceiptTest {
         assertFalse(setupRetirementConfirmed(LifecycleResult.lost, saved.flags, 1))
         assertFalse(setupRetirementConfirmed(LifecycleResult(reply = SetupOutcome.INVALID_REQUEST), saved.flags, 1))
         assertFalse(setupRetirementConfirmed(LifecycleResult(), 0, 1))
-        for (outcome in listOf(SetupOutcome.CANCELLED, SetupOutcome.SCREEN_CAPTURE, SetupOutcome.SCREENSHOT_EXPOSURE)) {
-            val failed = failedSetupReceipt(saved, saved.copy(outcome = outcome))
-            assertEquals(SetupPhase.FAILED, failed.publicPhase)
-            assertEquals(2, failed.cleanup)
-            assertEquals(if (outcome == SetupOutcome.CANCELLED) SetupOutcome.CLEANUP_UNCERTAIN else outcome, failed.outcome)
+        for ((outcome, code) in listOf(
+            SetupOutcome.CANCELLED to "vault_storage",
+            SetupOutcome.SCREEN_CAPTURE to "vault_screen_capture_active",
+            SetupOutcome.SCREENSHOT_EXPOSURE to "vault_recovery_screenshot_exposure",
+        )) {
+            val failed = failedSetupReceipt(id, 7L, saved, saved.copy(outcome = outcome))
+            assertEquals("failed", failed["phase"])
+            assertEquals(code, failed["code"])
+            assertFalse(failed.containsKey("cleanup"))
         }
+        val exposed = failedSetupReceipt(id, 7L, saved, saved.copy(quizEnd = SetupCause.EXPOSURE))
+        assertEquals("exposure", exposed["quizEnd"])
+        assertEquals("uncertain", exposed["cleanup"])
+        assertEquals("vault_recovery_screenshot_exposure", exposed["code"])
     }
 
     private val id = "ab".repeat(32)

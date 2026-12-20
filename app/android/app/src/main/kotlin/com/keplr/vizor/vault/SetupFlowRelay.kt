@@ -103,12 +103,6 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         SetupPhase.CANCELLED -> "cancelled"
         SetupPhase.CANCELLED_AFTER_BACKUP_EXHAUSTION -> "cancelledAfterBackupExhaustion"
         SetupPhase.FAILED -> "failed" else -> "failed" }
-    private fun quizEndWire(cause: Int): String? = when (cause) { SetupCause.CANCELLED -> "cancelled"
-        SetupCause.INTERRUPTED -> "interrupted"
-        SetupCause.UNAVAILABLE -> "unavailable"
-        SetupCause.EXPIRED -> "expired"
-        SetupCause.CAPTURE -> "capture"
-        SetupCause.EXPOSURE -> "exposure" else -> null }
     private fun terminalCode(snap: NativeSetupSnapshot): String = when (snap.outcome) { SetupOutcome.STORAGE, SetupOutcome.CLEANUP_UNCERTAIN -> "vault_storage"
         SetupOutcome.EXPIRED -> "vault_expired"
         SetupOutcome.INACTIVE -> if (snap.quizEnd == SetupCause.INTERRUPTED) "vault_recovery_interrupted" else "vault_inactive"
@@ -523,8 +517,9 @@ internal class SetupFlowRelay( private val activity: MainActivity, private val h
         val snap = refresh()
         snapshot = snap
         observeSnapshot()
-        val final = if (clean && !host.custodyFault) snap else failedSetupReceipt(snap, prior)
-        val map = publicMap(final).also { terminalMap = it; terminalPublished = true }
+        val map = if (clean && !host.custodyFault) publicMap(snap) else failedSetupReceipt(id, generation, snap, prior)
+        terminalMap = map
+        terminalPublished = true
         val admission = credentialAdmission
         credentialAdmission = null; credentialChild = null
         admission?.success(map)
@@ -760,16 +755,33 @@ internal fun setupRetirementConfirmed(done: LifecycleResult, flags: Int, cleanup
         done.reply !in setOf(SetupOutcome.INVALID_REQUEST, SetupOutcome.ABSENT, SetupOutcome.STALE,
             SetupOutcome.STORAGE, SetupOutcome.CLEANUP_UNCERTAIN)
 
-// Never replay a pre-ACK success when Rust could not confirm the cleanup.
-internal fun failedSetupReceipt(current: NativeSetupSnapshot, prior: NativeSetupSnapshot): NativeSetupSnapshot {
+private fun quizEndWire(cause: Int): String? = when (cause) { SetupCause.CANCELLED -> "cancelled"
+    SetupCause.INTERRUPTED -> "interrupted"
+    SetupCause.UNAVAILABLE -> "unavailable"
+    SetupCause.EXPIRED -> "expired"
+    SetupCause.CAPTURE -> "capture"
+    SetupCause.EXPOSURE -> "exposure" else -> null }
+
+// Fail only the outgoing receipt. Rust owns the snapshot and its revision.
+internal fun failedSetupReceipt(
+    id: String, generation: Long, current: NativeSetupSnapshot, prior: NativeSetupSnapshot,
+): Map<String, Any> = buildMap {
+    put("version", 1)
+    put("id", id)
+    put("generation", generation)
+    put("revision", current.publicRevision.toLong())
+    put("phase", "failed")
     val cause = current.quizEnd.takeUnless { it == SetupCause.NONE } ?: prior.quizEnd
-    val outcome = when {
-        cause == SetupCause.EXPOSURE -> SetupOutcome.SCREENSHOT_EXPOSURE
-        cause == SetupCause.CAPTURE -> SetupOutcome.SCREEN_CAPTURE
-        else -> listOf(current.outcome, prior.outcome).firstOrNull {
-            it == SetupOutcome.SCREEN_CAPTURE || it == SetupOutcome.SCREENSHOT_EXPOSURE
-        } ?: SetupOutcome.CLEANUP_UNCERTAIN
+    quizEndWire(cause)?.let {
+        put("quizEnd", it)
+        put("cleanup", "uncertain")
     }
-    return current.copy(phase = SetupPhase.FAILED, publicPhase = SetupPhase.FAILED,
-        quizEnd = cause, outcome = outcome, cleanup = 2)
+    val outcomes = listOf(current.outcome, prior.outcome)
+    put("code", when {
+        cause == SetupCause.EXPOSURE -> "vault_recovery_screenshot_exposure"
+        cause == SetupCause.CAPTURE -> "vault_screen_capture_active"
+        SetupOutcome.SCREENSHOT_EXPOSURE in outcomes -> "vault_recovery_screenshot_exposure"
+        SetupOutcome.SCREEN_CAPTURE in outcomes -> "vault_screen_capture_active"
+        else -> "vault_storage"
+    })
 }
