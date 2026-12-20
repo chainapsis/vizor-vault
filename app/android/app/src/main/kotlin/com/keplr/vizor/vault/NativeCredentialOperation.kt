@@ -1,7 +1,6 @@
 package com.keplr.vizor.vault
 
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 internal data class NativeCredentialSnapshot(
     val ticket: Long,
@@ -144,7 +143,7 @@ internal object RustCredentialNative : NativeCredentialBackend {
             ?: throw VaultFailure(VaultFailureCode.NATIVE)
         try {
             if (packet.size < 20) throw VaultFailure(VaultFailureCode.NATIVE)
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+            val source = packet.packetReader()
             val status = source.int
             val work = source.int
             val revision = source.int
@@ -164,7 +163,7 @@ internal object RustCredentialNative : NativeCredentialBackend {
             ?: throw VaultFailure(VaultFailureCode.NATIVE)
         try {
             if (packet.size != 36) throw VaultFailure(VaultFailureCode.NATIVE)
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+            val source = packet.packetReader()
             if (source.int != VaultStatusCode.OK) throw VaultFailure(VaultFailureCode.NATIVE)
             val token = ByteArray(32).also(source::get)
             if (token.all { it == 0.toByte() }) {
@@ -181,7 +180,7 @@ internal object RustCredentialNative : NativeCredentialBackend {
             ?: throw VaultFailure(VaultFailureCode.NATIVE)
         try {
             if (packet.size != 36) throw VaultFailure(VaultFailureCode.NATIVE)
-            val source = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+            val source = packet.packetReader()
             val status = source.int
             val token = ByteArray(32).also(source::get)
             if (status != VaultStatusCode.OK || token.all { it == 0.toByte() }) {

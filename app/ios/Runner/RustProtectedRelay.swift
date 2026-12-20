@@ -147,14 +147,15 @@ final class IOSRustProtectedRelay {
 
   func sync(_ owners: UInt32 = VAULT_DIRTY_SWITCH | VAULT_DIRTY_REVEAL) {
     precondition(Thread.isMainThread)
-    pendingOwners |= owners & (VAULT_DIRTY_SWITCH | VAULT_DIRTY_REVEAL)
+    pendingOwners |= owners & (VAULT_DIRTY_PROTECTED | VAULT_DIRTY_SWITCH | VAULT_DIRTY_REVEAL)
     if syncing { return }
     syncing = true
     while pendingOwners != 0 {
       let current = pendingOwners
       pendingOwners = 0
-      if current & VAULT_DIRTY_REVEAL != 0 { syncReveal() }
-      if current & VAULT_DIRTY_SWITCH != 0 { syncSwitch() }
+      // The shared slot is acknowledged through the exact specialized ticket.
+      if current & (VAULT_DIRTY_PROTECTED | VAULT_DIRTY_REVEAL) != 0 { syncReveal() }
+      if current & (VAULT_DIRTY_PROTECTED | VAULT_DIRTY_SWITCH) != 0 { syncSwitch() }
     }
     syncing = false
     if switchRetryDue {

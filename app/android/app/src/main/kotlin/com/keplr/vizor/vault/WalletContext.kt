@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
 
 /** Value-free observation; it carries no native capability or private identity material. */
 internal data class WalletContext(val kind: AndroidPassphraseContextKind, val generation: ULong) {
@@ -8,7 +7,7 @@ internal data class WalletContext(val kind: AndroidPassphraseContextKind, val ge
     companion object {
         fun consume(packet: ByteArray): WalletContext? = try {
             require(packet.size == 16)
-            val source = ByteBuffer.wrap(packet)
+            val source = packet.packetReader()
             val status = source.int; val kind = source.int; val generation = source.long.toULong()
             if (status != 0) { require(generation == 0uL && (status == VaultStatusCode.PENDING && kind in 0..1 || kind == 0)); null }
             else {

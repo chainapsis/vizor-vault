@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
 
 internal fun isValidHandle(handle: String): Boolean =
     handle.length == 64 && handle.all { it in '0'..'9' || it in 'a'..'f' }
@@ -81,7 +80,7 @@ internal class UnifiedRoundAdoption private constructor(
             var scan: ByteArray? = null
             try {
                 if (packet.size != 52) throw VaultFailure(VaultFailureCode.STORAGE)
-                val value = ByteBuffer.wrap(packet)
+                val value = packet.packetReader()
                 val status = value.int
                 if (status !in unifiedPacketStatuses) throw VaultFailure(VaultFailureCode.STORAGE)
                 if (status == VaultStatusCode.PENDING && (4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.BUSY)

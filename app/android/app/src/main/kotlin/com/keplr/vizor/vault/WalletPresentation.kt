@@ -35,7 +35,7 @@ internal class WalletPresentation(
         fun decode(bytes: ByteArray): WalletPresentation {
             if (bytes.size != 149) throw VaultFailure(VaultFailureCode.CORRUPT)
             // Rust validated every field; native only splits the packet.
-            val length = ByteBuffer.wrap(bytes, 0, 2).short.toInt() and 0xffff
+            val length = bytes.packetReader(0, 2).short.toInt() and 0xffff
             if (length > 128) throw VaultFailure(VaultFailureCode.CORRUPT)
             val name = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)

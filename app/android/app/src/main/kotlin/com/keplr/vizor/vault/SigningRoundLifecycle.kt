@@ -1,7 +1,6 @@
 package com.keplr.vizor.vault
 
 import java.lang.ref.WeakReference
-import java.nio.ByteBuffer
 
 /**
  * App-side owner of the one signing round, up to its delivered review. Rust owns
@@ -87,7 +86,7 @@ internal sealed class SigningRoundLifecycle(
             val packet = reader.review(handle)
             try {
                 check(packet.size > 68)
-                check(ByteBuffer.wrap(packet).int == 0)
+                check(packet.packetReader().int == 0)
                 check(handle.indices.all { packet[it + 4] == handle[it] })
                 check(review.binding.indices.all { packet[it + 36] == review.binding[it] })
                 return decodeObject(packet.copyOfRange(68, packet.size))
@@ -233,7 +232,7 @@ internal sealed class SigningRoundLifecycle(
             val packet = native.frame(scan.token, fragment)
             try {
                 if (packet.size != 52) fail(VaultFailureCode.NATIVE)
-                val value = ByteBuffer.wrap(packet)
+                val value = packet.packetReader()
                 val status = value.int
                 if (status !in roundProgressStatuses) throw statusFailure(status)
                 val matches = scan.token.indices.all { packet[it + 4] == scan.token[it] }

@@ -1,7 +1,5 @@
 package com.keplr.vizor.vault
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.SecureRandom
 
 internal data class VaultAddressClassification(
@@ -11,7 +9,7 @@ internal data class VaultAddressClassification(
     companion object {
         fun parse(packet: ByteArray): VaultAddressClassification {
             if (packet.size != 20) failClosed()
-            val fields = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+            val fields = packet.packetReader()
             return VaultAddressClassification(fields.int, fields.int, fields.int, fields.int, fields.int)
         }
     }
@@ -47,7 +45,7 @@ internal class VaultAddressVerification private constructor(
         /** Rust binds the address and network to the check; this bounds the copy. */
         fun parse(packet: ByteArray): VaultAddressVerification {
             if (packet.size != PACKET_BYTES) failClosed()
-            val fields = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+            val fields = packet.packetReader()
             val status = fields.int
             val values = IntArray(11) { fields.int }
             if (status != 0) throw VaultFailure(addressVerificationFailure(status))

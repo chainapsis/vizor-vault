@@ -386,7 +386,7 @@ internal sealed class MultiWalletOperations(
             beforeFinish()
             val packet = native.roundFinish(lease, it)
             try {
-                val status = if (packet.size >= 4) ByteBuffer.wrap(packet).int else null
+                val status = if (packet.size >= 4) packet.packetReader().int else null
                 // A request refusal keeps its cause, which the round reports to Flutter.
                 // At finish, 3 can mean a changed authorized identity; 11 means a
                 // network mismatch. Both end viewing after this fresh protected read.
@@ -511,7 +511,7 @@ internal sealed class MultiWalletOperations(
     }
     private fun roundFinishPayload(packet: ByteArray): ByteArray = try {
         if (packet.size < 4 || packet.size > 70 * 1024) throw VaultFailure(VaultFailureCode.NATIVE)
-        val status = ByteBuffer.wrap(packet).int
+        val status = packet.packetReader().int
         if (status != 0) throw VaultFailure(roundFinishFailure(status))
         packet.copyOfRange(4, packet.size)
     } finally {
