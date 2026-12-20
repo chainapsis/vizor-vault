@@ -138,6 +138,102 @@ private func walletAdditionMetadata(origin: UInt8) throws -> Data {
   Data([origin]) + Data("2026-11".utf8)
 }
 
+func resetTestAutoLock() {
+  let ready = XCTestExpectation(description: "persist and reload default auto-lock")
+  DispatchQueue.global(qos: .userInitiated).async {
+    defer { ready.fulfill() }
+    let policy = IOSPolicySettings.shared
+    let set = policy.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_SET, 30,
+                          facts: VAULT_FACT_FOREGROUND)
+    XCTAssertEqual(set.0, UInt32(VAULT_STATUS_OK))
+    let loaded = policy.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_BOOTSTRAP, 0, facts: 0)
+    XCTAssertEqual(loaded.0, UInt32(VAULT_STATUS_OK))
+    let read = policy.call(VAULT_POLICY_SETTING_AUTO_LOCK, VAULT_POLICY_OP_READ, 0, facts: 0)
+    XCTAssertEqual(read.0, UInt32(VAULT_STATUS_OK))
+    XCTAssertEqual(read.1, 30)
+  }
+  XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+}
+
+func waitForVaultCondition(timeout: TimeInterval, file: StaticString = #filePath,
+                           line: UInt = #line, _ condition: () -> Bool) {
+  let deadline = ProcessInfo.processInfo.systemUptime + timeout
+  while !condition() {
+    guard ProcessInfo.processInfo.systemUptime < deadline else {
+      XCTFail("Vault condition timed out", file: file, line: line)
+      return
+    }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+  }
+}
+
+private func unlockFixedSelectedWallet(_ store: IOSMultiWalletStore) throws {
+  let pin = IOSWalletPIN()
+  defer { pin.erase() }
+  [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
+  var root = Data()
+  try store.readRootRecordForRust { root = Data(buffer: $0) }
+  defer { root.resetBytes(in: 0..<root.count) }
+  let clock = try IOSWalletNative.clock()
+  let reserved = try root.withUnsafeBytes { raw in
+    let buf = raw.bindMemory(to: UInt8.self)
+    return try IOSWalletNative.reserveAction(
+      root: buf, clock: clock, authorization: Data(), kind: Data([IOSWalletAttemptKind.unlock.rawValue]))
+  }
+  defer { reserved.close() }
+  XCTAssertEqual(reserved.outcome, IOSWalletOutcome.ok.rawValue)
+  let probed = try root.withUnsafeBytes { raw in
+    let buf = raw.bindMemory(to: UInt8.self)
+    return try pin.withBytes { pinBuf in
+      try IOSWalletNative.probe(
+        root: buf, pin: pinBuf, material: .init(start: nil, count: 0),
+        clock: try IOSWalletNative.clock(), token: reserved.token)
+    }
+  }
+  defer { probed.close() }
+  XCTAssertEqual(probed.outcome, IOSWalletOutcome.pending.rawValue)
+  let committed = try IOSWalletNative.commit(token: probed.token)
+  defer { committed.close() }
+  XCTAssertEqual(committed.outcome, IOSWalletOutcome.ok.rawValue)
+  let acked = try IOSWalletNative.acknowledge(token: probed.token)
+  defer { acked.close() }
+  XCTAssertEqual(acked.outcome, IOSWalletOutcome.ok.rawValue)
+}
+
+// A public test vector only. Each caller gets a new directory, synthetic
+// keychain and live Rust session, including a real credential reservation.
+private struct SealedTestWallet {
+  let root: Data
+  let document: Data
+  let counter: Data
+
+  static let template = Result<SealedTestWallet, Error> {
+    let (store, keys, directory) = try actualMultiWalletStore()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let snapshot = try store.files.snapshot()
+    return try SealedTestWallet(root: XCTUnwrap(keys.syntheticRecord()),
+                                document: XCTUnwrap(snapshot.document),
+                                counter: XCTUnwrap(snapshot.counter))
+  }
+}
+
+private func seededMultiWalletStore(now: @escaping () -> TimeInterval = IOSMonotonicClock.now)
+  throws -> (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL) {
+  let template = try SealedTestWallet.template.get()
+  let (store, keys, directory) = try actualMultiWalletStore(installWallet: false, now: now)
+  keys.replaceSyntheticRecord(template.root)
+  for (name, bytes) in [("wallets.bin", template.document), ("attempts.bin", template.counter)] {
+    var url = directory.appendingPathComponent(name)
+    try bytes.write(to: url, options: .completeFileProtection)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try url.setResourceValues(values)
+  }
+  try unlockFixedSelectedWallet(store)
+  return (store, keys, directory)
+}
+
 private func actualMultiWalletStore(
   installWallet: Bool = true,
   authenticateBiometricEnrollment: @escaping (
@@ -1169,7 +1265,7 @@ final class VaultTests: XCTestCase {
     capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil,
     storageGate: IOSVaultStorageGate = IOSVaultStorageGate()
   ) throws -> (IOSVaultCoordinator, SyntheticWalletRootKeychain, IOSMultiWalletStore, URL) {
-    let (store, rootKeychain, directory) = try actualMultiWalletStore(now: now)
+    let (store, rootKeychain, directory) = try seededMultiWalletStore(now: now)
 
     let coordinator = IOSVaultCoordinator(
       admission: admission,
@@ -1202,48 +1298,14 @@ final class VaultTests: XCTestCase {
     guard let peer = NativeBridgeTestMessenger.forPresenter(presenter) else {
       XCTFail("Missing original engine test peer"); return
     }
-    let ready = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 2) {
       peer.credentialChallenge != nil &&
         (peer.bridge?.testRustCredentialRelay.hasActiveFlow == true ||
          peer.bridge?.testRustSettingsRelay.isBusy == true)
-    }, evaluatedWith: nil)
-    wait(for: [ready], timeout: 2)
+    }
     guard digits.count == 6 else { return }
     let expected: NativeBridgeTestMessenger.Submission = peer.credentialChallenge?["feedback"] as? String == "delayed" ? .busy : .accepted
     XCTAssertEqual(peer.submitCredential(digits.map { UInt8($0) + 0x30 }), expected)
-  }
-
-  private func unlockFixedSelectedWallet(_ store: IOSMultiWalletStore) throws {
-    let pin = IOSWalletPIN()
-    defer { pin.erase() }
-    [UInt8(1), 2, 3, 4, 5, 6].forEach { _ = pin.append($0) }
-    var root = Data()
-    try store.readRootRecordForRust { root = Data(buffer: $0) }
-    defer { root.resetBytes(in: 0..<root.count) }
-    let clock = try IOSWalletNative.clock()
-    let reserved = try root.withUnsafeBytes { raw in
-      let buf = raw.bindMemory(to: UInt8.self)
-      return try IOSWalletNative.reserveAction(
-        root: buf, clock: clock, authorization: Data(), kind: Data([IOSWalletAttemptKind.unlock.rawValue]))
-    }
-    defer { reserved.close() }
-    XCTAssertEqual(reserved.outcome, IOSWalletOutcome.ok.rawValue)
-    let probed = try root.withUnsafeBytes { raw in
-      let buf = raw.bindMemory(to: UInt8.self)
-      return try pin.withBytes { pinBuf in
-        try IOSWalletNative.probe(
-          root: buf, pin: pinBuf, material: .init(start: nil, count: 0),
-          clock: try IOSWalletNative.clock(), token: reserved.token)
-      }
-    }
-    defer { probed.close() }
-    XCTAssertEqual(probed.outcome, IOSWalletOutcome.pending.rawValue)
-    let committed = try IOSWalletNative.commit(token: probed.token)
-    defer { committed.close() }
-    XCTAssertEqual(committed.outcome, IOSWalletOutcome.ok.rawValue)
-    let acked = try IOSWalletNative.acknowledge(token: probed.token)
-    defer { acked.close() }
-    XCTAssertEqual(acked.outcome, IOSWalletOutcome.ok.rawValue)
   }
 
   static func rustAuthorizeSelected(
@@ -1585,6 +1647,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(vault_test_reset_session_state(), 0)
     #endif
     Self.foregroundSharedAutoLock()
+    resetTestAutoLock()
   }
 
   /// Every bridge in this process reports to one Rust Auto-lock owner. A clock
@@ -1679,10 +1742,9 @@ final class VaultTests: XCTestCase {
     }
     // A fixture's queued background Lock must not race the next test's Rust reset.
     if !onMainValue({ NativeBridgeTestMessenger.backgroundWorkersDrained }) {
-      let drained = expectation(for: NSPredicate { _, _ in
+      waitForVaultCondition(timeout: 8) {
         self.onMainValue { NativeBridgeTestMessenger.backgroundWorkersDrained }
-      }, evaluatedWith: nil)
-      wait(for: [drained], timeout: 8)
+      }
     }
     XCTAssertEqual(vault_viewing_invalidate(), 0)
     XCTAssertTrue(IOSNativeOwner.reset())
@@ -1738,7 +1800,7 @@ final class VaultTests: XCTestCase {
   }
 
   private func checkRetirementCredentialCancellation(background: Bool) throws {
-    let (store, keychain, directory) = try actualMultiWalletStore()
+    let (store, keychain, directory) = try seededMultiWalletStore()
     defer {
       try? store.lockUntilSettled()
       try? FileManager.default.removeItem(at: directory)
@@ -1809,7 +1871,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testRetirementChannelRefusesLiveTypedReviewWithoutClearingIt() throws {
-    let (store, keychain, directory) = try actualMultiWalletStore()
+    let (store, keychain, directory) = try seededMultiWalletStore()
     defer {
       try? store.lockUntilSettled()
       try? FileManager.default.removeItem(at: directory)
@@ -2302,10 +2364,9 @@ final class VaultTests: XCTestCase {
       if scenario == "background" {
         onMain { bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
       }
-      let idle = expectation(for: NSPredicate { _, _ in
+      waitForVaultCondition(timeout: 8) {
         self.onMainValue { !bridge.testMultiWalletBackgroundLockIsPending && !bridge.testBackgroundLockIsInFlight }
-      }, evaluatedWith: nil)
-      wait(for: [idle], timeout: 8)
+      }
     }
     for scenario in ["lock", "background", "engine", "presentation"] { try run(scenario) }
   }
@@ -2390,10 +2451,9 @@ final class VaultTests: XCTestCase {
       if scenario == "background" {
         onMain { bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge) }
       }
-      let idle = expectation(for: NSPredicate { _, _ in
+      waitForVaultCondition(timeout: 8) {
         self.onMainValue { !bridge.testMultiWalletBackgroundLockIsPending && !bridge.testBackgroundLockIsInFlight }
-      }, evaluatedWith: nil)
-      wait(for: [idle], timeout: 8)
+      }
     }
     for scenario in ["lock", "background", "engine"] { try run(scenario) }
   }
@@ -2605,10 +2665,9 @@ final class VaultTests: XCTestCase {
     onMain {
       messenger.call("lockVaultWallet", arguments: ["version": 1]) { first = $0; firstDone.fulfill() }
     }
-    let rustFinished = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 8) {
       vault_session_transition(VAULT_SESSION_STATE, 0).flags & (VAULT_SESSION_LOCK_PENDING | VAULT_SESSION_LOCK_IN_FLIGHT) == 0
-    }, evaluatedWith: nil)
-    wait(for: [rustFinished], timeout: 8)
+    }
     onMain {
       XCTAssertNil(first)
       XCTAssertTrue(effects.hasWork)
@@ -2675,10 +2734,9 @@ final class VaultTests: XCTestCase {
     let replied = expectation(description: "one exact deadline reply")
     var values: [Any?] = []
     onMain { messenger.call("lockVaultWallet", arguments: ["version": 1]) { values.append($0); replied.fulfill() } }
-    let rustFinished = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 8) {
       vault_session_transition(VAULT_SESSION_STATE, 0).flags & VAULT_SESSION_LOCK_PENDING == 0
-    }, evaluatedWith: nil)
-    wait(for: [rustFinished], timeout: 8)
+    }
     onMain { XCTAssertTrue(values.isEmpty); clock.set(221) }
     wait(for: [replied], timeout: 3)
     onMain {
@@ -2715,7 +2773,7 @@ final class VaultTests: XCTestCase {
 
   func testRetiredMetadataRootRejectsQueuedPublicationAndReportsItsExactEndFailure() throws {
     for failEnd in [false, true] {
-      let (store, _, directory) = try actualMultiWalletStore()
+      let (store, _, directory) = try seededMultiWalletStore()
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
       let coordinator = IOSVaultCoordinator(
@@ -3028,10 +3086,9 @@ final class VaultTests: XCTestCase {
         rounds.interrupt(); vault.stop()
       }
       if !onMainValue({ vault_round_phase() == VAULT_ROUND_PHASE_NONE }) {
-        let drained = expectation(for: NSPredicate { _, _ in
+        waitForVaultCondition(timeout: 8) {
           self.onMainValue { vault_round_phase() == VAULT_ROUND_PHASE_NONE }
-        }, evaluatedWith: nil)
-        wait(for: [drained], timeout: 8)
+        }
       }
       awaitCleanup(vault)
       withExtendedLifetime(bridge) {}
@@ -3677,10 +3734,9 @@ final class VaultTests: XCTestCase {
       wait(for: [lockDone], timeout: 8)
       XCTAssertEqual((lockReply as? [String: Any])?["status"] as? String, "locked")
     }
-    let cleanupFinished = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 8) {
       self.onMainValue { !bridge.hasAccountReveal }
-    }, evaluatedWith: nil)
-    wait(for: [cleanupFinished], timeout: 8)
+    }
     onMain {
       XCTAssertFalse(bridge.hasAccountReveal)
       XCTAssertFalse(coordinator.isBusy)
@@ -3703,10 +3759,9 @@ final class VaultTests: XCTestCase {
       wait(for: [unlocked], timeout: 8)
       XCTAssertEqual((inspectReply as? [String: Any])?["status"] as? String, "opened")
     }
-    let coverReleased = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 8) {
       self.onMainValue { !bridge.requiresPrivacyCover }
-    }, evaluatedWith: nil)
-    wait(for: [coverReleased], timeout: 8)
+    }
     XCTAssertEqual(coordinator.passphraseContextKind(), .base)
     _ = bridgeCall(peer, "endQrPresentation", [
       "version": 1, "id": String(repeating: "e", count: 64),
@@ -3797,7 +3852,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testColdBootstrapPhraseCloseKeepsViewingReadyThroughLockedReclassification() throws {
-    let (store, keychain, directory) = try actualMultiWalletStore()
+    let (store, keychain, directory) = try seededMultiWalletStore()
     defer {
       XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
       try? FileManager.default.removeItem(at: directory)
@@ -4177,10 +4232,9 @@ final class VaultTests: XCTestCase {
     resume.signal(); wait(for: [cancelled, drained], timeout: 8)
     XCTAssertEqual(sessions.phraseWrites, 0); XCTAssertEqual(sessions.resets, 0)
     // Background also queues a distinct hidden-context close after phrase cleanup.
-    let idle = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 8) {
       self.onMainValue { !coordinator.isBusy }
-    }, evaluatedWith: nil)
-    wait(for: [idle], timeout: 8)
+    }
     onMain { XCTAssertFalse(coordinator.isBusy) }
   }
 
@@ -4712,7 +4766,7 @@ final class VaultTests: XCTestCase {
 
   func testActualAccountRevealRequiresInstalledAuthorizationHandler() throws {
     let sessions = FaultVaultSessions()
-    let (store, _, directory) = try actualMultiWalletStore()
+    let (store, _, directory) = try seededMultiWalletStore()
     defer { try? FileManager.default.removeItem(at: directory) }
     let coordinator = IOSVaultCoordinator(
       sessions: sessions,
@@ -5690,7 +5744,7 @@ final class VaultTests: XCTestCase {
   /// SECURITY.md: do not inspect, migrate or adopt old Testnet or
   /// single-record identities.
   func testObsoleteSingleRecordIdentityIsNeverQueriedAdoptedOrMigrated() throws {
-    let (store, keychain, directory) = try actualMultiWalletStore()
+    let (store, keychain, directory) = try seededMultiWalletStore()
     defer {
       XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
       try? FileManager.default.removeItem(at: directory)
@@ -6041,7 +6095,7 @@ final class VaultTests: XCTestCase {
 
   func testLockedInventoryRequiresColdBootstrapUntilViewingContextIsReady() throws {
     let sessions = FaultVaultSessions()
-    let (store, keychain, directory) = try actualMultiWalletStore()
+    let (store, keychain, directory) = try seededMultiWalletStore()
     defer {
       XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
       try? FileManager.default.removeItem(at: directory)
@@ -6065,7 +6119,7 @@ final class VaultTests: XCTestCase {
 
   func testReadyViewingContextRejectsInteractionRequiredRootMetadataWithoutAnotherRead() throws {
     let sessions = FaultVaultSessions()
-    let (store, keychain, directory) = try actualMultiWalletStore()
+    let (store, keychain, directory) = try seededMultiWalletStore()
     defer {
       XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
       try? FileManager.default.removeItem(at: directory)
@@ -6087,7 +6141,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testColdBootstrapAuthenticatesOneCombinedResultBeforeReadyAndPassiveK03Reuse() throws {
-    let (store, keychain, directory) = try actualMultiWalletStore()
+    let (store, keychain, directory) = try seededMultiWalletStore()
     defer {
       XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
       try? FileManager.default.removeItem(at: directory)
@@ -6233,7 +6287,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testMalformedColdBootstrapResultNeverPreparesOrPublishesReady() throws {
-    let (store, keychain, directory) = try actualMultiWalletStore()
+    let (store, keychain, directory) = try seededMultiWalletStore()
     defer {
       XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
       try? FileManager.default.removeItem(at: directory)
@@ -6339,7 +6393,7 @@ final class VaultTests: XCTestCase {
 
   func testDeliberateInventoryUsesNoACLRootAndClosesItsExactOwner() {
     let fixture: (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL)
-    do { fixture = try actualMultiWalletStore() }
+    do { fixture = try seededMultiWalletStore() }
     catch { XCTFail("Failed to create actual multi-wallet fixture: \(error)"); return }
     let (store, keychain, directory) = fixture
     defer {
@@ -6405,7 +6459,7 @@ final class VaultTests: XCTestCase {
 
   func testExplicitWalletLockUsesGlobalCoverWithoutPublishingBackgroundRetirement() throws {
     for painted in [false, true] {
-      let (store, _, directory) = try actualMultiWalletStore()
+      let (store, _, directory) = try seededMultiWalletStore()
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       let admission = IOSRustAdmission()
       let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }, testVault: IOSVaultCoordinator(
@@ -6451,7 +6505,7 @@ final class VaultTests: XCTestCase {
     onMain { NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil) }
     for availableBeforeLock in [false, true] {
       for leavesBeforeAvailability in [false, true] {
-        let (store, _, directory) = try actualMultiWalletStore()
+        let (store, _, directory) = try seededMultiWalletStore()
         defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
         let admission = IOSRustAdmission()
         let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(
@@ -6510,7 +6564,7 @@ final class VaultTests: XCTestCase {
 
   func testExplicitLockConsumesDeferredForegroundResumeBeforeFreshProtectedOperations() throws {
     for resumesWhilePending in [true, false] {
-      let (store, _, directory) = try actualMultiWalletStore()
+      let (store, _, directory) = try seededMultiWalletStore()
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       let admission = IOSRustAdmission()
       let coordinator = IOSVaultCoordinator(
@@ -6576,7 +6630,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testGlobalPrivacyRetirementRejectsOldOpenReadyBeforeNativeLockDrain() throws {
-    let (store, _, directory) = try actualMultiWalletStore()
+    let (store, _, directory) = try seededMultiWalletStore()
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(
@@ -6643,10 +6697,9 @@ final class VaultTests: XCTestCase {
     func expireLock(at seconds: TimeInterval, _ request: @escaping () -> Void) {
       let failed = expectation(description: "actual Lock failure at \(seconds)")
       onMain { bridge.testMultiWalletBackgroundLockDidFinish = { failed.fulfill() }; request() }
-      let claimed = expectation(for: NSPredicate { _, _ in
+      waitForVaultCondition(timeout: 3) {
         vault_session_transition(VAULT_SESSION_STATE, 0).flags & VAULT_SESSION_LOCK_IN_FLIGHT != 0
-      }, evaluatedWith: nil)
-      wait(for: [claimed], timeout: 3)
+      }
       clock.set(seconds)
       wait(for: [failed], timeout: 3)
     }
@@ -6679,7 +6732,7 @@ final class VaultTests: XCTestCase {
 
   func testEngineReplacementRetainsAcceptedWorkerUntilDrainForLiveAndDetachedRoots() throws {
     for detached in [false, true] {
-      let (store, keychain, directory) = try actualMultiWalletStore()
+      let (store, keychain, directory) = try seededMultiWalletStore()
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       try store.lock()
       let admission = IOSRustAdmission()
@@ -6755,7 +6808,7 @@ final class VaultTests: XCTestCase {
 
 
   func testWalletAdditionAuthorityEventNeedsNoRenderReplyAndBackgroundRevokesPermission() throws {
-    let (store, _, directory) = try actualMultiWalletStore()
+    let (store, _, directory) = try seededMultiWalletStore()
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
     let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(admission: admission, testMultiWallet: store),
@@ -6811,10 +6864,9 @@ final class VaultTests: XCTestCase {
     }
     waitForWalletPIN(in: context.root)
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.root) }
-    let confirm = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 3) {
       self.onMainValue { peer.credentialChallenge?["purpose"] as? String == "confirm" }
-    }, evaluatedWith: nil)
-    wait(for: [confirm], timeout: 3)
+    }
     onMain { XCTAssertEqual(peer.credentialAction(.back), .accepted) }
     wait(for: [rewound], timeout: 3)
     XCTAssertEqual(Set(rewind?.keys.map { $0 } ?? []), ["version", "id", "generation", "revision", "status"])
@@ -6867,10 +6919,9 @@ final class VaultTests: XCTestCase {
       "mode": "restore", "profile": "ios-keychain-device-passcode"]) as? [String: Any])
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
     onMain { next.configure(bridge, presenter: context.root) }
-    let closed = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 3) {
       self.onMainValue { !bridge.hasPrivatePresentation }
-    }, evaluatedWith: nil)
-    wait(for: [closed], timeout: 3)
+    }
     let args: [String: Any] = ["version": 1, "id": id, "generation": begun["generation"]!]
     let receipt = bridgeCall(next, "readSetupFlow", args) as? [String: Any]
     XCTAssertEqual(receipt?["phase"] as? String, "failed")
@@ -6900,13 +6951,12 @@ final class VaultTests: XCTestCase {
   }
 
   private func awaitPrivacyTuple(_ peer: NativeBridgeTestMessenger) {
-    let ready = expectation(for: NSPredicate { _, _ in self.onMainValue { peer.privacyTuple != nil } }, evaluatedWith: nil)
-    wait(for: [ready], timeout: 3)
+    waitForVaultCondition(timeout: 3) { self.onMainValue { peer.privacyTuple != nil } }
   }
 
   func testInventoryReadSurvivesInactiveWithoutStartingAnotherQuery() {
     let fixture: (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL)
-    do { fixture = try actualMultiWalletStore() }
+    do { fixture = try seededMultiWalletStore() }
     catch { XCTFail("Failed to create actual multi-wallet fixture: \(error)"); return }
     let (store, keychain, directory) = fixture
     defer {
@@ -6982,7 +7032,7 @@ final class VaultTests: XCTestCase {
       (errSecAuthFailed, "failed"),
     ] {
       let fixture: (IOSMultiWalletStore, SyntheticWalletRootKeychain, URL)
-      do { fixture = try actualMultiWalletStore() }
+      do { fixture = try seededMultiWalletStore() }
       catch { XCTFail("Could not create current Root64 fixture: \(error)"); continue }
       let (store, keychain, directory) = fixture
       defer {
@@ -7159,7 +7209,7 @@ final class VaultTests: XCTestCase {
 
   func testPublicAdditionPaintNeverReleasesAnExistingPrivacyCover() throws {
     for covered in [false, true] {
-      let (store, _, directory) = try actualMultiWalletStore()
+      let (store, _, directory) = try seededMultiWalletStore()
       defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
       let admission = IOSRustAdmission()
       let bridge = NativeBridge(testPrivateWorkEffects: IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }, testVault: IOSVaultCoordinator(
@@ -7200,7 +7250,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testBeginWalletAdditionFailureAfterTransferRevokesPermissionDirectly() throws {
-    let (store, _, directory) = try actualMultiWalletStore()
+    let (store, _, directory) = try seededMultiWalletStore()
     defer {
       try? store.lockUntilSettled()
       try? FileManager.default.removeItem(at: directory)
@@ -7235,7 +7285,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testOccupiedRecoveryLaunchWithoutAdditionPermissionStopsBeforeWords() throws {
-    let (store, _, directory) = try actualMultiWalletStore()
+    let (store, _, directory) = try seededMultiWalletStore()
     defer {
       try? store.lockUntilSettled()
       try? FileManager.default.removeItem(at: directory)
@@ -7469,10 +7519,9 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(kept["phase"] as? String, "lockChoice")
     XCTAssertEqual((kept["revision"] as? NSNumber)?.int64Value, 1, "The parent did not advance")
     _ = bridgeCall(messenger, "cancelSetupFlow", identity)
-    let retired = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 8) {
       self.onMainValue { !bridge.testRecoveryAdmissionIsBusy }
-    }, evaluatedWith: nil)
-    wait(for: [retired], timeout: 8)
+    }
   }
 
 
@@ -7821,7 +7870,7 @@ final class VaultTests: XCTestCase {
 
   func testMissingSelectedReauthorizationReturnsUnavailableWithoutAdmissionDeadlock() throws {
     let sessions = FaultVaultSessions()
-    let (store, _, directory) = try actualMultiWalletStore()
+    let (store, _, directory) = try seededMultiWalletStore()
     defer {
       XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
       try? FileManager.default.removeItem(at: directory)
@@ -8071,7 +8120,7 @@ final class VaultTests: XCTestCase {
 
 
   func testNetworkTokenBindingRejectsStaleTokenAtTerminalCheck() throws {
-    let (store, _, directory) = try actualMultiWalletStore()
+    let (store, _, directory) = try seededMultiWalletStore()
     defer {
       XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
       try? FileManager.default.removeItem(at: directory)
@@ -8650,10 +8699,9 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(context.sessions.pqAccountQrCalls, 0)
     XCTAssertEqual((bridgeCall(context.messenger, "readAccountReveal", arguments) as? FlutterError)?.code,
       "vault_cancelled")
-    let settled = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 8) {
       self.onMainValue { !context.bridge.hasAccountReveal && !context.coordinator.isBusy }
-    }, evaluatedWith: nil)
-    wait(for: [settled], timeout: 8)
+    }
     XCTAssertFalse(context.coordinator.hasCleanupFault)
   }
 

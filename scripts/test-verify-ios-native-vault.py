@@ -187,6 +187,16 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
                    "devicesAndConfigurations": [{"device": {"platform": "iOS Simulator"}}]}
         return summary, {"testNodes": cases}
 
+    def test_two_shards_require_disjoint_complete_inventory(self):
+        summary, tree = self.inventory()
+        a, b = [{"testNodes": tree["testNodes"][i::2]} for i in range(2)]
+        self.assertEqual(MODULE.verify_test_inventory(summary, [a, b]),
+                         MODULE.verify_test_inventory(summary, tree))
+        with self.assertRaises(AssertionError):
+            MODULE.verify_test_inventory(summary, [a, a])
+        with self.assertRaises(AssertionError):
+            MODULE.verify_test_inventory(summary, [b])
+
     def test_complete_current_inventory_passes(self):
         summary, tree = self.inventory()
         counts = MODULE.verify_test_inventory(summary, tree)

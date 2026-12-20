@@ -310,6 +310,7 @@ final class MultiWalletTests: XCTestCase {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("multi-wallet-default-\(UUID().uuidString)", isDirectory: true)
     defaultStorageDirectory = directory
+    resetTestAutoLock()
     _ = files(directory)
   }
 
@@ -1280,7 +1281,7 @@ final class MultiWalletTests: XCTestCase {
       bridge.testEnqueueRustWork { DispatchQueue.main.async { startupDrained.fulfill() } }
     }
     wait(for: [startupDrained], timeout: 2)
-    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: 3) {
       var idle = false
       self.onMain {
         idle = !coordinator.isBusy && !gate.hasObservations && gate.currentOwner == nil &&
@@ -1288,8 +1289,7 @@ final class MultiWalletTests: XCTestCase {
           !bridge.testMultiWalletBackgroundLockIsPending && !bridge.testBackgroundLockIsInFlight
       }
       return idle
-    }, object: nil)
-    wait(for: [ready], timeout: 3)
+    }
     let finished = expectation(description: "lifecycle executor completes despite the refused user request")
     var backgroundAttempts = 0
     let observation = try gate.acquireObservation()

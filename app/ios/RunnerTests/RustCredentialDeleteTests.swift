@@ -190,7 +190,7 @@ final class RustCredentialDeleteTests: XCTestCase {
     excludingToken: Data? = nil,
     timeout: TimeInterval = 3
   ) -> [String: Any]? {
-    let exp = expectation(for: NSPredicate { _, _ in
+    waitForVaultCondition(timeout: timeout) {
       var ready = false
       self.onMain {
         guard let current = messenger.credentialChallenge else { return }
@@ -201,8 +201,7 @@ final class RustCredentialDeleteTests: XCTestCase {
         }
       }
       return ready
-    }, evaluatedWith: nil)
-    wait(for: [exp], timeout: timeout)
+    }
     return onMain { messenger.credentialChallenge }
   }
 
@@ -403,16 +402,15 @@ final class RustCredentialDeleteTests: XCTestCase {
     XCTAssertEqual(fixture.store.observation().state, .locked)
     XCTAssertFalse(fixture.coordinator.hasCleanupFault)
 
-    let resumed = expectation(for: NSPredicate { _, _ in
-      var ready = false
-      self.onMain { ready = !fixture.bridge.testBackgroundLockIsInFlight }
-      return ready
-    }, evaluatedWith: nil)
     onMain {
       fixture.bridge.didBecomeActive()
       NativeBridgeTestMessenger.resumeReadiness(for: fixture.bridge)
     }
-    wait(for: [resumed], timeout: 5)
+    waitForVaultCondition(timeout: 5) {
+      var ready = false
+      self.onMain { ready = !fixture.bridge.testBackgroundLockIsInFlight }
+      return ready
+    }
     XCTAssertEqual(try competingRustBeginOutcome(), VAULT_CREDENTIAL_OUTCOME_NONE)
   }
 
